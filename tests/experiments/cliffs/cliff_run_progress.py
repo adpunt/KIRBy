@@ -91,8 +91,11 @@ def eight_hybrid(root):
     for name in sorted(per_dataset):
         entry = per_dataset[name]
         folds = sorted(f for f in entry['folds'] if f is not None)
-        print(f'    {name}: {entry["rows"]} rows, '
-              f'{len(entry["hybrids"])} of 8 hybrids, folds {folds}')
+        names = sorted(h for h in entry['hybrids'] if h)
+        print(f'    {name}: {entry["rows"]} rows, folds {folds}, '
+              f'{len(names)} hybrid names')
+        for hybrid in names:
+            print(f'      {hybrid}')
     missing = [d for d in EXPECTED_DATASETS if d not in per_dataset]
     if missing:
         print(f'    not started: {", ".join(missing)}')
