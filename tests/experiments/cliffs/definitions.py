@@ -283,7 +283,8 @@ def restricted_hybrids(data, dataset_name, *, train_idx, fold_i, n_folds,
     inputs: a hybrid built from 0/1 representations that does not come back
     0/1 raises rather than being worked around.
     """
-    from experiments._shared import (build_fold_hybrid, fold_searches,
+    from experiments._shared import (build_fold_hybrid,
+                                     fold_hybrid_scoring_kwargs, fold_searches,
                                      get_best_for_downstream,
                                      get_domain_metric, get_model_factories)
     from experiments.decided_grid import decided_models
@@ -372,12 +373,23 @@ def restricted_hybrids(data, dataset_name, *, train_idx, fold_i, n_folds,
                 factory = (get_model_factories(
                     [model], data.get('task_type') or 'regression',
                     len(labels)).get(model) if model else None)
+                # A recipe searched under the similarity objective fits no
+                # downstream model, and build_fold_hybrid raises when a model or
+                # a metric function arrives with one. fold_hybrid_scoring_kwargs
+                # hands those two arguments through for a predictive recipe and
+                # returns an empty dict for a similarity one, which is what it
+                # exists for. Passing metric_fn unconditionally refused every
+                # similarity-objective restricted hybrid on every fold of
+                # herg_ki and caco2 in the run read on 2026-11-28, with
+                # "objective='similarity' ... pass neither".
+                score_kw = fold_hybrid_scoring_kwargs(
+                    bp, model=(factory() if factory else None),
+                    metric_fn=metric_fn)
                 _X_tr, X_all, info = build_fold_hybrid(
                     tr, full, labels[train_idx], bp,
                     groups=(None if groups is None
                             else np.asarray(groups)[train_idx]),
-                    model=(factory() if factory else None),
-                    metric_fn=metric_fn)
+                    **score_kw)
                 X_all = np.asarray(X_all, dtype=np.float64)
                 require_kind(X_all, expected,
                              where=f'{dataset_name} {why} fold {fold_i}')
