@@ -114,6 +114,74 @@ and the handoff should reflect that".
 
 ---
 
+## ⛔ WHY THE TBDs ARE INVESTIGATED, and where each one stands on 2026-11-30
+
+Her words, 2026-11-30: "IT IS A QUESTION TO INVESTIGATE. If I had all the compute in the world,
+I would test everything in a massive grid. Every single value for TBDs. But I don't so the TBDs
+are some of the places I'm cutting the grid. They need investigation so I know what values or
+ranges to choose from."
+
+So each TBD is investigated properly, and the investigation ends in one table: its candidate
+values as the rows, one number that separates them as the column. She picks a value or a range
+and it goes into `tests/experiments/cliffs/CLIFF_SETTINGS.json`. Her words on what this chat is
+for: "This chat was supposed to get me the data I need to make those decisions and MOVE ON."
+
+Also hers, 2026-11-30, on how long it has taken: "This process should have taken a few days.
+It has been taking weeks", and "I AM NOT RUNNING THESE FOR THAE SAKE OF RUNNING THEM". The
+cause was work that narrowed no TBD: a trained-model study, a four-classifier pair sweep and a
+pair-count table, all built while the finished TBD6 numbers sat unread for two days.
+
+One row is one TBD. "Candidate table" means the table she needs in order to choose.
+
+| TBD | what it sets | candidate table | state on 2026-11-30 |
+|---|---|---|---|
+| TBD1 | the set of coefficients | — | DECIDED 2026-11-04: manhattan, cosine, minkowski p=0.5, tanimoto, dice |
+| TBD2 | the set of representations | eight hybrids, one score each | WAITING on the eight-hybrid comparison, `/data/stat-ecr/scat9264/cliff_tbd2/scores.jsonl` |
+| TBD3 | the similarity cutoff and its scope | 14 cutoffs x 3 scopes | BLOCKED, see the loop below |
+| TBD4 | MoleculeACE's own cutoff | — | DECIDED 2026-11-06: 0.90 |
+| TBD5 | the hybrid overlap cutoff | 14 cutoffs | BLOCKED: no hybrid builds on MoleculeACE's 30 targets, because none has two models recorded |
+| TBD6 | the cliff share | nine shares, one score each | MEASURED 2026-11-28, table below |
+| TBD7 | whether to train a model on their flag | true or false | DECIDED 2026-11-27: true, and measured |
+
+### TBD6's candidate table, measured 2026-11-28, read 2026-11-30
+
+`/Volumes/seagate/cliff_tbd6/moleculeace_agreement.json`, 30 targets, 7,344 definitions,
+6,629.9 seconds on the laptop. One row is one cliff share. The number is the per-target median
+Matthews correlation with MoleculeACE's own per-molecule flag, over 30 targets, taken from the
+best criterion at that share, which is their own three-overlap rule at 0.9 with the gap moved
+to hit the share. Her instruction of 2026-11-28 is that the best is what she would use: "I've
+never cared about averages. I would only in practice use the BEST one ... This is a TOOL."
+
+| cliff share, per cent | best per-target median Matthews |
+|---|---|
+| 5 | 0.2844 |
+| 10 | 0.4154 |
+| 15 | 0.5228 |
+| 20 | 0.6194 |
+| 25 | 0.7112 |
+| 30 | 0.7866 |
+| 35 | 0.8696 |
+| 40 | 0.9410 |
+| 45 | 0.8744 |
+
+One fact to read beside it, not a recommendation: MoleculeACE's own flag covers 18,831 of the
+48,714 molecules across the 30 targets, which is 38.7 per cent. So the peak at 40 per cent is
+partly the share matching theirs, and the number at 40 is not independent of that.
+
+### ⛔ TBD3 has no entry point as this file is written
+
+The open list below says "TBD3: the cutoff and its scope. Chosen from the first portion of the
+noise grid (section N1, 2026-11-09). `cliff_sets` and `definition_agreement` alone cannot
+choose it." Prompt 3, which reviews the noise grid, is told to read "the cliff results Prompt 1
+produced, and what she decided from them", and she held that review back for this: "hold off on
+the grid review, I'm waiting for ACs".
+
+So TBD3 waits on the noise grid and the noise grid waits on TBD3. Noticed 2026-11-30 and not
+resolved: either TBD3 leaves this chat's scope, or the first portion of the noise grid runs
+before the grid review. Which one is hers.
+
+---
+
 ## What she has decided
 
 Her values, written here as she gave them, from the evening of 2026-11-04. Nothing in this
@@ -1410,7 +1478,14 @@ published models above run when she says so and are not in these prompts.
 
 ---
 
-## Prompt 1: finish the cliff tests and get them onto the server
+## Prompt 1: get her the candidate-value tables and talk them through
+
+Rewritten 2026-11-30 after the first chat on this prompt ran for weeks without closing a TBD.
+Her words on what went wrong: "The problem is you refuse to sit down with me and discuss the
+results, it's just do this and do that, and it's been going on liike that I frnakly I don't
+even think II need most of those results", and "I AM NOT RUNNING THESE FOR THAE SAKE OF RUNNING
+THEM". The old prompt is in git history; it listed what to build and never said to sit down
+with her over the numbers.
 
 Paste everything inside the block into a new Claude Code chat in `~/repos/KIRBy`.
 
@@ -1418,62 +1493,71 @@ Paste everything inside the block into a new Claude Code chat in `~/repos/KIRBy`
 Read ~/repos/KIRBy/CLAUDE.md in full and follow it in every reply. Then read MEMORY.md in the
 memory folder.
 
-Read AC_GRID_TEST_PLAN.md in full, Part 1 and Part 2. It is the plan. Its section "Her
-outline, verbatim" is Adelaide's outline and overrides everything where they differ. Its
-section "What she has decided" holds her values.
+Read AC_GRID_TEST_PLAN.md, starting with its section "WHY THE TBDs ARE INVESTIGATED, and where
+each one stands". That section is the job. Then "Her outline, verbatim", which is Adelaide's
+own and overrides everything where they differ, and "What she has decided", which holds her
+values.
 
-Her words: "the AC grid plan is the final touches on implementation", and "AC grid test is an
-extension of the existing code". Do not redesign anything. Read the code before any claim.
+THE JOB. Each open TBD gets one table: its candidate values as the rows, one number that
+separates them as the column. You put that table in front of her, you discuss it with her, she
+picks a value or a range, and you write her words into AC_GRID_TEST_PLAN.md. Then the next TBD.
+Her words: "IT IS A QUESTION TO INVESTIGATE ... the TBDs are some of the places I'm cutting the
+grid. They need investigation so I know what values or ranges to choose from", and "This chat
+was supposed to get me the data I need to make those decisions and MOVE ON".
 
-THE JOB. Get the measurements that TBD2, TBD3 and TBD6 wait on, with her running the server.
+START HERE, before anything is built or run.
+1. Read the three result files that already exist and give her their candidate-value tables.
+   TBD6 is already in this plan, read on 2026-11-30, so start by asking whether the agreement
+   curve is the right yardstick for choosing a share at all; she has not said. The others are
+   /data/stat-ecr/scat9264/cliff_tbd2/scores.jsonl and
+   /data/stat-ecr/scat9264/cliff_tbd3/<unit>/<dataset>.json.
+2. For each TBD with no table yet, say in one or two sentences what would have to be measured
+   and roughly what it costs, and ask her whether she wants it. Her words: "I frankly I don't
+   even think I need most of those results". Do not build any of it yet.
+3. Say plainly that TBD3 has no entry point as the plan is written: it waits on the first
+   portion of the noise grid and the grid review waits on the cliff decisions. That loop is
+   hers to break and it is in the plan's TBD3 note.
 
-BUILD, without asking. Check each against the code first, because the plan's section N4 was
-true on 2026-11-07 and code moves.
-1. The kNN search as she said it: "this should literally just search over knn and
-   nothing else".
-2. Her two binary searches: "general tier, prediction objective, binary input only" and
-   "general tier, similarity objective, binary input only (n_reps=all, not swept over for
-   both)".
-3. A script that scores all eight hybrids, fast tier, on qm9, herg_ki, caco2, herg and logd,
-   with all eight metrics in tests/experiments/similarity_metrics/simeval.py, imported
-   read-only. It keeps every number, saves after each hybrid so a 4-hour session loses little,
-   and resumes.
-4. Time recording in that script, cliff_sets, definition_agreement and
-   moleculeace_agreement, through tests/experiments/noise/noise_timing.py. Her words: "keep
-   track of timing".
-5. The metric-against-metric comparison stays an analysis for after the results.
+THE SHAPE OF EVERY REPLY. The candidate-value table first, then one paragraph of what you think
+it does and does not show, then the question you need answered. Not a list of commands. If a
+run has finished, its table is the first thing in the reply and nothing new is started until
+she has seen it: the TBD6 numbers finished on 2026-11-28 and were not opened until 2026-11-30
+because three new things were built in between.
 
-TWO OPEN SETTINGS STOP THE COMPARISON. Bring them first, one per line, with what changes either
-way: which molecules the metrics read for a hybrid searched on one fold's training molecules, and
-which noise the two noise metrics inject. Enter each as a named input with no default.
+DO NOT. Do not add a classifier, an axis, a dataset or an experiment she has not named. Do not
+widen a literature search past the candidate values of the TBD in hand. Do not measure the cost
+of something no TBD waits on. Do not choose a value for her. A discussion about options is not
+permission to build; she has had to stop a chat for that. Do not run the noise suite. Do not
+open paper3 in the ledger. The pair-classifier sweep in tests/experiments/cliffs/ is finished
+code from the last chat, it narrows no TBD, and it stays unrun unless she asks.
 
-ALSO OPEN: which datasets the TBD3 runs use. Cliff units run on the 14 small-molecule datasets
-only, from her outline's "small molecules only" (fixed 2026-11-18).
+WHAT IS STILL OUTSTANDING, from the plan's TBD table.
+- TBD2 waits on the eight-hybrid comparison. herg_ki has all five folds and caco2 has fold 0;
+  logd and qm9 have not started. Her eighth hybrid was refused on every fold until commit
+  e7550d3e, so herg_ki and caco2 need their missing rows filled.
+- TBD3 is blocked by the loop above.
+- TBD5 is blocked in the code: no hybrid builds on MoleculeACE's 30 targets, because none has
+  two models recorded. Tell her that and ask whether TBD5 is cut or the code is fixed.
+- TBD6 has its table and waits only on her.
+- Her decision of 2026-11-30, "1.1 hours is fine", is that herg_ki and caco2 rerun for
+  cliff_sets and definition_agreement with --force-rerun.
 
-RUNS. She runs every server command. Before you ask her to run anything, say what it is for,
-what decision it feeds, and how long it should take, with the unit, marked estimate or
-measured. Her words about the last runs: "oh thats what those tests were doing, you should
-have said earlier". Three runs:
-- The eight-hybrid comparison.
-- cliff_sets and definition_agreement.
-- moleculeace_agreement with cliff shares to 45 per cent. It resumes without --force-rerun.
-
-Do not run the noise suite. Do not open paper3 in the ledger. Do not choose a value for her.
-A discussion about options is not permission to build. She has had to stop a chat for doing
-that.
-
-WHEN A RESULT COMES BACK: say which TBD it feeds, give the raw numbers in the dataset's own
-metric, and stop. She decides. Write her decision into AC_GRID_TEST_PLAN.md with her words as
-soon as she makes it. Never write a verdict of yours into her documents.
+RUNS. She runs every server command. Before asking her to run anything, say which TBD's table
+it fills, and how long it takes with the unit, marked estimate or measured. An estimate scaled
+from one dataset says so: the last chat's 85-minutes-per-target came from the target that makes
+the fewest pairs of all 30 and was wrong by a large factor. Commands must paste and work: no
+angle brackets, no placeholders, no backslash continuations, and no line long enough for the
+terminal to break it. That has broken three times.
 
 Rules. Never ssh to the server. One `srun ... --pty /bin/bash` line, then plain commands
 inside. No sbatch. Sessions last at most 4 hours. No `rm` in anything she pastes. No patient
 data anywhere. Do not touch Connectome. Local logs and temp files go on /Volumes/seagate, and
-the laptop may be busy with other jobs, so one heavy local job at a time. Commit or push only
-when she asks, and run git status before saying what is or is not committed, because other
-chats commit from this same folder.
+the laptop may be busy, so one heavy local job at a time. Never give server commands without
+committing and pushing first, and run git status before saying what is or is not committed,
+because other chats commit from this same folder.
 
-Done means: every TBD2, TBD3 and TBD6 number exists and the plan says where.
+Done means: every TBD either has her value written into AC_GRID_TEST_PLAN.md and
+CLIFF_SETTINGS.json, or has her sentence saying it is cut or deferred and why.
 ```
 
 ---

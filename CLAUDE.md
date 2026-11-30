@@ -17,6 +17,32 @@ line, each with its number and unit or "not measured", and one sentence recommen
 It may not carry a value treated as chosen, a count computed at one value, or a next step
 that only exists at one value.
 
+**⛔ An open setting is investigated so she knows which values to choose from.**
+Her words, 2026-11-30: *"IT IS A QUESTION TO INVESTIGATE. If I had all the compute in the
+world, I would test everything in a massive grid. Every single value for TBDs. But I don't so
+the TBDs are some of the places I'm cutting the grid. They need investigation so I know what
+values or ranges to choose from."* So the investigation is real research and gets done
+properly. What it has to end in is a table whose rows are that setting's candidate values and
+whose column is one number that separates them. Before starting anything, say in one sentence
+which open setting the work narrows and to which values.
+
+What fails that test, from this chat's own weeks: a new classifier family, a new axis, a new
+dataset, a literature search widened past the setting's own candidates, a cost measurement of
+something nothing waits on. Each one adds to the grid she is trying to cut. Her reply when it
+happened: *"I AM NOT RUNNING THESE FOR THAE SAKE OF RUNNING THEM"*, and
+*"This process should have taken a few days. It has been taking weeks."*
+
+**⛔ A finished result is read and reported before anything else is started.** No new script,
+search, document or run while a result file sits unread. The TBD6 sweep finished on
+2026-11-28 and was not opened until 2026-11-30, because three new things were built in
+between. Her words: *"This chat was supposed to get me the data I need to make those decisions
+and MOVE ON. It is not happening."* At the start of every reply, if a run has finished, its
+candidate-value table is the first thing in that reply.
+
+**⛔ "Exhaustive" means every value she listed, never a new axis.** Her standing rule is that
+no axis, arm, budget or dataset is cut for compute. That is about covering her candidates in
+full. It is not licence to add candidates, methods or experiments she has not named.
+
 **Build the work, not the choice.** Work she asked for gets built without asking. The open
 setting enters the code as a named input with no default, and a run covers every value she
 listed. If it cannot run until she chooses, the code is finished unrun and the reply names
