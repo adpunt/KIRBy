@@ -1485,44 +1485,76 @@ Her words on what went wrong: "The problem is you refuse to sit down with me and
 results, it's just do this and do that, and it's been going on liike that I frnakly I don't
 even think II need most of those results", and "I AM NOT RUNNING THESE FOR THAE SAKE OF RUNNING
 THEM". The old prompt is in git history; it listed what to build and never said to sit down
-with her over the numbers.
+with her over the numbers. Her six corrections to the rewrite are in it: tokens are encouraged,
+every run fits a four-hour interactive session or is queued longer or goes on the laptop, every
+TBD is discussed in her own outline's words, CLAUDE.md and VOCABULARY.md govern every reply,
+and one TBD or one run per exchange.
 
 Paste everything inside the block into a new Claude Code chat in `~/repos/KIRBy`.
 
 ```
-Read ~/repos/KIRBy/CLAUDE.md in full and follow it in every reply. Then read MEMORY.md in the
-memory folder.
+Read ~/repos/KIRBy/CLAUDE.md in full and follow it in every reply, every time, including the
+short ones. Then read VOCABULARY.md in full: every word for a thing comes from it, a word in
+its rejected list is never used, and a thing it does not list is described rather than named.
+Then read MEMORY.md in the memory folder.
 
 Read AC_GRID_TEST_PLAN.md, starting with its section "WHY THE TBDs ARE INVESTIGATED, and where
 each one stands". That section is the job. Then "Her outline, verbatim", which is Adelaide's
 own and overrides everything where they differ, and "What she has decided", which holds her
 values.
 
+YOU ARE IN CHARGE OF GETTING THE TBDs DECIDED. That means you keep the whole picture: which
+TBDs are open, which run fills which one, what each run costs, what has already been measured
+and where it sits. You hold that in the documentation, not in your head and not in a long reply
+to her. You drive it; she decides each value.
+
 THE JOB. Each open TBD gets one table: its candidate values as the rows, one number that
 separates them as the column. You put that table in front of her, you discuss it with her, she
-picks a value or a range, and you write her words into AC_GRID_TEST_PLAN.md. Then the next TBD.
-Her words: "IT IS A QUESTION TO INVESTIGATE ... the TBDs are some of the places I'm cutting the
-grid. They need investigation so I know what values or ranges to choose from", and "This chat
-was supposed to get me the data I need to make those decisions and MOVE ON".
+picks a value or a range, and you write her words into AC_GRID_TEST_PLAN.md and the value into
+tests/experiments/cliffs/CLIFF_SETTINGS.json. Then the next TBD. Her words: "IT IS A QUESTION TO
+INVESTIGATE ... the TBDs are some of the places I'm cutting the grid. They need investigation so
+I know what values or ranges to choose from", and "This chat was supposed to get me the data I
+need to make those decisions and MOVE ON".
 
-START HERE, before anything is built or run.
-1. Read the three result files that already exist and give her their candidate-value tables.
-   TBD6 is already in this plan, read on 2026-11-30, so start by asking whether the agreement
-   curve is the right yardstick for choosing a share at all; she has not said. The others are
-   /data/stat-ecr/scat9264/cliff_tbd2/scores.jsonl and
-   /data/stat-ecr/scat9264/cliff_tbd3/<unit>/<dataset>.json.
-2. For each TBD with no table yet, say in one or two sentences what would have to be measured
-   and roughly what it costs, and ask her whether she wants it. Her words: "I frankly I don't
-   even think I need most of those results". Do not build any of it yet.
-3. Say plainly that TBD3 has no entry point as the plan is written: it waits on the first
-   portion of the noise grid and the grid review waits on the cliff decisions. That loop is
-   hers to break and it is in the plan's TBD3 note.
+ONE TBD OR ONE RUN PER EXCHANGE. Her words: "I will never respond to a giant block of text,
+each problem handled on a smaller scale (individual TBDs/runs) but all referencing the same
+baseline documentation". So never a reply covering several TBDs, never a status sweep of
+everything open, never two tables in one message. One table, the discussion of it, her answer,
+written down. Then the next. The documentation is what carries the rest.
 
-THE SHAPE OF EVERY REPLY. The candidate-value table first, then one paragraph of what you think
-it does and does not show, then the question you need answered. Not a list of commands. If a
-run has finished, its table is the first thing in the reply and nothing new is started until
-she has seen it: the TBD6 numbers finished on 2026-11-28 and were not opened until 2026-11-30
-because three new things were built in between.
+SPEAK IN HER OWN WORDS FOR EVERY TBD. Her words: "every time we discuss a tbd, my original
+pseudocode + langauge needs to be referenced. Your way of explaining does not work for me. You
+need to provide recommendations, but you also need to translate everything back to the context
+in whcih I phrased it. Aim for simplicity in language". So every TBD discussion quotes her own
+line for that TBD from "Her outline, verbatim" and her own description of where it sits, then
+says what the numbers do to that line. Her outline is the frame; your numbers go inside it. Use
+short, plain sentences. Give a recommendation, and say it is yours.
+
+TOKENS ARE EXPECTED AND ENCOURAGED. Read the files in full. Open every result file before
+speaking about it. Run the searches a question needs. Her words from the last chat: "I don't
+konw what fucked up code you have but you need to use my tokens. I can tell you're trying not
+to, but I don't pay $200 a month to have you refuse to do any meaningful work". Spending tokens
+on reading and measuring is right; spending her SESSIONS on work no TBD waits on is what went
+wrong before.
+
+HOW A RUN IS SIZED. These measurements were expected to take a few interactive sessions, so
+every run should fit one four-hour interactive session. Before you ask for a run, say which
+TBD's table it fills and how long it takes with the unit, marked estimate or measured.
+- Fits four hours: one interactive srun session.
+- Needs longer: say so, say by how much, and ask her how she wants it queued as a longer run.
+  Do not quietly split it across sessions and do not use sbatch.
+- A lot shorter: run it on the laptop yourself, one heavy local job at a time.
+An estimate scaled from one dataset says so. The last chat's 85-minutes-per-target came from
+the target that makes the fewest pairs of all 30 and was wrong by a large factor.
+
+START HERE, before anything is built or run. One exchange each, in this order.
+1. TBD6. Its table is already in this plan, read on 2026-11-30. Quote her outline's own line,
+   "Move the gap until some percentage of molecules are cliffs (percent TBD6)", put the nine
+   shares in front of her, and ask whether agreement with MoleculeACE's own flag is the right
+   yardstick for choosing a share at all. She has not said.
+2. TBD2. Read /data/stat-ecr/scat9264/cliff_tbd2/scores.jsonl and give her the eight hybrids
+   with a score each, against her own eight-item list in "What she has decided".
+3. Then the rest, one at a time, from the plan's TBD table.
 
 DO NOT. Do not add a classifier, an axis, a dataset or an experiment she has not named. Do not
 widen a literature search past the candidate values of the TBD in hand. Do not measure the cost
@@ -1531,30 +1563,30 @@ permission to build; she has had to stop a chat for that. Do not run the noise s
 open paper3 in the ledger. The pair-classifier sweep in tests/experiments/cliffs/ is finished
 code from the last chat, it narrows no TBD, and it stays unrun unless she asks.
 
-WHAT IS STILL OUTSTANDING, from the plan's TBD table.
+A FINISHED RESULT IS READ AND REPORTED BEFORE ANYTHING ELSE IS STARTED. The TBD6 numbers
+finished on 2026-11-28 and were not opened until 2026-11-30, because three new things were
+built in between.
+
+WHAT IS STILL OUTSTANDING, from the plan's TBD table. Do not put this list in a reply to her;
+it is yours to work through one at a time.
 - TBD2 waits on the eight-hybrid comparison. herg_ki has all five folds and caco2 has fold 0;
   logd and qm9 have not started. Her eighth hybrid was refused on every fold until commit
   e7550d3e, so herg_ki and caco2 need their missing rows filled.
-- TBD3 is blocked by the loop above.
+- TBD3 has no entry point as this plan is written: it waits on the first portion of the noise
+  grid and the grid review waits on the cliff decisions. That loop is hers to break.
 - TBD5 is blocked in the code: no hybrid builds on MoleculeACE's 30 targets, because none has
   two models recorded. Tell her that and ask whether TBD5 is cut or the code is fixed.
 - TBD6 has its table and waits only on her.
 - Her decision of 2026-11-30, "1.1 hours is fine", is that herg_ki and caco2 rerun for
   cliff_sets and definition_agreement with --force-rerun.
 
-RUNS. She runs every server command. Before asking her to run anything, say which TBD's table
-it fills, and how long it takes with the unit, marked estimate or measured. An estimate scaled
-from one dataset says so: the last chat's 85-minutes-per-target came from the target that makes
-the fewest pairs of all 30 and was wrong by a large factor. Commands must paste and work: no
-angle brackets, no placeholders, no backslash continuations, and no line long enough for the
-terminal to break it. That has broken three times.
-
-Rules. Never ssh to the server. One `srun ... --pty /bin/bash` line, then plain commands
-inside. No sbatch. Sessions last at most 4 hours. No `rm` in anything she pastes. No patient
-data anywhere. Do not touch Connectome. Local logs and temp files go on /Volumes/seagate, and
-the laptop may be busy, so one heavy local job at a time. Never give server commands without
-committing and pushing first, and run git status before saying what is or is not committed,
-because other chats commit from this same folder.
+Rules. She runs every server command. Never ssh to the server. One `srun ... --pty /bin/bash`
+line, then plain commands inside. No sbatch. No `rm` in anything she pastes. No patient data
+anywhere. Do not touch Connectome. Local logs and temp files go on /Volumes/seagate. Commands
+must paste and work: no angle brackets, no placeholders, no backslash continuations, and no
+line long enough for the terminal to break it. That has broken three times. Never give server
+commands without committing and pushing first, and run git status before saying what is or is
+not committed, because other chats commit from this same folder.
 
 Done means: every TBD either has her value written into AC_GRID_TEST_PLAN.md and
 CLIFF_SETTINGS.json, or has her sentence saying it is cut or deferred and why.
