@@ -226,3 +226,83 @@ sources disagree on it.
 - Any concrete C value.
 - A minimum number of pairs per target for a usable model.
 - Any head-to-head test of one model per target against one model across targets.
+
+---
+
+# How many pairs each target makes, measured 2026-11-30
+
+Not literature. This is a measurement on the laptop over the 30 MoleculeACE CSVs in
+`/Volumes/seagate/moleculeace_benchmark`, by `cliff_pairs.build_pairs`, which is RDKit's
+`rdMMPA` with one cut. Nothing was fitted. Full table in
+`/Volumes/seagate/claude_tmp/pair_counts.json`.
+
+**Why it is here.** The pair-classifier sweep's cost was estimated at about 85 minutes per
+target from one target, CHEMBL4203_Ki. That target turns out to make the FEWEST pairs of all
+30, so the estimate was the cheapest case and not a typical one. The sweep was started on the
+server on 2026-11-30 and stopped on the first target for this reason.
+
+One row is one target. `pairs` counts pairs of molecules sharing a core and differing in one
+substituent, at `MAX_SUBSTITUENT_SHARE = 0.5`.
+
+| target | molecules | pairs | molecules in a pair | seconds to build |
+|---|---|---|---|---|
+| CHEMBL4203_Ki | 731 | 897 | 415 | 2.3 |
+| CHEMBL262_Ki | 856 | 1,967 | 602 | 3.1 |
+| CHEMBL1871_Ki | 659 | 2,108 | 491 | 2.5 |
+| CHEMBL238_Ki | 1,052 | 3,538 | 880 | 4.0 |
+| CHEMBL2034_Ki | 750 | 3,938 | 659 | 3.6 |
+| CHEMBL218_EC50 | 1,031 | 4,755 | 893 | 6.5 |
+| CHEMBL2047_EC50 | 631 | 4,918 | 561 | 4.1 |
+| CHEMBL231_Ki | 973 | 5,872 | 830 | 4.7 |
+| CHEMBL237_EC50 | 955 | 6,728 | 791 | 5.9 |
+| CHEMBL3979_EC50 | 1,125 | 7,936 | 1,016 | 9.6 |
+| CHEMBL228_Ki | 1,704 | 8,148 | 1,493 | 7.2 |
+| CHEMBL4005_Ki | 960 | 8,753 | 907 | 5.0 |
+| CHEMBL287_Ki | 1,328 | 8,768 | 1,133 | 5.3 |
+| CHEMBL4616_EC50 | 682 | 9,025 | 559 | 4.5 |
+| CHEMBL239_EC50 | 1,721 | 13,011 | 1,615 | 13.8 |
+| CHEMBL236_Ki | 2,598 | 16,424 | 2,047 | 14.2 |
+| CHEMBL204_Ki | 2,754 | 16,973 | 2,517 | 18.8 |
+| CHEMBL235_EC50 | 2,349 | 17,228 | 2,181 | 20.3 |
+| CHEMBL2147_Ki | 1,456 | 19,734 | 1,198 | 5.5 |
+| CHEMBL1862_Ki | 794 | 20,234 | 635 | 3.3 |
+| CHEMBL237_Ki | 2,603 | 22,083 | 2,197 | 14.3 |
+| CHEMBL4792_Ki | 1,471 | 22,459 | 1,407 | 6.1 |
+| CHEMBL233_Ki | 3,142 | 22,576 | 2,653 | 19.0 |
+| CHEMBL219_Ki | 1,865 | 24,364 | 1,640 | 8.6 |
+| CHEMBL244_Ki | 3,097 | 31,148 | 2,927 | 21.7 |
+| CHEMBL214_Ki | 3,317 | 35,992 | 2,999 | 18.6 |
+| CHEMBL264_Ki | 2,862 | 38,229 | 2,668 | 12.9 |
+| CHEMBL2835_Ki | 615 | 54,482 | 593 | 5.6 |
+| CHEMBL2971_Ki | 976 | 55,204 | 803 | 7.0 |
+| CHEMBL234_Ki | 3,657 | 71,955 | 3,310 | 22.9 |
+
+Lowest 897 pairs, median 14,717, highest 71,955. Building the pairs is cheap everywhere, 2.3
+to 22.9 seconds a target, 4.6 minutes for all 30.
+
+**The pair count does not follow the molecule count.** CHEMBL2835_Ki has 615 molecules, the
+fewest of the 30, and makes 54,482 pairs. CHEMBL4203_Ki has 731 molecules and makes 897. How
+many molecules share a core is a property of how the target's series were made, not of its
+size, so a cost estimate taken from one target carries no information about another.
+
+**What this costs the matched molecular pair kernel.** `cliff_classifiers.mmp_kernel` builds
+five pair-by-pair matrices, so its memory and its time both grow with the square of the pair
+count. One float64 matrix at the three points above:
+
+| pairs | one matrix | five matrices |
+|---|---|---|
+| 897 | 6 MB | 32 MB |
+| 14,717 | 1.6 GB | 8.1 GB |
+| 71,955 | 38.6 GB | 193 GB |
+
+The support vector machine then fits on that matrix 16 times, five penalty values over three
+inner folds plus one final fit, and a support vector machine on a precomputed kernel costs
+between the square and the cube of the training pair count. That happens once per potency
+cutoff, per label rule, per fold: 20 times per target. The kernel is therefore out of reach at
+the top of this table on the server's 64 GB, and its cost at the median is not measured.
+
+**Not measured, and needed before the sweep is scoped:** the seconds one matched molecular
+pair kernel fit takes at a known pair count, and the same for the twin network and the pair
+vector models, which grow linearly in the pair count rather than with its square. Her decision
+of which targets the sweep covers waits on those numbers, and none of TBD2, TBD3 or TBD6 waits
+on any of it.
