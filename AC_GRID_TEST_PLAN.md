@@ -146,6 +146,17 @@ Noise and cliff experiments only.
 Her words on the split: "the main set of hybrids don't need to run over those 6, the
 distance and two binary options can be restricted to noise/cliff experiments".
 
+**Her eighth hybrid never built until 2026-11-30, and herg_ki and caco2 are being redone.**
+The similarity search on binary input only, her eighth, was refused on every fold of herg_ki
+and caco2 by `build_fold_hybrid`, which raises when a recipe searched under the similarity
+objective is handed a model or a metric function. `definitions.restricted_hybrids` passed a
+metric function on every branch. Fixed in commit `e7550d3e`; the ten refusals are in
+`/data/stat-ecr/scat9264/cliff_tbd2/herg_ki__refused.json`, read 2026-11-28. The same function
+builds the hybrids the cliff definitions read, so `cliff_sets` and `definition_agreement`
+covered four restricted hybrids on herg_ki and caco2 where they should have covered six. Told
+that redoing both datasets costs about 1.1 hours plus herg_ki's unmeasured time, her decision
+of 2026-11-30 was: "1.1 hours is fine". Both datasets therefore rerun with `--force-rerun`.
+
 ### TBD2, the set of representations: partly decided
 
 In the set, her words.
