@@ -180,7 +180,10 @@ EXP_ID = 'n46_structure_specific_fixes'
 RESULT_LAYOUT = 'structure_fixes_2026-11-02'
 
 NOISE_DRAWS = (0, 1, 2)
-MODEL_INPUTS = ('base_1', 'hybrid')  # Adelaide, 2026-11-04: "okay then the cut to all"
+# base_2 cut (Adelaide, 2026-11-04: "okay then the cut to all"); the second
+# hybrid added 2026-12-01 (Adelaide: "let's add second hybrid to that list, for
+# everything. Considering those were the results").
+MODEL_INPUTS = ('base_1', 'hybrid', 'hybrid__general2')
 
 # The passes swept after the decided kinds. Each injects its own structure or
 # reads one the loader carries.

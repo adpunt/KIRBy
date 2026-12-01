@@ -22,7 +22,7 @@ other hybrids are not covered by that cut and are open (section 3).
 | What | Decision | Her words |
 |---|---|---|
 | Put-back and controls | Results first, then the checks only for what she chooses (wording below) | "First the results, then the checks for what I need" |
-| Configurations | `base_1` and `hybrid`; `base_2` goes | "Lets do this: base_1 and hybrid only" |
+| Configurations | `base_1` and `hybrid`; `base_2` goes. Superseded 2026-12-01: the second hybrid joins the list in all five experiments | "Lets do this: base_1 and hybrid only"; then 2026-12-01 "let's add second hybrid to that list, for everything. Considering those were the results" |
 | Repetitions | Stay at 3 per non-zero level (1 under censoring) | "Don't modify the draws thats legit" |
 | Repeated runs | The same thing must not run more than once | "just make sure the same thing doesn't get run multiple times. This should have never been the case" |
 | Time flags | Add them | "Yes add time flags" |
@@ -114,9 +114,10 @@ to the cliff grid." Comes next, after this document. Related, in `AC_GRID_TEST_P
   results.
 
 ### Smaller questions, one per line
-- Whether n43 keeps `hybrid__general2` and `weighted_hybrid`, and n47 keeps `hybrid__general2`.
-  The noise condition cuts and the cut of the second base representation (`base_2`) are decided for all five (section 1).
-  Goes to the handoff that combines this with the cliff noise grid (Adelaide, 2026-11-05: "this needs to be pushed off to the handoff").
+- `hybrid__general2`, the second hybrid, is decided for all five (Adelaide, 2026-12-01:
+  "let's add second hybrid to that list, for everything. Considering those were the results").
+  So is the cut of the second base representation, `base_2`, and the noise condition cuts
+  (section 1). Still open: whether n43 keeps `weighted_hybrid`.
 - Which results get the variant cleanups run. She chooses after seeing the standard cleanup run's scores.
 - What to do with `gp_smooth`, which goes to the review.
 - Every regression dataset's count is in `AC_GRID_TEST_PLAN.md` section N5 (recounted 2026-11-07).

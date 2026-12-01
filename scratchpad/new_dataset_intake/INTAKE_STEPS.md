@@ -54,13 +54,20 @@ are of N.
 
 The smallest set anything trains on is 40.96% of N; the smallest set anything is scored
 on is 10.24% of N.
-- These experiments run only outer folds 0 to 2 unless the dataset is on a named list:
-  c05, c06, c07, c10, c13, c15, c23, c33, n15, n26 (`OUTER_FOLDS_RUN`,
-  tests/experiments/_shared.py).
+- Every new dataset runs all 5 outer folds. This is not a question at intake. Adelaide,
+  2026-11-28: "it should always be 5". The code does not do this yet: experiments on
+  the list c05, c06, c07, c10, c13, c15, c23, c33, n15, n26 (`OUTER_FOLDS_RUN`,
+  tests/experiments/_shared.py) run only outer folds 0 to 2, unless the dataset is in
+  `ALL_FOLDS_DATASETS` in the same file. Each new dataset is added to
+  `ALL_FOLDS_DATASETS` when it is built.
 - The meta-learner's inner folds and minimum rows come from RUN_SETTINGS.json, with no
   default in the code. Values not checked.
 - Every split is group-aware, and the code refuses to split with no groups. A dataset with
   no natural groups needs groups defined at intake.
+- No dataset changes the split code. Adelaide, 2026-11-30: "No dataset should modify the
+  split code. The question is how the groups for the split are made." Intake decides
+  only the groups: which samples must stay together, translated from the authors' own
+  splitting technique.
 
 The ratios are fixed and N is chosen per dataset, as for QM9. This differs from the
 authors' original papers in three ways (Adelaide, 2026-11-27):
@@ -187,6 +194,8 @@ Yes, with two limits. Adelaide, 2026-11-27: "we'll call that a yes and move on".
   multiple rounds".
 - Tasks are 5, 6 and 7 rounds, each run separately. Adelaide, 2026-11-26: "yes 5, 6, and 7
   is good".
+- Metric: accuracy, as in every published single-pair result; real and random pairs are
+  equally common. Adelaide, 2026-11-28: "accuracy looks good, proceed".
 
 ### 2. Train and test
 
@@ -196,7 +205,18 @@ Yes, with two limits. Adelaide, 2026-11-27: "we'll call that a yes and move on".
 - 5 folds, each a fresh train set and test set from its own seed. Adelaide, 2026-11-26:
   "Yes 5 folds like th others"; 2026-11-20: "Just make sure future splits will work this
   way and its good".
-- Open: the training and test sizes.
+- N = 1,250,000 pairs per number of rounds. Each outer fold trains on 1,000,000 (Benamira's
+  training size) and is scored on 250,000. Adelaide, 2026-11-30: "1,250,000 - that seems
+  good".
+- Seconds per fit, local Mac, 8 cores, 6 rounds, raw 64-bit view, measured 2026-11-28
+  (/Volumes/seagate/speck_timing/results.jsonl). At 100,000 pairs: default rf 4.79,
+  xgboost 1.31, lightgbm 0.67, Benamira LightGBM 8.02, Benamira random forest 4.94; default
+  dnn 1.6 per epoch; Benamira MLP 12.12 for 20 epochs; Ebrahimi MLP 35.36 for 10 epochs.
+  At 1,000,000 pairs, extrapolated as ten times these. Reference, logd ecfp4 (5,028
+  molecules x 2,048 features): trees 1.3, dnn 11.2.
+- On the local Mac, torch crashes when loaded in the same process as lightgbm or xgboost
+  (not checked further); each timed fit ran in its own process.
+- Open: groups, and how the 5 folds are drawn.
 
 ### 3. Results and room
 
@@ -262,6 +282,17 @@ Not started. Adelaide, 2026-11-20: "we'll start that later".
 
 ## Part 3. LSST (UEA archive; Middlehurst et al. 2026, aeon-toolkit/multiverse)
 
+### 0. Does the problem map onto KIRBy?
+
+Approved by Adelaide 2026-11-28 ("sounds good").
+- Yes, closer to real estate than to financial forecasting. One sample is one light
+  curve of fixed size, 6 bands x 36 brightness values, with one class label.
+- The best published methods compute features, then fit an ordinary model: tsfresh
+  into rotation forest 0.7040; catch22 into random forest 0.6679.
+- It maps badly on the kernel views: ROCKET (20,000 features), MultiRocket (49,728)
+  and Hydra. Every paper fits a linear model on them, never a tree ensemble. A small
+  feature budget or a per-feature importance means little on them.
+
 ### 1. Source
 
 - Code: github.com/aeon-toolkit/multiverse, commit adc21c1, which builds every classifier
@@ -280,6 +311,15 @@ Not started. Adelaide, 2026-11-20: "we'll start that later".
   4. FreshPRINCE has two scores in Multiverse's own files: 0.7028 (1,733 of 2,466 test
      curves) in accuracy_mean.csv and 0.7040 (1,736) in its own file.
 - Script: tests/experiments/benchmarks/b12_lsst_published.py.
+- How LSST becomes KIRBy input. Approved by Adelaide 2026-11-28 ("sounds good").
+  - One row: one light curve. Label: its class, 14 classes. Tasks: one.
+  - Train and test: 2,459 training and 2,466 test curves.
+  - Folds: 5, as agreed in step 2.
+  - Metric: accuracy, higher is better.
+  - Checked against KIRBy: find_best_hybrid takes metric='accuracy' with
+    task_type='classification' and has code for more than 2 classes; not run on 14
+    classes. The LSST entry in tests/experiments/screen/datasets.py lists only the
+    default split, so it does not match the 5 folds.
 
 ### 2. Train and test
 
@@ -293,11 +333,27 @@ Not started. Adelaide, 2026-11-20: "we'll start that later".
 - Further splitting for Papers 2 and 3, agreed by Adelaide 2026-11-20 ("That sounds good
   for step 2, write that up"): pool all 4,925 curves; within each class, deal the curves
   at random into 5 equal folds. This copies how the files were made (each class cut at
-  random), with 5 parts instead of 2. About 985 test curves per fold; the smallest class
-  (14 curves) gets 2 or 3 per fold.
+  random), with 5 parts instead of 2. About 985 test curves per fold. Adelaide,
+  2026-11-28: "I want the published splitting technique."
+- All 5 outer folds run (Part 1). LSST is added to ALL_FOLDS_DATASETS when built.
+- Checked 2026-11-28 on lsst.npz in its stored row order, with cv_split's settings:
+  - Outer folds: every class with 47 or more curves is within 3 curves of its even share
+    in every fold. The smallest class, 53 (14 curves), gets 1, 4, 3, 4 and 2 test curves
+    across the 5 folds, not the even 2 or 3.
+  - Inner folds of the search: also StratifiedGroupKFold for classification.
+  - Hybrid-building split (internal_holdout_split, src/kirby/hybrid.py) and DNN
+    early-stopping split (src/kirby/models/_es_split.py): not stratified (GroupKFold and
+    GroupShuffleSplit). Class 53 still gets 1 to 3 curves in each; class 64 gets 5 to 8.
 - Code: the Papers fold function, cv_split in tests/experiments/_shared.py
   (StratifiedGroupKFold, shuffle, seed 42), with every curve given its own group number
   by LSST's loader. No new splitting code. The loader is not written yet.
+- Groups: one group per curve. Approved by Adelaide 2026-11-30 ("Then yes"), on condition
+  the framework handles it. Checked 2026-11-30 by calling KIRBy's own split functions
+  with 4,925 groups: cv_split gives 5 outer folds of 985 test curves; the search's inner
+  splitter is StratifiedGroupKFold with 5 folds of 788; the hybrid-building split gives
+  3,152 and 788; the DNN early-stopping split runs (2,016 and 505). None refused or
+  warned.
+- Step 2 done, 2026-11-30.
 
 ### 3. Results and room
 

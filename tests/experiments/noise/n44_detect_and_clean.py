@@ -16,27 +16,32 @@ fit on the clean training labels. `method` is "<detector>/<cleanup>";
 own setting (flag share, strength, ...) and, for a neighbour detector or
 cleanup, the kept neighbour setting.
 
-THE THREE CHAINS (author's decision 2026-10-30, handoff section 8). For each
-model and fold:
+WHAT THE MODEL IS FITTED ON, PAIRED WITH WHAT THE DETECTOR READS (author's
+decision 2026-10-30, handoff section 8; the fourth added 2026-12-01 with the
+second hybrid). For each model and fold:
   1. model on a base representation, detector in that same representation:
      the reference.
-  2. model on the base representation, detector in the hybrid: against 1,
-     does the hybrid make a better detector.
-  3. model on the hybrid, detector in the hybrid: the best achievable;
+  2. model on the base representation, detector in the first hybrid: against
+     1, does the hybrid make a better detector.
+  3. model on the first hybrid, detector in the same: the best achievable;
      against 1, does the hybrid improve prediction under noise, cleaning
      included.
+  4. model on the second hybrid, detector in the same: the same question as 3
+     for the model's second-best hybrid.
 A cleanup hands back labels, weights or a keep mask over the training
 molecules, none of which carries features, so a cleaned set made in the hybrid
 space trains the base-representation model as it is (_transfer). The base
 representation is the model's best single representation from the per-fold
-search (base_1; Adelaide, 2026-11-04: "base_1 and hybrid only"); the hybrid is
-that search's first general
+search (base_1); the hybrids are that search's first and second general
 hybrid, rebuilt from the damaged labels (noise_helpers.fold_model_inputs).
-hybrid__general2 is not fitted here: the decision names one hybrid.
+The second hybrid was added on 2026-12-01 (Adelaide: "let's add second hybrid
+to that list, for everything. Considering those were the results"), replacing
+her 2026-11-04 "base_1 and hybrid only".
 
 THE LOOPS, outermost first: condition (noise_helpers.sweep_conditions), fold
 (noise_outer_folds, all 5: author 2026-10-30), level, draw (3 per non-zero
-level, 1 under censoring, level 0 once), model, model input (base_1, hybrid),
+level, 1 under censoring, level 0 once), model, model input (base_1, hybrid,
+hybrid__general2),
 detector space (own; hybrid for a base input), detector, cleanup,
 cleanup setting, neighbour setting where read.
 
@@ -183,8 +188,10 @@ RESULT_LAYOUT = 'three_chains_2026-10-30'
 
 NOISE_DRAWS = (0, 1, 2)
 
-# The model inputs fitted: the two base representations and one hybrid.
-MODEL_INPUTS = ('base_1', 'hybrid')
+# The model inputs fitted. Adelaide, 2026-12-01: "let's add second hybrid to
+# that list, for everything. Considering those were the results", replacing her
+# 2026-11-04 "base_1 and hybrid only".
+MODEL_INPUTS = ('base_1', 'hybrid', 'hybrid__general2')
 # WHICH CLIFF DEFINITIONS THE SECOND RUN PUTS BACK. Every definition the cliff
 # study builds (tests/experiments/cliffs/definitions.py, under
 # CLIFF_SETTINGS.json), named by its key, or "all" of them. Until 2026-11-09
@@ -302,6 +309,9 @@ def second_run_wants(spec, dataset, condition, detector, cleanup):
             return True
     return False
 HYBRID_INPUT = 'hybrid'
+# Every hybrid input. A hybrid input's detector reads that same hybrid and
+# nothing else; only a base input also gets a detector in the first hybrid.
+HYBRID_INPUTS = ('hybrid', 'hybrid__general2')
 
 # The cleanup settings. One grid for every flag-reading cleanup (n07.FLAG_SHARES,
 # n31, n32, n41 all sweep it); strengths per cleanup from n25.STRENGTHS and the
@@ -1389,7 +1399,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                     # the detector spaces: the model's own, and the hybrid
                     # for a base input
                     spaces = {'own': _Space('own', X_tr, X_va, u)}
-                    if mi != HYBRID_INPUT and HYBRID_INPUT in ins:
+                    if mi not in HYBRID_INPUTS and HYBRID_INPUT in ins:
                         spaces['hybrid'] = _Space('hybrid', ins[HYBRID_INPUT][0],
                                                   ins[HYBRID_INPUT][1], u)
                     targets_by_space = {}
@@ -1478,8 +1488,12 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
         'models_without_sample_weight': [m for m in models if not takes_weight[m]],
         'model_inputs': list(MODEL_INPUTS),
         'chains': {'1': 'model on base_1, detector in the same (dspace=own)',
-                   '2': 'model on base_1, detector in the hybrid (dspace=hybrid)',
-                   '3': 'model on the hybrid, detector in the hybrid (model_input hybrid, dspace=own)'},
+                   '2': 'model on base_1, detector in the first hybrid (dspace=hybrid)',
+                   '3': 'model on the first hybrid, detector in the same '
+                        '(model_input hybrid, dspace=own)',
+                   '4': 'model on the second hybrid, detector in the same '
+                        '(model_input hybrid__general2, dspace=own); added '
+                        '2026-12-01 with the second hybrid'},
         'detectors': {'registry': list(REGISTRY_DETECTORS),
                       'residual': list(RESIDUAL_DETECTORS),
                       'n41': list(N41_DETECTORS),

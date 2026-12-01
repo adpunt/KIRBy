@@ -164,8 +164,14 @@
  "hybrid_overlap_cutoffs": "all",
  "target_cliff_shares": "all",
  "train_cliff_model_on_moleculeace": true,
- "outlier_detection_methods": null,
- "label_handling_methods": null,
+ "outlier_detection_methods": [
+  "neighbor_residual"
+ ],
+ "label_handling_methods": [
+  "remove",
+  "oof_smooth",
+  "label_smooth"
+ ],
  "outlier_shares": "all",
  "definition_scope": [
   "per_fold"
@@ -181,5 +187,6 @@
  "pair_classifier_kinds": "all",
  "pair_vector_models": "all",
  "pair_training_scope": "all",
- "error_by_cliff_status_model_inputs": null
+ "error_by_cliff_status_model_inputs": null,
+ "_outlier_and_label_methods_are_for_testing_only": "Adelaide, 2026-12-01: 'yes I like these but they are ONLY to be used for testing'. These three pairs test TBD6 through cliff_aware_cleanup. They were read from the fold-0 noise results of 2026-10-10b under outliers at level 1 (AC_GRID_TEST_PLAN.md, TBD6). Her M and her L for Paper 3 come from the standard cleanup run, which has not run."
 }

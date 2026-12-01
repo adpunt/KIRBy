@@ -354,13 +354,19 @@ opig_moleculeace_cliff_check
 
 - Noise grid decisions of 2026-11-04 (noise conditions cut, the first base representation and the hybrid only, checks after
   results) are in `PAPER_3_NOISE_EXPERIMENTS.md`. Checked in the code 2026-11-17: the three
-  cut noise conditions are `noise_helpers.PAPER3_CUT_CONDITIONS` (commit 031f4535), `MODEL_INPUTS` is
-  `('base_1', 'hybrid')` in n44, n45 and n46, and `noise_helpers.level0_owner` with the
+  cut noise conditions are `noise_helpers.PAPER3_CUT_CONDITIONS` (commit 031f4535), and
+  `noise_helpers.level0_owner` with the
   variant cleanups run under `KIRBY_N44_SECOND_RUN` are in commit b497ba42. The ledger units that run
   the full noise grid, `PAPER3_FULL_GRID_NOISE` in `tests/experiments/papers/plan.py`, are
   uncommitted edits, as is the time recording in n15, n20, n36 and the two cliff experiments.
+  The inputs changed on 2026-12-01 (Adelaide: "let's add second hybrid to that list, for
+  everything. Considering those were the results"): `MODEL_INPUTS` is now
+  `('base_1', 'hybrid', 'hybrid__general2')` in n44, n45 and n46, n43 and n47 already carried
+  the second hybrid, and the cut of the second base representation stands. Any n43 to n47
+  result or checkpoint written before that date has a different input list in its
+  fingerprint, so it does not resume.
   Open per `PAPER_3_NOISE_EXPERIMENTS.md`: the grid review, whether n43 keeps
-  `hybrid__general2` and `weighted_hybrid` and n47 keeps `hybrid__general2`, and whether the
+  `weighted_hybrid`, and whether the
   second-base cut also covers the spaces, which still include `base_2`
   (`similarity_space.GROUP_SPACES`).
 - s09 — has never run; no folder exists. It fits nothing and assembles the per-fold

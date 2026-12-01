@@ -141,8 +141,10 @@ if errors.d:
         print(f'    {k}: {v["count"]}x {v["first"][:160]}')
 check(len(errors.d) <= 3, f'{len(errors.d)} distinct errors (3 or fewer)')
 
-# Adelaide's decisions of 2026-11-04 (PAPER_3_NOISE_EXPERIMENTS.md section 1)
-check(dc.MODEL_INPUTS == ('base_1', 'hybrid'), 'model inputs are base_1 and hybrid')
+# Adelaide's decisions of 2026-11-04 and 2026-12-01
+# (PAPER_3_NOISE_EXPERIMENTS.md section 1)
+check(dc.MODEL_INPUTS == ('base_1', 'hybrid', 'hybrid__general2'),
+      'model inputs are base_1, hybrid and hybrid__general2')
 _reg = {'task_type': 'regression', 'labels': list(range(100)), 'reps': {},
         'smiles': [str(i) for i in range(100)]}
 os.environ['KIRBY_NOISE_PROMOTE'] = 'n44'

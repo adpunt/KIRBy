@@ -176,7 +176,9 @@ RESULT_LAYOUT = 'na_2026-11-02'
 NOISE_DRAWS = (0, 1, 2)
 
 # n09's feature spaces (handoff section 8) without base_2. Adelaide, 2026-11-04:
-# "okay then the cut to all". hybrid__general2 and weighted_hybrid are open
+# "okay then the cut to all". The second hybrid is decided in: Adelaide,
+# 2026-12-01, "let's add second hybrid to that list, for everything.
+# Considering those were the results". weighted_hybrid is still open
 # (PAPER_3_NOISE_EXPERIMENTS.md section 3).
 FIT_SPACES = tuple(s for s in n09.FIT_SPACES if s != 'base_2')
 WEIGHTED_SPACE = n09.WEIGHTED_SPACE

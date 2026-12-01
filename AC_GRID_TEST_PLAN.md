@@ -168,6 +168,22 @@ One fact to read beside it, not a recommendation: MoleculeACE's own flag covers 
 48,714 molecules across the 30 targets, which is 38.7 per cent. So the peak at 40 per cent is
 partly the share matching theirs, and the number at 40 is not independent of that.
 
+**Read per target on 2026-12-01, after her question "the values differ by dataset/model, so
+that median value isn't telling me anything".** Her worry holds. On every one of the 30 targets
+the share that agrees best with their flag is the share nearest their flag's own rate on that
+target, which runs from 8.8 per cent (CHEMBL4203_Ki, best share 10) to 54.0 per cent
+(CHEMBL4792_Ki, best share 45). The median above therefore measures the mix of targets in
+MoleculeACE and cannot choose a share. Nothing is fitted in this run; a cliff share is a
+definition.
+
+Also found 2026-12-01: her own definitions (her five coefficients on the ten MoleculeACE
+representations) ran on 15 of the 30 targets, because `/Volumes/seagate/moleculeace_reps/`
+holds representation files for 15. Every row of the table above is MoleculeACE's own rule with
+the gap moved. On the 15 targets with representations, her best definition reaches a Matthews
+of 0.441 to 0.673, and its best share is 30 to 45 per cent on 14 of the 15 and 5 per cent on
+CHEMBL4203_Ki. Script for both readings: `scratchpad/cliff_tbd6/per_target.py` (not yet
+written to disk; the numbers were computed inline this session).
+
 ### ⛔ TBD3 has no entry point as this file is written
 
 The open list below says "TBD3: the cutoff and its scope. Chosen from the first portion of the
@@ -627,6 +643,48 @@ The resume key was fixed on 2026-11-07, so a re-run no longer needs `--force-rer
 partial file records which settings each target's row was computed under, a row from other
 settings is recomputed, and the run prints how many rows it refused to reuse.
 
+### Her decisions of 2026-12-01, her words
+
+On what the MoleculeACE agreement measures: "Does the statistic you gave me test the scenario
+which I actually care about?" Answer given: no. Then: "So this is one of two things you need to
+check. You also need to test the other scenario." The other scenario is her test three, D, D' and
+D'', `cliff_aware_cleanup.py`, which waits on M, L and the model inputs.
+
+On M and L for that test: "Just take the top 3 pairs of detector/cleanup method and test with
+those. Just look at the top scores and use those configurations", and then: "yes I like these but
+they are ONLY to be used for testing". The three pairs, read from the fold-0 noise results in
+`/Volumes/seagate/kirby_results_2026-10-10b/noise/` (n07, n23, n24, n25, n32, n41) under
+outliers at level 1, where a pair beat the untreated score on Caco-2 (0.2643 against 0.2770
+RMSE), LogD (0.5389 against 0.5487) and QM9 (0.4770 against 0.4823); under gaussian at level 1
+no pair beat the untreated score on any of the four datasets. The rows are fold 0, older code,
+several a single repetition.
+
+- M `neighbor_residual`, L `remove`
+- M `neighbor_residual`, L `oof_smooth`
+- M `neighbor_residual`, L `label_smooth`
+
+Written into `CLIFF_SETTINGS.json` as `outlier_detection_methods` and `label_handling_methods`,
+with a note that they are for testing only. Her real M and L come from the standard cleanup run.
+`activity_cliff_aware` was the top detector on Caco-2 and QM9 under gaussian and is left out
+of the three (Claude's recommendation, accepted) because it already reads cliffs.
+
+Then, on the inputs: "Look at the results, find the best configurations - that includes model +
+rep", and "I need to set 5 'configurations' or whatever you want to call them ... the particular
+setup. This isn't going in the paper, this is to determine a value." The five setups put to her,
+each the best cleaned RMSE for its dataset and noise condition at level 1, fold 0, controls and
+put-back rows left out:
+
+1. hERG Ki, outliers: dnn on the second hybrid, `activity_cliff_aware`, delete the flagged 5 per cent. 0.7291 to 0.6496.
+2. hERG Ki, gaussian: svm on the second hybrid, `activity_cliff_aware`, move the label toward the prediction. 0.6750 to 0.6289.
+3. LogD, outliers: dnn on the second hybrid, `neighbor_residual`, move the label toward its out-of-fold prediction. 0.5844 to 0.5389.
+4. QM9, outliers: dnn on the second hybrid, no detector, shrink the 10 per cent of labels with the largest error. 0.5287 to 0.4837.
+5. QM9, gaussian: dnn on the second hybrid, `activity_cliff_aware`, move the label toward the prediction. 0.5468 to 0.5033.
+
+On the two versions of the D, D', D'' test (labels as delivered in `cliff_aware_cleanup.py`;
+added noise in n44's variant cleanups run): "Yes try both - but just try it across different
+levels of noise, one being no noise added". So the five setups run at every noise level the
+dataset gets, level 0 among them.
+
 ### What it still will not settle
 
 A larger share scores better partly because it moves her base rate toward their 38.7 per
@@ -933,7 +991,10 @@ this part is a scientific result, and nothing here recommends a value.
 One line is one decision, with her words.
 
 - Results first, checks after: "First the results, then the checks for what I need".
-- Inputs of the configurations in n44: "Lets do this: base_1 and hybrid only".
+- Inputs of the configurations in n44: "Lets do this: base_1 and hybrid only". Superseded on
+  2026-12-01: "let's add second hybrid to that list, for everything. Considering those were the
+  results". So n43, n44, n45, n46 and n47 all fit the first base representation, the first
+  hybrid and the second hybrid, and the cut of the second base representation stands.
 - Second base representation, all five experiments: "okay then the cut to all".
 - Three noise conditions cut, all five: "Yes cut the noise from all". Those are `dense_oofmse`,
   `hetero_hidden` and `sparse_dprime_up_p10`.
@@ -1067,7 +1128,8 @@ hybrid is. Tanimoto runs only on ECFP4 and only on the larger grid, and Dice run
 TBD1 has five coefficients and TBD2 has eight hybrids. So her "restricted to noise/cliff
 experiments" adds settings the code does not hold yet.
 
-**6. Which hybrids a model is fitted on.** n44 fits `base_1` and `hybrid`. Her
+**6. Which hybrids a model is fitted on.** n44 fits `base_1`, `hybrid` and, since her
+decision of 2026-12-01, `hybrid__general2`. Her
 "restricted to noise/cliff experiments" does not say whether a binary hybrid is the input of a configuration,
 a neighbor space or both. As a neighbor space it adds settings. As the input of a configuration it
 adds whole configurations, each at every fold, noise condition, noise level and repetition. Section N5 has the numbers for each.
