@@ -164,6 +164,29 @@ work. Nothing is built until this step is done.
 - Views are listed in two groups: full views, and augmented features. Adelaide,
   2026-11-20: "views need to distinguish between full views and augmented features".
 
+### 6. Published benchmark table, and whether our setup can be compared against it
+
+Added 2026-12-01. Adelaide: "They should be the final step of the intake steps, and that
+should serve as a comparison point. For each model that enters, they require a table like
+this that establishes the benchmarks with verified sources."
+
+What the table is for, in her words: "I need to ensure I can adequately compare the
+benchmark. And that I have those numbers and models in front of me. And that I'm not
+missing models/views that have strong performance from literature".
+
+- One table per dataset. One row is one published model. The table gives the score in the
+  dataset's own metric, the paper and table the score was read from, and the code that
+  produces it.
+- Every score is read from its source in the session that writes it down. A score not
+  opened carries "not checked".
+- The step also checks that the setup decided in steps 1 to 5 can be compared against
+  these scores. Adelaide, 2026-12-01: "it should be verifying that the setup I've defined
+  can be compared against these benchmarks adequately. And that involves LOOKING AT THE
+  OTHER CODE. You CANNOT skip this step it is vital."
+- So the authors' code is opened: how one sample is built, how the label is made, which
+  days or files are train and test, how the features are scaled, how the metric is
+  averaged. Each difference from the KIRBy setup is listed.
+
 ## Part 2. Speck (Gohr 2019, agohr/deep_speck)
 
 ### 0. Does the problem map onto KIRBy?
@@ -458,3 +481,77 @@ Adelaide 2026-11-20: "I agree with your proposal in 4".
 ### 5. Views
 
 38 full views drafted from the research file; no augmented features. Not discussed yet.
+
+## Part 5. Finance datasets (started 2026-12-01)
+
+Nothing here is built or run. No code of any of these datasets has been opened yet beyond
+README files and the papers' score tables.
+
+### Which datasets are going in
+
+- FI-2010 (order book): going in. Adelaide, 2026-12-01: "2 and 3. Looks good, I definitely
+  want to use this".
+- VOLARE (volatility of stocks, FX and futures): going in, same sentence.
+- A dataset of signals predicting stock returns: not decided. Adelaide, 2026-12-01:
+  "slightly unsure about the setup of 1, we'll discuss that now". Candidates:
+  1. MASTER's downloadable CSI300 and CSI800 files (github.com/SJTU-DMTai/MASTER). The
+     README says the paper's scores came from company data the authors can no longer
+     reach, and the downloadable files were rebuilt from github.com/chenditc/investment_data.
+     One model has a score on the downloadable files: MASTER, IC 0.0592 on CSI300, mean of
+     seeds 0 to 4 (`model/performance.xlsx`).
+  2. Qlib's CSI300 benchmark table (github.com/microsoft/qlib, examples/benchmarks). Each
+     model in the table has a config file in the repository. Whether today's community
+     data reproduces the table's scores is not checked.
+
+### 0. Does the problem map onto KIRBy?
+
+Adelaide, 2026-12-01: "We are technically going through step 0 of the intake steps, so
+record that as well (if I'm including it now, I'm approving it, although please flag
+anything that I need to check before formally adding it into step 0)".
+
+FI-2010: approved by that sentence. Flags for her to check before step 0 is formally
+recorded:
+- All 15 models in LOBCAST's Table 2 are neural networks reading the raw order book
+  window. No model on features has a score in that table. Step 0's first illustration of
+  failure is "the field's best method reads the raw input directly".
+- The dataset is 10 trading days of 5 stocks, at order book events. It is not multi-year.
+- Neighbouring samples overlap in time. Random folds would leak; the groups have to be
+  days, or days and stocks. The authors' split is the first 7 days against the last 3.
+- The files ship already rescaled. Whether the rescaling used the test days is not checked
+  (the NASDAQ precedent).
+- Papers define the label (direction of the next price move) with different smoothing.
+  Not checked which definition each score in the table uses.
+
+VOLARE: approved by the same sentence. Flags:
+- The best model (TTM) beats Log-HAR by 0.004 QLIKE at 1 day ahead (0.190 against 0.194).
+  Step 0's third illustration of failure is "the best results are barely above a simple
+  baseline".
+- How the paper separates training days from test days is not checked.
+- The download terms of VOLARE are not checked; the site needs JavaScript.
+- The scores of the repository's supervised machine learning baselines
+  (`run_ml_volare.py`) are not read.
+
+### Work to do, as Adelaide listed it on 2026-12-01
+
+In order. Items 2 to 6 wait on item 1. Her words: "The whole thing will require a
+workflow, but after we discuss what to do with MASTER's CSI300 files and if they are
+viable for this setup."
+
+1. Decide the signals dataset (the candidates above).
+2. For each dataset going in: write step 6. Record that the dataset is going in
+   (NEW_DATASETS.md, and DECISIONS.md "New datasets"). Copy the published score table and
+   verify every score at its source, online. Open the authors' code and check that the
+   setup can be compared against the scores.
+3. Record step 0 for each dataset, with the flags above answered.
+4. Write a research prompt on featurisation for these kinds of data, for a standard
+   Claude deep research chat. One chat or three is left to this chat to choose.
+   Recommendation: three chats, one per kind of data (order book, volatility, signals).
+5. Write a prompt for a chat that joins the output of item 4 to the Connectome features,
+   and ends in the set of views for step 5 of each dataset. The output of item 4 has to
+   be in a form this chat can read.
+6. Write one prompt per dataset for the remaining intake steps, for use once step 0 is in.
+
+Also open, raised by Adelaide the same day: "I end up with maybe 2 datasets. Thats...
+nothing". More finance datasets depend on what her Oxford login to WRDS holds: CRSP
+(Gu, Kelly and Xiu's stock return benchmark), LOBSTER (LOBCAST's second order book
+benchmark), OptionMetrics (options). Not checked.
