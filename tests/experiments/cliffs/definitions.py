@@ -164,6 +164,32 @@ def _moleculeace_points(stored, reps_available):
                 'cutoff_is_bounded': True, 'similarity_setting': float(cut),
                 'similarity_used_labels': True, 'her_label': 'TBD5',
                 'source': 'their shape; the cutoff is not theirs'}))
+        # ⛔ THE SHARE FORM OF TBD5, added 2026-12-01. Adelaide: "Wouldn't it be
+        # better to do it as a percentage of the samples? The whole point of the
+        # hybrids is its flexible, so when I'm testing it I should test the range
+        # of cutoffs in the sense of a range of percentage of samples that are
+        # designated as a cliff ... its SO dependent on the dataset and the
+        # specific features of the hybrid. I don't think its appropriate to
+        # decide now." Her outline's option 2, "Top percent of fixed similarity
+        # scores from (1)", already ran on every coefficient in
+        # _coefficient_points; it did not run on this route, which is the one
+        # route TBD5 names. A hybrid's overlap score is bounded in [0, 1], so a
+        # fixed cutoff is defined on it, but what 0.70 means depends on the
+        # dataset and on which features that fold's search put in the hybrid,
+        # which is her reason for wanting the share. Both forms run and neither
+        # is chosen here. Cost: cliff_rules._overlap_matrix is memoised on
+        # (representation, score, feature kind), so these shares read the matrix
+        # the cutoffs above already built.
+        for pct in S.values('pair_shares', stored):
+            fn = (lambda ctx, r=rep, p=float(pct):
+                  cr.sim_rep_overlap_top_pairs(ctx, r, 'tanimoto', pct=p))
+            fn.label = f'moleculeace_one_score|{rep}|tanimoto|top{float(pct):g}pct'
+            out.append((fn, {
+                'similarity_form': 'moleculeace_shape_with_one_overlap_share',
+                'coefficient': 'tanimoto', 'representation': rep,
+                'cutoff_is_bounded': True, 'similarity_setting': float(pct),
+                'similarity_used_labels': True, 'her_label': 'TBD5',
+                'source': 'their shape; the share is not theirs'}))
     return out
 
 

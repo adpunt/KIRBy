@@ -139,7 +139,7 @@ One row is one TBD. "Candidate table" means the table she needs in order to choo
 | TBD2 | the set of representations | eight hybrids, one score each | WAITING on the eight-hybrid comparison, `/data/stat-ecr/scat9264/cliff_tbd2/scores.jsonl` |
 | TBD3 | the similarity cutoff and its scope | 14 cutoffs x 3 scopes | BLOCKED, see the loop below |
 | TBD4 | MoleculeACE's own cutoff | — | DECIDED 2026-11-06: 0.90 |
-| TBD5 | the hybrid overlap cutoff | 14 cutoffs | BLOCKED: MoleculeACE's 30 targets are not in `tests/experiments/decided_grid.json`, so no hybrid is built on them |
+| TBD5 | the hybrid overlap cutoff | 14 cutoffs and 7 shares of pairs | RUNS on her four datasets; only the comparison against MoleculeACE's own flag is blocked |
 | TBD6 | the cliff share | nine shares, one score each | MEASURED 2026-11-28, table below |
 | TBD7 | whether to train a model on their flag | true or false | DECIDED 2026-11-27: true, and measured |
 
@@ -636,15 +636,36 @@ sentence is in `PAPER_3_OUTLINE.md`, marked as not a published result.
 
 ## TBD5, the cutoff on one hybrid overlap in place of their three scores
 
-### What blocks it
+### What runs, corrected 2026-12-01
 
-No hybrid builds on MoleculeACE's 30 targets. The hybrid search asks `DECISIONS.md` for
-two downstream models per dataset and none of the 30 has a row, so the search refuses.
+TBD5 runs on her four datasets. `definitions.expand` calls `_moleculeace_points`, which
+generates MoleculeACE's shape with one hybrid overlap in place of their three scores, for
+every hybrid the fold built, at every value of `hybrid_overlap_cutoffs`. hERG Ki, Caco-2,
+QM9 and LogD all have a row in `tests/experiments/decided_grid.json`, so their hybrids
+build and those definitions run inside `cliff_sets`.
 
-### What has to happen first
+### The share form, her decision of 2026-12-01
 
-Two models recorded for each of the 30 targets, or the cutoff swept on her own datasets
-instead and scored by something other than their flag.
+Her words: "Wouldn't it be better to do it as a percentage of the samples? The whole point
+of the hybrids is its flexible, so when I'm testing it I should test the range of cutoffs
+in the sense of a range of percentage of samples that are designated as a cliff ... its SO
+dependent on the dataset and the specific features of the hybrid. I don't think its
+appropriate to decide now."
+
+Both forms now run on this route. `_moleculeace_points` adds a point per value of
+`pair_shares` (0.1, 0.25, 0.5, 1, 2, 5 and 10 per cent of pairs) beside the 14 fixed
+cutoffs, through `cliff_rules.sim_rep_overlap_top_pairs`. Neither form is chosen in the
+code. Cost: `cliff_rules._overlap_matrix` is memoised on representation, score and feature
+kind, so every added share reads the matrix the cutoffs already built rather than a new
+n-by-n matrix.
+
+### What is still blocked
+
+Only the comparison of TBD5 against MoleculeACE's own per-molecule flag. That needs a
+hybrid on their 30 targets, and none of the 30 has a row in
+`tests/experiments/decided_grid.json`, so `restricted_hybrids` returns no hybrid for them.
+Her instruction of 2026-12-01 was "Use a different hybrid recipe", meaning a blueprint
+already searched on one of her own datasets, rebuilt on each target's molecules.
 
 ---
 
@@ -1463,7 +1484,7 @@ One line is one setting. None has a value until she writes it.
   checked.
 - hERG in the eight-hybrid comparison. Five of the eight metrics do not work on a 0/1
   label (Part 1, "The five datasets"), and Prompt 1 runs all eight on it.
-- TBD5. No hybrid builds on MoleculeACE's 30 targets, because none has two models recorded.
+- TBD5 runs on her four datasets (corrected 2026-12-01). Only the comparison against MoleculeACE's own flag is blocked: none of their 30 targets has a row in decided_grid.json.
 - TBD7. `train_cliff_model_on_moleculeace` is empty, so `moleculeace_cliff_model` does not run.
 - mmpdb. Not installed, so it runs only on the three targets that ship their own pairs. And
   whether a gap of exactly 2.000 counts: 460 cliffs or 456.
