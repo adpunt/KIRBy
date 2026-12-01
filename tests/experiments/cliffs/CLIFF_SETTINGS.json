@@ -197,5 +197,6 @@
   "hybrid__general2"
  ],
  "_outlier_and_label_methods_are_for_testing_only": "Adelaide, 2026-12-01: 'yes I like these but they are ONLY to be used for testing'. These three pairs test TBD6 through cliff_aware_cleanup. They were read from the fold-0 noise results of 2026-10-10b under outliers at level 1 (AC_GRID_TEST_PLAN.md, TBD6). Her M and her L for Paper 3 come from the standard cleanup run, which has not run.",
+ "_tbd5_closed_by_her": "Adelaide, 2026-12-01: \"Perfect then I can mark TBD5 as closed\", after \"I don't think I can define a proper cutoff now, can I? ... I don't think its appropriate to decide now\". TBD5 is CLOSED as a form of test, not as a number: hybrid_overlap_cutoffs and pair_shares both stay at \"all\" and a run sweeps 14 fixed cutoffs and 7 shares of pairs per hybrid without picking one. The single number, if Paper 3 needs one, is read off that table once the results are in. \"all\" on these two is her decision, not a default left unset, so neither list is narrowed without her.",
  "_model_inputs_are_hers": "Adelaide, 2026-12-01: \"let's add second hybrid to that list, for everything. Considering those were the results\", replacing her 2026-11-04 \"base_1 and hybrid only\". 'for everything' is read as covering both model-input settings here as well as n43 to n47. base_2 stays out: the noise suite cut it 2026-11-04."
 }

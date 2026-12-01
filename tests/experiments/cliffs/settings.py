@@ -20,7 +20,11 @@ HER SEVEN, quoted from her outline, each with the input it became:
   TBD4  the same question for MoleculeACE's 0.90   -> moleculeace_cutoffs
   TBD5  "will definitely need a separate cutoff if I'm only trying to use one
         instead of 3 (hybrid overlap instead of a check of 3 overlaps)"
-                                                 -> hybrid_overlap_cutoffs
+                                -> hybrid_overlap_cutoffs, and pair_shares on
+                                   that same route since 2026-12-01. CLOSED by
+                                   her 2026-12-01: both stay "all", the run
+                                   sweeps 14 cutoffs and 7 shares per hybrid,
+                                   and nothing here picks one of them.
   TBD6  "same with the cutoff question", on the share of molecules the moved
         gap aims at                                 -> target_cliff_shares
   TBD7  "is this a reasonable task? Is this straightforward?", on training her

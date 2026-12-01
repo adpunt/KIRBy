@@ -139,7 +139,7 @@ One row is one TBD. "Candidate table" means the table she needs in order to choo
 | TBD2 | the set of representations | eight hybrids, one score each | WAITING on the eight-hybrid comparison, `/data/stat-ecr/scat9264/cliff_tbd2/scores.jsonl` |
 | TBD3 | the similarity cutoff and its scope | 14 cutoffs x 3 scopes | BLOCKED, see the loop below |
 | TBD4 | MoleculeACE's own cutoff | — | DECIDED 2026-11-06: 0.90 |
-| TBD5 | the hybrid overlap cutoff | 14 cutoffs and 7 shares of pairs | RUNS on her four datasets; only the comparison against MoleculeACE's own flag is blocked |
+| TBD5 | the hybrid overlap cutoff | 14 cutoffs and 7 shares of pairs | CLOSED by her 2026-12-01: both forms sweep on her four datasets and the code picks neither |
 | TBD6 | the cliff share | nine shares, one score each | MEASURED 2026-11-28, table below |
 | TBD7 | whether to train a model on their flag | true or false | DECIDED 2026-11-27: true, and measured |
 
@@ -636,6 +636,22 @@ sentence is in `PAPER_3_OUTLINE.md`, marked as not a published result.
 
 ## TBD5, the cutoff on one hybrid overlap in place of their three scores
 
+### CLOSED by her, 2026-12-01
+
+Her words: "Perfect then I can mark TBD5 as closed". Nothing in TBD5 waits on her and
+nothing in it is blocked on her four datasets.
+
+What she closed is the form of the test, not a number. `hybrid_overlap_cutoffs` and
+`pair_shares` both stay at `"all"` in `tests/experiments/cliffs/CLIFF_SETTINGS.json`, so a
+run gives 14 fixed cutoffs and 7 shares of pairs per hybrid and the code picks none of
+them. If Paper 3 needs one number for this cutoff, she reads it off that table once the
+results are in. No later session narrows either list on its own: `"all"` on these two is
+her decision of 2026-12-01 and not a default left unset.
+
+Closing TBD5 does not decide what happens to the comparison against MoleculeACE's own
+per-molecule flag on their 30 targets, which has never run. Either that comparison is
+dropped or it is separate work, and she has not said which. Its real state is below.
+
 ### What runs, corrected 2026-12-01
 
 TBD5 runs on her four datasets. `definitions.expand` calls `_moleculeace_points`, which
@@ -659,13 +675,27 @@ code. Cost: `cliff_rules._overlap_matrix` is memoised on representation, score a
 kind, so every added share reads the matrix the cutoffs already built rather than a new
 n-by-n matrix.
 
-### What is still blocked
+### The 30-target comparison against their own flag, corrected 2026-12-01
 
-Only the comparison of TBD5 against MoleculeACE's own per-molecule flag. That needs a
-hybrid on their 30 targets, and none of the 30 has a row in
-`tests/experiments/decided_grid.json`, so `restricted_hybrids` returns no hybrid for them.
-Her instruction of 2026-12-01 was "Use a different hybrid recipe", meaning a blueprint
-already searched on one of her own datasets, rebuilt on each target's molecules.
+⛔ TWO EARLIER CLAIMS IN THIS FILE WERE WRONG. They said no hybrid can build on
+MoleculeACE's 30 targets because none of the 30 has a row in
+`tests/experiments/decided_grid.json`. `decided_grid.json` does not gate this comparison.
+`definitions.restricted_hybrids` reads `decided_models` only when its `models` argument is
+None, and `tests/experiments/cliffs/moleculeace_agreement.py` never calls it: that file has
+its own `hybrids_for`, which runs `_shared.fold_searches` on the target's own
+representations and scaffold groups and rebuilds the winning recipe for `rf` and for `svm`.
+So a hybrid on their molecules needs no row anywhere. Her instruction of 2026-12-01, "Use a
+different hybrid recipe", was given against the wrong claim and nothing needs a recipe
+transplanted from one of her own datasets.
+
+What is actually true, checked 2026-12-01. The script exists and scores every definition the
+settings ask for, cutoff by cutoff, against their `cliff_mol` flag, so TBD5's cutoffs and
+shares reach it. It has never run: there is no
+`tests/results/comparisons/moleculeace_agreement.json`. It reads two local folders on the
+Seagate drive. `/Volumes/seagate/moleculeace_benchmark/` holds 30 target CSVs.
+`/Volumes/seagate/moleculeace_reps/` holds 15 npz files, so the hybrid definitions can run
+on 15 of the 30 targets today and the other 15 need `build_moleculeace.py` to write theirs
+first. The cost of either has not been measured.
 
 ---
 
@@ -1484,7 +1514,10 @@ One line is one setting. None has a value until she writes it.
   checked.
 - hERG in the eight-hybrid comparison. Five of the eight metrics do not work on a 0/1
   label (Part 1, "The five datasets"), and Prompt 1 runs all eight on it.
-- TBD5 runs on her four datasets (corrected 2026-12-01). Only the comparison against MoleculeACE's own flag is blocked: none of their 30 targets has a row in decided_grid.json.
+- TBD5 is CLOSED by her, 2026-12-01: both forms sweep and the code picks neither, so a single
+  number for Paper 3 is read off the run's own table later. The one thing closing it leaves
+  open is whether the 30-target comparison against MoleculeACE's own flag is dropped or is
+  separate work. It is not blocked by decided_grid.json; that claim was wrong.
 - TBD7. `train_cliff_model_on_moleculeace` is empty, so `moleculeace_cliff_model` does not run.
 - mmpdb. Not installed, so it runs only on the three targets that ship their own pairs. And
   whether a gap of exactly 2.000 counts: 460 cliffs or 456.
@@ -1688,8 +1721,11 @@ it is yours to work through one at a time.
   e7550d3e, so herg_ki and caco2 need their missing rows filled.
 - TBD3 has no entry point as this plan is written: it waits on the first portion of the noise
   grid and the grid review waits on the cliff decisions. That loop is hers to break.
-- TBD5 is blocked in the code: no hybrid builds on MoleculeACE's 30 targets, because none has
-  two models recorded. Tell her that and ask whether TBD5 is cut or the code is fixed.
+- TBD5 is CLOSED by her, 2026-12-01. Do not reopen it and do not narrow
+  `hybrid_overlap_cutoffs` or `pair_shares`. What is left is one question she has not
+  answered: the 30-target comparison against MoleculeACE's own flag, dropped or separate
+  work. `moleculeace_agreement.py` builds its own hybrids and needs no row in
+  decided_grid.json, and representation files exist for 15 of the 30 targets.
 - TBD6 has its table and waits only on her.
 - Her decision of 2026-11-30, "1.1 hours is fine", is that herg_ki and caco2 rerun for
   cliff_sets and definition_agreement with --force-rerun.
@@ -2260,6 +2296,12 @@ why.
 under A2. It cannot be scored against MoleculeACE's flag as things stand: that needs a hybrid
 built on their molecules, and `/Volumes/seagate/kirby_cache/similarity_metrics/sim_data/` is
 empty. `/Volumes/seagate/moleculeace_reps/` holds representation files for 15 of the 30 targets, written 2026-11-04 by `build_moleculeace.py`, and none of them holds a hybrid. The census sweep grid in `cliff_census.py` moves no hybrid overlap cutoff. `tests/experiments/cliffs/definitions.py` moves it over the 14 values of `hybrid_overlap_cutoffs`, 0.30 to 0.95, for each hybrid representation it is given.
+
+Corrected 2026-12-01: that an npz holds no hybrid does not stop the comparison, because
+`moleculeace_agreement.py` searches and builds the hybrid itself per target at run time. The
+15 of 30 representation files are the limit, not the missing hybrid. `definitions.py` also
+moves `pair_shares` over this route since 2026-12-01, so TBD5 sweeps 14 cutoffs and 7 shares.
+TBD5 is closed by her on the same date; its section above has her sentence.
 
 ---
 
