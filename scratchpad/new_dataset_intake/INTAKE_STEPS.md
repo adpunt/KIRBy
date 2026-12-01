@@ -555,3 +555,24 @@ Also open, raised by Adelaide the same day: "I end up with maybe 2 datasets. Tha
 nothing". More finance datasets depend on what her Oxford login to WRDS holds: CRSP
 (Gu, Kelly and Xiu's stock return benchmark), LOBSTER (LOBCAST's second order book
 benchmark), OptionMetrics (options). Not checked.
+
+## Part 5. UCR Crop (Middlehurst, Schäfer and Bagnall 2024, tsc-bakeoff-2024)
+
+### 1. Source
+
+- Code and results: github.com/time-series-machine-learning/tsc-bakeoff-2024, commit 779ee0c;
+  settings in `set_bakeoff_classifier.py`. Paper: Bake off redux, Data Mining and Knowledge
+  Discovery 38:1958–2031 (2024). The paper prints no Crop row; Crop's scores are in
+  `results/<category>/<classifier>_accuracy.csv`, column 0 = the archive's own files.
+- 1NN with Euclidean distance (0.7117) is from the UCR 2018 briefing document, not the bake-off.
+- Script: `tests/experiments/benchmarks/b11_ucr_crop_views.py`. Catch22 (500 trees, 22
+  features), DrCIF, R-STSF and TSF (500 trees) set to the bake-off's values; ROCKET and TSF now
+  compared with their bake-off scores. Adelaide, 2026-12-01: "yes".
+- Changes from the source, approved by Adelaide 2026-12-01:
+  1. aeon 1.3.0 and scikit-learn 1.6.1; the bake-off used aeon 0.6.0 and scikit-learn 1.3.2.
+     "let's keep 1.3.0".
+  2. InceptionTime is a PyTorch copy, matching aeon 0.6.0's settings; the bake-off ran aeon's
+     Keras version. "Keep the coppy".
+- Metric: accuracy. Adelaide, 2026-12-01: "Yea accuracy is good".
+- Seed: 0, the same as the bake-off on the archive's own files.
+- Open: whether Crop maps onto KIRBy.

@@ -13,7 +13,7 @@ Stages (one command per ledger unit; result file written last):
   data        download, check shapes, count test rows identical to a
               training row, write <data>/crop.npz
   published   one published classifier end to end, aeon 1.3 code
-              (--models NAME); the score is put next to tsml-eval's
+              (--models NAME), bake-off settings; the score is put next to the bake-off's
               resample-0 accuracy in the summary
   build       one view (--views NAME) -> <data>/views/<name>.npy
   evaluate    one view x one model (x one appended block with --plus)
@@ -119,24 +119,27 @@ SUPERVISED_VIEWS = {'weasel2', 'supervised_intervals', 'ed_medoid', 'dtw_medoid'
                     'inceptiontime'}
 MODELS = ['ridge_cv', 'extra_trees', 'rf', 'rotation_forest', 'logreg', 'svm', 'knn1']
 
-# Published classifiers, run end to end; tsml-eval file name for resample 0.
+# Published classifiers, run end to end with the settings of the bake-off
+# (Middlehurst, Schafer and Bagnall 2024, DMKD 38:1958-2031), code and results
+# github.com/time-series-machine-learning/tsc-bakeoff-2024 commit 779ee0c,
+# set_bakeoff_classifier.py. Value: the bake-off results file
+# (results/<category>/<name>_accuracy.csv), column 0 = the archive's own files.
 PUBLISHED = {
-    'multirocket': 'MR', 'minirocket': 'MiniROCKET', 'hydra': 'Hydra',
-    'multirocket_hydra': 'MR-Hydra', 'quant': 'QUANT', 'rdst': 'RDST',
-    'weasel2': 'WEASEL-2', 'catch22': 'Catch22', 'freshprince': 'FreshPRINCE',
-    'drcif': 'DrCIF', 'rstsf': 'R-STSF', 'tsf': None, 'rocket': None,
-    'knn1_ed': None, 'knn1_dtw': '1NN-DTW', 'inceptiontime': 'InceptionTime',
+    'multirocket': 'convolution/MR', 'minirocket': 'convolution/MiniROCKET',
+    'rocket': 'convolution/ROCKET', 'hydra': 'convolution/Hydra',
+    'multirocket_hydra': 'convolution/MR-Hydra', 'quant': 'interval/QUANT',
+    'rdst': 'shapelet/RDST', 'weasel2': 'dictionary/WEASEL-2',
+    'catch22': 'feature/Catch22', 'freshprince': 'feature/FreshPRINCE',
+    'drcif': 'interval/DrCIF', 'rstsf': 'interval/R-STSF', 'tsf': 'interval/TSF',
+    'knn1_ed': None, 'knn1_dtw': 'distance/1NN-DTW',
+    'inceptiontime': 'deeplearning/InceptionTime',
 }
-# Published numbers not in tsml-eval, with their source.
+# Published numbers not in the bake-off, with their source.
 OTHER_PUBLISHED = {
     'knn1_ed': (0.7117, 'UCR 2018 briefing document, 1NN-ED error 0.2883'),
-    'rocket': (None, 'tsml-eval has no ROCKET file; MultiRocket README gives only a '
-               '30-resample mean, 0.7517'),
-    'tsf': (None, 'tsml-eval has no TSF file; MultiRocket README gives only a 30-resample '
-            'mean, 0.7456'),
 }
-TSML = ('https://raw.githubusercontent.com/time-series-machine-learning/tsml-eval/main/'
-        'results/classification/Univariate/{}_accuracy.csv')
+TSML = ('https://raw.githubusercontent.com/time-series-machine-learning/tsc-bakeoff-2024/'
+        '779ee0c4aaef3eee5952abd291873044da9f97c3/results/{}_accuracy.csv')
 
 
 def log(msg):
@@ -639,6 +642,7 @@ def published(name, debug, it_epochs=1500):
         from aeon.classification import convolution_based as cb, interval_based as ib
         from aeon.classification import dictionary_based as db, feature_based as fb
         from aeon.classification import shapelet_based as sb, distance_based as distb
+        from sklearn.ensemble import RandomForestClassifier
         clf = {
             'multirocket': lambda: cb.MultiRocketClassifier(random_state=SEED, n_jobs=nj),
             'minirocket': lambda: cb.MiniRocketClassifier(random_state=SEED, n_jobs=nj),
@@ -648,11 +652,14 @@ def published(name, debug, it_epochs=1500):
             'quant': lambda: ib.QUANTClassifier(random_state=SEED),
             'rdst': lambda: sb.RDSTClassifier(random_state=SEED, n_jobs=nj),
             'weasel2': lambda: db.WEASEL_V2(random_state=SEED, n_jobs=nj),
-            'catch22': lambda: fb.Catch22Classifier(random_state=SEED, n_jobs=nj),
+            # bake-off: random forest of 500 trees on the 22 catch22 features
+            'catch22': lambda: fb.Catch22Classifier(
+                estimator=RandomForestClassifier(n_estimators=500), catch24=False,
+                random_state=SEED, n_jobs=nj),
             'freshprince': lambda: fb.FreshPRINCEClassifier(random_state=SEED, n_jobs=nj),
-            'drcif': lambda: ib.DrCIFClassifier(random_state=SEED, n_jobs=nj),
-            'rstsf': lambda: ib.RSTSF(random_state=SEED, n_jobs=nj),
-            'tsf': lambda: ib.TimeSeriesForestClassifier(random_state=SEED, n_jobs=nj),
+            'drcif': lambda: ib.DrCIFClassifier(n_estimators=500, random_state=SEED, n_jobs=nj),
+            'rstsf': lambda: ib.RSTSF(n_estimators=500, random_state=SEED, n_jobs=nj),
+            'tsf': lambda: ib.TimeSeriesForestClassifier(n_estimators=500, random_state=SEED, n_jobs=nj),
             'knn1_ed': lambda: distb.KNeighborsTimeSeriesClassifier(n_neighbors=1, distance='euclidean', n_jobs=nj),
             'knn1_dtw': lambda: distb.KNeighborsTimeSeriesClassifier(n_neighbors=1, distance='dtw', n_jobs=nj),
         }[name]()
@@ -666,16 +673,16 @@ def published(name, debug, it_epochs=1500):
     write_json(out, {'classifier': name, 'accuracy': acc,
                      'test_rows_wrong': int((pred != y[test]).sum()), 'n_test': int(test.sum()),
                      'seconds': time.time() - t0, 'debug': debug, 'result_status': 'ok',
-                     'tsml_eval_file': PUBLISHED.get(name)})
+                     'bakeoff_file': PUBLISHED.get(name)})
     log(f'published {name}: accuracy {acc:.4f} in {time.time() - t0:.0f} s')
 
 
 def tsml_resample0(name):
-    """(resample-0 accuracy, 30-resample mean) from tsml-eval, cached."""
+    """(resample-0 accuracy, 30-resample mean) from the bake-off files, cached."""
     f = PUBLISHED.get(name)
     if not f:
         return None, None
-    cache = DATA / 'tsml_eval' / f'{f}_accuracy.csv'
+    cache = DATA / 'bakeoff_779ee0c' / f'{f}_accuracy.csv'
     if not cache.exists():
         import urllib.request
         cache.parent.mkdir(parents=True, exist_ok=True)
@@ -707,8 +714,8 @@ def summarise(debug):
     if pub:
         L += ['## Published classifiers', '',
               'One row is one classifier, run end to end with aeon 1.3 on the fixed split. '
-              'tsml-eval resample 0 is the same split; its 30-resample mean is beside it.', '',
-              '| classifier | accuracy here | tsml-eval resample 0 | tsml-eval 30-resample mean | hours |',
+              'Bake-off column 0 is the same split; its 30-resample mean is beside it.', '',
+              '| classifier | accuracy here | bake-off, archive files | bake-off 30-resample mean | hours |',
               '|---|---|---|---|---|']
         for r in pub:
             r0, mean = tsml_resample0(r['classifier'])

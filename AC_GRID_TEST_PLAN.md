@@ -139,9 +139,40 @@ One row is one TBD. "Candidate table" means the table she needs in order to choo
 | TBD2 | the set of representations | eight hybrids, one score each | WAITING on the eight-hybrid comparison, `/data/stat-ecr/scat9264/cliff_tbd2/scores.jsonl` |
 | TBD3 | the similarity cutoff and its scope | 14 cutoffs x 3 scopes | BLOCKED, see the loop below |
 | TBD4 | MoleculeACE's own cutoff | — | DECIDED 2026-11-06: 0.90 |
-| TBD5 | the hybrid overlap cutoff | 14 cutoffs | BLOCKED: no hybrid builds on MoleculeACE's 30 targets, because none has two models recorded |
+| TBD5 | the hybrid overlap cutoff | 14 cutoffs | BLOCKED: MoleculeACE's 30 targets are not in `tests/experiments/decided_grid.json`, so no hybrid is built on them |
 | TBD6 | the cliff share | nine shares, one score each | MEASURED 2026-11-28, table below |
 | TBD7 | whether to train a model on their flag | true or false | DECIDED 2026-11-27: true, and measured |
+
+### Her decisions of 2026-12-01 that let all four cliff units start
+
+**hERG is out of these tests.** Her words: "And you can drop herg for the tests". So the
+cliff units run on hERG Ki, Caco-2, QM9 and LogD.
+
+**Folds.** Her words: "for tests for TBD 3 folds for the full ones, not 5". Three folds on
+hERG Ki and Caco-2; one fold on QM9 and LogD. A fold count of 1 is one group-aware 80/20
+split, not fold 0 of five (`noise_helpers.noise_outer_folds`). The fold count is inside
+`input_fingerprint`, so the 28 November files on hERG Ki and Caco-2, written at the default
+of five, are recomputed by the count alone.
+
+**The two model-input settings.** Her words: "let's add second hybrid to that list, for
+everything. Considering those were the results". `cliff_aware_cleanup_model_inputs` and
+`error_by_cliff_status_model_inputs` are now `["base_1", "hybrid", "hybrid__general2"]`.
+With those two written, no setting in `CLIFF_SETTINGS.json` is null, so all four units in
+`SINGLE_DATASET_EXPERIMENTS` start instead of writing a skip marker.
+
+Cost of `cliff_sets` at those fold counts. One row is one dataset. The one measured point is
+hERG Ki, 1,412 molecules, 13 representations, 15.8 minutes for one fold at five folds, where a
+fold trains on 1,130 molecules; the hours below scale it by the square of each dataset's own
+training-fold size, so three rows are estimates and the hERG Ki row is rescaled.
+`definition_agreement`, `error_by_cliff_status` and `cliff_aware_cleanup` are not measured on
+any dataset and are not in this table.
+
+| dataset | molecules | folds | molecules per training fold | hours per fold | hours, all its folds |
+|---|---|---|---|---|---|
+| herg_ki | 1,412 | 3 | 941 | 0.2 | 0.6 |
+| caco2 | 2,158 | 3 | 1,439 | 0.4 | 1.3 |
+| qm9 | 5,000 | 1 | 4,000 | 3.3 | 3.3 |
+| logd | 5,028 | 1 | 4,022 | 3.3 | 3.3 |
 
 ### TBD6's candidate table, measured 2026-11-28, read 2026-11-30
 

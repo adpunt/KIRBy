@@ -180,13 +180,22 @@
   "same_as_training"
  ],
  "hybrid_feature_kinds": "all",
- "cliff_aware_cleanup_model_inputs": null,
+ "cliff_aware_cleanup_model_inputs": [
+  "base_1",
+  "hybrid",
+  "hybrid__general2"
+ ],
  "pair_potency_cutoffs": "all",
  "pair_label_rules": "all",
  "pair_inputs": "all",
  "pair_classifier_kinds": "all",
  "pair_vector_models": "all",
  "pair_training_scope": "all",
- "error_by_cliff_status_model_inputs": null,
- "_outlier_and_label_methods_are_for_testing_only": "Adelaide, 2026-12-01: 'yes I like these but they are ONLY to be used for testing'. These three pairs test TBD6 through cliff_aware_cleanup. They were read from the fold-0 noise results of 2026-10-10b under outliers at level 1 (AC_GRID_TEST_PLAN.md, TBD6). Her M and her L for Paper 3 come from the standard cleanup run, which has not run."
+ "error_by_cliff_status_model_inputs": [
+  "base_1",
+  "hybrid",
+  "hybrid__general2"
+ ],
+ "_outlier_and_label_methods_are_for_testing_only": "Adelaide, 2026-12-01: 'yes I like these but they are ONLY to be used for testing'. These three pairs test TBD6 through cliff_aware_cleanup. They were read from the fold-0 noise results of 2026-10-10b under outliers at level 1 (AC_GRID_TEST_PLAN.md, TBD6). Her M and her L for Paper 3 come from the standard cleanup run, which has not run.",
+ "_model_inputs_are_hers": "Adelaide, 2026-12-01: \"let's add second hybrid to that list, for everything. Considering those were the results\", replacing her 2026-11-04 \"base_1 and hybrid only\". 'for everything' is read as covering both model-input settings here as well as n43 to n47. base_2 stays out: the noise suite cut it 2026-11-04."
 }
