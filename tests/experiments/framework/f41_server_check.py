@@ -1,7 +1,7 @@
 """Check that the three grid scripts can run on this machine.
 
-grid_per_series_model_scores.py, grid_per_time_step_model_scores.py and
-grid_transform_to_vector_scores.py read their inputs under GRID_DATA_ROOT and
+f41_per_series_model_scores.py, f41_per_time_step_model_scores.py and
+f41_transform_to_vector_scores.py read their inputs under GRID_DATA_ROOT and
 write under GRID_OUT_ROOT (unset: /Volumes/seagate). This script sets both from
 --data-root and --out-root, then checks, one line each, PASS or FAIL with the
 reason, and carries on after a failure:
@@ -26,7 +26,7 @@ reason, and carries on after a failure:
      On macOS a smoke is stopped if swap use passes 4 GB.
 
 Usage:
-    python grid_server_check.py --data-root DIR --out-root DIR --smoke-seconds S --smoke-combine {cross,one_at_a_time}
+    python f41_server_check.py --data-root DIR --out-root DIR --smoke-seconds S --smoke-combine {cross,one_at_a_time}
     add --no-smoke to skip step 8.
 """
 import os
@@ -42,8 +42,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-SCRIPTS = ['grid_per_series_model_scores.py', 'grid_per_time_step_model_scores.py',
-           'grid_transform_to_vector_scores.py']
+BENCH = ROOT / 'tests/experiments/benchmarks'      # the helper scripts stay there
+SCRIPTS = ['f41_per_series_model_scores.py', 'f41_per_time_step_model_scores.py',
+           'f41_transform_to_vector_scores.py']
 HELPERS = ['grid_s_seconds_per_fit.py', 'b11_speck_published.py']
 MAC_SWAP_STOP_GB = 4.0
 
@@ -138,17 +139,17 @@ def check_cuda():
 def check_scripts(data_root, out_root):
     print('\n== 3. Scripts and the folders they resolve')
     for s in SCRIPTS + HELPERS:
-        p = HERE / s
+        p = (HERE if s in SCRIPTS else BENCH) / s
         report(p.exists(), f'script {s} present', str(p) if p.exists() else f'{p} missing (untracked in git '
                'until committed; it reaches the server only through a commit and pull, or a copy)')
     sys.path.insert(0, str(HERE))
     expect = {
-        'grid_per_series_model_scores': dict(OUT=out_root / 'grid_per_series_scores',
+        'f41_per_series_model_scores': dict(OUT=out_root / 'grid_per_series_scores',
                                              DATA_ROOT=data_root),
-        'grid_per_time_step_model_scores': dict(OUT=out_root / 'grid_per_time_step_scores',
+        'f41_per_time_step_model_scores': dict(OUT=out_root / 'grid_per_time_step_scores',
                                                 DATA=data_root / 'grid_t_data',
                                                 FI_SRC=data_root / 'finance_intake_sources/fi2010'),
-        'grid_transform_to_vector_scores': dict(OUT=out_root / 'grid_transform_scores',
+        'f41_transform_to_vector_scores': dict(OUT=out_root / 'grid_transform_scores',
                                                 DATA=data_root / 'grid_t_data'),
     }
     for mod, attrs in expect.items():
@@ -281,7 +282,7 @@ def check_sources(data_root):
     # the TLOB modules import einops, matplotlib, seaborn at module level: import them as the script does
     try:
         sys.path.insert(0, str(HERE))
-        ts = importlib.import_module('grid_per_time_step_model_scores')
+        ts = importlib.import_module('f41_per_time_step_model_scores')
         ts._tlob_modules('cpu')
         report(True, 'TLOB, MLPLOB, BiN-CTABL modules import from the TLOB repo')
     except Exception as e:
@@ -321,7 +322,7 @@ def check_signatures():
         esig_ok, why = False, f'{type(e).__name__}: {str(e)[:200]}'
     report(esig_ok, 'esig imports', why)
     try:
-        ps = importlib.import_module('grid_per_series_model_scores')
+        ps = importlib.import_module('f41_per_series_model_scores')
         _, _, backend = ps.make_transform('signatures', {}, None)
         backend = backend if isinstance(backend, str) else 'aeon SignatureTransformer'
         report(True, f'per-series script Signatures backend: {backend}')
@@ -427,12 +428,12 @@ def check_smokes(args, out_root):
     log_dir.mkdir(parents=True, exist_ok=True)
     py = sys.executable
     mac = ['--max-rss-gb', '6', '--max-swap-gb', '4'] if sys.platform == 'darwin' else []
-    run_smoke('per_series_lsst', [py, 'grid_per_series_model_scores.py', '--smoke', '--combine', args.smoke_combine],
+    run_smoke('per_series_lsst', [py, 'f41_per_series_model_scores.py', '--smoke', '--combine', args.smoke_combine],
               args.smoke_seconds, log_dir, 'writing ')
-    run_smoke('per_time_step_fi2010', [py, 'grid_per_time_step_model_scores.py', '--smoke', '--combine',
+    run_smoke('per_time_step_fi2010', [py, 'f41_per_time_step_model_scores.py', '--smoke', '--combine',
                                        args.smoke_combine], args.smoke_seconds, log_dir, 'writing ')
     stamp = time.strftime('%Y%m%d_%H%M%S')
-    run_smoke('transformations_lsst', [py, 'grid_transform_to_vector_scores.py', '--smoke', '--datasets', 'lsst',
+    run_smoke('transformations_lsst', [py, 'f41_transform_to_vector_scores.py', '--smoke', '--datasets', 'lsst',
                                        '--transformations', 'quant', 'tsfresh_all', 'tsf_set', 'catch22', 'signatures',
                                        '--out-name', f'grid_server_check_smoke_{stamp}.jsonl'] + mac,
               args.smoke_seconds, log_dir, '-> ')
@@ -454,7 +455,7 @@ def main():
     os.environ['GRID_DATA_ROOT'] = str(data_root)
     os.environ['GRID_OUT_ROOT'] = str(out_root)
     os.environ.setdefault('KMP_DUPLICATE_LIB_OK', 'TRUE')
-    print(f'grid_server_check on {platform.node()} ({platform.platform()}), {time.strftime("%Y-%m-%d %H:%M:%S")}')
+    print(f'f41_server_check on {platform.node()} ({platform.platform()}), {time.strftime("%Y-%m-%d %H:%M:%S")}')
     print(f'GRID_DATA_ROOT={data_root}  GRID_OUT_ROOT={out_root}  TMPDIR={os.environ.get("TMPDIR", "")}')
     steps = [check_python_and_packages, check_cuda, lambda: check_scripts(data_root, out_root),
              lambda: check_data(data_root), lambda: check_sources(data_root), lambda: check_write(out_root),

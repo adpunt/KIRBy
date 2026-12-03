@@ -1,13 +1,26 @@
-# Running the three grid scripts on ARC (htc, GPU)
+# Running the three f41 scripts on ARC (htc, GPU)
 
-The three scripts are `grid_per_series_model_scores.py`, `grid_per_time_step_model_scores.py` and
-`grid_transform_to_vector_scores.py`. Each one reads its inputs under `GRID_DATA_ROOT` and writes
+Framework experiment f41. Uses each dataset's published train/test split once, as the dataset's authors did. Her words, 2026-12-03: "these are standalone scripts meant to mimic the authors", "USE THEIR SPLITS". This is NOT a decision about folds in the KIRBy framework (src/kirby/, find_best_hybrid, run_dataset.py). Never carry "one split, no folds" into src/ or any other experiment.
+
+The three scripts are `f41_per_series_model_scores.py`, `f41_per_time_step_model_scores.py` and
+`f41_transform_to_vector_scores.py`. Each one reads its inputs under `GRID_DATA_ROOT` and writes
 under `GRID_OUT_ROOT`. With neither set, both are `/Volumes/seagate`, which is the Mac behaviour.
-The layout below each root is the same as on the Seagate drive.
+The layout below each root is the same as on the Seagate drive. All three live in
+`tests/experiments/framework/`; they import `b11_speck_published.py` and `grid_s_seconds_per_fit.py`
+from `tests/experiments/benchmarks/`.
+
+Split: every dataset is scored once on its published train/test split; there is no `--folds`
+(giving it is an error). Per-series: LSST `is_train`, Crop_TRAIN / Crop_TEST, RoBo6 `meta.csv`
+split, Speck generated with `--speck-n-train` / `--speck-n-test` (no default; candidates in
+`f41_per_series_model_scores.py --help`). Per-time-step: each folder's `meta.json` published split
+(MASTER: `split.npy`); the option panel refits every month on all earlier months and scores the
+next month, 162 test months (her decision, 2026-12-03). `--validation-share` is needed only for the
+option panel, the one dataset with no published validation set. Scores are written to
+`scores_published_split.jsonl` in each score folder.
 
 ## 0. Before the server
 
-The three grid scripts, `grid_server_check.py`, `grid_server_files.txt` and this file are untracked
+The three f41 scripts, `f41_server_check.py`, `f41_server_files.txt` and this file are untracked
 in git on 2026-12-03. They reach the server only after a commit and push, then `git pull` on the
 server.
 
@@ -15,7 +28,7 @@ server.
 
 One line per file, size in bytes from `ls -l` on the Mac (2026-12-03). The paths are relative to
 `/Volumes/seagate` on the Mac and to `GRID_DATA_ROOT` on the server. The same list, without sizes,
-is `grid_server_files.txt` next to this file.
+is `f41_server_files.txt` next to this file.
 
 | bytes | file |
 |---:|---|
@@ -121,7 +134,7 @@ The real install, the same line without `--dry-run`:
 pip install --target /data/stat-cadd/scat9264/grid_pkgs --only-binary=:all: aeon==1.3.0 tsfresh==0.21.2 pycatch22==1.0.2 statsmodels==0.14.6 scipy==1.15.3 numpy==1.26.4 pandas==2.2.0 scikit-learn==1.6.1 numba==0.61.0 esig
 ```
 
-For the grid scripts only, put the folder first on the path and set the two roots:
+For the f41 scripts only, put the folder first on the path and set the two roots:
 
 ```
 export PYTHONPATH=/data/stat-cadd/scat9264/grid_pkgs:$PYTHONPATH
@@ -132,9 +145,9 @@ export GRID_OUT_ROOT=/data/stat-ecr/scat9264/grid_out
 The check, first without the smokes, then with them:
 
 ```
-cd tests/experiments/benchmarks
-python grid_server_check.py --data-root /data/stat-ecr/scat9264/grid_data --out-root /data/stat-ecr/scat9264/grid_out --no-smoke
-python grid_server_check.py --data-root /data/stat-ecr/scat9264/grid_data --out-root /data/stat-ecr/scat9264/grid_out --smoke-seconds 900 --smoke-combine one_at_a_time
+cd tests/experiments/framework
+python f41_server_check.py --data-root /data/stat-ecr/scat9264/grid_data --out-root /data/stat-ecr/scat9264/grid_out --no-smoke
+python f41_server_check.py --data-root /data/stat-ecr/scat9264/grid_data --out-root /data/stat-ecr/scat9264/grid_out --smoke-seconds 900 --smoke-combine one_at_a_time
 ```
 
 `--smoke-seconds` and `--smoke-combine` have no default in the script. The values above are

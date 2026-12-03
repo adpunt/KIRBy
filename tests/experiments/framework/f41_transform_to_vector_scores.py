@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""STANDALONE SCRIPT. Not connected to the KIRBy framework (src/kirby/, find_best_hybrid, run_dataset.py) or its fold structure. It mimics each dataset's authors: their published train/test split, used once. The author decided this for these standalone scripts only (2026-12-03: "these are standalone scripts meant to mimic the authors"). It is NOT a decision about folds in the framework. Never carry "one split, no folds" into src/ or any framework experiment.
+"""Framework experiment f41. Uses each dataset's published train/test split once, as the dataset's authors did. Her words, 2026-12-03: "these are standalone scripts meant to mimic the authors", "USE THEIR SPLITS". This is NOT a decision about folds in the KIRBy framework (src/kirby/, find_best_hybrid, run_dataset.py). Never carry "one split, no folds" into src/ or any other experiment.
 
 Grid input turned into vector input by each transformation in
 scratchpad/new_dataset_intake/grid_model_options_2026-12-02/final_lists_2026-12-02.md,
@@ -23,7 +23,7 @@ Transformations (final lists, "Transformations into vector-based modelling"):
     signatures        aeon SignatureTransformer defaults (basepoint, add time,
                       dyadic windows depth 3, signature depth 4). esig does not
                       import in this environment, so the numpy port in
-                      grid_per_series_model_scores.py runs; --check-signatures-esig
+                      f41_per_series_model_scores.py runs; --check-signatures-esig
                       compares the two.
 
 Models: every entry of src/kirby/find_best_hybrid.py DEFAULT_MODELS whose tier
@@ -35,7 +35,7 @@ find_best_hybrid._fit_model with groups=None. Infinite transformation outputs ar
 set to NaN first, because StandardScaler refuses infinity.
 
 Per-series datasets (one vector per sample): LSST, Speck 5/6/7 rounds, RoBo6,
-UCR Crop, from grid_per_series_model_scores.py's loaders and cache, with that
+UCR Crop, from f41_per_series_model_scores.py's loaders and cache, with that
 script's published train/test split (LSST is_train, Crop_TRAIN / Crop_TEST,
 RoBo6 meta.csv split, Speck --speck-n-train / --speck-n-test pairs).
 
@@ -44,7 +44,7 @@ lobench, qlib_csi300_alpha158 (and any folder qlib_csi300_alpha158_* with a
 load.py, e.g. a VWAP rebuild, when it exists), master (last_day view; the
 window_8d view is the same eight days already laid out, so the windows are built
 from last_day), corporate_bonds, option_panel, through
-grid_per_time_step_model_scores.py's Panel. For each sample the window is the
+f41_per_time_step_model_scores.py's Panel. For each sample the window is the
 last N time steps (that script's window rule per dataset); the transformation
 runs on the window, channels = features. Then appended:
     lagged targets   the L most recent labels of the same entity and task that
@@ -55,7 +55,7 @@ runs on the window, channels = features. Then appended:
                      stamps are slot numbers, not clock times; meta.json
                      time_layout).
 Split (her decision 2026-12-03: "1 fold", "USE THEIR SPLITS"): each dataset's
-published split from grid_per_time_step_model_scores.py get_split (meta.json /
+published split from f41_per_time_step_model_scores.py get_split (meta.json /
 split.npy), used once. These models use no validation set, so they train on the
 published training segment (FI-2010: days 1-7) and are scored on the published
 test segment. option_panel: the authors' monthly refit (GS25 IPCA_oos.m), her
@@ -76,7 +76,7 @@ When a label is fully observed (LABEL_RULES below):
 
 Inputs she has not decided have no default (the run stops without them):
     --speck-n-train N / --speck-n-test N   Speck only (candidates in
-                                  grid_per_series_model_scores.py --help)
+                                  f41_per_series_model_scores.py --help)
     --max-seconds-per-fit S       one transformation or one fit past S seconds is
                                   written as such; killed at S + 300 s
     --window-bonds-options N ...  months, for corporate_bonds and option_panel
@@ -100,12 +100,12 @@ skips lines whose status is ok, exceeded_time_box, killed_at_time_box, skipped
 or failed_memory_limit; error lines are tried again.
 
 Usage:
-    python grid_transform_to_vector_scores.py --dry-run [settings]
-    python grid_transform_to_vector_scores.py --smoke [settings]
-    python grid_transform_to_vector_scores.py --max-seconds-per-fit S \
+    python f41_transform_to_vector_scores.py --dry-run [settings]
+    python f41_transform_to_vector_scores.py --smoke [settings]
+    python f41_transform_to_vector_scores.py --max-seconds-per-fit S \
         --window-bonds-options N --target-lags L --feature-scaling train_zscore \
         --tsfresh-selected-features efficient --fi2010-features 40 [--datasets ...]
-    python grid_transform_to_vector_scores.py --check-signatures-esig /path/to/venv/python
+    python f41_transform_to_vector_scores.py --check-signatures-esig /path/to/venv/python
 """
 import os
 os.environ.setdefault('KMP_DUPLICATE_LIB_OK', 'TRUE')
@@ -184,13 +184,13 @@ def retry(fn, *a, tries=5, wait=3.0, **k):
 
 def ps_mod():
     sys.path.insert(0, str(HERE))
-    import grid_per_series_model_scores as ps
+    import f41_per_series_model_scores as ps
     return ps
 
 
 def ts_mod():
     sys.path.insert(0, str(HERE))
-    import grid_per_time_step_model_scores as ts
+    import f41_per_time_step_model_scores as ts
     return ts
 
 
@@ -256,7 +256,7 @@ class Transformer:
         ncpu = os.cpu_count() or 1
         k = self.kind
         if k == 'tsf_set':
-            self.backend = 'numpy (grid_per_series_model_scores.tsf_set)'
+            self.backend = 'numpy (f41_per_series_model_scores.tsf_set)'
             return None
         if k == 'signatures':
             try:
@@ -1090,7 +1090,7 @@ def main():
     ap.add_argument('--folds', type=int, help='removed: every dataset is scored once on its published '
                     'train/test split (her decision 2026-12-03); giving --folds is an error')
     ap.add_argument('--speck-n-train', type=int, help='Speck training pairs per round count; no default '
-                    '(candidates: grid_per_series_model_scores.py --help)')
+                    '(candidates: f41_per_series_model_scores.py --help)')
     ap.add_argument('--speck-n-test', type=int, help='Speck test pairs per round count; no default')
     ap.add_argument('--max-seconds-per-fit', type=float, help='per transformation or fit; option_panel: per month')
     ap.add_argument('--window-bonds-options', type=int, nargs='+')

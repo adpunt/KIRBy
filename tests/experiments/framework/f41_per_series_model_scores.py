@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""STANDALONE SCRIPT. Not connected to the KIRBy framework (src/kirby/, find_best_hybrid, run_dataset.py) or its fold structure. It mimics each dataset's authors: their published train/test split, used once. The author decided this for these standalone scripts only (2026-12-03: "these are standalone scripts meant to mimic the authors"). It is NOT a decision about folds in the framework. Never carry "one split, no folds" into src/ or any framework experiment.
+"""Framework experiment f41. Uses each dataset's published train/test split once, as the dataset's authors did. Her words, 2026-12-03: "these are standalone scripts meant to mimic the authors", "USE THEIR SPLITS". This is NOT a decision about folds in the KIRBy framework (src/kirby/, find_best_hybrid, run_dataset.py). Never carry "one split, no folds" into src/ or any other experiment.
 
 Scores and seconds for every per-series model in
 scratchpad/new_dataset_intake/grid_model_options_2026-12-02/final_lists_2026-12-02.md,
@@ -79,10 +79,10 @@ time channel, dyadic windows depth 3, signature depth 4, level 0 dropped).
 Each line says which ran.
 
 Usage:
-    python grid_per_series_model_scores.py --dry-run [--speck-n-train N --speck-n-test N]
-    python grid_per_series_model_scores.py --smoke --combine one_at_a_time [--datasets ...]
+    python f41_per_series_model_scores.py --dry-run [--speck-n-train N --speck-n-test N]
+    python f41_per_series_model_scores.py --smoke --combine one_at_a_time [--datasets ...]
         (--datasets given: a 300-series slice of each, seed 42; otherwise LSST only)
-    python grid_per_series_model_scores.py --crash-check --rss-limit-gb G [--datasets ...]
+    python f41_per_series_model_scores.py --crash-check --rss-limit-gb G [--datasets ...]
         every configuration under one_at_a_time, published train/test split; networks stopped
         after 90 s of training, interval models and transformations after 300 s; one row per
         dataset x configuration in crash_check_<date>.md (failed / ran / slow / needs more
@@ -90,7 +90,7 @@ Usage:
         Resumes: configurations already written are skipped. On macOS the run stops if free
         space on the internal disk falls below 15 GB or system-wide memory free (memory_pressure)
         falls below 15%.
-    python grid_per_series_model_scores.py --combine cross \
+    python f41_per_series_model_scores.py --combine cross \
         --max-seconds-per-fit S [--datasets ...] [--models ...]
 """
 import os
@@ -117,6 +117,8 @@ import numpy as np
 warnings.filterwarnings('ignore')
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
+# b11_speck_published.py and grid_s_seconds_per_fit.py stay in tests/experiments/benchmarks/
+BENCH = ROOT / 'tests/experiments/benchmarks'
 # GRID_DATA_ROOT / GRID_OUT_ROOT: the folder holding the inputs / outputs, same
 # layout below it as on the Seagate drive; unset = /Volumes/seagate (the Mac).
 DATA_ROOT = Path(os.environ.get('GRID_DATA_ROOT') or '/Volumes/seagate')
@@ -209,7 +211,7 @@ def retry(fn, *a, tries=5, wait=3.0, **k):
 # ═══════════════════════════ datasets (whole) ═══════════════════════════
 
 def _gs():
-    sys.path.insert(0, str(HERE))
+    sys.path.insert(0, str(BENCH))
     import grid_s_seconds_per_fit as gs
     return gs
 
@@ -269,7 +271,7 @@ def load_speck(rounds, args):
     seed=rounds) for training and make_pairs(--speck-n-test, rounds,
     seed=1000 + rounds) for test; Gohr's input of 4 words x 16 bit positions
     (16 steps, 4 channels)."""
-    sys.path.insert(0, str(HERE))
+    sys.path.insert(0, str(BENCH))
     import b11_speck_published as sp
     ct_tr, y_tr = sp.make_pairs(args.speck_n_train, rounds, seed=rounds)
     ct_te, y_te = sp.make_pairs(args.speck_n_test, rounds, seed=1000 + rounds)
@@ -1911,10 +1913,13 @@ def main():
     if args.dry_run:
         dry_run(args)
         return
-    if any(is_speck(d) for d in args.datasets) and (args.speck_n_train is None or args.speck_n_test is None):
-        ap.error('Speck needs --speck-n-train and --speck-n-test; no default. Candidates: '
-                 + '; '.join(SPECK_SIZE_CANDIDATES))
+
+    def check_speck():
+        if any(is_speck(d) for d in args.datasets) and (args.speck_n_train is None or args.speck_n_test is None):
+            ap.error('Speck needs --speck-n-train and --speck-n-test; no default. Candidates: '
+                     + '; '.join(SPECK_SIZE_CANDIDATES))
     if args.crash_check:
+        check_speck()
         if args.rss_limit_gb is None:
             ap.error('--crash-check needs --rss-limit-gb (the machine\'s memory for one fit)')
         OUT.mkdir(parents=True, exist_ok=True)
@@ -1934,6 +1939,7 @@ def main():
         args.datasets = [d + '_smoke' for d in (args.datasets if given else ['lsst'])]
         if args.max_seconds_per_fit is None:
             args.max_seconds_per_fit = SMOKE_BOX
+    check_speck()
     if args.max_seconds_per_fit is None:
         ap.error('--max-seconds-per-fit is required; it has no default')
 

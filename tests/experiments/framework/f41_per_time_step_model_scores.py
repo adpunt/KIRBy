@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""STANDALONE SCRIPT. Not connected to the KIRBy framework (src/kirby/, find_best_hybrid, run_dataset.py) or its fold structure. It mimics each dataset's authors: their published train/test split, used once. The author decided this for these standalone scripts only (2026-12-03: "these are standalone scripts meant to mimic the authors"). It is NOT a decision about folds in the framework. Never carry "one split, no folds" into src/ or any framework experiment.
+"""Framework experiment f41. Uses each dataset's published train/test split once, as the dataset's authors did. Her words, 2026-12-03: "these are standalone scripts meant to mimic the authors", "USE THEIR SPLITS". This is NOT a decision about folds in the KIRBy framework (src/kirby/, find_best_hybrid, run_dataset.py). Never carry "one split, no folds" into src/ or any other experiment.
 
 Scores and seconds for every per-time-step model in
 scratchpad/new_dataset_intake/grid_model_options_2026-12-02/final_lists_2026-12-02.md,
@@ -80,9 +80,9 @@ and written as killed_at_time_box. A network checks the clock after each
 epoch (or each validation check) and stops past the box.
 
 Usage:
-    python grid_per_time_step_model_scores.py --dry-run [--window-bonds-options N ...]
-    python grid_per_time_step_model_scores.py --smoke --combine one_at_a_time [--datasets fi2010]
-    python grid_per_time_step_model_scores.py --combine cross --max-seconds-per-fit S \
+    python f41_per_time_step_model_scores.py --dry-run [--window-bonds-options N ...]
+    python f41_per_time_step_model_scores.py --smoke --combine one_at_a_time [--datasets fi2010]
+    python f41_per_time_step_model_scores.py --combine cross --max-seconds-per-fit S \
         --tree-values table [--validation-share F (option_panel)] --feature-scaling train_zscore \
         --fi2010-features 40 --window-bonds-options 12 [--datasets ...] [--models ...]
 """
@@ -117,7 +117,7 @@ OUT = OUT_ROOT / 'grid_per_time_step_scores'
 DATA = DATA_ROOT / 'grid_t_data'
 SEED = 42
 KILL_GRACE_S = 300
-PER_SERIES = HERE / 'grid_per_series_model_scores.py'
+PER_SERIES = HERE / 'f41_per_series_model_scores.py'
 
 FI_SRC = DATA_ROOT / 'finance_intake_sources/fi2010'
 SOURCES = dict(
@@ -155,7 +155,7 @@ def per_series():
         print(f'waiting for {PER_SERIES}', flush=True)
         time.sleep(180)
     sys.path.insert(0, str(HERE))
-    import grid_per_series_model_scores as ps
+    import f41_per_series_model_scores as ps
     return ps
 
 
@@ -661,7 +661,7 @@ PS_NETS = OrderedDict([
 ])
 for _name, _ps in PS_NETS.items():
     T_MODELS[_name] = dict(family='psnet', ps_model=_ps, datasets=ALL,
-                           source=f'grid_per_series_model_scores.py build_network ("{_ps}")')
+                           source=f'f41_per_series_model_scores.py build_network ("{_ps}")')
 
 T_MODELS['LightGBM'] = dict(family='tree', algo='lightgbm', datasets=ALL, source='lightgbm 4.6 (Q LGBModel settings)',
                             rows_table=[('learning rate', [('0.2 (Q)', 0.2)]),
