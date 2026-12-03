@@ -45,6 +45,47 @@ for p in (REPO / 'src', TESTS, TESTS / 'experiments'):
         sys.path.insert(0, str(p))
 
 
+def random_row_draw(data, n, seed):
+    """`n` rows of `data` drawn at random with `seed`, each class keeping its
+    share of the rows (classification), rows kept in their original order.
+    The representations are sliced from the loaded arrays, so the cached
+    embeddings of the whole dataset are reused and nothing is rebuilt. The
+    chromosome groups ride along, so the folds stay grouped by chromosome."""
+    import numpy as np
+    labels = np.asarray(data['labels'])
+    total = len(labels)
+    if n >= total:
+        sys.exit(f'--n-sequences {n} is not below the dataset\'s {total} rows')
+    rng = np.random.default_rng(seed)
+    task = data.get('task_type') or ''
+    if task == 'classification':
+        classes, counts = np.unique(labels, return_counts=True)
+        take = np.floor(counts * n / total).astype(int)
+        # hand the rows lost to rounding to the classes with the largest remainder
+        rem = counts * n / total - take
+        for i in np.argsort(-rem)[: n - int(take.sum())]:
+            take[i] += 1
+        idx = np.concatenate([
+            rng.choice(np.flatnonzero(labels == c), size=k, replace=False)
+            for c, k in zip(classes, take)])
+    else:
+        idx = rng.choice(total, size=n, replace=False)
+    idx = np.sort(idx)
+    out = dict(data)
+    out['reps'] = {k: np.asarray(v)[idx] for k, v in data['reps'].items()}
+    if data.get('augmentations'):
+        out['augmentations'] = {k: np.asarray(v)[idx]
+                                for k, v in data['augmentations'].items()}
+    for k, v in data.items():
+        if k in ('reps', 'augmentations'):
+            continue
+        if isinstance(v, (list, np.ndarray)) and len(v) == total:
+            out[k] = np.asarray(v, dtype=object if isinstance(v, list) else None)[idx]
+    out['labels'] = labels[idx]
+    out['row_index'] = idx
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('dataset')
@@ -52,6 +93,10 @@ def main(argv=None):
     ap.add_argument('--n-folds', type=int, default=None,
                     help='outer folds (default DEFAULT_N_FOLDS)')
     ap.add_argument('--seed', type=int, default=42)
+    ap.add_argument('--n-sequences', type=int, default=None,
+                    help='search a random draw of this many rows instead of the '
+                         'whole dataset (one class share kept, seed --seed). '
+                         'Omitted: the whole dataset, as the ledger runs it.')
     a = ap.parse_args(argv)
 
     import numpy as np
@@ -76,6 +121,16 @@ def main(argv=None):
         suffix = MOLECULE_MEAN_SEARCH_SUFFIX
         print(f"{a.dataset}: {n_rows} measurement rows -> {len(data['labels'])} "
               f"molecule rows (mean label); searches filed under {suffix!r}")
+    if a.n_sequences is not None:
+        if suffix is not None:
+            sys.exit('--n-sequences is not built for datasets searched on '
+                     'one row per molecule')
+        n_rows = len(data['labels'])
+        data = random_row_draw(data, a.n_sequences, a.seed)
+        suffix = f'random_{a.n_sequences}_rows_seed{a.seed}'
+        print(f"{a.dataset}: {n_rows} rows -> random draw of "
+              f"{len(data['labels'])} rows, class shares kept; searches filed "
+              f"under {suffix!r}")
     labels = np.asarray(data['labels'])
     folds = nested_cv_outer_folds(data['reps'], labels, data.get('groups'),
                                   n, a.seed, data.get('task_type') or 'regression')
