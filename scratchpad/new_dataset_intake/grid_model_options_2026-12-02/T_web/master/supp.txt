@@ -1,0 +1,69 @@
+ (a) IC comparison on CSI300.             (b) Performance with cost.        0.12
+                                                                                   (c) IC and AR comparison.           0.4
+                                                                                                                             (d) AR with varying d.         0.4
+                                                                                                                                                                      (e) AR with varying .
+0.06                                           XGBoost          DTML                   reversed,CSI300                           XGBoost           DTML                 LSTM          DTML
+         MASTER                                LSTM             MASTER                 MASTER,CSI300                             LSTM              MASTER               Transformer   MASTER
+         ESTIMATE[1]               0.30        Transformer      with cost              reversed,CSI800          0.30
+                                                                                                                       0.3       Transformer                0.3
+                                                                            0.08       MASTER,CSI800
+0.04     RSR[3]
+         GAT[5]
+                                   0.15                                                                         0.15 0.2                                    0.2
+0.02                                                                        0.04
+
+
+                                                                                                                       0.1                                  0.1
+0.00                                                                        0.00                                0.00
+                                   0.00
+       industry fully-connected              drop-5          drop-10                     IC              AR                  2       5         7       10         4         8             16
+
+
+                       LSTM                 #Layers=2, D = 256, lr = 10−3
+                       GRU                  #Layers=2, D = 256, lr = 10−4
+                       TCN                  #Layers=3, #channels=32, kernel size=3, lr = 10−4
+                       Transformer          #Layers=1, D = 256, lr = 10−4
+                       GAT                  #Layers in backbone LSTM=2, D = 512, lr = 10−4 , #Layers in graph encoder=1
+                       DTML                 #Layers in backbone LSTM=2, D = 256, β = 0.1, lr = 10−5 .
+
+                                                               Table 1: Baseline implementation details.
+
+
+                                  Baselines                                                              Prediction Interval
+Baseline implementation details.                                                                         The prediction interval d determines the labels. Smaller d
+The hyperparameters of baselines on CSI300 are in Table                                                  makes the labels more random and harder to learn, while
+1. On CSI800, the hyperparameters are the same except for                                                larger d may miss out on immediate profits. Figure (d) report
+DTML, β = 1.0.                                                                                           the AR when d varies on CSI300. We set d = 5 so that most
+                                                                                                         models can gain their best returns, while it can also be set
+Discussion on graph-based baselines.                                                                     according to actual need.
+We use a fully-connected graph in the correlation module
+of reported GAT baseline, as suggested by Qlib. Although                                                 Lookback Window Length
+most previous works [1,2,3] in the literature leverage indus-                                            The lookback window length τ is a hyperparameter. Fig-
+try graphs, where edges are connected between companies                                                  ure (e) report the AR when τ varies on CSI300. Interest-
+in the same industry, all experimented graph-based meth-                                                 ingly, we found that longer lookback window not necessar-
+ods [1,3,5] report inferior results with industry graphs on                                              ily improve the model performance. We set τ =8 so that most
+the Chinese market, as in Figure (a). As argued in our pa-                                               models can gain their best returns.
+per, the predefined graphs mostly describes long-standing
+relationships rather than real-time proximity of stock prices.                                                                                 Reference
+Alternatively, the fully-connected graph allows pairwise cor-                                            [1] Huynh T. T., et al. Efficient integration of multi-order dy-
+relation calculation without strong human prior. With fully-                                             namics and internal dynamics in stock movement prediction.
+connected graphs, MASTER still outperforms ESTIMATE,                                                     In WSDM 2023.
+RSR, and GAT, showing the superiority of our transformer-                                                [2] Sawhney, R., et al. Stock selection via spatiotemporal
+based architecture.                                                                                      hypergraph attention network: A learning to rank approach.
+                                                                                                         In AAAI 2021.
+                       Additional Experiments                                                            [3] Feng, F., et al. Temporal relational ranking for stock pre-
+Realistic Assessment                                                                                     diction. In TOIS 2019.
+MASTER ranks stocks by profitability while the realis-                                                   [4] Yang, X., et al. Qlib: An ai-oriented quantitative invest-
+tic profit is also affected by the trading strategy. Figure                                              ment platform. arXiv preprint arXiv:2009.11189 (2020).
+(b) reports AR on CSI300 with/without cost under widely-                                                 [5] Veličković, P., et al. Graph attention networks. arXiv
+adopted top-30, drop-N strategy, with N =5, 10 to constrain                                              preprint arXiv:1710.10903 (2017).
+the turnover rate on different levels.
+
+Aggregation Order
+In stock prediction, in order to capture correlations between
+any (stock1 ,time1 ) and (stock2 , time2 ) pairs, we use intra-
+stock (temporal) aggregation followed by inter-stock aggre-
+gation to break down the large and complex attention field.
+Figure (c) reports the comparison with reversed aggregation
+order.
+

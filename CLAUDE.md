@@ -43,6 +43,15 @@ candidate-value table is the first thing in that reply.
 no axis, arm, budget or dataset is cut for compute. That is about covering her candidates in
 full. It is not licence to add candidates, methods or experiments she has not named.
 
+**⛔ If the framework she named cannot reproduce the result, that is the first sentence.**
+Before any code, check that what she asked for can run inside the framework she named (the
+screen ledger, her folds, her experimental setup), by opening both the source's code and
+the framework's code. If it cannot, say so first: what the framework runs, what the source
+ran, how many ways they differ. Then stop. Never build a substitute that fits the framework.
+RoBo6, 2026-12-02: every published score came from a network on the raw time grid, the
+screen ledger has no place for one, and a build was started anyway. Her words: *"This is a
+larger issue about it not being reproducible in the framework I gave you"*.
+
 **Build the work, not the choice.** Work she asked for gets built without asking. The open
 setting enters the code as a named input with no default, and a run covers every value she
 listed. If it cannot run until she chooses, the code is finished unrun and the reply names

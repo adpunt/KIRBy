@@ -1,0 +1,2334 @@
+                                          Noname manuscript No.
+                                          (will be inserted by the editor)
+
+
+
+
+                                         Fast, Accurate and Interpretable Time Series Classification
+                                         Through Randomization
+
+                                         Nestor Cabello · Elham Naghizade · Jianzhong
+                                         Qi · Lars Kulik
+
+
+
+
+                                         Received: date / Accepted: date
+
+
+
+
+arXiv:2105.14876v1 [cs.LG] 31 May 2021
+                                         Abstract Time series classification (TSC) aims to predict the class label of a given
+                                         time series, which is critical to a rich set of application areas such as economics and
+                                         medicine. State-of-the-art TSC methods have mostly focused on classification accu-
+                                         racy and efficiency, without considering the interpretability of their classifications,
+                                         which is an important property required by modern applications such as appliance
+                                         modeling and legislation such as the European General Data Protection Regulation.
+                                         To address this gap, we propose a novel TSC method – the Randomized-Supervised
+                                         Time Series Forest (r-STSF). r-STSF is highly efficient, achieves state-of-the-art clas-
+                                         sification accuracy and enables interpretability. r-STSF takes an efficient interval-
+                                         based approach to classify time series according to aggregate values of discriminatory
+                                         sub-series (intervals). To achieve state-of-the-art accuracy, r-STSF builds an ensem-
+                                         ble of randomized trees using the discriminatory sub-series. It uses four time series
+                                         representations, nine aggregation functions and a supervised binary-inspired search
+                                         combined with a feature ranking metric to identify highly discriminatory sub-series.
+                                         The discriminatory sub-series enable interpretable classifications. Experiments on ex-
+                                         tensive datasets show that r-STSF achieves state-of-the-art accuracy while being or-
+                                         ders of magnitude faster than most existing TSC methods. It is the only classifier from
+                                         the state-of-the-art group that enables interpretability. Our findings also highlight that
+                                         r-STSF is the best TSC method when classifying complex time series datasets.
+
+                                         Nestor Cabello ( )
+                                         The University of Melbourne, Melbourne, Australia
+                                         E-mail: ncabello@student.unimelb.edu.au
+
+
+                                         Elham Naghizade
+                                         RMIT University, Melbourne, Australia
+                                         E-mail: e.naghizade@rmit.edu.au
+
+                                         Jianzhong Qi · Lars Kulik
+                                         The University of Melbourne, Melbourne, Australia
+                                         E-mail: {jianzhong.qi, lkulik}@unimelb.edu.au
+2                                                                                   Nestor Cabello et al.
+
+
+Keywords Time series classification · Interval-based classifier · Feature selection ·
+Randomized trees · Interpretable classifier
+
+
+
+1 Introduction
+
+Time series classification (TSC) aims to predict the class label of a given time se-
+ries (or its feature-based representation). A time series is an ordered time-stamped
+sequence of observations from a variable of interest. Various TSC methods have
+been proposed for a rich set of application areas such as economics (e.g., financial
+analysis (Pattarin et al., 2004)) and medicine (e.g., classification of electrocardio-
+grams (Karpagachelvi et al., 2012)). Novel applications range from appliance model-
+ing (AM) to stress detection (SD) and often collect rich data via sensors, resulting in
+large sets of time series with high update frequencies. They require fast and memory-
+efficient solutions. Besides, interpretability (i.e., “the ability to explain or to present
+in understandable terms to a human” (Gilpin et al., 2018)) is also highly important.
+AM and SD require interpretable (readable) classifiers that use “understandable” fea-
+tures rather than black-box classifiers with complex features. For example, consider
+Fig. 1. A classifier for AM should report the time intervals that differentiate the time
+series from Appliance 1 and Appliance 2, enabling householders to understand their
+energy consumption. Such explanations about automated decisions are required in
+legislation such as the European General Data Protection Regulation (GDPR) (Eu-
+ropean Commission, 2016). There is no consensus in the research community what
+interpretability means, but we consider an intuitive approach that regards a classifier
+as interpretable if it shows the factors that influence a prediction and if such factors
+have a physical meaning (e.g., height, cost, time).
+
+
+
+
+                                  (a)                                (b)
+
+Fig. 1 (a) Power consumption time series of two different types of appliances. Appliance 1 is represented
+with blue series and Appliance 2 with red series. (b) Tree-based (interpretable) classifier for this time
+series dataset. The type of appliance can be identified by its operation time interval. Series with high
+power consumption before 09:30 (i.e., between 06:30 and 09:30) are classified as Appliance 2, whereas
+series after 09:30 as Appliance 1
+
+
+
+    State-of-the-art (SOTA) TSC methods such as the hierarchical vote collective of
+transformation-based ensembles (HIVE-COTE) (Lines et al., 2018) and time series
+combination of heterogeneous and integrated embedding forest (TS-CHIEF) (Shi-
+faz et al., 2020) are highly accurate, but inefficient in terms of time and memory.
+HIVE-COTE has a bi-quadratic time complexity in the length of the time series,
+Fast, Accurate and Interpretable Time Series Classification Through Randomization                       3
+
+
+whereas in TS-CHIEF this complexity is quadratic. Another two TSC methods, In-
+ceptionTime (Fawaz et al., 2020) and the RandOm Convolutional KErnel Transform
+(ROCKET) (Dempster et al., 2020) have recently claimed SOTA classification accu-
+racy. While InceptionTime is faster than HIVE-COTE which is largely due to the use
+of a GPU, it is still slower than ROCKET (Bagnall et al., 2020). ROCKET is efficient
+empirically, but its time complexity is still quadratic in the number of extracted fea-
+tures or in the number of time series, whichever number is smaller. It may not scale
+well when classifying large datasets with very long series, as noted in its original
+proposal. All of these methods extract complex features without physical meaning
+from many different time series representations/transformations. They cannot pro-
+vide interpretable classifications (Le Nguyen et al., 2019). While recent approaches
+aim to provide fast and memory-efficient solutions with high accuracy, interpretable
+classifications remain under-addressed.
+    In this paper, we propose a novel TSC method: the Randomized-Supervised Time
+Series Forest (r-STSF). To the best of our knowledge, r-STSF is the only TSC method
+that achieves SOTA classification accuracy and allows for interpretability (cf. Fig. 2).
+Moreover, it is extremely fast and memory-efficient. As shown in Fig. 2, r-STSF is
+the fastest TSC method. The SOTA TSC methods such as ROCKET, HIVE-COTE
+(HCOTE), InceptionTime (ITime) and TS-CHIEF (CHIEF) do not allow for inter-
+pretable classifications. Intrepretable TSC methods such as TSF, STSF, and ResNet
+do not achieve SOTA accuracy. Other competitive TSC methods such as BOSS and
+PF neither achieve SOTA accuracy nor allow for interpretability.
+
+
+
+
+Fig. 2 Total run time (i.e., training plus testing time) of TSC methods when classifying 45 benchmark
+time series datasets normalized to r-STSF, i.e., r-STSF = 1. Each subsequent dashed circle represent an
+increase in the run time by a factor of 10. Interpretable TSC methods are in blue color; non-interpretable
+ones in black color. r-STSF is the fastest approach and is the only TSC method that achieves both, SOTA
+accuracy and interpretability. * For methods such as HCOTE and PF their running time is expected to be
+significantly larger as detailed in Section 5.3
+
+
+
+     r-STSF is a tree-based ensemble classifier whose trees are grown using features
+derived from summary statistics over a number of randomly selected sub-series. Clas-
+sifiers based on this paradigm are known as interval-based TSC methods; time se-
+4                                                                                Nestor Cabello et al.
+
+
+ries forest (TSF) (Deng et al., 2013), time series bag-of-features (TSBF) (Baydo-
+gan et al., 2013), learned pattern similarity (LPS) (Baydogan and Runger, 2016)
+and the supervised time series forest (STSF) (Cabello et al., 2020) are typical exam-
+ples. Interval-based methods classify time series according to discriminatory phase-
+dependent intervals (discriminatory intervals for short hereafter), i.e., sub-series lo-
+cated at the same time regions over all time series that maximize class separability.
+As Fig. 3 shows, interval 1 is an example of a discriminatory interval. This interval
+differentiates the blue time series from the red ones. In contrast, interval 2 is non-
+discriminatory because it cannot separate the red and the blue time series.
+
+
+
+
+               Fig. 3 Discriminatory interval 1 versus non-discriminatory interval 2
+
+
+
+    Interval-based methods are fast and memory-efficient, while their tree-based
+structure jointly with simple but meaningful features (the interval features) enables
+interpretable classifications. The interval features are derived from simple transfor-
+mations (i.e., summary statistics such as mean or standard deviation) over a number
+of sub-series and their meaning is easy to understand. The interactions between these
+features are modeled by binary trees, which are interpretable (Breiman, 2001).
+    A well known interval-based method, TSF, has been shown to be one of the fastest
+TSC methods (Bagnall et al., 2017). TSF grows an ensemble of trees for classifica-
+tion, and a different set of intervals features is computed at node level (on each of
+the trees from the ensemble). TSF uses the temporal importance curve to highlight
+the location of discriminatory intervals, enabling interpretability to the classification
+task. To compute the temporal importance curve, it is necessary to retrieve the en-
+tropy gain from each interval feature (i.e., each node of each tree from the ensemble).
+Thus, intervals that contribute the most to split the tree nodes are highlighted with a
+steep curve (i.e., high entropy gain) within their starting and ending time indices.
+    Despite the advantages of TSF, most of its success (considering that its intervals
+are randomly selected) relies on a large number of intervals inspected when training
+a tree. When classifying large datasets with long series, TSF may become computa-
+tionally expensive due to the larger number of intervals to be explored. Our previ-
+ous work (Cabello et al., 2020) proposed a highly accurate interval-based classifier,
+STSF, which showed that a “supervised” selection of intervals is significantly more
+efficient compared to one that is completely at random. STSF also trains an ensem-
+ble of trees, but it extracts a set of candidate discriminatory interval features for the
+training of each tree classifier instead of each tree node as done in TSF. Similar to
+TSF, STSF uses the interval features that split the tree nodes (i.e., discriminatory in-
+terval features) to provide interpretability to the classification results. STSF proposes
+Fast, Accurate and Interpretable Time Series Classification Through Randomization       5
+
+
+the regions of interests (ROIs) to highlight the location of discriminatory intervals,
+which are the intersected regions of such intervals.
+    Other families of TSC methods have also considered interpretability. To the best
+of our knowledge, a shapelet-based classifier shapelet transform (ST) (Hills et al.,
+2014), the deep-learning based methods residual networks (ResNet) and fully con-
+volutional networks (FCN) (Wang et al., 2017), and a SAX-based classifier mtSAX-
+SEQL+LR (Le Nguyen et al., 2019) are the only classifiers (besides interval-based
+methods) able to provide interpretable classifications. However, we show in our ex-
+periments that they rank below SOTA TSC methods in terms of classification ac-
+curacy. Intuitively, SOTA TSC methods rely on features in different transformations
+and complex representations, which are unavailable in the interpretable TSC methods
+mentioned above (including TSF and STSF).
+     To achieve high classification accuracy without relying on complex features, we
+propose a TSC method called r-STSF that uses a novel perturbation scheme to grow
+an ensemble of uncorrelated trees. Uncorrelated trees reduce the variance of the en-
+semble and increase the classification accuracy (Louppe et al., 2013). The pertur-
+bation scheme consists of (i) random partitions of intervals when searching for dis-
+criminatory features and (ii) an ensemble of randomized trees. To allow for each
+tree in the ensemble to use a different set of interval features for classification (i.e.,
+ensemble of uncorrelated trees), r-STSF performs random partitions into the sub-
+series when searching for discriminatory interval features. In comparison, our previ-
+ous STSF method uses fixed partitions (following a binary search-based scheme) to
+extract interval features. Fixed partitions are not suitable to create uncorrelated trees,
+because they may allow for the repetition of some interval features across different
+trees in the ensemble. We show that random instead of fixed partitions makes r-STSF
+significantly more accurate. To further decrease the variance of the ensemble, r-STSF
+adopts the extra-tree (ET) algorithm (Geurts et al., 2006), which uses randomized
+trees. In such randomized trees, the cut-point of each feature is randomly selected
+when looking for the feature that provides the best split. These trees are different
+from those used in random forest (RF), where for each feature only the best cut-point
+(i.e., split with the lowest entropy) is selected. Although trees built by using RF are
+also considered randomized trees, they are only weakly randomized because the cut
+point selection still relies on the lowest entropy. Methods based on ET, however, are
+strongly randomized because the cut point selection is random. Thus, we will use
+the term randomized trees exclusively for those trees that are built using the ET al-
+gorithm; all other type of trees will be considered non-randomized. We show that
+randomized trees instead of regular or non-randomized trees (as those based on RF)
+significantly increase the effectiveness of r-STSF.
+    Further, we introduce two new aggregation functions to form new features which
+are shown to improve the classification accuracy substantially: (i) the number of in-
+tersections of the sub-series with the mean axis of the entire time series, denoted as
+counts of mean-crossings in this paper, and (ii) the number of data points above the
+mean of a sub-series. These aggregation functions capture the shape of the time series
+and increase the classification accuracy more than generic statistics such as the mean
+or standard deviation.
+6                                                                         Nestor Cabello et al.
+
+
+     To represent the temporal structure of time series data, we also include autore-
+gressive representations of the series in our feature extraction process. This represen-
+tation models a time series with an autoregressive process, where a value of a time
+series is represented as a linear combination of (some of) its previous values. r-STSF
+computes autoregressive representations of the raw time series (via the autoregression
+coefficients), and it captures lagged relationships of time series data points by extract-
+ing discriminatory sub-series from such representations. Our experiments show that
+the extraction of features from the autoregressive representation increases the classi-
+fication accuracy considerably (i.e., more than 5%) for certain datasets.
+     r-STSF is very fast because it does not need to extract a set of candidate interval
+features for each tree classifier as STSF does. The training process of r-STSF is de-
+signed to require a small number (denoted by d) of sets of candidate discriminatory
+interval features. r-STSF extracts d sets of candidate interval features and merges all
+sets into a superset F . Then, each of the r trees in the ensemble is built by using a set
+of randomly selected interval features from F . Our experiments show that by setting
+d = 0.1 × r, r-STSF achieves a similar classification accuracy (to computing a set of
+interval features for each tree) but being an order of magnitude faster.
+     An extensive experimental study on 85 time series datasets (Bagnall et al., 2019)
+shows that r-STSF is statistically as accurate as SOTA classifiers. r-STSF is ranked
+as the sixth best classifier (according to the average ranks) among all fourteen TSC
+methods evaluated, being the most accurate interpretable TSC method and the only
+interpretable classifier that achieves classification accuracies competitive to SOTA
+methods. More importantly, r-STSF achieves the highest weighted average accu-
+racy (Fernández-Delgado et al., 2014) which considers the complexity of datasets
+(i.e., difficulty to achieve high classification accuracies). This shows that r-STSF is
+highly robust when classifying complex datasets. Since r-STSF is at least two orders
+of magnitude faster than most of the SOTA TSC methods and is the only SOTA clas-
+sifier enabling interpretability, it is ideal for classifying large and complex datasets.
+     To summarize, in our previous work STSF (Cabello et al., 2020), we show that
+computing interval features in a supervised manner from different time series repre-
+sentations by using robust statistics is a highly efficient and accurate interval-based
+classification strategy. In this article, we extend STSF to r-STSF with substantial new
+contributions as follows:
+    – We propose r-STSF, a novel TSC method that is highly accurate and efficient
+      while offering interpretable classification results. r-STSF is competitive to SOTA
+      TSC methods in terms of average ranks and outperforms SOTA TSC methods
+      in terms of weighted average accuracy (Section 5.2.2). It is also the fastest TSC
+      method (Section 5.3), while its interval-based design offers interpretable classifi-
+      cation results (Section 7).
+    – We propose a novel perturbation scheme to create an ensemble of uncorrelated
+      trees which improves the classification accuracy of interval-based techniques. Our
+      scheme employs (i) random partitions when assessing the discriminatory quality
+      of sub-series (Section 4.2) and (ii) randomized trees to build the ensemble of trees
+      for classification (Section 4.3). Our selection of sets of sub-series can decrease the
+      correlation of trees in the ensemble without affecting the strength of each tree.
+Fast, Accurate and Interpretable Time Series Classification Through Randomization         7
+
+
+ – We redesign r-STSF’s training process (Section 4.4) and show that by (i) com-
+   puting a small number of sets of candidate discriminatory interval features, (ii)
+   merging all sets into a superset F , and (iii) randomly selecting interval features
+   from F to build each tree classifier, we achieve a similar classification accuracy
+   (to computing a set of interval features for each tree) but being an order of mag-
+   nitude faster.
+ – We show that time-specific aggregation functions (e.g., slope) have a larger pos-
+   itive impact in the classification accuracy than generic statistics (e.g., mean). To
+   capture a higher level of details regarding the shape of the sub-series, we propose
+   two time-specific aggregation functions: (i) the counts of mean-crossings, and (ii)
+   the counts of data points above the mean (Section 4.2).
+ – We propose to capture lagged relationships of the time series data points by using
+   autoregressive representations (i.e., autoregressive coefficients) of the time series
+   (Section 4.1). Our experiments show that extracting interval features from autore-
+   gressive representations of the series can increase the classification accuracy.
+ – We extend significantly the discussion of interpretability on TSC (Section 7),
+   presenting different case studies and showing the utility of our approach when
+   interpreting classification results on different time series representations.
+ – To validate r-STSF’s generalizability to more TSC data and to provide reference
+   results for future studies, we also run experiments over an additional 43 bench-
+   mark time series datasets and compare r-STSF with SOTA TSC methods such as
+   ROCKET (Dempster et al., 2020) and InceptionTime (Fawaz et al., 2020) (Sec-
+   tion 5.4). To show the contribution of each component of r-STSF to the classifi-
+   cation accuracy, we conduct an ablation study on r-STSF (Section 6).
+
+
+2 Related Work
+
+Time series classification (TSC) methods can be broadly categorised into instance-
+based, feature-based, and ensemble-based. Instance-based methods such as 1-Nearest
+Neighbour classifier with Dynamic Time Warping (1-NN DTW) (Ratanamahatana
+and Keogh, 2005) classify a time series according to the similarity of its ordered data
+points to those of time series with known class labels, where localized distortions
+of the data points are allowed. Although it may be possible to use the warping path
+from the warping matrix of a testing instance to highlight the parts of the time series
+that are important to the classifier’s decision, these methods have not considered in-
+terpretability explicitly. Besides, these methods tend to be less accurate than SOTA
+TSC methods (Bagnall et al., 2017), computationally inefficient for long series (i.e.,
+quadratic to the length of the series), and noise sensitive if using raw series (i.e., with-
+out smoothing) (Górecki and Łuczak, 2013). In contrast, feature-based methods do
+not used the raw series directly. They represent the original time series with a set of
+derived properties, i.e., features, which leads to high-level representations. Shapelet-
+based, dictionary-based, and interval-based methods are typical examples.
+    Shapelet-based methods (Grabocka et al., 2014; Hills et al., 2014; Rakthanmanon
+and Keogh, 2011) use shapelets, i.e, sub-series that are representative of class mem-
+bership, and time series are classified according to their similarity to the (discrimi-
+8                                                                        Nestor Cabello et al.
+
+
+natory) shapelets. By conducting a post-transform clustering of the shapelets, these
+methods may provide some level of interpretability. Shapelet Transform (ST) (Hills
+et al., 2014) is the SOTA shapelet-based method (Bagnall et al., 2017). It achieves
+a competitive classification accuracy with a bi-quadratic time complexity over the
+length of the series, which makes it impractical for long series.
+     Dictionary-based methods (Lin et al., 2012; Schäfer, 2015) use the relative fre-
+quency of discriminatory sub-series for classification. These methods transform each
+sub-series into a symbolic representation such as the Symbolic Fourier Approxima-
+tion (SFA) (Schäfer and Högqvist, 2012) or the Symbolic Aggregate Approximation
+(SAX) (Lin et al., 2003) and employ a bag-of-patterns (BOP) model (Lin et al., 2012)
+to transform the symbols into a histogram representation. The bag of SFA symbols
+(BOSS) (Schäfer, 2015) is the best dictionary-based method according to Bagnall
+et al. (2017). Although more recent dictionary-based classifiers such as the Word Ex-
+trAction for time SEries cLassification (WEASEL) (Schäfer and Leser, 2017), Spatial
+BOSS (S-BOSS) (Large et al., 2019), and Contractable BOSS (cBOSS) (Middlehurst
+et al., 2019) are more accurate than BOSS, their difference in classification accuracy
+is not significant (Middlehurst et al., 2020b), while WEASEL is even more memory-
+intensive than BOSS (Le Nguyen et al., 2019). This makes BOSS a more practical
+TSC method. BOSS computes the number of times that a discriminatory sub-series
+(represented as a symbol) appears in the time series. This provides more accurate
+classifications if the discriminatory sub-series appears in different classes, i.e., repre-
+sents more than one class. In BOSS, the size of the alphabet grows exponentially to
+the word length, which makes this method memory intensive for long series. Besides,
+it cannot provide interpretability to its results.
+     A recent TSC method, mtSAX-SEQL+LR (Le Nguyen et al., 2019) also trans-
+forms the time series into a symbolic representation, but it uses a Sequential Learner
+(SEQL) (Ifrim and Wiuf, 2011) for feature selection and a logistic regression (LR)
+classifier for classification. The LR classifier learns a linear classification model
+which is essentially a set of symbols and their coefficients. The symbols can be
+mapped back to their original location in the time series. Since the coefficients can
+be interpreted as the discriminatory power of the symbols, mtSAX-SEQL+LR uses
+such coefficients to enable interpretability into their classification results. mtSAX-
+SEQL+LR has quasi-quadratic time complexity over the length of the series. It is
+more efficient than BOSS and WEASEL (quadratic time over the length of the se-
+ries). However, it is not competitive to SOTA TSC methods in terms of accuracy.
+     Interval-based methods (Baydogan and Runger, 2016; Baydogan et al., 2013;
+Deng et al., 2013) are well known to be highly efficient TSC methods (Bagnall et al.,
+2017). These methods explore sets of sub-series to extract discriminatory intervals.
+The idea is that time series from the same class tend to have intervals with sim-
+ilar characteristics. Time series forest (TSF) (Deng et al., 2013) relies on random
+searches to reduce the high-dimensional interval space (i.e., quadratic to the length
+of the time series) and to explore intervals of different lengths. TSF uses three statis-
+tical measurements (mean, standard deviation, and slope) and tree-based ensembles
+to capture discriminatory intervals. TSF is fast and memory efficient (Bagnall et al.,
+2017), and the discriminatory intervals can be identified by using the temporal im-
+portance curve (Deng et al., 2013), which enables interpretable classifications. The
+Fast, Accurate and Interpretable Time Series Classification Through Randomization      9
+
+
+random interval spectral ensemble (RISE) (Lines et al., 2018) was introduced to cap-
+ture frequency-domain features. RISE works similar to TSF, but it extracts spectral
+features over each random interval instead of statistical measurements as in TSF.
+Both TSF and RISE are highly efficient but less accurate than other feature-based
+TSC methods. More recent interval-based TSC methods such as our previous super-
+vised time series forest (STSF) (Cabello et al., 2020) and the canonical interval forest
+(CIF) (Middlehurst et al., 2020a) have improved considerably the classification accu-
+racy, and are competitive to highly accurate shapelet and dictionary-based classifiers.
+STSF selects its intervals in a supervised manner rather than completely at random
+as TSF does, and it uses a set of seven summary statistics to compute the interval
+features. Besides, STSF computes interval features not only from the original (i.e.
+raw) time series but also from additional time series representations such as the pe-
+riodogram and first-order difference representations. CIF is similar to TSF but uses
+twenty-two descriptive statistics proposed by Lubba et al. (2019) and not just the
+mean, standard deviation, and slope. Both STSF and CIF can provide interpretable
+classifications but are less accurate than SOTA TSC methods.
+    Ensemble-based methods use ensembles of individual TSC methods. Three rep-
+resentatives are the elastic ensemble (EE) (Lines and Bagnall, 2015), the hierarchi-
+cal vote collective of transformation-based ensembles (HIVE-COTE) (Lines et al.,
+2018) and the recently proposed temporal dictionary ensemble (TDE), which com-
+bines features from four dictionary-based TSC methods such as BOSS, WEASEL,
+S-BOSS, and cBOSS. TDE is significantly more accurate than all other dictionary-
+based TSC methods, but it is memory intensive. As shown in its original proposal,
+TDE is three times more expensive than BOSS in memory costs. For the ElectricDe-
+vices dataset (Bagnall et al., 2019) which has 8926 training instances, but relatively
+short time series length (96 data points), TDE requires 10GB of memory (Middle-
+hurst et al., 2020b). For large datasets with very long series such as RightWhaleCalls
+dataset (Bagnall et al., 2019) which has 10934 training instances and series length of
+4000, TDE would required approximately 300GB of memory (estimated according
+to BOSS results on RightWhaleCalls dataset presented in Middlehurst et al. (2019)).
+Hence, TDE is impractical to classify large time series datasets. EE and HIVE-COTE,
+are highly accurate but costly. They may become too expensive on long series. EE is
+based on 11 instance-based TSC methods, hence it has a quadratic time complex-
+ity over the length of the time series. HIVE-COTE uses EE, ST, BOSS, TSF, and
+RISE for classification and employs a modular hierarchical structure to allow a single
+probabilistic prediction from each classifier. HIVE-COTE is the SOTA TSC method
+in terms of accuracy but is impractical for long series (bi-quadratic time complexity
+over the length of the time series). To make HIVE-COTE faster and more scalable, the
+recently proposed HIVE-COTE v1.0 (Bagnall et al., 2020) makes modifications such
+as dropping the elastic ensemble (EE) and setting running time limits. In terms of
+accuracy, HIVE-COTE v1.0 is statistically similar to HIVE-COTE, while it is signifi-
+cantly faster in practice. In theory, HIVE-COTE v1.0 is still bounded to the time com-
+plexity of ST which is bi-quadratic to the length of the series. Two recent variations of
+HIVE-COTE, HC-TDE (Middlehurst et al., 2020b) and HC-CIF (Middlehurst et al.,
+2020a), claim being significantly more accurate than HIVE-COTE. HC-TDE is built
+upon HIVE-COTE v1.0 and replaces BOSS with TDE. HC-CIF is built upon HIVE-
+10                                                                                       Nestor Cabello et al.
+
+
+COTE and replaces TSF with CIF. Both HC-TDE and HC-CIF include ST, hence
+their time complexities are still bi-quadratic to the length of the series, which limit
+their applicability over long series.
+Table 1 Summary of representative TSC methods: The time and space complexities show that these meth-
+ods are not suitable for large datasets with long time series. None of the SOTA TSC methods allow for
+interpretable classifications. None of the interpretable TSC methods achieve SOTA classification accuracy.
+Notation: n: number of time series; m: length of a series; κ: number of shapelets; α: alphabet size; ι: word
+length; r: number of trees; c: number of classes; Ce : number of candidate splits; Dt : number of dictionary-
+based transformations; K: number of kernels; v: number of extracted features. For space, in TS-CHIEF’s
+training time, we have only included the complexity of the similarity-based splitting. *Indicates that the
+information is not explicitly stated in the associated paper
+
+                                   Training               Training             SOTA
+     Approach                                                                            Interpretability
+                                     time                memory cost          accuracy
+     TSF                      O(r · n · log n · m)          O(rm)               No             Yes
+     ST                            O(n2 m4 )                O(κn)               No             Yes
+     FCN                                 *                    *                 No             Yes
+     ResNet                              *                    *                 No             Yes
+     mtSAX-SEQL+LR            O(n · m3/2 log m)               *                 No             Yes
+     STSF                    O(r · n · log n · log m)       O(rm)               No             Yes
+     CIF                                 *                    *                 No             Yes
+     1NN-DTW                       O(n2 m2 )                O(m2 )              No             No
+     BOSS                          O(n2 m2 )                O(nα ι )            No             No
+     EE                            O(n2 m2 )                O(m2 )              No             No
+
+                                 O(r · n · log n·
+     PF                                                         *               No             No
+                                  Ce · c · m2 )
+
+     TDE                              *                       *                 No             No
+     HIVE-COTE                     O(n2 m4 )               O(κnm2 )             Yes            No
+
+                                 O(r · n · log n·       O(n · m + r · n · c
+     TS-CHIEF                                                                   Yes            No
+                                  Ce · c · m2 )          +Dt · n · m)
+
+     InceptionTime                      *                       *               Yes            No
+
+                              O(Knm + n2 v) or
+     ROCKET                                                     *               Yes            No
+                               O(Knm + nv2 )
+
+    Given the high complexity of HIVE-COTE, recent approaches such as proxim-
+ity forest (PF) (Lucas et al., 2019) and time series combination of heterogeneous
+and integrated embedding forest (TS-CHIEF) (Shifaz et al., 2020) focus on accurate
+and scalable classifications. PF builds an ensemble of proximity trees for classifi-
+cation. Proximity trees use elastic distance measures as the splitting criteria. While
+PF is more scalable (quasi-linear time complexity over the number of time series)
+than HIVE-COTE, it is much less accurate. TS-CHIEF builds on PF and incorpo-
+rates BOSS and RISE features as splitting criteria. TS-CHIEF is statistically similar
+to HIVE-COTE in classification accuracy, but more scalable (similar to PF). PF and
+TS-CHIEF are quadratic to the series length, which make them costly for long series.
+    Deep learning classifiers such as the fully convolutional networks (FCN) and
+residual networks (ResNet) obtain competitive accuracy (Wang et al., 2017) and
+enable interpretations on the model decisions using the class activation map
+Fast, Accurate and Interpretable Time Series Classification Through Randomization              11
+
+
+(CAM) (Zhou et al., 2016) to highlight relevant sub-series. However, they are also
+computationally expensive for long series and require a GPU. InceptionTime (Fawaz
+et al., 2020) is the best deep learning-based classifier, and it is competitive to SOTA
+TSC methods. It improves ResNet’s accuracy by using an ensemble of five differ-
+ent Inception networks which are randomly initialized. InceptionTime is faster than
+HIVE-COTE as it uses GPU parallelization; however, it is very slow when running
+without GPU (Bagnall et al., 2020) and cannot provide interpretability.
+    The recently proposed RandOm Convolutional KErnel Transform (ROCKET)
+(Dempster et al., 2020) is optimized for speed. ROCKET transforms the series into a
+feature-based representation by using random convolutional kernels, and it uses such
+features to train a linear classifier. ROCKET achieves SOTA classification accuracy,
+but the (complex) features extracted by ROCKET do not allow for result interpreta-
+tion. Besides, ROCKET reports a time complexity quadratic to the number of time
+series or to the number of extracted features (depending on which is smaller). Large
+datasets with very long series may affect ROCKET’s scalability.
+    Table 1 summarizes the representative TSC methods. Most current TSC methods
+have time complexities that are quadratic or bi-quadratic to the length of the time
+series, which makes them less practical on long time series. Besides, to the best of our
+knowledge, with the exception of TSF, ST, FCN, ResNet, mtSAX-SEQL+LR, STSF
+and CIF no existing TSC methods provide insights about the classifier decision.
+
+
+3 Preliminaries
+
+We take an interval-based approach to classify time series and identify discriminatory
+features. The basic idea is to extract sub-series for which aggregates (e.g., mean and
+standard deviation) are computed and used as features. To allow for interpretable
+classifications, we focus on phase-dependent intervals, i.e., discriminatory features
+located at the same time regions over all time series in a given dataset.
+     Interval feature. Given a set of time series X = {x 1 , x 2 , x 3 , ..., x n }, where x i =
+{x1 , x2i , ..., xm
+   i              i }, an aggregation function a(·), and an interval (s,e), an interval feature
+
+ f = a(X, s, e) is a vector of length n, defined as follows:
+                    f = {a(x 1 , s, e), a(x 2 , s, e), a(x 3 , s, e), . . . , a(x n , s, e)}
+where a(x i , s, e) = a({xsi , xs+1
+                                i , ..., xi      i
+                                          e−1 , xe })1⩽s⩽e⩽m . With s=2, e=4, a=mean, an
+interval feature f = mean(X, 2, 4) is represented with the dashed rectangle as:
+                                                      mean({x21 , x31 , x41 })
+                                 1 1 1 1 1 1                   1      1
+                                                                         
+                                 x1 x2 x3 x4 x5 x6 . . . xm−1        xm
+                                 2 2 2 2 2 2                   2      2
+                                                                         
+                                x1 x2 x3 x4 x5 x6 . . . xm−1        xm
+                             X =
+                                 .. .. .. .. .. .. ..            ..  .. 
+                                                                         
+                                . . . . . . .                     .   .
+                                 x1n x2n x3n x4n x5n x6n . . . xm−1
+                                                                n    xmn
+
+                                                      mean({x2n , x3n , x4n })
+
+   Problem statement. Consider a set of n univariate time series X = {x 1 , x 2 , ..., x n },
+where each time series x i = {x1i , x2i , ..., xm
+                                                i } has m ordered real-valued observations,
+12                                                                                      Nestor Cabello et al.
+
+
+sampled at equally-spaced time intervals. Each time series x i is also associated with
+a class label yi . We aim to find the set of interval features that yield the highest time
+series class prediction accuracy. Finding such a set of interval features is NP-hard.
+                                                                                         2
+For a time series of length m, there are O(m2 ) different intervals, and hence O(2m )
+subsets of intervals. For a large m, it is prohibitively expensive to explore all subsets.
+We present an efficient heuristic to avoid the exhaustive search while retaining a high
+classification accuracy
+
+     Table 2 summarizes the symbols frequently used in this paper.
+
+                            Table 2 Frequently used symbols and their meanings
+
+Symbol              Meaning
+UCR85               the 85 benchmark time series datasets from the UCR repository
+n                   number of time series instances
+m                   time series length
+X                   time series set of size n × m
+y                   class labels vector of size n × 1
+c                   number of class labels
+xi                  time series instance
+yi                  class label
+ f                  interval feature of size n × 1
+a(·)                aggregation function
+|                   tree classifier
+r                   number of tree classifier in the ensemble
+XO , XP , XD , XG   original (raw), periodogram, derivative and autoregressive representations of X, respectively
+FO , FP , FD , FG   candidate discriminatory interval features extracted from XO , XP , XD and XG , respectively
+d                   number of sets of candidate discriminatory interval features
+F                   set of candidate discriminatory interval features (union of FO , FP , FD , FG )
+F∗                  set of discriminatory interval features
+i, j, k             indices to iterate across time series instances, time series data points, class labels, etc.
+
+
+
+
+4 Our Approach
+
+Our proposed TSC algorithm, r-STSF, takes a stochastic optimization approach to
+select a set of interval features with a high discriminating power (i.e., candidate dis-
+criminatory interval features) from the high dimensional interval feature space (i.e.,
+all O(m2 ) possible interval features). For a time series of length m, we reduce the
+interval feature space size to O(log m). We search for the best interval features sub-
+set F ∗ (i.e., discriminatory interval features) through an ensemble of binary trees,
+which has a time complexity of O(r · n · log n · log m), where r is the total number
+of trees in the ensemble and n is the number of time series instances. The trees in
+the ensemble are built in a randomized manner following the extra-trees algorithm
+(see Section 4.3) to reduce the variance of the ensemble and improve the classifica-
+tion accuracy. Fig. 4 shows an overview of r-STSF when training the ensemble of
+randomized binary trees.
+Fast, Accurate and Interpretable Time Series Classification Through Randomization                             13
+
+
+     For a given time series training set X, r-STSF does not only uses its original
+(raw) representation, i.e., XO , but derives its periodogram, i.e., XP , derivative, i.e., XD ,
+and autoregressive representation, i.e., XG . For each representation, r-STSF selects a
+group of candidate discriminatory interval features FO , FP , FD , and FG , respectively.
+Next, a union set F is formed by merging all candidate discriminatory interval fea-
+tures. It is worth noting that the process of extracting candidate interval features is
+repeated for d times, where d is a system constant parameter. In other words, d sets
+of candidate discriminatory interval features are extracted. In our empirical study, we
+find that a small value, e.g., d = 0.1 × r, is sufficient to yield a high TSC accuracy.
+This means that, for an ensemble of 500 trees, we just extract 50 sets of candidate
+discriminatory intervals. Lastly, each randomized tree is built by using a number of
+randomly selected interval features from F . We set this number to the square root of
+the size of F following other tree-based ensemble approaches such as random forest
+(RF) (Breiman, 2001). A tree classifier, due to its intrinsic feature selection capabil-
+ity, enables the selection of a set of discriminatory intervals F ∗ with which TSC is
+performed. Features from F ∗ enable the interpretability of the TSC task, which will
+be discussed in Section 7.
+
+
+
+
+Fig. 4 Overview of r-STSF when training an ensemble of r randomized trees. Sets of candidate discrim-
+inatory interval features FO , FP , FD , FG are selected from the time series representations XO , XP , XD , XG ,
+respectively. All sets of candidate discriminatory interval features are merged into a single superset F .
+Each randomized tree is built by using a number of randomly selected interval features from F . It is worth
+noting that each tree node selects its own group of interval features (from F ) for the split. The set of dis-
+criminatory intervals F ∗ from the nodes of the randomized trees offers interpretability to the classification
+outcome
+
+
+
+
+4.1 Time series representation
+
+We first discuss time series representations to extract intervals features. We use in-
+tervals from original (i.e., the time domain as described in Section 3), periodogram
+14                                                                                     Nestor Cabello et al.
+
+
+(i.e., the frequency domain), derivative, and autoregressive representations. We focus
+on the latter three representations.
+     Periodogram representation: Several TSC methods (Bagnall et al., 2012; Lines
+et al., 2018) use the periodogram representation when examining time series simi-
+larity in the frequency domain. We adopt this and exploit the periodogram represen-
+tation of each time series derived from the discrete Fourier transform (DFT). The
+DFT decomposes a real-valued time series x i into a linear combination of sinusoidal
+functions with amplitudes o and q, and phase ω:
+
+                                    m
+                          xt = ∑ j=1 (o j cos(2πω j t) + q j sin(2πω j t))                               (1)
+
+The periodogram x iP = {pi1 , pi2 , ..., pim } of series x i is represented using q
+                                                                                  the set of
+amplitudes {(o1 , q1 ), (o2 , q2 ), ..., (om , qm )} from Equation (1), i.e., pij =               o2j + q2j .
+A property of the DFT of a real-valued series is that it is symmetric, i.e., (o j , q j ) =
+(om− j−1 , qm− j−1 ). Thus, we can shrink the size of the periodogram by half, resulting
+in p i = {pi1 , pi2 , ..., pim/2 }. For long series, this reduces the computation cost substan-
+tially in assessing the discriminatory power of the interval features. A side benefit
+of this representation is that it helps to indirectly detect phase-independent discrimi-
+natory intervals, i.e., discriminatory features located at different time regions of the
+original series. Take Fig. 5 as an example. r-STSF assesses the similarity of a group
+of series based on the discriminatory power of the extracted phase-dependent interval
+features. Hence, time series xi and xk , with a same class label (i.e., yi = yk ) but time-
+shifted discriminatory interval, are more likely to be identified as similar by using
+the periodogram representation of the series (i.e., pi and pk ) rather than their original
+(time domain) representation.
+
+
+
+
+                                  (a)                                  (b)
+
+Fig. 5 (a) Time series xi and xk , with a same class label (i.e., yi = yk ) present a similar sub-series but
+located at different time regions (i.e., phase-independent). (b) The periodogram representation pi and pk of
+series xi and xk , respectively. Our algorithm searches for discriminatory phase-dependent interval features,
+which in (a) are challenging to identify. The periodogram representation provides more flexibility as it
+considers the frequency of the discriminatory sub-series (ignoring its location in time) and thus helps
+identify discriminatory sub-series even when they appear at non-identical location in time across different
+time series
+
+
+
+   Derivative representation: Using a (first-order) derivative representation of a
+time series rather than the original time series improves the classification accuracy
+Fast, Accurate and Interpretable Time Series Classification Through Randomization            15
+
+
+(Górecki and Łuczak, 2013; Keogh and Pazzani, 2001) as it provides trend infor-
+mation. Given a time series x i , its derivative representation is x iD = {x2i − x1i , x3i −
+x2i , ..., xm
+            i − xi
+                 m−1 }.
+       Autoregressive representation: An autoregressive model, as shown in Eq. (2),
+assumes that the current observation of a time series, xt , can be explained as a linear
+combination of its past l observations, model coefficients {βi }li=1 , a constant b, and
+the error term εt .
+
+                                                 l
+                                   xt = b + ∑k=1 βk xt−k + εt                               (2)
+
+    If a time series dataset satisfies this assumption, the time series can be modeled
+as an autoregressive process which can be used for the classification task, since
+series from different classes may have different autoregressive models. The model
+(autoregressive) coefficients {βk }lk=1 form an autoregressive representation. Given a
+time series xi , its autoregressive representation is xiG = {β1i , β2i , ..., βl−1
+                                                                                i , β i }. Three
+                                                                                     l
+well-known methods to estimate such coefficients are the ordinary least-squares
+(OLS), Yule-Walker, and Burg’s method. We use Burg’s method as it usually yields
+better model fitting than the Yule-Walker approach, and it is computationally effi-
+cient (Brockwell et al., 2002; Proakis and Manolakis, 2014), while OLS has a time
+complexity quadratic to the length of the time series. Moreover, we set the lag order
+l = 12(m/100)1/4 , where m is the series length, as suggested by Schwert (1989).
+    The idea of using autoregressive coefficients for classification has been previously
+adopted in TSC methods (Lines et al., 2018). Nonetheless, unlike these approaches,
+we do not use the autoregressive coefficients directly as features. Instead, we build an
+autoregressive representation (i.e., series of autoregressive coefficients), from which
+interval features are derived by using a set of aggregation functions. Our insight is
+that whilst the individual coefficients may not be discriminatory, the summary repre-
+sentation of a group of them is likely to retain more discriminatory information.
+
+
+
+4.2 Extraction of Candidate Discriminatory Interval Features
+
+Our process to extract candidate discriminatory interval features is summarized in
+Algorithms 1 and 2. This process is similar to that in STSF. The key difference is that,
+unlike STSF, r-STSF does not partition each interval into halves to assess the quality
+of sub-intervals. Instead, r-STSF creates partitions with random cut points (Lines
+4 and 5 in Algorithm 2). This strategy plays a significant role in further boosting
+the TSC accuracy (see Section 6.4), since it allows to explore a larger number sub-
+intervals and hence generates less correlated trees.
+    Feature ranking metric: We assess the quality of sub-intervals using Fisher
+Score (Duda et al., 2012) as the feature ranking metric. The Fisher score of an in-
+terval feature indicates how well the feature separates a class of time series from the
+other classes. A higher Fisher score suggests a more discriminatory feature. For a
+given time series subset of size n × m0 , an interval feature f of size n × 1 is extracted
+(by applying a(·) on each time series row-wise). Interval feature f and a vector of
+16                                                                                         Nestor Cabello et al.
+
+
+  Algorithm 1: GetIntervalFeatures
+    Input: X: set of n time series of length m; y: class label vector; A: set of aggregation functions;
+            f r: feature ranking metric.
+  1 F ← / 0;
+  2 for each time series representation do
+  3      X changes according to the corresponding representation;
+  4      for each a ∈ A do
+  5            u ← GetRandomCutPoint(m);
+  6            XL ← X(1 : u); XR ← X(u + 1 : m);
+  7            FL ← SupervisedIntervalSearch(XL , y, a, f r, /0);
+  8            FR ← SupervisedIntervalSearch(XR , y, a, f r, /0);
+  9            F ← F ∪ {FL + FR };
+ 10      end
+ 11 end
+ 12 return F ;
+
+
+
+
+  Algorithm 2: SupervisedIntervalSearch
+    Input: X 0 : set of n time series of length m0 ; y: class label vector; a: aggregation function; f r:
+               feature ranking metric; F: subset of candidate discriminatory intervals.
+         0
+  1 if m < 2 then
+  2        return F;
+  3 else
+  4        u ← GetRandomCutPoint(m0 );
+  5         fL ← a(X 0 , 1, u); fR ← a(X 0 , u, m);
+  6        scoreL ← f r( fL , y); scoreR ← f r( fR , y);
+  7        if scoreL >= scoreR then
+  8              F ← F ∪ { fL };
+  9              SupervisedIntervalSearch(X 0 (1 : u), y, a, f r, F);
+ 10        else
+ 11              F ← F ∪ { fR };
+ 12              SupervisedIntervalSearch(X 0 (u : m), y, a, f r, F);
+ 13        end
+ 14 end
+ 15 return F;
+
+
+
+
+class labels y ∈ {1, 2, ..., c}n are used to compute the Fisher score to obtain the dis-
+criminatory quality of f as follows:
+                                        c                     c
+            FisherScore( f , y ) = ∑k=1 nk (µkf − µ f )2 / ∑k=1 nk (σkf )2
+                                                                          
+                                                                                     (3)
+                                                                           f          f
+Here, µ f is the overall mean of the elements in f ; µkf and σkf are the mean and
+standard deviation of the elements in f labelled with the k-th class; and nk is the
+number of time series labelled with the k-th class.
+    Other feature ranking metric such as Fast Correlation Based Filter (FCBF) (Yu
+and Liu, 2003) or ReliefF (Robnik-Šikonja and Kononenko, 2003) could also be used.
+We use Fisher score for its fast computation. Computing Fisher scores does need to
+search for the best split when assessing the relevance of features as in FCBF, or search
+for the nearest instances as in ReliefF.
+    Aggregation functions: Standard interval-based classifiers such as TSF use
+mean, standard deviation (std), and slope (i.e., slope of the least-squares regression
+Fast, Accurate and Interpretable Time Series Classification Through Randomization                17
+
+
+line) aggregation functions to obtain a representative value for the sub-series. Oth-
+ers interval-based methods such as STSF expand the set of aggregation functions by
+adding more robust statistics such as the median and the interquartile range (iqr).
+STSF also incorporates the minimum (min) and maximum (max) statistics as they can
+potentially detect discriminatory extreme values. According to our experiments, the
+slope is the aggregation function that contributes the most to the classification accu-
+racy of STSF. This aggregation function captures the shape of the series, and it is the
+only one in the set of statistics used by STSF that can do so. To reinforce capturing a
+higher level of details regarding the shape of the sub-series, we further propose two
+aggregation functions: (i) counts of mean-crossings (cmc) (i.e., the number of inter-
+sections of the sub-series with the mean axis of the entire time series), and (ii) counts
+of values above the mean (cam) (i.e., the number of data points above the mean of a
+sub-series). Hence, r-STSF uses nine aggregations to compute the interval features:
+cmc, cam and the seven aggregation proposed in STSF.
+
+
+4.3 Classification with Randomized Trees
+
+Our algorithm creates randomized binary trees for classification (summarized in Al-
+gorithm 3). In such trees, the cut-point of each feature is randomly selected when
+looking for the feature that provides the best split (i.e., best random split). This per-
+turbation strategy was originally proposed by Geurts et al. (2006) for the extra-trees
+(ET) algorithm. The idea is to create an ensemble of uncorrelated trees (i.e., different
+tree models), which decreases the estimation variance (i.e., variability of the predic-
+tions) and hence decreases the classification error. We use this strategy to decrease
+the similarities among the trees in our ensemble. We build our trees node-by-node
+recursively starting from the root node. At each node, we do not inspect all possible
+cut-points for each feature (to split that node). Instead, we randomly select one value
+cp as the cut-point (for each feature) (Line 7). This cut-point splits the learning sam-
+ple LS and its class label vector y into two sets each. The rows of the learning sample
+and label vector where the values of a feature are less than or equal to its correspond-
+ing cut-point are sent to LSL and yL , respectively (Line 8). The remaining rows of LS
+and y are sent to LSR and yR , respectively (Line 9). Then, we compute the information
+gain (IG, Eq. (4)) for each split (Line 10) and use the split with the maximum gain
+(Lines 11 to 15) to expand our tree (Lines 17 and 18). If the node cannot be further
+split, i.e., all the samples have the same class label, the node becomes a leaf or a
+terminal node (Lines 1 to 4).
+    For a given vector of class labels y = {y1 , y2 , ..., yi , ..., yn } where yi ∈ {1, 2, ..., c},
+and its corresponding subsets after split, y L and y R , the IG is given by:
+                                                                               
+                                                 |y L |           |y R |
+                    IG(y , y L , y R ) = H(y ) −        H(y L ) +        H(y R )                (4)
+                                                  |y |             |y |
+    Here, H is the entropy (i.e., impurity measure), which is computed as H(y ∗ ) =
+− ∑ck=1 ρk log ρk , where ρk = |{yi |yi = k; yi ∈ y ∗ }|/|y ∗ | is the relative frequency of
+class label yi in y ∗ .
+18                                                                                   Nestor Cabello et al.
+
+
+ Algorithm 3: CreateRandomTree
+    Input: LS: learning sample of size n × v, v interval features, each feature (or column) with n
+            values; y: class label vector of size n × 1.
+  1 if cannot further split LS then
+  2      Designate this node as a terminal node;
+  3      return
+  4 end
+  5 maxIG ← 0;
+  6 for each f ∈ columns of LS do
+  7      cp ← Pick a value from feature f ;
+  8      LSL ← LS( f ⩽ cp); yL ← y( f ⩽ cp);
+  9      LSR ← LS( f > cp); yR ← y( f > cp);
+ 10      currentIG ← IG(y, yL , yR );
+ 11      if currentIG > maxIG then
+ 12           maxIG ← currentIG;
+ 13           bestLSL ← LSL ; bestLSR ← LSR ;
+ 14           bestyL ← yL ; bestyR ← yR ;
+ 15      end
+ 16 end
+ 17 CreateRandomTree(bestLSL , bestyL );
+ 18 CreateRandomTree(bestLSR , bestyR );
+
+
+
+
+4.4 r-STSF vs. STSF
+
+r-STSF extends from STSF. Table 3 summarizes the main differences between r-
+STSF and STSF. The additional time series representation and aggregation functions
+and our novel perturbation scheme (i.e., supervised search through random partitions
+of sub-series and randomized binary trees to select discriminatory interval features)
+considerably improve the classification accuracy of r-STSF over its predecessor STSF
+(see Section 5.2.2). Further, r-STSF’s approach to train its tree-based ensemble is
+significantly more efficient than that of STSF. r-STSF requires an order of magnitude
+less computations when searching for candidate discriminatory interval features (see
+Section 5.3). It is worth noting that on STSF each tree node uses the same group
+of features (given as input to their corresponding tree) when looking for the best
+split whereas on r-STSF each tree node uses a different group of randomly selected
+features from F when looking for the best random split.
+
+
+4.5 Computation Complexity
+
+The training time of r-STSF depends on two processes: (i) extracting candidate inter-
+val features and (ii) building a tree ensemble with a subset of the extracted features.
+    Candidate interval feature extraction: This process is summarized in Algo-
+rithm 1. The set of candidate interval features is found by a supervised search on
+each segment created after the initial random partition. The supervised search fol-
+lows a binary-inspired search strategy (Algorithm 2). In a single run of Algorithm 1,
+the total number of candidate interval features extracted is O(z · g · log m), where z
+is the number of time series representations, g is the number of aggregation func-
+Fast, Accurate and Interpretable Time Series Classification Through Randomization                                        19
+
+                            Table 3 Main differences between r-STSF and STSF
+
+          Time Series      Aggregation        Supervised
+                                                               Tree Classifier (|)   Train Ensemble of r Trees
+         Representations    Functions           Search
+STSF       raw series,        mean, std,     fixed partition    binary tree using    for i = 1 to r do
+          periodogram,     slope, median,     of sub-series     best learned split      f eats ← GetIntervalFeatures()
+            derivative      iqr, min, max                                              |i .build( f eats)
+                                                                                     end
+
+
+
+r-STSF      raw series,      mean, std,     random partition     randomized          F ← /0
+          periodogram,     slope, median,     of sub-series    binary tree using     for j = 1 to 0.1 × r do
+            derivative,    iqr, min, max,                      best random split       F ← F ∪ GetIntervalFeatures()
+          autoregressive      cmc, cam                                               end
+                                                                                     for i = 1 to r dop
+                                                                                        f eats ← Pick |F | features from F
+                                                                                       |i .build( f eats)
+                                                                                     end
+
+
+
+
+tions, and m is the time series length. Since z and g are constants, the total number of
+candidate interval features extracted in a single run of Algorithm 1 is O(log m).
+    For an ensemble with r trees, our experiments suggest that r-STSF requires 0.1×r
+runs of Algorithm 1 for classification accuracy optimization. r-STSF sets the number
+of runs of Algorithm 1 to the constant parameter d = 50. Hence, the total number of
+interval features computed to build an ensemble with r trees is O(d · log m). Overall,
+the total number of interval features computed is O(log m). The time complexity for
+extracting such features from n (training) time series is O(n · log m).
+    Tree-based ensemble construction: The time complexity to train a single tree
+is O(n · h · v), where n is the number of training instances (i.e., time series), v is the
+number of interval features for node splitting, and h is the depth of the tree. For a
+balanced tree, h is in O(log n). Also, as detailed above, the number of candidate
+interval features, v, is O(log m). Hence, the time complexity of training a single tree
+is O(n·log n·log m). To compute r trees, the time complexity is O(r ·n·log n·log m).
+    Computation complexity of r-STSF: The total training time for r-STSF is thus
+O(n · log m) + O(r · n · log n · log m) = O(r · n · log n · log m). The testing (or predic-
+tion) time complexity for r-STSF is O(r · n · log n). Similar to other interval-based
+approaches, our space complexity is O(r · m).
+
+
+5 Evaluation
+
+We evaluate the classification effectiveness (i.e., accuracy) and computational effi-
+ciency of r-STSF in this section. To assess effectiveness, we use two metrics: the
+well-known average ranking and a metric known as weighted average accuracy that
+weights classifier accuracy based on the difficulty level of the datasets (detailed in
+Section 5.1). We compare r-STSF against interpretable, SOTA, commonly used (Bag-
+nall et al., 2019), and recent TSC methods in Section 5.2. To assess efficiency, we
+measure the algorithm’s training and testing times. We report the overall comparison
+results against the competitors in Section 5.3. Further, to validate r-STSF’s general-
+izability to new time series, we show its effectiveness over an additional set of time
+series datasets in Section 5.4.
+20                                                                      Nestor Cabello et al.
+
+
+     By default, r-STSF is trained with 500 trees and uses the four time series repre-
+sentations and the nine aggregation functions summarized in Table 3. r-STSF is im-
+plemented in Python. All experiments are run on a macOS 10.14.3 system with 16GB
+RAM, dual core CPU (i5, 2.3GHz) using a single thread. We provide the experimen-
+tal results and source code at https://github.com/stevcabello/r-STSF.
+
+
+5.1 Evaluation Metrics
+
+To assess the effectiveness of a new time series classifier, it is a common prac-
+tice in the TSC community to compare the average ranking of the new classifier
+against existing classifiers over multiple datasets. The average ranking considers all
+the evaluation datasets to be equally important. If the majority of the evaluation
+datasets are easy-to-classify (e.g., classification accuracy over 90%), the best-ranked
+classifier may not be the most effective when dealing with more challenging data.
+Hence, Fernández-Delgado et al. (2014) propose to weight each dataset according to
+its complexity (i.e., classification difficulty). The best classifier will be the one with
+the highest weighted average accuracy. For a given matrix of classification accu-
+racy (in percentage), Z, of size Nd × Nc , where each row represents the i-th dataset,
+and each column the j-th classifier, the weight of each dataset wi is computed as:
+wi = Nd (1−MNd
+               i)
+                  , where Mi = max j=1,...,Nc {Zi j /100} is the maximum classification
+      Nd −∑k=1 Mk
+accuracy achieved on dataset i among the Nc classifiers. The weighted average accu-
+                                         Nd
+racy for the j-th classifier is thus N1 ∑i=1 wi Zi j , where j = 1, ..., Nc .
+                                       d
+     We use both average ranking and weighted average accuracy to assess the effec-
+tiveness of r-STSF and the competitors. For a visual comparison according to the
+average rank, we use the critical difference diagram (Demšar, 2006) which is widely
+used by the TSC community to assess the statistical differences of the ranks when
+comparing multiple classifiers over multiple datasets. Bold lines show groups of sta-
+tistically similar methods. A smaller rank indicates a better classifier. To visualize the
+differences in weighted average accuracy of multiple TSC methods, we use a bar plot.
+A higher weighted average accuracy indicates a better classifier. The y-axis limits of
+the bar plots change according to the weighted average accuracies of the classifiers
+to improve the quality of the illustrations.
+
+
+5.2 Classification Effectiveness
+
+r-STSF is tested on the well-known 85 benchmark datasets from the the UCR Time
+Series Classification Repository (Bagnall et al., 2019), i.e., UCR85 . We use the de-
+fault train and test split of each dataset (as provided in the repository). To evaluate
+r-STSF, we compare it against other interpretable TSC methods such as TSF (Deng
+et al., 2013), ST (Hills et al., 2014), ResNet (Wang et al., 2017), RISE (Lines
+et al., 2018), mtSAX-SEQL+LR (Le Nguyen et al., 2019), STSF (Cabello et al.,
+2020) and the recently proposed CIF (Middlehurst et al., 2020a). We did not in-
+clude the interpretable deep-learning method FCN since ResNet (which is also an
+interpretable deep-learning method) is well-known to outperform FCN (Fawaz et al.,
+Fast, Accurate and Interpretable Time Series Classification Through Randomization                21
+
+
+2019). Moreover, we compare our approach against SOTA TSC methods such as
+HIVE-COTE (Lines et al., 2018) (including the two new variants HC-TDE (Mid-
+dlehurst et al., 2020b) and HC-CIF (Middlehurst et al., 2020a)), TS-CHIEF (Shifaz
+et al., 2020), InceptionTime (Fawaz et al., 2020), ROCKET (Dempster et al., 2020),
+two highly accurate and commonly used approaches PF (Lucas et al., 2019) and
+BOSS (Schäfer, 2015), and two recently proposed TSC methods TDE Middlehurst
+et al. (2020b) and CIF (Middlehurst et al., 2020a). In this last comparison, we also
+include the interval-based baseline TSF, the competitive and interpretable deep learn-
+ing approach ResNet, and r-STSF’s predecessor, STSF to enable further discussions
+on the advantages of r-STSF when compared to other interval-based and interpretable
+methods. Accuracy results from each TSC method are obtained from its original pa-
+per. In cases where results from a dataset are missing, we use the results reported in
+the UCR repository. Missing results on TDE are completed with results from another
+dictionary-based TSC method (and a component of TDE) such as BOSS. Missing
+results on HIVE-COTE variants such as HC-TDE and HC-CIF are completed with
+results from HIVE-COTE. Table 5, Appendix A shows the classification accuracies
+(as reported) from the majority of competitors TSC methods mentioned in this sec-
+tion. We did not include the classification accuracies of every competitor approach
+due to space limitations, however, they are included in our accompanying website.
+
+
+
+
+5.2.1 Comparing with Interpretable TSC Methods
+
+Interpretability has remained under-addressed due to the difficulties in achieving both
+interpretable and highly accurate classification results. Intuitively, SOTA TSC meth-
+ods rely on features in different transformations and complex representations. Such
+features are not available for TSC methods that aim for interpretability. As shown
+in Fig. 6, r-STSF achieves the best average rank (Fig. 6a) and the highest weighted
+average accuracy (Fig. 6b) among the interpretable TSC methods. Besides, r-STSF is
+the fastest method, which will be shown later in Section 5.3.
+
+
+
+
+                               (a)                                       (b)
+
+Fig. 6 (a) Critical difference diagram of average ranks, and (b) Weighted average accuracy of r-STSF
+and other interpretable TSC methods on UCR85 . r-STSF has the best average rank and highest weighted
+average accuracy
+22                                                                                  Nestor Cabello et al.
+
+
+5.2.2 Comparing with SOTA and commonly used TSC Methods
+
+r-STSF is the only interpretable TSC method that achieves competitive classification
+accuracy comparable to SOTA methods. As Fig. 7a shows, despite having a larger av-
+erage rank than SOTA TSC methods, r-STSF is not significantly different from them.
+More importantly, r-STSF achieves the highest weighted average accuracy (Fig. 7b)
+which shows its robustness to classify more difficult datasets. r-STSF outperforms
+STSF according to both evaluation metrics. This validates the importance of our sub-
+stantial new contributions to achieve higher classification accuracies.
+
+
+
+
+                         (a)                                                  (b)
+
+Fig. 7 (a) Critical difference diagram of average ranks, and (b) Weighted average accuracy of r-STSF and
+competitors on UCR85 . Interpretable TSC methods are in blue. Non-interpretable ones in black. r-STSF
+is the only interpretable classifier in the group of SOTA TSC methods and achieves the highest weighted
+average accuracy
+
+
+
+
+5.2.3 Comparing TSC Methods with Data from Different Application Domains
+
+It has been a common practice in the TSC community to use UCR85 for empirical
+studies. These datasets come from a variety of domains, with an emphasis on time
+series from the image outline domain, as shown in Fig. 8.
+
+
+
+
+Fig. 8 Summary of dataset domains of UCR85 . There is an over representation of data from image outline
+classification problems
+
+
+
+    We argue that using an unbalanced distribution of times series domains may not
+be appropriate to assess the overall effectiveness of different TSC methods. As Fig. 9
+Fast, Accurate and Interpretable Time Series Classification Through Randomization     23
+
+
+shows, the average ranks of different TSC method change when classifying datasets
+from different domains. The overall average ranks of the TSC methods on UCR85
+(Fig. 7a) are highly influenced by the classification accuracy in the over represented
+time series domain, i.e., image outline (Fig. 9a). The dominant or over represented do-
+main could affect positively or negatively the “perceived” effectiveness of a classifier.
+For example, adding more time series datasets from sensor readings or spectrograhps
+domains could improve the average rank of r-STSF. Similarly, adding more datasets
+from ECG or electric devices domains could decrease the average performance of the
+SOTA method TS-CHIEF.
+    r-STSF is the best approach when classifying series from sensor readings domain
+(see Fig. 9b), which is the second largest domain on UCR85 . The overall better per-
+formance of r-STSF on this domain is confirmed by the weighted average accuracy
+comparison (see Fig. 10b). r-STSF, as well as other interval-based methods, focuses
+on phase-dependent discriminatory intervals, i.e., discriminatory features located at
+the same time regions over all time series. The high accuracy of r-STSF when clas-
+sifying sensor readings series suggests that there are relevant features embedded in
+phase-dependent intervals. Nonetheless, these features cannot be found in the origi-
+nal (time-stamped) series but in additional representations of the time series. This is
+inferred from the rather poor performance (i.e., higher average ranks) of the interval-
+based methods TSF and CIF that only use the original series to extract discriminatory
+features. Further, the additional parameters and design criteria make r-STSF to out-
+perform STSF on this type of domain.
+    In series from the spectrographs domain, r-STSF also achieves a good perfor-
+mance. r-STSF is the second best classifier according to the average ranks (see Fig.
+9d) and best classifier according to the weighted average accuracy (see Fig. 10d). It
+is evident that on this type of domains there exists phase-dependent discriminatory
+features. This is the only domain where interval-based methods outperform most of
+the other SOTA classifiers. Series derived from the spectrographs domain show the
+spectrum of frequencies of a signal as it varies with time, i.e., show the time at which
+the signal’s frequency changes. Thus, if series exhibit changes of their frequency at
+different times, interval-based TSC methods can detect those times and provide ac-
+curate classification accuracies.
+    According to Fig. 9 r-STSF usually ranks between the 1st and 6th place, with the
+exception of the simulated and motion capture domains where r-STSF’s effective-
+ness decreases. The motion capture datasets are prone to contain phase-independent
+discriminatory intervals, which pose an additional challenge for r-STSF (and other
+interval-based methods). This reflects on the higher average rank of r-STSF when
+classifying motion capture series (see Fig. 9c). Nonetheless, despite the challenges
+for r-STSF when classifying this type of series, if datasets (from motion capture do-
+main) are complex (i.e., difficult-to-classify), r-STSF outperforms most of the TSC
+methods (see Fig. 10c).
+    Among UCR85 , only six are representative of the simulated domain, which are
+CBF, ChlorineConcentration (ChlCon), Mallat, ShapeletSim, SyntheticControl (Syn-
+thCon), and TwoPatterns. As shown in Table 5, Appendix A, most of classifiers
+(including r-STSF) achieve accuracies above 95% for the majority of the simulated
+datasets. Consider the case of CBF dataset where the accuracy of most of the clas-
+24                                                                                  Nestor Cabello et al.
+
+
+
+
+               (a) Image Outline                                (b) Sensor Readings
+
+
+
+
+             (c) Motion Capture                                  (d) Spectrographs
+
+
+
+
+                     (e) ECG                                    (f) Electric Devices
+
+
+
+
+                                           (g) Simulated
+
+Fig. 9 Critical difference diagram of average ranks per time series domain in UCR85 . (a) Image Outline,
+(b) Sensor Readings, (c) Motion Capture, (d) Spectrographs, (e) ECG, (f) Electric Devices, (g) Simulated.
+Interpretable TSC methods are in color blue. Non-interpretable ones in color black
+
+
+
+
+sifiers is above 99%, and r-STSF ranks in 12th place (among the fourteen evaluated
+TSC methods, but 9th if considering the ten classifiers shown in Table 5, Appendix A)
+despite having an accuracy of 99.17%. In this kind of scenarios, the ranks amplify the
+differences among TSC methods and may not reflect their actual performance differ-
+ence. Even in this extreme case, r-STSF is the fifth best TSC method according to the
+weighted average accuracy (Fig. 10g).
+Fast, Accurate and Interpretable Time Series Classification Through Randomization                    25
+
+
+
+
+                (a) Image Outline                             (b) Sensor Readings
+
+
+
+
+               (c) Motion Capture                              (d) Spectrographs
+
+
+
+
+                      (e) ECG                                  (f) Electric Devices
+
+
+
+
+                                          (g) Simulated
+
+Fig. 10 Weighted average accuracy per time series domain in UCR85 . (a) Image Outline, (b) Sensor Read-
+ings, (c) Motion Capture, (d) Spectrographs, (e) ECG, (f) Electric Devices, (g) Simulated. Interpretable
+TSC methods are in color blue. Non-interpretable ones in color black
+
+
+
+
+    It is worth to note that r-STSF outperforms STSF in the majority of domains. Only
+in datasets from electric devices (see Fig. 9f and Fig. 10f) and simulated ( Fig. 9g and
+Fig. 10g) domains, STSF performs slightly better or is really close to the accuracy of
+r-STSF. This suggests that on these types of datasets/domains the number of relevant
+features is small. In such datasets randomized approaches are less likely to identify
+the relevant features (Geurts et al., 2006). An apriori estimation on the percentage
+of relevant (or irrelevant) features could be implemented to make r-STSF adaptive.
+Thus, when a dataset is expected to have a high percentage of relevant features r-
+STSF trains an ensemble of randomized binary trees for classification. Otherwise,
+r-STSF uses non-randomized binary trees for classification.
+26                                                                                       Nestor Cabello et al.
+
+
+5.3 Running Time Evaluation
+
+Training time: We measure the training times of TSF, STSF, ResNet, BOSS, PF, TS-
+CHIEF (CHIEF), HIVE-COTE (HCOTE), InceptionTime (ITime), ROCKET, and
+r-STSF over 45 datasets (underlined in Table 5, Appendix A). CIF, TDE, and the
+new HIVE-COTE variants HC-CIF and HC-TDE, were not included on this exper-
+iment. In the case of CIF, twenty-two features are computed from every extracted
+interval, making this approach more expensive than TSF which only computes three
+features for every interval (confirmed experimentally by the CIF paper). TDE is a
+memory intensive TSC method (it uses three times more memory than BOSS as
+stated by TDE’s authors). We ran out of memory when classifying datasets such
+as StarLightCurves (Bagnall et al., 2019) that has 1000 training instances with se-
+ries of length 1024. HC-CIF and HC-TDE are more expensive in time and memory,
+respectively, than HIVE-COTE.
+    We used the original 45 datasets of the UCR repository, UCR45 (instead of
+UCR85 ) due to the expensive computational time from the majority of the competi-
+tors. These TSC methods are implemented in different programming languages. TSF
+and STSF are implemented in Matlab; HIVE-COTE, PF, TS-CHIEF, and BOSS are
+implemented in Java; and ResNet, InceptionTime, ROCKET, and r-STSF are imple-
+mented in Python. While comparing running times of TSC methods implemented in
+different programming languages may seem biased, r-STSF is implemented in Python
+which is - as an interpreted language - slower than Java (used for the majority of base-
+lines), and similar to Matlab (used for TSF and STSF). Parameters of each competitor
+are set as suggested in their original paper. In Fig. 11, we present the average ranks
+(Fig. 11a) and weighted average accuracy (Fig. 11b) of each TSC method and its
+scaled training times. r-STSF is three orders of magnitude faster than TS-CHIEF, and
+two orders of magnitude faster than the majority of TSC methods, except for TSF,
+STSF, and ROCKET. r-STSF is an order of magnitude faster than TSF and STSF and
+has a similar training time to that of ROCKET.
+
+
+
+
+                              (a)                                            (b)
+
+Fig. 11 (a) Average ranks and (b) Weighted average accuracy vs. scaled training times of STSF, TSF,
+BOSS, ResNet, HIVE-COTE, PF, TS-CHIEF, InceptionTime, ROCKET, and r-STSF when training on
+UCR45 . All training times are scaled by the training time of r-STSF, i.e., training time of r-STSF = 1.
+Interpretable TSC methods are colored in blue. Non-interpretable methods are colored in black. r-STSF is
+fast, scalable, and highly accurate, and it allows for interpretable classifications. According to the weighted
+average accuracy, r-STSF is the fastest at training and the most effective TSC method. * For methods such
+as HCOTE and PF their running time is expected to be significantly larger as detailed on this section
+Fast, Accurate and Interpretable Time Series Classification Through Randomization                       27
+
+
+     PF uses only 100 trees instead of 500 as done in TSF, STSF, TS-CHIEF, and r-
+STSF. Since PF’s training times scales linearly with the number of trees, using 500
+trees will make PF’s time five times larger than that shown in Fig. 11. However,
+PF’s average rank is unlikely to change. As the PF paper suggests: “It is unlikely
+that more trees would provide a very significant improvement, because the ratio of
+error-rates between 100 and 50 (trees) is already close to 1 (i.e., the errors are only
+slightly reduced)”. Due the expensive training times of HIVE-COTE, which is known
+to be very slow (Lucas et al., 2019; Shifaz et al., 2020), we only report the training
+times of HIVE-COTE when classifying 21 (out of 45) small to medium datasets.
+The results suggest that r-STSF is two orders of magnitude faster than HIVE-COTE.
+The addition of large datasets (i.e., with more than 1,000 instances) such as Non-
+InvFetECGTho1, NonInvFetECGTho2, and StarLightCurves is expected to increase
+significantly the difference between r-STSF and HIVE-COTE. From the SOTA group,
+without considering HIVE-COTE (i.e., ROCKET, TS-CHIEF, r-STSF and Inception-
+Time), TS-CHIEF is the most expensive TSC method. InceptionTime is highly ac-
+curate but two orders of magnitude slower than ROCKET and r-STSF, which are the
+fastest approaches. According to the weighted average accuracy, r-STSF is the fastest
+at training and the most effective TSC method (Fig. 11b).
+Testing time: In the majority of datasets from UCR45 , the number of testing instances
+is much larger than the number of training instances. This affects the performance of
+classifiers such as ROCKET, which is fast on training but may become slower at test-
+ing. ROCKET uses a high number of kernels (10,000) to transform the time series
+into a feature-based representation. The computation of each representation is related
+not only to the number of kernels but also to the characteristics of the datasets (i.e.,
+number of instances and the length of the time series). For large datasets with very
+long series, ROCKET may become computationally expensive. This difference in
+the number of instances between training and testing sets is reflected in ROCKET’s
+testing time, which is an order of magnitude slower than r-STSF and even than In-
+ceptionTime (Fig. 12).
+
+
+
+
+                             (a)                                         (b)
+
+Fig. 12 (a) Average ranks and (b) Weighted average accuracy vs. scaled testing times of STSF, TSF, BOSS,
+ResNet, HIVE-COTE, PF, TS-CHIEF, InceptionTime, ROCKET, and r-STSF when classifying on UCR45 .
+All testing times are scaled by the testing time of r-STSF, i.e., testing time of r-STSF = 1. Interpretable
+TSC methods are colored in blue. Non-interpretable methods are colored in black. r-STSF is fast at testing
+and highly accurate. According to the weighted average accuracy, r-STSF is the fastest at testing and the
+most effective TSC method. * For methods such as HCOTE and PF their running time is expected to be
+significantly larger as detailed on this section
+28                                                                             Nestor Cabello et al.
+
+
+    The SOTA methods HIVE-COTE and TS-CHIEF are both expensive at testing.
+The testing time of HIVE-COTE on 21 out of 45 small to medium datasets is already
+an order of magnitude slower than r-STSF when tested on UCR45 . TS-CHIEF is two
+orders of magnitude slower than r-STSF. Similarly, PF is also two orders of magni-
+tude slower than r-STSF at testing. These results suggest that from the SOTA group,
+r-STSF is the only approach which is fast at both training and testing. ROCKET is
+fast at training, but much slower at testing (specially if the testing datasets have a
+large number of instances). In contrast, InceptionTime is slow at training but much
+faster at testing. HIVE-COTE and TS-CHIEF are very expensive for both training and
+testing. According to the weighted average accuracy, r-STSF is the fastest at testing
+and the most effective TSC method (Fig. 12b).
+
+
+
+5.4 Generalizability on Additional Benchmark Datasets
+
+An additional set of 43 time series datasets was recently included in the UCR repos-
+itory (Bagnall et al., 2019), UCR43 . We compare r-STSF with two very recent TSC
+methods: ROCKET and InceptionTime, and with a common baseline, 1NN-DTW,
+when classifying UCR43 (Table 4). For r-STSF, the results are obtained from 10 runs
+on each dataset. The results for ROCKET and InceptionTime are reported from the
+original papers. The results of 1NN-DTW are as reported by Dempster et al. (2020).
+There were no results reported for HIVE-COTE, TS-CHIEF, and new HIVE-COTE
+variants (i.e., HC-TDE and HC-CIF) on all of these new datasets. Hence, all these
+methods were not included in this subsection. As shown in Fig. 13, when using
+UCR43 , ROCKET is the most effective classifier according to the average ranking
+and the weighted average accuracy. r-STSF follows closely after ROCKET, and is
+the second best classifier also according to both metrics. These results confirm the
+generalizability of r-STSF to new datasets, noting that it has to trade-off accuracy for
+interpretable classifications whereas ROCKET, with its complex features, does not
+provide interpretability. Besides, r-STSF achieves strong results despite the fact that
+approximately 25% of additional datasets are related to problems involving “gesture”,
+which are prone to having phase-independent discriminatory intervals and hence are
+more challenging for r-STSF.
+
+
+
+
+                               (a)                                      (b)
+
+Fig. 13 Comparison of TSC methods when assessed based on (a) average ranks and (b) weighted average
+accuracy. According to both metrics, r-STSF is the second best classifier when classifying on UCR43
+Fast, Accurate and Interpretable Time Series Classification Through Randomization                    29
+
+Table 4 Average classification accuracy over 10 runs of r-STSF when classifying on UCR43 . Other methods
+are as reported in their original proposals or accompanying websites
+
+      Datasets                          1NN-DTW        InceptionTime       ROCKET        r-STSF
+      ACSF1                                62.00             89.60           87.80       90.40
+      AllGestureWiimoteX                   71.71            77.23           76.19        65.40
+      AllGestureWiimoteY                   73.00            81.34           76.17        68.81
+      AllGestureWiimoteZ                   65.14            79.20           74.91        65.91
+      BME                                  98.00             99.33          100.00       99.87
+      ChinaTown                            95.36             98.31           98.02       98.57
+      Crop                                 71.17             75.10           75.02       77.70
+      DodgerLoopDay                        58.75             15.00           57.63       63.38
+      DodgerLoopGame                       92.75            85.36           87.25        85.65
+      DodgerLoopWeekend                    97.83            96.96           97.25        97.83
+      EOGHorizontalSignal                  47.51             58.78          64.09        57.16
+      EOGVerticalSignal                    47.51             46.41          54.23        52.82
+      EthanolLevel                         28.20            80.36           58.20        61.84
+      FreezerRegularTrain                  90.70             99.65           99.76       99.92
+      FreezerSmallTrain                    67.58             86.57           95.19       98.14
+      Fungi                                82.26            100.00          100.00       87.53
+      GestureMidAirD1                      63.85             73.23          80.62        68.85
+      GestureMidAirD2                      60.00            70.77           68.31        62.08
+      GestureMidAirD3                      37.69             36.62          57.85        49.46
+      GesturePebbleZ1                      82.56             92.21          96.63        89.77
+      GesturePebbleZ2                      77.85             87.47          89.11        88.80
+      GunPointAgeSpan                      96.52             98.73          99.68        98.99
+      GunPointMaleVersusFemale             97.47             99.56           99.78       100.00
+      GunPointOldVersusYoung               96.51             96.19           99.05       100.00
+      HouseTwenty                          94.12             97.48          96.39        91.93
+      InsectEPGRegularTrain                82.73             99.84           99.96       100.00
+      InsectEPGSmallTrain                  69.48             94.14           98.15       100.00
+      MelbournePedestrian                  84.82             90.75           90.35       97.12
+      MixedShapesRegularTrain              90.89             96.62          97.04        94.90
+      MixedShapesSmallTrain                83.26             91.16          93.86        89.59
+      PLAID                                83.61             93.74          88.96        89.85
+      PickupGestureWiimoteZ                66.00             74.40          81.00        70.40
+      PigAirwayPressure                     9.62             53.17           8.85        37.50
+      PigArtPressure                       19.71             99.33          95.29        92.40
+      PigCVP                               15.87             95.29          93.27        68.32
+      PowerCons                            92.22             94.78           93.11       100.00
+      Rock                                 84.00             75.20          89.80        75.80
+      SemgHandGenderCh2                    84.50             80.23           92.30       96.60
+      SemgHandMovementCh2                  63.78             42.00           64.44       83.49
+      SemgHandSubjectCh2                   80.00             78.71           88.36       88.93
+      ShakeGestureWiimoteZ                 84.00             90.00          89.20        85.60
+      SmoothSubspace                       94.67             98.13          97.93        98.00
+      UMD                                  97.22             98.19           99.24       99.79
+
+      Average rank                         3.53             2.38              1.99         2.09
+      Weighted Average accuracy            55.92            63.29            65.62        65.31
+30                                                                     Nestor Cabello et al.
+
+
+6 Sensitivity Analysis
+
+To provide a comprehensive analysis of r-STSF, we explore the impact of different
+parameters of r-STSF on its classification accuracy. The parameters to consider are:
+(i) number of candidate discriminatory interval feature sets, (ii) time series represen-
+tations, and (iii) aggregation functions. The number of trees in the ensemble is not
+considered in this analysis. It is set to 500 following the other tree-based TSC meth-
+ods (Deng et al., 2013; Shifaz et al., 2020). Moreover, we also present experimental
+results to support our claims regarding the improvements to the average classification
+accuracy of r-STSF when (i) using random partitions (instead of middle-point parti-
+tions) of intervals when searching for candidate discriminatory interval features, and
+(ii) building ensembles of randomized binary trees (i.e., extra-trees) instead of non-
+randomized binary trees (i.e., random forest). All the results presented in this section
+are based on the average classification accuracy over three runs of r-STSF when clas-
+sifying on UCR85 . r-STSF uses by default (unless said otherwise) the four time series
+representations and the nine aggregation functions mentioned in Section 4.
+
+
+
+6.1 Number of Candidate Discriminatory Interval Feature Sets
+
+The extraction of d sets of candidate discriminatory interval features may become
+expensive on large datasets with very long series. This parameter has a direct impact
+on the efficiency of r-STSF. The process to extract a single set of candidate intervals
+(i.e., d = 1) is summarized in Algorithm 1. r-STSF’s predecessor, STSF, extracts
+a set of intervals for each tree of the ensemble. For an ensemble with 500 trees,
+STSF extracts 500 sets of candidate discriminatory interval features. In r-STSF, we
+propose to extract 50 sets of interval features (i.e., d = 50). The training process of
+r-STSF does not only differ from that of STSF in the number of extracted set of
+intervals, but in how such features are used to build each of the trees in the ensemble.
+As detailed in Section 4.4, STSF uses each set of intervals to build each of the r
+trees in the ensemble, whereas r-STSF merges all sets into a superset F . Then, each
+of the r trees in the ensemble is built by using a set of randomly selected interval
+features from F . We study the classification accuracy of r-STSF when setting d to
+{15, 25, 50, 75, 100, 125, 150, 200, 500}. We also include a special case, d ∗ = 500,
+where each the 500 trees of the ensemble is build as in STSF (i.e., each set of intervals
+builds one tree at a time). As shown in Fig. 14a, after extracting 25 sets of candidate
+interval features (d = 25), there is no significant difference in terms of classification
+accuracy. When increasing d beyond 50, the average rank only drops marginally.
+Thus, for r-STSF, we set d to 50 by default for efficiency considerations. Using d = 50
+instead of d = 500 or d ∗ = 500 makes r-STSF an order of magnitude faster in the
+feature extraction process without affecting its effectiveness. Fig. 14b supports this
+design choice, where r-STSF (d=50) is slightly more effective than r-STSF (d=500).
+Although r-STSF (d∗ =500) has a slightly higher weighted average accuracy than r-
+STSF (d=50), the improvement in efficiency obtained with the latter compensates for
+this insignificant difference in accuracy.
+Fast, Accurate and Interpretable Time Series Classification Through Randomization                          31
+
+
+
+
+                              (a)                                                     (b)
+
+Fig. 14 (a) Critical difference diagram of average ranks and (b) Weighted average accuracy of r-STSF
+with varying numbers of sets of candidate discriminatory interval features, i.e., d. After d = 50, the average
+ranks are very close and statistically similar. According to the weighted average accuracy, r-STSF (d=50) is
+slightly more effective than r-STSF (d=500). This validates our decision of just computing a small number
+of sets of candidate intervals. The special case of training the ensemble of trees as in STSF (i.e., one set
+per tree – r-STSF (d∗ =500)) is the most accurate setting, but it is an order of magnitude slower and not
+significantly different than r-STSF (d=50). This validates our decision to build each tree from features
+randomly selected from a larger superset
+
+
+
+6.2 Time Series Representations
+
+r-STSF uses four time series representations to extract discriminatory interval fea-
+tures, including the original (raw), i.e., XO , periodogram, i.e., XP , derivative, i.e., XD ,
+and autoregressive representations, i.e., XG , of the training time series. As presented
+in Fig. 15a and Fig. 15b, the best rank is and the highest weighted average accu-
+racy are achieved by using all four time series representations. Individually, XD is the
+most effective (i.e., r-STSF (der)). Using only XG (i.e., r-STSF (reg)) makes r-STSF
+perform poorly (in terms of accuracy).
+     XG is relevant when past values have an effect on current values of a given time
+series. If a time series does not hold this premise, it is challenging to classify such se-
+ries by just using this representation. Moreover, even for a series holding this premise
+it is necessary to estimate the correct lag order which allows to identify the lagged
+relationships within a series. If a large number of time series classification problems
+from UCR85 cannot be modeled by an autoregressive process, then using just the
+autoregressive representation of the series is not enough to achieve accurate classi-
+fications. However, when comparing the classification accuracy of r-STSF (all) and
+r-STSF (ori/per/der) ( Fig. 32, Appendix B) we find that the addition of XG improves
+the classification accuracy in many datasets. In some datasets such as Car, Ham,
+OSULeaf, Phoneme, ProximalPhalanxOutlineCorret, ScreenType, SonyAIBORobot-
+Surface2, Wine, and Worms this improvement is between 2% to 6%.
+     XD does not require any assumptions about the data other than the presence of
+trends or changes in the series values which are very common in time series data.
+
+
+6.3 Aggregation Functions
+
+We evaluate the impact of the aggregation functions (aggregation statistics) on the
+classification accuracy of r-STSF, which by default uses nine statistics to compute
+32                                                                                   Nestor Cabello et al.
+
+
+
+
+                                                   (a)
+
+
+
+
+                                                  (b)
+
+Fig. 15 (a) Critical difference diagram of average ranks and (b) Weighted average accuracy of r-STSF
+with different combinations of time series representations: original (ori), periodogram (per), derivative
+(der), and autoregressive (reg). r-STSF is more effective when using all four time series representations,
+i.e., r-STSF (all) for both metrics
+
+
+
+
+the interval features (detailed in Section 4.2). For each statistic, we compute r-STSF
+by (i) using that statistic and (ii) removing it from the set of (nine) aggregation func-
+tions. As shown in Fig. 16, generic statistics such as the mean, median, and min
+contribute slightly to the effectiveness of r-STSF. The most important statistics are
+slope and max, which yield the individual best ranks and highest weighted average
+accuracies (i.e., r-STSF (slope) and r-STSF (max)). Their importance is also reflected
+when they are removed from the set of aggregation functions (i.e., r-STSF (no slope)
+and r-STSF (no max)), which lead to the largest drops in the average rank. Besides,
+although individually cmc and cam are the least important, if they are removed from
+the aggregation functions, r-STSF has a substantial drop in its average rank (similar
+to removing the max statistic) and in its weighted average accuracy. This suggests
+that cmc and cam are more effective when combined with other statistics.
+
+    As shown in Fig. 17, not including the cmc and cam aggregation functions makes
+r-STSF significantly less accurate when compared to the version of r-STSF which
+includes them into its set of statistics. Moreover, as shown in Fig. 33, Appendix C,
+the addition of cmc and cam statistics improves the classification accuracy in many
+datasets. In some datasets such as Beef, Ham, RefrigerationDevices, ToeSegmenta-
+tion1, Wine, and WormsTwoClasses this improvement is between 2% to 5%.
+Fast, Accurate and Interpretable Time Series Classification Through Randomization                          33
+
+
+
+
+                                                    (a)
+
+
+
+
+                                                    (b)
+
+Fig. 16 (a) Critical difference diagram of average ranks and (b) Weighted average accuracy of r-STSF
+with different combinations of aggregation functions (or statistics). r-STSF (statistic) means using r-STSF
+just with the respective statistic. r-STSF (no statistic) means using all aggregation functions but statistic.
+r-STSF (all) uses all the aggregation functions and is the most effective on both evaluation metrics.
+
+
+
+
+                                (a)                                            (b)
+
+Fig. 17 (a) Critical difference diagram of average ranks and (b) Weighted average accuracy of r-STSF
+with and without cmc and cam aggregation functions. r-STSF (no cmc/cam) means using r-STSF without
+cmc and cam statistics. r-STSF (all) uses all the aggregation functions and is the most effective on both
+evaluation metrics
+
+
+
+6.4 Impact of the Perturbation Scheme
+
+r-STSF uses a novel perturbation scheme to create an ensemble of uncorrelated trees
+for higher accuracy. Our scheme employs (i) random partitions when assessing the
+discriminatory quality of sub-series and (ii) randomized trees to build the ensemble
+of trees for classification. We evaluate the impact of these steps in this section.
+    Random partitions: r-STSF’s predecessor, STSF, uses the middle-point of the
+sub-series as a cut point and builds fixed partitions when searching for candidate
+discriminatory interval features. In Section 4.2, we showed that such a technique
+34                                                                                    Nestor Cabello et al.
+
+
+may not be the best if the goal is to create an ensemble of uncorrelated trees. In
+r-STSF, we rely on random partitions when assessing the discriminatory quality of
+sub-series, which increases the average accuracy of r-STSF by 1% compared to using
+fixed partitions. Moreover, as shown in Fig. 18, r-STSF with random partitions is
+significantly more accurate than r-STSF with fixed partitions.
+
+
+
+
+                              (a)                                               (b)
+
+Fig. 18 (a) Critical difference diagram of average ranks and (b) Weighted average accuracy of r-STSF with
+fixed and random partitions. r-STSF with random partitions is more effective (according to both evaluation
+metrics) and is significantly more accurate than r-STSF with fixed partitions
+
+
+
+    Randomized trees: The Extra-trees (ET) algorithm builds an ensemble of ran-
+domized binary trees to decrease the variance of the ensemble (by creating uncorre-
+lated trees) and thus achieves high classification accuracy. In randomized trees, the
+cut-point of each feature is randomly selected when looking for the feature that pro-
+vides the best split. These trees are different from those in a random forest (RF),
+where for each feature only the best cut-point (i.e., split with the lowest entropy) is
+selected. r-STSF’s predecessor, STSF, follows RF and builds non-randomized binary
+trees. For r-STSF, we create an ensemble of randomized binary trees.
+    As detailed in Table 3, r-STSF first extracts a set of candidate  √ discriminatory
+interval features, i.e., F . Then, (at node level) it randomly selects F interval fea-
+tures from F when looking for the best random split. In this section, we denote
+r-STSF as r-STSF (ET) and compare it against two variants of r-STSF which use non-
+randomized trees and√are denoted as r-STSF (RF) and r-STSF (RF all), respectively.
+r-STSF (RF) selects F interval features to split the tree nodes and builds an ensem-
+ble of non-randomized trees, whereas r-STSF (RF all) also builds non-randomized
+trees but uses all features from F for the splits. Thus, r-STSF (RF) builds “more”
+randomized trees than r-STSF (RF all), but “less” randomized than r-STSF (ET). We
+also include in our comparisons a variant of r-STSF, denoted as r-STSF (ET 1), that
+randomly selects a single interval feature from F to split each node and builds ran-
+domized trees. Hence, on r-STSF (ET 1), the feature and its cut-point are randomly
+selected. Trees built in this manner are known as totally randomized trees (Geurts
+et al., 2006) and are “more” randomized than those of r-STSF (ET).
+    As shown in Fig. 19, r-STSF (ET) achieves the highest weighted average accuracy
+and is significantly more accurate than the versions of r-STSF using non-randomized
+trees. Moreover, the poor performance of r-STSF (ET 1) suggests that there is a limit
+on the level of perturbation that can be applied when building uncorrelated trees.
+Trees that are “too” uncorrelated negatively impact the classification accuracy.
+Fast, Accurate and Interpretable Time Series Classification Through Randomization                         35
+
+
+
+
+                                (a)                                            (b)
+
+Fig. 19 (a) Critical difference diagram of average ranks and (b) Weighted average accuracy of r-STSF at
+different levels of perturbation. r-STSF (ET 1) is the most extreme case where a single feature and cut-point
+are randomly selected to split the nodes. It follows r-STSF (ET) where the nodes are split according to the
+random cut-point (from a group of randomly selected features) that provides the best split. Next, r-STSF
+(RF) which similar to r-STSF (ET) selects a group of features, but looks for the best cut-point instead of
+selecting one at random. r-STSF (RF all) also looks for the best split, but among all the available features,
+i.e., not from a selected group. r-STSF (ET) is more effective (according to both evaluation metrics) and
+significantly more accurate than the other versions of r-STSF
+
+
+
+7 Interpretable Classification
+
+To provide further insights to the classification decisions of r-STSF, we use the dis-
+criminatory intervals computed by it. Each discriminatory interval has information
+on its interval boundary (i.e., starting and ending indices), the aggregation function
+(e.g., mean), and the time series representation (e.g., periodogram) that was used to
+generate the corresponding feature. To highlight the regions of the time series which
+are discriminatory, i.e., maximizing class separability, we count the number of times
+that each data point of a testing series is contained in the discriminatory intervals. We
+normalize such counts and use a heatmap to visualize the most interesting regions.
+    Most of the interpretable classifiers identify and highlight relevant time-stamps to
+allow for interpretations. TSF and CIF capture discriminatory features embedded in
+sub-series, whose location in the time series (i.e., time-stamps) is highlighted for in-
+terpretability. However, discriminatory or relevant features are not always presented
+in the time series in their original form (i.e., time-stamped data), but can be found
+in additional representations/transformations of the time series (Bagnall et al., 2012).
+For example, mtSAX-SEQL+LR (Le Nguyen et al., 2019) captures discriminatory
+features in symbolic representations of the time series. Given that symbol-based rep-
+resentations do not directly support interpretability, mtSAX-SEQL+LR maps the fea-
+tures back to their locations in the (original) series to enable interpretability.
+    As discussed in Section 4, r-STSF uses different time series representations for
+classification. These representations allow for interpretations directly, i.e., it is not
+necessary to map their relevant features back to the original series. In this section, we
+present cases where the original time series does not support the identification of dis-
+criminatory features and show how our additional representations provide more dis-
+criminatory features while enabling interpretability. More importantly, since r-STSF
+uses simple statistics to compute its features, our interpretations are not only limited
+to highlighting discriminatory regions, i.e., we can also provide explanations for the
+classifier’s decision. For example, if a discriminatory interval was extracted with the
+36                                                                       Nestor Cabello et al.
+
+
+slope, it can be interpreted that sub-series from one class may exhibit a different trend
+from that of sub-series of another class.
+
+
+7.1 Computing Importance of Time Series Representations and Aggregation
+Functions
+
+Using different time series representations increases the chances to find discrimi-
+natory interval features. Depending on the time series dataset, some representations
+may be more important than the others. Similarly, depending on the time series repre-
+sentation, there are aggregation functions which may contribute more than the others
+when extracting discriminatory intervals.
+    Discriminatory interval features are located in the nodes of our tree-based ensem-
+ble, i.e., F ∗ in Fig. 4. Each of these interval features keeps a record of the time series
+representation and aggregation function used for its computation. To identify which
+time series representation and which aggregation functions contribute the most over
+a given dataset, we estimate the importance of their corresponding features by com-
+puting the mean decrease impurity (MDI) (Louppe et al., 2013) of such features. At
+each tree node θ , the interval feature f that achieves the largest impurity decrease is
+selected as the best split Sθ . When using entropy as the impurity measure, the infor-
+mation gain (IG) computes the impurity decrease (see Eq. (4)). Thus, the importance
+of an interval feature f is estimated by adding up the weighted impurity decrease
+ρθ IG( f , θ ) of every node θ where f is used (to split that node), averaged over all r
+trees in the forest:
+                                      1
+                         MDI( f ) =
+                                      r∑      ∑ ρθ IG( f , θ )                            (5)
+                                        | θ ∈|:S = f
+                                                θ
+
+    where | is a tree classifier and ρθ is the probability of reaching node θ . Probabil-
+ity ρθ is calculated as the number of time series instances that reach the node, divided
+by the total number of time series instances n. The higher the MDI, the more impor-
+tant the interval feature is. Time series representations and aggregation functions used
+to compute important interval features are also considered to be more important. To
+estimate the importance of a representation (or aggregation function), we average the
+importance of their corresponding features. For example, to estimate the importance
+of the periodogram representation, we compute the average of the MDI (i.e., im-
+portance) of all the features extracted from this representation. After estimating the
+importance of the remaining representations (i.e., original, derivative and autoregres-
+sive), the importance values are normalized. A similar process is used to estimate the
+importance of each aggregation function.
+
+
+7.2 Interpreting Classifications with the Original Time Series
+
+r-STSF uses different time series representations for classification. When the time se-
+ries contain intervals with discriminatory time-stamped data (e.g., class A series have
+values above threshold T , whereas class B series have values below T ), the original
+Fast, Accurate and Interpretable Time Series Classification Through Randomization                       37
+
+
+representation of the series is enough to achieve an accurate classification. As a case
+study, we use the ItalyPowerDemand dataset (Bagnall et al., 2019), which consists of
+series of daily household energy consumption. When classifying ItalyPowerDemand
+with r-STSF, the original time series representation is the most important (Fig. 20a).
+Besides, as shown in Fig. 20b, in this representation, the mean and min aggregation
+functions contribute the most to the classification accuracy. We select the min aggre-
+gation to continue with our case (the mean shows similar results and is omitted for
+conciseness).
+
+
+
+
+                                (a)                                    (b)
+
+Fig. 20 (a) Importance of time series representations and (b) importance of aggregation functions when
+classifying the ItalyPowerDemand dataset with r-STSF. The original (ori) representation is the most im-
+portant. The mean and min aggregation functions are the most important when extracting discriminatory
+intervals from the original representation of the dataset.
+
+
+    The most discriminatory interval (according to the min aggregation function) is
+located between 19:00 and 20:00 (Fig. 21a). As shown in Fig. 21b, between 19:00
+and 20:00 (highlighted between the pair of dashed black lines), the majority of win-
+ter series (red color) are above the summer series (blue color). This interval shows
+that, in winter, by 20:00, residents reach a peak in the energy consumption of their
+households appliances, whereas in summer, at that hour of the day, the energy con-
+sumption is smaller, which can be explained by residents’ tendency to spend earlier
+times indoors in winter due to shorter days and cooler temperatures.
+
+
+
+
+                          (a)                                                   (b)
+
+Fig. 21 Original representations of all time series in the ItalyPowerDemand dataset. (a) Location (in time)
+of discriminatory intervals according to the min aggregation function. (b) The two types of series can be
+differentiated according to their minimum energy consumption between 19:00 and 20:00. Summer days
+are in blue color; winter days in red color
+38                                                                                      Nestor Cabello et al.
+
+
+7.3 Interpreting Classifications with the Periodogram Representation
+
+In datasets such as LargeKitchenAppliances (Bagnall et al., 2019) which contains
+energy consumption readings from three home appliances (dishwasher, tumble dryer,
+and washing machine), the variability in the time of using each appliance makes it
+difficult to identify discriminatory intervals in the original time series (Fig. 22).
+
+
+
+
+Fig. 22 LargeKitchenAppliances (original) time series. It is difficult to identify discriminatory intervals in
+the original representation of the series. The few cases of high energy consumption for the dishwasher (red
+color) around 03:20 are outliers and hence are not discriminatory for r-STSF. Most of dishwasher series
+have (in that hour) small energy consumption values, similar to those of washing machine (blue color) and
+tumble dryer (green color) series.
+
+
+
+    As shown in Fig. 23a, the original representation has a low importance in the
+classification of the LargeKitchenAppliances dataset whereas the periodogram rep-
+resentation is much more important. Moreover, mean is the aggregation function that
+contributes the most to the classification accuracy when extracting features from the
+periodogram representation (Fig. 23b).
+
+
+
+
+                                (a)                                      (b)
+
+Fig. 23 (a) Importance of time series representations and (b) importance of aggregation functions when
+classifying the LargeKitchenAppliances dataset with r-STSF. The periodogram (per) representation is the
+most important representation when classifying this dataset. The mean aggregation function is the most im-
+portant when extracting discriminatory intervals from the periodogram representation of LargeKitchenAp-
+pliances series
+
+
+
+    The periodogram representation shows how the signal’s amplitude is distributed
+over a range of frequencies. The frequencies with higher amplitude reveal repeated
+patterns at such frequencies. As shown in Fig. 24a, r-STSF uses the periodogram
+representation of LargeKitchenAppliances series to identify discriminatory intervals
+(using the mean aggregation function) located approximately at the frequency of 1
+Fast, Accurate and Interpretable Time Series Classification Through Randomization                     39
+
+
+cycle/hour. From Fig. 24b, we see that, around this frequency (highlighted between
+the pair of dashed black lines), there is a difference in the amplitude of the three
+types of appliances. The energy consumption signal of each appliance belongs to one
+operation cycle. The discriminatory frequency of 1 cycle/hour reveals that all three
+appliances have the most different energy consumption around the one-hour mark on
+average while running these appliances. The higher amplitude of this frequency for
+the tumble dryer than for the other two appliances suggests that householders use the
+tumble dryer more often during the day (e.g., one hour in the morning and one hour
+in the evening) or that it takes more than one hour to complete the drying process
+(when overloaded, the tumble dryer usually requires two hours). Similarly, this dis-
+criminatory frequency also suggests that householders use the dishwasher more often
+than the washing machine.
+
+
+
+
+                          (a)                                                  (b)
+
+Fig. 24 Periodogram representations of all time series in LargeKitchenAppliances dataset. (a) Location
+(in the frequency-domain) of discriminatory intervals according to the mean aggregation function. (b) The
+three types of appliances can be differentiated according to their amplitude around the frequency of 1
+cycle/hour. Tumble dryer series are in green color, dishwasher series in red color and washing machine
+series in blue color
+
+
+
+
+7.4 Interpreting Classifications with the First-order Derivative Representation
+
+To demonstrate how r-STSF allows for interpretable classifications in the deriva-
+tive representation, we discuss the case of SonyAIBORobotSurface2 dataset (Bagnall
+et al., 2019) in this section. This dataset contains readings from an X-axis accelerom-
+eter attached to a quadruped Sony AIBO dog robot while walking on two different
+surfaces: cement and carpet. Each time series has a length of 65 data points (we as-
+sume 65 seconds of walking). The classification task is to detect the surface being
+walked on. Although an inspection to the original series of this dataset may lead to
+potential discriminatory intervals (Fig. 25), the derivative representation has a much
+more important role when classifying the series (Fig. 26a).
+    The derivative representation is useful when time series can be differentiated by
+their trends or changes in the series values. The derivative representation is the first-
+order difference of a time series, and hence, every data point of this representation
+can be mapped back to a pair of original data points (i.e., interval) of the original
+40                                                                                 Nestor Cabello et al.
+
+
+
+
+Fig. 25 SonyAIBORobotSurface2 (original) time series. Potential discriminatory intervals are located in
+second 10 and in second 50. At both locations, walking on cement (red color) and walking on carpet (blue
+color) signals are out-of-phase
+
+
+
+representation. As stated by Kertész (2014): “When a robot walks on a rigid surface,
+it produces vertical body oscillations while soft surfaces absorb these anomalies”.
+Hence, walking on cement increases the variability (or rate of change) of the X-axis
+acceleration readings. The derivative representation is thus more useful to classify
+the SonyAIBORobotSurface2 series. Similarly, the std aggregation function, which
+measures the spread of the values, is also important to detect discriminatory interval
+in this representation (Fig. 26b).
+
+
+
+
+                              (a)                                    (b)
+
+Fig. 26 (a) Importance of time series representations and (b) importance of aggregation functions when
+classifying the SonyAIBORobotSurface2 dataset with r-STSF. The derivative (der) representation is the
+most important representation, and std is the most important aggregation function when extracting dis-
+criminatory intervals from the derivative representation
+
+
+
+    As shown in Fig. 27a, std detects discriminatory intervals at the beginning (first 5
+seconds of walking) and at the end (last 10 seconds of walking) in the derivative rep-
+resentations. A higher difference in the variability of the acceleration values between
+walking on cement and on carpet can be found approximately in the time interval
+between seconds 55 to 60 (highlighted between the pair of dashed black lines in Fig.
+27b). We have no further information of the data collection process for the SonyAI-
+BORobotSurface2 dataset, which limits our explanations for the higher variability (of
+walking on cement) at the beginning and the end of the walking sessions. One inter-
+pretation could be that due to the inertia (i.e., tendency of a body to resist a change in
+motion or rest), the acceleration varies when the robot starts its movement and also
+when it is about the stop.
+Fast, Accurate and Interpretable Time Series Classification Through Randomization                       41
+
+
+
+
+                          (a)                                                  (b)
+
+Fig. 27 Derivative representations of all time series in the SonyAIBORobotSurface2 dataset. (a) Location
+of discriminatory intervals according to the std aggregation function. (b) The two types of surfaces can be
+differentiated for the high variability of the AIBO robot acceleration when walking on cement in the time
+interval between second 55 and second 60 of the original time series. Walking on cement series are in red
+color; walking on carpet series in blue color
+
+
+
+7.5 Interpreting Classifications with the Autoregressive Representation
+
+We use the ECG200 dataset (Bagnall et al., 2019; Olszewski, 2001) to show how
+r-STSF uses the autoregressive representation for classification and how to interpret
+such classification. Each series in ECG200 contains the measurements recorded by
+one electrode during one heartbeat. The heartbeats are labeled as normal and abnor-
+mal. The original representation of ECG200 series (Fig. 28) may not be the most
+informative when aiming to capture discriminatory intervals. Normal and abnormal
+series follow a similar pattern in time, which makes it difficult to identify discrimina-
+tory intervals.
+
+
+
+
+Fig. 28 ECG200 (original) time series. There is not a specific interval where normal (blue color) and
+abnormal (red color) series are easily differentiable
+
+
+
+    As shown in Fig. 29a, the autoregressive representation is identified as the most
+important representation by r-STSF. Moreover, std and iqr, which capture dispersion
+or variability of the data points, extract the most discriminatory intervals in the autore-
+gressive representation (Fig. 29b). An autoregressive (AR) model holds the premise
+that past values have an effect on current values. For example, in an AR process with
+lag order of 1 (denoted by “AR(1)”), the current value is predicted based on the im-
+mediate preceding value using a linear model. The coefficients of such predictors are
+42                                                                                     Nestor Cabello et al.
+
+
+the AR coefficients, which can be used as features for time series classification (Lines
+et al., 2018). r-STSF does not use the AR coefficients directly as features, but it uses
+them as another representation of the original time series, i.e., AR representation.
+Thus, r-STSF extracts discriminatory interval features from the AR representation of
+the time series.
+
+
+
+
+                                 (a)                                    (b)
+
+Fig. 29 (a) Importance of time series representations and (b) importance of aggregation functions when
+classifying the ECG200 dataset with r-STSF. The autoregressive (reg) representation is the most important
+representation. The iqr aggregation function is the most important aggregation function when extracting
+discriminatory intervals from the derivative representation
+
+
+
+    As shown in Fig. 30a, the most discriminatory interval features are located be-
+tween lags 1 to 3 and also between lags 8 to 10. The variability of the AR coeffi-
+cients of series from abnormal heartbeats is much higher than the variability of AR
+coefficients from series of normal heartbeats between these lags. r-STSF uses this
+difference in the variability to differentiate between normal and abnormal heartbeats.
+
+
+
+
+                           (a)                                                   (b)
+
+Fig. 30 Autoregressive representations of all time series in the ECG200 dataset. (a) Location of discrimi-
+natory intervals according to the iqr aggregation function. (b) The variability of the AR coefficients of the
+abnormal heartbeats (red color) compared to those of the normal heartbeats (blue color) is higher between
+lags 1 and 3 and between lags 8 and 10
+
+
+    The AR coefficients of abnormal heartbeats are usually larger than those of nor-
+mal heartbeats (Fig. 30). AR coefficients do not provide specific information on the
+relationship of the variables, i.e., AR coefficients cannot tell to which extent current
+and past value are correlated. Nonetheless, a high AR coefficient implies that past
+values have some effect on current values whereas a low AR coefficient implies a
+Fast, Accurate and Interpretable Time Series Classification Through Randomization                43
+
+
+small or no effect. Hence, in the ECG200 dataset, past values from abnormal series
+have some effect in current values. In the contrary, in normal heartbeats there is a
+small or no effect of past values in current ones. As shown in Fig. 31 normal heart-
+beats are more irregular or noisy than abnormal heartbeats. Therefore, for the case of
+normal heartbeats it is difficult to establish an effect of past values on current ones.
+
+
+
+
+Fig. 31 Example of ten ECG200 series. N: normal heartbeats (blue color), A: abnormal heartbeats (red
+color)
+
+
+
+    Further, from Fig. 30, we can infer that the effect of past 2, 3, 8, and 9 values
+on current ones is much higher in abnormal heartbeats than in normal heartbeats.
+Although for abnormal heartbeats there are also high AR coefficients at lag 4 and
+5; the iqr aggregation function considers such values as extreme or outliers, thus the
+interval between such lags is not considered as discriminatory.
+
+
+8 Conclusions and Future Work
+
+We proposed r-STSF, a highly efficient interval-based algorithm for time series clas-
+sification. r-STSF is the only TSC method that achieves SOTA classification accu-
+racy and allows for interpretable classifications. To achieve competitive classifica-
+tion accuracies, r-STSF builds an ensemble of randomized trees for classification. It
+uses four time series representations, nine aggregation functions, and a supervised
+search strategy combined with a feature ranking metric when searching for highly
+discriminatory sets of interval features. The discriminatory interval features enable
+interpretable classification results. r-STSF not only allows for interpretations in the
+original (time-stamped) time series, but also in the periodogram, derivative, and au-
+toregressive representation of the time series. Extensive experiments on real-world
+datasets validate the accuracy and efficiency of our proposed method – r-STSF is as
+accurate as SOTA TSC methods but orders of magnitude faster, enabling it to classify
+large datasets with long series. Further, r-STSF outperforms SOTA TSC methods in
+terms of weighted average accuracy, demonstrating its robustness in classify more
+complex datasets.
+     While randomized trees have shown to improve the classification accuracy (when
+compared to non-randomized trees) for a large number of datasets, they are less likely
+to identify relevant features in datasets with a small number of relevant features as
+they might miss those. As future work, we plan to make r-STSF adaptive. When a
+dataset is expected to have a high percentage of relevant features – estimated with
+44                                                                            Nestor Cabello et al.
+
+
+techniques such as permutation importance (Louppe et al., 2013) – r-STSF trains
+an ensemble of randomized trees for classification. Otherwise, r-STSF uses non-
+randomized trees. Moreover, the intrinsic multivariate nature of time series signals
+(e.g., 3-axis accelerometer) leads us to extend r-STSF towards multivariate or multi-
+dimensional scenarios. Other interpretable methods such as CIF extend to multivari-
+ate scenarios by searching for discriminatory interval features in different dimensions
+of a series. However, extracting interval features per dimension (i) could potentially
+miss discriminatory features only found when data from every dimension is com-
+bined, e.g., an interval from series of the x, y, and z-axis of the accelerometer may
+not be discriminatory when assessed by separate, but it is discriminatory when data
+from each axis is combined, and (ii) may hinder the interpretability when classify-
+ing datasets with a high number of dimensions due to such interpretability has to be
+done per dimension (by highlighting discriminatory regions in the series from each
+dimension). We plan to transform the individual (per dimension) time series into a
+single (unified) representation from where to extract discriminatory interval features.
+More importantly, this single representation will allow r-STSF to provide “readable”
+interpretable classifications.
+
+Acknowledgements This research was partially supported under Australian Research Council’s Discov-
+ery Projects funding scheme (project number DP170102472).
+
+
+
+References
+
+Bagnall A, Davis L, Hills J, Lines J (2012) Transformation based ensembles for time
+  series classification. In: Proceedings of the 2012 SIAM international conference
+  on data mining, SIAM, pp 307–318
+Bagnall A, Lines J, Bostrom A, Large J, Keogh E (2017) The great time series clas-
+  sification bake off: a review and experimental evaluation of recent algorithmic ad-
+  vances. Data Min Knowl Discov 31(3):606–660
+Bagnall A, Lines J, Vickers W, Keogh E (2019) The UEA & UCR time series classi-
+  fication repository. www.timeseriesclassification.com
+Bagnall A, Flynn M, Large J, Lines J, Middlehurst M (2020) On the usage and perfor-
+  mance of the hierarchical vote collective of transformation-based ensembles ver-
+  sion 1.0 (HIVE-COTE 1.0). In: International workshop on advanced analytics and
+  learning on temporal data (AALTD), pp 3–18
+Baydogan MG, Runger G (2016) Time series representation and similarity based on
+  local autopatterns. Data Min Knowl Discov 30(2):476–509
+Baydogan MG, Runger G, Tuv E (2013) A bag-of-features framework to classify
+  time series. TPAMI 35(11):2796–2802
+Breiman L (2001) Random forests. Mach Learn 45(1):5–32
+Brockwell PJ, Davis RA, Calder MV (2002) Introduction to time series and forecast-
+  ing, vol 2. Springer
+Cabello N, Naghizade E, Qi J, Kulik L (2020) Fast and accurate time series classi-
+  fication through supervised interval search. In: 2020 IEEE 20th international con-
+  ference on data mining (ICDM), pp 948–953
+Fast, Accurate and Interpretable Time Series Classification Through Randomization   45
+
+
+Dempster A, Petitjean F, Webb GI (2020) ROCKET: Exceptionally fast and accurate
+   time series classification using random convolutional kernels. Data Min Knowl
+   Discov 34:1454–1495
+Demšar J (2006) Statistical comparisons of classifiers over multiple data sets. JMLR
+   7:1–30
+Deng H, Runger G, Tuv E, Vladimir M (2013) A time series forest for classification
+   and feature extraction. Inf Sci 239:142–153
+Duda RO, Hart PE, Stork DG (2012) Pattern classification. John Wiley & Sons
+European Commission (2016) General data protection regulation. Available
+   online: https://eur-lex.europa.eu/legal-content/EN/TXT/PDF/?uri=
+   CELEX:32016R0679, (accessed on 20 December 2020)
+Fawaz HI, Forestier G, Weber J, Idoumghar L, Muller PA (2019) Deep learning for
+   time series classification: a review. Data Min Knowl Discov 33(4):917–963
+Fawaz HI, Lucas B, Forestier G, Pelletier C, Schmidt DF, Weber J, Webb GI,
+   Idoumghar L, Muller PA, Petitjean F (2020) InceptionTime: Finding AlexNet for
+   time series classification. Data Min Knowl Discov 34:1936–1962
+Fernández-Delgado M, Cernadas E, Barro S, Amorim D (2014) Do we need hundreds
+   of classifiers to solve real world classification problems? JMLR 15(1):3133–3181
+Geurts P, Ernst D, Wehenkel L (2006) Extremely randomized trees. Mach Learn
+   63(1):3–42
+Gilpin LH, Bau D, Yuan BZ, Bajwa A, Specter M, Kagal L (2018) Explaining ex-
+   planations: An overview of interpretability of machine learning. In: IEEE interna-
+   tional conference on data science and advanced analytics (DSAA), pp 80–89
+Górecki T, Łuczak M (2013) Using derivatives in time series classification. Data Min
+   Knowl Discov 26(2):310–331
+Grabocka J, Schilling N, Wistuba M, Schmidt-Thieme L (2014) Learning time-series
+   shapelets. In: Proceedings of the 20th ACM SIGKDD international conference on
+   Knowledge discovery and data mining, pp 392–401
+Hills J, Lines J, Baranauskas E, Mapp J, Bagnall A (2014) Classification of time
+   series by shapelet transformation. Data Min Knowl Discov 28(4):851–881
+Ifrim G, Wiuf C (2011) Bounded coordinate-descent for biological sequence clas-
+   sification in high dimensional predictor space. In: Proceedings of the 17th ACM
+   SIGKDD international conference on knowledge discovery and data mining, pp
+   708–716
+Karpagachelvi S, Arthanari M, Sivakumar M (2012) Classification of electrocardio-
+   gram signals with support vector machines and extreme learning machine. Neural
+   Comput Appl 21(6):1331–1339
+Keogh EJ, Pazzani MJ (2001) Derivative dynamic time warping. In: Proceedings of
+   the 2001 SIAM international conference on data mining, pp 1–11
+Kertész C (2014) Exploring surface detection for a quadruped robot in households.
+   In: IEEE international conference on autonomous robot systems and competitions
+   (ICARSC), pp 152–157
+Large J, Bagnall A, Malinowski S, Tavenard R (2019) On time series classification
+   with dictionary-based classifiers. Intell Data Anal 23(5):1073–1089
+Le Nguyen T, Gsponer S, Ilie I, O’Reilly M, Ifrim G (2019) Interpretable time se-
+   ries classification using linear models and multi-resolution multi-domain symbolic
+46                                                                    Nestor Cabello et al.
+
+
+  representations. Data Min Knowl Discov 33(4):1183–1222
+Lin J, Keogh E, Lonardi S, Chiu B (2003) A symbolic representation of time se-
+  ries, with implications for streaming algorithms. In: ACM SIGMOD workshop on
+  research issues in data mining and knowledge discovery, pp 2–11
+Lin J, Khade R, Li Y (2012) Rotation-invariant similarity in time series using bag-of-
+  patterns representation. J Intell Inf Syst 39(2):287–315
+Lines J, Bagnall A (2015) Time series classification with ensembles of elastic dis-
+  tance measures. Data Min Knowl Discov 29(3):565–592
+Lines J, Taylor S, Bagnall A (2018) Time series classification with HIVE-COTE: The
+  hierarchical vote collective of transformation-based ensembles. ACM Trans Knowl
+  Discov Data 12(5):52
+Louppe G, Wehenkel L, Sutera A, Geurts P (2013) Understanding variable impor-
+  tances in forests of randomized trees. In: Proceedings of the 26th international
+  conference on neural information processing systems (NIPS), p 431–439
+Lubba CH, Sethi SS, Knaute P, Schultz SR, Fulcher BD, Jones NS (2019) catch22:
+  Canonical time-series characteristics. Data Min Knowl Discov 33(6):1821–1852
+Lucas B, Shifaz A, Pelletier C, O’Neill L, Zaidi N, Goethals B, Petitjean F, Webb GI
+  (2019) Proximity forest: an effective and scalable distance-based classifier for time
+  series. Data Min Knowl Discov 33(3):607–635
+Middlehurst M, Vickers W, Bagnall A (2019) Scalable dictionary classifiers for time
+  series classification. In: International conference on intelligent data engineering
+  and automated learning (IDEAL), pp 11–19
+Middlehurst M, Large J, Bagnall A (2020a) The canonical interval forest (CIF) clas-
+  sifier for time series classification. In: Proceedings of the IEEE international con-
+  ference on big data
+Middlehurst M, Large J, Cawley G, Bagnall A (2020b) The temporal dictionary en-
+  semble (TDE) classifier for time series classification. In: The european confer-
+  ence on machine learning and principles and practice of knowledge discovery in
+  databases (ECML-PKDD)
+Olszewski RT (2001) Generalized feature extraction for structural pattern recognition
+  in time-series data. PhD thesis, Carnegie Mellon University
+Pattarin F, Paterlini S, Minerva T (2004) Clustering financial time series: An applica-
+  tion to mutual funds style analysis. CSDA 47(2):353–372
+Proakis JG, Manolakis DG (2014) Digital signal processing: Principles algorithms
+  and applications. Pearson
+Rakthanmanon T, Keogh E (2011) Fast-shapelets: A fast algorithm for discovering
+  robust time series shapelets. In: Proceedings of 11th SIAM international confer-
+  ence on data mining, pp 668–676
+Ratanamahatana CA, Keogh E (2005) Three myths about dynamic time warping data
+  mining. In: Proceedings of the 2005 SIAM international conference on data min-
+  ing, pp 506–510
+Robnik-Šikonja M, Kononenko I (2003) Theoretical and empirical analysis of Reli-
+  efF and RReliefF. Mach Learn 53(1-2):23–69
+Schäfer P (2015) The BOSS is concerned with time series classification in the pres-
+  ence of noise. Data Min Knowl Discov 29(6):1505–1530
+Fast, Accurate and Interpretable Time Series Classification Through Randomization   47
+
+
+Schäfer P, Högqvist M (2012) SFA: A symbolic Fourier approximation and index for
+  similarity search in high dimensional datasets. In: Proceedings of the 15th interna-
+  tional conference on extending database technology (EDBT), pp 516–527
+Schäfer P, Leser U (2017) Fast and accurate time series classification with WEASEL.
+  In: Proceedings of the 2017 ACM conference on information and knowledge man-
+  agement (CIKM), pp 637–646
+Schwert GW (1989) Tests for unit roots: A monte carlo investigation. JBES 7:147–
+  159
+Shifaz A, Pelletier C, Petitjean F, Webb GI (2020) TS-CHIEF: A scalable and accu-
+  rate forest algorithm for time series classification. Data Min Knowl Discov 34:742–
+  775
+Wang Z, Yan W, Oates T (2017) Time series classification from scratch with deep
+  neural networks: A strong baseline. In: 2017 International joint conference on neu-
+  ral networks (IJCNN), pp 1578–1585
+Yu L, Liu H (2003) Feature selection for high-dimensional data: A fast correlation-
+  based filter solution. In: Proceedings of the 20th international conference on ma-
+  chine learning (ICML), pp 856–863
+Zhou B, Khosla A, Lapedriza A, Oliva A, Torralba A (2016) Learning deep features
+  for discriminative localization. In: Proceedings of the IEEE conference on com-
+  puter vision and pattern recognition (CVPR), pp 2921–2929
+48
+
+
+Appendices
+A Results on 85 UCR benchmark time series datasets
+
+Table 5 Average classification accuracy over 10 runs of r-STSF for each dataset of UCR85 . Other methods
+are as reported in their papers or accompanying websites
+
+Datasets              STSF TSF BOSS ResNet HCOTE PF CHIEF ITime ROCKET r-STSF
+Adiac                  82.79 76.32 76.47 82.90 81.07 73.40 79.80 82.97         78.47  83.55
+ArrowHead              67.49 72.57 83.43 84.50 86.29 87.54 83.27 84.69         80.51 74.05
+Beef                   84.00 86.33 80.00 75.30 93.33 72.00 70.61 68.67         83.33  87.00
+BeetleFly              94.00 75.00 90.00 85.00 95.00 87.50 91.36 80.00        90.00  92.00
+BirdChicken            90.00 80.00 95.00 88.50 85.00 86.50 90.91 95.00        90.00  90.50
+Car                    81.50 76.67 83.33 92.50 86.67 84.67 85.45 89.00        89.17  87.50
+CBF                    97.90 97.27 99.78 99.50 99.89 99.33 99.79 99.78        99.99   99.17
+ChlCon                 78.04 74.93 66.09 84.40 71.20 63.39 71.67 87.28        81.30  77.82
+CinCECGTorso           98.49 95.07 88.70 82.60 99.64 93.43 98.32 84.22         83.49  99.93
+Coffee                100.00 100.00 100.00 100.00 100.00 100.00 100.00 100.00 100.00 100.00
+Computers              75.60 72.00 75.60 81.50 76.00 64.44 70.51 78.56        76.00  73.20
+CricketX               68.33 64.97 73.59 79.10 82.31 80.21 81.38 84.05        82.23  74.51
+CricketY               74.77 70.87 75.38 80.30 84.87 79.38 80.19 83.90        85.03   77.21
+CricketZ               72.18 66.62 74.62 81.20 83.08 80.10 83.40 84.92        85.77   77.23
+DiaSizeRed             96.63 94.80 93.14 30.10 94.12 96.57 97.30 93.46        97.03  92.52
+DisPhaOutAgeGro        72.81 74.82 74.82 71.70 76.26 73.09 74.62 73.38        75.47  73.02
+DisPhaOutCor           78.84 77.17 72.83 77.10 77.17 79.28 78.23 76.81         76.78 78.11
+DisPhaTW               68.27 66.91 67.63 66.50 68.35 65.97 67.04 66.47        71.87  68.06
+Earthquakes            76.91 74.82 74.82 71.20 74.82 75.40 74.82 74.24         74.82  75.25
+ECG200                 88.00 85.50 87.00 87.40 85.00 90.90 86.18 91.80         90.60 89.70
+ECG5000                94.21 93.89 94.13 93.40 94.62 93.65 94.54 93.93        94.70   94.39
+ECGFiveDays            97.77 93.69 100.00 97.50 100.00 84.92 100.00 100.00 100.00 99.47
+ElectricDevices        74.06 69.25 79.92 72.90 77.03 70.60 75.53 70.86         73.05  74.03
+FaceAll                78.85 76.83 78.17 83.90 80.30 89.38 84.14 80.08        94.75   92.64
+FaceFour               97.73 98.41 100.00 95.50 95.45 97.39 100.00 95.68      97.50  98.86
+FacesUCR               88.59 90.01 95.71 95.50 96.29 94.59 96.63 96.40        96.16  89.51
+FiftyWords             77.05 73.28 70.55 72.70 80.88 83.14 84.50 80.66        83.05  76.99
+Fish                   90.34 85.26 98.86 97.90 98.86 93.49 99.43 97.60        97.89  92.91
+FordA                  96.30 81.52 92.95 92.00 96.44 85.46 94.10 95.73         94.49  97.68
+FordB                  79.42 68.77 82.00 91.30 82.35 71.49 82.96 84.89        80.63  83.01
+GunPoint               92.00 95.07 100.00 99.10 100.00 99.73 100.00 100.00 100.00 97.00
+Ham                    73.81 74.29 66.67 75.70 66.67 66.00 71.52 70.48         72.57  76.95
+HandOutlines           92.03 91.89 91.10 91.10 93.24 92.14 93.22 94.65        94.16  91.57
+Haptics                50.75 43.57 46.10 51.90 51.95 44.45 51.68 54.87        52.50  51.56
+Herring                62.97 60.94 54.69 61.90 68.75 57.97 58.81 66.56        68.59  60.47
+InlineSkate            55.47 32.24 51.64 37.30 50.00 54.18 52.69 48.51         45.82  66.75
+InsWinSou              66.56 63.28 52.32 50.70 65.51 61.87 64.29 63.04         65.66  66.78
+ItaPowDem              97.06 97.00 90.86 96.30 96.31 96.71 97.06 96.42         96.91  97.31
+LarKitApp              79.39 57.07 76.53 90.00 86.40 78.19 80.68 90.03        90.00  80.64
+Lightning2             86.89 72.46 83.61 77.00 81.97 86.56 74.81 78.69         76.39  76.72
+Lightning7             76.99 74.11 68.49 84.50 73.97 82.19 76.34 80.27        82.19  76.85
+Mallat                 96.88 96.46 93.82 97.20 96.20 95.76 97.50 94.06        95.60  96.57
+Meat                   93.17 93.33 90.00 96.80 93.33 93.33 88.79 93.33        94.50  95.00
+MedicalImages          78.59 78.00 71.84 77.00 77.76 75.82 79.58 78.66         79.75  81.67
+MidPhaOutAgeGro        56.82 57.79 54.55 56.90 59.74 56.23 58.32 52.34        59.55  59.35
+MidPhaOutCor           82.27 82.82 78.01 80.90 83.16 83.64 85.35 81.65        84.12  83.61
+MiddlePhalanxTW        58.90 56.49 54.55 48.40 57.14 52.92 55.02 50.78         55.58  59.67
+                                                                                  49
+
+                         Table 5 continued from previous page
+Datasets         STSF TSF BOSS ResNet HCOTE PF CHIEF ITime ROCKET r-STSF
+MoteStrain       92.36 88.63 87.86 92.80 93.29 90.24 94.75 88.61        91.42  94.48
+NonInvFetECGTho1 93.27 89.97 83.82 94.50 93.03 90.66 91.13 95.62        95.14  93.64
+NonInvFetECGTho2 94.06 91.13 90.08 94.60 94.45 93.99 94.50 95.79        96.88  94.60
+OliveOil         93.33 90.67 86.67 83.00 90.00 86.67 88.79 82.00        92.67  90.00
+OSULeaf          79.83 58.39 95.45 97.90 97.93 82.73 99.14 92.48        93.80  84.88
+PhaOutCor        83.17 80.30 77.16 83.90 80.65 82.35 84.50 83.75        83.00  84.06
+Phoneme          32.52 21.20 26.48 33.40 38.24 32.01 36.91 32.81         27.96 39.76
+Plane           100.00 100.00 100.00 100.00 100.00 100.00 100.00 100.00 100.00 100.00
+ProPhaOutAgeGro 84.44 84.88 83.41 85.30 85.85 84.63 84.97 84.49         85.51  85.41
+ProPhaOutCor     90.52 82.82 84.88 92.10 87.97 87.32 88.82 91.75        89.90  92.06
+ProPhaTW         76.49 81.46 80.00 78.00 81.46 77.90 81.86 78.15        81.61  79.12
+RefDev           58.03 58.93 49.87 52.50 55.73 53.23 55.83 52.27         53.47 59.04
+ScreenType       53.33 45.60 46.40 62.20 58.93 45.52 50.81 57.97        48.56  54.61
+ShapeletSim      98.33 47.78 100.00 77.90 100.00 77.61 100.00 91.67 100.00 97.89
+ShapesAll        85.22 79.17 90.83 92.10 90.50 88.58 93.00 91.83        90.82  86.11
+SmaKitApp        83.44 81.07 72.53 78.60 85.33 74.43 82.21 75.57        82.13  82.35
+SonAIBORobSur1 90.67 75.64 63.23 95.80 76.54 84.58 82.64 86.39          92.41  89.58
+SonAIBORobSur2 83.25 81.86 85.94 97.80 92.76 89.63 92.48 94.61          91.64  87.40
+StarLightCurves  97.84 96.40 97.78 97.20 98.15 98.13 98.24 97.78        98.11  97.94
+Strawberry       96.38 96.49 97.57 98.10 97.03 96.84 96.63 98.27        98.19  96.84
+SwedishLeaf      94.29 89.57 92.16 95.60 95.36 94.66 96.55 96.35        96.59  95.54
+Symbols          88.39 88.56 96.68 90.60 97.39 96.16 97.66 98.03        97.46  97.24
+SynthCon         99.03 97.57 96.67 100.00 99.67 99.53 99.79 99.60       99.70  99.00
+ToeSeg1          84.43 74.12 93.86 96.30 98.25 92.46 96.53 96.14        97.02  84.74
+ToeSeg2          88.46 81.54 96.15 90.60 95.38 86.23 95.38 94.31        92.62  87.93
+Trace            99.00 97.80 100.00 100.00 100.00 100.00 100.00 100.00 100.00 100.00
+TwoLeadECG       98.72 90.39 98.07 100.00 99.65 98.86 99.46 99.67       99.91  98.44
+TwoPatterns      99.77 94.67 99.30 100.00 100.00 99.96 100.00 100.00 100.00 99.69
+UWavGesLibAll    95.48 95.73 93.89 86.00 96.85 97.23 96.89 94.37        97.57  95.59
+UWavGesLibX      81.10 78.96 76.21 78.00 83.98 82.86 84.11 81.38        85.46  82.88
+UWavGesLibY      74.16 71.15 68.51 67.00 76.55 76.15 77.23 75.46        77.29  75.74
+UWavGesLibZ      75.86 73.58 69.49 75.00 78.31 76.40 78.44 75.02        79.17  76.81
+Wafer            99.98 99.50 99.48 99.90 99.94 99.55 99.91 99.85        99.83  99.97
+Wine             66.85 62.96 74.07 74.40 77.78 56.85 89.06 65.93        80.74  77.78
+WordSynonyms     63.64 62.43 63.79 62.20 73.82 77.87 78.74 73.23        75.52  65.39
+Worms            76.75 61.04 55.84 79.10 55.84 71.82 80.17 76.88        72.73  79.22
+WormsTwoClass    79.09 62.34 83.12 74.70 77.92 78.44 81.58 78.18        79.87  80.52
+Yoga             82.80 84.14 91.83 87.00 91.77 87.86 83.47 89.06        90.85  85.59
+50
+
+
+B Comparison of r-STSF with and without the autoregressive representation.
+
+
+
+
+Fig. 32 Comparison of average accuracy (x-axis) of r-STSF when using three time series representations
+(r-STSF (ori/per/der)) and when using four time series representations (i.e., including autoregressive rep-
+resentation - r-STSF (all))
+                                                                                                   51
+
+
+C Comparison of r-STSF with and without the counts of mean-crossings (cmc)
+and counts of values above the mean (cam) aggregation functions.
+
+
+
+
+Fig. 33 Comparison of average accuracy (x-axis) of r-STSF when using all nine aggregation functions
+(r-STSF (all)) and when using seven aggregation functions (i.e., not including cmc and cam aggregation
+functions - r-STSF (no cmc/cam))
+

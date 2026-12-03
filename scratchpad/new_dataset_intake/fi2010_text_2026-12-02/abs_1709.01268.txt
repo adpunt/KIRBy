@@ -1,0 +1,152 @@
+
+ [1709.01268] Tensor Representation in High-Frequency Financial Data for Price Change Prediction
+ Skip to main content
+ Search
+ Submit
+ Donate
+Log in 
+ Search arXiv
+ Press Enter to search · Advanced search
+Computer Science > Computational Engineering, Finance, and Science
+ arXiv:1709.01268 (cs)
+ [Submitted on 5 Sep 2017 (v1), last revised 28 Nov 2017 (this version, v4)]
+Title:Tensor Representation in High-Frequency Financial Data for Price Change Prediction
+Authors:Dat Thanh Tran, Martin Magris, Juho Kanniainen, Moncef Gabbouj, Alexandros Iosifidis 
+View a PDF of the paper titled Tensor Representation in High-Frequency Financial Data for Price Change Prediction, by Dat Thanh Tran and 4 other authors
+ View PDF
+ HTML (experimental)
+ Abstract:Nowadays, with the availability of massive amount of trade data collected, the dynamics of the financial markets pose both a challenge and an opportunity for high frequency traders. In order to take advantage of the rapid, subtle movement of assets in High Frequency Trading (HFT), an automatic algorithm to analyze and detect patterns of price change based on transaction records must be available. The multichannel, time-series representation of financial data naturally suggests tensor-based learning algorithms. In this work, we investigate the effectiveness of two multilinear methods for the mid-price prediction problem against other existing methods. The experiments in a large scale dataset which contains more than 4 millions limit orders show that by utilizing tensor representation, multilinear models outperform vector-based approaches and other competing ones.
+ | Comments:
+ | accepted in SSCI 2017, typos fixed
+ | Subjects:
+ | 
+ Computational Engineering, Finance, and Science (cs.CE); Machine Learning (cs.LG); Numerical Analysis (math.NA); Trading and Market Microstructure (q-fin.TR)
+ | Cite as:
+ | arXiv:1709.01268 [cs.CE]
+ |  
+ | (or 
+ arXiv:1709.01268v4 [cs.CE] for this version)
+ |  
+ | https://doi.org/10.48550/arXiv.1709.01268
+ Focus to learn more
+ arXiv-issued DOI via DataCite
+ | Journal reference:
+ | IEEE Symposium Series on Computational Intelligence (SSCI), 2017
+ | 
+ Related DOI:
+ | https://doi.org/10.1109/SSCI.2017.8280812
+ Focus to learn more
+ DOI(s) linking to related resources
+Submission history From: Dat Thanh Tran [view email] 
+ [v1]
+ Tue, 5 Sep 2017 07:48:33 UTC (273 KB)
+ [v2]
+ Tue, 26 Sep 2017 05:14:34 UTC (276 KB)
+ [v3]
+ Mon, 2 Oct 2017 17:33:50 UTC (405 KB)
+ [v4]
+ Tue, 28 Nov 2017 11:03:45 UTC (134 KB)
+ Full-text links:
+Access Paper:
+View a PDF of the paper titled Tensor Representation in High-Frequency Financial Data for Price Change Prediction, by Dat Thanh Tran and 4 other authors
+View PDF
+HTML (experimental)
+TeX Source
+view license
+Additional Features
+Audio Summary
+Current browse context:
+cs.CE
+ < prev
+   |   
+ next >
+ new
+ | 
+ recent
+ | 2017-09
+ Change to browse by:
+ cs
+ cs.LG
+ cs.NA
+ math
+ math.NA
+ q-fin
+ q-fin.TR
+References & Citations
+SciX
+Google Scholar
+Semantic Scholar
+DBLP - CS Bibliography
+ listing | bibtex 
+Dat Thanh Tran
+Martin Magris
+Juho Kanniainen
+Moncef Gabbouj
+Alexandros Iosifidis 
+ export BibTeX citation
+ Loading...
+BibTeX formatted citation
+ ×
+ loading...
+ Data provided by: 
+Bookmark
+ Bibliographic Tools
+Bibliographic and Citation Tools
+ Bibliographic Explorer Toggle
+ Bibliographic Explorer (What is the Explorer?)
+ Connected Papers Toggle
+ Connected Papers (What is Connected Papers?)
+ Litmaps Toggle
+ Litmaps (What is Litmaps?)
+ scite.ai Toggle
+ scite Smart Citations (What are Smart Citations?)
+ Code, Data, Media
+Code, Data and Media Associated with this Article
+ alphaXiv Toggle
+ alphaXiv (What is alphaXiv?)
+ Links to Code Toggle
+ CatalyzeX Code Finder for Papers (What is CatalyzeX?)
+ DagsHub Toggle
+ DagsHub (What is DagsHub?)
+ GotitPub Toggle
+ Gotit.pub (What is GotitPub?)
+ Huggingface Toggle
+ Hugging Face (What is Huggingface?)
+ ScienceCast Toggle
+ ScienceCast (What is ScienceCast?)
+ Demos
+Demos
+ Replicate Toggle
+ Replicate (What is Replicate?)
+ Spaces Toggle
+ Hugging Face Spaces (What is Spaces?)
+ Spaces Toggle
+ TXYZ.AI (What is TXYZ.AI?)
+ Related Papers
+Recommenders and Search Tools
+ Link to Influence Flower
+ Influence Flower (What are Influence Flowers?)
+ Core recommender toggle
+ CORE Recommender (What is CORE?)
+Author
+Venue
+Institution
+Topic
+ About arXivLabs
+arXivLabs: experimental projects with community collaborators
+arXivLabs is a framework that allows collaborators to develop and share new arXiv features directly on our website.
+Both individuals and organizations that work with arXivLabs have embraced and accepted our values of openness, community, excellence, and user data privacy. arXiv is committed to these values and only works with partners that adhere to them.
+Have an idea for a project that will add value for arXiv's community? Learn more about arXivLabs.
+ Which authors of this paper are endorsers? |
+ Disable MathJax (What is MathJax?)
+ We gratefully acknowledge support from our major funders,
+ member institutions, ,
+ and all contributors.
+ About ·
+ Help ·
+ Contact ·
+ Subscribe ·
+ Copyright ·
+ Privacy ·
+ Accessibility ·
+ Operational Status (opens in new tab)

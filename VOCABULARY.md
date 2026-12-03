@@ -121,6 +121,24 @@ the line to rewrite.
 - Molecules in Paper 3; samples in Paper 2 (thesis.tex 1434). Never "rows" for either.
 - Folds, outer fold, held-out. Never "rows" for a split.
 
+## Grid input: per-series and per-time-step
+
+Grid input is samples x time steps x features. There are two kinds, named by where the label sits
+(Adelaide, 2026-12-02: "per-series and per-time step").
+
+| word in writing | what it is | code value | shorthand |
+|---|---|---|---|
+| per-series | one label for each whole time series (one label per sample) | `per_series` | S |
+| per-time-step | one label at every time step of the time series | `per_time_step` | T |
+
+- **Writing uses the full words.** Documents, papers, code comments and replies say per-series and
+  per-time-step. S and T are Adelaide's shorthand behind the scenes (Adelaide, 2026-12-02: "I'm
+  colloqually using S and T behind the scenes because it's easier"); they never appear in a paper.
+- Grammar: hyphenated before a noun ("per-series labels", "a per-time-step dataset"); open after
+  it ("one label per time step").
+- Never "sequence" for either: the sequences here are time series (Adelaide, 2026-12-02:
+  "sequences in my case are time series").
+
 ## Server words
 
 Not in the thesis, used in the runbooks only: ledger, unit, step, claim, gate, worker, job,

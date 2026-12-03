@@ -1,0 +1,532 @@
+                                                                                                                                                                                          1
+
+
+
+
+                                                 LSTM Fully Convolutional Networks for Time
+                                                            Series Classification
+                                                 Fazle Karim1∗ , Somshubra Majumdar2∗ , Houshang Darabi1 , Senior Member, IEEE, and Shun Chen1
+
+
+                                           Abstract—Fully convolutional neural networks (FCN) have                      WEASEL converts time series into feature vectors using a
+                                        been shown to achieve state-of-the-art performance on the task of               sliding window. Machine learning algorithms utilize these
+                                        classifying time series sequences. We propose the augmentation                  feature vectors to detect and classify the time series. All
+                                        of fully convolutional networks with long short term memory                     these classifiers require heavy feature extraction and feature
+                                        recurrent neural network (LSTM RNN) sub-modules for time                        engineering.
+                                        series classification. Our proposed models significantly enhance
+                                                                                                                           Ensemble algorithms also yield state-of-the-art performance
+                                        the performance of fully convolutional networks with a nominal
+
+
+
+
+arXiv:1709.05206v1 [cs.LG] 8 Sep 2017
+                                        increase in model size and require minimal preprocessing of                     with time series classification problems. Three of the most
+                                        the dataset. The proposed Long Short Term Memory Fully                          successful ensemble algorithms that integrate various features
+                                        Convolutional Network (LSTM-FCN) achieves state-of-the-art                      of a time series are Elastic Ensemble (PROP) [7], a model that
+                                        performance compared to others. We also explore the usage of                    integrates 11 time series classifiers using a weighted ensemble
+                                        attention mechanism to improve time series classification with                  method, Shapelet ensemble (SE) [8], a model that applies a
+                                        the Attention Long Short Term Memory Fully Convolutional                        heterogeneous ensemble onto transformed shapelets, and a flat
+                                        Network (ALSTM-FCN). Utilization of the attention mechanism                     collective of transform based ensembles (COTE) [8], a model
+                                        allows one to visualize the decision process of the LSTM cell.                  that fuses 35 various classifiers into a single classifier.
+                                        Furthermore, we propose fine-tuning as a method to enhance                         Recently, deep neural networks have been employed for
+                                        the performance of trained models. An overall analysis of the
+                                                                                                                        time series classification tasks. Multi-scale convolutional neu-
+                                        performance of our model is provided and compared to other
+                                        techniques.                                                                     ral network (MCNN) [9], fully convolutional network (FCN)
+                                                                                                                        [10], and residual network (ResNet) [10] are deep learning
+                                         Keywords—Convolutional Neural Network, Long Short Term                         approaches that take advantage of convolutional neural net-
+                                        Memory Recurrent Neural Network, Time Series Classification                     works (CNN) for end-to-end classification of univariate time
+                                                                                                                        series. MCNN uses down-sampling, skip sampling and sliding
+                                                                  I.   I NTRODUCTION                                    window to preprocess the data. The performance of the MCNN
+                                                                                                                        classifier is highly dependent on the preprocessing applied to
+                                           Over the past decade, there has been an increased interest                   the dataset and the tuning of a large set of hyperparameters of
+                                        in time series classification. Time series data is ubiquitous,                  that model. On the other hand, FCN and ResNet do not require
+                                        existing in weather readings, financial recordings, industrial                  any heavy preprocessing on the data or feature engineering. In
+                                        observations, and psychological signals [1]. In this paper                      this paper, we improve the performance of FCN by augmenting
+                                        two deep learning models to classify time series datasets are                   the FCN module with either a Long Short Term Recurrent Neu-
+                                        proposed, both of which outperform existing state-of-the-art                    ral Network (LSTM RNN) sub-module , called LSTM-FCN,
+                                        models.                                                                         or a LSTM RNN with attention, called ALSTM-FCN. Similar
+                                           A plethora of research have been done using feature-based                    to FCN, both proposed models can be used to visualize the
+                                        approaches or methods to extract a set of features that represent               Class Activation Maps (CAM) of the convolutional layers to
+                                        time series patterns. Bag-of-Words (BoW) [2], Bag-of-features                   detect regions that contribute to the class label. In addition, the
+                                        (TSBF) [3], Bag-of-SFA-Symbols (BOSS) [4], BOSSVS [5],                          Attention LSTM can also be used detect regions of the input
+                                        Word ExtrAction for time Series cLassification (WEASEL)                         sequence that contribute to the class label through the context
+                                        [6], have obtained promising results in the field. Bag-of-words                 vector of the Attention LSTM cells. A major advantages of
+                                        quantizes the extracted features and feeds the BoW into a                       the LSTM-FCN and ALSTM-FCN models is that it does not
+                                        classifier. TSBF extracts multiple subsequences of random                       require heavy preprocessing or feature engineering. Results
+                                        local information, which a supervised learner condenses into a                  indicate the new proposed models, LSTM-FCN and ALSTM-
+                                        cookbook used to predict time series labels. BOSS introduces                    FCN, dramatically improve performance on the University of
+                                        a combination of a distance based classifier and histograms.                    California Riverside (UCR) Benchmark datasets [11]. LSTM-
+                                        The histograms represent substructures of a time series that                    FCN and ALSTM-FCN produce better results than several
+                                        are created using a symbolic Fourier approximation. BOSSVS                      state-of-the-art ensemble algorithms on a majority of the UCR
+                                        extends this method by proposing a vector space model                           Benchmark datasets.
+                                        to reduce time complexity while maintaining performance.                           This paper proposes two deep learning models for end-
+                                          ∗ Equal contribution.                                                         to-end time series classification. The proposed models do
+                                          1 Mechanical and Industrial Engineering, University of Illinois at Chicago,   not require heavy preprocessing on the data or feature en-
+                                        Chicago,IL                                                                      gineering. Both the models are tested on all 85 UCR time
+                                          2 Computer Science, University of Illinois at Chicago, Chicago, IL            series benchmarks and outperform most of the state-of-the-art
+                                                                                                                                  2
+
+
+
+models. The remainder of the paper is organized as follows.         C. Long Short-Term Memory RNNs
+Section II reviews the background work. Section III presents           Long short-term memory recurrent neural networks are
+the architecture of the proposed models. Section IV analyzes        an improvement over the general recurrent neural networks,
+and discusses the experiments performed. Finally, conclusions       which possess a vanishing gradient problem. As stated in
+are drawn in Section V.                                             Hochreiter et al. [16], LSTM RNNs address the vanishing
+                   II. BACKGROUND W ORKS                            gradient problem commonly found in ordinary recurrent neural
+                                                                    networks by incorporating gating functions into their state
+A. Temporal Convolutions                                            dynamics. At each time step, an LSTM maintains a hidden
+    The input to a Temporal Convolutional Network is generally      vector h and a memory vector m responsible for controlling
+a time series signal. As stated in Lea et al. [12], let Xt ∈ RF0    state updates and outputs. More concretely, Graves et al. [17]
+be the input feature vector of length F0 for time step t for        define the computation at time step t as follows :
+0 < t ≤ T . Note that the time T may vary for each sequence,
+and we denote the number of time steps in each layer as Tl . The                   gu = σ(Wu ht−1 + Iu xt )
+true action label for each frame is given by yt ∈ {1, ..., C},                     gf = σ(Wf ht−1 + If xt )
+where C is the number of classes.                                                  go = σ(Wo ht−1 + Io xt )
+    Consider L convolutional layers. We apply a set of 1D                                                                       (5)
+                                                                                   gc = tanh(Wc ht−1 + Ic xt )
+filters on each of these layers that capture how the input
+signals evolve over the course of an action. According to                          mt = gf mt−1 + gu               gc
+Lea et al. [12], the filters for each layer are parameterized                      ht = tanh(go mt )
+by tensor W (l) ∈ RFl ×d×Fl−1 and biases b(l) ∈ RFl , where
+l ∈ {1, ..., L} is the layer index and d is the filter duration.    where σ is the logistic sigmoid function, represents elemen-
+For the l-th layer, the i-th component of the (unnormalized)        twise multiplication, Wu , Wf , Wo , Wc are recurrent weight
+               (l)                                                  matrices and Iu , If , Io , Ic are projection matrices.
+activation Êt ∈ RFl is a function of the incoming (normal-
+                                                                       While LSTMs possess the ability to learn temporal de-
+ized) activation matrix E (l−1) ∈ RFl−1 ×Tl−1 from the previous     pendencies in sequences, they have difficulty with long term
+layer                                                               dependencies in long sequences. The attention mechanism
+                              d
+                                                         !
+             (l)       (l)
+                             X D (l)          (l−1)
+                                                       E            proposed by Bahdanau et al. [18] can help the LSTM RNN
+          Êi,t = f bi +          Wi,t0 ,. , E.,t+d−t0        (1)   learn these dependencies.
+                            t0 =1
+for each time t where f (·) is a Rectified Linear Unit.             D. Attention Mechanism
+   We use Temporal Convolutional Networks as a feature
+                                                                       The attention mechanism is a technique often used in neural
+extraction module in a Fully Convolutional Network (FCN)
+                                                                    translation of text, where a context vector C is conditioned on
+branch. A basic convolution block consists of a convolution
+                                                                    the target sequence y. As discussed in Bahdanau et al. [18],
+layer, followed by batch normalization [13], followed by an
+                                                                    the context vector ci depends on a sequence of annotations
+activation function, which can be either a Rectified Linear Unit
+                                                                    (h1 , ..., hTx ) to which an encoder maps the input sequence.
+or a Parametric Rectified Linear Unit [14].
+                                                                    Each annotation hi contains information about the whole input
+B. Recurrent Neural Networks                                        sequence with a strong focus on the parts surrounding the i-th
+                                                                    word of the input sequence.
+   Recurrent Neural Networks, often shortened to RNNs, are a           The context vector ci is then computed as a weighted sum
+class of neural networks which exhibit temporal behaviour due       of these annotations hi :
+to directed connections between units of an individual layer.
+                                                                                                  Tx
+As reported by Pascanu et al. [15], recurrent neural networks                                     X
+maintain a hidden vector h, which is updated at time step t as                             ci =         αij hj .                (6)
+follows:                                                                                          j=1
+
+                                                                      The weight αij of each annotation hj is computed by :
+                  ht = tanh(Wht−1 + Ixt ),                    (2)
+                                                                                                exp(eij )
+tanh is the hyperbolic tangent function, W is the recurrent                             αij = PTx                               (7)
+weight matrix and I is a projection matrix. The hidden state                                   k=1 exp(eik )
+h is used to make a prediction                                      where eij = a(si−1 , hj ) is an alignment model, which scores
+                                                                    how well the input around position j and the output at position
+                   yt = softmax(Wht−1 ),                      (3)   i match. The score is based on the RNN hidden state si1 and
+softmax provides a normalized probability distribution over the     the j-th annotation hj of the input sentence.
+possible classes, σ is the logistic sigmoid function and W is          Bahdanau et al. [18] parametrize the alignment model a
+a weight matrix. By using h as the input to another RNN, we         as a feedforward neural network which is jointly trained with
+can stack RNNs, creating deeper architectures                       all the other components of the model. The alignment model
+                                                                    directly computes a soft alignment, which allows the gradient
+                  hlt = σ(Whlt−1 + Ihtl−1 ).                  (4)   of the cost function to be backpropagated.
+                                                                                                                                   3
+
+
+
+
+Fig. 1: The LSTM-FCN architecture. LSTM cells can be replaced by Attention LSTM cells to construct the ALSTM-FCN
+architecture.
+
+
+
+     III.   LSTM F ULLY C ONVOLUTIONAL N ETWORK                    convolutional block views the time series as a univariate time
+A. Network Architecture                                            series with multiple time steps. If there is a time series of
+                                                                   length N , the fully convolutional block will receive the data
+   Temporal convolutions have proven to be an effective learn-     in N time steps.
+ing model for time series classification problems [10]. Fully         Contrarily, the LSTM block in the proposed architecture
+Convolutional Networks comprised of temporal convolutions          receives the input time series as a multivariate time series with
+are typically used as feature extractors, and global average       a single time step. This is accomplished by the dimension
+pooling [19] is used to reduce the number of parameters in         shuffle layer, which transposes the temporal dimension of
+the model prior to classification. In the proposed models, the     the time series. A univariate time series of length N , after
+fully convolutional block is augmented by an LSTM block            transformation, will be viewed as a multivariate time series
+followed by dropout [20], as shown in Fig.1.                       (having N variables) with a single time step.
+   The fully convolutional block consists of three stacked            This approach is key to the enhanced performance of the
+temporal convolutional blocks with filter sizes of 128, 256, and   proposed architecture. In contrast, when the LSTM block
+128 respectively. Each convolutional block is identical to the     received the univariate time series with N time steps, the
+convolution block in the CNN architecture proposed by Wang         performance was significantly reduced due to rapid overfitting
+et al. [10]. Each block consists of a temporal convolutional       on small short-sequence UCR datasets and a failure to learn
+layer, which is accompanied by batch normalization [13]            long term dependencies in the larger long-sequence UCR
+(momentum of 0.99, epsilon of 0.001) followed by a ReLU            datasets.
+activation function. Finally, global average pooling is applied
+following the final convolution block.
+   Simultaneously, the time series input is conveyed into a        C. Fine-Tuning of Models
+dimension shuffle layer (explained more in Section III-B). The
+transformed time series from the dimension shuffle is then            Transfer learning is a technique wherein the knowledge
+passed into the LSTM block. The LSTM block comprises of            gained from training a model on a dataset can be reused when
+either a general LSTM layer or an Attention LSTM layer,            training the model on another dataset, such that the domain of
+followed by a dropout. The output of the global pooling layer      the new dataset has some similarity with the prior domain [21].
+and the LSTM block is concatenated and passed onto a softmax       Similarly, fine-tuning can be described as transfer learning on
+classification layer.                                              the same dataset.
+                                                                      The training procedure can thus be split into two distinct
+                                                                   phases. In the initial phase, the optimal hyperparameters for
+B. Network Input                                                   the model are selected for a given dataset. The model is then
+   The fully convolutional block and LSTM block perceive           trained on the given dataset with these hyperparameter settings.
+the same time series input in two different views. The fully       In the second step, we apply fine-tuning to this initial model.
+                                                                                                                                          4
+
+
+
+
+                                      Fig. 2: Visualization of context vector on CBF dataset.
+
+
+
+   The procedure of transfer learning is iterated over in the       initialization proposed by He et√ al. [24]. The learning rate
+fine-tuning phase, using the original dataset. Each repetition      was reduced by a factor of 1/ 3 2 every 100 epochs of no
+is initialized using the model weight of the previous iteration.    improvement in the validation score, until the final learning
+At each iteration the learning rate is halved. Furthermore, the     rate was reached. No additional preprocessing was done on
+batch size is halved once every alternate iteration. This is done   the UCR datasets as they have close to zero mean and unit
+until the initial learning rate is 1e−4 and batch size is 32.       variance. All models were fine-tuned, and scores stated in Table
+The procedure is repeated K times, where K is an arbitrary          I refer to the scores obtained by models prior to and after fine-
+constant, generally set as 5.                                       tuning. 1
+
+Algorithm 1 Fine-tuning
+                                                                    A. Evaluation Metrics
+ 1: for i < K do
+ 2:     modelweights ← initial modelweights                            In this paper, the proposed model was evaluated using
+ 3:     Train(model, initial lr, batchsize)                         accuracy, rank based statistics, and the mean per class error
+ 4:     initial modelweights ← modelweights                         as stated by Wang et al. [10].
+ 5:     i←i+1                                                          The rank-based evaluations used are the arithmetic rank,
+ 6:     initial lr ← updateLearningRate(initial lr, i)              geometric rank, and the Wilcoxon signed rank test. The
+ 7:     batchsize ← updateBatchsize(batchsize, i)                   arithmetic rank is the arithmetic mean of the rank of dataset.
+                                                                    The geometric rank is the geometric mean of the rank of each
+                                                                    dataset. The Wilcoxson signed rank test is used to compare the
+                      IV. E XPERIMENTS                              median rank of the proposed model and the existing state-of-
+                                                                    the-art models. The null hypothesis and alternative hypothesis
+   The proposed models have been tested on all 85 UCR               are as follows:
+time series datasets [11]. The FCN block was kept constant
+throughout all experiments. The optimal number of LSTM                   Ho : M edianproposed model = M edianstate-of-the-art model
+cells was found by hyperparameter search over a range of 8
+cells to 128 cells. The number of training epochs was generally          Ha : M edianproposed model 6= M edianstate-of-the-art model
+kept constant at 2000 epochs, but was increased for datasets
+where the algorithm required a longer time to converge. Initial     Mean Per Class Error (MPCE) is defined as the arithmetic
+batch size of 128 was used, and halved for each successive          mean of the per class error (PCE),
+iteration of the fine-tuning algorithm. A high dropout rate of                                1 − accuracy
+80% was used after the LSTM or Attention LSTM layer to                            P CEk =
+                                                                                          number of unique classes
+combat overfitting. Class imbalance was handled via a class
+weighing scheme inspired by King et al. [22].                                             1X
+                                                                                 M P CE =      P CEK .
+   All models were trained via the Adam optimizer [23], with                              K
+an initial learning rate of 1e−3 and a final learning rate             1 The    codes and weights of each      models   are   available   at
+of 1e−4. All convolution kernels were initialized with the          https://github.com/houshd/LSTM-FCN
+                                                                                                                                                                   5
+
+
+
+                                                                                TABLE I: Performance comparison of proposed models with
+                                                                                the rest.
+                                                                                       Dataset          Existing     LSTM-FCN       F-t    ALSTM-FCN        F-t
+                                                                                                      SOTA [6, 10]              LSTM-FCN               ALSTM-FCN
+                                                                                          Adiac         0.8570        0.8593      0.8849    0.8670       0.8900*
+                                                                                      ArrowHead         0.8800        0.9086      0.9029    0.9257*       0.9200
+                                                                                           Beef         0.9000        0.9000      0.9330    0.9333*      0.9333*
+                                                                                       BeetleFly        0.9500        0.9500     1.0000*    1.0000*      1.0000*
+                                                                                     BirdChicken        0.9500        1.0000*    1.0000*    1.0000*      1.0000*
+                                                                                           Car          0.9330        0.9500      0.9670    0.9667       0.9833*
+                                                                                           CBF          1.0000        0.9978     1.0000*    0.9967        0.9967
+                                                                                       ChloConc         0.8720        0.8099     1.0000*    0.8070        0.8070
+                                                                                      CinC ECG          0.9949        0.8862      0.9094    0.9058        0.9058
+                                                                                         Coffee         1.0000        1.0000*    1.0000*    1.0000*      1.0000*
+                                                                                      Computers         0.8480        0.8600      0.8600    0.8640*      0.8640*
+                                                                                       Cricket X        0.8210        0.8077     0.8256*    0.8051        0.8051
+Fig. 3: Critical difference diagram of the arithmetic means of                         Cricket Y        0.8256        0.8179     0.8256*    0.8205        0.8205
+                                                                                       Cricket Z        0.8154        0.8103      0.8257    0.8308       0.8333*
+the ranks                                                                             DiaSizeRed        0.9670        0.9673     0.9771*    0.9739        0.9739
+                                                                                    DistPhxAgeGp        0.8350        0.8600      0.8600    0.8625*       0.8600
+                                                                                     DistPhxCorr        0.8200        0.8250      0.8217    0.8417*       0.8383
+                                                                                      DistPhxTW         0.7900        0.8175      0.8100    0.8175       0.8200*
+                                                                                     Earthquakes        0.8010        0.8354*     0.8261    0.8292        0.8292
+                                                                                        ECG200          0.9200        0.9000     0.9200*    0.9100        0.9200
+B. Results                                                                             ECG5000          0.9482        0.9473      0.9478    0.9484       0.9496*
+                                                                                    ECGFiveDays         1.0000        0.9919      0.9942    0.9954        0.9954
+   Fig. 2 is an example of the visual representation of the                         ElectricDevices
+                                                                                         FaceAll
+                                                                                                        0.7993
+                                                                                                        0.9290
+                                                                                                                      0.7681
+                                                                                                                      0.9402
+                                                                                                                                  0.7633
+                                                                                                                                  0.9680
+                                                                                                                                            0.7672
+                                                                                                                                            0.9657
+                                                                                                                                                          0.7672
+                                                                                                                                                         0.9728*
+Attention LSTM cell on the ”CBF” dataset. The points in the                             FaceFour        1.0000        0.9432      0.9772    0.9432        0.9432
+                                                                                       FacesUCR         0.9580        0.9293     0.9898*    0.9434        0.9434
+figure where the sequences are ”squeezed” together are points                         FiftyWords        0.8198        0.8044      0.8066    0.8242       0.8286*
+at which all the classes have the same weight. These are the                               Fish
+                                                                                          FordA
+                                                                                                        0.9890
+                                                                                                        0.9727
+                                                                                                                      0.9829
+                                                                                                                      0.9272
+                                                                                                                                  0.9886
+                                                                                                                                 0.9733*
+                                                                                                                                            0.9771
+                                                                                                                                            0.9267
+                                                                                                                                                          0.9771
+                                                                                                                                                          0.9267
+points in the time series at which the Attention LSTM can                                 FordB         0.9173        0.9180     0.9186*    0.9158        0.9158
+                                                                                       Gun Point        1.0000        1.0000*    1.0000*    1.0000*      1.0000*
+correctly identify the class. This is further supported by visual                          Ham          0.7810        0.7714      0.8000    0.8381*       0.8000
+inspection of the actual time series. The squeeze points are                        HandOutlines
+                                                                                         Haptics
+                                                                                                        0.9487
+                                                                                                        0.5510
+                                                                                                                      0.8930
+                                                                                                                      0.5747*
+                                                                                                                                  0.8870
+                                                                                                                                  0.5584
+                                                                                                                                            0.9030
+                                                                                                                                            0.5649
+                                                                                                                                                          0.9030
+                                                                                                                                                          0.5584
+points where each of the classes can be distinguished from                               Herring        0.7030        0.7656*     0.7188    0.7500       0.7656*
+                                                                                      InlineSkate       0.6127        0.4655      0.5000    0.4927        0.4927
+each other, as shown in Fig. 2.                                                       InsWngSnd         0.6525        0.6616      0.6696    0.6823*       0.6818
+                                                                                       ItPwDmd          0.9700        0.9631      0.9699    0.9602       0.9708*
+   The performance of the proposed models on the UCR                                  LrgKitApp         0.8960        0.9200*    0.9200*    0.9067        0.9120
+datasets are summarized in Table I. The colored cells are cells                        Lighting2        0.8853        0.8033      0.8197    0.7869        0.7869
+                                                                                       Lighting7        0.8630        0.8356     0.9178*    0.8219       0.9178*
+that outperform the state-of-the-art model for that dataset. Both                        Mallat         0.9800        0.9808      0.9834    0.9838       0.9842*
+                                                                                          Meat          1.0000        0.9167     1.0000*    0.9833       1.0000*
+proposed models, the ALSTM-FCN model and the LSTM-                                  MedicalImages       0.7920        0.8013     0.8066*    0.7961        0.7961
+FCN model, with both phases, without fine-tuning (Phase 1)                          MidPhxAgeGp
+                                                                                     MidPhxCorr
+                                                                                                        0.8144
+                                                                                                        0.8076
+                                                                                                                      0.8125
+                                                                                                                      0.8217
+                                                                                                                                  0.8150
+                                                                                                                                  0.8333
+                                                                                                                                            0.8175*
+                                                                                                                                            0.8400
+                                                                                                                                                          0.8075
+                                                                                                                                                         0.8433*
+and with fine-tuning (Phase 2), outperforms the state-of-the-art                      MidPhxTW          0.6120        0.6165      0.6466    0.6466*       0.6316
+                                                                                      MoteStrain        0.9500        0.9393     0.9569*    0.9361        0.9361
+models in at least 43 datasets. The average arithmetic rank in                      NonInv Thor1        0.9610        0.9654      0.9657    0.9751       0.9756*
+Fig. 3 indicates the superiority of our proposed models over the                    NonInv Thor2
+                                                                                        OliveOil
+                                                                                                        0.9550
+                                                                                                        0.9333
+                                                                                                                      0.9623
+                                                                                                                      0.8667
+                                                                                                                                  0.9613
+                                                                                                                                  0.9333
+                                                                                                                                            0.9664
+                                                                                                                                            0.9333
+                                                                                                                                                         0.9674*
+                                                                                                                                                         0.9667*
+existing state-of-the-art models. This is further validated using                      OSULeaf          0.9880        0.9959*    0.9959*    0.9959*       0.9917
+                                                                                        PhalCorr        0.8300        0.8368     0.8392*    0.8380        0.8357
+the Wilcoxon signed rank test, where the p-value of each of the                         Phoneme         0.3492        0.3776*     0.3602    0.3671        0.3623
+proposed models are less than 0.05 when compared to existing                              Plane
+                                                                                    ProxPhxAgeGp
+                                                                                                        1.0000
+                                                                                                        0.8832
+                                                                                                                      1.0000*
+                                                                                                                      0.8927*
+                                                                                                                                 1.0000*
+                                                                                                                                  0.8878
+                                                                                                                                            1.0000*
+                                                                                                                                            0.8878
+                                                                                                                                                         1.0000*
+                                                                                                                                                         0.8927*
+state-of-the-art models, Table II.                                                   ProxPhxCorr        0.9180        0.9450*     0.9313    0.9313        0.9381
+                                                                                     ProxPhxTW          0.8150        0.8350      0.8275    0.8375*      0.8375*
+   The Wilcoxon Signed Test also provides evidence that fine-                            RefDev         0.5813        0.5813     0.5947*    0.5840        0.5840
+tuning maintains or improves the overall accuracy on each                             ScreenType
+                                                                                     ShapeletSim
+                                                                                                        0.7070
+                                                                                                        1.0000
+                                                                                                                      0.6693
+                                                                                                                      0.9722
+                                                                                                                                  0.7073
+                                                                                                                                 1.0000*
+                                                                                                                                            0.6907
+                                                                                                                                            0.9833
+                                                                                                                                                          0.6907
+                                                                                                                                                          0.9833
+of the proposed models. The MPCE of the LSTM-FCN and                                   ShapesAll        0.9183        0.9017      0.9150    0.9183       0.9217*
+                                                                                      SmlKitApp         0.8030        0.8080     0.8133*    0.7947       0.8133*
+ALSTM-FCN models was found to reduce by 0.0035 and                                    SonyAIBOI         0.9850        0.9817      0.9967    0.9700       0.9983*
+                                                                                     SonyAIBOII         0.9620        0.9780     0.9822*    0.9748        0.9790
+0.0007 respectively when fine-tuning was applied. Fine-tuning                       StarlightCurves     0.9796        0.9756      0.9763    0.9767        0.9767
+improves the accuracy of the LSTM-FCN models on a greater                             Strawberry        0.9760        0.9838      0.9864    0.9838       0.9865*
+                                                                                     SwedishLeaf        0.9664        0.9792      0.9840    0.9856*      0.9856*
+number of datasets as compared to the ALSTM-FCN models.                                 Symbols         0.9668        0.9839      0.9849    0.9869       0.9889*
+                                                                                      Synth Cntr        1.0000        0.9933     1.0000*    0.9900        0.9900
+We postulate that this discrepancy is due to the fact that the                          ToeSeg1         0.9737        0.9825     0.9912*    0.9868        0.9868
+LSTM-FCN model contains fewer total parameters than the                                 ToeSeg2         0.9615        0.9308      0.9462    0.9308        0.9308
+                                                                                          Trace         1.0000        1.0000*    1.0000*    1.0000*      1.0000*
+ALSTM-FCN model. This indicates a lower rate of overfitting                         Two Patterns        1.0000        0.9968      0.9973    0.9968        0.9968
+                                                                                    TwoLeadECG          1.0000        0.9991     1.0000*    0.9991       1.0000*
+on the UCR datasets. As a consequence, fine-tuning is more                           uWavGest X         0.8308        0.8490      0.8498    0.8481       0.8504*
+effective on the LSTM-FCN models for the UCR datasets.                               uWavGest Y
+                                                                                     uWavGest Z
+                                                                                                        0.7585
+                                                                                                        0.7725
+                                                                                                                      0.7672*
+                                                                                                                      0.7973
+                                                                                                                                  0.7661
+                                                                                                                                  0.7993
+                                                                                                                                            0.7658
+                                                                                                                                            0.7982
+                                                                                                                                                          0.7644
+                                                                                                                                                         0.8007*
+   A significant drawback of fine-tuning is that it requires more                    uWavGestAll        0.9685        0.9618      0.9609    0.9626        0.9626
+                                                                                          Wafer         1.0000        0.9992     1.0000*    0.9981        0.9981
+training time due to the added computational complexity of re-                            Wine          0.8890        0.8704      0.8890    0.9074*      0.9074*
+training the model using smaller batch sizes. The disadvantages                     WordsSynonyms
+                                                                                         Worms
+                                                                                                        0.7790
+                                                                                                        0.8052
+                                                                                                                      0.6708
+                                                                                                                      0.6685
+                                                                                                                                  0.6991
+                                                                                                                                  0.6851
+                                                                                                                                            0.6677
+                                                                                                                                            0.6575
+                                                                                                                                                          0.6677
+                                                                                                                                                          0.6575
+of fine-tuning are mitigated when using the ALSTM-FCN                               WormsTwoClass       0.8312        0.7956      0.8066    0.8011        0.8011
+                                                                                           yoga         0.9183        0.9177      0.9163    0.9190       0.9237*
+within Phase 1. At the end of Phase 1, the ALSTM-FCN                                      Count            -             43         65         51           57
+                                                                                         MPCE              -          0.0318      0.0283    0.0301        0.0294
+   2 Green cells designate instances where our performance matches or exceeds        Arith. Mean           -              -       2.1529        -         2.5647
+                                                                                     Geom. Mean            -              -       1.8046        -         1.8506
+state-of-the-art results. * denotes model with best performance.                2
+                                                                                                                                                                                                     6
+
+
+
+                                              TABLE II: Wilcoxon Signed Rank Test comparison of each Model
+                                       1-NN                                                                                                                                      F-t
+                                                  1-NN                  Learning                                                                                    LSTM-                 ALSTM-
+                           WEASEL      DTW                    BOSS                  TSBF        ST            EE        COTE       MLP         CNN       ResNet                LSTM-
+                                                  DTW                   Shapelet                                                                                     FCN                   FCN
+                                        CV                                                                                                                                      FCN
+       WEASEL
+    1-NN DTW CV            2.39E-10
+      1-NN DTW             2.53E-12   7.20E-04
+         BOSS              4.27E-03   1.82E-07   5.31E-11
+   Learning Shapelet       2.00E-04   2.53E-02   2.33E-04    1.94E-02
+         TSBF              2.18E-05   1.59E-01   2.49E-03    4.36E-03   4.73E-01
+          ST               1.29E-01   1.05E-07   9.64E-11    2.39E-01   1.61E-03   3.60E-04
+          EE               4.51E-05   3.45E-07   1.31E-10    1.37E-02   6.13E-01   2.02E-01   1.39E-03
+         COTE              5.44E-01   3.05E-14   3.03E-16    6.21E-04   4.76E-07   1.13E-06   4.24E-03      3.54E-11
+         MLP               2.56E-07   5.21E-01   3.41E-01    6.89E-05   1.44E-02   8.37E-02   6.76E-06      4.88E-03   2.84E-08
+         FCN               2.77E-01   1.84E-10   2.14E-15    1.03E-03   3.65E-06   1.54E-06   8.85E-03      6.07E-06   4.82E-01   2.79E-09
+        ResNet             5.67E-01   1.82E-10   5.95E-15    4.38E-03   1.32E-05   3.56E-06   2.47E-02      1.09E-05   9.61E-01   4.64E-08    2.52E-01
+      LSTM-FCN             4.92E-06   1.92E-17   8.59E-21    3.00E-11   2.65E-12   4.04E-12   9.93E-13      5.14E-13   1.60E-07   1.61E-14    1.05E-07   4.91E-10
+    F-t LSTM-FCN           1.23E-08   5.17E-19   5.77E-22    3.35E-13   2.20E-13   1.12E-13   3.44E-14      1.25E-14   2.81E-10   5.09E-16    3.35E-12   4.58E-15   7.53E-05
+     ALSTM-FCN             1.34E-07   2.74E-18   5.14E-21    1.34E-12   3.38E-12   7.48E-13   7.11E-14      1.26E-13   1.30E-08   1.70E-15    3.74E-09   1.33E-11   8.53E-04   3.06E-02
+   F-t ALSTM-FCN           4.58E-08   1.01E-18   1.18E-21    1.44E-12   2.41E-12   4.63E-13   3.96E-14      4.12E-14   2.56E-09   1.87E-15    2.60E-10   1.12E-12   5.96E-05   1.89E-01   5.40E-02
+
+
+
+
+TABLE III: Summary of advantages of the proposed models                                                                                      R EFERENCES
+
+   Advantage           LSTM-FCN        F-t LSTM-FCN         ALSTM-FCN       F-t ALSTM-FCN             [1]    M. W. Kadous, “Temporal Classification: Extending the Classification
+  Performance                                                                                                Paradigm to Multivariate Time Series,” New South Wales, Australia,
+  Visualization                                                                                              2002.
+                                                                                                      [2]    J. Lin, E. Keogh, L. Wei, and S. Lonardi, “Experiencing SAX: A Novel
+                                                                                                             Symbolic Representation of Time Series,” Data Mining and Knowledge
+                                                                                                             Discovery, vol. 15, no. 2, pp. 107–144, apr 2007.
+model outperforms the Phase 1 LSTM-FCN model. One of                                                  [3]    M. G. Baydogan, G. Runger, and E. Tuv, “A Bag-of-Features Frame-
+the major advantage of using the Attention LSTM cell is it                                                   work to Classify Time Series,” IEEE Transactions on Pattern Analysis
+provides a visual representation of the attention vector. The                                                and Machine Intelligence, vol. 35, no. 11, pp. 2796–2802, nov 2013.
+Attention LSTM also benefits from fine-tuning, but the effect                                         [4]    P. Schäfer, “The BOSS is Concerned with Time Series Classification in
+is less significant as compared to the general LSTM model.                                                   the Presence of Noise,” Data Mining and Knowledge Discovery, vol. 29,
+A summary of the performance of each model type on certain                                                   no. 6, pp. 1505–1530, sep 2014.
+characteristics is provided on Table III.                                                             [5]    P. Schäfer, “Scalable Time Series Classification,” Data Mining and
+                                                                                                             Knowledge Discovery, vol. 30, no. 5, pp. 1273–1298, 2016.
+                                                                                                      [6]    P. Schäfer and U. Leser, “Fast and Accurate Time Series Classification
+                                                                                                             with WEASEL,” arXiv preprint arXiv:1701.07681, 2017.
+                  V.    C ONCLUSION & F UTURE W ORK                                                   [7]    J. Lines and A. Bagnall, “Time Series Classification with Ensembles
+                                                                                                             of Elastic Distance Measures,” Data Mining and Knowledge Discovery,
+                                                                                                             vol. 29, no. 3, pp. 565–592, jun 2014.
+   With the proposed models, we achieve a potent improvement                                          [8]    A. Bagnall, J. Lines, J. Hills, and A. Bostrom, “Time-Series Classifica-
+in the current state-of-the-art for time series classification                                               tion with COTE: The Collective of Transformation-Based Ensembles,”
+                                                                                                             IEEE Transactions on Knowledge and Data Engineering, vol. 27, no. 9,
+using deep neural networks. Our baseline models, with and                                                    pp. 2522–2535, 2015.
+without fine-tuning, are trainable end-to-end with nominal
+                                                                                                      [9]    Z. Cui, W. Chen, and Y. Chen, “Multi-Scale Convolutional Neural Net-
+preprocessing and are able to achieve significantly improved                                                 works for Time Series Classification,” arXiv preprint arXiv:1603.06995,
+performance. LSTM-FCNs are able to augment FCN models,                                                       2016.
+appreciably increasing their performance with a nominal in-                                          [10]    Z. Wang, W. Yan, and T. Oates, “Time Series Classification from
+crease in the number of parameters. ALSTM-FCNs provide                                                       Scratch with Deep Neural Networks: A Strong Baseline,” in Neural
+one with the ability to visually inspect the decision process                                                Networks (IJCNN), 2017 International Joint Conference on. IEEE,
+                                                                                                             2017, pp. 1578–1585.
+of the LSTM RNN and provide a strong baseline on their
+own. Fine-tuning can be applied as a general procedure to a                                          [11]    Y. Chen, E. Keogh, B. Hu, N. Begum, A. Bagnall, A. Mueen, and
+                                                                                                             G. Batista, “The UCR Time Series Classification Archive,” July 2015,
+model to further elevate its performance. The strong increase                                                www.cs.ucr.edu/∼eamonn/time series data/.
+in performance in comparison to the FCN models shows that                                            [12]    C. Lea, R. Vidal, A. Reiter, and G. D. Hager, “Temporal Convolutional
+LSTM RNNs can beneficially supplement the performance of                                                     Networks: A Unified Approach to Action Segmentation,” pp. 47–54,
+FCN modules for time series classification. An overall analysis                                              2016.
+of the performance of our model is provided and compared to                                          [13]    S. Ioffe and C. Szegedy, “Batch Normalization: Accelerating Deep Net-
+other techniques.                                                                                            work Training by Reducing Internal Covariate Shift,” in International
+                                                                                                             Conference on Machine Learning, 2015, pp. 448–456.
+   There is further research to be done on understanding
+why the attention LSTM cell is unsuccessful in matching the                                          [14]    L. Trottier, P. Giguère, and B. Chaib-draa, “Parametric Exponential
+                                                                                                             Linear Unit for Deep Convolutional Neural Networks,” arXiv, pp.
+performance of the general LSTM cell on some of the datasets.                                                1–16, may 2016. [Online]. Available: http://arxiv.org/abs/1605.09332
+Furthermore, extension of the proposed models to multivariate                                        [15]    R. Pascanu, C. Gulcehre, K. Cho, and Y. Bengio, “How to Construct
+time series is elementary, but has not been explored in this                                                 Deep Recurrent Neural Networks,” arXiv preprint arXiv:1312.6026,
+work.                                                                                                        2013.
+                                                                                7
+
+
+
+[16]   S. Hochreiter and J. Schmidhuber, “Long Short-Term Memory,” Neural
+       computation, vol. 9, no. 8, pp. 1735–1780, 1997.
+[17]   A. Graves et al., Supervised Sequence Labelling with Recurrent Neural
+       Networks. Springer, 2012, vol. 385.
+[18]   D. Bahdanau, K. Cho, and Y. Bengio, “Neural Machine Transla-
+       tion by Jointly Learning to Align and Translate,” arXiv preprint
+       arXiv:1409.0473, 2014.
+[19]   M. Lin, Q. Chen, and S. Yan, “Network in Network,” arXiv preprint
+       arXiv:1312.4400, 2013.
+[20]   N. Srivastava, G. E. Hinton, A. Krizhevsky, I. Sutskever, and
+       R. Salakhutdinov, “Dropout: A Simple Way to Prevent Neural Networks
+       from Overfitting.” Journal of Machine Learning Research, vol. 15,
+       no. 1, pp. 1929–1958, 2014.
+[21]   J. Yosinski, J. Clune, Y. Bengio, and H. Lipson, “How Transferable are
+       Features in Deep Neural Networks?” in Advances in neural information
+       processing systems, 2014, pp. 3320–3328.
+[22]   G. King and L. Zeng, “Logistic Regression in Rare Events Data,”
+       Political analysis, vol. 9, no. 2, pp. 137–163, 2001.
+[23]   D. Kingma and J. Ba, “Adam: A Method for Stochastic Optimization,”
+       arXiv preprint arXiv:1412.6980, 2014.
+[24]   K. He, X. Zhang, S. Ren, and J. Sun, “Delving Deep into Rectifiers:
+       Surpassing Human-Level Performance on Imagenet Classification,” in
+       Proceedings of the IEEE international conference on computer vision,
+       2015, pp. 1026–1034.
+

@@ -1,0 +1,567 @@
+Accurate Multivariate Stock Movement Prediction via Data-Axis
+           Transformer with Multi-Level Contexts
+               Jaemin Yoo                                    Yejun Soun                           Yong-chan Park                           U Kang
+      Seoul National University                     Seoul National University                 Seoul National University          Seoul National University
+          Seoul, South Korea                             DeepTrade Inc.                          Seoul, South Korea                   DeepTrade Inc.
+        jaeminyoo@snu.ac.kr                            Seoul, South Korea                      wjdakf3948@snu.ac.kr                 Seoul, South Korea
+                                                      sony7819@snu.ac.kr                                                             ukang@snu.ac.kr
+
+ABSTRACT                                                                                      1   INTRODUCTION
+How can we efficiently correlate multiple stocks for accurate stock                           How can we efficiently correlate multiple stocks for accurate stock
+movement prediction? Stock movement prediction has received                                   movement prediction? Stock movement prediction is one of the core
+growing interest in data mining and machine learning communities                              applications of financial data mining, which has received growing
+due to its substantial impact on financial markets. One way to im-                            interest in data mining and machine learning communities due to
+prove the prediction accuracy is to utilize the correlations between                          its substantial impact on financial markets [9, 25, 31]. The problem
+multiple stocks, getting a reliable evidence regardless of the ran-                           is to predict the movement (rise or fall) of stock prices at a future
+dom noises of individual prices. However, it has been challenging to                          moment. The potential of the problem is unquestionable, as accurate
+acquire accurate correlations between stocks because of their asym-                           predictions can lead to the enormous profit of investment.
+metric and dynamic nature which is also influenced by the global                                  It is challenging to achieve high accuracy of stock movement
+movement of a market. In this work, we propose DTML (Data-axis                                prediction, since stock prices are inherently random; no clear pat-
+Transformer with Multi-Level contexts), a novel approach for stock                            terns exist unlike in other time series such as temperature or traffic.
+movement prediction that learns the correlations between stocks                               On the other hand, most stocks can be clustered as sectors by the
+in an end-to-end way. DTML makes asymmetric and dynamic cor-                                  industries that they belong to [3]. Stocks in the same sector share a
+relations by a) learning temporal correlations within each stock, b)                          similar trend even though their prices are perturbed randomly in a
+generating multi-level contexts based on a global market context,                             short-term manner, and such correlations can be a reliable evidence
+and c) utilizing a transformer encoder for learning inter-stock corre-                        for investors. For instance, one can buy or sell a stock considering
+lations. DTML achieves the state-of-the-art accuracy on six datasets                          the prices of other stocks in the same sector, based on the belief
+collected from various stock markets from US, China, Japan, and                               that their movements will coincide in the future.
+UK, making up to 13.8%p higher profits than the best competitors                                  Most previous works that utilize the correlations between stocks
+and the annualized return of 44.4% on investment simulation.                                  rely on pre-defined lists of sectors [15, 18]. However, using a fixed
+                                                                                              list of sectors makes the following limitations. First, one loses the
+CCS CONCEPTS                                                                                  dynamic property of stock correlations that naturally change over
+                                                                                              time, especially when training data span over a long period. Sec-
+• Mathematics of computing → Time series analysis; • Infor-
+                                                                                              ond, a prediction model cannot be applied to stocks that have no
+mation systems → Data mining; Clustering and classification.
+                                                                                              information of sectors or whose sectors are ambiguous. Third, the
+                                                                                              performance of predictions relies heavily on the quality of sector
+KEYWORDS                                                                                      information rather than the ability of a prediction model.
+stock movement prediction, transformers, attention mechanism                                      In this work, we design an end-to-end framework that learns
+                                                                                              the correlations between stocks for accurate stock movement pre-
+ACM Reference Format:                                                                         diction; the quality of correlations is measured by how much it
+Jaemin Yoo, Yejun Soun, Yong-chan Park, and U Kang. 2021. Accurate                            contributes to improving the prediction accuracy. Specifically, we
+Multivariate Stock Movement Prediction via Data-Axis Transformer with                         aim to address the following challenges that arise from the proper-
+Multi-Level Contexts. In Proceedings of the 27th ACM SIGKDD Confer-
+                                                                                              ties of stock prices. First, multiple features at each time step should
+ence on Knowledge Discovery and Data Mining (KDD ’21), August 14–18,
+2021, Virtual Event, Singapore. ACM, New York, NY, USA, 9 pages. https:
+                                                                                              be used together to capture accurate correlations. For instance,
+//doi.org/10.1145/3447548.3467297                                                             the variability of stock prices in a day can be given to a model by
+                                                                                              including both the highest and lowest prices as features. Second,
+                                                                                              the global movement of a market should also be considered, since
+Permission to make digital or hard copies of all or part of this work for personal or
+                                                                                              the relationship between stocks is determined not only by their
+classroom use is granted without fee provided that copies are not made or distributed         local movements, but also by the global trend. Third, the learned
+for profit or commercial advantage and that copies bear this notice and the full citation     correlations should be asymmetric, reflecting the different degrees
+on the first page. Copyrights for components of this work owned by others than ACM
+must be honored. Abstracting with credit is permitted. To copy otherwise, or republish,       of information diffusion in a market.
+to post on servers or to redistribute to lists, requires prior specific permission and/or a       We propose DTML (Data-axis Transformer with Multi-Level
+fee. Request permissions from permissions@acm.org.                                            contexts), an end-to-end framework that automatically correlates
+KDD ’21, August 14–18, 2021, Virtual Event, Singapore
+© 2021 Association for Computing Machinery.                                                   multiple stocks for accurate stock movement prediction. The main
+ACM ISBN 978-1-4503-8332-5/21/08. . . $15.00                                                  ideas of DTML are as follows. First, DTML generates each stock’s
+https://doi.org/10.1145/3447548.3467297
+               (a) ACL18 (US)                                 (b) KDD17 (US)                                 (c) NDX100 (US)
+
+
+
+
+             (d) CSI300 (China)                              (e) NI225 (Japan)                              (f) FTSE100 (UK)
+
+
+Figure 1: Investment simulation on real world datasets of diverse countries including US, China, Japan, and UK. We manage
+a portfolio during the test period of each dataset by choosing the top three stocks by the equal weight at each day based on
+predicted probabilities. DTML makes up to 13.8 % points higher profits than the best competitors, without having the sudden
+drops of portfolio values, which are frequently observed from the baseline models that predict individual stock prices.
+
+
+comprehensive context vector that summarizes multivariate his-                   previous approaches, resulting in the annualized return of
+torical prices by temporal attention. Second, DTML extends the                   up to 44.4% (Figure 1).
+generated contexts into multi-level by combining it with the global            • Case studies. We show in case studies that the attention
+movement of the market. Third, DTML learns asymmetric and                        scores learned by DTML give valuable insights of the stock
+dynamic attention scores from the multi-level contexts using the                 market even without any prior knowledge.
+transformer encoder, which calculates different query and key vec-         The rest of this paper is organized as follows. In Section 2, we
+tors for multi-head attention between stocks.                           introduce related works for stock movement prediction, which are
+   Our contributions are summarized as follows:                         categorized as individual and correlated stock prediction models. In
+    • Algorithm. We propose DTML, a novel framework for stock           Section 3, we present the main ideas and individual components of
+      movement prediction that utilizes asymmetric and dynamic          DTML. In Section 4, we present experimental results on real-world
+      stock correlations in an end-to-end way.                          datasets of four countries, including the evaluation of accuracy and
+    • Experiments. We run extensive experiments on six datasets         investment simulation. We conclude at Section 5.
+      for stock movement prediction, collected from various stock
+      markets of US, China, Japan, and UK.                              2      RELATED WORKS
+    • Accuracy. DTML achieves state-of-the-art accuracy on six          We introduce related works on stock movement prediction, which
+      datasets for stock prediction, improving the accuracy and         are categorized as individual and correlated stock prediction. Indi-
+      the Matthews correlation coefficients of the best competitors     vidual prediction models use the information of only stock 𝑖 when
+      by up to 3.6 and 10.8 points, respectively.                       predicting its price after the training, independently from the other
+    • Simulation. We run invest simulation on six datasets and          stocks, while correlated prediction models use the information of
+      show that DTML makes up to 13.8%p higher profits than the         multiple stocks other than the target stock 𝑖.
+                   Att. LSTM       Att. LSTM                   Att. LSTM                               Data-Axis                          Attention Map
+       Time-Axis
+                                Feature Transformation Layer               Market
+ Market                                                                    Context
+ Index
+
+                   Att. LSTM       Att. LSTM                   Att. LSTM
+
+                                Feature Transformation Layer               Individual         Multi-
+
+
+
+
+                                                                                                                   Multi-Head Attention
+Individual
+
+
+
+                                                                                                                                                          Linear Mapping
+                                                                             Stock            Level
+  Stock                                                                     Context          Context
+                   Att. LSTM       Att. LSTM                   Att. LSTM
+
+                                Feature Transformation Layer
+Individual
+  Stock
+
+                   Att. LSTM       Att. LSTM                   Att. LSTM
+
+                                Feature Transformation Layer
+Individual
+  Stock
+                                     Time-Axis Attention                      Context Aggregation             Data-Axis Attention
+
+
+Figure 2: The structure of DTML, which consists of three main modules. First, attention LSTM computes the context vector h𝑢𝑐
+of each stock 𝑢 by temporal attention, extracting repetitive patterns of stock prices. Second, the context aggregation module
+makes the multi-level context h𝑚                                                                             𝑖
+                                 𝑢 by combining the individual contexts and the global market context h , which is generated
+from historical index data. Lastly, the transformer encoder correlates the multi-level contexts of different stocks by multi-head
+attention and produces the final predictions for all individual stocks. The attention map S is returned also as an output.
+
+
+2.1     Individual Stock Prediction                                          each day using variational autoencoders. Kalyani et al. [13] and
+Most approaches for stock movement prediction focus on predicting            Mohan et al. [22] have performed sentimental analysis to extract
+individual prices. They capture complex repetitive patterns from             meaningful evidence from textual data, while Nam and Seong [23]
+the historical prices of each individual stock, instead of finding the       have utilized causal analysis for the same purpose. Chen et al. [5]
+correlations between multiple stocks. We categorize the models               have utilized the trading patterns of professional fund managers
+into a) those based on long short-term memory units (LSTM), b)               as a reliable source of information. Extracting deep features from
+those not based on LSTM, and c) those using additional information           textual data is an effective approach to combine the information
+such as news articles other than historical prices.                          from multiple sources [12, 21, 34].
+   Various models for individual stock movement prediction are                   Such methods for individual stock prediction lose the essential
+based on LSTM, which is a representative neural network designed             information of stock correlations, focusing on the temporal patterns
+for sequential data. Nelson et al. [24] have shown that LSTM out-            of historical prices of each stock. The performance of these models
+performs previous machine learning models on stock movement                  is limited, since the stock prices are inherently random and thus
+prediction. Li et al. [16] and Wang et al. [28] have improved LSTM           have no clear patterns to detect. Instead, we consider the movement
+mainly using the attention mechanism for correlating distant time            of other stocks as essential evidence of prediction by learning the
+steps, addressing the limitation of LSTM that the features of the            inter-stock correlations dynamically from historical prices.
+last time steps dominate the prediction. Feng et al. [9] have applied
+adversarial training to improve the robustness of LSTM.
+   Some approaches make stock predictions without using LSTM.                2.2        Correlated Stock Prediction
+Zhang et al. [35] and Liu et al. [20] have utilized multi-frequency          Several approaches use the correlations between multiple stocks to
+patterns of stock prices. Ding et al. [7] have used extreme events           make robust and consistent predictions. The main challenge is to
+in the historical prices as the main evidence of predictions. Li et al.      get accurate correlations, because the performance of such models
+[19] have computed the importance of technical indicators for each           is mainly determined by the quality of correlations, and they can
+stock from a fund-stock network. Ding et al. [8] have proposed hier-         perform worse than the methods for individual prediction if the
+archical Gaussian Transformers for modeling stock prices, instead            correlations are inaccurate. We categorize previous works based on
+of relying on recurrent neural networks. Wang et al. [29] have used          whether the correlations are learned or given as an input.
+reinforcement learning for efficient portfolio management using                  Dual-stage attention-based recurrent neural network (DA-RNN)
+the stock price prediction as an intermediate component.                     [25] is an LSTM-based model that learns the correlations between
+   Lastly, there are approaches that use external data, mostly textual       stocks from historical prices. DA-RNN is an early method that has
+data such as news articles or public comments [10]. Xu and Cohen             a limited ability of learning correlations, as it uses only the closing
+[31] have extracted the latent information of prices and tweets at           prices of days as the input of stock correlations, even when other
+                                                                             observations such as the opening or the highest prices are available.
+DA-RNN is also designed to predict only a single market index at a              not only by their local movements. For instance, stocks are
+time, and requires huge computation to predict individual stocks.               highly correlated in a bull market, where their prices keep
+There are other approaches [4, 30, 33] that learn the correlations              rising. How can we incorporate the global market trend with
+between target variables in a multivariate time series, optionally              the local movements of stocks in an end-to-end way?
+with graph neural networks [4, 32], but none of them focuses on             (3) Modeling asymmetric and dynamic relationships. The
+the financial domain, which has unique characteristics.                         true correlations between stocks are asymmetric, as the stock
+    Li et al. [15] have proposed a novel framework that captures                prices change in an asynchronous manner due to the differ-
+the patterns of individual prices and then correlates them by treat-            ent speed of information diffusion. They also change dynam-
+ing them as nodes of a Markov random field. The graph between                   ically over time. How can we consider the asymmetric and
+stocks is given as prior knowledge. Li et al. [18] have also modeled            dynamic nature of stock correlations in our framework?
+the correlations between stocks as a graph, which is learned sepa-          We address the aforementioned challenges by building an end-
+rately from the prediction model and given as an input. The main         to-end framework that considers both the multivariate features and
+limitation of such approaches is that they rely on the pre-defined       global market trend for computing the correlations between stocks
+correlations between stocks, which are fixed for all training and test   in an asymmetric and dynamic way. Figure 2 depicts the resulting
+time, while the true correlations keep changing. The accuracy of         framework, DTML, which consists of the three main modules each
+these models is mainly affected by the quality of given correlations,    of which is designed carefully to address each challenge:
+rather than the ability of prediction. Furthermore, they cannot be
+                                                                            (1) Attentive context generation (Section 3.2). We capture
+applied to stocks whose correlation information is not given.
+                                                                                the temporal correlations within the historical prices of each
+    In this work, we aim at learning accurate correlations between
+                                                                                stock by attention LSTM that utilizes multivariate features
+stocks without any prior knowledge, addressing the limitations of
+                                                                                of each day. We use the generated context vectors, instead
+previous works, as an end-to-end framework that combines the
+                                                                                of raw prices, as the key of finding stock correlations.
+abilities of learning correlations and making actual predictions. We
+                                                                            (2) Multi-level context aggregation (Section 3.3). We gener-
+learn dynamic and asymmetric stock correlations that incorporate
+                                                                                ate multi-level context vectors by combining a) local contexts
+all available features along with the global movement.
+                                                                                generated from individual stocks and b) a global market con-
+                                                                                text generated from historical index data. As a result, the
+2.3    Transformer Models
+                                                                                global movement is naturally incorporated in the individual
+The transformer model [27] has drawn enormous attention from                    contexts, affecting the inter-stock correlations.
+the research community, due to its great performance on the NLP             (3) Data-axis self-attention (Section 3.4). We use the trans-
+domain [6]. Recent works have applied the transformer encoder                   former encoder to correlate the generated multi-level con-
+to time series data of different domains such as stock prices [8],              texts by asymmetric attention scores. The attention maps are
+electricity consumption [17], and influenza prevalence [30] to ef-              naturally incorporated in the final predictions, while giving
+fectively correlate sequential elements, replacing recurrent neural             a novel insight on the market as interpretable correlations
+networks (RNN). The main advantage of transformer encoder is                    that change dynamically over time.
+that they do not suffer from the limitations of RNNs such as the
+gradient vanishing because all time steps participate in each layer      3.2    Attentive Context Generation
+by the self-attention. Instead of the time-axis attention of previous
+works, we use the transformer encoder to correlate multiple stocks       The first idea is to summarize the multivariate historical prices of
+by the data-axis. The self-attention effectively combines multiple       each stock into a single context vector for the subsequent modules.
+stocks to maximize the accuracy of stock movement prediction.            Given feature vectors {z𝑢𝑡 }𝑡 ≤𝑇 of length 𝑙, where 𝑢 and 𝑡 are stock
+                                                                         and time indices, respectively, we aim to learn a comprehensive
+3     PROPOSED APPROACH                                                  context h𝑢𝑐 that summarizes its local movements until the current
+                                                                         step 𝑇 . We adopt the attention LSTM [25] for the purpose, because
+We introduce DTML (Data-axis Transformer with Multi-Level con-           it effectively aggregates the state vectors of all RNN cells based on
+texts), a novel method for improving the accuracy of stock move-         the temporal attention with the last state vector at step 𝑇 .
+ment prediction by learning the correlations between stocks.                 Feature Transformation. We first transform every feature vec-
+                                                                         tor z𝑢𝑡 by a single layer with the tanh activation:
+3.1    Overview
+Our objective is to make accurate stock movement predictions by                               z̃𝑢𝑡 = tanh(Ws z𝑢𝑡 + bs ),                  (1)
+correlating multiple stocks. The following challenges arise from         where the parameters Ws ∈ Rℎ×𝑙 and bs ∈ Rℎ are shared for all 𝑢
+the properties of stock prices:                                          and 𝑡. This makes a new representation of features before applying
+    (1) Considering multivariate features. The price of a stock is       LSTM over the time series, improving the learning capacity without
+        naturally represented as multiple features of a day. However,    increasing the complexity of aggregating over multiple time steps
+        previous approaches for computing stock correlations use         [9]. From now, we omit the stock symbol 𝑢 for simplicity.
+        only univariate features such as the closing prices. How can        LSTM. Long short-term memory (LSTM) [11] learns a represen-
+        we utilize multivariate features for accurate correlations?      tation of a time series by updating two state vectors through the
+    (2) Capturing global movements. The correlation between              time series. Given a feature vector z̃𝑢𝑡 and the state vectors h𝑡 −1
+        stocks is determined by the global movement of the market,       and c𝑡 −1 of the previous time step, an LSTM cell computes the new
+state vectors h𝑡 and c𝑡 , which are fed into the next cell. The state           The Effect of Global Contexts. Assume that we use a simple
+vector h𝑇 at the last step becomes the final representation of the           attention by the dot product to calculate the correlation between
+time series that summarizes all historical information.                      two stocks 𝑢 and 𝑣. The result of dot product is given as
+   Attention LSTM. Instead of using the last hidden state h𝑇 as an                                                       2 𝑖⊤ 𝑖
+                                                                                        h𝑚⊤ 𝑚    𝑐⊤ 𝑐     𝑖⊤ 𝑐    𝑐
+                                                                                         𝑢 h𝑣 = h𝑢 h𝑣 + 𝛽h (h𝑢 + h𝑣 ) + 𝛽 h h .                (5)
+output, we adopt the attention mechanism to combine the hidden
+states of all LSTM cells. Given the hidden states h1 , ..., h𝑇 , attention   The first term in the right hand side is the same as the dot product
+LSTM computes the attention score 𝛼𝑖 of each step 𝑖 using the last           between individual stock contexts. The difference comes from the
+hidden state h𝑇 as the query vector:                                         second and third terms, where the global context h𝑖 participates in
+                                                                             increasing the amount of correlation. The second term gives larger
+                                exp(h𝑖⊤ h𝑇 )
+                       𝛼𝑖 = Í𝑇                  .                   (2)      weights to the stocks whose movements correlate with the global
+                                         ⊤
+                               𝑗=1 exp(h 𝑗 h𝑇 )                              movement, reflecting our motivation for multi-level contexts. The
+                                                                             third term becomes the background value of correlations between
+The context vector h̃c is computed as h̃c = 𝑖 𝛼𝑖 h𝑖 . The attention
+                                                Í
+                                                                             all stocks, considering the strength of market movements.
+score 𝛼𝑖 of step 𝑖 measures the importance of step 𝑖 with regard to
+the current step 𝑇 . The attention effectively resolves the limitation
+                                                                             3.4    Data-Axis Self-Attention
+that LSTM forgets the information of previous steps [2].
+   Context Normalization. The context vectors generated by the               The last step is to correlate the computed contexts and feed them
+attention LSTM have values of diverse ranges, because each stock             to the final predictor. We use the transformer encoder [6, 27] for
+has its own range of features and pattern of historical prices. Such         the correlations due to the following advantages. First, it computes
+diversity makes subsequent modules unstable, such as the multi-              asymmetric attention scores by learning different query and key
+level context aggregation (Section 3.3) or data-axis self-attention          weight matrices, reflecting the information diffusion in stock mar-
+(Section 3.4). We thus introduce a context normalization, which is           kets. Second, it imposes no locality of the target stocks. This works
+a variant of the layer normalization [1]:                                    in the opposite way when computing the temporal stock contexts
+                                                                             by attention LSTM, because we intentionally focus on the hidden
+                   c
+                           ℎ˜ c − mean(ℎ˜𝑢𝑖
+                                          c )
+                                                                             states of recent steps as they contain the most information.
+                  ℎ𝑢𝑖 = 𝛾𝑢𝑖 𝑢𝑖                + 𝛽𝑢𝑖 ,                  (3)
+                                std(ℎ˜𝑢𝑖
+                                      c )                                       Self-Attention. To apply the self-attention with respect to the
+                                                                             data-axis, we first build a multi-level context matrix H ∈ R𝑑×ℎ by
+where 𝑖 is the index of an element in a context vector, mean(·) and          stacking {h𝑚𝑢 }𝑢 for 𝑢 ∈ [1, 𝑑], where 𝑑 is the number of stocks and
+std(·) are computed for all stocks and elements, and 𝛾𝑢𝑖 and 𝛽𝑢𝑖 are         ℎ is the length of context vectors. We then generate query, key, and
+learnable parameters for each pair (𝑢, 𝑖).                                   value matrices by learnable weights of size ℎ × ℎ:
+3.3    Multi-Level Context Aggregation                                                Q = HWq             K = HWk             V = HWv .        (6)
+Stocks comprise a market, and the global movement of a market is               Then, we compute the attention scores from the query and key
+a fundamental factor that affects the correlations between stocks.           vectors, and aggregate the value vectors as follows:
+Such global movements are typically represented as market index,
+                                                                                                                            QK⊤
+                                                                                                                               
+such as NDX100 in the US market or CSI300 in the China market. In                         H̃ = SV where S = softmax √             .      (7)
+a market with strong movements, the amount that a stock correlates                                                            ℎ
+with the global movement determines its basic influence to the other         The softmax function is applied along the rows of QK⊤ to apply an
+stocks, since most stocks eventually follow the market movement              attention to the row vectors in V. The generated attention matrix S
+in a long-term perspective regardless of the short-term fluctuation          tells the relationships between stocks in an asymmetric way, as a
+or the properties of individual stocks.                                      form of influence rather than symmetric correlations. Specifically,
+   Thus, we propose to utilize additional index data for capturing           𝑆 𝑗𝑖 represents the amount of influence that stock 𝑖 makes to the
+the global movement and then to use it as base knowledge of stock            prediction of stock 𝑗 at the current time step. S is also returned as
+correlations. We are given a historical market index such as SNP500          the output of DTML as valuable information
+                                                                                                                     √
+                                                                                                                            about the market.
+on the same time range as the individual stocks, which reflects the              The attention scores are divided by ℎ , since high-dimensional
+global movement of the market. For instance, we use CSI300 for the           contexts are prone to generate sharp scores that are close to one-hot
+China stock market. We apply the attention LSTM to the historical            vectors, which select only a few values. We also use the multi-head
+index to generate a market context h𝑖 , which is considered as an            attention that applies Equation (7) 𝑚 times with different sets of
+effective summarization of all individual contexts.                          Q, K, and V, and concatenates the results. The output of each head
+   Multi-Level Contexts. Then, we generate a multi-level context             is of size ℎ/𝑚. The attention matrix S that we give as an output of
+h𝑚                                                         𝑖
+ 𝑢 for each stock 𝑢 by using the global market context h as base             DTML is calculated as the average for all attention heads.
+knowledge of all correlations:                                                   Nonlinear Transformation. We update the aggregated con-
+                                                                             texts with residual connections as follows:
+                            h𝑚    𝑐     𝑖
+                             𝑢 = h𝑢 + 𝛽h ,                             (4)
+                                                                                             Hp = tanh(H + H̃ + MLP(H + H̃)),                  (8)
+where 𝛽 is a hyperparameter that determines the weight of h𝑖 . As
+a result, the correlation between two stocks is determined not only          where the MLP transforms each context vector with changing its
+by their local movements, but also by the relationship to the global         size as ℎ → 4ℎ → ℎ by one hidden layer of size 4ℎ with the ReLU
+market context h𝑖 .                                                          activation. This is done for refining the representations of contexts,
+Table 1: Classification accuracy (ACC) and the Matthews correlation coefficients (MCC) of our DTML and the baselines. DTML
+gives the state-of-the-art accuracy in all six datasets with up to 3.6 points higher ACC and 10.8 points higher MCC over the
+best competitors, which are significant amounts considering the difficulty of the problem.
+
+                                      ACL18 (US)                               KDD17 (US)                              NDX100 (US)
+ Model
+                               ACC                   MCC                 ACC                 MCC                 ACC              MCC
+ LSTM [24]               0.4987 ± 0.0127        0.0337 ± 0.0398   0.5118 ± 0.0066       0.0187 ± 0.0110     0.5263 ± 0.0003     0.0037 ± 0.0049
+ ALSTM [31]              0.4919 ± 0.0142        0.0142 ± 0.0275   0.5166 ± 0.0041       0.0316 ± 0.0119     0.5260 ± 0.0007     0.0028 ± 0.0084
+ StockNet [31]           0.5285 ± 0.0020        0.0187 ± 0.0011   0.5193 ± 0.0001       0.0335 ± 0.0050     0.5392 ± 0.0016     0.0253 ± 0.0102
+ Adv-ALSTM [9]           0.5380 ± 0.0177        0.0830 ± 0.0353   0.5169 ± 0.0058       0.0333 ± 0.0137     0.5404 ± 0.0003     0.0046 ± 0.0090
+ DTML (proposed)        0.5744 ± 0.0194         0.1910 ± 0.0315   0.5353 ± 0.0075      0.0733 ± 0.0195     0.5406 ± 0.0037     0.0310 ± 0.0193
+
+                                 CSI300 (China)                             NI225 (Japan)                           FTSE100 (UK)
+ Model
+                               ACC            MCC                        ACC            MCC                      ACC           MCC
+ LSTM [24]               0.5367 ± 0.0038        0.0722 ± 0.0050   0.5079 ± 0.0079       0.0148 ± 0.0162     0.5096 ± 0.0065     0.0187 ± 0.0129
+ ALSTM [31]              0.5315 ± 0.0036        0.0625 ± 0.0076   0.5060 ± 0.0066       0.0125 ± 0.0139     0.5106 ± 0.0038     0.0231 ± 0.0077
+ StockNet [31]           0.5254 ± 0.0029        0.0445 ± 0.0117   0.5015 ± 0.0054       0.0050 ± 0.0118     0.5036 ± 0.0095     0.0134 ± 0.0135
+ Adv-ALSTM [9]           0.5337 ± 0.0050        0.0668 ± 0.0084   0.5160 ± 0.0103       0.0340 ± 0.0201     0.5066 ± 0.0067     0.0155 ± 0.0140
+ DTML (proposed)        0.5442 ± 0.0035         0.0826 ± 0.0074   0.5276 ± 0.0103      0.0626 ± 0.0230     0.5208 ± 0.0121     0.0502 ± 0.0214
+
+
+since the self-attention does not impose additional nonlinearity. It        As a result, the regularizer restricts the output space but preserves
+also contains two residual connections to learn the identity function       the representation power of core modules including the attention
+if needed: one for the self-attention and another for the MLP. We           LSTM and transformer encoder. This makes it possible to adopt
+also apply the dropout [26] and layer normalization [1] after the           large 𝜆 without harming the accuracy, while improving its robust-
+attention and nonlinear transformation, respectively, which are not         ness for stock markets with noisy prices.
+shown in Equation (8) for simplicity.
+   Final Prediction. We lastly apply a single linear layer to the
+                                                                            4     EXPERIMENTS
+transformed contexts to produce the final predictions as
+                                                                            We present experimental results to answer the following research
+                        ŷ = 𝜎 (Hp Wp + bp ).                      (9)      questions about our DTML:
+We apply the logistic sigmoid function 𝜎 to interpret each element              Q1. Prediction Accuracy (Section 4.2): Does DTML produce
+𝑦ˆ𝑢 for stock 𝑢 as a probability and use it directly as the output of               higher accuracy of stock movement prediction compared to
+DTML for stock movement prediction.                                                 previous approaches?
+                                                                                Q2. Investment Simulation (Section 4.3): Is DTML effective
+3.5    Training with Selective Regularization                                       for making profits in investments? Is the result consistent in
+The training of DTML is done to minimize the cross entropy loss                     different stock markets from various countries?
+between its predictions and true stock movements:                               Q3. Interpreting Attention Maps (Section 4.4): Does DTML
+                  1Õ                                                               perform meaningful attention correlations between stocks
+     L (X, y) = −       𝑦𝑢 log 𝑦ˆ𝑢 + (1 − 𝑦𝑢 ) log(1 − 𝑦ˆ𝑢 ) , (10)                 and between times? Do they give novel insights?
+                  𝑑 𝑢
+                                                                                Q4. Ablation Study (Section 4.5): Does each module of DTML
+where X ∈ R𝑤×𝑑×𝑙 is an input tensor of the current time step, and                   contribute to improving the prediction accuracy?
+y is the true stock movements. 𝑤 is the length of observations, 𝑑 is
+the number of stocks, and 𝑙 is the number of features.                      4.1     Experimental Setup
+   Selective Regularization. The L2 regularization of model pa-
+                                                                            We present datasets, competitors, and evaluation metrics for our
+rameters is a popular technique to avoid the overfitting of deep
+                                                                            experiments on stock movement prediction. All of our experiments
+neural networks, which is to add to the objective function the L2
+                                                                            were done in a workstation with GTX 1080 Ti.
+norm of all learnable parameters multiplied with a coefficient 𝜆.
+                                                                               Datasets. We use six datasets in experiments, which are sum-
+The main limitation is the difficulty of tuning the optimal value of
+                                                                            marized in Table 2. ACL18 [31] and KDD17 are public datasets that
+𝜆, which can disturb the proper training of a network.
+                                                                            were used in [9]. We take the preprocessed versions from their code
+   As a solution, we adopt the approach of [9] which is to penalize
+                                                                            repository, and use the same training, validation, and test splits (see
+the parameters of only the last predictor, which is in Equation (9)
+                                                                            Table 2 for URL). NDX100, CSI300, NI225, and FTSE100 are new
+in our case. The resulting objective function is given as
+                                                                            benchmark datasets that we collected from the US, China, Japan,
+           Lreg (X, y) = L (X, y) + 𝜆(∥Wp ∥ 2F + ∥bp ∥ 22 ).      (11)      and UK stock markets, respectively. Given the stocks prices until
+                     Table 2: Summary of datasets.
+
+  Dataset     Country          Stocks        Days        From        To
+  ACL181             US             87         504   2014-01-01   2015-12-31
+  KDD171             US             50       2,518   2007-01-01   2016-12-31
+  NDX100          US                95       1,259   2013-01-01   2017-12-31
+  CSI300        China              219       1,119   2015-06-01   2019-12-31
+  NI225         Japan               51         856   2016-07-01   2019-12-31
+  FTSE100        UK                 24       1,134   2014-01-01   2018-06-30
+   1 https://github.com/fulifeng/Adv-ALSTM
+
+
+
+
+Table 3: Generating a feature vector z𝑢𝑡 of stock 𝑢 at day 𝑡.                            (a) 2015-10-01                         (b) 2015-10-30
+adj_close𝑡 represents an adjusted closing price preserving the
+continuity of prices regardless of stock splits.
+                                                                               Figure 3: The attention scores between stocks, generated by
+                                                                               DTML for the ACL18 dataset. The stocks are ordered by the
+       Features           Calculation
+                                                                                                       Í
+                                                                               influence score 𝑓 (𝑢) = 𝑖 𝑆𝑖𝑢 . Each matrix S is divided into
+       𝑧 open             𝑧 open = open𝑡 /close𝑡 − 1                           four regions; the region C shows that a few stocks have large
+       𝑧 high             𝑧 high = high𝑡 /close𝑡 − 1                           influence to the other stocks, while the region B shows that
+       𝑧 low              𝑧 low = low𝑡 /close𝑡 − 1                             most stocks rely on the predictions for the other stocks.
+       𝑧 close            𝑧 close = close𝑡 /close𝑡 −1 − 1
+       𝑧 adj_close        𝑧 adj_close = adj_close𝑡 /adj_close𝑡 −1 − 1
+       𝑧𝑑5 , 𝑧𝑑10                       Í𝑘
+                                         𝑖=0 adj_close𝑡 −𝑖
+                                                                               different sizes, which is defined as follows:
+       𝑧𝑑15 , 𝑧𝑑20        e.g., 𝑧𝑑𝑘 =                        −1
+                                         𝑘 ·adj_close𝑡
+       𝑧𝑑25 , 𝑧𝑑30                                                                                        𝑡𝑝 × 𝑡𝑛 − 𝑓 𝑝 × 𝑓 𝑛
+                                                                                             p                                              ,     (12)
+                                                                                                 (𝑡𝑝 + 𝑓 𝑝)(𝑡𝑝 + 𝑓 𝑛)(𝑡𝑛 + 𝑓 𝑝)(𝑡𝑛 + 𝑓 𝑛)
+
+day 𝑡, we aim to predict the price movement at the next day as                 where 𝑡𝑝, 𝑡𝑛, 𝑓 𝑝, and 𝑓 𝑛 represent the true positives, true negatives,
+either rise (𝑦𝑖 = 1) or fall (𝑦𝑖 = 0), as in [9, 31].                          false positives, and false negatives on test examples, respectively.
+   Feature Vectors. We generate a feature vector z𝑢𝑡 that describes               Hyperparameters. We search the hyperparameters of DTML
+the trend of stock 𝑢 at day 𝑡 as in [9]. The features that we use are          as follows: the window size 𝑤 in {10, 15}, the market context weight
+shown in Table 3. 𝑧 open , 𝑧 high , and 𝑧 low represent the relative values    𝛽 in {0.01, 0.1, 1}, the hidden layer size ℎ in {64, 128}, the number
+of the opening, the highest, and the lowest prices compared to the             of epochs in {100, 200}, and the learning rate in {0.001, 0.0001}. We
+closing price of the day, respectively. 𝑧 close and 𝑧 adj_close represent      set the strength 𝜆 of selective regularization to 1 and the dropout
+the relative values of the closing and the adjusted closing prices             rate to 0.15. We use the Adam optimizer [14] for the training with
+compared with day 𝑡 − 1, respectively. 𝑧𝑑𝑘 represents a long-term              the early stopping by the validation accuracy. For competitors, we
+trend of the adjusted closing prices during the previous 𝑘 days.               use the default settings in their public implementations.
+   Competitors. We compare DTML with the following baselines
+for stock movement prediction.
+                                                                               4.2    Prediction Accuracy (Q1)
+    • LSTM [24] is the simplest baseline for stock movement pre-               Table 1 compares the accuracy of our DTML and baselines for stock
+      diction, which uses the simple LSTM for prediction.                      movement prediction in the six datasets. DTML achieves the state-
+    • ALSTM [25] represents attention LSTM that correlates mul-                of-the-art accuracy in all datasets with consistent improvements in
+      tiple time steps using a temporal attention mechanism.                   both ACC and MCC over the previous approaches. The improve-
+    • StockNet [31] uses variational autoencoders to encode stock              ment is more significant by MCC, which evaluates the prediction
+      movements as latent probabilistic vectors.                               in a more balanced manner than ACC.
+    • Adv-ALSTM [9] is the previous state-of-the-art model that                   The high accuracy of Adv-ALSTM, the previous state-of-the-art
+      trains ALSTM with adversarial data to improve the robust-                model on our datasets, is made by improving the robustness via
+      ness of stock movement prediction.                                       adversarial training. DTML achieves the same objective by correlat-
+   Evaluation. We run 10 experiments with different random seeds               ing different stocks; the stock correlations act as a regularizer that
+in [0, 9], and report the average and standard deviation. We evaluate          restrict predictions from being random and noisy. Our context ag-
+the result of stock movement prediction by two metrics: accuracy               gregation strengthens this regularization by considering the market
+(ACC) and the Matthews correlation coefficient (MCC) [31]. ACC                 movement, which is more stable than individual stock prices. As a
+is the ratio of correct predictions over all test examples. MCC is             result, DTML outperforms Adv-ALSTM with better generalization,
+a balanced metric that can be used even if the two classes have                showing the highest accuracy in all datasets.
+       (a) Amazon (AMZN)                  (b) Google (GOOG)
+                                                                         Figure 5: The temporal attention scores generated by DTML
+Figure 4: The attention scores for AMZN and GOOG learned                 for Google (GOOG) in the ACL18 dataset. The green and the
+by DTML in the ACL18 dataset. The scores change smoothly                 red circles denote important and unimportant dates, respec-
+over time, adapting to the price movement at each moment.                tively Important dates are used actively in the future predic-
+We annotate the top five correlations at each matrix.                    tions as shown by the large scores.
+
+
+4.3     Investment Simulation (Q2)                                       where the values represent the influence scores.
+We simulate actual investment using the predictions of models in            We also visualize the attention scores between stocks in Figure 4
+Figure 1. At the end of each day, we rebalance our portfolio using       with respect to Amazon (AMZN) and Google (GOOG). The scores
+top three stocks with the highest rise probability. We also visualize    represent how much AMZN and GOOG consider the other stocks
+the market indices as baselines: SNP500 is used for the ACL18 and        at each moment as a weight vector that sums to one. We have two
+KDD17 datasets, where the original data have no index information.       observations from the figures. First, the attention scores change
+DTML makes up to 13.8%p higher profits than the best competitors,        smoothly over time, showing a temporal locality between adjacent
+resulting in the annualized return of up to 44.4% (in NI225).            dates. This is natural, because the property of a stock for calculating
+   LSTM and Adv-ALSTM experience the sudden drops of portfolio           its correlation does not change instantly at a single moment. Sec-
+values in ACL18, NDX100, and FTSE100. This makes the predictions         ond, strong correlations with other stocks are observed at certain
+of such models unreliable, even though a high profit is observed at      moments. The predictions at such moments use the movements of
+a few moments during the investment; one needs to manually stop          other stocks as the main information, which is not available by the
+the investment if the portfolio reaches a certain value to avoid such    previous models for individual predictions.
+drops. This is because they ignore the correlations between stocks          Figure 5 shows the temporal attention scores generated by the
+and are vulnerable to the randomness of stock prices. DTML makes         attention LSTM of DTML for Google (GOOG). Each entry with the
+consistent and reliable predictions through the multi-level contexts     source date 𝑖 and the target date 𝑗 represents how much influence
+and stock correlations that utilize the overall movement of market,      date 𝑖 makes to the prediction at date 𝑗; this is the temporal version
+resulting in superior profits. The difference is shown well in CSI300,   of the stock attention matrix S. Green circles represent large atten-
+where the baselines end up with the portfolio values smaller than 1      tion scores that are preserved for future steps. On the other hand,
+which means a negative profit, while DTML makes 11.1% profit in          the red circles represent unimportant dates; they are not selected
+the same period, which is 10.3%p higher than the index.                  as the evidence of future predictions. This demonstrates the ability
+                                                                         of DTML to attend to important observations for each prediction,
+4.4     Interpreting Attention Maps (Q3)                                 not just for different stocks, but for previous time steps.
+Figure 3 visualizes the attention map S of Equation (7), learned by
+                                                                         4.5     Ablation Study (Q4)
+DTML for the ACL18 dataset. Each entry 𝑆 𝑗𝑖 represents the amount
+of influence that stock 𝑖 gives to stock 𝑗. We reorder the stocks by     We compare the accuracy of DTML and its variants where each of
+                             Í
+the influence score 𝑓 (𝑢) = 𝑗 𝑆 𝑗𝑢 to compare the overall influence      the three main modules is removed in Table 4:
+of stocks. The figure shows that a few stocks have large influence             • DTML-TA: DTML without the temporal attention (TA)
+to the market, leading the prediction at each prediction moment;               • DTML-SA: DTML without the stock attention (SA)
+this supports our motivation that capturing dynamic correlations is            • DTML-MC: DTML without the market contexts (MC)
+essential for modeling accurate relationships between stocks. The              • DTML-TA-SA-MC: DTML without TA, SA, and MC
+list of most influential stocks keeps changing as follows:                  Each module improves the prediction accuracy, and DTML hav-
+      • 2015-10-01: DHR (1.91), DIS (1.83), and WFC (1.71)               ing all three modules produces the best accuracy. We observe that
+      • 2015-10-30: PG (1.61), JPM (1.50), and CHTR (1.33)               the attention modules TA and SA are more important than MC, as
+Table 4: An ablation study of DTML on ACL18. TA, SA, and                                [7] Daizong Ding, Mi Zhang, Xudong Pan, Min Yang, and Xiangnan He. 2019. Mod-
+MC represent the temporal attention, stock attention, and                                   eling Extreme Events in Time Series Prediction. In KDD.
+                                                                                        [8] Qianggang Ding, Sifan Wu, Hao Sun, Jiadong Guo, and Jian Guo. 2020. Hier-
+multi-level context, respectively. Each module improves the                                 archical Multi-Scale Gaussian Transformer for Stock Movement Prediction. In
+accuracy, and DTML performs the best with all modules.                                      IJCAI.
+                                                                                        [9] Fuli Feng, Huimin Chen, Xiangnan He, Ji Ding, Maosong Sun, and Tat-Seng
+                                                                                            Chua. 2019. Enhancing Stock Movement Prediction with Adversarial Training.
+     Model                             ACC                     MCC                          In IJCAI.
+                                                                                       [10] Michael Hagenau, Michael Liebmann, and Dirk Neumann. 2013. Automated news
+     DTML-TA-SA-MC              0.5349 ± 0.0140          0.0828 ± 0.0246                    reading: Stock price prediction based on financial news using context-capturing
+     DTML-TA                    0.5574 ± 0.0163          0.1387 ± 0.0334                    features. Decis. Support Syst. 55, 3 (2013), 685–697.
+                                                                                       [11] Sepp Hochreiter and Jürgen Schmidhuber. 1997. Long Short-Term Memory.
+     DTML-SA                    0.5622 ± 0.0153          0.1453 ± 0.0205                    Neural Computation 9, 8 (1997), 1735–1780.
+     DTML-MC                    0.5724 ± 0.0177          0.1856 ± 0.0313               [12] Ziniu Hu, Weiqing Liu, Jiang Bian, Xuanzhe Liu, and Tie-Yan Liu. 2018. Listening
+                                                                                            to Chaotic Whispers: A Deep Learning Framework for News-oriented Stock
+     DTML                      0.5744 ± 0.0194          0.1910 ± 0.0315                     Trend Prediction. In WSDM.
+                                                                                       [13] Joshi Kalyani, H. N. Bharathi, and Rao Jyothi. 2016. Stock trend prediction using
+                                                                                            news sentiment analysis. CoRR abs/1607.01958 (2016). arXiv:1607.01958
+                                                                                       [14] Diederik P. Kingma and Jimmy Ba. 2015. Adam: A Method for Stochastic Opti-
+                                                                                            mization. In ICLR.
+they determine the amount of information that DTML can utilize                         [15] Chang Li, Dongjin Song, and Dacheng Tao. 2019. Multi-task Recurrent Neural
+at each prediction; TA provides the information of previous time                            Networks and Higher-order Markov Random Fields for Stock Price Movement
+                                                                                            Prediction. In KDD.
+steps, and SA provides the information of other stocks. MC works                       [16] Hao Li, Yanyan Shen, and Yanmin Zhu. 2018. Stock Price Prediction Using
+as a supportive module on top of the other modules, improving the                           Attention-based Multi-Input LSTM. In ACML.
+consistency of stock attention by incorporating the movement of                        [17] Shiyang Li, Xiaoyong Jin, Yao Xuan, Xiyou Zhou, Wenhu Chen, Yu-Xiang Wang,
+                                                                                            and Xifeng Yan. 2019. Enhancing the Locality and Breaking the Memory Bottle-
+market in the form of multi-level context vectors.                                          neck of Transformer on Time Series Forecasting. In NeurIPS. 5244–5254.
+                                                                                       [18] Wei Li, Ruihan Bao, Keiko Harimoto, Deli Chen, Jingjing Xu, and Qi Su. 2020.
+                                                                                            Modeling the Stock Relation with Graph Network for Overnight Stock Movement
+5    CONCLUSION                                                                             Prediction. In IJCAI.
+We propose DTML, a novel framework for stock movement predic-                          [19] Zhige Li, Derek Yang, Li Zhao, Jiang Bian, Tao Qin, and Tie-Yan Liu. 2019. Indi-
+                                                                                            vidualized Indicator for All: Stock-wise Technical Indicator Optimization with
+tion, which efficiently correlates multiple stocks without any prior                        Stock Embedding. In KDD.
+knowledge. DTML consists of three main steps: a) extracting stock                      [20] Guang Liu, Yuzhao Mao, Qi Sun, Hailong Huang, Weiguo Gao, Xuan Li, Jianping
+contexts from multivariate features by the temporal attention, b)                           Shen, Ruifan Li, and Xiaojie Wang. 2020. Multi-scale Two-way Deep Neural
+                                                                                            Network for Stock Trend Prediction. In IJCAI.
+generating multi-level contexts using a global market context, and                     [21] Qikai Liu, Xiang Cheng, Sen Su, and Shuguang Zhu. 2018. Hierarchical Comple-
+c) learning dynamic stock correlations using the transformer en-                            mentary Attention Network for Predicting Stock Price Movements with News.
+                                                                                            In CIKM.
+coder. DTML achieves the state-of-the-art accuracy on six datasets                     [22] Saloni Mohan, Sahitya Mullapudi, Sudheer Sammeta, Parag Vijayvergia, and
+for stock movement prediction, which are collected from various                             David C. Anastasiu. 2019. Stock Price Prediction Using News Sentiment Analysis.
+stock markets of US, China, Japan, and UK, improving the accuracy                           In BigDataService.
+                                                                                       [23] Kihwan Nam and NohYoon Seong. 2019. Financial news-based stock movement
+and the Matthews correlation coefficients of the best competitors                           prediction using causality analysis of influence in the Korean stock market. Decis.
+up to 3.6 and 10.8 points, respectively. DTML makes up to 13.8%                             Support Syst. 117 (2019), 100–112.
+higher profits than the previous state-of-the-art models, resulting in                 [24] David M. Q. Nelson, Adriano C. M. Pereira, and Renato A. de Oliveira. 2017. Stock
+                                                                                            market’s price movement prediction with LSTM neural networks. In IJCNN.
+annualized returns of up to 44.4%. In addition, the learned attention                  [25] Yao Qin, Dongjin Song, Haifeng Chen, Wei Cheng, Guofei Jiang, and Garrison W.
+maps give novel insights on stock markets about the relationships                           Cottrell. 2017. A Dual-Stage Attention-Based Recurrent Neural Network for
+                                                                                            Time Series Prediction. In IJCAI.
+between stocks. Future works include extending DTML to consider                        [26] Nitish Srivastava, Geoffrey E. Hinton, Alex Krizhevsky, Ilya Sutskever, and Ruslan
+diverse global features along with local market features.                                   Salakhutdinov. 2014. Dropout: a simple way to prevent neural networks from
+                                                                                            overfitting. J. Mach. Learn. Res. 15, 1 (2014), 1929–1958.
+                                                                                       [27] Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones,
+ACKNOWLEDGMENTS                                                                             Aidan N. Gomez, Lukasz Kaiser, and Illia Polosukhin. 2017. Attention is All
+This work is supported by DeepTrade Inc. U Kang is the correspond-                          you Need. In NIPS.
+                                                                                       [28] Jia Wang, Tong Sun, Benyuan Liu, Yu Cao, and Hongwei Zhu. 2019. CLVSA:
+ing author.                                                                                 A Convolutional LSTM Based Variational Sequence-to-Sequence Model with
+                                                                                            Attention for Predicting Trends of Financial Markets. In IJCAI.
+                                                                                       [29] Jingyuan Wang, Yang Zhang, Ke Tang, Junjie Wu, and Zhang Xiong. 2019. Al-
+REFERENCES                                                                                  phaStock: A Buying-Winners-and-Selling-Losers Investment Strategy using In-
+ [1] Lei Jimmy Ba, Jamie Ryan Kiros, and Geoffrey E. Hinton. 2016. Layer Normaliza-         terpretable Deep Reinforcement Attention Networks. In KDD.
+     tion. CoRR abs/1607.06450 (2016). arXiv:1607.06450                                [30] Zonghan Wu, Shirui Pan, Guodong Long, Jing Jiang, Xiaojun Chang, and Chengqi
+ [2] Dzmitry Bahdanau, Kyunghyun Cho, and Yoshua Bengio. 2015. Neural Machine               Zhang. 2020. Connecting the Dots: Multivariate Time Series Forecasting with
+     Translation by Jointly Learning to Align and Translate. In ICLR.                       Graph Neural Networks. In KDD. ACM, 753–763.
+ [3] BS Bini and Tessy Mathew. 2016. Clustering and regression techniques for stock    [31] Yumo Xu and Shay B. Cohen. 2018. Stock Movement Prediction from Tweets and
+     prediction. Procedia Technology 24 (2016), 1248–1255.                                  Historical Prices. In ACL. Association for Computational Linguistics, 1970–1979.
+ [4] Defu Cao, Yujing Wang, Juanyong Duan, Ce Zhang, Xia Zhu, Congrui Huang,           [32] Jaemin Yoo, Hyunsik Jeon, and U Kang. 2019. Belief Propagation Network for
+     Yunhai Tong, Bixiong Xu, Jing Bai, Jie Tong, and Qi Zhang. 2020. Spectral              Hard Inductive Semi-Supervised Learning. In IJCAI. ijcai.org, 4178–4184.
+     Temporal Graph Neural Network for Multivariate Time-series Forecasting. In        [33] Jaemin Yoo and U Kang. 2021. Attention-Based Autoregression for Accurate and
+     NeurIPS.                                                                               Efficient Multivariate Time Series Forecasting. In SDM. SIAM, 531–539.
+ [5] Chi Chen, Li Zhao, Jiang Bian, Chunxiao Xing, and Tie-Yan Liu. 2019. Investment   [34] Chen Zhang, Yijun Wang, Can Chen, Changying Du, Hongzhi Yin, and Hao
+     Behaviors Can Tell What Inside: Exploring Stock Intrinsic Properties for Stock         Wang. 2018. StockAssIstant: A Stock AI Assistant for Reliability Modeling of
+     Trend Prediction. In KDD.                                                              Stock Comments. In KDD.
+ [6] Jacob Devlin, Ming-Wei Chang, Kenton Lee, and Kristina Toutanova. 2019. BERT:     [35] Liheng Zhang, Charu C. Aggarwal, and Guo-Jun Qi. 2017. Stock Price Prediction
+     Pre-training of Deep Bidirectional Transformers for Language Understanding. In         via Discovering Multi-Frequency Trading Patterns. In KDD.
+     NAACL-HLT.
+

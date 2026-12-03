@@ -103,10 +103,37 @@ fail in a way none of them names; say so when it does.
 - Name each place it does not map, for example views whose signal is spread thinly over
   thousands of features, or whether a fixed feature budget or a per-feature importance
   means anything for a view.
+- Before any code, and before answering any question about source, views, models or
+  metric: check that the published results can be reproduced inside the framework
+  Adelaide named (the screen ledger, her 5 outer folds, her experimental setup), by
+  opening the authors' code and the framework's code. If they cannot, that is the first
+  sentence of the reply, with what the framework runs and what the authors ran side by
+  side, and nothing is built until Adelaide decides. Copy the authors' models and
+  inputs as they are; never put in something that fits the framework in their place.
+  RoBo6, 2026-12-02: every published score comes from a network trained on the raw
+  10 Hz grid, and the framework has no place to run one. This was in the code that was
+  read, was not said, and a build was started.
 
 ### 1. Source
 
 Do we have a proper source? Is it right, and are we following it as closely as we can?
+
+Step 1 is tracing the whole process, from the raw measurements to each published model's
+input. Adelaide, 2026-12-01: "THIS IS WHAT STEP 1 SHOULD HAVE BEEN". Intake is followed
+by implementation and testing, and both need this record. Adelaide, 2026-12-01: "that
+implementation needs this kind of information. In a subsequent step I discuss views,
+those need to take that into account."
+- Read the source code in the order the data passes through it, every file, not a search
+  for terms or a look at small pieces. This covers the data provider's processing, the
+  dataset authors' build code, their loader, and each published model's own input code.
+- For each step, write down: what is computed, by whom (the data provider, the dataset's
+  authors, or the model code), and the file and function that does it.
+- Write down every place the data is changed before a model sees it: missing values,
+  padding, cutting to a fixed length, resampling, rescaling, filtering samples out, and
+  anything computed from the data and stored beside it.
+- Write down how each published model treats missing values and padding. The view code
+  written later must account for each of these; step 5 starts from this record.
+- Explain each step in plain words, for a reader who has never seen data from this field.
 - Where the original code came from, with the published paper and table it reproduces.
 - What we change from it, and why. Examples: seeding the random numbers, a different split.
 - How the dataset becomes KIRBy input, decided here: one row, the label, the tasks, the
@@ -161,6 +188,8 @@ source chose them another way (for example on a fixed set of validation rows).
 The manual research step. It starts from the literature review,
 `~/Downloads/<dataset>.md`. Build a starting set of views large enough for the method to
 work. Nothing is built until this step is done.
+- Each view says how it treats the missing values, padding and rescaling recorded in
+  step 1.
 - Views are listed in two groups: full views, and augmented features. Adelaide,
   2026-11-20: "views need to distinguish between full views and augmented features".
 
@@ -482,7 +511,44 @@ Adelaide 2026-11-20: "I agree with your proposal in 4".
 
 38 full views drafted from the research file; no augmented features. Not discussed yet.
 
-## Part 5. Finance datasets (started 2026-12-01)
+## Part 5. UCR Crop (Middlehurst, Schäfer and Bagnall 2024, tsc-bakeoff-2024)
+
+### 1. Source
+
+- Code and results: github.com/time-series-machine-learning/tsc-bakeoff-2024, commit 779ee0c;
+  settings in `set_bakeoff_classifier.py`. Paper: Bake off redux, Data Mining and Knowledge
+  Discovery 38:1958–2031 (2024). The paper prints no Crop row; Crop's scores are in
+  `results/<category>/<classifier>_accuracy.csv`, column 0 = the archive's own files.
+- 1NN with Euclidean distance (0.7117) is from the UCR 2018 briefing document, not the bake-off.
+- Script: `tests/experiments/benchmarks/b11_ucr_crop_views.py`. Catch22 (500 trees, 22
+  features), DrCIF, R-STSF and TSF (500 trees) set to the bake-off's values; ROCKET and TSF now
+  compared with their bake-off scores. Adelaide, 2026-12-01: "yes".
+- Changes from the source, approved by Adelaide 2026-12-01:
+  1. aeon 1.3.0 and scikit-learn 1.6.1; the bake-off used aeon 0.6.0 and scikit-learn 1.3.2.
+     "let's keep 1.3.0".
+  2. InceptionTime is a PyTorch copy, matching aeon 0.6.0's settings; the bake-off ran aeon's
+     Keras version. "Keep the coppy".
+- Metric: accuracy. Adelaide, 2026-12-01: "Yea accuracy is good".
+- Seed: 0, the same as the bake-off on the archive's own files.
+- Open: whether Crop maps onto KIRBy.
+
+## Part 6. RoBo6 (Kyselica et al. 2024, kyselica12/RoBo6_Model_Comparison)
+
+### 0. Does the problem map onto KIRBy?
+
+Yes. Adelaide, 2026-12-01: "yes".
+- Laptop re-runs, one run each, accuracy / macro-F1 on 1,404 test curves: Yao 0.6802 /
+  0.6019, Furfaro 0.6346 / 0.5366, Allworth 0.6161 / 0.5124. Each is within 0.02 of the
+  authors' own 10 runs.
+- ResNet20 and Astroconformer need a GPU: one epoch took 372 s and 765 s on the laptop
+  CPU, about 5 and 11 hours per 50-epoch run.
+- Random forest, 500 trees, 3 seeds, the published split, on the stored rotation period
+  plus 6 summaries of the measured brightness: 0.7602 / 0.7502. Best published,
+  Astroconformer: 0.725 / 0.684.
+- Open for step 2: whether one rocket body appears in both train and test. The released
+  files carry no object ID.
+
+## Part 7. Finance datasets (started 2026-12-01)
 
 Nothing here is built or run. No code of any of these datasets has been opened yet beyond
 README files and the papers' score tables.
@@ -492,16 +558,50 @@ README files and the papers' score tables.
 - FI-2010 (order book): going in. Adelaide, 2026-12-01: "2 and 3. Looks good, I definitely
   want to use this".
 - VOLARE (volatility of stocks, FX and futures): going in, same sentence.
-- A dataset of signals predicting stock returns: not decided. Adelaide, 2026-12-01:
-  "slightly unsure about the setup of 1, we'll discuss that now". Candidates:
-  1. MASTER's downloadable CSI300 and CSI800 files (github.com/SJTU-DMTai/MASTER). The
-     README says the paper's scores came from company data the authors can no longer
-     reach, and the downloadable files were rebuilt from github.com/chenditc/investment_data.
-     One model has a score on the downloadable files: MASTER, IC 0.0592 on CSI300, mean of
-     seeds 0 to 4 (`model/performance.xlsx`).
-  2. Qlib's CSI300 benchmark table (github.com/microsoft/qlib, examples/benchmarks). Each
-     model in the table has a config file in the repository. Whether today's community
-     data reproduces the table's scores is not checked.
+- MASTER's downloadable CSI300 and CSI800 files (signals predicting stock returns,
+  github.com/SJTU-DMTai/MASTER): going in. Adelaide, 2026-12-01: "Okay then add MASTER
+  into the intake steps".
+  - The README says the paper's Table 1 scores came from company data the authors can no
+    longer reach. The downloadable files were rebuilt from
+    github.com/chenditc/investment_data. So the paper's Table 1 is not a comparison for
+    these files.
+  - Scores on the downloadable files, IC on the CSI300 test days (2020 Q3 to 2022 Q4):
+    MASTER 0.0592, seeds 0 to 4 (`model/performance.xlsx` in the repository); MASTER
+    0.058, 5 seeds (Guo 2026, arXiv 2609.08106, no code link); MASTER 0.0613, 3 seeds
+    (github.com/David-M-Johnson/deep_learning_final_project). CSI800: MASTER 0.0480
+    (repository), 0.047 over 10 seeds (Guo 2026).
+  - StockMamba (Mathematics 2026, doi 10.3390/math14111859), 5 seeds, MASTER's split and
+    features, data "through the Qlib platform" (not stated to be MASTER's files), code on
+    request only. IC on CSI300 / CSI800: XGBoost 0.049 / 0.044; LightGBM 0.052 / 0.047;
+    LSTM 0.040 / 0.035; GRU 0.045 / 0.040; Transformer 0.048 / 0.042; HIST 0.053 / 0.048;
+    DTML 0.050 / 0.045; MASTER 0.058 / 0.052; StockMamba 0.065 / 0.059.
+  - Issue 27 of the MASTER repository: a user reports the CSI800 training file has about
+    200 stocks per day before 2012. Not checked on the files.
+  - Not checked: whether running the repository's code reproduces 0.0592.
+  - Qlib's CSI300 benchmark table (github.com/microsoft/qlib, examples/benchmarks) is a
+    second candidate for the same kind of data. Not decided.
+- Daily stock prices from yfinance: going in. Adelaide, 2026-12-02: "yfinance daily data,
+  that can be one of them". Her earlier sentence on the idea: "I should be able to look at
+  more recent stocks. And use basic trading strategies. No formal benchmark but it's such a
+  well-known problem I might as well".
+  - No published score exists for this dataset. Point 2 of the dataset checklist (a
+    published score per test set) is not met; her sentence above accepts that.
+  - Open, hers to set: which stocks, which years, the prediction target, the trading
+    strategy.
+  - With one or a few stocks the samples are days of those stocks. IC needs many stocks
+    per day, so IC does not apply to this dataset.
+  - Scope, Adelaide 2026-12-02: "I was planning on looking at one or a small subset of
+    stocks"; "I'm not building a giant portfolio or looking at changing funds".
+  - To check before step 0: yfinance's adjusted prices change when re-downloaded, so one
+    download must be saved and used throughout.
+- FI-2010 is high-frequency data (limit order book, every update, 10 trading days). MASTER
+  and yfinance are daily data.
+- Metrics, Adelaide 2026-12-02: "each of these datasets needs an error/accuracy measurement
+  for the prediction". Other metrics (score of a no-model rule, Sharpe ratio of a simple
+  strategy, IC) not decided.
+- Not signed off: Qlib CSI300, corporate bond returns, electricity prices, Duke realised
+  volatility, the option panel, the Shenzhen 2019 order book set. Adelaide, 2026-12-02: "I
+  haven't signed off on those 7".
 
 ### 0. Does the problem map onto KIRBy?
 
@@ -533,11 +633,11 @@ VOLARE: approved by the same sentence. Flags:
 
 ### Work to do, as Adelaide listed it on 2026-12-01
 
-In order. Items 2 to 6 wait on item 1. Her words: "The whole thing will require a
+In order. Her words: "The whole thing will require a
 workflow, but after we discuss what to do with MASTER's CSI300 files and if they are
 viable for this setup."
 
-1. Decide the signals dataset (the candidates above).
+1. Done 2026-12-01: MASTER's files go in.
 2. For each dataset going in: write step 6. Record that the dataset is going in
    (NEW_DATASETS.md, and DECISIONS.md "New datasets"). Copy the published score table and
    verify every score at its source, online. Open the authors' code and check that the
@@ -556,23 +656,5 @@ nothing". More finance datasets depend on what her Oxford login to WRDS holds: C
 (Gu, Kelly and Xiu's stock return benchmark), LOBSTER (LOBCAST's second order book
 benchmark), OptionMetrics (options). Not checked.
 
-## Part 5. UCR Crop (Middlehurst, Schäfer and Bagnall 2024, tsc-bakeoff-2024)
-
-### 1. Source
-
-- Code and results: github.com/time-series-machine-learning/tsc-bakeoff-2024, commit 779ee0c;
-  settings in `set_bakeoff_classifier.py`. Paper: Bake off redux, Data Mining and Knowledge
-  Discovery 38:1958–2031 (2024). The paper prints no Crop row; Crop's scores are in
-  `results/<category>/<classifier>_accuracy.csv`, column 0 = the archive's own files.
-- 1NN with Euclidean distance (0.7117) is from the UCR 2018 briefing document, not the bake-off.
-- Script: `tests/experiments/benchmarks/b11_ucr_crop_views.py`. Catch22 (500 trees, 22
-  features), DrCIF, R-STSF and TSF (500 trees) set to the bake-off's values; ROCKET and TSF now
-  compared with their bake-off scores. Adelaide, 2026-12-01: "yes".
-- Changes from the source, approved by Adelaide 2026-12-01:
-  1. aeon 1.3.0 and scikit-learn 1.6.1; the bake-off used aeon 0.6.0 and scikit-learn 1.3.2.
-     "let's keep 1.3.0".
-  2. InceptionTime is a PyTorch copy, matching aeon 0.6.0's settings; the bake-off ran aeon's
-     Keras version. "Keep the coppy".
-- Metric: accuracy. Adelaide, 2026-12-01: "Yea accuracy is good".
-- Seed: 0, the same as the bake-off on the archive's own files.
-- Open: whether Crop maps onto KIRBy.
+Candidates searched and not chosen: `finance_search_summary.md` (short) and
+`finance_search_2026-12-02.json` (full records), both in this folder.

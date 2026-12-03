@@ -1,0 +1,698 @@
+                                            The Canonical Interval Forest (CIF) Classifier for
+                                                      Time Series Classification
+                                                      Matthew Middlehurst                              James Large                            Anthony Bagnall
+                                                 School of Computing Sciences                School of Computing Sciences              School of Computing Sciences
+                                                   University of East Anglia                   University of East Anglia                 University of East Anglia
+                                                   Norwich, United Kingdom                     Norwich, United Kingdom                   Norwich, United Kingdom
+
+
+
+                                                                                                                   Three algorithms proposed subsequent to this evaluation
+
+
+
+
+arXiv:2008.09172v1 [cs.LG] 20 Aug 2020
+                                            Abstract—Time series classification (TSC) is home to a number
+                                         of algorithm groups that utilise different kinds of discriminatory     have significantly higher accuracy than all of those evaluated
+                                         patterns. One of these groups describes classifiers that predict       in [1] and can claim to be among the state of the art for
+                                         using phase dependant intervals. The time series forest (TSF)
+                                         classifier is one of the most well known interval methods, and         general-purpose TSC. These algorithms also represent the
+                                         has demonstrated strong performance as well as relative speed          best of three alternative approaches to leveraging different
+                                         in training and predictions. However, recent advances in other         representations for TSC. The hierarchical vote collective of
+                                         approaches have left TSF behind. TSF originally summarises             transformation-based ensembles (HIVE-COTE) [2] encapsu-
+                                         intervals using three simple summary statistics. The ‘catch22’         lates representations within modules containing algorithm(s)
+                                         feature set of 22 time series features was recently proposed to
+                                         aid time series analysis through a concise set of diverse and          based on a single representation, then ensembles over these
+                                         informative descriptive characteristics. We propose combining          distinct modules. The time series combination of hetero-
+                                         TSF and catch22 to form a new classifier, the Canonical Interval       geneous and integrated embeddings forest (TS-CHIEF) [3]
+                                         Forest (CIF). We outline additional enhancements to the training       embeds multiple representations within the nodes of a decision
+                                         procedure, and extend the classifier to include multivariate           tree, then ensembles many trees in a way similar to random
+                                         classification capabilities. We demonstrate a large and significant
+                                         improvement in accuracy over both TSF and catch22, and show it         forest. Thirdly, a bespoke representation for the dataset can be
+                                         to be on par with top performers from other algorithmic classes.       learned through deep learning approaches which have gained
+                                         By upgrading the interval-based component from TSF to CIF, we          in popularity recently within TSC research. InceptionTime [4],
+                                         also demonstrate a significant improvement in the hierarchical         an ensemble of randomly initialised ResNet-style networks
+                                         vote collective of transformation-based ensembles (HIVE-COTE)          with Inception modules, is currently the strongest of these.
+                                         that combines different time series representations. HIVE-COTE
+                                         using CIF is significantly more accurate on the UCR archive than          Our aim is to advance state of the art in TSC by improving
+                                         any other classifier we are aware of and represents a new state        one component of HIVE-COTE. HIVE-COTE consists of five
+                                         of the art for TSC.                                                    modules, each of which represents the best in class (at the time
+                                            Index Terms—Time series, Classification, Ensembles, HIVE-           of publication in 2017) for the five different representations
+                                         COTE, Multivariate                                                     proposed in [1]. Our focus is on interval-based classifiers. This
+                                                                                                                class of algorithms derive features of series from randomly
+                                                                I. I NTRODUCTION                                selected, but constant over series, intervals. Through taking
+                                                                                                                multiple intervals and randomisation, interval-based classifiers
+                                            Time series classification (TSC) has experienced a rapid            are able to mitigate against regions of series that may confound
+                                         algorithmic advancement in predictive performance over the             other algorithms due to, for example, high noise or constancy.
+                                         last decade. Prior to this, the one nearest neighbour with             These classifiers perform best when the particular location in
+                                         dynamic time warping distance classifier, with warping win-            time of discriminatory features is important for class mem-
+                                         dow set through cross validation (DTWCV), was considered               bership. An example of this is shown in the EthanolLevel
+                                         the gold standard benchmark and difficult to beat. However,            problem presented in Figure 1. This describes the visible-
+                                         a wide scale survey and evaluation of TSC literature [1]               near infrared spectra of suspect spirits, where in this case the
+                                         found a number of classifiers able to significantly improve            aim is to predict the concentration of ethanol in the sample.
+                                         on DTWCV, and formed a taxonomy of similar approaches                  Based on the resonances of ethanol around these ranges, a
+                                         based on representations of discriminatory features. This tax-         human expert would know to look at a particular interval of
+                                         onomy grouped algorithms into categories based on the rep-             wavelengths. While the noise in the center would confound
+                                         resentations: distance-based; shapelet-based; dictionary-based;        whole series methods such as DTWCV, interval methods can
+                                         frequency-based; and interval-based (more details are provided         better extract and summarise the discriminatory subseries. If
+                                         in Section II).                                                        we were to label the samples according to other factors, such
+                                                                                                                as the presence of artificial caramel colouring, a different
+                                           This work is supported by the UK Engineering and Physical Sciences
+                                         Research Council (EPSRC) iCASE award T206188 sponsored by British      interval may be appropriate to use.
+                                         Telecom.                                                                  Time series forest (TSF) [5] was an early example of an
+                                                                                     code and results are available on the accompanying website.
+                                                                                        The rest of this paper is structured as follows. Section II
+                                                                                     provides a technical background to TSC and related algo-
+                                                                                     rithms. Section III explains the changes made to TSF in order
+                                                                                     to include catch22 features and form CIF, and Section IV
+                                                                                     describes our experimental methodology. Section V describes
+                                                                                     the results of investigations into the improvements made both
+                                                                                     by CIF over TSF, and to HIVE-COTE with CIF’s inclusion
+                                                                                     over TSF. In Section VI we compare the time and space
+                                                                                     complexity of a range of classifiers and describe how CIF
+                                                                                     can be used to aid interpretability and practical usage. We
+                                                                                     demonstrate the utility of CIF with a case study using data
+Fig. 1. Time series from the EthanolLevel dataset. While the middle portion          not currently in the UCR archive in Section VII. Finally, in
+(visible light wavelengths) contains the greatest variation, a particular interval
+(into the near infrared) contains the most discriminatory information for            Section VIII we conclude and discuss future work.
+ethanol concentration. An interval-based classifier may be able to compensate
+for the confounding effect of the visible spectrum.                                                II. T IME S ERIES C LASSIFICATION
+                                                                                        A time series is an ordered vector of continuous values
+interval-based forest of trees ensemble for TSC. TSF has                             that is typically taken over fixed intervals of time, but may
+been shown to be significantly better than DTWCV [1], and                            be representative of other ordered data, e.g. an image out-
+represents the interval-based group of algorithms in HIVE-                           line. An instance (X, y) is a collection of d time series x
+COTE. It has a number of secondary desirable properties it                           with measurements at m time points (x1 , . . . , xm ) and an
+holds common with random forests: TSF is very fast to train;                         associated class label y. A dataset is a list of n instances,
+it is robust to parameter settings, with parameter tuning having                     T = {(X1 , y1 ), . . . , (Xn , yn )}. Given a labelled dataset the
+no significant overall effect; and the trained forest can be                         objective of a TSC classifier is to predict the class of new input
+post-processed to extract the importance of different intervals                      time series using models derived during training. We consider
+towards classification [5] - a useful tool for interpreting the                      the problem of univariate, equal length series in our main
+model. However, TSF is, on average, the weakest classifier in                        results. To demonstrate the robustness of CIF, however, we
+the HIVE-COTE ensemble in terms of predictive power.                                 show results for a range of multivariate datasets and examine
+    TSF works on only three basic summary stats for each                             an unequal length problem as a case study.
+interval: the mean; standard deviation; and slope. Recently,
+a set of 22 features, the canonical time-series characteristics                      A. Current State of the Art
+(catch22) [6], have been proposed as good primitive summary                             There have been significant recent advances in time series
+measures for time series. These features cover a diverse range                       classification. Space restrictions mean we can give only the
+of concepts and are relatively quick to process. However, by                         briefest of summaries of this work.
+themselves they are not particularly useful for classification                          Distance-based classifiers use time series specific dis-
+when applied as a transform to the whole series. The resulting                       tance functions as the basis of classification. Proximity forest
+classifier with a random forest of 500 trees built on the                            (PF) [8] is a classifier that constructs an ensemble of trees built
+transform is not significantly better than DTWCV.                                    on a randomised selection of time series distance functions. It
+    Our primary contribution is to describe an algorithm for                         is currently the most accurate distance based approach, beating
+embedding catch22 features in an adaptation of TSF. This new                         the previous best, the Elastic Ensemble [9].
+classifier, the Canonical Interval Forest (CIF) is significantly                        Dictionary-based classifiers use sliding windows and dis-
+more accurate than TSF; it is not significantly worse than the                       cretisation to find words in a time series, then classify based
+best recently proposed algorithms based on a single represen-                        on the distribution of these words. WEASEL [10] and S-
+tation; and replacing TSF with CIF in HIVE-COTE results                              BOSS [11] are dictionary based algorithms that have been
+in significant improvement. We present results for HIVE-                             shown to be state of the art for this kind of approach [12]. Both
+COTE with CIF that are significantly better than the best                            are significantly more accurate than the previous best, the Bags
+known alternatives for univariate classification, TS-CHIEF and                       of Symbolic-Fourier-Approximation Symbols (BOSS) [13].
+InceptionTime. We additionally expand CIF for multivariate                              Shapelet-based algorithms use phase independent sub-
+classification, and demonstrate CIF’s strong performance in                          series as the basis for classification. Shapelet transform-based
+this relatively immature domain.                                                     algorithms have historically used full enumeration of the
+    Our secondary contribution, which facilitates the first, is to                   shapelets in the train data. This is unnecessary, and often leads
+provide an evaluation and comparison of eight TSC algorithms                         to over fitting. The shapelet transform classifier (STC) [14]
+described in Section II-A, using the recently expanded UCR                           is a shapelet transform based classifier that operates under a
+archive [7]. These algorithms have been proposed since the                           maximum search time. In one hour of searching per dataset,
+bake off [1]. All the code to do this is open source and all the                     it finds a transform that is not significantly worse than full
+enumeration. STC includes other improvements that make it           This was further pruned down to 4791 candidates by removing
+significantly more accurate than the original transform [15].       features which cannot be calculated on over 80% of datasets.
+   Spectral classifiers use features in the frequency domain.       This failure is caused by characteristics of the data such as
+The most successful of these to date is RISE [16], a tree           repeating values and negative values. A three step process
+ensemble that extracts spectral features from intervals.            was used to further reduce the number of features. For each
+   Interval-based classifiers in the time domain are our focus      feature, a stratified cross-validation was performed over each
+of interest. The time series forest (TSF) [5] is described in       dataset in the UCR archive using a decision tree classifier.
+detail in Section II-B. Two later interval-based algorithms that    Features which performed significantly better than random
+were more complex successors to TSF, the Time Series Bag of         chance (according to the class-balanced accuracy metric) were
+Features [17] and the LSF [18] have been shown to be no more        retained. These significant features were then sorted by their
+accurate than TSF on average, and considerably slower [1].          balanced accuracy, and those below a threshold were removed.
+   The most successful approaches combine these types of fea-       A hierarchical clustering was performed on the correlation
+tures. HIVE-COTE [2] is a meta ensemble of five classifiers,        matrix of the remaining features to remove redundancy. These
+one for each representation: the Elastic Ensemble (EE) [9],         clusters were sorted by balanced accuracy and a single feature
+BOSS [13], STC, RISE and TSF. TS-CHIEF [3] is a tree                was selected from the 22 clusters formed, taking into account
+ensemble that uses a combination of distance, dictionary and        balanced accuracy results, computational efficiency and inter-
+spectral features. Unsurprisingly, deep learning approaches to      pretability.
+time series classification have become very popular. However,          The catch22 features cover a wide range of concepts such
+many deep learning algorithms do not appear to perform that         as basic statistics of time series values, linear correlations,
+well [19], at least on the UCR archive which contains a number      and entropy. The computational complexity for computing the
+of datasets that may be too small for effective deep learning       catch22 features is O(n · m1.16 ) [6], with the exponent on the
+training. The counter-example to this and the best current deep     series length found through computational experiments [6].
+learning classifier is InceptionTime [4].                           For classification, the obvious way to use catch22 is as a
+                                                                    transform prior to building a classifier. The reported results [6]
+B. Time Series Forest (TSF)                                         are found using an decision tree classifier, although the default
+   TSF [5] aims to capture basic summary features from              implementation in code uses a random forest.
+intervals of a time series. For any given time series of length m
+there are m(m − 1)/2 possible intervals that can be extracted.        III. C ANONICAL I NTERVAL F OREST C LASSIFIER (CIF)
+TSF takes a random forest-like approach to sampling these              catch22 summarises time series features very concisely, but
+intervals. For each tree, k intervals are randomly selected,        classifier’s built on catch22 transformation over the whole
+each with a random start position and length. Each interval         series are significantly worse than alternative feature based ap-
+is summarised by the mean, standard deviation and slope, and        proaches. TSF is very fast and provides diversity that improves
+the summaries of each interval are concatenated into a single       HIVE-COTE, but as a stand alone classifier it is significantly
+feature vector of length 3k for each time series. A decision        worse than two HIVE-COTE components, BOSS and STC.
+tree is built on this concatenated feature vector. New cases are    Our research question was whether by replacing the three sim-
+classified using a majority vote of all trees in the forest.        ple summary features used in TSF with the more descriptive
+   The version of TSF used in the bake off [1] employed the         catch22 feature sets we could find a significantly better interval
+random tree used by random forest. However, the decision tree       classifier which in turn could lead to an improvement in HIVE-
+described in [5] has some minor differences to the random           COTE. Our initial approach on the way to forming CIF is to
+tree. It makes no difference in terms of accuracy, but the          simply replace the feature extraction operations with no further
+tree from [5], the time series tree, has advantages in terms        alterations. We call this feature-swapped version ‘hybrid’. The
+of interpretability. The computational complexity of TSF is         feature set changes from f (·) = {mean, stdev, slope} to
+O(nlog(n) · m · r) [5], where r is the number of trees in the       f (·) = {c22f1 , c22f2 , . . . , c22f22 }, where c22fi indicates the
+forest.                                                             ith canonical feature.
+                                                                       Experimentation presented in Section V shows hybrid is
+C. Canonical Time Series Characteristics (catch22)                  significantly more accurate than TSF, but this comes at a
+   catch22 [6] is a set of 22 descriptive features for use in       time overhead. catch22 features are near-linear to compute,
+time series analysis. The motivation for catch22 is to form a       but clearly still more expensive overall than calculating just
+concise and informative subset of the time series features from     the mean, standard deviation and slope. There are also char-
+the 7658 contained in the hctsa toolbox [20]. These features        acteristics of the catch22 features that cause a large time
+could be used in any mining context. However, the process of        overhead for some data. Two features in particular, the positive
+selection of features and the experimentation presented in [6]      and negative ‘DN OutlierInclude’ features, took a very long
+is primarily based on classification with the UCR archive.          time to compute on certain intervals of unnormalised datasets,
+   From the original 7658 hctsa features, 766 features sensitive    which exhibit large absolute value extremes. Because of this,
+to mean and variance were removed due to the fact that the          CIF uses normalised intervals for these two catch22 features.
+majority of the data in the UCR archive have been normalised.       The rest of the features are calculated on the unnormalised
+intervals, as the absolute values within particular intervals can        case for each class, making parameter optimisations difficult.
+hold important discriminatory information for those features             A summary of those of the 112 datasets that are new to the
+that do leverage it acceptably.                                          archive can be found on the accompanying website1 . The UCR
+   We include the three TSF features along with the catch22              archive provides a default split into train and test sets. We
+features in CIF, since evidently for some problems these                 resample each dataset 30 times in a random stratified manner.
+are sufficient by themselves and very cheap to process. We               When presenting the performance of a classifier on a dataset,
+leverage the larger total feature space and inject additional            we use the average score across 30 resamples. However, fold 0
+diversity into the ensemble by randomly sampling the 25                  is always the original provided split for ease of comparison to
+features for each tree. This has the added benefit of improving          other results. The resampling and all classifier parameters are
+time efficiency. By default we set the number of features                seeded by the dataset fold index, and as such all data, results
+subsampled for each a tree, a, to 8. We found this value to              and analysis are reproducible. For our multivariate experiments
+be the smallest well-performing value on average during our              we use the 26 equal length datasets from the UEA multivariate
+exploratory experiments. Finally, we employ the time series              TSC archive [21], presenting results on the default train and
+tree [5] originally used by TSF rather than the random tree              test split only.
+used in the open source Java implementation [1].                            We use two open source software tools that contain im-
+   TSF was originally designed for univariate time series. We            plementations provided by the original algorithm designers.
+can expand the use of CIF to multivariate problems by ex-                tsml2 is a Weka compatible time series machine learning
+panding the random interval search space, defining an interval           toolkit that contains implementations of the majority of the
+as coming from a random dimension, in addition to having                 existing algorithms we have evaluated. sktime3 is scikit-
+random positions and lengths. Consequently, √   we augment
+                                                     √        the        learn compatible toolkit for time series with a deep learning
+number of intervals selected per tree to k = d · m.                      variant called sktime-dl4 . Our adaptations of these toolkits
+   The full training procedure for CIF is described in Algo-             and code to reproduce all experimental results are available on
+rithm 1.                                                                 the accompanying website.
+                                                                            When comparing two classifiers over multiple data sets,
+Algorithm 1 buildCIF(A list of n cases of length m with d
+                                                                         we use a pairwise Wilcoxon signed-rank test on the scores
+dimensions, T = (X, y))
+                                                                         averaged over resamples. We present results of multiple clas-
+Parameters: the number of trees, r, the number of intervals              sifiers over multiple data sets using an adaptation of critical
+    per tree, k, and the number of√attributes
+                                            √       subsampled per       difference diagrams [22], with the change that all classifiers
+    tree, a (default r = 500, k = d · m, and a = 8)                      are compared with pairwise Wilcoxon signed-rank tests, and
+ 1: Let F = (F1 . . . Fr ) be the trees in the forest                    cliques formed using the Holm correction [23] rather than
+ 2: for i ← 1 to r do                                                    the post-hoc Nemenyi test originally used by [22]. We assess
+ 3:    Let S be a list of n cases (s1 . . . sn ) with a · k attributes   classifier performance with accuracy. We were constrained to
+                                                                         seven days computation for a single experiment (i.e. a single
+ 4:    Let U be a list of a randomly selected attribute indices          resample of a data set with a particular classifier).
+       (u1 . . . ua )
+ 5:    for j ← 1 to k do                                                                               V. R ESULTS
+ 6:       b = rand(1, m − 3)
+ 7:       l = rand(b + 3, m)                                                Our experiments are designed to answer the following
+ 8:       o = rand(1, d)                                                 questions.
+ 9:       for t ← 1 to n do                                              What is state of the art in TSC? In Section V-A we present
+10:          for c ← 1 to a do                                           results for eight recently proposed classifiers on the expanded
+11:              if uc <= 22 then                                        UCR archive. We show why the interval-based representation
+12:                 st,a(j−1)+c = c22F eature(uc , Xt,o , b, l)          needs improving.
+13:              else                                                    Does CIF improve over TSF, and how does it compare to
+14:                 st,a(j−1)+c = tsf F eature(uc , Xt,o , b, l)         the best classifiers of alternative single representation? We
+15:    Fi .buildT imeSeriesT ree([S, y])                                 demonstrate the improvements made and compare CIF to the
+                                                                         best in class for the other representations in Section V-B. We
+                                                                         test the aptitude of CIF for multivarate data in Section V-C.
+                IV. E XPERIMENTAL M ETHODS                               Does CIF improve HIVE-COTE? In Section V-D we com-
+   When evaluating the predictive performance of algorithms,             pare HIVE-COTE with CIF to state of the art.
+we make use of the univariate TSC datasets in the UCR                    How efficient is CIF in relation to other algorithms? In
+archive [7]. Experiments are run on 112 of the 128 datasets              Section VI-A we quantify the time and space efficiency of
+in the archive; we have removed data that have unequal                    1 https://sites.google.com/view/icdm-cif/home
+length series or contain missing values, since most algorithm             2 https://github.com/uea-machine-learning/tsml
+implementations are unable to handle these scenarios. We also             3 https://github.com/alan-turing-institute/sktime
+
+remove the dataset Fungi as it only provides a single train               4 https://github.com/sktime/sktime-dl
+                         10 9   8   7   6   5   4   3   2   1                                            1
+
+
+                                                                                                        0.9
+
+                                                                                                                   hybrid
+                                                                                                        0.8
+          catch22 8.6042                                     2.776 HIVE-COTE                                       is better here
+          DTWCV 8.1719                                       3.125 TS-CHIEF                             0.7
+
+              TSF 7.026                                     3.8177 InceptionTime                        0.6
+
+
+
+                                                                                           hybrid ACC
+         S-BOSS 5.6042                                      5.0573 STC
+                                                                                                        0.5
+         WEASEL 5.5104                                      5.3073 PF
+                                                                                                        0.4
+
+
+                                                                                                        0.3
+Fig. 2. Critical difference diagram for rankings by classification accuracy of
+eight recently proposed TSC algorithms, TSF and DTWCV.                                                                                                         TSF
+                                                                                                        0.2
+                                                                                                                                                               is better here
+                                                                                                        0.1
+
+
+CIF and propose a more efficient mechanism for estimating                                                0
+                                                                                                              0   0.1   0.2       0.3   0.4     0.5     0.6   0.7       0.8   0.9   1
+
+test accuracy for CIF’s use in HIVE-COTE.                                                                                                     TSF ACC
+
+
+
+A. Recent TSC Algorithms                                                           Fig. 3. Scatter plot of TSF vs hybrid on 109 problems. Hybrid wins on 87
+                                                                                   problems, ties on 3, and loses on 19 problems.
+   In Section II we described eight recently proposed algo-
+rithms for TSC. We present the critical difference diagram for
+                                                                                                                              4           3             2           1
+the 97 problems all algorithms could complete for accuracy
+(Figure 2). Due to space limitations, we only additionally
+                                                                                                        catch22 3.6667                                              1.5231 CIF
+report area under the receiver operating characteristic (AU-                                                TSF 2.9769                                              1.8333 hybrid
+ROC) for our main contributions. The full results for classifiers
+shown in our results for both these metrics, as well as balanced                   Fig. 4. Accuracy rank comparison for three interval classifiers and catch22
+accuracy and F1 score, are provided on the accompanying                            on 109 UCR problems.
+website. Most algorithms finished at least 109 of the 112.
+HIVE-COTE only completed 97. This was caused by the
+Elastic Ensemble (EE) component. EE performs a ten fold                            most accurate, it is, in our opinion, worthwhile researching
+cross validation to find the HIVE-COTE weight, which slows                         new algorithms based on single representations. Some data
+it down considerably. We include DTWCV for reference and                           will be best approached by one representation based on the
+TSF as it is relevant to later results. The number adjacent to                     domain specific problem definition. The four single represen-
+each algorithm indicates the average rank over all problems                        tation algorithms evaluated all represent a significant improve-
+(lower is better). Solid bars represent cliques within which                       ment on the previous best of class that are currently used in
+there is no significant difference. Experiments were performed                     HIVE-COTE. Our objective is to produce a new interval-based
+with the parameters used in the paper of origin of each                            algorithm that represents a significant improvement over TSF.
+classifier, with the exception of STC which uses a max search
+time of 1 hour instead of full enumeration. These settings are                     B. CIF as a standalone classifier
+described on the accompanying website.                                                Our first experiment compares the hybrid classifier that uses
+   Our first observation is that DTWCV is not competitive with                     all of the catch22 features instead of the three TSF features.
+modern TSC algorithms. On average, S-BOSS is 7% more                               This serves as a basic test of concept. Figure 3 presents a
+accurate per problem, and HIVE-COTE is 10.5% better. There                         pairwise scatter diagram comparing accuracies of TSF and
+are obviously still scenarios where DTW will be useful for                         hybrid. The hybrid is significantly better than TSF. If we
+classification and it has much broader applications. However,                      examine the resamples on each dataset and perform a paired
+we think that it is no longer hard to beat and, in isolation, is                   sample t-test, we find that the hybrid is significantly better
+not a valid benchmark for comparisons based on classification                      on 76 datasets and significantly worse on just one. There
+accuracy. There are three clear cliques evident in the accuracy                    is improvement from using the catch22 features with TSF.
+ranks shown in Figure 2. catch22 is the only algorithm not                         However, the simple usage of catch22 presents some problems.
+significantly better than DTWCV. Like DTW, catch22 has                             The hybrid is drastically slower than TSF on some problems.
+applications beyond classification. However, using it as a                         There are only results 109 problems in Figure 3 because
+whole series transformation prior to classification is not very                    hybrid failed to complete three problems within 7 days. CIF
+effective. TSF is significantly better than both, but worse than                   is designed to improve efficiency (see Section VI) but also
+the first clique of modern classifiers: S-BOSS, WEASEL, PF                         inject further diversity. Figure 4 shows the rank data for CIF,
+and STC. Each of these algorithms rely on a single representa-                     catch22, TSF and the hybrid. It clearly demonstrates that CIF
+tion/transformation.The top clique, InceptionTime, TS-CHIEF                        improves the accuracy of the simple catch22-TSF hybrid. The
+and HIVE-COTE, contains algorithms that use combinations                           actual accuracy improvements over TSF and catch22 are not
+of representations. Although the hybrid approaches are the                         small. The average improvement of CIF over all data sets is
+                                           5         4        3        2         1                                            7   6   5    4   3   2    1
+
+
+
+
+           S-BOSS 3.2383                                                         2.8832 STC                      DTWI 4.8654                           2.5385 CIF
+           WEASEL 3.0794                                                         2.8972 CIF                       TSFI 4.3462                          3.6538 gRSF
+                                                                                 2.9019 PF                       DTWD 4.3269                           3.9808 DTW
+                                                                                                                                                                  A
+                                                                                                                                                       4.2885 CBOSS
+                                                                                                                                                                       I
+Fig. 5. Accuracy rank comparison for CIF and latest single representation
+classifiers.                                                                                         Fig. 8. Accuracy rank comparison for CIF and multivariate classifiers on 26
+                                                                                                     equal length UEA datasets.
+                                           5         4        3        2         1
+
+
+
+                                                                                                     pendence between dimensions, DT WD assumes dependence,
+           S-BOSS 3.5467                                                         2.6028 STC
+                                                                                                     while DT WA adaptively selects between the two on an
+           WEASEL 3.215                                                          2.6542 CIF
+                                                                                 2.9813 PF
+                                                                                                     instance by instance basis. The generalised random shapelet
+                                                                                                     forest (gRSF) [25] constructs an ensemble of shapelet trees,
+Fig. 6. AUROC rank comparison for CIF and latest single representation                               randomly selecting the dimension each shapelet is generated
+classifiers.                                                                                         from. Also included are TSF and cBOSS [26], a more scalable
+                                                                                                     version of the HIVE-COTE dictionary component BOSS [13].
+4.56% against TSF and 6.34% vs catch22. CIF has higher                                               For both classifiers a model is trained for each dimension
+accuracy on 99 of the 109 problems.                                                                  independently, which are then ensembled with new cases
+   CIF is the best in class for the interval-based classifiers.                                      being classified using majority vote. We call these T SFI
+Figure 5 compares CIF to the latest single representation                                            and CBOSSI . We attempted to obtain results for two other
+classifiers: PF; STC; WEASEL; and S-BOSS. There is no                                                classifiers, however, we have needed to omit them: the deep
+significant difference between these five classifiers. Ranking                                       learning method TapNet [27], for which we could not satis-
+based on the AUROC metric (Figure 6), CIF performs sig-                                              factorily reproduce the results for using the authors code; and
+nificantly better then S-BOSS and WEASEL. We conclude                                                WEASEL+MUSE [28], which required more than 500GB on
+it achieves our goal of developing an interval-based classifier                                      4 problems.
+that is at least as good as other algorithms based on a single                                          Figure 8 shows the critical difference diagram for CIF
+representation.                                                                                      and the multivariate classifiers presented. DTW remains a
+                                                                                                     good benchmark for multivariate data. TSF and cBOSS are
+C. CIF on multivariate data                                                                          significantly better then univariate DTW, this does not translate
+   We have demonstrated CIF’s performance on univariate                                              to the multivariate case. However, CIF performs significantly
+data. Strong performance here does not necessarily transfer                                          better than the other algorithms used in the analysis. Whilst the
+to the multivariate case, however. To demonstrate this we                                            comparison is not exhaustive, it does demonstrate that it is easy
+compare to against a range of multivariate classifiers on the                                        and intuitive to generalise CIF effectively for the multivariate
+UEA multivariate archive. DTW is still a reasonable bench-                                           case.
+mark in the multivariate case, using the different strategies
+for generalisation described in [24]. DT WI assumes inde-                                            D. CIF as a HIVE-COTE component
+                                                                                                        CIF is not better than other single representation classifiers,
+                                                                                                     so why do we need CIF if we already have STC, PF, S-BOSS
+                      1
+                                                                                                     and WEASEL? It is not just a matter of the efficiency benefits
+                                                                                                     (discussed in Section VI). Despite there being no overall
+                     0.9
+
+                                S-BOSS
+                                                                                                     difference between these single representation classifiers, there
+                     0.8
+                                is better here                                                       is still significant diversity over specific problems. Figure 7
+                     0.7                                                                             shows the accuracy scatter plot for CIF and S-BOSS. Each
+                                                                                                     representation specialises on different data characteristics,
+
+        S-BOSS ACC
+                     0.6
+
+
+                     0.5
+                                                                                                     causing large differences in accuracy. The same pattern can
+                                                                                                     be observed with the other classifiers, for example, CIF and
+                     0.4
+                                                                                                     STC vary significantly over data. STC beats CIF by over
+                     0.3
+                                                                                                     40% on PigCVP and PigAirwayPressure, whereas the opposite
+                                                                            CIF
+                     0.2
+                                                                            is better here           is true with TwoPatterns. There are 12 problems with a
+                     0.1                                                                             difference in accuracy of 10% or more. This diversity is
+                      0                                                                              what helps HIVE-COTE perform so well. If CIF can improve
+                           0   0.1   0.2       0.3   0.4     0.5     0.6   0.7       0.8   0.9   1
+                                                           CIF ACC                                   HIVE-COTE, then it is further evidence as to the value of
+                                                                                                     improving interval based approaches. To test this we replace
+Fig. 7. Scatter plot of S-BOSS and CIF. CIF wins on 59 problems, ties on                             TSF with CIF and rerun HIVE-COTE, whilst leaving the other
+1, and loses on 47 problems.                                                                         components the same. To differentiate between the old and
+                                                  4           3         2           1
+
+
+
+
+    InceptionTime 2.8093                                                            2.1031 HC-CIF
+      HIVE-COTE 2.5773                                                              2.5103 TS-CHIEF
+
+
+Fig. 9. Accuracy rank of three state of the art classifiers and HIVE-COTE
+with CIF replacing TSF (HC-CIF) on 30 resamples of 97 UCR classification
+problems.
+
+                                                  4           3         2           1
+
+
+
+   InceptionTime 3.1289                                                             1.9536 HC-CIF
+       TS-CHIEF 2.5                                                                 2.4175 HIVE-COTE
+
+
+Fig. 10. AUROC rank of three state of the art classifiers and HIVE-COTE
+with CIF replacing TSF (HC-CIF) on 30 resamples of 97 UCR classification                                Fig. 12. A comparison of classifiers in terms of accuracy and train time.
+problems.                                                                                               The y-axis shows the average difference in accuracy from the default hybrid
+                                                                                                        approach. Time and accuracy are averaged over 104 UCR problems.
+
+new variants of HIVE-COTE, we shall call them HIVE-COTE
+and HC-CIF respectively. Figure 9 gives the accuracy ranks                                              average run time on the UCR data for CIF and 6 algorithms
+of the state of the art classifiers and HC-CIF. HC-CIF is                                               used in our previous comparisons. All experiments were
+significantly more accurate than all three. This is also the case                                       conducted in a single thread, even though some such as PF
+for AUROC (Figure 10). We conclude that HC-CIF is the most                                              and TS-CHIEF can employ multiple threads. This is to make
+accurate classifier to date (to our knowledge) on the UCR time                                          sure comparisons are fair.
+series classification archive, and as such represents a genuine                                             At the extremes, we see TSF is by far the fastest, but the
+advance in state of the art for this field. We stress we have                                           least accurate; and that TS-CHIEF is the most accurate, but
+done nothing to HIVE-COTE except replace TSF with CIF.                                                  the slowest. CIF is approximately eight times faster than the
+   Figure 11 show the scatter plots for HC-CIF against Incep-                                           hybrid, and is the fastest of the single representation classifiers
+tionTime, and includes the win/tie/lose statistics for informa-                                         displayed in Figure 5, between which there is no significant
+tion. There is still wide variation, but the improvement from                                           difference in accuracy. CIF-Fast is a reduced form of CIF with
+                                                                                                                                                    √ 0.85
+HC-CIF is visually apparent. HC-CIF has, on average, 1.56%                                              fewer trees (250) and intervals per tree ( m ). We include
+higher accuracy than InceptionTime.                                                                     it to demonstrate that, if the problem is very large, CIF can be
+                                                                                                        configured to be faster with little loss of accuracy. To further
+                  VI. CIF EFFICIENCY AND USABILITY                                                      improve usability, we provide a contracted version of CIF in
+A. Time and space efficiency                                                                            line with other HIVE-COTE components [14], [16], [26] that
+   CIF is significantly more accurate than TSF, but at what cost                                        adds trees to the ensemble incrementally. The ability to set
+in terms of time and memory? Figure 12 plots the average                                                a fixed time to train until allows a degree of certainty for
+difference in accuracy from a baseline (hybrid) against the                                             time sensitive training requirements, such as clusters with a
+                                                                                                        maximum job time limit.
+                                                                                                            Figure 13 characterises the memory footprint of six al-
+                                                                                                        gorithms using simulated data. We fix the number of cases
+                             1
+                                                                                                        and increase series length. TS-CHIEF and S-BOSS require
+                            0.9
+                                                                                                        the most memory, (241% and 231% of that required by CIF
+                                       InceptionTime
+                            0.8
+                                       is better here                                                   respectively). Both employ dictionary-based nearest neighbour
+                            0.7                                                                         classifiers, which require storing representations of the whole
+
+
+
+        InceptionTime ACC
+                            0.6
+                                                                                                        dataset. TSF memory usage was a surprise. We can explain
+                            0.5
+                                                                                                        the relatively high memory usage by reference to the imple-
+                                                                                                        mentation. The Weka random tree it employs makes a local
+                            0.4
+                                                                                                        copy of the data for every tree. This data is not stored after the
+                            0.3
+                                                                                                        build phase, but it seems the Java garbage collection is slow
+                                                                               HC-CIF
+                            0.2
+                                                                               is better here
+                                                                                                        in deallocating the memory. The hybrid uses slightly more
+                            0.1                                                                         memory than CIF due to the increased size of its feature space.
+                             0
+                                  0   0.1   0.2       0.3   0.4   0.5   0.6   0.7       0.8   0.9   1
+                                                             HC-CIF ACC
+                                                                                                        B. Model Visualisation
+Fig. 11. Scatter plot of InceptionTime and HC-CIF. HC-CIF wins on 68                                       One benefit of TSF is that it can be used to evaluate the
+problems, ties on 5, and loses on 36 problems.                                                          relevance of regions of the time series. Temporal importance
+                                                                                                          demonstrates that the most important region for classification
+                            1200                                                                          is the same region identified by a domain expert. While by
+                                               TS-CHIEF (241%)                                            default CIF subsamples features per tree, we have not done this
+                                               S-BOSS (231%)                                              for the above as it can have a large impact on the production
+                            1000
+                                               TSF (194%)
+                                                                                                          of these curves. The temporal importance curves can be
+                                               Hybrid (124%)
+                                                                                                          generated for model visualisation and are still meaningful
+                            800                WEASEL (130%)
+                                                                                                          while subsampling. However, randomly restricting access to
+
+
+   Peak memory usage (MB)
+                                               CIF
+                                                                                                          features, and therefore promoting weaker features that would
+                            600                                                                           otherwise have lost to more consistently informative ones
+                                                                                                          when splitting, may not give the best representation to perform
+                            400                                                                           a higher level analysis of a time series problem. The goals
+                                                                                                          of maximising accuracy, minimising computational cost, and
+                            200
+                                                                                                          maximising interpretability, often run counter to each other.
+                                                                                                          C. Out-of-bag error estimates
+                              0                                                                              CIF significantly improves HIVE-COTE. However, HIVE-
+                                   100   200     300    400      500      600    700   800   900   1000
+                                                                 Series Length                            COTE requires an estimate of the test accuracy from the train
+                                                                                                          data for its weighting scheme. For the results presented in
+Fig. 13. Memory usage of six classifiers for varying series length. Figures                               Section III, we found these estimates through ten fold cross
+in brackets are the overall percentage of memory used in comparison to CIF.
+                                                                                                          validation. This cross validation is not included in the timings
+                                                                                                          shown in Figure 12. This extra time overhead is one of the
+                                                                                                          major disadvantages of HIVE-COTE, since it increases the run
+                                                                                                          time of the base classifiers by an order of magnitude. Hence,
+                                                                                                          we investigate other ways of estimating the test accuracy.
+                                                                                                             One alternative is to mimic random forest and use bagging
+                                                                                                          with CIF. This means the out-of-bag accuracy can be used
+                                                                                                          for the weight for HIVE-COTE. Unfortunately, our experience
+                                                                                                          with bagging for other tree based ensembles for time series
+                                                                                                          data has shown it makes the final classifier significantly worse
+                                                                                                          than building on the whole train data. Given we wish to build
+                                                                                                          the final model on the full data for testing, the question is
+                                                                                                          whether there is any difference using bagging estimates or
+                                                                                                          cross validation estimates of the full model test accuracy,
+                                                                                                          and whether there is any resulting impact on HIVE-COTE.
+                                                                                                          Table I shows the difference in actual test accuracy and that
+                                                                                                          predicted from the train data. Cross validation under estimates
+                                                                                                          test accuracy by 2.86% on average. Bagging has lower error
+                                                                                                          when predicting the test accuracy of a bagged classifier, but
+Fig. 14. Temporal importance curves for the EthanolLevel problem. Higher                                  the actual test accuracy is significantly lower. Our compromise
+values indicate greater importance for classification. The dotted box indicate
+the most important region as specified by a domain expert (see Figure 1).                                 of using bagging to estimate test accuracy but the full model to
+                                                                                                          predict new cases allows us to achieve lower estimation error
+                                                                                                          than CV approximately five times faster. We have verified that
+curves [5] are a visualisation method that displays the im-                                               using the bagged estimates within HIVE-COTE to weight the
+portance of time series intervals to classification. To achieve                                           CIF module’s output does not make any overall significant
+this, the information gain of each node’s splitting attribute is                                          difference to HIVE-COTE performance.
+collected for all trees in the forest. Each attribute the trees are
+                                                                                                                                     TABLE I
+built on corresponds to a summary feature and a time interval.                                              P ERFORMANCE IN ESTIMATING TEST ERROR BY VARIOUS MEANS FOR
+A curve is created for each summary feature, adding the gain                                                          CIF, AVERAGED OVER 112 UCR DATASETS .
+from any node split to its curve at the time points covered
+                                                                                                                                     CV+Full   Bagging   Bagging+Full
+by its interval. We can adapt this algorithm for CIF, although                                                  Actual Test Acc      84.61%    83.46%      84.61%
+displaying all 25 features can be too cluttered. We display the                                                 Estimated Test Acc   81.75%    82.10%      82.10%
+top v = 3 features by max gain over all time points, as these                                                   Difference            2.86%     1.37%       2.52%
+have effectively been discovered to be the most important, in
+addition to the mean of all features for each time point.                                                                       VII. C ASE S TUDY
+   Figure 14 displays the CIF temporal importance curves for                                                We demonstrate the usefulness of CIF by using the three
+the EthanolLevel problem shown previously in Figure 1. It                                                 Asphalt datasets first presented in [29]. The problem involves
+predicting the condition of a road based on motion data. Data                                    TABLE III
+is recorded on a smart phone installed inside a vehicle using a         C LASSIFIER ACCURACY ON THREE ASPHALT DATA SETS OVER 30
+                                                                     RESAMPLES . B EST RESULTS FROM [29] WERE AVERAGED OVER 5 2- FOLD
+flexible suction holder. This offers the potential for automated                             CROSS - VALIDATIONS
+monitoring and assessment of road conditions leading to
+                                                                                             Asphalt-      Asphalt-         Asphalt-
+earlier and less costly interventions with faults. The Android                               Regularity    PavementType     Obstacles
+application Asfault [30] was used to collect accelerometer            Best [29] Am           0.9648        0.8066           0.8113
+data in the form of the three physical axes, latitude, longi-         Best [29] Ax Ay Az     0.9848        0.8827           0.7944
+tude, and velocity from GPS (Ax , Ay , Az ). These axes are           CIF Am                 0.9863        0.9015           0.8257
+                                                                      CIF Ax Ay Az           0.9613        0.8594           0.7877
+converted into a univariate time series that represents the           TSF                    0.9736        0.8647           0.7982
+acceleration magnitude (Am ). This magnitude forms the time           S-BOSS                 0.8154        0.6223           0.8335
+series used in each problem. A sampling rate of 100 Hz                STC                    0.9251        0.8173           0.8209
+                                                                      RISE                   0.5077        0.3864           0.4038
+was used for each time series. These datasets cover three             PF                     0.9836        0.8775           0.8891
+separate problems related to road surface conditions. Asphalt-        TS-CHIEF               N/A           N/A              0.8858
+Regularity looks at road deterioration using driver comfort           HC-CIF                 0.9482        0.8704           0.8408
+                                                                      InceptionTime          0.9860        0.9369           0.9100
+as a metric. A road is classified as regular or deteriorated.
+The Asphalt-PavementType problem is to classify the surface
+type of the road as either dirt, cobblestone or asphalt. The
+                                                                     constraints. TS-CHIEF did not complete two of the problems
+Asphalt-Obstacles problem is to classify whether the vehicle
+                                                                     within our 7 day limit.
+is crossing one of a set of common road obstacles: speed
+                                                                        Figure 15 displays the CIF temporal importance curves
+bumps; vertical patches; raised pavement markers; and raised
+                                                                     for the Asphalt-PavementTypes problem with no subsampling.
+crosswalks. Table II presents basic summary stats for the
+                                                                     From this we can discern that time points in the range from
+datasets. The series are unequal length, centred around zero,
+                                                                     400-700 are the most important in determining pavement type.
+but not normalised.
+                                                                     The most informative features in descending order of max
+                          TABLE II
+                                                                     information gain are mode of z-scored distribution using a 10-
+ S UMMARY INFORMATION FOR THE A SPHALT DATA PRESENTED IN [29].       bin histogram, the longest period of consecutive values above
+                                                                     the mean, and the proportion of slower timescale fluctuations
+                       Asphalt-       Asphalt-         Asphalt-
+                       Regularity     PavementType     Obstacles
+                                                                     that scale with linearly rescaled range fits.
+ Train Size            751            1055             390
+ Test Size             751            1056             391                                  VIII. C ONCLUSION
+ Min Series Length     66             66               111
+ Max Series Length     4201           2371             736              Our contribution is to propose a new time series classifier,
+ No. Classes           2              3                4             CIF, that combines the best elements of TSF and catch22
+                                                                     in a novel way. CIF is significantly more accurate than
+   1-NN classifiers were used for this problem in [29], each         TSF and catch22. It is not significantly worse than the best
+using a range of elastic distance measures combined with             other classifiers built on a single representation (WEASEL,
+complexity invariant distance (CID) [31]. We compare against         S-BOSS, PF and STC) and is generally faster and requires
+the best reported results for both the univariate and multivariate   less memory than them. When CIF replaces TSF in HIVE-
+versions. Many of the classifiers we test are unable to handle       COTE the resulting classifier, HC-CIF, is significantly more
+series of different length. A common initial strategy for            accurate than HIVE-COTE, TS-CHIEF and InceptionTime.
+dealing with unequal length series is to zero pad the data           HC-CIF represents a new state of the art for TSC in terms
+so that all series are the same length as the longest. Whilst        of classification accuracy on the UCR archive.
+standard, this approach can introduce features that confound            There are many other improvements we could attempt with
+classifiers, particularly if the padding is extreme, as in this      HIVE-COTE. For example, we could have used PF and S-
+case. We believe interval-based classifiers such as CIF have an      BOSS instead of EE and BOSS. However, that would have
+inherent tolerance to issues caused by padding. Experiments          introduced more sources of variation and obscured our core
+are conducted using the same methods described in Section IV.        contribution: CIF is a new classifier that is best of its class,
+   Results for the three asphalt datasets are shown in table III.    and by making the single change in HIVE-COTE of replacing
+The best performing single representation classifier is CIF and      TSF with CIF, the result is a classifier with significantly higher
+the best overall is InceptionTime. CIF beats HC-CIF (HIVE-           accuracy on average than the current state of the art.
+COTE with CIF) on two of the three problems. Analysis of
+                                                                                           ACKNOWLEDGEMENTS
+HC-CIF shows that the performance of the RISE component
+reduced the overall accuracy of the meta ensemble. RISE takes          The experiments were carried out on the High Performance
+spectral features on a single interval per tree, which supports      Computing Cluster supported by the Research and Specialist
+our belief that the multiple intervals taken by CIF mitigate the     Computing Support service at the University of East Anglia.
+impact of padding. Furthermore, we omit EE from this version         Our thanks to Carl Lubba for help with setting up and running
+of HIVE-COTE because it could not complete within our time           the sktime catch22 version used in our initial investigations.
+                                                                                     [8] B. Lucas, A. Shifaz, C. Pelletier, L. ONeill, N. Zaidi, B. Goethals,
+                                                                                         F. Petitjean, and G. I. Webb, “Proximity forest: an effective and scalable
+                                                                                         distance-based classifier for time series,” Data Mining and Knowledge
+                                                                                         Discovery, vol. 33, no. 3, pp. 607–635, 2019.
+                                                                                     [9] J. Lines and A. Bagnall, “Time series classification with ensembles
+                                                                                         of elastic distance measures,” Data Mining and Knowledge Discovery,
+                                                                                         vol. 29, no. 3, pp. 565–592, 2015.
+                                                                                    [10] P. Schäfer and U. Leser, “Fast and accurate time series classification with
+                                                                                         weasel,” in Proceedings of the 2017 ACM on Conference on Information
+                                                                                         and Knowledge Management, 2017, pp. 637–646.
+                                                                                    [11] J. Large, A. Bagnall, S. Malinowski, and R. Tavenard, “On time
+                                                                                         series classification with dictionary-based classifiers,” Intelligent Data
+                                                                                         Analysis, vol. 23, no. 5, pp. 1073–1089, 2019.
+                                                                                    [12] A. Bagnall, J. Large, and M. Middlehurst, “A tale of two toolkits, report
+                                                                                         the second: bake off redux. chapter 1. dictionary based classifiers,”
+                                                                                         ArXiv e-prints, vol. arXiv:1911.12008, 2019. [Online]. Available:
+                                                                                         http://arxiv.org/abs/1911.12008
+                                                                                    [13] P. Schäfer, “The boss is concerned with time series classification in the
+                                                                                         presence of noise,” Data Mining and Knowledge Discovery, vol. 29,
+                                                                                         no. 6, pp. 1505–1530, 2015.
+                                                                                    [14] A. Bostrom and A. Bagnall, “Binary shapelet transform for multiclass
+                                                                                         time series classification,” in Transactions on Large-Scale Data-and
+                                                                                         Knowledge-Centered Systems XXXII. Springer, 2017, pp. 24–46.
+                                                                                    [15] J. Lines, L. M. Davis, J. Hills, and A. Bagnall, “A shapelet transform
+                                                                                         for time series classification,” in Proceedings of the 18th ACM SIGKDD
+                                                                                         international conference on Knowledge discovery and data mining.
+                                                                                         ACM, 2012, pp. 289–297.
+                                                                                    [16] M. Flynn, J. Large, and A. Bagnall, “The contract random interval
+                                                                                         spectral ensemble (c-rise): the effect of contracting a classifier on
+                                                                                         accuracy,” in International Conference on Hybrid Artificial Intelligence
+                                                                                         Systems. Springer, 2019, pp. 381–392.
+                                                                                    [17] M. G. Baydogan, G. Runger, and E. Tuv, “A bag-of-features framework
+                                                                                         to classify time series,” IEEE transactions on pattern analysis and
+                                                                                         machine intelligence, vol. 35, no. 11, pp. 2796–2802, 2013.
+                                                                                    [18] M. G. Baydogan and G. Runger, “Time series representation and
+                                                                                         similarity based on local autopatterns,” Data Mining and Knowledge
+                                                                                         Discovery, vol. 30, no. 2, pp. 476–509, 2016.
+                                                                                    [19] H. I. Fawaz, G. Forestier, J. Weber, L. Idoumghar, and P.-A. Muller,
+                                                                                         “Deep learning for time series classification: a review,” Data Mining
+                                                                                         and Knowledge Discovery, vol. 33, no. 4, pp. 917–963, 2019.
+Fig. 15. Top shows the example time series for the Asphalt-PavementType             [20] B. D. Fulcher and N. S. Jones, “hctsa: A computational framework for
+problem with class separated by colour. Bottom shows the temporal impor-                 automated time-series phenotyping using massive feature extraction,”
+tance curves for the Asphalt-PavementType problem.                                       Cell systems, vol. 5, no. 5, pp. 527–531, 2017.
+                                                                                    [21] A. Bagnall, H. A. Dau, J. Lines, M. Flynn, J. Large, A. Bostrom,
+                                                                                         P. Southam, and E. Keogh, “The uea multivariate time series classi-
+                                                                                         fication archive, 2018,” arXiv preprint arXiv:1811.00075, 2018.
+                               R EFERENCES                                          [22] J. Demšar, “Statistical comparisons of classifiers over multiple data sets,”
+                                                                                         Journal of Machine learning research, vol. 7, no. Jan, pp. 1–30, 2006.
+ [1] A. Bagnall, J. Lines, A. Bostrom, J. Large, and E. Keogh, “The great           [23] S. Garcia and F. Herrera, “An extension on“statistical comparisons of
+     time series classification bake off: a review and experimental evaluation           classifiers over multiple data sets”for all pairwise comparisons,” Journal
+     of recent algorithmic advances,” Data Mining and Knowledge Discovery,               of Machine Learning Research, vol. 9, no. Dec, pp. 2677–2694, 2008.
+     vol. 31, no. 3, pp. 606–660, 2017.                                             [24] M. Shokoohi-Yekta, B. Hu, H. Jin, J. Wang, and E. Keogh, “Generalizing
+ [2] J. Lines, S. Taylor, and A. Bagnall, “Time series classification with hive-         dtw to the multi-dimensional case requires an adaptive approach,” Data
+     cote: The hierarchical vote collective of transformation-based ensem-               mining and knowledge discovery, vol. 31, no. 1, pp. 1–31, 2017.
+     bles,” ACM Transactions on Knowledge Discovery from Data (TKDD),               [25] I. Karlsson, P. Papapetrou, and H. Boström, “Generalized random
+     vol. 12, no. 5, p. 52, 2018.                                                        shapelet forests,” Data mining and knowledge discovery, vol. 30, no. 5,
+ [3] A. Shifaz, C. Pelletier, F. Petitjean, and G. I. Webb, “Ts-chief: a scalable        pp. 1053–1085, 2016.
+     and accurate forest algorithm for time series classification,” Data Mining     [26] M. Middlehurst, W. Vickers, and A. Bagnall, “Scalable dictionary
+     and Knowledge Discovery, pp. 1–34, 2020.                                            classifiers for time series classification,” in International Conference
+ [4] H. I. Fawaz, B. Lucas, G. Forestier, C. Pelletier, D. F. Schmidt,                   on Intelligent Data Engineering and Automated Learning, ser. Lecture
+     J. Weber, G. I. Webb, L. Idoumghar, P.-A. Muller, and F. Petitjean,                 Notes in Computer Science. Springer, 2019, pp. 11–19.
+     “Inceptiontime: Finding alexnet for time series classification,” arXiv         [27] X. Zhang, Y. Gao, J. Lin, and C.-T. Lu, “TapNet: Multivariate time
+     preprint arXiv:1909.04939, 2019.                                                    series classification with attentional prototypical network,” in In proc.
+ [5] H. Deng, G. Runger, E. Tuv, and M. Vladimir, “A time series forest for              34th AAAI conference on artificial intelligence, 2020.
+     classification and feature extraction,” Information Sciences, vol. 239, pp.    [28] P. Schäfer and U. Leser, “Multivariate time series classification with
+     142–153, 2013.                                                                      weasel+ muse,” arXiv preprint arXiv:1711.11343, 2017.
+ [6] C. H. Lubba, S. S. Sethi, P. Knaute, S. R. Schultz, B. D. Fulcher,             [29] V. M. Souza, “Asphalt pavement classification using smartphone ac-
+     and N. S. Jones, “catch22: Canonical time-series characteristics,” Data             celerometer and complexity invariant distance,” Engineering Applica-
+     Mining and Knowledge Discovery, vol. 33, no. 6, pp. 1821–1852, 2019.                tions of Artificial Intelligence, vol. 74, pp. 198–211, 2018.
+ [7] H. A. Dau, A. Bagnall, K. Kamgar, C.-C. M. Yeh, Y. Zhu, S. Gharghabi,          [30] V. M. Souza, E. A. Cherman, R. G. Rossi, and R. A. Souza, “Towards
+     C. A. Ratanamahatana, and E. Keogh, “The ucr time series archive,”                  automatic evaluation of asphalt irregularity using smartphones sensors,”
+     IEEE/CAA Journal of Automatica Sinica, vol. 6, no. 6, pp. 1293–1305,                in International Symposium on Intelligent Data Analysis. Springer,
+     2019.                                                                               2017, pp. 322–333.
+[31] G. E. Batista, E. J. Keogh, O. M. Tataw, and V. M. De Souza, “Cid:
+     an efficient complexity-invariant distance for time series,” Data Mining
+     and Knowledge Discovery, vol. 28, no. 3, pp. 634–669, 2014.
+

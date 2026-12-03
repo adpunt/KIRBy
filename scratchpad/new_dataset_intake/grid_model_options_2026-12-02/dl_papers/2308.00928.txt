@@ -1,0 +1,1164 @@
+                                                                                       Quant
+                                         A Minimalist Interval Method for Time Series Classification
+
+                                              Angus Dempster, Daniel F. Schmidt, Geoffrey I. Webb
+                                                                 Monash University, Melbourne, Australia
+
+
+
+
+arXiv:2308.00928v1 [cs.LG] 2 Aug 2023
+                                                         {angus.dempster,daniel.schmidt,geoff.webb}@monash.edu
+
+
+                                                                                        Abstract
+                                                   We show that it is possible to achieve the same accuracy, on av-
+                                               erage, as the most accurate existing interval methods for time series
+                                               classification on a standard set of benchmark datasets using a sin-
+                                               gle type of feature (quantiles), fixed intervals, and an ‘off the shelf’
+                                               classifier. This distillation of interval-based approaches represents a
+                                               fast and accurate method for time series classification, achieving state-
+                                               of-the-art accuracy on the expanded set of 142 datasets in the UCR
+                                               archive with a total compute time (training and inference) of less than
+                                               15 minutes using a single CPU core.
+
+
+                                        1      Introduction
+                                        Interval methods represent a long-standing and prominent approach to time
+                                        series classification. Most interval methods are strikingly similar, closely fol-
+                                        lowing a paradigm established by Rodrı́guez et al (2000) and Geurts (2001),
+                                        and involve computing various descriptive statistics and other miscellaneous
+                                        features over multiple subseries of an input time series, and/or some trans-
+                                        formation of an input time series (e.g., the first difference or discrete Fourier
+
+                                                             rSTSF         DrCIF            CIF             STSF           TSF
+                                         mean accuracy       0.8640        0.8636         0.8478            0.8458        0.8022
+
+                                            Quant             0.0031        0.0035         0.0193            0.0213       0.0650       mean difference
+                                            0.8671         65 / 5 / 42   65 / 4 / 43    82 / 2 / 28       91 / 4 / 17   106 / 3 / 3   win / draw / loss
+                                                             0.0277        0.1442        ≤ 1e-04           ≤ 1e-04       ≤ 1e-04      Wilcoxon p value
+
+
+                                                                                −0.05         0           0.05
+                                                                                        mean difference
+
+                                        Figure 1: Multiple Comparison Matrix for Quant vs TSF, STSF, rSTSF,
+                                        CIF, and DrCIF, for a subset of 112 datasets from the UCR archive.
+
+                                                                                              1
+transform), and using those features to train a classifier, typically an ensem-
+ble of decision trees (e.g., Deng et al, 2013; Lines et al, 2018). This represents
+an appealingly simple approach to time series classification (see Middlehurst
+and Bagnall, 2022; Henderson et al, 2023).
+    We observe that it is possible to achieve the same accuracy, on average, as
+the most accurate existing interval methods simply by sorting the values in
+each interval and using the sorted values as features or, in order to reduce the
+size of the feature space (and, accordingly, computational cost), to subsample
+these sorted values, i.e., to use the quantiles of the values in the intervals as
+features. We name this approach Quant.
+    The difference in mean accuracy and the pairwise win/draw/loss between
+Quant and several other prominent interval methods, namely, TSF (Deng
+et al, 2013), STSF (Cabello et al, 2020), rSTSF (Cabello et al, 2021), CIF
+(Middlehurst et al, 2020), and DrCIF (Middlehurst et al, 2021b), for a subset
+of 112 datasets from the UCR archive (for which published results are avail-
+able for all methods), are shown in the Multiple Comparison Matrix (MCM)
+in Figure 1 (see Ismail-Fawaz et al, 2023). Results for the other methods are
+taken from Middlehurst et al (2023). As shown in Figure 1, Quant achieves
+higher accuracy on more datasets, and higher mean accuracy, than existing
+interval methods. Total compute time for Quant is significantly less than
+that of even the fastest of these methods (see further below).
+    When using quantiles (or sorted values) as features, as we increase or de-
+crease interval length, we move between two extremes: (a) a single interval
+where the quantiles (or sorted values) represent the distribution of the val-
+ues over the whole time series (distributional information without location
+information); and (b) intervals of length one, together consisting of all of the
+values in the time series in their original order (location information without
+distributional information): see Figure 2.
+    Quantiles represent a superset of many of the features used in existing
+interval methods (min, max, median, etc.). Using quantiles allows us to triv-
+ially increase or decrease the number of features, by increasing or decreasing
+the number of quantiles per interval which, in turn, allows us to balance
+accuracy and computational cost. We find that quantiles can be used with
+fixed (nonrandom) intervals, without any explicit interval or feature selec-
+tion process, and with an ‘off the shelf’ classifier, in particular, extremely
+randomised trees (Geurts et al, 2006), following Cabello et al (2021).
+    The key advantages of distilling interval methods down to these essential
+components are simplicity and computational efficiency. Quant represents
+one of the fastest methods for time series classification. The cost of comput-
+ing the quantiles, in particular, is very low. Median transform time over 142
+datasets in the UCR archive is less than one second. Total compute time
+
+                                        2
+Figure 2: Sorted values for intervals of decreasing length. Larger intervals
+contain more distributional information but less location information.
+
+
+(training and inference) is under 15 minutes for the same 142 datasets using
+a single CPU core. This is approximately 5× faster than the fastest exist-
+ing interval method, rSTSF (Cabello et al, 2021), already one of the fastest
+methods for time series classification.
+    The rest of this paper is structured as follows. In Section 2, we discuss
+relevant related work. In Section 3, we set out the key aspects of the method.
+In Section 4, we present experimental results including a sensitivity analysis.
+
+
+2     Background
+2.1    Interval Methods
+Methods closely resembling current state-of-the-art interval methods have
+been applied to the domain of time series classification at least since Rodrı́guez
+et al (2000) and Geurts (2001). Most interval methods are strikingly similar,
+
+                                        3
+closely following the basic concept set out in, e.g., Rodrı́guez and Alonso
+(2004), namely:
+
+   • for a set of intervals (subseries) taken from the input time series, and/or
+     some transformation of the input time series such as the first difference
+     or discrete Fourier transfom;
+
+   • compute descriptive statistics (e.g., mean and variance) and other fea-
+     tures for the values in each interval; and
+
+   • use the computed features to train a classifier, typically an ensemble of
+     decision trees.
+
+    Different interval methods are characterised by the set of transformations
+applied to the input time series, the characteristics of the intervals, the use
+of interval and/or feature selection, and the choice of classifier.
+    Many methods use one or more transformations of the input time se-
+ries. RISE replaces the input time series with spectral, autocorrelation, and
+autoregressive representations (Lines et al, 2018; Flynn et al, 2019). More
+recently, the use of the original input time series in combination with the
+first difference, and some form of frequency domain representation (e.g., the
+discrete Fourier transform), has lead to significant improvements in accuracy
+over earlier methods (Cabello et al, 2020, 2021; Middlehurst et al, 2021b).
+    Some methods use fixed intervals, recursively splitting the input time
+series in half (e.g., Rodrı́guez and Alonso, 2004), while some use random
+intervals, recursively splitting the input time series at random points, or
+sampling intervals with random length and position (e.g., Deng et al, 2013;
+Baydoğan et al, 2013; Cabello et al, 2021). Others methods use heuristic
+approaches (e.g., Cabello et al, 2020; Altay and Baydoğan, 2021).
+    All or almost all proposed methods use a fixed set of descriptive statistics
+(e.g., mean and variance), often combined with other features such as slope
+(e.g., Deng et al, 2013; Middlehurst et al, 2020). Several methods employ
+some form of explicit feature and/or interval selection process (e.g., Cabello
+et al, 2020, 2021; Li et al, 2023).
+    Other variations to the basic concept of interval methods include forming
+‘bag of words’ representations of the features extracted from intervals (e.g.,
+Baydoğan et al, 2013; Baydoğan and Runger, 2016), fitting Gaussian pro-
+cess models to intervals (Berns et al, 2021), and approaches incorporating
+clustering (Schmidt and Lohweg, 2021).
+    Most methods use an ensemble of decision trees, including specialised
+decision trees for interval features such as ‘time series trees’ (e.g., Deng et al,
+2013; Middlehurst et al, 2020, 2021b), or standard ensembles such as boosted
+
+                                        4
+decision trees (e.g., Rodrı́guez et al, 2001; Geurts, 2001), random forests,
+or extremely randomised trees (e.g., Cabello et al, 2021). Some methods
+use other classifiers such as support vector machines (e.g., Rodrı́guez and
+Alonso, 2005). In this context, it is worth noting that some earlier methods
+were proposed prior to the introduction of what are now considered canonical
+classifiers such as random forests or extremely randomised trees, and prior
+to or only shortly after the introduction of the UCR archive.
+    The two most accurate current interval methods on the datasets in the
+UCR archive are DrCIF (Middlehurst et al, 2021b), and rSTSF (Cabello
+et al, 2021). Both, in turn, build on TSF (Deng et al, 2013). TSF uses
+random intervals (intervals with random position and length), and computes
+the mean, variance, and slope of the values in each interval. TSF uses an
+ensemble of specialised decision trees (‘time series trees’), using a splitting
+criteria that combines entropy and a tie-breaking procedure, and trains each
+tree separately using a different set of random of intervals (Deng et al, 2013).
+Bagnall et al (2017) found that TSF was faster and at least as accurate as
+other interval methods on the datasets in the UCR archive at the time.
+    DrCIF builds on CIF (Middlehurst et al, 2020), sampling random intervals
+(random position and length) from the input time series, first difference,
+and a periodogram, and computes features including the mean, standard
+deviation, slope, median, interquartile range, min, max, as well as the catch22
+features (Lubba et al, 2019). DrCIF uses a version of ‘time series trees’ as
+per TSF, training each tree separately with a random set of intervals and a
+random subset of features. DrCIF is one of the four components of HIVE-
+COTE 2 (HC2), the most accurate method for time series classification on
+the datasets in the UCR archive (Middlehurst et al, 2021b).
+    rSTSF builds on STSF (Cabello et al, 2020). For each of the original
+time series, first difference, a periodogram, and an autoregressive representa-
+tion (the coefficients of an autoregressive model), and for each of the mean,
+standard deviation, slope, min, max, median, interquartile range, and two
+additional features (the number of intersections with the mean and the num-
+ber of values greater than the mean), rSTSF recursively splits the input at
+random points, selecting intervals using the Fisher score, performing a kind
+of interval or feature selection. Unlike DrCIF, rSTSF uses an ‘off the shelf’
+classifier, namely, extremely randomised trees. While DrCIF and rSTSF
+produce similar accuracies on the datasets in the UCR archive, rSTSF is
+considerably faster (Middlehurst et al, 2023).
+
+
+
+
+                                       5
+2.2    Other State-of-the-Art Methods
+In the recent ‘bake off redux’, Middlehurst et al (2023) evaluate the most
+accurate current methods for time series classification over an expanded set of
+142 datasets from the UCR archive. Middlehurst et al (2023) determine that
+the most accurate methods from each of a diverse set of different approaches
+to time series classification are: Proximity Forest, FreshPRINCE, rSTSF,
+WEASEL-D, InceptionTime, RDST, MultiRocket+Hydra, and HC2.
+    Proximity Forest (PF) is an ensemble of decision trees using distance
+measures as splitting criteria (Lucas et al, 2019). Proximity Forest 2.0 (PF2)
+is a recent extension of PF that improves computational efficiency, and uses a
+different set of distance measures (Herrmann et al, 2023). (PF2 was published
+concurrently with Middlehurst et al (2023), and is not included in the study.)
+    FreshPRINCE focuses on simplicity, and combines features drawn from
+the TSFresh feature set, computed over the whole input time series, with a
+rotation forest classifier (Middlehurst and Bagnall, 2022).
+    WEASEL-D is a dictionary method, involving extracting and counting
+symbolic patterns in time series, building on WEASEL (Schäfer and Leser,
+2017), and uses dilated sliding windows and the Symbolic Fourier Transform
+with random parameters to extract patterns, in conjunction with a ridge
+regression classifier (Schäfer and Leser, 2023).
+    InceptionTime is an ensemble of convolutional neural network models
+based on the Inception architecture (Ismail Fawaz et al, 2020), and represents
+the most accurate deep learning model on the datasets in the UCR archive.
+    RDST is a shapelet method, computing features based on the distance
+between input time series and a set of discriminative subseries drawn from the
+training set, which uses randomly-selected shapelets with various dilations,
+and a ridge regression classifier (Guillaume et al, 2022).
+    MultiRocket+Hydra combines features from both MultiRocket
+and Hydra. MultiRocket is an extension of Rocket and MiniRocket.
+Rocket transforms input time series using a large set of random convo-
+lutional kernels (random in terms of their length, weights, bias, dilation,
+and padding), and uses both PPV (‘proportion of positive values’) and max
+pooling (Dempster et al, 2020). MiniRocket uses a small, fixed set of
+convolutional kernels and PPV pooling, allowing for highly-optimised com-
+putation, and is significantly faster than Rocket (Dempster et al, 2021).
+MultiRocket combines the kernels from MiniRocket with an expanded
+set of pooling functions, and is close to the most accurate method for time
+series classification on the datasets in the UCR archive, while being only
+marginally slower than MiniRocket (Tan et al, 2022). Hydra combines
+aspects of both Rocket and dictionary methods, counting the occurrence
+
+
+                                      6
+of random patterns, represented by random convolutional kernels, in input
+time series (Dempster et al, 2023). Hydra is both faster and, with the ex-
+ception of WEASEL-D, more accurate than other dictionary methods. All
+four methods employ a ridge regression classifier by default.
+    HC2 is an ensemble combining TDE (Middlehurst et al, 2021a), a dictio-
+nary method predating WEASEL-D, DrCIF, STC, a shapelet method pre-
+dating RDST, and Arsenal, an ensemble of Rocket models (Middlehurst
+et al, 2021b). HC2 is the most accurate method for time series classification
+on the datasets in the UCR archive.
+    While there has been significant progress in terms of both accuracy and
+computational cost since Bagnall et al (2017), there is still great variability
+in the computational efficiency of the most accurate methods, with total
+compute time on the expanded set of 142 datasets ranging between hours,
+for the faster methods, and several weeks (Middlehurst et al, 2023).
+
+
+3     Method
+Quant involves computing quantiles over a fixed set of intervals on the input
+time series (and three transformations of the input time series), and using
+the computed quantiles to train a classifier. Compared to both DrCIF and
+rSTSF, we use: (a) a single type of feature (quantiles); and (b) fixed, dyadic
+intervals. In contrast to rSTSF, we use no explicit interval or feature selection
+process (in this sense, feature selection is delegated entirely to the classifier)
+and, in contrast to DrCIF, we use a standard classifier. The simplicity of our
+approach allows for exceptional computational efficiency, and helps to clarify
+the factors which are material to classification accuracy.
+    The key characteristics of Quant are:
+
+    • the set of input representations;
+
+    • the set of intervals;
+
+    • the features (quantiles); and
+
+    • the classifier.
+
+   We implement Quant in Python, using the implementation of extremely
+randomised trees from scikit-learn (Pedregosa et al, 2011). Our code and
+results will be made available at https://github.com/angus924/quant.
+
+
+
+
+                                        7
+                 0    n/8   n/4        n/2                    n
+                                                                  d=1
+                                                                  d=2
+                                                                  d = 2 (shift)
+                                                                  d=3
+                                                                  d = 3 (shift)
+                                                                  d=4
+                                                                  d = 4 (shift)
+
+
+Figure 3: An illustration of the set of intervals for a depth of d = 4, including
+‘shifted’ intervals for d > 1.
+
+3.1     Input Representations
+Following Middlehurst et al (2021b), we use the original time series, the
+first difference, X ′ = {x1 − x0 , x2 − x1 , . . . , xn−1 − xn−2 }, and the discrete
+Fourier transform, F(X). We find that it is also beneficial to use the second
+difference, X ′′ = {x′1 −x′0 , x′2 −x′1 , . . . , x′n−1 −x′n−2 }, although the improvement
+in accuracy is marginal: see Section 4.2.2. We find that it is beneficial to
+smooth the first difference by applying a simple moving average. Again, the
+effect seems to be relatively small. We found no consistent improvement in
+accuracy by smoothing the other input representations.
+
+3.2     Intervals
+Formally, a time series is a sequence of values ordered in time,
+X = {x0 , x1 , . . . , xn−1 }, where n is time series length. An interval is a con-
+tiguous subset of values {xa , . . . , xb }, where a ≥ 0, b > a, b ≤ n − 1. We
+define interval length as m = b − a, and the number of quantiles per interval
+as a fraction of interval length, e.g., m / 2 corresponds to computing a num-
+ber of quantiles equal to half the number of values in a given interval. For
+present purposes, we assume that all time series are univariate and of the
+same length. We leave the extension of the method to variable-length and
+multivariate time series to future work.
+    In contrast to Cabello et al (2021), and Middlehurst et al (2021b), we use
+fixed, dyadic intervals. We define our set of intervals in terms of ‘depth’, d,
+such that we divide the input time series into {20 , 21 , . . . , 2d−1 } intervals
+of length {n / 20 , n / 21 , . . . , n/2d−1 }, as shown in Figure 3. For each depth
+greater than one we also add the same set of intervals shifted by half the
+interval length.
+
+
+
+                                             8
+    Accordingly, the total number of intervals is 2d−1 × 4 − 2 − d for each
+input representation. By default, we use a depth of d = min(6, ⌊log2 n⌋ + 1),
+meaning that there are 120 intervals per representation, and the smallest
+intervals are of length max(1, n / 32).
+    As we use nonoverlapping intervals (treating the ‘shifted’ intervals as
+a separate set of intervals at each depth), the total number of features per
+depth is always proportional to time series length, n, regardless of the number
+of intervals being constructed. For example, if we take m / 2 quantiles per
+interval, for a depth of d = 1 we take n / 2 quantiles (where d = 1, m = n),
+and for a depth of d = 2, we likewise take n / 2 quantiles (m = n / 2, so that
+2×m / 2 = m = n / 2). Taking m quantiles per interval is equivalent to using
+the sorted values.
+
+3.3    Features
+The sorted values represent the empirical distribution of values in each inter-
+val. Quantiles, being a subsample of the sorted values, represent an approx-
+imation of the full set of values, that is, an approximation of the empirical
+distribution. Importantly, this approximation reduces the size of the feature
+space, in turn reducing computational complexity (in particular, in relation
+to classifier training).
+    As noted above, we define the number of quantiles per interval in propor-
+tion to interval length. By default, we compute m / 4 quantiles per interval,
+where m is interval length. (For intervals of length one, we simply use the
+given value. For a single quantile, we use the median.)
+    Broadly speaking, we find that accuracy increases as the number of quan-
+tiles per interval increases, although the actual differences in accuracy are
+small, and computing more quantiles per interval results in proportionally
+higher computational cost: see Section 4.2.1.
+    We find that it is beneficial to compute both: (a) the quantiles of the
+values in each interval, representing the empirical distribution of the values
+in each interval; and (b) the quantiles of the values in each interval after
+subtracting the interval mean, representing the distribution of the values
+relative to the mean (i.e., such that the values are invariant to level shifts):
+see Figure 4. We find that an efficient means of doing this is to alternate
+between both representations by subtracting the interval mean from every
+second quantile. (We only subtract the mean where m ≥ 2, and the number
+of quantiles is greater than one.) Note, however, that the effect of using both
+the original and mean-corrected quantiles, versus only the original quantiles,
+or only mean-corrected quantiles, is relatively small: see Section 4.2.3.
+
+
+                                       9
+                   Q(X)
+                   Q(X X)
+
+
+
+
+Figure 4: An illustration of quantiles drawn from intervals of length n / 4. We
+compute quantiles for both the values in each interval, and the values after
+subtracting the interval mean, representing the distribution of the values and
+the distribution of the values relative to the mean respectively.
+
+3.4    Classifier
+We use extremely randomised trees (Geurts et al, 2006), as per rSTSF (Ca-
+bello et al, 2021). The key distinctions with random forests are that ex-
+tremely randomised trees do not use bagging, and extremely randomised
+trees consider a random split point for each candidate feature.
+    Interval methods can potentially produce a large number of features, de-
+pending on the number of input representations, the number of intervals,
+and the number of features per interval. For extremely randomised trees, the
+typical ‘default’ number of candidate features per split is the square root of
+the total number of features (Geurts et al, 2006).
+    However, a large number of features in combination with a sublinear
+number of candidate features per split could potentially result in the classifier
+‘running out’ of training examples before adequately exploring the feature
+space, especially in the context of smaller datasets. In other words, with a
+sublinear number of candidate features per split, as the size of the feature
+space grows, the probability of any given feature being considered decreases.
+    To this end, we find that it is beneficial to increase the number of candi-
+date features per split to a linear proportion of the total number of features,
+in particular, 10% of the total number features (10% of all features are con-
+sidered at each split). In effect, we delegate interval and feature selection
+entirely to the classifier. The results show that this approach is both effec-
+tive and computationally efficient.
+
+
+
+
+                                       10
+3.5    Complexity
+We treat the computational cost of sorting the values as an upper bound on
+the cost of computing the quantiles: O(n log n), where n is time series length.
+Naively, computing the quantiles for all intervals requires sorting the values
+in each interval, for each input representation. However, as we use a fixed
+number of input representations, and a fixed number of intervals, we treat
+these as constant factors.
+    In principle, we could sort each input representation once, keeping track
+of the indices of the sorted values, and then form any interval by selecting
+the already-sorted values using their indices. In practice, even the naive
+approach incurs negligible overall computational cost. Median transform
+time over 142 datasets in the expanded UCR archive is less than one second.
+The majority of compute time is spent in training the classifier. In other
+words, any attempt at optimising total compute time should concentrate on
+reducing the size of the feature space, and/or improving the efficiency of
+classifier training. We leave further optimisation for future work.
+    Assuming approximately balanced trees, the complexity of training the
+classifier is O(p · q log q), where p is the total number of features, and q
+is the number of training examples (see Louppe, 2014). As we consider a
+linear proportion of the total number of features at each split, complexity is
+linear with p (which is, in turn, linear with n). The number of trees is not
+proportional to the number of training examples, or the number of features,
+so we treat this as a constant factor.
+
+
+4     Experiments
+We evaluate Quant on the datasets in the UCR archive, including 30 datasets
+recently incorporated into the archive, showing that Quant is at least as ac-
+curate, on average, as the most accurate existing interval methods, while
+being meaningfully faster. We also show the effect of key hyperparameter
+choices including the number of features, the set of input representations,
+the number of trees, and the number of candidate features per split.
+
+4.1    UCR Archive
+We evaluate Quant on the datasets in the UCR archive (Dau et al, 2019).
+We compare Quant with the most accurate existing interval methods, and
+other state-of-the-art methods for time series classification. For direct com-
+patibility with published results, we evaluate Quant on the same 30 resam-
+
+
+                                      11
+             1.0                                                             1.0
+                     Quant is better here                                            Quant is better here
+
+             0.8                                                             0.8
+
+             0.6                                                             0.6
+                 WDL                                                             WDL
+     Quant    65 / 4 / 43                                            Quant    65 / 5 / 42
+             0.4                                                             0.4
+
+             0.2                                                             0.2
+                                            DrCIF is better here                                            rSTSF is better here
+             0.0                                                             0.0
+                   0.0      0.2    0.4     0.6        0.8      1.0                 0.0      0.2    0.4     0.6        0.8      1.0
+                                      DrCIF                                                           rSTSF
+
+Figure 5: Pairwise accuracy of Quant vs DrCIF (left), and rSTSF (right),
+for a subset of 112 datasets from the UCR archive.
+
+ples per Middlehurst et al (2023). Results for other methods are taken from
+Middlehurst et al (2023).
+    The difference in mean accuracy, the pairwise win/draw/loss, and the p
+value for a Wilcoxon signed rank test—between Quant and other promi-
+nent interval methods, namely, TSF, STSF, rSTSF, CIF, and DrCIF, over
+a subset of 112 datasets from the UCR archive—are shown in the Multiple
+Comparison Matrix (MCM) in Figure 1 on page 1. In addition, Figure 5
+shows the pairwise accuracy of Quant versus the two most accurate exist-
+ing interval methods, namely, DrCIF (left), and rSTSF (right), on the same
+subset of 112 datasets.
+    Quant is more accurate on average than existing interval methods, in-
+cluding DrCIF and rSTSF, although the actual differences in accuracy are
+small. Quant is more accurate than DrCIF on 65 datasets, and less accu-
+rate on 43. Similarly, Quant is more accurate than rSTSF on 65 datasets,
+and less accurate on 42. However, as the results for all three methods are
+highly correlated, and the differences in accuracy are mostly small, even small
+changes in accuracy could change the appearance of the results, in particular,
+the ratio of wins and losses.
+    As noted above, thirty additional datasets were added to the UCR archive
+per the recent ‘bakeoff redux’ (Middlehurst et al, 2023). Figure 6 shows
+the MCM for Quant versus current state-of-the-art methods, namely, HC2,
+MultiRocket+Hydra, RDST, WEASEL-D, InceptionTime, rSTSF, Fresh-
+PRINCE, and PF (see Section 2), over 30 resamples of the expanded set of
+142 datasets. Figure 7 shows the pairwise accuracy of Quant versus rSTSF
+(left), and HC2 (right), for all 142 datasets.
+
+
+                                                                   12
+                                   MultiRocket+                                                                          Fresh-
+                        HC2           Hydra          RDST           WEASEL-D           Inception           rSTSF        PRINCE                 PF
+ mean accuracy         0.8789         0.8733         0.8651          0.8608             0.8567             0.8544        0.8480              0.8301
+
+    Quant             -0.0222         -0.0165        -0.0083          -0.0040            0.0001             0.0024        0.0087              0.0267       mean difference
+    0.8568          41 / 4 / 97     47 / 5 / 90    62 / 3 / 77      69 / 2 / 71       67 / 4 / 71        81 / 5 / 56   97 / 3 / 42         101 / 4 / 37   win / draw / loss
+                       ≤ 1e-04          ≤ 1e-04      0.1337            0.4487           0.3621             0.0513        0.0001             ≤ 1e-04       Wilcoxon p value
+
+
+                                                                 −0.02            0                0.02
+                                                                           mean difference
+
+
+Figure 6: MCM for Quant vs other state-of-the-art methods for 142 datasets
+from the UCR archive.
+
+                 1.0                                                                      1.0
+                          Quant is better here                                                       Quant is better here
+
+                 0.8                                                                      0.8
+
+                 0.6                                                                      0.6
+                     WDL                                                                      WDL
+         Quant    81 / 5 / 56                                                     Quant    41 / 4 / 97
+                 0.4                                                                      0.4
+
+                 0.2                                                                      0.2
+                                                  rSTSF is better here                                                            HC2 is better here
+                 0.0                                                                      0.0
+                        0.0       0.2        0.4     0.6         0.8        1.0                    0.0        0.2      0.4           0.6         0.8      1.0
+                                                rSTSF                                                                        HC2
+Figure 7: Pairwise accuracy for Quant vs rSTSF (left), and HC2 (right),
+for 142 datasets from the UCR archive.
+
+
+    Over these 142 datasets, Quant is reasonably similar to both WEASEL-
+D and InceptionTime in terms of mean accuracy and win/draw/loss. How-
+ever, Quant is clearly somewhat less accurate than the most accurate meth-
+ods (RDST, MultiRocket+Hydra, and HC2). Quant is more accurate
+than rSTSF on 81 datasets, and less accurate on 56. In contrast, Quant is
+more accurate than HC2 on only 41 datasets, and less accurate on 97.
+    However, Quant is noticeably faster than any of these methods. Total
+compute time (training and inference) over all 142 datasets, averaged over
+30 resamples, is less than 15 minutes using a single CPU core, compared
+to approximately 1 hour 15 minutes for MultiRocket+Hydra, 1 hour 35
+minutes for rSTSF, almost 2 hours for WEASEL-D, more than 4 hours for
+RDST, more than one day for FreshPRINCE, several days for InceptionTime,
+and several weeks for HC2 and PF. (Timings for Quant are averages over
+30 resamples, run on a cluster using Intel Xeon E5-2680 and Xeon Gold 6150
+CPUs, restricted to a single CPU core per dataset per resample. Timings
+for other methods are taken from Middlehurst et al (2023). Different tim-
+ings are not necessarily directly comparable, due to hardware and software
+
+
+                                                                                  13
+differences.) Using 8 CPU cores, compute time is reduced to 6 minutes.
+    The training time for the classifier is proportional to the total number of
+features. Accordingly, we can improve overall compute time by reducing the
+number of intervals and the number of quantiles per interval. To this end,
+Figure 17 (Appendix) shows the pairwise accuracy for a faster configuration
+of Quant (informally, QuantFAST ), using approximately half the number
+of intervals (d = 5), and half the number of quantiles per interval (m / 8),
+versus rSTSF. Over 142 datasets, QuantFAST is more accurate than rSTSF
+on 70 datasets, and less accurate on 66. Total compute time for QuantFAST
+is approximately 7 minutes 40 seconds using a single CPU core. In other
+words, QuantFAST achieves almost the same accuracy, on average, as rSTSF,
+but is approximately 10× faster.
+
+4.2     Sensitivity Analysis
+We demonstrate the effect of key hyperparameters, namely:
+
+   • the number of features;
+
+   • the set of input representations (including smoothing);
+
+   • subtracting the mean; and
+
+   • the number of trees and the number of features per split.
+
+    Following Herrmann et al (2023), in an effort to avoid the peculiarities
+of the smallest datasets and the original training/test splits, we conduct the
+sensitivity analysis using a random sample of 50 of the datasets from the
+subset of 112 datasets from the UCR archive used in, e.g., Middlehurst et al
+(2021b), using stratified 5-fold cross-validation (such that, for each fold, 80%
+of the data is used for training, and 20% of the data is used for validation).
+In particular, from the subset of 112 datasets, we randomly sample 50 of
+the 100 datasets where there are at least 100 training examples on an 80/20
+split, and at least 5 examples of each class.
+
+4.2.1   Number of Features
+Figure 8 shows mean accuracy (left), and total compute time (right), in
+terms of both: (a) the number of intervals, expressed in terms of depth, d;
+and (b) the number of quantiles per interval, expressed as a proportion of
+interval length, m.
+    Accuracy improves modestly as the number of quantiles per interval in-
+creases, although the accuracy for m / 4, m / 2, and m quantiles per interval
+
+                                      14
+                                        Accuracy                                Compute Time
+                0.9200                                              quant. per int.                     50
+                                                                           m
+                0.9175                                                     m /2
+                                                                           m /4                         40
+
+
+
+
+                                                                                                             total compute time (mins)
+                0.9150                                                     m /8
+                                                                           m /16
+                0.9125                                                                                  30
+     accuracy
+                0.9100
+                0.9075                                                                                  20
+                0.9050
+                                                                                                        10
+                0.9025
+                0.9000                                                                                   0
+                         4 (26)   5 (57) 6 (120) 7 (247) 8 (502) 4 (26)    5 (57) 6 (120) 7 (247) 8 (502)
+                                      depth (num. int.)                        depth (num. int.)
+Figure 8: Mean accuracy (left), and total compute time (right), vs the num-
+ber of intervals and the number of quantiles per interval.
+
+
+are very similar. The spread of accuracy values is very small. However,
+computing more quantiles per interval results in proportionally greater com-
+putational cost due to the expanded feature space: m quantiles per interval
+requires twice the total compute time of m / 2 quantiles per interval.
+    It is apparent that, when computing a relatively small number of quantiles
+per interval, accuracy tends to increase as depth increases, up to a depth of
+approximately d = 6, and then decreases. The same effect is not evident
+for m / 4 or more quantiles per interval. We believe that this relates to the
+balance between distributional information and location information in larger
+versus smaller intervals: see Section 1. The results suggest that, broadly
+speaking, larger intervals are more informative than smaller intervals. With
+fewer quantiles per interval, more of the information in larger intervals is
+discarded, and smaller intervals dominate, which leads to lower accuracy. (It
+may be possible to counteract this effect by sampling features from larger
+intervals with higher probability when training the classifier. We leave this
+for future work.) Configurations using more quantiles per interval appear to
+be relatively immune to this effect.
+    While increasing depth significantly increases the number of intervals, the
+corresponding computational cost is linear with depth, as the total number
+of features computed at each depth is proportional to input length, rather
+than the number of intervals: see Section 3.2.
+    Figure 9 shows the pairwise accuracy for a depth of d = 6 with m / 4
+quantiles per interval (the default) versus two extremes in terms of the total
+number of features, namely, a depth of d = 4 with m / 16 quantiles per
+interval (left), and a depth of d = 8 with m quantiles per interval (right).
+
+
+                                                             15
+                    1.0                                                                   1.0
+                            d = 6 (m /4) is better here                                           d = 6 (m /4) is better here
+
+                    0.8                                                                   0.8
+
+                    0.6                                                                   0.6
+
+     d = 6 (m /4)                                                          d = 6 (m /4)
+                        WDL                                                                   WDL
+                     32 / 7 / 11                                                           20 / 10 / 20
+                    0.4                                                                   0.4
+
+                    0.2                                                                   0.2
+                                          d = 4 (m /16) is better here                                              d = 8 (m) is better here
+                    0.0                                                                   0.0
+                          0.0      0.2    0.4       0.6     0.8      1.0                        0.0       0.2    0.4      0.6     0.8      1.0
+                                          d = 4 (m /16)                                                           d = 8 (m)
+Figure 9: Pairwise accuracy for a depth of d = 6 with m / 4 quantiles per
+interval (the default) vs a depth of d = 4 with m / 16 quantiles per inter-
+val (left), and a depth of d = 8 with m quantiles per interval (right).
+
+
+While a smaller number of features clearly results in lower accuracy on several
+datasets, the differences in accuracy compared to a larger number of features
+are relatively small.
+    Figure 18 (Appendix) shows compute time versus the number of quantiles
+per interval for a depth of d = 6. This emphasises the extent to which
+compute time is dominated by the time required to train the classifier which,
+in turn, is determined by the size of the feature space.
+    We note that the results presented here relate to the characteristics of the
+datasets used in these experiments. In particular, we note that the lengths
+of most of the time series are relatively short: see Figure 19 (Appendix). In
+practice, it may be appropriate to adjust the parameters of the transform,
+e.g., depth, in order to suit the characteristics of a particular dataset.
+
+4.2.2               Input Representations
+Figure 10 shows mean accuracy (left), and total compute time (right), for
+different combinations of input representation. Figure 11 shows pairwise ac-
+curacy for the default combination of the input time series, X, first difference,
+X ′ , second difference, X ′′ , and discrete Fourier transform, F(X), versus:
+
+   • X, X ′ , X ′′ (left);
+
+   • X, X ′ , F(X) (centre); and
+
+   • X, X ′′ , F(X) (right).
+
+
+                                                                         16
+                                                                       Accuracy                                                                  Compute Time
+                                       0.92                                                                                                       total                                                             10
+
+
+
+
+                                                                                                                                                                                                                            total compute time (mins)
+                                       0.91                                                                                                       classifier                                                        8
+                                                                                                                                                  transform
+                                       0.90
+                                                                                                                                                                                                                    6
+                            accuracy
+                                       0.89
+                                                                                                                                                                                                                    4
+                                       0.88
+                                       0.87                                                                                                                                                                         2
+                                       0.86                                                                                                                                                                         0
+                                                 X , X0 , X00 (X) 0 , X00 (X) (X) (X)                                                X , X0 , X00 (X) 0 , X00 (X) (X) (X)
+                                                   X X X, , X 0 , 00 , 00 ,                                                            X X X, , X 0 , 00 , 00 ,
+                                                                X X, X X, X 0 , X                                                                   X X, X X, X 0 , X
+                                                                             X, X                                                                                X, X
+                                                                 representations                                                                      representations
+   Figure 10: Mean accuracy (left), and total compute time (right), for different
+   combinations of input representation.
+
+                    1.0                                                                              1.0                                                                           1.0
+                            X, X 0, X 00, (X) is better here                                                 X, X 0, X 00, (X) is better here                                              X, X 0, X 00, (X) is better here
+
+                    0.8                                                                              0.8                                                                           0.8
+
+                    0.6                                                                              0.6                                                                           0.6
+
+X, X 0, X 00, (X)                                                                X, X 0, X 00, (X)                                                             X, X 0, X 00, (X)
+                        WDL                                                                              WDL                                                                           WDL
+                     24 / 14 / 12                                                                     26 / 10 / 14                                                                   33 / 9 / 8
+                    0.4                                                                              0.4                                                                           0.4
+
+                    0.2                                                                              0.2                                                                           0.2
+                                                 X, X 0, X 00 is better here                                                    X, X 0, (X) is better here                                                    X, X 00, (X) is better here
+                    0.0                                                                              0.0                                                                           0.0
+                          0.0       0.2     0.4        0.6       0.8       1.0                             0.0       0.2     0.4       0.6      0.8      1.0                             0.0      0.2      0.4        0.6                     0.8       1.0
+                                              X, X 0, X 00                                                                    X, X 0, (X)                                                                   X, X 00, (X)
+
+   Figure 11: Pairwise accuracy for all representations (the default) vs removing
+   F(X) (left), removing X ′′ (centre), and removing X ′ (right).
+
+
+       There is at least some advantage to using each of the three additional
+   representations. Adding the discrete Fourier transform corresponds to the
+   largest improvements in accuracy on individual datasets (Figure 11, left),
+   while adding the second difference makes the least difference (Figure 11,
+   centre). (For all configurations, we maintain the same number of features
+   per representation.)
+       Figure 20 (Appendix) shows the pairwise accuracy for smoothing versus
+   not smoothing the first difference, via a simple moving average with a win-
+   dow length of 5. Smoothing the first difference clearly improves accuracy
+   on several datasets. We found no consistent improvement in accuracy by
+   smoothing any of the other representations.
+
+
+                                                                                                                             17
+            1.0                                                           1.0
+                    half is better here                                           half is better here
+
+            0.8                                                           0.8
+
+            0.6                                                           0.6
+                WDL                                                           WDL
+     half    19 / 13 / 18                                          half    29 / 10 / 11
+            0.4                                                           0.4
+
+            0.2                                                           0.2
+                                           none is better here                                                 all is better here
+            0.0                                                           0.0
+                  0.0       0.2    0.4          0.6   0.8    1.0                0.0       0.2    0.4          0.6      0.8      1.0
+                                         none                                                           all
+Figure 12: Pairwise accuracy for subtracting the mean from half of the quan-
+tiles (the default) vs not subtracting the mean from any quantiles (left), and
+subtracting the mean from all quantiles (right).
+
+
+4.2.3       Subtracting the Mean
+Figure 12 shows the pairwise accuracy for subtracting the mean from half of
+the quantiles (the default) versus not subtracting the mean from any quan-
+tiles (left), and subtracting the mean from all quantiles (right). Subtracting
+the mean from half of the quantiles results in higher accuracy than either
+not subtracting the mean, or subtracting the mean from all quantiles. There
+is no practical effect on compute time.
+
+4.2.4       Number of Trees
+Figure 13 shows mean accuracy (left), and total compute time (right), versus
+the number of trees used in the classifier. Figure 14 shows the pairwise
+accuracy for 200 trees (the default) versus 50 trees (left), and 800 trees (right).
+    Unsurprisingly, accuracy tends to increase as the number of trees in-
+creases, with a proportional increase in computational expense. However,
+while there are small but clear differences in accuracy between 50 trees and
+200 trees, the differences in accuracy for more than approximately 200 trees
+are minimal.
+
+
+
+
+                                                                 18
+                                    Accuracy                                          Compute Time
+                0.920                                                                 total                                30
+
+
+
+
+                                                                                                                                total compute time (mins)
+                                                                                      classifier                           25
+                0.915                                                                 transform
+                                                                                                                           20
+     accuracy
+                0.910                                                                                                      15
+                0.905                                                                                                      10
+                                                                                                                           5
+                0.900                                                                                                      0
+                        50       100 200 400                      800 50              100 200 400                   800
+                                    num. trees                                           num. trees
+Figure 13: Mean accuracy (left), and total compute time (right), vs the
+number of trees.
+
+            1.0                                                           1.0
+                    200 is better here                                            200 is better here
+
+            0.8                                                           0.8
+
+            0.6                                                           0.6
+                WDL                                                           WDL
+     200     32 / 11 / 7                                            200    20 / 9 / 21
+            0.4                                                           0.4
+
+            0.2                                                           0.2
+                                              50 is better here                                              800 is better here
+            0.0                                                           0.0
+                  0.0      0.2    0.4         0.6    0.8      1.0               0.0      0.2    0.4          0.6     0.8        1.0
+                                         50                                                            800
+Figure 14: Pairwise accuracy for 200 trees (the default) vs 50 trees (left),
+and 800 trees (right).
+
+
+4.2.5           Number of Features per Split
+Figure 15 shows mean accuracy (left), and total compute time (right), versus
+the number of candidate features per split as a proportion of the total number
+of features, p. Figure 16 shows the pairwise accuracy for 0.1 × p (the default)
+        √
+versus p (left), and 0.2 × p candidate features per split (right). Note that
+√
+  p > 0.01 × p for p < 10,000.
+    There is a clear advantage in terms of accuracy from increasing the num-
+ber of candidate features per split to a linear proportion (≥ 0.05 × p) of
+the total number of features, with a proportional increase in computational
+expense. However, the differences in accuracy between sampling 5%, 10%,
+or 20% of the features are minimal.
+
+                                                                   19
+                                    Accuracy                                              Compute Time
+                0.920                                                                     total                              15
+
+
+
+
+                                                                                                                                  total compute time (mins)
+                                                                                          classifier
+                0.915                                                                     transform
+                                                                                                                             10
+     accuracy
+                0.910
+                                                                                                                             5
+                0.905
+
+                0.900                                                                                                        0
+                        sqrt 0.01 0.05 0.10 0.20 sqrt 0.01 0.05 0.10 0.20
+                            num. features per split  num. features per split
+Figure 15: Mean accuracy (left), and total compute time (right), vs the
+number of features per split as a proportion of the total number of features.
+
+            1.0                                                               1.0
+                    0.10 is better here                                               0.10 is better here
+
+            0.8                                                               0.8
+
+            0.6                                                               0.6
+                WDL                                                               WDL
+     0.10    27 / 11 / 12                                              0.10    17 / 13 / 20
+            0.4                                                               0.4
+
+            0.2                                                               0.2
+                                               sqrt is better here                                           0.20 is better here
+            0.0                                                               0.0
+                  0.0       0.2   0.4          0.6      0.8      1.0                0.0       0.2   0.4          0.6   0.8        1.0
+                                        sqrt                                                              0.20
+                                                                                                          √
+Figure 16: Pairwise accuracy for 0.1×p (the default) vs                                                       p (left), and 0.2×p
+candidate features per split (right).
+
+5     Conclusion
+We demonstrate that a simplified interval method, Quant, using a single
+type of feature (quantiles), fixed intervals, and a standard classifier, without
+any separate interval or feature selection process, can achieve the same ac-
+curacy as the most accurate current interval methods. Compared to most
+current state-of-the-art methods for time series classification—many of which
+require considerable computational resources—Quant is both simpler, and
+represents a significant improvement in terms of accuracy relative to com-
+putational cost. In future work, we intend to explore the extension of the
+method to variable-length and multivariate time series, as well as further
+improvements to computational efficiency.
+
+                                                                     20
+Acknowledgements This work was supported by the Australian Research
+Council under award DP210100072. The authors would like to thank Pro-
+fessor Eamonn Keogh and all the people who have contributed to the UCR
+time series classification archive.
+
+
+References
+Altay T, Baydoğan MG (2021) A new feature-based time series classification
+  method by using scale-space extrema. Engineering Science and Technology,
+  an International Journal 24(6):1490–1497
+
+Bagnall A, Lines J, Bostrom A, et al (2017) The great time series classifica-
+  tion bake off: A review and experimental evaluation of recent algorithmic
+  advances. Data Mining and Knowledge Discovery 31(3):606–660
+
+Baydoğan MG, Runger G (2016) Time series representation and similar-
+  ity based on local autopatterns. Data Mining and Knowledge Discovery
+  30(2):476–509
+
+Baydoğan MG, Runger G, Tuv E (2013) A bag-of-features framework to
+  classify time series. IEEE Transactions on Pattern Analysis and Machine
+  Intelligence 35(11):2796–2802
+
+Berns F, Hüwel JD, Beecks C (2021) LOGIC: Probabilistic machine learning
+  for time series classification. In: 2021 IEEE International Conference on
+  Data Mining, pp 1000–1005
+
+Cabello N, Naghizade E, Qi J, et al (2020) Fast and accurate time series clas-
+  sification through supervised interval search. In: 2020 IEEE International
+  Conference on Data Mining, pp 948–953
+
+Cabello N, Naghizade E, Qi J, et al (2021) Fast, accurate and interpretable
+  time series classification through randomization arXiv:2105.14876
+
+Dau HA, Bagnall A, Kamgar K, et al (2019) The UCR time series archive.
+ IEEE/CAA Journal of Automatica Sinica 6(6):1293–1305
+
+Dempster A, Petitjean F, Webb GI (2020) Rocket: Exceptionally fast and
+  accurate time series classification using random convolutional kernels. Data
+  Mining and Knowledge Discovery 34(5):1454–1495
+
+Dempster A, Schmidt DF, Webb GI (2021) MiniRocket: A very fast (almost)
+  deterministic transform for time series classification. In: Proceedings of
+
+                                     21
+  the 27th ACM SIGKDD Conference on Knowledge Discovery and Data
+  Mining. ACM, New York, pp 248–257
+
+Dempster A, Schmidt DF, Webb GI (2023) Hydra: Competing convolutional
+  kernels for fast and accurate time series classifcation. Data Mining and
+  Knowledge Discovery
+
+Deng H, Runger G, Tuv E, et al (2013) A time series forest for classification
+  and feature extraction. Information Sciences 239:142–153
+
+Flynn M, Large J, Bagnall T (2019) The contract random interval spectral
+  ensemble (c-RISE): The effect of contracting a classifier on accuracy. In:
+  Pérez Garcı́a H, Sánchez González L, Castejón Limas M, et al (eds) Hybrid
+  Artificial Intelligent Systems. Springer, Cham, pp 381–392
+
+Geurts P (2001) Pattern extraction for time series classification. In: De Raedt
+ L, Siebes A (eds) Principles of Data Mining and Knowledge Discovery.
+ Springer, Berlin, pp 115–127
+
+Geurts P, Ernst D, Wehenke L (2006) Extremely randomized trees. Machine
+ Learning 63(1):3–42
+
+Guillaume A, Vrain C, Elloumi W (2022) Random dilated shapelet transform:
+ A new approach for time series shapelets. In: El Yacoubi M, Granger
+ E, Yuen PC, et al (eds) Pattern Recognition and Artificial Intelligence.
+ Springer, Cham, pp 653–664
+
+Henderson T, Bryant AG, Fulcher BD (2023) Never a dull moment: Distri-
+  butional properties as a baseline for time-series classification. In: Interna-
+  tional Workshop on Temporal Analytics PAKDD
+
+Herrmann M, Tan CW, Salehi M, et al (2023) Proximity Forest 2.0:
+  A new effective and scalable similarity-based classifier for time series
+  arXiv:2304.05800
+
+Ismail-Fawaz A, Dempster A, Tan CW, et al (2023) An approach to multiple
+  comparison benchmark evaluations that is stable under manipulation of
+  the comparate set arXiv:2305.11921
+
+Ismail Fawaz H, Lucas B, Forestier G, et al (2020) InceptionTime: Finding
+  AlexNet for time series classification. Data Mining and Knowledge Discov-
+  ery 34(6):1936–1962
+
+
+
+
+                                      22
+Li G, Xu S, Wang S, et al (2023) Forest based on interval transformation
+  (FIT): A time series classifier with adaptive features. Expert Systems with
+  Applications 213
+
+Lines J, Taylor S, Bagnall A (2018) Time series classification with HIVE-
+  COTE: The hierarchical vote collective of transformation-based ensembles.
+  ACM Transactions on Knowledge Discovery from Data 12(5):52:1–52:35
+
+Louppe G (2014) Understanding random forests: From theory to practice.
+  PhD thesis, University of Liège, arXiv:2305.11921
+
+Lubba CH, Sethi SS, Knaute P, et al (2019) catch22: CAnonical Time-series
+  CHaracteristics. Data Mining and Knowledge Discovery 33(6):1821–1852
+
+Lucas B, Shifaz A, Pelletier C, et al (2019) Proximity Forest: An effec-
+  tive and scalable distance-based classifier for time series. Data Mining and
+  Knowledge Discovery 33(3):607–635
+
+Middlehurst M, Bagnall A (2022) The FreshPRINCE: A simple transfor-
+ mation based pipeline time series classifier. In: El Yacoubi M, Granger
+ E, Yuen PC, et al (eds) Pattern Recognition and Artificial Intelligence.
+ Springer, Cham, pp 150–161
+
+Middlehurst M, Large J, Bagnall A (2020) The Canonical Interval Forest
+ (CIF) classifier for time series classification. In: IEEE International Con-
+ ference on Big Data, pp 188–195
+
+Middlehurst M, Large J, Cawley G, et al (2021a) The Temporal Dictionary
+ Ensemble (TDE) classifier for time series classification. In: Hutter F, Ker-
+ sting K, Lijffijt J, et al (eds) Machine Learning and Knowledge Discovery
+ in Databases. Springer, Cham, pp 660–676
+
+Middlehurst M, Large J, Flynn M, et al (2021b) HIVE-COTE 2.0: A new
+ meta ensemble for time series classification. Machine Learning 110:3211–
+ 3243
+
+Middlehurst M, Schäfer P, Bagnall A (2023) Bake off redux: A review
+ and experimental evaluation of recent time series classification algorithms
+ arXiv:2105.14876
+
+Pedregosa F, Varoquaux G, Gramfort A, et al (2011) Scikit-learn: Machine
+  learning in Python. Journal of Machine Learning Research 12:2825–2830
+
+
+
+
+                                     23
+Rodrı́guez JJ, Alonso CJ (2004) Interval and dynamic time warping-based
+  decision trees. In: Proceedings of the 2004 ACM Symposium on Applied
+  Computing. ACM, New York, pp 548–552
+
+Rodrı́guez JJ, Alonso CJ (2005) Support vector machines of interval-based
+  features for time series classification. In: Bramer M, Coenen F, Allen T
+  (eds) Research and Development in Intelligent Systems XXI. Springer,
+  London, pp 244–257
+
+Rodrı́guez JJ, Alonso CJ, Boström H (2000) Learning first order logic time se-
+  ries classifiers: Rules and boosting. In: Zighed DA, Komorowski J, Żytkow
+  J (eds) Principles of Data Mining and Knowledge Discovery. Springer,
+  Berlin, pp 299–308
+
+Rodrı́guez JJ, Alonso CJ, Boström H (2001) Boosting interval based literals.
+  Intelligent Data Analysis 12(3):245–262
+
+Schäfer P, Leser U (2017) Fast and accurate time series classification with
+  WEASEL. In: Proceedings of the 2017 ACM on Conference on Information
+  and Knowledge Management. ACM, New York, pp 637–646
+
+Schäfer P, Leser U (2023) WEASEL 2.0: A random dilated dictionary trans-
+  form for fast, accurate and memory constrained time series classification
+  arXiv:2301.10194
+
+Schmidt M, Lohweg V (2021) Interval-based interpretable decision tree for
+  time series classification. In: Schulte H, Hoffmann F, Mikut R (eds) Work-
+  shop on Computational Intelligence, pp 91–111
+
+Tan CW, Dempster A, Bergmeir C, et al (2022) MultiRocket: Multiple pool-
+  ing operators and transformations for fast and effective time series classi-
+  fication. Data Mining and Knowledge Discovery 36(5):1623–1646
+
+
+
+
+                                      24
+Appendix: Supplementary Figures
+
+
+
+                                1.0
+                                        QuantFAST is better here
+                                0.8
+
+                                0.6
+                    QuantFAST
+                                    WDL
+                                 70 / 6 / 66
+                                0.4
+
+                                0.2
+                                                           rSTSF is better here
+                                0.0
+                                      0.0      0.2   0.4     0.6      0.8       1.0
+                                                        rSTSF
+Figure 17: Pairwise accuracy of QuantFAST vs rSTSF for 142 datasets from
+the UCR archive.
+
+
+
+
+                                            Compute Time
+                                      total                                 35
+                                      classifier
+                                      transform                             30
+
+
+
+
+                                                                                  total compute time (mins)
+                                                                            25
+                                                                            20
+                                                                            15
+                                                                            10
+                                                                            5
+                                                                            0
+                      m /16             m /8     m /4       m /2        m
+                                         quantiles per interval
+Figure 18: Compute time (training and inference) vs the number of quantiles
+per interval for a depth of d = 6.
+
+
+
+
+                                                     25
+              0          500               1000         1500         2000         2500   3000
+                                                  time series length
+Figure 19: Distribution of time series length for the datasets used in the
+sensitivity analysis.
+
+
+
+
+                               1.0
+                                       smoothing is better here
+
+                               0.8
+
+                               0.6
+
+                   smoothing
+                                   WDL
+                                25 / 9 / 16
+                               0.4
+
+                               0.2
+                                                     no smoothing is better here
+                               0.0
+                                     0.0      0.2      0.4    0.6           0.8   1.0
+                                                      no smoothing
+Figure 20: Pairwise accuracy for smoothing (the default) vs not smoothing
+the first difference.
+
+
+
+
+                                                       26
+

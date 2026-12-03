@@ -1,0 +1,1588 @@
+
+Representation Learning of Limit Order Book:A Comprehensive Study and Benchmarking
+Skip to main content
+ Report GitHub Issue
+ ×
+ Title:
+Content selection saved. Describe the issue below:
+ Description:
+ Submit without GitHub
+ Submit in GitHub
+ Why HTML?
+ Report Issue
+ Back to Abstract
+ Download PDF
+ Contents
+ Reading mode
+ Colour theme
+Abstract
+1 Introduction
+2 Related Work
+2.1 Representation Learning
+2.2 Related Surveys
+3 LOBench Framework
+3.1 Dataset: China A-share Market
+3.2 Data Preprocessing
+3.2.1 Selecting
+3.2.2 Temporal Alignment and Cleaning
+3.2.3 Normalizing
+3.2.4 Segmenting
+3.2.5 Labeling
+3.2.6 Dataloader Construction
+3.3 Baseline Models
+3.4 Downstream Tasks
+Price Trend Prediction
+LOB Imputation
+LOB Reconstruction
+3.5 Metrics
+Reconstruction
+Prediction
+Imputation
+4 Experimental Studies
+4.1 Group 1: Representation Tasks
+4.1.1 Experimental Setup
+4.1.2 Results
+4.2 Group 2: Downstream Tasks
+4.2.1 Experimental Setup
+4.2.2 Results
+4.3 Experiment 3: Transferability of LOB Representations
+4.3.1 Experiment Setup
+4.3.2 Results
+5 conclusion
+References
+ License: arXiv.org perpetual non-exclusive license
+arXiv:2505.02139v1 [cs.CE] 04 May 2025
+ Representation Learning of Limit Order Book:
+A Comprehensive Study
+and Benchmarking
+Muyao Zhong
+††thanks: M. Zhong is with Harbin Institute of Technology, Harbin 150001, China., M. Zhong is with the Guangdong Key Laboratory of Brain-Inspired Intelligent
+Computation, Department of Computer
+Science and Engineering, Southern University of Science and Technology,
+Shenzhen 518055, China. 
+Yushi Lin
+††thanks: Y. Lin is with the Guangdong Key Laboratory of Brain-Inspired Intelligent
+Computation, Department of Computer
+Science and Engineering, Southern University of Science and Technology,
+Shenzhen 518055, China. 
+Peng Yang
+††thanks: P. Yang is also with the Department of Statistics and Data Science, Southern University
+of Science and Technology, Shenzhen 518055, China. Corresponding
+author: P. Yang. email: yangp@sustech.edu.cn, P. Yang is with the Guangdong Key Laboratory of Brain-Inspired Intelligent
+Computation, Department of Computer
+Science and Engineering, Southern University of Science and Technology,
+Shenzhen 518055, China. 
+Abstract
+The Limit Order Book (LOB), the mostly fundamental data of the financial market, provides a fine-grained view of market dynamics while poses significant challenges in dealing with the esteemed deep models due to its strong autocorrelation, cross-feature constrains, and feature scale disparity. Existing approaches often tightly couple representation learning with specific downstream tasks in an end-to-end manner, failed to analyze the learned representations individually and explicitly, limiting their reusability and generalization. This paper conducts the first systematic comparative study of LOB representation learning, aiming to identify the effective way of extracting transferable, compact features that capture essential LOB properties. We introduce LOBench, a standardized benchmark with real China A-share market data, offering curated datasets, unified preprocessing, consistent evaluation metrics, and strong baselines.
+Extensive experiments validate the sufficiency and necessity of LOB representations for various downstream tasks and highlight their advantages over both the traditional task-specific end-to-end models and the advanced representation learning models for general time series. Our work establishes a reproducible framework and provides clear guidelines for future research. Datasets and code will be publicly available at https://github.com/financial-simulation-lab/LOBench.
+ | 
+Keywords multivariate timeseries ⋅\cdot
+representation learning ⋅\cdot
+financial simulation ⋅\cdot
+limit order book ⋅\cdot
+trend prediction.
+1 Introduction
+The limit order book (LOB) is a crucial data structure in financial markets,
+functioning as a multivariate time series (MTS) that consolidates all outstanding
+limit orders submitted by traders since the opening of the market to the current time.[1, 2].
+The LOB accumulates outstanding orders that reflect the collective opinions of market participants about current market conditions. Instead of merely capturing transactions with tick-by-tick order flow data, LOB records the evolving intentions of traders over time, offering a rich perspective on market expectations and dynamics. By integrating both the unfilled orders and its evolution, LOB presents a more comprehensive and informative view of the market, making it an essential resource for studying financial market behavior and expectations [3, 4].
+The enhanced accessibility of LOB data from electronic trading platforms has significantly spurred research efforts to model financial markets based on this rich information source.[5].
+Figure 1: A snapshot of LOB and the trading mechanism. Red blocks represent
+ask (sell) orders, while green blocks denote bid (buy) orders. Both ask
+and sell orders are sorted descending by price. Orders executed at
+the best bid and ask prices are highlighted in blue, while canceled orders
+are masked by slashes. 
+A Limit Order Book (LOB) provides a structured, real-time view of buy and sell orders in electronic markets, built through a continuous matching mechanism that handles three main types of orders: limit orders, which specify price and quantity and remain in the LOB if unmatched; market orders, which execute immediately at the best available price and do not reside in the LOB; and cancellation orders, which remove existing unmatched limit orders.
+The LOB consists of the bid side, which contains unmatched buy orders representing the highest prices buyers are willing to pay, and the ask side, which contains unmatched sell orders representing the lowest prices sellers are willing to accept.
+Each side is further organized by price levels, where each level corresponds
+to a distinct price and the aggregated volume of all the unmatched orders specified with this price. All the aggregated orders at each price level are organized in a queue in terms of the arrival time. Fig. 1
+provides an illustrative snapshot of a typical LOB: the horizontal axis represents
+price levels, and the vertical axis indicates the corresponding cumulative
+order volume. Higher levels capture finer-grained market details, although
+accessing such depth generally requires additional data privileges.
+Within a trading day, these hierarchical bid and ask queues evolve over time as new orders enter the
+market and existing ones are either matched or canceled. This continuous
+update mechanism results in a time series of LOB states, offering insights into
+short-term supply and demand dynamics. Owing to its granular nature, LOB data
+naturally exhibits strong temporal dependencies and cross-feature correlations,
+making it a compelling, yet challenging, research object for advanced
+representation learning techniques.
+LOB data can be naturally structured as a three-dimensional tensor, in which
+the feature dimension (bid price, bid volume, ask price, and ask volume) and level dimension (different price levels) construct a snapshot of the market with
+price and volume features across multiple levels. By stacking the snapshots along the
+temporal dimension, LOB captures the evolution of market dynamics over time[1].
+A LOB snapshot is illustrated in Fig. 1, where
+the bid and ask prices and volumes are displayed at different price levels. The
+LOB organizes orders into distinct price levels with a strict hierarchy: for
+bids, orders with higher prices are given priority, while for asks, lower prices
+take precedence. Orders at the same price level are organized as a queue, in terms of their arrival time.
+Formally, LOB data can be formulated as an MTS as follows:
+ | 
+ | 𝐒𝐭=[𝐋t,𝐋t+1,⋯,𝐋t+T−1]∈ℝT×l×4.\mathbf{S_{t}}=[\mathbf{L}_{t},\mathbf{L}_{t+1},\cdots,\mathbf{L}_{t+T-1}]\in\mathbb{R}^{T\times l\times 4}.
+ | 
+ | (1)
+and each snapshot 𝐋t\mathbf{L}_{t} is represented as:
+ | 
+ | 𝐋t=[b1pb1va1pa1vb2pb2va2pa2vblpblvalpalv]∈ℝl×4.\mathbf{L}_{t}=\begin{bmatrix}b_{1}^{p}&b_{1}^{v}&a_{1}^{p}&a_{1}^{v}\\
+b_{2}^{p}&b_{2}^{v}&a_{2}^{p}&a_{2}^{v}\\
+\vdots&\vdots&\vdots&\vdots\\
+b_{l}^{p}&b_{l}^{v}&a_{l}^{p}&a_{l}^{v}\end{bmatrix}\in\mathbb{R}^{l\times 4}.
+ | 
+ | (2)
+For each time step tt, let us denote:
+• 
+bipb_{i}^{p},aipa_{i}^{p} as the bid or ask price at the ii-th
+level;
+• 
+bivb_{i}^{v},aiva_{i}^{v} as the aggregated bid or ask volume of the orders at the ii-th
+level;
+• 
+ll as the number of price levels in LOB, which is set to
+55 for default users in china A-share market, and 1010 or higher for
+paid customers.
+As an MTS, LOBs inherit several common challenges in modeling, including high-dimensional, non-stationary, and noisy. The dimensionality grows with both the number of price levels and the trading horizon length, making direct modeling computationally intensive [6]. Moreover, order execution mechanisms drive frequent and abrupt changes in the LOB, as new orders dynamically update the book [7]. In addition, strategic behaviors such as frequent cancellations introduce distinctive noise patterns that stem from agent-level decision-making, rather than from conventional measurement errors [8].
+In the literature, a variety of Deep Learning (DL)-based strategies have been developed for generic MTS modeling, including Long Short-Term Memory (LSTM) [9], Convolutional Neural Networks (CNNs) [10], Autoencoder [11], and Transformer-based architectures [12, 13], have demonstrated strong capabilities in automatically extracting intricate patterns from MTS data, establishing new baselines for various prediction and imputation tasks [14].
+However, despite these advances, LOB data presents unique challenges (namely, strong
+autocorrelation[15], cross-feature constrains, and disparity
+in feature scales[16]) that differ from generic MTS settings, requiring more
+specialized modeling approaches[17, 18, 19].
+Specifically,
+• 
+Strong autocorrelation: Let 𝒪tt+1\mathcal{O}_{t}^{t+1} denote the set of orders arriving
+between time frame tt and t+1t+1, and 𝒞\mathcal{C} be the Continue
+Double Auction(CDA) mechanism employed by the LOB market. For clarity,
+CDA is a price-time priority order matching system that executes
+orders based on the best available price and their submission times.
+Then the LOB update can be denoted as Eq.3.
+This inherent dependence between consecutive snapshots induces non-linear
+temporal autocorrelation, demanding sophisticated temporal modeling to
+capture evolving market dynamics. For a detailed explanation of the LOB construction process, readers are referred to Section  and the comprehensive treatment provided in [1].
+ | 
+ | 𝐋t+1=𝒞⁡(𝐋t,𝒪tt+1),\mathbf{L}_{t+1}=\mathcal{C}(\mathbf{L}_{t},\mathcal{O}_{t}^{t+1}),
+ | 
+ | (3)
+ | 
+ | 𝒪tt+1={ot+δ11,⋯,ot+δji,⋯,ot+1m},\mathcal{O}_{t}^{t+1}=\{{o}_{t+\delta_{1}}^{1},\cdots,{o}_{t+\delta_{j}}^{i},\cdots,{o}_{t+1}^{m}\},
+ | 
+ | 
+ | 0<δ1<⋯<δj<⋯<δm≤1.0<\delta_{1}<\cdots<\delta_{j}<\cdots<\delta_{m}\leq 1.
+ | 
+• 
+Cross-feature constraints: The LOB enforces strict
+monotonicity among bid price {bip}\{b_{i}^{p}\} and ask price
+{aip}\{a_{i}^{p}\}:
+ | 
+ | b1p>b2p>⋯>bL​e​v​e​lp,b_{1}^{p}>b_{2}^{p}>\cdots>b_{Level}^{p},
+ | 
+ | (4)
+ | 
+ | a1p<a2p<⋯<aL​e​v​e​lp,a_{1}^{p}<a_{2}^{p}<\cdots<a_{Level}^{p},
+ | 
+ | (5)
+ | 
+ | b1p<a1p.b_{1}^{p}<a_{1}^{p}.
+ | 
+ | (6)
+These relationships ensure that overlapping or inverted bid-ask
+prices never occur in valid market data. Violating them leads to
+unrealistic LOB representations. Incidentally, it is also worth
+mentioning that all elements in 𝐋t\mathbf{L}_{t} must be strictly
+positive, as prices and volumes must be nonnegative in a valid trading
+environment.
+• 
+Feature scale disparity: Price and volume can differ by
+several orders of magnitude. For instance, bip,aipb_{i}^{p},a_{i}^{p} may
+span a few cents to several dollars (or beyond, depending on the
+assets), while biv,aivb_{i}^{v},a_{i}^{v} typically reflect the number of
+shares or contracts which can be in the hundreds even millions. Such disproportionate
+feature scales complicate normalization and run the risk of biasing modeling
+emphasis on part of dimensions over the others.
+These unique challenges introduce complexities that existing DL methods for general MTS fail to
+capture effectively. In response, recent research has proposed
+specialized models (e.g., DeepLOB[20], SimLOB[21]),
+explicitly designed to align with the structure and dynamic characteristics of LOB data. Empirical evidence consistently shows that such tailored models can help significantly outperform generic models on certain downstream tasks, underscoring the necessity of developing domain-specific solutions to fully leverage the rich information embedded in LOB data.
+In the literature, most LOB modeling efforts have focused on tightly coupling model architectures to specific downstream tasks. This design paradigm, although limiting in terms of flexibility and reusability, has been widely adopted because the close alignment between model structure and task-specific objective often yields immediate and substantial performance gains.
+However, task-specific architectures inevitably introduce substantial human costs, as they require repeated design efforts for different downstream tasks. Moreover, the lack of standardized practices in LOB data handling ( e.g., data formatting, normalization, segmentation, and labeling), and the absence of consistent evaluation protocols for downstream tasks, further exacerbates the problem. These inconsistencies not only hinder the reusability and generalization of models, but also make it difficult to conduct fair and meaningful comparisons across different studies.
+Observing the commonalities across various financial applications (e.g., price trend forecasting[22], anomaly detection[23], and market impact estimation[24]) reveals that all of them rely on extracting meaningful abstractions from the raw LOB data. This
+naturally motivates the development of LOB representation learning, a strategy aimed at mapping LOB inputs into compact, informative representations that preserve essential structural and dynamic properties. Formally, given a LOB sequence 𝐒t\mathbf{S}_{t}, representation learning seeks to learn a mapping function ℱ\mathcal{F} such that:
+ | 
+ | ℛ=ℱ⁡(𝐒t)∈ℝd,d≪T×l×4,\mathcal{R}=\mathcal{F}(\mathbf{S}_{t})\in\mathbb{R}^{d},d\ll T\times l\times 4,
+ | 
+ | (7)
+where ℛ\mathcal{R} is the dd-dimensional representation capturing the salient features of time tt. Downstream tasks can then be performed based on ℛ\mathcal{R} through the generic solver 𝒢\mathcal{G}:
+ | 
+ | y^t=𝒢⁡(ℛ),\hat{y}_{t}=\mathcal{G}(\mathcal{R}),
+ | 
+ | (8)
+where y^\hat{y} denotes the output of the specific downstream task. The basic pipeline of this paradigm is shown in Fig. 2. By learning robust and transferable LOB representations, researchers can significantly reduce the burden of bespoke feature engineering [25] and enable the application of general-purpose time series models across different datasets and market assets. This paradigm offers a direction to balance model performance and development costs, and shift promises to improve reusability and generalization in LOB-based financial modeling.
+Figure 2: The basic pipeline of representation learning for MTS.
+Building an effective LOB representation learning framework requires addressing several foundational challenges.
+First, to facilitate fair comparisons across different models and studies, it is essential to establish standardized definitions for LOB data and associated tasks, including data formatting, preprocessing, and evaluation protocols for various downstream applications.
+Second, to ensure the validity of representation learning itself, one must rigorously evaluate whether the learned representations sufficiently capture the aforementioned distinctive characteristics of LOB data.
+Third, beyond demonstrating that representation learning is technically feasible, it is important to establish its practical necessity, namely, how and why learned representation can offer tangible advantages over task-specific designs.
+In this paper, we undertake a comprehensive study of LOB representation learning
+and introduce a dedicated evaluation framework based on real China A-share market
+data. Our main contributions are summarized as follows:
+• 
+We establish the first standardized LOB representation learning benchmark, called LOBench, which provides unified definitions for data formatting, preprocessing, and task-specific evaluation metrics, thereby enabling reproducible, fair and meaningful comparisons across models.
+• 
+We conduct a systematic investigation into the sufficiency of LOB representations, rigorously analyzing whether different approaches effectively can capture key LOB-specific properties.
+• 
+We empirically evaluate the necessity of adopting LOB representation learning over traditional task-specific designs, demonstrating its potential for improving model generalization, reducing development costs, and facilitating transferability across different datasets and financial tasks.
+The remainder of this paper is organized as follows. Section II reviews related work on MTS representation learning and surveys on LOB modeling. Section III introduces LOBench, our standardized benchmark designed to enable consistent and reproducible evaluations for LOB representation learning. Section IV describes the experimental setup and presents extensive empirical results addressing the key research questions outlined earlier. Finally, Section V concludes the paper and discusses promising directions for future research.
+2 Related Work
+2.1 Representation Learning 
+Representation learning has emerged as a foundational approach for modeling complex data across domains such as finance[26],
+healthcare[27], and industrial fault diagnosis[28].
+By learning compact and informative features from raw inputs, it enables improved performance on variety of downstream tasks, including forecasting[29, 30],
+classification[31, 32], regression[32, 33],
+and anomaly detection[34].
+In the context of MTS, representation learning is particularly valuable due to the inherent high-dimensional,
+noisy, and non-stationary [35] properties. Early methods (e.g., Fourier transform, Wavelet transform, and
+Symbolic Aggregate Approximation) laid important groundwork[36], but
+they rely heavily on domain-specific heuristics and struggle to capture complex temporal structures in high-frequency data[37].
+To overcome these limitations, DL has emerged as a powerful alternative,
+offering the ability to automatically extract meaningful features directly from raw sequences. Recurrent
+Neural Networks (RNNs), particularly LSTM[38]
+and GRU [39] architectures, were among the first to gain traction in MTS tasks due to their strong capacity to model temporal dependencies[40, 39]. CNNs have also been successfully applied, enabling efficient pattern extraction through parallel operations[22].
+More recently, Transformer-based architectures, originally developed in nature language processing, have been adapted to the time series domain [41, 23], offering scalability and long-range dependency modeling.
+Hybrid models that combine the strengths of RNNs, CNNs, and attention mechanisms further improved performance [42, 43, 44].
+While recent efforts have increasingly focused on learning general-purpose, transferable representations for time series, many existing MTS methods are still predominantly developed with specific downstream tasks in mind. As a result, their generalization ability across
+tasks and datasets remains limited. This limitation becomes particularly pronounced in the context of
+LOB data, which exhibits domain-specific characteristics mentioned earlier.
+Existing LOB-specific models have been proposed for various
+tasks, including price trend prediction [45, 46], market simulation [47, 48], and model calibration [16, 49].
+However, these methods are typically designed in a task-specific, end-to-end fashion, tightly binding the dataset and downstream objective. Consequently, there is no unified framework for explicitly learning or evaluating LOB representations.
+This lack of standardization, both in how LOB data is preprocessed and how representations are assessed, makes it difficult to compare models and limits methodological progress.
+Table 1: Comparison of Related Surveys and Research Gap
+ | Survey
+ | Tasks
+ | Models
+ | Datasets
+ | 
+ | Prediction
+ | Classification
+ | Imputation
+ | MLP
+ | CNN
+ | RNN
+ | Transformer
+ | MTS
+ | LOB
+ | Fawaz et al. (2019)[50]
+ | ✓
+ | ✓
+ | 
+ | 
+ | ✓
+ | ✓
+ | 
+ | ✓
+ | 
+ | Braei et al. (2020)[51]
+ | 
+ | ✓
+ | 
+ | 
+ | ✓
+ | ✓
+ | 
+ | ✓
+ | 
+ | Lim et al. (2020)[52]
+ | ✓
+ | 
+ | 
+ | ✓
+ | 
+ | ✓
+ | 
+ | ✓
+ | 
+ | Torres et al. (2021)[53]
+ | ✓
+ | 
+ | 
+ | ✓
+ | ✓
+ | 
+ | 
+ | ✓
+ | 
+ | Wen et al. (2022)[54]
+ | 
+ | 
+ | 
+ | 
+ | 
+ | 
+ | ✓
+ | ✓
+ | 
+ | Tang et al. (2022)[14]
+ | 
+ | ✓
+ | 
+ | 
+ | ✓
+ | 
+ | 
+ | ✓
+ | 
+ | Shao et al. (2023)[55]
+ | ✓
+ | ✓
+ | 
+ | 
+ | ✓
+ | ✓
+ | ✓
+ | ✓
+ | 
+ | Meng et al. (2023)[56]
+ | ✓
+ | ✓
+ | 
+ | 
+ | ✓
+ | 
+ | ✓
+ | ✓
+ | 
+ | Wang et al. (2024)[57]
+ | ✓
+ | 
+ | 
+ | 
+ | 
+ | ✓
+ | ✓
+ | ✓
+ | 
+ | Ours
+ | ✓
+ | ✓
+ | ✓
+ | ✓
+ | ✓
+ | ✓
+ | ✓
+ | -
+ | ✓
+2.2 Related Surveys
+Over the past decade, numerous surveys have reviewed advances
+in MTS representation learning from various perspectives. As summarized in Tab. 1, early work such as
+Fawaz et al. [50] and Braei et al. [51]
+focused primarily on classification and anomaly detection, using RNNs
+and CNNs, while paying little attention to financial domains like LOB. Later surveys by
+Torres et al. [53] and Wen et al.
+[54] highlighted the potential of Transformer-based models, yet did not address the cross-feature dependencies that are
+intrinsic to LOB data. Other efforts, including Tang et al. [14], Shao et al.
+[55], and Meng et al. [56], examined hybrid architectures and evaluation protocols, but remain focused on general MTS tasks such as forecasting.
+Although Wang et al. [57] specifically discusses financial applications and introduces GNN-based models, no prior survey or benchmark has systematically addressed LOB representation learning. In particular, there is a lack of standardized datasets, preprocessing procedure, and evaluation metrics tailored to the unique structure of LOB.
+This absence of a dedicated benchmark poses a major obstacle to progress in LOB-related research.
+Without a common foundation for evaluating and comparing representation learning approaches, it is difficult to assess model quality or facilitate reproducible research. To fill this gap, we propose LOBench, a standardized benchmark framework designed to advance the study of LOB representation learning through consistent datasets, metrics, and tasks.
+3 LOBench Framework
+LOBench is a standardized benchmark framework
+designed to address the lack of consistency and comparability in LOB representation learning research.
+It provides a unified foundation for evaluating models across multiple tasks and datasets, enabling reproducible and fair comparisons. Specifically, LOBench offers: 1) curated LOB datasets from the real-world China A-share market, 2) configurable data processing pipelines that standardize normalization, segmentation, labeling procedures, and 3) task-specific evaluation metrics for assessing key downstream applications such as reconstruction, prediction and imputation.
+By formalizing the experimental setting and decoupling data representation from downstream objectives, LOBench facilitates systematic investigation into the sufficiency, necessity, and methodology of LOB representation learning. We aim to provide the research community with a rigorous and extensible platform that supports both benchmarking and innovation, and that lays the groundwork for future advances in this field.
+3.1 Dataset: China A-share Market
+While the widespread use of Western financial markets datasets in academic research, such as the widely adopted FI-2010[4] dataset, the China A-share market offers a markedly different yet underexplored environment with substantial research value. Its distinctive institutional settings (e.g., the T+1 non-intraday settlement mechanism, daily price fluctuation limits, and unique trading halts) shape liquidity and volatility in ways that differ from market like the New York Exchange (NYSE) and NASDAQ. Moreover, the dominance of retail investors and policy-driven behaviors introduces dynamics not typically observed in institution-heavy Western markets.
+Despite its scale and complexity, the China A-share market remains significantly underrepresented in publicly available LOB datasets. To our knowledge, there exists no comprehensive,
+well-structured dataset tailored for this market, posing a barrier to reproducible and generalizable research. To address this gap, we construct and release a curated datasets based on real China A-share LOB data, enabling the community to study a broader spectrum of market structures and to develop more versatile representation learning models.
+Due to the sensitivity and proprietary nature of the raw order flow data, we are unable to release it
+in its original form. Instead, we provide desensitized LOB
+snapshots sequences derived from the continuous matching process, which preserve the core structural and temporal characteristics of the market. The current dataset focuses on a small but diverse set of representative A-share stock, and we plan to expand its coverage in future releases to further support empirical research on LOB modeling in emerging markets.
+3.2 Data Preprocessing
+3.2.1 Selecting
+To construct the dataset for our study, we first obtained the full-year trading
+records for thousands of stocks listed on the Shenzhen Stock Exchange (SZSE)
+in 2019. Following SZSE trading rules, we aggregated each LOB snapshot at 10
+levels with a 3-second sampling frequency, resulting in a high-resolution dataset
+that captures dynamic market conditions throughout the year.
+From this large pool of stocks, we then applied a selection strategy
+inspired by [58] to identify five candidates that exhibit
+robust liquidity characteristics. Specifically, we ranked the stocks by
+trading volume, volatility, and average bid-ask spread, ultimately selecting
+Ping An Bank (sz000001), China Vanke (sz000002), Gree Electric Appliances (sz002415),
+Wuliangye (sz000858), and Guangzhou Xiangxue Pharmaceutical (sz300147).
+These companies span multiple sectors (e.g., finance, real estate, consumer electronics,
+and beverages), providing substantial diversity in market behavior and
+volatility. Further details on these stocks are presented in Tab. 2.
+This targeted selection ensures that our benchmark dataset captures representative
+and challenging market conditions for evaluating model performance.
+Additionally, we plan to augment this dataset by gradually including more A-share
+LOB data to enhance its coverage and support a wider range of research inquiries.
+Table 2: Statistics of the selected China A-share stocks in 2019.
+ | Stock Information
+ | Price (RMB)
+ | Volume Mean
+ | Company Name
+ | Ticker
+ | Sector
+ | Mean
+ | Std
+ | Max
+ | Min
+ | Bid Side
+ | Ask Side
+ | PingAn Bank
+ | sz000001
+ | Finance
+ | 13.83
+ | 1.91
+ | 18.29
+ | 9.10
+ | 1864194
+ | 1964112
+ | China Vanke
+ | sz000002
+ | Real Estate
+ | 27.88
+ | 1.72
+ | 33.70
+ | 23.68
+ | 483086
+ | 542093
+ | Wuliangye
+ | sz000858
+ | Beverage
+ | 108.06
+ | 26.52
+ | 154.00
+ | 46.06
+ | 63215
+ | 61627
+ | Gree Electric Appliances
+ | sz002415
+ | Appliances
+ | 31.01
+ | 3.16
+ | 38.61
+ | 22.77
+ | 303046
+ | 248262
+ | Guangzhou Xiangxue
+ | sz300147
+ | Pharmaceutical
+ | 7.00
+ | 0.83
+ | 10.10
+ | 3.71
+ | 496117
+ | 304893
+3.2.2 Temporal Alignment and Cleaning
+To preprocess the LOB, we construct snapshots at a 3-second frequency from raw
+order flow records, and each snapshot includes bid/ask prices/volumes for
+l=10l=10. Furthermore, for time periods where no trades occurred (and thus
+no LOB snapshots were recorded in the raw data), we apply forward-filling by
+duplicating the most recent LOB snapshot. This ensures that the resultant
+dataset maintains temporal continuity and completeness. Furthermore, the
+trading rules of SZSE include a centralized auction phase prior to market
+opening (from 9:15 to 9:30) and shortly before the market close (from 14:57 to 15:00). During this phase, the LOB data is often noisy and may violate
+fundamental LOB constraints. For instance, certain price levels may remain
+unfilled, with bid and ask prices recorded as zero, resulting in equal
+prices across multiple levels. To address these inconsistencies, we discard
+the LOB data generated during the centralized auction phase and only consider the continuous auction phase (from 9:30 to 11:30, and from 13:00 to 14:57).
+3.2.3 Normalizing
+Normalization is a fundamental step in machine learning pipelines, commonly achieved
+by applying z-score transformations to each feature independently. In a
+typical feature-wise approach (for instance, as done in the FI-2010 dataset),
+each feature xjx_{j} is standardized using
+ | 
+ | xi​j′=xi​j−μjσj,x_{ij}^{\prime}=\frac{x_{ij}-\mu_{j}}{\sigma_{j}},
+ | 
+ | (9)
+where xi​jx_{ij} denotes the ii-th price or volume for feature jj,
+and μj\mu_{j} and σj\sigma_{j} are the mean and standard deviation of that
+feature, respectively.
+Our study shows that, although this method works effectively for many multivariate time series, it
+can unintentionally break essential LOB constraints in two notable ways. First,
+it disrupts the relative ordering among different price levels (e.g., aip<ajpa_{i}^{p}<a_{j}^{p} for i<ji<j on the ask side), as illustrated in Fig. 3.
+Second, it can introduce disproportionately large deviations between the best
+bid/ask price and other price levels, as shown in Fig. 4.
+Both issues reduce the model’s ability to capture the essential structure of LOB data,
+particularly in tasks such as reconstruction, where preserving a consistent price
+hierarchy is crucial.
+Figure 3: The commonly used feature-wise
+z-score normalization breaks the price-level constraint of LOB, while the Global Z-score does not.
+Figure 4: The commonly-used feature-wise z-score normalization introduced large deviations among different levels, while the Global Z-score does not.
+To better preserve the internal data constraints of LOB, an alternative is to normalize price and
+volume collectively. Specifically, we can write:
+ | 
+ | pi​j′=pi​j−μpriceσprice,p_{ij}^{\prime}=\frac{p_{ij}-\mu_{\text{price}}}{\sigma_{\text{price}}},
+ | 
+ | (10)
+ | 
+ | vi​j′=vi​j−μvolumeσvolume,v_{ij}^{\prime}=\frac{v_{ij}-\mu_{\text{volume}}}{\sigma_{\text{volume}}},
+ | 
+ | (11)
+where μprice,σprice,μvolume,σvolume\mu_{\text{price}},\sigma_{\text{price}},\mu_{\text{volume}},\sigma_{\text{volume}} denote the mean and standard deviation of all price and volume entries within the same LOB snapshot. Prices (both bid and ask) are normalized using μprice\mu_{\text{price}} and σprice\sigma_{\text{price}}, and volumes using μvolume\mu_{\text{volume}} and σvolume\sigma_{\text{volume}}.
+This global z-score normalization ensures that the distinct relationships among
+levels remain more intact, potentially improving a model’s ability to reconstruct
+or learn from structural patterns in LOB data.
+In the experiments that follow, we will compare these normalization
+strategies across both reconstruction-based and downstream predictive tasks.
+By examining performance under feature-wise vs. global z-score normalization, we
+can ascertain whether preserving the inherent constraints between price features
+leads to better modeling results or more robust predictive power.
+3.2.4 Segmenting
+After normalizing the LOB data, we partition it into training and test
+subsets in an 4:1 ratio. Specifically, we split each full sequence (from 9:30 to 14:57) of LOB snapshots (in total 4740 snapshots a stock a day) so that the earliest 80% of the data is used for training,
+while the remaining 20% is reserved for testing. Subsequently, we employ a sliding-window
+method to segment each portion into contiguous blocks of 100 snapshots with the window moving step-size of 1 snapshot. More
+formally, each window is represented as a three-dimensional tensor 𝐒t∈ℝ100×40\mathbf{S}_{t}\in\mathbb{R}^{100\times 40}, where 𝐒t\mathbf{S}_{t} corresponds to
+10 price levels in 4 data fields (bid price, bid volume, ask price, ask
+volume), or 40 LOB features, and 100 consecutive time steps.
+This segmentation process not only respects temporal ordering but also facilitates
+batch-based processing for model training and evaluation. A window size of
+100 snapshots is commonly adopted in LOB-related studies, providing a well-established
+balance between context and complexity. At our 3-second sampling rate, each 100-snapshot
+window corresponds to roughly five minutes of real market activity—an interval
+sufficiently long to capture intraday patterns yet short enough to maintain computational
+tractability.
+3.2.5 Labeling
+To assign labels for downstream tasks, we compute the price trend based on
+the averaged mid-price of subsequent LOB snapshots. The mid-price at time step tt is defined as:
+ | 
+ | mt={a1p+b1p2}t,m_{t}=\{\frac{a_{1}^{p}+b_{1}^{p}}{2}\}_{t},
+ | 
+ | (12)
+where a1pa_{1}^{p} and b1pb_{1}^{p} denote the best ask and bid price at time tt, respectively. Specifically, for the
+last time step (i.e., the 100100-th snapshot) in a given segment, the trend is determined based on the averaged
+mid-price over the following 5 snapshots and threshold using a predefined δ=0.001\delta=0.001, as suggested in [59]. The trend labels are calculated with Eq.(13).
+This labeling method ensures that the dataset captures meaningful market
+trends and provides well-defined targets for model training and evaluation.
+Figure 5: The Data Preprocessing Pipeline
+3.2.6 Dataloader Construction
+After preprocessing and labeling, the data is converted into PyTorch Dataset and wrapped with a DataLoader11
+ 1
+ https://pytorch.org/docs/stable/data.html for efficient batch training. This step enables streamlined data feeding during model training and evaluation, supporting shuffling, mini-batching, and parallel loading.
+By following this approach, the constructed dataset reflects the dynamic
+characteristics of the SZSE market while maintaining robustness and
+consistency for model evaluation. The full data preprocessing pipeline is illustrated
+in Fig. 5.
+3.3 Baseline Models
+In line with recent advances in time-series analysis
+and deep learning, we have consolidated 9 neural network models into our
+benchmark framework. They are divided into three conceptual groups based on their
+architecture designs and the degree to which they incorporate domain-specific
+considerations for LOB, more details are provided in the Tab. 3.
+• 
+Foundational Baselines: This group comprises classic
+neural networks widely used across diverse tasks. CNNs[10] excel at capturing local
+spatial patterns within LOB snapshots, while LSTM[9]
+networks and Transformers[41] can handle temporal dependencies . We
+adapt these ’pure’ models that have not been explicitly designed for
+LOB. Evaluating their performance establishes a comprehensive foundation
+for subsequent, more specialized approaches.
+• 
+Generic Time-Series Models: The second group encompasses
+several advanced architectures (iTransformer[60],
+TimesNet[61], TimeMixer[30]) that
+have demonstrated state-of-the-art performance on general time-series
+tasks (e.g., forecasting, anomaly detection) in various benchmark
+studies. These models, sourced from the top-ranked entries in the
+latest Awesome Timeseries Library22
+ 2
+ https://github.com/thuml/Time-Series-Library,
+are included in our framework to reveal the trade-off between broad
+applicability and domain specificity. Despite their robust performance
+on large, heterogeneous MTS datasets, these architectures have not been expressly
+designed for LOB forecasting.
+• 
+LOB-Specific Methods: For the last group, our benchmark incorporates
+three specialized methods developed to address specific challenges in
+LOB tasks. While these methods ( i.e., DeepLOB[20],
+TransLOB[12], and SimLOB[21])
+are tailored to address LOB-specific problems, only SimLOB explicitly
+focuses on learning a separate representation of LOB data. In
+contrast, the other two adopt the end-to-end frameworks optimized for specific downstream
+LOB tasks.
+Table 3: Selected Models
+ | Group
+ | Name
+ | Params(million)
+ | Size(MB)
+ | Baselines
+ | CNN2[10]
+ | 16.06
+ | 61.27
+ | LSTM[9]
+ | 15.44
+ | 58.88
+ | Transformer[41]
+ | 35.51
+ | 135.47
+ | Generic
+ | iTransformer[60]
+ | 20.54
+ | 78.35
+ | TimesNet[61]
+ | 21.68
+ | 82.72
+ | TimeMixer[30]
+ | 16.59
+ | 63.29
+ | LOB-Specific
+ | DeepLOB[20]
+ | 15.42
+ | 58.84
+ | TransLOB[12]
+ | 49.44
+ | 188.60
+ | SimLOB[16]
+ | 24.66
+ | 94.06
+3.4 Downstream Tasks
+LOB data underpins a variety of applications in financial markets, enabling
+tasks such as price prediction, anomaly detection, and market behavior
+modeling. These tasks are crucial for understanding and capitalizing on the ever-changing
+market dynamics. In this work, we focus on three representative downstream tasks—price
+trend prediction, imputation, and reconstruction. Together, these tasks comprehensively assess how well a representation model captures both the temporal
+patterns and structural constraints of LOB.
+Price Trend Prediction
+This classification task targets the future
+direction of mid-price movement (e.g., upward, downward, or neutral) based
+on a given LOB snapshot at time tt, as defined by Eq. 12.
+To determine the future trend, the model predicts a label yty_{t} as follows:
+ | 
+ | yt={1,if m¯t:t+Δ​t>(1+δ)mt,−1,if m¯t:t+Δ​t<(1−δ)mt,0,otherwise.y_{t}=\begin{cases}1,&\text{if }\bar{m}_{t:t+\Delta t}>(1+\delta)m_{t},\\
+-1,&\text{if }\bar{m}_{t:t+\Delta t}<(1-\delta)m_{t},\\
+0,&\text{otherwise}.\end{cases}
+ | 
+ | (13)
+where m¯t:t+Δ​t\bar{m}_{t:t+\Delta t} denotes the averaged mid-price over
+the interval (t,t+Δt](t,t+\Delta t], Δt\Delta_{t} is the prediction horizon, and
+δ\delta specifies the minimum relative change required to classify a movement
+as significant. A label of 11 indicates a significant upward trend, −1-1 a significant downward trend, and 00 denotes no significant change.
+LOB Imputation
+This regression task focuses on filling in missing LOB snapshots to ensure
+temporal consistency and structural validity. Given a sequence of LOB snapshots
+𝐒t\mathbf{S}_{t}, the model aims to reconstruct the missing snapshot
+𝐋m​a​s​ki,i∈{1,2,⋯,k}\mathbf{L}_{mask_{i}},i\in\{1,2,\cdots,k\} for m​a​s​ki∈[1,T]mask_{i}\in[1,T]. The objective
+is to minimize:
+ | 
+ | ℒimpu=1k​∑i=1k‖𝐋m​a​s​ki−𝐋^m​a​s​ki‖2,\mathcal{L}_{\text{impu}}=\frac{1}{k}\sum_{i=1}^{k}\left\lVert\mathbf{L}_{mask_{i}}-\hat{\mathbf{L}}_{mask_{i}}\right\rVert^{2},
+ | 
+ | (14)
+where 𝐋^m​a​s​ki\hat{\mathbf{L}}_{mask_{i}} is the m​a​s​kimask_{i}-th snapshot in the true LOB series 𝐒t\mathbf{S}_{t},
+𝐋m​a​s​ki{\mathbf{L}}_{mask_{i}} is the corresponding prediction.
+LOB Reconstruction
+Another fundamental approach to representation learning is reconstruction of
+the full LOB from its latent encoding. Here, a model learns to compress a
+LOB series 𝐒t\mathbf{S}_{t} into a lower-dimensional representation and then
+reconstruct it as 𝐒^t\hat{\mathbf{S}}_{t}. The reconstruction loss is typically
+measured using metrics such as the mean square error(MSE) or a weighted MSE that accounts for the relative
+importance of different LOB features. By quantifying the ability to
+accurately rebuild the original LOB data, this task serves as an unsupervised
+benchmark for evaluating how well the representation captures key structural
+and temporal characteristics of LOB data.
+3.5 Metrics
+To thoroughly assess the quality of learned LOB representations, we adopt
+the above-mentioned three commonly studied time series tasks: reconstruction, prediction,
+and imputation. Each task targets a different aspect of modeling performance,
+providing a multifaceted view of how well candidate models capture and
+exploit LOB-specific dynamics.
+Reconstruction
+This task measures a model’s ability to accurately reconstruct raw LOB inputs
+from its learned latent representations. Let
+𝐒𝐭∈ℝ100×40\mathbf{S_{t}}\in\mathbb{R}^{100\times 40} be the real LOB series data starting at
+time tt and 𝐒𝐭^\hat{\mathbf{S_{t}}} be the model’s reconstruction. We compare models
+using MSE, mean absolute error (MAE), and weighted MSE (wMSE),
+given by:
+ | 
+ | MSE=1100×40​∑i=1100∑j=140(xi​j−x^i​j)2,\text{MSE}=\frac{1}{100\times 40}\sum_{i=1}^{100}\sum_{j=1}^{40}(x_{ij}-\hat{x}_{ij})^{2},
+ | 
+ | (15)
+ | 
+ | MAE=1100×40​∑i=1100∑j=140|xi​j−x^i​j|,\text{MAE}=\frac{1}{100\times 40}\sum_{i=1}^{100}\sum_{j=1}^{40}\big|x_{ij}-\hat{x}_{ij}\big|,
+ | 
+ | (16)
+ | 
+ | wMSE=1W​∑j=140wj​[∑i=1100(xi​j−x^i​j)2],\text{wMSE}=\frac{1}{W}\sum_{j=1}^{40}w_{j}\left[\sum_{i=1}^{100}(x_{ij}-\hat{x}_{ij})^{2}\right],
+ | 
+ | (17)
+where wi​jw_{ij} is a weight factor indicating the relative importance
+of each price/volume entry, and W=∑j=140wjW=\sum_{j=1}^{40}w_{j}. Decomposing these
+metrics by prices and volumes further reveals whether certain architectures focus
+more on crucial features (e.g., best bid/ask prices) than others.
+Since prices and volumes in LOB data carry fundamentally different meanings, we further introduce two specialized metrics to separately evaluate model performance on these two components: ℒprice\mathcal{L}_{\text{price}} and ℒvolume\mathcal{L}_{\text{volume}}. This decomposition allows us to better understand how well a model captures structural differences within the LOB.
+ | 
+ | ℒprice=1100×dp​∑i=1100∑j=1dp(xi​j−x^i​j)2,\mathcal{L}_{\text{price}}=\frac{1}{100\times d_{p}}\sum_{i=1}^{100}\sum_{j=1}^{d_{p}}(x_{ij}-\hat{x}_{ij})^{2},
+ | 
+ | (18)
+ | 
+ | ℒvolume=1100×dv​∑i=1100∑j=dp+140(xi​j−x^i​j)2,\mathcal{L}_{\text{volume}}=\frac{1}{100\times d_{v}}\sum_{i=1}^{100}\sum_{j=d_{p}+1}^{40}(x_{ij}-\hat{x}_{ij})^{2},
+ | 
+ | (19)
+where dpd_{p} and dvd_{v} represent the number of price and volume features per snapshot respectively. In our setting, dp=20d_{p}=20 and dv=20d_{v}=20.
+In this paper, we argue that the above standard metrics are less effective, and propose a novel composite loss
+function, called ℒAll\mathcal{L}_{\text{All}}, to more holistically evaluate
+reconstruction quality while incorporating LOB-specific priors. It is defined
+as:
+ | 
+ | ℒAll=α​MSE+(1−α)​wMSE+λ⋅ℒreg,\mathcal{L}_{\text{All}}=\alpha\text{MSE}+(1-\alpha)\text{wMSE}+\lambda\cdot\mathcal{L}_{\text{reg}},
+ | 
+ | (20)
+ | 
+ | ℒreg=120−1​∑p=220ReLU​(p​r​i​c​ep−1−p​r​i​c​ep)\mathcal{L}_{\text{reg}}=\frac{1}{20-1}\sum_{p=2}^{20}\text{ReLU}(price_{p-1}-price_{p})
+ | 
+ | (21)
+where ℒreg\mathcal{L}_{\text{reg}} is a structural regularization
+term penalizing violations of price ordering (e.g., inverted bid/ask levels);
+α\alpha and λ\lambda are tunable coefficients controlling the strength of wMSE
+and penalization; p​r​i​c​eiprice_{i} denotes the ii-th lowest price in the LOB
+cross bid and ask sides; ReLU is the commonly used rectified linear unit
+function in DL.
+This proposed loss encourages reconstructions that are not only numerically accurate but
+also structurally consistent with real-world LOB dynamics. By combining
+point-wise and structure-aware terms, ℒAll\mathcal{L}_{\text{All}} guides models
+to better preserve economically meaningful patterns, such as best bid/ask
+stability and monotonicity across price levels.
+Prediction
+In this classification task, the goal is to predict the future direction of the
+mid-price based on its learned representations. Given a segment
+𝐒t\mathbf{S}_{t}, the models classify whether the average mid-price in a subsequent
+time window rises, falls, or steady. We use cross-entropy (CE) as the
+evaluation metric:
+ | 
+ | CE=−∑c=1Cyclogp^c,\text{CE}=-\sum_{c=1}^{C}y_{c}\log\hat{p}_{c},
+ | 
+ | (22)
+where CC is the number of trend classes (e.g., {+1,0,−1}\{+1,0,-1\}),
+ycy_{c} is the true label for class cc, and p^c\hat{p}_{c} is the predicted probability
+of class cc. High accuracy and low CE indicate that the model captures
+relevant market cues for anticipating short-term price movements.
+Imputation
+This regression-based task targets the model’s capability to fill in missing
+data (i.e., masked time steps) within a given LOB sequence 𝐒t\mathbf{S}_{t}.
+Let ℳ={Lt+mi|i∈[1,k]}\mathcal{M}=\{L_{t+m_{i}}|i\in\left[1,k\right]\} be the set of
+masked entries in 𝐒t\mathbf{S}_{t}, and ℳ^\hat{\mathcal{M}} be the predicted
+LOB. We measure performance using MSE restricted to the masked region:
+ | 
+ | MSEℳ=1k​∑i∈[1,k](Lt+mi−L^t+mi)2.\text{MSE}_{\mathcal{M}}=\frac{1}{k}\sum_{i\in\left[1,k\right]}(L_{t+m_{i}}-\hat{L}_{t+m_{i}})^{2}.
+ | 
+ | (23)
+A lower MSEℳ\text{MSE}_{\mathcal{M}} indicates that the learned representation
+captures essential structural and temporal relationships, enabling more
+accurate recovery of unobserved prices and volumes.
+By jointly examining performance on reconstruction, prediction, and
+imputation, we obtain a comprehensive understanding of how well different
+architectures extract, retain, and utilize LOB-specific knowledge. This
+holistic view illuminates the trade-offs among various design choices, ultimately
+guiding the development of robust LOB representation learners.
+4 Experimental Studies
+Figure 6: Training curves with the loss function
+ℒAll\mathcal{L}_{\text{All}} on the Reconstruction task across different
+models and different datasets.
+To maintain consistency, we re-implemented each compared model using the PyTorch
+Lightning33
+ 3
+ https://lightning.ai framework, and tracked
+experimental runs via the Comet44
+ 4
+ https://www.comet.com
+library. Owing to network bandwidth constraints, we log training metrics
+every 50 batches rather than every batch. Furthermore, all models are
+configured so that their latent representation dimension is the same (i.e., 256 in all experiments). In order
+to accommodate diverse architectures, we introduce several fully connected
+layers before feeding the LOB data into encoder and after
+obtaining decoder output of all models, thereby ensuring correct input-output
+dimensions for every approach. Beyond these adjustments, model-specific
+parameters such as learning rates and layer sizes adhere to recommendations
+from the original authors, striking a balance between faithful reproduction and
+framework-level consistency. We use the Adam optimizer for training all models, given its broad applicability across deep learning tasks and favorable convergence observed in our preliminary experiments. The number of training epochs is uniformly set to 100 to ensure fair comparison under consistent training conditions.
+All primary experiments are conducted on LOBench using a server equipped with two NVIDIA A6000
+GPUs and an Intel Xeon CPU (2.00 GHz, 128 cores). This setup ensures consistent
+and fair comparisons of model execution times and resource usage across all benchmark
+approaches.
+4.1 Group 1: Representation Tasks
+4.1.1 Experimental Setup
+In this experiment, we evaluate how effectively each
+model preserves the detailed structure of LOB data when mapping it into a common
+representation space. Specifically, we train all representation-learning models
+to encode the data into identical dimensional embeddings, and then employ a
+uniform decoder to reconstruct the original LOB inputs. Our training procedure
+leverages ℒAll\mathcal{L}_{\text{All}} as Eq.(20). We conduct
+these reconstruction experiments on the selected five diverse China A-share
+datasets to ensure robustness in performance assessment.
+Multiple metrics are tracked on both the training and test sets, including MSE,
+wMSE and MAE, along with decomposed variants for price and volume. Training time
+is also monitored to assess computational efficiency. Comparisons of these
+metrics across different models reveal the extent to which each
+representation preserves fine-grained LOB characteristics, and address the second
+research question regarding the sufficiency of the learned representations.
+4.1.2 Results
+Table 4: Models Training time in Reconstruction Experiments(in seconds).
+ | Model
+ | sz000001
+ | sz000002
+ | sz000858
+ | sz300147
+ | sz002415
+ | cnn2
+ | 2047
+ | 3159
+ | 1404
+ | 1508
+ | 2257
+ | lstm
+ | 2553
+ | 3206
+ | 1376
+ | 1368
+ | 2261
+ | transformer
+ | 5498
+ | 8131
+ | 3412
+ | 3236
+ | 5646
+ | timemixer
+ | 2675
+ | 4149
+ | 1739
+ | 1626
+ | 2914
+ | itransformer
+ | 2979
+ | 3602
+ | 1585
+ | 1603
+ | 2559
+ | timesnet
+ | 9905
+ | 15399
+ | 6189
+ | 6099
+ | 10354
+ | deeplob
+ | 3557
+ | 4515
+ | 1838
+ | 1918
+ | 3095
+ | translob
+ | 3428
+ | 5160
+ | 2245
+ | 2095
+ | 3531
+ | simlob
+ | 4756
+ | 6677
+ | 2731
+ | 2568
+ | 4592
+Firstly, an examination of the reconstruction training curves (Fig. 6)
+reveals that with the exception of LSTM and DeepLOB, the remaining models
+show no significant differences during training. Notably, the overall
+quality of the learned representations is correlated with the dataset itself.
+However, models incorporating Transformer architectures consistently
+outperform those based on other architectures. In particular, TimesNet
+achieves superior performance on both the training and validation sets(see
+Tab. 5). It is also worth noting that, after
+incorporating a weighted loss term into the training objective, nearly all models
+exhibit lower weighted MSE compared to the standard MSE. This improvement
+confirms that emphasizing critical features during training leads to more
+accurate reconstructions.
+Secondly, by randomly selecting a data segment and reconstructing the LOB across
+nine different models, the visualized price data (Fig. 7)
+further supports these findings. The reconstructions produced by DeepLOB and
+CNN display significant shifts, failing to clearly separate individual price
+curves. This suggests that relying solely on convolutional architectures may
+not suffice for the intricate task of LOB representation. In contrast, the
+other models manage to reconstruct the original LOB curve more faithfully. These
+reconstruction have minimal occurrences of price level crossovers, which is
+likely a benefit of the penalty term integrated into the loss function.
+Additionally, Tab. 4 presents the training time required
+for each model. Although TimesNet exhibits the best overall performance, its
+recurrent structure results in longer training times. Despite having the
+highest number of trainable parameters, the Transformer and TransLOB models do
+not achieve outstanding performance. This indicates that, compared to sheer model
+complexity, choosing an appropriate architecture is more beneficial for
+effective LOB data representation.
+Finally, these experiments collectively demonstrate that, once LOB data is
+mapped to a low-dimensional space, most models are capable of reconstructing
+the original space while preserving the majority of its intrinsic features.
+The low MSE and weighted MSE losses (on the order of 1e-3) observed on the
+validation set further indicate the sufficiency of the learned
+representations. In essence, by selecting an appropriate representation
+model, LOB data can be effectively encoded into a low-dimensional form that remains
+both informative and faithful to the original structure. Thus addresses the
+first fundamental issues-the representation of LOB data is sufficient for
+downstream tasks, as it does not lose the essential information.
+Figure 7: Example of reconstructed LOB data by different models.
+More detailed numerical results on the test sets for each model, along with further
+quantitative analysis, can be found in Tab. 5-.
+More comparative results upon additional metrics (e.g., MSE, MAE, wMSE, ℒp​r​i​c​e\mathcal{L}_{price}, ℒv​o​l​u​m​e\mathcal{L}_{volume}, ℒr​e​g\mathcal{L}_{reg}) are available in
+supplementary materials.
+Table 5: Reconstruction error metrics on valid datasets.
+ | Model
+ | Metrics
+ | sz000001
+ | sz000002
+ | sz000858
+ | sz300147
+ | zs002415
+ | cnn2
+ | MSE
+ | 0.0921
+ | 0.0778
+ | 0.3878
+ | 0.0073
+ | 0.2863
+ | wMSE
+ | 0.0222
+ | 0.0272
+ | 0.1951
+ | 0.0075
+ | 0.0462
+ | MAE
+ | 0.1320
+ | 0.1116
+ | 0.1573
+ | 0.0400
+ | 0.1806
+ | lstm
+ | MSE
+ | 0.1417
+ | 0.1275
+ | 0.2502
+ | 0.0117
+ | 0.3446
+ | wMSE
+ | 0.0453
+ | 0.0350
+ | 0.1763
+ | 0.0146
+ | 0.0534
+ | MAE
+ | 0.1519
+ | 0.1408
+ | 0.1343
+ | 0.0454
+ | 0.1788
+ | transformer
+ | MSE
+ | 0.0531
+ | 0.1286
+ | 0.2197
+ | 0.0109
+ | 0.1827
+ | wMSE
+ | 0.0146
+ | 0.0740
+ | 0.1058
+ | 0.0152
+ | 0.0555
+ | MAE
+ | 0.0995
+ | 0.1457
+ | 0.1686
+ | 0.0418
+ | 0.1622
+ | timemixer
+ | MSE
+ | 0.0651
+ | 0.1225
+ | 0.2633
+ | 0.0105
+ | 0.1271
+ | wMSE
+ | 0.0211
+ | 0.1259
+ | 0.0820
+ | 0.0179
+ | 0.0345
+ | MAE
+ | 0.1191
+ | 0.1326
+ | 0.1701
+ | 0.0344
+ | 0.1453
+ | itransformer
+ | MSE
+ | 0.0625
+ | 0.1551
+ | 0.2343
+ | 0.0045
+ | 0.1329
+ | wMSE
+ | 0.0184
+ | 0.0452
+ | 0.1205
+ | 0.0044
+ | 0.0438
+ | MAE
+ | 0.1102
+ | 0.1406
+ | 0.1541
+ | 0.0317
+ | 0.1477
+ | timesnet
+ | MSE
+ | 0.0983
+ | 0.0852
+ | 0.2084
+ | 0.0064
+ | 0.1348
+ | wMSE
+ | 0.0186
+ | 0.0246
+ | 0.0692
+ | 0.0079
+ | 0.0467
+ | MAE
+ | 0.1145
+ | 0.1222
+ | 0.1315
+ | 0.0347
+ | 0.1375
+ | deeplob
+ | MSE
+ | 0.2063
+ | 0.1144
+ | 0.2676
+ | 0.0075
+ | 0.1436
+ | wMSE
+ | 0.0388
+ | 0.0596
+ | 0.1042
+ | 0.0075
+ | 0.0460
+ | MAE
+ | 0.1665
+ | 0.1365
+ | 0.1565
+ | 0.0425
+ | 0.1803
+ | translob
+ | MSE
+ | 0.0756
+ | 0.0930
+ | 0.3399
+ | 0.0173
+ | 0.2654
+ | wMSE
+ | 0.0310
+ | 0.0308
+ | 0.0783
+ | 0.0227
+ | 0.0587
+ | MAE
+ | 0.1129
+ | 0.1285
+ | 0.1577
+ | 0.0476
+ | 0.1721
+ | simlob
+ | MSE
+ | 0.0798
+ | 0.3467
+ | 0.1973
+ | 0.0037
+ | 0.2097
+ | wMSE
+ | 0.0212
+ | 0.1073
+ | 0.0962
+ | 0.0014
+ | 0.0632
+ | MAE
+ | 0.1245
+ | 0.2072
+ | 0.1371
+ | 0.0348
+ | 0.1682
+4.2 Group 2: Downstream Tasks
+Figure 8: Training curves on the Prediction task.
+Figure 9: Training curves on the Imputation task.
+4.2.1 Experimental Setup
+In this set of experiments, we aim to assess whether the representations
+learned through our proposed framework can effectively enhance performance
+on downstream tasks. Specifically, we replace the original decoder of the
+representation model with a simple multi-layer fully connected network that
+maps the learned representations to the desired output. By leveraging the universal
+representation model (i.e., the encoder from Group 1) to transform the LOB data
+into a rich, low-dimensional representation, a straightforward method is sufficient
+to address a variety of downstream tasks. This group of experiments
+primarily to address the second fundamental issue-the necessity of a robust
+representation-by showing that better representation model can yield
+consistently better performance across different downstream tasks.
+We evaluate all models on two downstream tasks: trend prediction and data imputation.
+In the prediction task, the goal is to forecast the next price trend as defined
+in Eq. 13, using Δ​t=5\Delta t=5 and δ=0.0001\delta=0.0001,
+following the setting in [62]. And to make the class distribution more balanced,
+we do a down-sampling on the training set, where we randomly select the same number
+of samples from each class and rebuild the train dataset, validation dataset
+and test dataset. The imputation task aims to recover the missing values in the
+LOB data, in which we randomly mask 20% of the LOB entries in the series 𝐒𝐭\mathbf{S_{t}}
+during training, and train the model to recover the masked values. Since the
+prediction task is actually a classification problem, we adopt the cross-entropy loss.
+For the imputation task, we use the MSE loss. This simplicity is one of the key
+advantages we expect representation learning to bring to downstream tasks.
+4.2.2 Results
+In the prediction task (Fig.8), DeepLOB and LSTM
+consistently exhibit the poorest performance, while the remaining models
+maintain performance levels similar to those observed in the reconstruction
+task. Similarly, in the imputation task (Fig.9),
+DeepLOB and LSTM again under-perform relative to the other models. To more
+clearly illustrate the convergence behavior during training, we plotted the training
+curves using a log scale on the y-axis.
+Notably, on the sz300147 dataset, SimLOB performed poorly in the reconstruction
+task, which in turn adversely affected its performance in both the
+prediction and imputation tasks for that dataset. Conversely, on the
+sz000858 dataset, all models exhibited only average reconstruction performance,
+a trend that was subsequently reflected in their downstream task outcomes.
+In addition, we evaluated a frozen encoder approach using the pretrained encoder
+from Group 1, where only the downstream decoders were trained. Remarkably,
+this separated training strategy achieved performance equivalent to that of
+end-to-end training—where both the encoder and decoder are trained
+simultaneously—albeit with a requirement for more training epochs. This result
+indirectly confirms the effectiveness of the LOB representation, as the
+capability of the models to solve downstream tasks is intrinsically linked
+to the quality of its learned representations. Moreover, by adopting this
+framework, researchers can concentrate on optimizing the representation model
+via reconstruction tasks, which do not require additional data labeling, thereby
+lowering the entry barrier for research. The resulting low-dimensional
+embeddings also facilitate the application of simpler and well-established
+machine learning methods for various downstream tasks, obviating the need for
+designing specialized architectures for each individual task.
+Overall, these results underscore the direct relationship between
+reconstruction quality—and by extension, the quality of the learned representations—and
+downstream task performance. Superior reconstruction capability is
+indicative of more effective representations, which consistently translate into
+enhanced performance in both prediction and imputation tasks for LOB data.
+4.3 Experiment 3: Transferability of LOB Representations
+To further demonstrate the benefits of LOB representation learning, we
+conducted a supplementary experiment to assess model transferability.
+4.3.1 Experiment Setup
+Given that the structural characteristics of LOB data are largely consistent
+across different datasets—even though trends and dynamics may vary—the
+learned representations should exhibit high transferability. In this experiment,
+we first trained a prediction model on the SZ000001 dataset and directly
+evaluated its performance on other datasets, recording the corresponding accuracy
+on their test sets. In addition, we selected a relatively under-performing model
+on SZ000001 (SimLOB) and froze its encoder weights. We then fine-tuned only
+the downstream decoder on the target datasets using a limited dataset (100 batches,
+approximately 20% of the total training data) and compared the results with
+those obtained from the directly transferred model.
+Table 6: Transfer performance of models trained on sz000001 and tested on other datasets.
+ | Dataset
+ | sz000002
+ | sz000858
+ | sz300147
+ | sz002415
+ | Mean
+ | Mean
+ | Model
+ | Precision
+ | Recall
+ | Precision
+ | Recall
+ | Precision
+ | Recall
+ | Precision
+ | Recall
+ | Recall
+ | Precision
+ | cnn2
+ | 0.6206
+ | 0.6114
+ | 0.6174
+ | 0.5931
+ | 0.7001
+ | 0.6497
+ | 0.5774
+ | 0.5649
+ | 0.6048
+ | 0.6289
+ | lstm
+ | 0.7098
+ | 0.7108
+ | 0.6423
+ | 0.6227
+ | 0.6890
+ | 0.6623
+ | 0.6490
+ | 0.6487
+ | 0.6611
+ | 0.6725
+ | transformer
+ | 0.6219
+ | 0.6239
+ | 0.6356
+ | 0.6424
+ | 0.7045
+ | 0.6243
+ | 0.5980
+ | 0.6002
+ | 0.6227
+ | 0.6400
+ | timemixer
+ | 0.6360
+ | 0.6271
+ | 0.6256
+ | 0.5845
+ | 0.6949
+ | 0.6424
+ | 0.6034
+ | 0.5839
+ | 0.6095
+ | 0.6399
+ | itransformer
+ | 0.7231
+ | 0.7107
+ | 0.6728
+ | 0.6322
+ | 0.7502
+ | 0.6787
+ | 0.6674
+ | 0.6511
+ | 0.6682
+ | 0.7034
+ | timesnet
+ | 0.6804
+ | 0.6744
+ | 0.6457
+ | 0.6242
+ | 0.7296
+ | 0.6572
+ | 0.6247
+ | 0.6153
+ | 0.6428
+ | 0.6701
+ | deeplob
+ | 0.7110
+ | 0.7039
+ | 0.6783
+ | 0.6470
+ | 0.7922
+ | 0.7358
+ | 0.6497
+ | 0.6388
+ | 0.6814
+ | 0.7078
+ | translob
+ | 0.6958
+ | 0.6911
+ | 0.6671
+ | 0.6515
+ | 0.7333
+ | 0.6386
+ | 0.6528
+ | 0.6460
+ | 0.6568
+ | 0.6873
+ | simlob
+ | 0.6986
+ | 0.6971
+ | 0.6384
+ | 0.6066
+ | 0.7347
+ | 0.6559
+ | 0.6476
+ | 0.6437
+ | 0.6508
+ | 0.6798
+ | simlob-freeze
+ | 0.7421
+ | 0.7548
+ | 0.7234
+ | 0.7392
+ | 0.7415
+ | 0.7406
+ | 0.6970
+ | 0.6983
+ | 0.7260
+ | 0.7332
+4.3.2 Results
+As shown in Tab.6, the fine-tuned model SimLOB-freeze
+outperformed other models that trained end-to-end. This result suggests that
+end-to-end models specifically designed for individual tasks have lower transferability.
+A plausible explanation is that, during the reconstruction task, the
+representation model is compelled to embed most of the key features of the
+original LOB data into a low-dimensional space at the latent layer. These features
+are generally invariant to the specific characteristics of the LOB, whereas
+end-to-end trained models may distribute the extraction of LOB features
+across various components of the network, thereby impeding effective transfer
+to other datasets.
+5 conclusion
+In this work, we have conducted the first systematic study of LOB representation learning. To address the lack of standardization in prior research, we introduced LOBench, a comprehensive benchmark providing curated datasets, unified preprocessing pipelines, and consistent evaluation metrics tailored to the unique characteristics of LOB data.
+Through extensive experiments, we systematically investigated three core aspects: (1) the importance of standardizing LOB data formats, preprocessing procedures, and downstream task evaluation protocols; (2) the sufficiency of learned representations in capturing key LOB properties through the reconstruction experiments; and (3) the necessity of adopting a representation learning paradigm over end-to-end modeling, in terms of improving generalization and model development efficiency.
+Our findings demonstrate that robust LOB representations not only faithfully preserve critical market information but also enable simpler downstream models to achieve competitive performance. By decoupling feature extraction from task-specific objectives, LOB representation learning provides a scalable and reusable solution for a wide range of financial modeling tasks.
+Looking forward, an important direction for future research is to investigate the geometric and semantic consistency of LOB representations—specifically, whether similar LOB states in the original space are mapped to proximate regions in the representation space. Establishing such consistency would enhance the interpretability of learned features and offer deeper insights into the underlying market dynamics. We plan to explore these aspects in subsequent studies.
+References
+[1]
+Frédéric Abergel, Marouane Anane, Anirban Chakraborti, Aymen Jedidi, and Ioane Muni Toke.
+Limit Order Books.
+Cambridge University Press, 2016.
+[2]
+Thierry Foucault, Ohad Kadan, and Eugene Kandel.
+Limit order book as a market for liquidity.
+The review of financial studies, 18(4):1171–1217, 2005.
+[3]
+T. Preis, S. Golke, W. Paul, and J. J. Schneider.
+Multi-agent-based order book model of financial markets.
+Europhysics Letters, 75(3):510, 2006.
+[4]
+Adamantios Ntakaris, Martin Magris, Juho Kanniainen, Moncef Gabbouj, and Alexandros Iosifidis.
+Benchmark dataset for mid-price forecasting of limit order book data with machine learning methods.
+Journal of Forecasting, 37(8):852–866, 2018.
+[5]
+Linfeng Zheng and Tang Yu.
+TCN-LOB: Temporal convolutional network for limit order books.
+In 2023 2nd International Conference on Robotics, Artificial Intelligence and Intelligent Control (RAIIC), pages 372–375, August 2023.
+[6]
+Xiaofei Lu and Frédéric Abergel.
+High-dimensional hawkes processes for limit order books: modelling, empirical analysis and numerical calibration.
+Quantitative Finance, 18(2):249–264, 2018.
+[7]
+Ioanid Roşu.
+A dynamic model of the limit order book.
+The Review of Financial Studies, 22(11):4601–4641, 2009.
+[8]
+Zoltan Eisler, Jean-Philippe Bouchaud, and Julien Kockelkoren.
+The price impact of order book events: market orders, limit orders and cancellations.
+Quantitative Finance, 12(9):1395–1419, 2012.
+[9]
+Avraam Tsantekidis, Nikolaos Passalis, Anastasios Tefas, Juho Kanniainen, Moncef Gabbouj, and Alexandros Iosifidis.
+Using deep learning to detect price change indications in financial markets.
+In 2017 25th European Signal Processing Conference (EUSIPCO), pages 2511–2515.
+[10]
+Avraam Tsantekidis, Nikolaos Passalis, Anastasios Tefas, Juho Kanniainen, Moncef Gabbouj, and Alexandros Iosifidis.
+Using deep learning for price prediction by exploiting stationary limit order book features.
+93:106401.
+[11]
+Paraskevi Nousi, Avraam Tsantekidis, Nikolaos Passalis, Adamantios Ntakaris, Juho Kanniainen, Anastasios Tefas, Moncef Gabbouj, and Alexandros Iosifidis.
+Machine learning for forecasting mid-price movements using limit order book data.
+Ieee Access, 7:64722–64736, 2019.
+[12]
+James Wallbridge.
+Transformers for limit order books.
+[13]
+Alvaro Arroyo, Alvaro Cartea, Fernando Moreno-Pino, and Stefan Zohren.
+Deep attentive survival analysis in limit order books: Estimating fill probabilities with convolutional-transformers.
+Quantitative Finance, 24(1):35–57, 2024.
+[14]
+Yajiao Tang, Zhenyu Song, Yulin Zhu, Huaiyu Yuan, Maozhang Hou, Junkai Ji, Cheng Tang, and Jianqiang Li.
+A survey on machine learning models for financial time series forecasting.
+512:363–380.
+[15]
+Martin D Gould, Mason A Porter, Stacy Williams, Mark McDonald, Daniel J Fenn, and Sam D Howison.
+Limit order books.
+Quantitative Finance, 13(11):1709–1742, 2013.
+[16]
+Yuanzhe Li, Yue Wu, and Peng Yang.
+Simlob: Learning representations of limited order book for financial market simulation.
+arXiv preprint arXiv:2406.19396, 2024.
+[17]
+Kyle Cranmer, Johann Brehmer, and Gilles Louppe.
+The frontier of simulation-based inference.
+117(48):30055–30062.
+[18]
+Jean-Philippe Bouchaud, Julius Bonart, Jonathan Donier, and Martin Gould.
+Trades, quotes and prices: financial markets under the microscope.
+Cambridge University Press, 2018.
+[19]
+Tom Bamford, Andrea Coletta, Elizabeth Fons, Sriram Gopalakrishnan, Svitlana Vyetrenko, Tucker Balch, and Manuela Veloso.
+Multi-modal financial time-series retrieval through latent space projections.
+In Proceedings of the Fourth ACM International Conference on AI in Finance, ICAIF ’23, pages 498–506. Association for Computing Machinery.
+[20]
+Zihao Zhang, Stefan Zohren, and Stephen Roberts.
+Deeplob: Deep convolutional neural networks for limit order books.
+IEEE Transactions on Signal Processing, 67(11):3001–3012, 2019.
+[21]
+Yuanzhe Li, Yue Wu, and Peng Yang.
+SimLOB: Learning representations of limited order book for financial market simulation.
+[22]
+Xuebo Jin, Xinghong Yu, Xiaoyi Wang, Yuting Bai, Tingli Su, and Jianlei Kong.
+Prediction for time series with cnn and lstm.
+In Proceedings of the 11th international conference on modelling, identification and control (ICMIC2019), pages 631–641. Springer, 2020.
+[23]
+Jiehui Xu, Haixu Wu, Jianmin Wang, and Mingsheng Long.
+Anomaly transformer: Time series anomaly detection with association discrepancy.
+arXiv preprint arXiv:2110.02642, 2021.
+[24]
+Luca Philippe Mertens, Alberto Ciacci, Fabrizio Lillo, and Giulia Livieri.
+Liquidity fluctuations and the latent dynamics of price impact.
+Quantitative Finance, 22(1):149–169, 2022.
+[25]
+Rama Cont, Sasha Stoikov, and Rishi Talreja.
+A stochastic model for order book dynamics.
+Operations research, 58(3):549–563, 2010.
+[26]
+Omer Berat Sezer, Mehmet Ugur Gudelek, and Ahmet Murat Ozbayoglu.
+Financial time series forecasting with deep learning : A systematic literature review: 2005–2019.
+90:106181.
+[27]
+Yanbo Xu, Siddharth Biswal, Shriprasad R Deshpande, Kevin O Maher, and Jimeng Sun.
+Raim: Recurrent attentive and intensive model of multimodal patient monitoring data.
+In Proceedings of the 24th ACM SIGKDD international conference on Knowledge Discovery & Data Mining, pages 2565–2573, 2018.
+[28]
+Kexin Zhang, Yong Liu, Yong Gu, Xiaojun Ruan, and Jiadong Wang.
+Multiple-timescale feature learning strategy for valve stiction detection based on convolutional neural network.
+IEEE/ASME Transactions on Mechatronics, 27(3):1478–1488, 2021.
+[29]
+Wanlin Cai, Yuxuan Liang, Xianggen Liu, Jianshuai Feng, and Yuankai Wu.
+Msgnet: Learning multi-scale inter-series correlations for multivariate time series forecasting.
+In Proceedings of the AAAI Conference on Artificial Intelligence, volume 38, pages 11141–11149, 2024.
+[30]
+Shiyu Wang, Haixu Wu, Xiaoming Shi, Tengge Hu, Huakun Luo, Lintao Ma, James Y Zhang, and Jun Zhou.
+Timemixer: Decomposable multiscale mixing for time series forecasting.
+arXiv preprint arXiv:2405.14616, 2024.
+[31]
+Matthew Middlehurst, Patrick Schäfer, and Anthony Bagnall.
+Bake off redux: a review and experimental evaluation of recent time series classification algorithms.
+Data Mining and Knowledge Discovery, 38(4):1958–2031, 2024.
+[32]
+Navid Mohammadi Foumani, Lynn Miller, Chang Wei Tan, Geoffrey I Webb, Germain Forestier, and Mahsa Salehi.
+Deep learning for time series classification and extrinsic regression: A current survey.
+ACM Computing Surveys, 56(9):1–45, 2024.
+[33]
+Shahenaz Mulla, Chaitanya B Pande, and Sudhir K Singh.
+Times series forecasting of monthly rainfall using seasonal auto regressive integrated moving average with exogenous variables (sarimax) model.
+Water Resources Management, 38(6):1825–1846, 2024.
+[34]
+Kukjin Choi, Jihun Yi, Changhwa Park, and Sungroh Yoon.
+Deep learning for anomaly detection in time-series data: Review, analysis, and guidelines.
+IEEE access, 9:120043–120065, 2021.
+[35]
+Kexin Zhang, Qingsong Wen, Chaoli Zhang, Rongyao Cai, Ming Jin, Yong Liu, James Zhang, Yuxuan Liang, Guansong Pang, Dongjin Song, and Shirui Pan.
+Self-supervised learning for time series analysis: Taxonomy, progress, and prospects.
+[36]
+Yuxuan Wang, Haixu Wu, Jiaxiang Dong, Yong Liu, Mingsheng Long, and Jianmin Wang.
+Deep time series models: A comprehensive survey and benchmark.
+[37]
+Patara Trirat, Yooju Shin, Junhyeok Kang, Youngeun Nam, Jihye Na, Minyoung Bae, Joeun Kim, Byunghyun Kim, and Jae-Gil Lee.
+Universal time-series representation learning: A survey.
+[38]
+Zijian Niu, Ke Yu, and Xiaofei Wu.
+Lstm-based vae-gan for time-series anomaly detection.
+Sensors, 20(13):3738, 2020.
+[39]
+Muskaan Pirani, Paurav Thakkar, Pranay Jivrani, Mohammed Husain Bohara, and Dweepna Garg.
+A comparative analysis of arima, gru, lstm and bilstm on financial time series forecasting.
+In 2022 IEEE International Conference on Distributed Computing and Electrical Circuits and Electronics (ICDCECE), pages 1–6. IEEE, 2022.
+[40]
+Shitong Mao and Ervin Sejdić.
+A review of recurrent neural network-based methods in computational physiology.
+IEEE transactions on neural networks and learning systems, 34(10):6983–7003, 2022.
+[41]
+George Zerveas, Srideepika Jayaraman, Dhaval Patel, Anuradha Bhamidipaty, and Carsten Eickhoff.
+A transformer-based framework for multivariate time series representation learning.
+In Proceedings of the 27th ACM SIGKDD conference on knowledge discovery & data mining, pages 2114–2124, 2021.
+[42]
+Ioannis E Livieris, Emmanuel Pintelas, and Panagiotis Pintelas.
+A cnn–lstm model for gold price time-series forecasting.
+Neural computing and applications, 32:17351–17360, 2020.
+[43]
+Mehak Khan, Hongzhi Wang, Adnan Riaz, Aya Elfatyany, and Sajida Karim.
+Bidirectional lstm-rnn-based hybrid deep learning frameworks for univariate time series classification.
+The Journal of Supercomputing, 77:7021–7045, 2021.
+[44]
+Hailun Xie, Li Zhang, and Chee Peng Lim.
+Evolving cnn-lstm models for time series prediction using enhanced grey wolf optimizer.
+IEEE access, 8:161519–161541, 2020.
+[45]
+Jie Yin and Hoi Ying Wong.
+Deep LOB trading: Half a second please!
+213:118899.
+[46]
+Junjie Zhao, Chengxi Zhang, Min Qin, and Peng Yang.
+Quantfactor reinforce: Mining steady formulaic alpha factors with variance-bounded reinforce, 2024.
+[47]
+Konark Jain, Nick Firoozye, Jonathan Kochems, and Philip Treleaven.
+Limit order book simulations: A review.
+[48]
+Chenkai Wang, Junji Ren, and Peng Yang.
+Alleviating non-identifiability: a high-fidelity calibration objective for financial market simulation with multivariate time series data, 2025.
+[49]
+Peng Yang, Junji Ren, Feng Wang, and Ke Tang.
+Towards calibrating financial market simulators with high-frequency data, 2025.
+[50]
+Hassan Ismail Fawaz, Germain Forestier, Jonathan Weber, Lhassane Idoumghar, and Pierre-Alain Muller.
+Deep learning for time series classification: a review.
+Data mining and knowledge discovery, 33(4):917–963, 2019.
+[51]
+Mohammad Braei and Sebastian Wagner.
+Anomaly detection in univariate time-series: A survey on the state-of-the-art.
+arXiv preprint arXiv:2004.00433, 2020.
+[52]
+Bryan Lim and Stefan Zohren.
+Time-series forecasting with deep learning: a survey.
+Philosophical Transactions of the Royal Society A, 379(2194):20200209, 2021.
+[53]
+José F Torres, Dalil Hadjout, Abderrazak Sebaa, Francisco Martínez-Álvarez, and Alicia Troncoso.
+Deep learning for time series forecasting: a survey.
+Big Data, 9(1):3–21, 2021.
+[54]
+Qingsong Wen, Tian Zhou, Chaoli Zhang, Weiqi Chen, Ziqing Ma, Junchi Yan, and Liang Sun.
+Transformers in time series: A survey.
+arXiv preprint arXiv:2202.07125, 2022.
+[55]
+Zezhi Shao, Fei Wang, Yongjun Xu, Wei Wei, Chengqing Yu, Zhao Zhang, Di Yao, Tao Sun, Guangyin Jin, Xin Cao, et al.
+Exploring progress in multivariate time series forecasting: Comprehensive benchmarking and heterogeneity analysis.
+IEEE Transactions on Knowledge and Data Engineering, 2024.
+[56]
+Qianwen Meng, Hangwei Qian, Yong Liu, Yonghui Xu, Zhiqi Shen, and Lizhen Cui.
+Unsupervised representation learning for time series: A review.
+arXiv preprint arXiv:2308.01578, 2023.
+[57]
+Yuxuan Wang, Haixu Wu, Jiaxiang Dong, Yong Liu, Mingsheng Long, and Jianmin Wang.
+Deep time series models: A comprehensive survey and benchmark.
+arXiv preprint arXiv:2407.13278, 2024.
+[58]
+Matteo Prata, Giuseppe Masi, Leonardo Berti, Viviana Arrigoni, Andrea Coletta, Irene Cannistraci, Svitlana Vyetrenko, Paola Velardi, and Novella Bartolini.
+Lob-based deep learning models for stock price trend prediction: a benchmark study.
+Artificial Intelligence Review, 57(5):1–45, 2024.
+[59]
+Tucker Hybinette Balch, Mahmoud Mahfouz, Joshua Lockhart, Maria Hybinette, and David Byrd.
+How to evaluate trading strategies: Single agent market replay or multiple agent interactive simulation?, 2019.
+[60]
+Yong Liu, Tengge Hu, Haoran Zhang, Haixu Wu, Shiyu Wang, Lintao Ma, and Mingsheng Long.
+iTransformer: Inverted transformers are effective for time series forecasting.
+[61]
+Haixu Wu, Tengge Hu, Yong Liu, Hang Zhou, Jianmin Wang, and Mingsheng Long.
+Timesnet: Temporal 2d-variation modeling for general time series analysis.
+arXiv preprint arXiv:2210.02186, 2022.
+[62]
+Gen Li and Jason J Jung.
+Deep learning for anomaly detection in multivariate time series: Approaches, applications, and challenges.
+Information Fusion, 91:93–102, 2023.
+ Experimental support, please
+ view the build logs
+ for errors. Generated by
+ L
+ A
+ T
+ E
+ xml
+ .
+Instructions for reporting errors
+We are continuing to improve HTML versions of papers, and your feedback helps enhance accessibility and mobile
+ support. To report errors in the HTML that will help us improve conversion and rendering, choose any of the
+ methods listed below:
+Click the "Report Issue" (
+ ) button, located in the page header.
+Tip: You can select the relevant text first, to include it in your report.
+Our team has already identified the following issues. We appreciate your time reviewing and reporting rendering errors we
+ may not have found yet. Your efforts will help us improve the HTML versions for all readers, because disability
+ should not be a barrier to accessing research. Thank you for your continued support in championing open access for
+ all.
+Have a free development cycle? Help support accessibility at arXiv! Our collaborators at LaTeXML maintain a list of packages that need conversion, and welcome developer contributions.
+ We gratefully acknowledge support from our major funders,
+ member institutions, ,
+ and all contributors.
+ About ·
+ Help ·
+ Contact ·
+ Subscribe ·
+ Copyright ·
+ Privacy ·
+ Accessibility ·
+ Operational Status (opens in new tab)

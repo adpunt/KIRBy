@@ -1,0 +1,1421 @@
+                                          Statistical comparisons of time-series feature sets
+                                                        on classification tasks
+
+                                                         Trent Henderson1* and Ben D. Fulcher1*
+                                            1
+                                                Dynamics and Neural Systems Lab, The University of Sydney,
+                                                          Camperdown, 2006, NSW, Australia.
+
+
+                                          *Corresponding author(s). E-mail(s): then6675@uni.sydney.edu.au;
+                                                            ben.fulcher@sydney.edu.au;
+
+
+
+
+arXiv:2608.01586v1 [stat.ME] 3 Aug 2026
+                                                                                Abstract
+                                          In recent years, numerous open-source software libraries have been developed for
+                                          computing sets of features from univariate time series. The type and number of
+                                          features vary across these feature sets, which have been constructed with varying
+                                          disciplinary perspectives on quantifying structure in time-series data. To date,
+                                          the relative strengths and weaknesses of these feature sets on time-series classi-
+                                          fication problems remains largely unexplored. Here we aimed to understand the
+                                          relative performance of six open-source feature sets and three baseline feature
+                                          sets (based on distributional and/or basic spectral structure) across 124 univari-
+                                          ate time-series classification problems using a normalization-based approach to
+                                          problem-level benchmarking that better indexes the relative strengths and weak-
+                                          nesses of different algorithms compared to prior rank-based approaches. Despite
+                                          their dramatic differences in size, composition, and computation time, we found
+                                          that feature sets performed relatively similarly overall (85.3% of pairwise compar-
+                                          isons resulted in ties), with the largest feature set, tsfresh, exhibiting the strongest
+                                          overall performance (29.03% wins across all pairwise comparisons against other
+                                          feature sets). We also highlighted specific problems on which the specific com-
+                                          position of a given feature set gave it a substantial performance advantage or
+                                          disadvantage, and problems where simple baselines comprised of Fourier coeffi-
+                                          cients and quantiles were sufficient to achieve strong performance. Our results
+                                          demonstrate the need to consider problem-level performance when benchmark-
+                                          ing time-series feature sets, and highlight the importance of feature make-up in
+                                          driving relative classification performance.
+
+                                          Keywords: time series, time-series features, time-series classification, benchmarking
+
+
+
+
+                                                                                     1
+1 Introduction
+Time series, repeated measurements taken over time, are an important data type
+across many disciplines that are used to solve problems such as signal classification and
+forecasting. Here we consider univariate time-series data, which can be represented
+as x = (xt , . . . , xt+T ), capturing T uniformly sampled real-valued measurements. We
+also focus here on time-series classification—a problem class which aims to map a
+univariate time series x to a vector of class labels y with the goal of predicting the class
+membership of unseen time-series. Time-series classification is a common problem in
+many applied settings—such as astronomy [1], medicine [2], and civil engineering [3].
+To ensure that analysts are equipped with appropriate, high-performance methods to
+solve challenging problems, it is important to evaluate different classification methods
+against each other (i.e., ‘benchmarked’).
+    Across different fields of study, hundreds of analysis methods have been devel-
+oped to understand temporal structure and extract information from time-ordered
+data. For example, in econometrics, a researcher may decompose a signal into additive
+components that can be individually statistically modeled and then combined again
+using methods such as Seasonal and Trend decomposition using Loess (STL) [4]; in
+finance, a researcher may employ generalized autoregressive conditional heteroskedas-
+ticity (GARCH) models to predict the movement of a financial instrument whose
+signal is non-stationary [5]; and in astronomy, a researcher may examine properties of
+the frequency domain using Fourier transforms [6]. Can these disparate methods be
+collectively used to develop a better understanding about a time-series dataset?
+    One way of leveraging the large number of time-series analysis methods is to extract
+a real-valued scalar summary statistic from each, known as a ‘feature’—such as a
+coefficient of a fitted GARCH model or the maximum of the power spectral density
+of the signal [7]. Taking a feature-based approach to time-series analysis reduces the
+time series × time matrix to a time series × feature matrix which can then be used
+as input to statistical learning algorithms such as classification or regression models
+[7–10]. For time-series classification applications, the problem is to map the N × T
+(time series by time) data matrix X to a vector of class labels y [11].
+    Time-series features derived from underlying scientific theory can provide inter-
+pretable insights into the dynamics [12]. In contrast to machine learning methods
+whose learning mechanisms are either obfuscated by complexity or unable to be
+directly interpreted (i.e., they are a ‘black box’, such as neural networks [13]), using
+time-series features derived from underlying theory provides a level of interpretabil-
+ity that facilitates understanding that can motivate subsequent decision-making and
+scientific inquiry. Interpretable methods are also crucial for applications in which
+transparency is critical; such as medicine or policy making [14–16].
+    Over the past two decades, numerous software libraries have been developed for
+extracting sets of time-series features from data. Each of these sets—while unique in
+their own composition and application programming interface—comprises a collection
+of features that aim to capture a range of temporal properties. These libraries were not
+designed to implement a specific time-series analysis method but to instead implement
+a wide variety of methods [17]. To our knowledge, the most broadly comprehensive
+existing time-series feature set is hctsa (‘highly comparative time-series analysis’),
+
+
+                                             2
+a Matlab library containing > 7700 features from across the interdisciplinary liter-
+ature [12, 18]. While extensive in its coverage of methods, hctsa requires access to
+proprietary software (Matlab), which limits its broader scientific adoption. Since the
+release of hctsa, six prominent open-source feature sets have been developed which
+are readily accessible across a range of programming languages:
+• catch22 (C, Matlab, R, Python, Julia)—computes a general subset of 22 features
+  from hctsa which were selected through an optimization procedure which sought to
+  maximize classification accuracy while minimizing feature–feature redundancy [19].
+  catch22 is often extended to include mean and variance to form catch24.
+• tsfeatures (R)—computes 62 features from methods commonly used by econome-
+  tricians and forecasters, such as crossing points, seasonal and trend decomposition
+  using Loess, autoregressive conditional heteroscedasticity (ARCH) models, and unit-
+  root tests [20]. Sixteen of its features also come from hctsa, and this collection
+  has been previously employed to organize tens of thousands of time series in the
+  CompEngine time-series database [21].
+• feasts (R)—computes 43 features from similar domains and statistical methods as
+  tsfeatures, where a subset are shared [22].
+• tsfresh (Python)—computes 783 features associated with properties of the auto-
+  correlation function, entropy, quantiles, fast Fourier transforms, and distribution
+  [23, 24].
+• TSFEL (Python)—computes 156 features associated with the distribution, autocor-
+  relation function, spectral quantities, and wavelets [25].
+• Kats (Python)—computes 40 features (of which 30 are Python implementations of
+  tsfeatures features) associated with crossing points, STL decomposition, sliding
+  windows, autocorrelation and partial autocorrelation function, and Holt–Winters
+  methods for linear trends. [26].
+    Our previous work investigated differences between these six feature sets, with a
+focus on computation speed, within-set feature redundancy, and between-set redun-
+dancy and overlap [27]. It was found that: (i) computation time varied over three
+orders of magnitude between them; (ii) some sets are quite diverse in their feature
+composition while others exhibit considerable redundancy; and (iii) there was sub-
+stantial overlap between the sets, with tsfresh being the most distinctive feature set
+(in part due to its incorporation of large numbers of Fourier coefficients across real,
+imaginary, angle, and absolute components, which are not measured by the other sets
+or are summarized at higher levels). While this work was foundational in its evalua-
+tion of available time-series feature sets, to our knowledge, no research has formally
+investigated the relative performance of each feature set on real-world problems.
+    Benchmarking time-series feature set performance is challenging. Given the dif-
+ferences in feature composition between existing feature sets, we expect each to have
+different strengths (where differences between classes of time-series are well-captured
+by the types of features in a given feature set) and weaknesses (where they are not).
+For example, feature sets which comprehensively measure Fourier transform coeffi-
+cients at high resolution, such as tsfresh, should perform well on problems where
+the classes differ clearly in specific frequency-domain characteristics (including phase
+
+
+
+                                           3
+information), whereas feature sets that summarize spectral properties at a coarser level
+(e.g., as bands of a power spectrum), are ‘blind’ to phase information and would thus
+be expected to exhibit inferior performance in general. Strong relative performance for
+a given feature set can be achieved when it uniquely contains features that can dis-
+criminate between classes, but, given the high redundancy between feature sets [27], it
+is unclear whether the specific differences in make-up between feature sets translates
+into substantial differences in performance.
+    In addition to differences in feature composition, we also expect characteristics of
+the data to impact the relative classification performance of feature sets. For example,
+a relatively large feature set (like tsfresh with 783 features) can provide a more
+expansive statistical characterization of time-series structure (than a small set, like
+catch22 with just 22 features) but could be more prone to over-fitting on problems
+with small numbers of training samples [28]. Thus, performance variability of feature
+sets is driven by multiple factors, including the types of temporal properties each
+measures as well as the ratio of training data relative to feature set size.
+    Given these expected strengths and weaknesses, applying aggregated benchmark-
+ing methods—which distill performance across datasets to a metric such as an average
+rank [29]—is too coarse for the purpose of this work, which is to discern when and why
+a given feature set performs well or not. It is crucial to explore problem-level differ-
+ences between feature sets and not just aggregate summaries to identify the types of
+problems where a feature set does or does not contain informative features for distin-
+guishing between classes that the other sets do. These results can then be interpreted
+directly by connecting performance to the feature composition of a given set relative
+to competitors.
+    Benchmarking problem-level differences between time-series feature sets on a wide
+range of problems has the potential to inform the way feature sets are used in to solve
+important data-driven problems. Previously, it has been relatively common practice
+to tackle a given data-driven problem by manually selecting one feature set to use,
+without comparison to alternatives [30–34]. However, the subjectivity of selecting only
+a single feature set raises the question about whether substantially better performance
+could have been achieved through the usage of a different feature set (whose feature
+composition may be better suited to the problem at hand).
+    Here we address two key gaps in the literature: (i) the need for a systematic
+evaluation of time-series classification performance between feature sets; and (ii) the
+development of a benchmarking methodology that considers the magnitude (rather
+than simply rank-level differences) of problem-level differences. We introduce a statis-
+tical benchmarking procedure and use it to investigate the relative performance of six
+pre-existing feature sets on the UEA/UCR repository of over 120 problems [35], allow-
+ing us to characterize their relative strengths and weaknesses across different types of
+data.
+
+
+
+
+                                           4
+2 Method
+This study aims to benchmark the performance of six existing time-series feature sets
+and three simple baseline feature sets across a large database of time-series classifi-
+cation problems. We first describe the datasets within the UEA/UCR repository and
+our approach to normalizing time-series values prior to the extraction of features in
+Sec. 2.1. We then describe the procedure for time-series feature extraction (in Sec. 2.2),
+the methodology for computing performance on each dataset (in Sec. 2.3), and present
+our approach to statistical comparisons of performance (in Sec. 2.4).
+
+2.1 Datasets
+To effectively benchmark time-series feature sets, we required a large database of prob-
+lems. The UEA/UCR Time Series Classification Repository [35] is such a database,
+containing a multitude of univariate problems1 . Each problem is pre-partitioned into
+separate train and test sets of varying sizes, with problems such as FordB con-
+taining the majority of time series in the train set (81.8%), while others such as
+FreezerSmallTrain containing the majority in the test set (99.0%). At the time of
+download, there were 143 univariate problems in the repository from a range of real-
+world systems and sources including audio samples, processing engineering sensors,
+imaging, and electroencephalograms. Time-series features for eighteen problems were
+unable to be successfully calculated for all feature sets due to some time series not
+meeting the minimum length requirement for one or more of the time-series feature
+sets, and so were removed. We also removed the problem Fungi due to it only con-
+taining one time series per class. We analyzed the remaining 124 problems throughout
+the remainder of this paper.
+
+2.1.1 Dataset normalization
+Normalizing time-series values via a z -score transform prior to feature computation
+standardizes comparisons between feature sets that are sensitive to differences in mean
+and variance (which are properties that ignore the time ordering of data) and those
+which z -score as a common internal processing step (such as catch22). In addition,
+z -score transforming time-series values ensures that the predictive signal of classifiers
+trained on time-series features cannot be driven by trivial and non-temporal statistical
+properties (i.e., beyond the first two distributional moments) [36]. This is particularly
+important for the UEA/UCR repository, which has not consistently normalized time
+series across problems (and some problems have been normalized incorrectly, such as
+ECG200 where the sum of squares of the series can classify the data perfectly [37]). As
+such, we z -scored all time series on all problems prior to calculating features.
+
+2.2 Feature extraction
+Time-series features for all six feature sets were extracted using the theft package for
+R, Version 0.9.0 [17]. theft computed features using version 0.2.3 of Rcatch22, version
+0.4.2 of feasts, version 1.1.1 of tsfeatures, version 0.2.0 of TSFEL, version 0.21.1
+
+ 1
+     Downloaded on 5th May, 2026.
+
+
+                                            5
+of tsfresh, and version 0.2.0 of Kats. In addition to the six pre-existing time-series
+feature sets, we also included three additional simple feature sets to serve as a baseline
+to determine if the complexity of the features contained within the pre-existing feature
+sets is required for high performance: (i) a set of 200 fast Fourier transform (FFT)
+coefficients (the squared magnitude and angle at frequencies 0 − 99); (ii) a set of 101
+quantiles, equally spaced in 0.01 intervals between Q0.0 –Q1.0 ; and (iii) the union of
+both the quantiles and FFT coefficients sets—the joint set of 301 features including
+all 200 FFT coefficients and 101 quantiles—as a third, more comprehensive baseline.
+The three baseline feature sets were also computed using Version 0.9.0 of theft.
+    Time series structure can be separated into distribution structure (which ignores
+time ordering) and structure contained in the temporal ordering of values. We included
+simple implementations of both to test the extent to which the complex and diverse
+feature sets could outperform these fast and highly interpretable baselines. The FFT
+baseline set provides an interpretable frequency-space representation of the data, via
+projection onto a sinusoidal basis [38, 39]. Our implementation of this baseline set
+enables some level of comparison to tsfresh, which includes the same 100 FFT angle
+coefficients, but which instead computes 100 magnitude coefficients rather than the
+squared magnitudes (i.e., ‘power’ [40]) which we calculated here, in addition to 200
+equivalent representations of the same information (in the form of real and imaginary
+parts) [23, 24].
+    Quantiles are invariant to the time ordering of the data and instead characterize
+the shape of the probability distribution [41]. Comparing to the performance of the
+baseline set of quantiles (which captures distributional information) allows us to assess
+the relative contribution of complex metrics of temporal structure contained in other
+feature sets. We additionally include the union baseline set of FFT coefficients and
+quantiles to evaluate whether the combination of the independent statistical proper-
+ties captured by each baseline set (distributional and correlation structure) leads to
+stronger relative performance against the more complex feature sets.
+
+2.3 Classification approach
+In this work, we perform time-series classification using ridge regularized multinomial
+(or binomial in the case of two-class problems) logistic regression [42, 43] trained on
+the time series × feature matrix following feature extraction from a given feature set
+[8]. Prior to fitting the classification model, we first removed any features that con-
+tained > 10% missing values. Missing values were then imputed with zeroes following
+z -score normalization of feature vectors using training set mean and variance (i.e.,
+missing values were imputed at the standardized mean). Ridge regularization (other-
+wise known as the ‘L2 norm’) is a useful tool for controlling overfitting and handling
+multicollinearity because it shrinks weak coefficients towards zero and coefficients of
+correlated variables towards each other [44]. Implementation of ridge regularization
+was motivated by prior work which found considerable redundancy within the six
+time-series feature sets [27]. We adopted ridge regularization here instead of alternate
+shrinkage methods such as lasso regularization (L1 norm), because we did not want
+the classifier to perform feature selection [45].
+
+
+
+                                            6
+    In this work, for problems in the UEA/UCR repository which contained sufficient
+samples for each class in the training data, we implemented 10-fold cross-validation
+to optimize the regularization penalty for each feature set on every resample-problem
+combination. Given the differences in redundancy between feature sets, we expected
+to see smaller penalty values (i.e., stronger regularization since the penalty parameter
+represents the inverse of regularization strength) for more redundant feature sets such
+as tsfresh and larger values for feature sets such as catch22. For problems with
+insufficient samples for cross-validation, we fixed the penalty parameter to the sklearn
+default of C = 1.0 for simplicity, which represents moderate regularization [46, 47].
+Inspection of the distribution of penalty parameters obtained over all possible cross-
+validation problems revealed a median penalty of Cmedian = 0.36, however, we note
+that feature set medians were distributed between the extremes of catch22 (Cmedian =
+2.78) and tsfresh (Cmedian = 0.05)—a range which the default C = 1.0 approximately
+bisects.
+
+2.3.1 Quantifying predictive performance
+Numerous metrics exist for quantifying the performance of a classifier, including clas-
+sification accuracy, balanced classification accuracy [48], area under the curve, and F1
+score [49]. For consistency and comparability with prior research [37, 50], here we use
+simple classification accuracy. To further aid comparability with prior time-series clas-
+sification benchmarking work, we also implement the resampling-based methodology
+and pre-processing steps of Bagnall et al. (2017) and Middlehurst et al. (2024), which
+consists of:
+1. Split each problem into 30 separate train–test splits, each seeded for reproducibil-
+   ity, where the first seed is always the pre-designated train–test split available
+   in the UEA/UCR Repository and where subsequent splits retain the same class
+   proportions as the first
+2. Calculate the mean and standard deviation of each feature in the training set and
+   use them to z -score the values for each time series in both the training and test
+   sets to ensure that test data is completely unseen by the classifier
+3. Use the z -scored time series × feature matrix to train a classifier (ridge regular-
+   ized logistic regression) for each feature set and train–test split combination and
+   calculate classification accuracy.
+
+2.4 Statistical testing and evaluation
+Statistical comparison of classifiers is central to time-series classification benchmarking
+as it provides insight into how different the expected performance of two classifiers is
+under the null hypothesis that there is no difference. A large volume of work in the
+field [50–52] has adopted the approach of Bagnall et al. (2017) and Middlehurst et
+al. (2024)—large and systematic time-series classification benchmarking studies which
+compared a diverse range of classification algorithms. The benchmarking approach
+used in these studies can be summarized in three broad steps: (i) aggregate average
+ranks for each method based on classification accuracy over a database of problems (the
+univariate UEA/UCR time-series classification repository [35]); (ii) place the results in
+
+
+                                            7
+a critical difference diagram—a plot for visualizing the statistical tests of comparative
+performance between different algorithms— which organizes the algorithms on a line
+according to average rank [29]; and (iii) employ post-hoc pairwise comparisons using
+one-sided Wilcoxon signed rank tests [53] with the Holm–Bonferroni correction to form
+‘cliques’ [54]—groupings on the diagram within which there is no significant difference.
+    Recent research highlighted a set of limitations with critical difference diagrams,
+such as non-significant differences between two algorithms in the diagram becom-
+ing statistically significant if another algorithm is removed from the analysis [55].
+As discussed in Sec. 1, in the context of this work, there are two additional limita-
+tions for benchmarking time-series feature sets: (i) aggregating over problems masks
+problem-level differences that give insight into why the composition of a feature set
+may drive below-average or above-average performance on a particular type of prob-
+lem; and (ii) given the moderate correlations between feature sets [27], we expect to
+see broadly similar performance on average (i.e., each set contains features sensitive
+to similar underlying properties), and so aggregating to ranks—which are insensi-
+tive to magnitude—imposes a false sense of hierarchy on statistically similar results,
+whilst diminishing the relative value of statistical below-average and above-average
+performance. Together, these limitations prescribe the need to adopt a different sta-
+tistical benchmarking approach which is both sensitive to magnitude and applicable
+for individual problems.
+
+2.4.1 The normalized performance score
+It is challenging to interpret relative differences in classification accuracy between
+time-series feature sets at a problem level across a database of problems which vary
+greatly in their number of classes, training sample sizes, and time-series lengths. The
+UEA/UCR time-series classification problems vary in their number of classes (ranging
+from two classes to sixty classes) and also their difficulty [36, 37, 50]. Here we address
+the dilemma of interpreting the differential difficulty of problems through the ‘normal-
+ized performance score’ (NPS), which is a z -score of performance for a given feature
+set against that of all feature sets for a given problem. This problem-based z -score
+normalization facilitates direct comparison between problems, as it normalizes away
+sources of inter-problem variation in performance (including in difficulty and number
+of classes). We define aij as being the mean classification accuracy for problem i and
+feature set j , µi as being the mean classification accuracy across all resamples from
+all feature sets on problem i, and σi as being the standard deviation of classification
+accuracy values across all resamples from all feature sets on problem i. Therefore, the
+NPS for time-series problem i and feature set j is calculated as:
+                                             aij − µi
+                                   NPSij =            .                               (1)
+                                                σi
+
+2.4.2 Pairwise statistical comparisons
+Pairwise statistical comparisons are a useful way to quantify relative performance
+using the entire distribution of resampled classification accuracy values for each pair
+of feature sets. We implemented these comparisons between each pair of feature sets
+
+
+                                             8
+here to complement the findings obtained through the NPS analysis. Our pairwise
+comparisons evaluated the null hypothesis that there was no difference in the means
+of classification accuracy values between two feature sets, using the distribution of
+values for each set calculated over the set of 30 resamples:
+
+                                              H0 : γ̄1 = γ̄2 ,                         (2)
+
+where γ̄1 is the mean classification accuracy over all resamples for the first feature set
+of interest, and γ̄2 is the mean classification accuracy over all resamples for the second
+feature set of interest.
+    Central to our pairwise statistical comparisons is the choice of statistic from which
+p-values can be computed. Traditional statistical tests between the means of two
+groups for continuous variables—such as the Student’s t-test—are inappropriate as the
+resampled nature of the data violates the assumption of independence. This causes an
+inflation of Type I errors due to an underestimation of the variance associated with
+correlations between samples [56]. To account for this non-independence, we use the
+correlated t-statistic [57]:
+                                           1
+                                              Pn
+                                           n    j=1 dj
+                                    t= q                    ,                           (3)
+                                           ( n1 + nn21 )σ 2
+where dj is the difference in classification accuracy between the two time-series feature
+sets for the jth resample, n is the number of resamples, n1 is the train test size, n2 is
+the test set size, and σ 2 is the variance of all resampled classification accuracy values.
+The inclusion of ( n1 + nn21 ) as a scaling factor for σ 2 acts as an estimator for cross-
+sample variance. We then computed a p-value for the correlated test statistic using a
+threshold of α = 0.05, where p < 0.05 denotes that the feature set with the higher
+mean performance is the winner for that particular problem and the other the loser,
+and p ≥ 0.05 indicates a tie. We use the R package correctR [58] implementation of
+this statistic.
+
+3 Results
+This section is structured as follows. In Sec. 3.1, we investigate mean classification
+accuracy for each feature set across the UEA/UCR repository to build a baseline
+understanding of performance trends. Then, in Sec. 3.2, we analyze the normalized
+performance score (NPS, Eq. (1)), to understand the relative classification perfor-
+mance of feature sets for each problem and demonstrate the value of benchmarking
+methods sensitive to the magnitude of performance differences. Across both Sec. 3.1
+and Sec. 3.2, we use ‘classification accuracy’ to describe the mean classification accu-
+racy of a feature set on a given problem over all 30 resamples. We finally conduct
+comprehensive pairwise statistical comparisons between feature sets using the full dis-
+tribution of resampled values in Sec. 3.3. All code to reproduce our results is openly
+available on GitHub2 .
+ 2
+     https://github.com/hendersontrent/feature-set-classification
+
+
+
+                                                     9
+3.1 Building a baseline understanding of average feature set
+    performance
+We first analyzed the classification accuracy of all six time-series feature sets across
+the 124 time-series classification problems to understand variation in average perfor-
+mance. Figure 1 plots the classification accuracy of each feature set for each problem,
+where problems are ordered by decreasing accuracy across feature sets. Visually, the
+different feature sets perform relatively similarly overall, with inter-problem differ-
+ences in performance clearly dominating variability in performance between feature
+sets on a given problem, despite large differences in feature comprehensiveness and
+size between the feature sets. Specifically, the average variance of raw feature-set accu-
+racy within problems (Varwithin = 0.003) was an order of magnitude lower than the
+average variance of feature set accuracy across problems (Varbetween = 0.03).
+
+
+                                   100%
+
+
+
+
+                                   80%
+
+
+
+
+Mean classification accuracy (%)
+                                   60%
+
+
+
+
+                                   40%
+
+
+
+
+                                   20%
+
+
+
+
+                                                            Trace
+                                                            Plane
+                                                            Wafer
+                                                           Coffee
+                                             GunPointMaleVersusFemale
+                                                  FreezerRegularTrain
+                                               AconityMINIPrinterSmall
+                                              GunPointOldVersusYoung
+                                                   KeplerLightCurves
+                                                           FordA
+                                               InsectEPGRegularTrain
+                                                       ShapeletSim
+                                                   GunPointAgeSpan
+                                                      HouseTwenty
+                                                     SyntheticControl
+                                                        Strawberry
+                                                     FloodModeling2
+                                                        Chinatown
+                                                         ECG5000
+                                                      TwoLeadECG
+                                              SonyAIBORobotSurface2
+                                                         GunPoint
+                                                            CBF
+                                                DiatomSizeReduction
+                                              MixedShapesRegularTrain
+                                                       BirdChicken
+                                                DodgerLoopWeekend
+                                                          Symbols
+                                                   ItalyPowerDemand
+                                               AconityMINIPrinterLarge
+                                                           Mallat
+                                                            Meat
+                                            NonInvasiveFetalECGThorax2
+                                              SonyAIBORobotSurface1
+                                                 InsectEPGSmallTrain
+                                                       SwedishLeaf
+                                                           FordB
+                                            NonInvasiveFetalECGThorax1
+                                                    FreezerSmallTrain
+                                               ElectricDeviceDetection
+                                                            BME
+                                                        PowerCons
+                                               MixedShapesSmallTrain
+                                                     CinCECGTorso
+                                                      ECGFiveDays
+                                          ProximalPhalanxOutlineAgeGroup
+                                                      HandOutlines
+                                                SemgHandGenderCh2
+                                           ProximalPhalanxOutlineCorrect
+                                                   ToeSegmentation2
+                                                          FaceAll
+                                                         OSULeaf
+                                               LargeKitchenAppliances
+                                                         BeetleFly
+                                                        MoteStrain
+                                                       TwoPatterns
+                                                          ECG200
+                                                   ToeSegmentation1
+                                                SemgHandSubjectCh2
+                                                 MelbournePedestrian
+                                             DistalPhalanxOutlineCorrect
+                                                            UMD
+                                                             Fish
+                                                            Yoga
+                                               UWaveGestureLibraryAll
+                                                  ProximalPhalanxTW
+                                                     ElectricDevices
+                                                     FloodModeling1
+                                               SmallKitchenAppliances
+                                            MiddlePhalanxOutlineCorrect
+                                                   DodgerLoopGame
+                                           DistalPhalanxOutlineAgeGroup
+                                              PhalangesOutlinesCorrect
+                                                          OliveOil
+                                                            Wine
+                                                        FacesUCR
+                                                        Computers
+                                                         ShapesAll
+                                                       Earthquakes
+                                                     WormsTwoClass
+                                                        ArrowHead
+                                                            Rock
+                                                         Lightning2
+                                                             Car
+                                               UWaveGestureLibraryX
+                                                     FloodModeling3
+                                                           Worms
+                                                     MedicalImages
+                                           MiddlePhalanxOutlineAgeGroup
+                                                  SharePriceIncrease
+                                                           ACSF1
+                                                         FaceFour
+                                                            Ham
+                                                    DistalPhalanxTW
+                                                         Lightning7
+                                               UWaveGestureLibraryY
+                                                 EOGHorizontalSignal
+                                                            Adiac
+                                                 RefrigerationDevices
+                                                PhoneHeartbeatSound
+                                                ChlorineConcentration
+                                                          Herring
+                                                          CricketZ
+                                                          CricketX
+                                                       Covid3Month
+                                                        FiftyWords
+                                                   MiddlePhalanxTW
+                                                            Crop
+                                                            Beef
+                                                          CricketY
+                                                     PigArtPressure
+                                                   EOGVerticalSignal
+                                                       ScreenType
+                                              SemgHandMovementCh2
+                                                     WordSynonyms
+                                                InsectWingbeatSound
+                                                     DodgerLoopDay
+                                                       EthanolLevel
+                                                          Haptics
+                                                        InlineSkate
+                                                          PigCVP
+                                                        Colposcopy
+                                                         Phoneme
+                                                   PigAirwayPressure
+                                                                Problem
+
+                                                      catch22    Kats         TSFEL
+
+                                                      feasts     tsfeatures   tsfresh
+
+
+
+Fig. 1 Mean classification accuracy (%) by feature set across problems in the
+UEA/UCR univariate time-series classification repository. Problems are ordered by average
+classification accuracy across feature sets along the horizontal. Each of the six feature sets included
+in the analysis is represented by a colored line. A selection of three examples in which one feature
+set exhibits substantial under-performance or over-performance relative to the other feature sets are
+emphasized by larger circles.
+
+
+    On top of the broad similarities in feature-set performance, we see a profile of
+relative strengths and weaknesses for each feature set across problems. To explore these
+deviations from the problem average, we highlight three specific problems in which one
+feature set performed substantially differently to the others (shown as larger points in
+Fig. 1): (i) SyntheticControl [59], where Kats achieved a substantially lower accuracy
+of 65.7% (than the average across all other feature sets: 98.1%); (ii) TwoPatterns
+
+
+                                                                10
+[60], where Kats again achieved a substantially lower accuracy of 55.1% (than the
+average of all other feature sets: 87.8%); and (iii) Beef [61], where tsfresh achieved
+a substantially higher accuracy of 77.9% (than the average of the other feature sets:
+51.7%). On these problems, we aimed to understand the large difference in performance
+of one feature set relative to the others in terms of its feature composition.
+    For SyntheticControl, we found that the under-performance of Kats was due to
+it not containing a feature that is sensitive to linear trend, which is a key statistical
+difference between the classes in this problem. Kats instead contains the coefficient
+of determination value (R2 ) for a linear trend fit to the time series but not the slope
+value itself [26], contributing to its substantial under-performance on this problem.
+    On TwoPatterns, we found that competitive performance was achieved by
+tsfresh, tsfeatures, and catch22 through time-reversal asymmetry statistics
+[62, 63], and by TSFEL, feasts, tsfresh (again), and tsfeatures (again) through
+measurement of the linear trend. TwoPatterns is a simulated dataset where four
+classes differ in the order and direction of stepwise changes (i.e., up–up, up–down,
+down–up, down–down) in the time-series values. Time-reversal asymmetry statistics
+computed on a univariate time series x = (xt , . . . , xt+T ) (e.g., ⟨(xt+1 − xt )3 ⟩t , where
+⟨⟩t represents a mean calculation) from catch22 [8, 19] capture asymmetries in the
+distribution of successive decreases in the time series relative to the distribution of
+successive increases, which makes these features well suited to distinguishing between
+classes in this problem. Another type of high-performing feature on this problem—
+the linear trend coefficient—captures the average directional drift of the time series,
+meaning that the location of stepwise shifts in the series can drive variation in the
+sign of the regression coefficient, thus also enabling this feature to distinguish between
+classes. As Kats does not contain features sensitive to these statistical properties, it
+under-performs relative to the other sets.
+    Finally, we found that the substantial over-performance of tsfresh on Beef [61],
+was driven by its inclusion of a comprehensive Fourier basis function projection (in the
+form of 400 fast Fourier transform (FFT) coefficients). For example, when we removed
+these 400 features from tsfresh, its accuracy dropped by 9.67% (SD = 5.70%),
+and our baseline feature set containing 200 FFT coefficients (squared magnitudes and
+phases) also obtained a much higher accuracy on this problem (72.0%) than the other
+feature sets (average performance of 51.7%). Where other feature sets were constructed
+to be more compact by summarizing spectral structure at higher levels (such as the
+variance, skewness, and kurtosis of the frequency distribution computed by TSFEL),
+a choice that comes at the expense of expressivity, the choice of tsfresh to be a
+large feature set that retains a comprehensive set of raw Fourier transform coefficients
+underlies its ability to better capture subtle class differences on the Beef problem.
+
+3.2 Understanding relative performance using the normalized
+    performance score
+To better standardize the relative performance of time-series feature sets across prob-
+lems which vary in difficulty and compare their relative performance more directly,
+we analyzed the normalized performance score (NPSij of feature set j on problem
+i), computed as a z -score across feature set accuracies (excluding the baseline sets)
+
+
+                                             11
+for each problem, where the mean and standard deviation of only the six time-series
+feature sets was used for the calculation (cf. Eq. (1)). We present NPSij for the set
+of 124 problems and each of the time-series feature sets and the baseline sets (200
+FFT coefficients, 101 quantiles from Q0 to Q1 , and the union of the two introduced in
+Sec. 2.2) as a heat map in Fig. 2. Non-baseline feature sets are ordered in the graphic
+by mean NPS, which we see primarily follows the ordering of feature sets by their
+size, from the largest (and highest mean NPS) tsfresh through to the smallest (and
+lowest mean NPS) catch22, with the exception of tsfeatures (62 features) exhibit-
+ing a higher mean NPS than the larger TSFEL (156 features). In order to emphasize
+cases where there are substantial relative differences in feature-set performances on a
+given problem, we used white to color any scores within ±1 standard deviation of the
+problem-level mean (i.e., µj ± σj in the notation of Eq. (1)).
+    Broadly, we see that most of the NPS graphic for the six time-series feature sets
+(82.9%) is colored white, consistent with the results above (Sec. 3.1) where we found
+relatively low variability in feature set performance for a given problem. Despite the
+large differences in computational complexity between the six time-series feature sets,
+the fastest feature sets to evaluate (catch22 and TSFEL) regularly exhibit similar
+performance to the more comprehensive and computationally intensive feature sets
+(such as tsfresh) [27]. When the baseline sets are also considered, the percentage of
+cells colored white decreases to 68.5%—a marked reduction compared to only the six
+time-series feature sets.
+
+
+
+
+                                          12
+                         ChlorineConcentration
+                                            OliveOil
+                                               Meat
+                                     EthanolLevel
+                                    ECGFiveDays
+                                               Beef                                                                                                                                                                     A
+                                               Wine
+                                           PigCVP
+                                   PigArtPressure
+                               KeplerLightCurves
+                                              Trace
+                     GunPointOldVersusYoung
+                                     ShapeletSim
+                                              Adiac
+                                            ACSF1
+                   GunPointMaleVersusFemale
+                                        ShapesAll                                                                                                                                                                       B
+                                     SwedishLeaf
+                            FreezerRegularTrain
+                               GunPointAgeSpan
+                       SmallKitchenAppliances
+                        InsectEPGRegularTrain
+                       AconityMINIPrinterSmall
+                                         OSULeaf
+                                          Symbols
+                                  ElectricDevices
+                                  WordSynonyms
+                                        FiftyWords
+                                   MedicalImages
+                                     HouseTwenty
+                     SemgHandMovementCh2
+                                      ScreenType
+                                       ArrowHead
+                           EOGHorizontalSignal
+                           InsectEPGSmallTrain
+                                  CinCECGTorso
+                                            Worms
+                                         Phoneme
+                                                CBF
+                       LargeKitchenAppliances
+                               FreezerSmallTrain
+                                         GunPoint
+                            RefrigerationDevices
+                                       Computers
+                                       InlineSkate
+                                               Yoga
+                         SemgHandGenderCh2
+                         SemgHandSubjectCh2
+                       AconityMINIPrinterLarge
+                  MiddlePhalanxOutlineCorrect
+                              ToeSegmentation2
+                                        Chinatown
+                   DistalPhalanxOutlineCorrect
+                                         ECG5000
+                              EOGVerticalSignal
+                     PhalangesOutlinesCorrect
+                                           CricketY
+                                           CricketX
+                                           CricketZ
+                                       PowerCons
+
+   Problem
+                                            Haptics
+                                             Mallat
+                 NonInvasiveFetalECGThorax1
+                 NonInvasiveFetalECGThorax2
+                                            FaceAll
+                                       FacesUCR
+                                               Crop
+                           MelbournePedestrian
+                                        Lightning2
+                                        Lightning7
+                              ToeSegmentation1
+                               DodgerLoopGame
+                                              Plane
+                              PigAirwayPressure
+                                  FloodModeling1
+                                  FloodModeling3
+                        ElectricDeviceDetection
+                         PhoneHeartbeatSound
+                ProximalPhalanxOutlineCorrect
+                                             Wafer
+                                       Colposcopy
+                                      BirdChicken
+                                               Rock
+                                         BeetleFly
+                                    TwoLeadECG
+                                DistalPhalanxTW
+               MiddlePhalanxOutlineAgeGroup
+                DistalPhalanxOutlineAgeGroup
+                               MiddlePhalanxTW
+                            ProximalPhalanxTW
+             ProximalPhalanxOutlineAgeGroup
+                                     Earthquakes
+                             SharePriceIncrease
+                                     Covid3Month
+                                  FloodModeling2
+                                            Herring
+                      SonyAIBORobotSurface1
+                                    HandOutlines
+                                       Strawberry
+                                          ECG200
+                                               Ham
+                                         FaceFour
+                                               UMD
+                                                Fish
+                                                 Car
+                                 DodgerLoopDay
+                           DiatomSizeReduction
+                          DodgerLoopWeekend
+                                        MoteStrain
+                          InsectWingbeatSound
+                              ItalyPowerDemand
+                                               BME
+                                      TwoPatterns
+                                             Coffee
+                                 WormsTwoClass
+                        UWaveGestureLibraryX
+                        UWaveGestureLibraryY
+                                 SyntheticControl
+                       UWaveGestureLibraryAll
+                      SonyAIBORobotSurface2
+                                             FordA
+                                             FordB
+                     MixedShapesRegularTrain
+                       MixedShapesSmallTrain
+
+
+
+
+                                                                                                                                                                                             FFT coef. (Mag² + Angle)
+                                                                                                                                                    FFT (Mag² + Angle)
+
+                                                       tsfresh   tsfeatures              TSFEL                                        catch22                                    Quantiles
+                                                                                                       feasts           Kats
+
+                                                                                                                                                       + quantiles
+
+
+                                                                                                                   Feature set
+
+
+                                                                              Normalized performance score
+                                                                                                            <=−5   −4      −3    −2   −1        0   1                    2   3
+
+
+
+Fig. 2 Heat map of normalized performance scores (NPS) for each feature set across all
+problems in the UEA/UCR univariate repository. Cell shading indicates the NPS, calculated
+as a z-score across feature sets for a given problem (Eq. (1)). The feature sets are organized along
+the horizontal axis in descending order of mean NPS across all problems. Hierarchical clustering was
+used to organize problems along the vertical axis for those where baseline feature sets exhibited a
+normalized performance score less than the mean of the six time-series feature sets. The NPS is a
+directly interpretable quantity: NPSij = 1 indicates that the feature set’s mean accuracy was one
+standard deviation above the mean of all feature sets for the problem. NPS values in the range
+−1 ≤ NPSij ≥ 1 are shaded white on the heat map to visually emphasize the more distinctive
+performances. We annotate to regions of the matrix: A highlights the collection of 11 problems for
+which any of the baseline sets achieved a normalized performance score NPSij > 1, while B frames
+the performance of the non-baseline feature sets on the remaining 113 problems where no baseline
+feature set displayed strong performance, defined as NPSij > 1.
+                                                                                                                   13
+    We first sought to better understand the problems on which the baseline feature-
+based representations—which capture the projection onto a periodic basis via the
+FFT (including measures of correlation structure via the contained squared magnitude
+coefficients [64]), and the shape and characteristics of the probability distribution of
+time-series values (via quantiles)—achieved a normalized performance score NPSij >
+1. This allows us to understand problems on which these traditional and generic repre-
+sentations of time-series structure are sufficient to capture the class differences, relative
+to problems on which more subtle and complex dynamical structures are required.
+    The set of 101 quantiles outperforms all six dedicated time-series feature sets on
+four problems: PigArtPressure (with the strongest performance on this problem,
+NPS = 2.92), OliveOil, EthanolLevel, and Meat. For these four problems, measuring
+a comprehensive statistical representation of distributional shape via quantiles, and
+without any information about the temporal ordering of measurements, is sufficient to
+achieve strong performance. The set of 200 FFT coefficients performs > 1SD above
+the mean on four problems (ChlorineConcentration, Beef, Meat, and ECGFiveDays),
+indicating that class differences are well captured by projecting the data onto a sinu-
+soidal basis. The union baseline set of FFT coefficients and quantiles performs > 1SD
+above the mean on the same four problems, with the addition of five more driven
+by the contribution of quantiles: PigCVP, PigArtPressure, OliveOil, EthanolLevel,
+and Wine.
+    We now turn our focus to examples where the six time-series feature sets
+exhibited NPSij < −1 and NPSij > 1. Consistent with its large feature space,
+tsfresh exhibits the most > 1SD performances (39). We also see that the smallest
+feature set, catch22, exhibited above average performance on two problems—
+FreezerSmallTrain (NPSij = 1.17) and FreezerRegularTrain (NPSij = 1.31)—as
+did the 40-feature Kats on Yoga (NPSij = 1.42) and PigAirwayPressure (NPSij =
+1.27). These findings demonstrate the ability of the specific composition of these
+smaller feature sets to achieve strong performance on problems where their unique
+feature composition can effectively discern between classes, such as the case of Kats
+measuring ‘flat spots’—computed as the maximum run length across equal-sized win-
+dows along the time series—which accurately distinguishes between classes on the
+Yoga problem.
+
+3.3 Pairwise comparisons of feature set performance
+We next sought to investigate the rates at which different feature sets statistically
+outperform each other, assessed using the entire distribution of resampled classifica-
+tion accuracy values. To achieve this, we implemented our pairwise statistical testing
+procedure to quantify how often each feature set wins against, ties with, and loses
+to every other feature set using the corrected resampled t-test at a threshold level of
+α = 0.05. While the potential scope of these comparisons is large, we focus on two key
+analyses: (i) enumeration of the total number of wins, ties, and losses for every fea-
+ture set; and (ii) analysis of each pairwise comparison. We focus on just comparisons
+between the six time-series feature sets to avoid results being skewed by comparisons
+to the three baseline sets.
+
+
+
+                                             14
+     We first computed all pairwise comparisons between feature sets across all problems
+using the method presented in Sec. 2.3. Total win, tie, and loss rates are summarized
+in Fig. 3A, where each outcome is organized along one of the three axes. We see that
+feature sets are tightly clustered in the ‘high tie rate’ section of the ternary space:
+85.3% of the pairwise comparisons resulted in no statistical difference in mean clas-
+sification accuracy. These results reflect the feature–feature correlations which exist
+between the sets (i.e., there is considerable overlap in the underlying temporal prop-
+erties each set is sensitive to), which is also consistent with the findings reported in
+Sec. 3.1 and Sec. 3.2 [27].
+     Whilst most comparisons resulted in ties, the largest feature set—tsfresh—wins
+29.03% of comparisons, which is far more than the next two feature sets which exhibit
+nearly identical win rates: tsfeatures (18.28%) and TSFEL (18.15%). tsfeatures
+achieves this competitive result with TSFEL with far fewer features, needing only 62
+compared to the 156 in TSFEL.
+
+
+A                                                  Win rate (%)
+                                                                                                                             B
+                                                          100
+
+                                                                                                                                                      catch22     1−48           0−42             2−35                   1−20               5−18               −
+
+
+
+                                             20
+                                                                        80
+                                                                                                                                                          Kats    1−39           2−25             2−28                   6−12                −               18−5
+
+
+
+                                    40
+                                                                                 60         Win
+                            )
+
+
+
+
+                                                                                                                                 Feature set (W−L)
+                          (%
+                                                                                                                                                        feasts    0−38           0−20             1−22                     −                12−6             20−1
+                     rate                                                                        rate
+                    Tie                                                                            (%   )
+
+
+
+                               60
+                                                                                            40
+                                                                                                                                                       TSFEL      3−18            9−6                 −                  22−1               28−2             35−2
+
+
+
+
+               80
+                                                                                                            20                                       tsfeatures   5−24              −                 6−9                20−0               25−2             42−0
+
+
+
+
+      10
+       0                                                                                                                                                tsfresh     −            24−5             18−3                   38−0               39−1             48−1
+                               20            40                    60                  80                         0
+                                                                                                                 10
+Tie rate (%)                                                                                                     Loss rate (%)
+
+                                                   Loss rate (%)                                                                                                  tsfresh       tsfeatures        TSFEL                  feasts             Kats             catch22
+                                                                                                                                                                                                 Comparison feature set
+
+
+                                         catch22       Kats                  TSFEL
+                                                                                                                                                                            Number of wins
+                                         feasts        tsfeatures            tsfresh
+                                                                                                                                                                                             0    5       10   15   20     25     30   35    40    45   50
+
+
+
+
+Fig. 3 Summary of win, tie, and loss rates for each feature set and head-to-head pair-
+wise comparisons across 124 time-series classification problems. A Results from pairwise
+comparisons are presented in a ternary plot, where tie rate is placed along the left angle axis, win rate
+is placed along the right angle axis, and loss rate is placed along the horizontal axis. Each point rep-
+resents the three-dimensional position of a given feature set according to these metrics. B Resampled
+t-statistics [57] were calculated for each problem for each pairwise combination of the six feature sets.
+Number of ‘statistical wins’ (defined as the count of pairwise comparisons with a p-value for the test
+statistic p < 0.05 and where the set exhibited the higher mean over resampled classification accuracy
+values for the problem) is displayed as the first number in each cell and the number of losses as the
+second. The remaining cases represent statistical ties (p > 0.05).
+
+
+
+
+                                                                                                                                                     15
+     We next investigated the pairwise comparisons underpinning Fig. 3A to determine
+which feature sets perform similarly to which others to gain further insight into the
+impact of differential feature make-up. Figure 3B displays the matrix of results for all
+comparisons, where wins–losses are presented as labels in each cell and each is shaded
+according to number of wins. In the table, each cell represents the number of times
+the feature set listed in the row beats the feature set listed in the column.
+     The highest number of wins was 48 (out of a total 124 problems) for the largest set
+tsfresh against the smallest set catch22, however, despite vast feature set size and
+composition differences between these two sets, 60.4% of comparisons between them
+still resulted in statistical ties. Win rates against tsfresh were low, as expected, with
+tsfeatures managing the most (5 wins). We also see that the smallest win–loss rate
+was observed for tsfeatures against TSFEL, where only 6 wins for the former and 9
+wins for the latter were observed, which is reflective of the overall win–loss–tie rates
+presented in Figure 3A.
+     There were three cases where a feature set did not beat another: feasts was unable
+to win against tsfresh, and both catch22 and feasts were unable to win against
+tsfeatures. The inability of a feature set to achieve a win in a given pairwise com-
+parison suggests that either the comparator set has strong coverage of the benchmark
+set’s features [27], or the features unique to the comparator set were better able to
+distinguish between class differences. For catch22 and feasts against tsfeatures,
+this finding can be tied to similarity in feature make-up, given that tsfeatures shares
+a subset of exact features with both catch22 and feasts, but is more comprehen-
+sive in its coverage through its additional 40 features over catch22 and additional 22
+features over feasts [17].
+
+4 Discussion
+In this work, we investigated the relative classification performance of six open-source
+univariate time-series feature sets [17]: catch22 [19, 65], feasts [22], tsfeatures
+[20], Kats [26], TSFEL [25], and tsfresh [24] using a ridge regularized multinomial (or
+binomial in the case of two-class problems) logistic regression classifier [42–44]. Our
+main findings are as follows: (i) despite differences in the composition of the differ-
+ent feature sets and orders-of-magnitude differences in their size and computational
+cost [27], feature sets broadly performed similarly to one another on a given problem
+(85.3% of pairwise comparisons resulted in no statistical difference), for which more
+subtle methods for understanding relative feature-set strengths and weaknesses are
+required to overcome limitations in rank-based aggregations [66]; (ii) despite the broad
+trends, on any given problem, feature-set composition can make a substantial differ-
+ence to performance, with the most numerous set, tsfresh, performing the best on
+average and recording 29.03% wins across all pairwise comparisons to the other fea-
+ture sets, and the smallest sets—catch22 and Kats—recording performances > 1SD
+above the mean on several problems (such as FreezerRegularTrain for catch22 and
+Yoga for Kats), indicating the usefulness of unique feature composition on specific
+problems; and (iii) for several problems, simple baseline feature sets (composed of dis-
+tributional statistics or Fourier coefficients and the union set of the two) outperformed
+
+
+
+                                           16
+the dedicated time-series feature sets and achieved competitive performance on many
+other problems, highlighting the importance of comparison to simple and interpretable
+methods (that encapsulate the basic properties of distributional shape and correlation
+structure) to justify the use of more complex approaches [36].
+    Despite the broad similarities in classification accuracy, there were notable
+examples of clear over-performance and under-performance made evident through
+benchmarking relative performance magnitude. These cases were able to be tied to
+the differential make-up of features between the sets, such as the relative under-
+performance of Kats on the problem SyntheticControl due to it not containing
+a feature sensitive to trend strength [26], which was the most discerning property
+between the classes. Our results indicate that while measurement of common statisti-
+cal properties drives broadly similar performances, feature composition can be a key
+driver of below-average and above-average performance on any given problem and
+the uniqueness of individual feature-set combinations can be, in some cases, tied to
+problem types.
+    The benchmarking methodology presented in this work deliberately focuses on
+quantifying the magnitude of relative problem-level differences rather than aggregat-
+ing performance using average ranks, as has been commonly used in prior algorithmic
+benchmarking [37, 50, 67, 68]. A common implementation of this aggregation involves
+computing average ranks via critical difference diagrams with follow-up one-sided
+Wilcoxon signed-rank tests to determine the top-performing algorithm (on average)
+across problems [29]. More recently, to address some of the limitations associated with
+critical differences diagrams, supplementary data visualizations—such as accuracy dis-
+tributions and pairwise plots—have been used to better understand the results in a way
+that is partially sensitive to magnitude (which rank-based methods are not) [50, 66].
+Our results point to key limitations in rank-based comparisons in cases where statis-
+tical ties dominate pairwise comparisons, as found here (e.g., 85.3% ties): (i) ranks
+impose order on performances that are actually not statistically different; and (ii) ranks
+cannot distinguish cases in which there are significant and substantial differences in
+performance. By visualizing relative performance magnitudes via the normalized per-
+formance score (Fig. 2), and using direct pairwise statistical comparison (Fig. 3), we
+were also able to better identify cases of meaningful below-average and above-average
+performance and then link these cases to the feature composition of the relevant feature
+sets to understand what statistical properties were missing or uniquely captured to
+produce the observed results. Beyond ranking algorithms on aggregated performance,
+unpicking and interpreting problem-level differences allows us to better understand the
+relative strengths and weaknesses of different approaches to statistically representing
+time-series structure on time-series classification problems. Understanding the specific
+characteristics of each problem means information that could be used to better tailor
+methods to data.
+    Our findings provide a foundation for future feature-based time-series analysis
+work. While here we focused on the time-series classification setting, future work
+may seek to explore comparative performance of the time-series feature sets on other
+problems like extrinsic regression or forecasting problems [69–71]. In addition, because
+our research highlighted both the broad usefulness of common statistical properties in
+
+
+
+                                           17
+driving similar performances, as well as the value of unique features for solving specific
+problems, a promising future direction would be to construct a new reduced set of high-
+performing features derived from across the six pre-existing feature sets. While our
+results—through the large volume of statistically similar performances—highlight that
+there may not be substantial gains to changing to an alternate feature set, however,
+there are cases where performance can be substantially different. Regardless, deriving
+bespoke feature sets from a large pool of candidate features (such as the collection
+of features across all the sets available in the theft package for R [17]) tailored to
+the input data for a given problem would reduce the subjectivity associated with the
+selection of a feature set. The pipeline to create this new feature set could be set up as
+a multi-objective optimization procedure which balances feature performance (e.g., in
+a greedy selection procedure [72]), a lack of redundancy (through quantifying feature–
+feature correlations at each selection stage) [19, 73], and computation time [27], as
+well as being able to be tuned to the priorities and needs of a given application.
+    Lastly, future work may also seek to develop further baseline feature sets beyond
+our quantiles and FFT coefficients sets—many scientific fields may find value in hav-
+ing a set of tailored baselines specific to the data types commonly analyzed in the
+field. Our results show that simple baselines (in this case, a basic, but comprehensive
+statistical representation of distributional shape and and Fourier coefficients) can out-
+perform more complex and diverse feature sets on some problems, while being clearly
+interpretable and fast to compute. Through adoption of appropriate baselines, algo-
+rithmic research in the time-series literature will be better able to determine when a
+new or more complex method adds sufficient performance benefit to justify the tradeoff
+in interpretability or computation speed.
+
+Declarations
+4.1 Competing Interests
+The authors declare no competing interests that may directly or indirectly impact this
+work.
+
+References
+ [1] Barbara, N.H., Bedding, T.R., Fulcher, B.D., Murphy, S.J., Van Reeth, T.: Clas-
+     sifying Kepler light curves for 12,000 A and F stars using supervised feature-based
+     machine learning (2022) https://doi.org/10.48550/arXiv.2205.03020
+
+ [2] Wang, W.K., Chen, I., Hershkovich, L., Yang, J., Shetty, A., Singh, G., Jiang, Y.,
+     Kotla, A., Shang, J.Z., Yerrabelli, R., et al.: A systematic review of time series
+     classification techniques used in biomedical applications. Sensors 22(20), 8016
+     (2022)
+
+ [3] Arul, M., Kareem, A.: Applications of shapelet transform to time series classifi-
+     cation of earthquake, wind and wave data. Engineering Structures 228, 111564
+     (2021)
+
+
+                                           18
+ [4] Cleveland, R.B., Cleveland, W.S., McRae, J.E., Terpenning, I., et al.: Stl: A
+     seasonal-trend decomposition. J. off. Stat 6(1), 3–73 (1990)
+
+ [5] Bollerslev, T.: Generalized autoregressive conditional heteroskedasticity. Journal
+     of econometrics 31(3), 307–327 (1986)
+
+ [6] Brigham, E.O.: The Fast Fourier Transform and Its Applications. Prentice-Hall,
+     Inc., Englewood Cliffs, NJ (1988)
+
+ [7] Fulcher, B.D.: Feature-Based Time-Series Analysis. In: Feature Engineering for
+     Machine Learning and Data Analytics. CRC Press, Boca Raton, FL (2018)
+
+ [8] Fulcher, B.D., Jones, N.S.: Highly comparative feature-based time-series clas-
+     sification. IEEE Transactions on Knowledge and Data Engineering 26(12),
+     3026–3037 (2014) https://doi.org/10.1109/TKDE.2014.2316504 arXiv:1401.3531
+
+ [9] Tan, C.W., Bergmeir, C., Petitjean, F., Webb, G.I.: Time series extrinsic regres-
+     sion. Data Mining and Knowledge Discovery 35(3), 1032–1060 (2021) https:
+     //doi.org/10.1007/s10618-021-00745-9
+
+[10] Guijo-Rubio, D., Middlehurst, M., Arcencio, G., Silva, D.F., Bagnall, A.: Unsu-
+     pervised feature based algorithms for time series extrinsic regression. Data
+     Mining and Knowledge Discovery 38(4), 2141–2185 (2024) https://doi.org/10.
+     1007/s10618-024-01027-w
+
+[11] Faouzi, J.: Time series classification: A review of algorithms and implementations.
+     Time Series Analysis-Recent Advances, New Perspectives and Applications, 298
+     (2024)
+
+[12] Fulcher, B.D., Little, M.A., Jones, N.S.: Highly comparative time-series analysis:
+     The empirical structure of time series and their methods. Journal of The Royal
+     Society Interface 10(83), 20130048 (2013) https://doi.org/10.1098/rsif.2013.0048
+
+[13] Alain, G., Bengio, Y.: Understanding intermediate layers using linear classifier
+     probes. stat 1050, 14 (2016)
+
+[14] Vellido, A.: The importance of interpretability and visualization in machine
+     learning for applications in medicine and health care. Neural computing and
+     applications 32(24), 18069–18083 (2020)
+
+[15] Bell, A., Solano-Kamaiko, I., Nov, O., Stoyanovich, J.: It’s just not that simple:
+     an empirical study of the accuracy-explainability trade-off in machine learning
+     for public policy. In: Proceedings of the 2022 ACM Conference on Fairness,
+     Accountability, and Transparency, pp. 248–266 (2022)
+
+[16] Ciobanu-Caraus, O., Aicher, A., Kernbach, J.M., Regli, L., Serra, C., Staartjes,
+     V.E.: A critical moment in machine learning in medicine: on reproducible and
+
+
+
+                                          19
+    interpretable learning. Acta neurochirurgica 166(1), 14 (2024)
+
+[17] Henderson, T., Fulcher, B.D.: Feature-based time-series analysis in r using the
+     theft ecosystem. The R Journal 17, 43–68 (2025) https://doi.org/10.32614/
+     RJ-2025-023 . https://doi.org/10.32614/RJ-2025-023
+
+[18] Fulcher, B.D., Jones, N.S.: Hctsa: A Computational Framework for Automated
+     Time-Series Phenotyping Using Massive Feature Extraction. Cell Systems 5(5),
+     527–5313 (2017) https://doi.org/10.1016/j.cels.2017.10.001
+
+[19] Lubba, C.H., Sethi, S.S., Knaute, P., Schultz, S.R., Fulcher, B.D., Jones, N.S.:
+     Catch22: CAnonical Time-series CHaracteristics. Data Mining and Knowledge
+     Discovery 33(6), 1821–1852 (2019) https://doi.org/10.1007/s10618-019-00647-x
+
+[20] Hyndman, R., Kang, Y., Montero-Manso, P., Talagala, T., Wang, E., Yang, Y.,
+     O’Hara-Wild, M.: Tsfeatures: Time Series Feature Extraction. (2020). R package
+     version 1.0.2. https://CRAN.R-project.org/package=tsfeatures
+
+[21] Fulcher, B.D., Lubba, C.H., Sethi, S.S., Jones, N.S.: A self-organizing, living
+     library of time-series data. Scientific Data 7(1), 213 (2020) https://doi.org/10.
+     1038/s41597-020-0553-0
+
+[22] O’Hara-Wild, M., Hyndman, R., Wang, E.: Feasts: Feature Extraction and Statis-
+     tics for Time Series. (2021). R package version 0.2.1. https://CRAN.R-project.
+     org/package=feasts
+
+[23] Christ, M., Kempa-Liehr, A.W., Feindt, M.: Distributed and Parallel Time Series
+     Feature Extraction for Industrial Big Data Applications (2017). https://doi.org/
+     10.48550/arXiv.1610.07717
+
+[24] Christ, M., Braun, N., Neuffer, J., Kempa-Liehr, A.W.: Time Series FeatuRe
+     Extraction on basis of Scalable Hypothesis tests (tsfresh – A Python package).
+     Neurocomputing 307, 72–77 (2018) https://doi.org/10.1016/j.neucom.2018.03.
+     067
+
+[25] Barandas, M., Folgado, D., Fernandes, L., Santos, S., Abreu, M., Bota, P., Liu,
+     H., Schultz, T., Gamboa, H.: TSFEL: Time Series Feature Extraction Library.
+     SoftwareX 11, 100456 (2020) https://doi.org/10.1016/j.softx.2020.100456
+
+[26] Jiang, X., Srivastava, S., Chatterjee, S., Yu, Y., Handler, J., Zhang, P., Bopar-
+     dikar, R., Li, D., Lin, Y., Thakore, U., Brundage, M., Holt, G., Komurlu, C.,
+     Nagalla, R., Wang, Z., Sun, H., Gao, P., Cheung, W., Gao, J., Wang, Q., Guer-
+     ard, M., Kazemi, M., Chen, Y., Zhou, C., Lee, S., Laptev, N., Levendovszky,
+     T., Taylor, J., Qian, H., Zhang, J., Shoydokova, A., Singh, T., Zhu, C., Baz, Z.,
+     Bergmeir, C., Yu, D., Koylan, A., Jiang, K., Temiyasathit, P., Yurtbay, E.: Kats.
+     https://github.com/facebookresearch/Kats
+
+
+
+                                         20
+[27] Henderson, T., Fulcher, B.D.: An Empirical Evaluation of Time-Series Feature
+     Sets. In: 2021 International Conference on Data Mining Workshops (ICDMW),
+     pp. 1032–1038 (2021). https://doi.org/10.1109/ICDMW53433.2021.00134
+
+[28] Verleysen, M., François, D.: The curse of dimensionality in data mining and time
+     series prediction. In: International Work-conference on Artificial Neural Networks,
+     pp. 758–770 (2005). Springer
+
+[29] Demšar, J.: Statistical Comparisons of Classifiers over Multiple Data Sets. The
+     Journal of Machine Learning Research 7, 1–30 (2006)
+
+[30] Liu, G., Li, L., Zhang, L., Li, Q., Law, S.: Sensor faults classification for shm
+     systems using deep learning-based method with tsfresh features. Smart Materials
+     and Structures 29(7), 075005 (2020)
+
+[31] Luqian, S., Yuyuan, Z.: Human activity recognition using time series pattern
+     recognition model-based on tsfresh features. In: 2021 International Wireless
+     Communications and Mobile Computing (IWCMC), pp. 1035–1040 (2021). IEEE
+
+[32] Yang, Z., Abbasi, I.A., Mustafa, E.E., Ali, S., Zhang, M.: An anomaly detection
+     algorithm selection service for iot stream data based on tsfresh tool and genetic
+     algorithm. Security and Communication Networks 2021(1), 6677027 (2021)
+
+[33] Santis, R.B., Gontijo, T.S., Costa, M.A.: A data-driven framework for small
+     hydroelectric plant prognosis using tsfresh and machine learning survival models.
+     Sensors 23(1), 12 (2022)
+
+[34] Gao, S.: English language intelligent expression evaluation based on multimodal
+     interactive features. Discover Artificial Intelligence 5(1), 253 (2025)
+
+[35] Bagnall, A., Lines, J., Vickers, W., Keogh, E.: The uea & ucr time series
+     classification repository, www.timeseriesclassification.com (2022)
+
+[36] Henderson, T., Bryant, A.G., Fulcher, B.D.: Never a Dull Moment: Distributional
+     Properties as a Baseline for Time-Series Classification (2023)
+
+[37] Bagnall, A., Lines, J., Bostrom, A., Large, J., Keogh, E.: The great time series
+     classification bake off: A review and experimental evaluation of recent algorithmic
+     advances. Data Mining and Knowledge Discovery 31(3), 606–660 (2017) https:
+     //doi.org/10.1007/s10618-016-0483-9
+
+[38] Nyquist, H.: Certain topics in telegraph transmission theory. Transactions of the
+     American Institute of Electrical Engineers 47(2), 617–644 (1928)
+
+[39] Shannon, C.E.: Communication in the presence of noise. Proceedings of the IRE
+     37(1), 10–21 (1949)
+
+[40] Bingham, C., Godfrey, M., Tukey, J.: Modern techniques of power spectrum
+
+
+                                          21
+    estimation. IEEE Transactions on audio and electroacoustics 15(2), 56–66 (1967)
+
+[41] Hyndman, R.J., Fan, Y.: Sample quantiles in statistical packages. The American
+     Statistician 50(4), 361–365 (1996)
+
+[42] Hoerl, A.E., Kennard, R.W.: Ridge regression: Biased estimation for nonorthog-
+     onal problems. Technometrics 12(1), 55–67 (1970)
+
+[43] McDonald, G.C.: Ridge regression. Wiley Interdisciplinary Reviews: Computa-
+     tional Statistics 1(1), 93–100 (2009)
+
+[44] Hastie, T.: Ridge regularization: An essential concept in data science. Techno-
+     metrics 62(4), 426–433 (2020)
+
+[45] Tibshirani, R.: Regression shrinkage and selection via the lasso. Journal of the
+     Royal Statistical Society Series B: Statistical Methodology 58(1), 267–288 (1996)
+
+[46] Pedregosa, F., Varoquaux, G., Gramfort, A., Michel, V., Thirion, B., Grisel, O.,
+     Blondel, M., Prettenhofer, P., Weiss, R., Dubourg, V., Vanderplas, J., Passos, A.,
+     Cournapeau, D., Brucher, M., Perrot, M., Duchesnay, E.: Scikit-learn: Machine
+     learning in Python. Journal of Machine Learning Research 12, 2825–2830 (2011)
+
+[47] Buitinck, L., Louppe, G., Blondel, M., Pedregosa, F., Mueller, A., Grisel, O.,
+     Niculae, V., Prettenhofer, P., Gramfort, A., Grobler, J., Layton, R., VanderPlas,
+     J., Joly, A., Holt, B., Varoquaux, G.: API design for machine learning software:
+     experiences from the scikit-learn project. In: ECML PKDD Workshop: Languages
+     for Data Mining and Machine Learning, pp. 108–122 (2013)
+
+[48] Brodersen, K.H., Ong, C.S., Stephan, K.E., Buhmann, J.M.: The balanced accu-
+     racy and its posterior distribution. In: 2010 20th International Conference on
+     Pattern Recognition, pp. 3121–3124 (2010). IEEE
+
+[49] Vujović, Ž., et al.: Classification model evaluation metrics. International Journal
+     of Advanced Computer Science and Applications 12(6), 599–606 (2021)
+
+[50] Middlehurst, M., Schäfer, P., Bagnall, A.: Bake off redux: a review and experi-
+     mental evaluation of recent time series classification algorithms. Data Mining and
+     Knowledge Discovery 38(4), 1958–2031 (2024)
+
+[51] Ruiz, A.P., Flynn, M., Large, J., Middlehurst, M., Bagnall, A.: The great multi-
+     variate time series classification bake off: A review and experimental evaluation
+     of recent algorithmic advances. Data Mining and Knowledge Discovery 35(2),
+     401–449 (2021) https://doi.org/10.1007/s10618-020-00727-3
+
+[52] Wang, Y., Wu, H., Dong, J., Liu, Y., Long, M., Wang, J.: Deep time series models:
+     A comprehensive survey and benchmark. arXiv preprint arXiv:2407.13278 (2024)
+
+[53] Wilcoxon, F.: Individual comparisons by ranking methods. In: Breakthroughs in
+
+
+                                           22
+    Statistics: Methodology and Distribution, pp. 196–202. Springer, New York, NY
+    (1992)
+
+[54] Garcia, S., Herrera, F.: An extension on” statistical comparisons of classifiers
+     over multiple data sets” for all pairwise comparisons. Journal of machine learning
+     research 9(12) (2008)
+
+[55] Ismail-Fawaz, A., Dempster, A., Tan, C.W., Herrmann, M., Miller, L., Schmidt,
+     D.F., Berretti, S., Weber, J., Devanne, M., Forestier, G., Webb, G.I.: An
+     Approach to Multiple Comparison Benchmark Evaluations that is Stable Under
+     Manipulation of the Comparate Set (2023). https://arxiv.org/abs/2305.11921
+
+[56] Dietterich, T.G.: Approximate Statistical Tests for Comparing Supervised Clas-
+     sification Learning Algorithms. Neural Computation 10(7), 1895–1923 (1998)
+     https://doi.org/10.1162/089976698300017197
+
+[57] Nadeau, C., Bengio, Y.: Inference for the Generalization Error. Machine Learning
+     52(3), 239–281 (2003) https://doi.org/10.1023/A:1024068626366
+
+[58] Henderson, T.: correctR: Corrected Test Statistics for Comparing Machine Learn-
+     ing Models on Correlated Samples. (2022). R package version 0.1.2. https://
+     CRAN.R-project.org/package=correctR
+
+[59] Alcock, R.J., Manolopoulos, Y., et al.: Time-series similarity queries employing
+     a feature-based approach. In: 7th Hellenic Conference on Informatics, pp. 27–29
+     (1999)
+
+[60] Geurts, P.: Contributions to decision tree induction: bias/variance tradeoff and
+     time series classification. PhD thesis, Universite de Liege (Belgium) (2002)
+
+[61] Al-Jowder, O., Kemsley, E., Wilson, R.H.: Detection of adulteration in cooked
+     meat products by mid-infrared spectroscopy. Journal of agricultural and food
+     chemistry 50(6), 1325–1329 (2002)
+
+[62] Schreiber, T., Schmitz, A.: Surrogate time series. Physica D: Nonlinear Phenom-
+     ena 142(3-4), 346–382 (2000)
+
+[63] Nogare, T.D., Fulcher, B.D.: Identifying statistical indicators of temporal asym-
+     metry using a data-driven approach. arXiv preprint arXiv:2511.15991 (2025)
+
+[64] Wiener, N.: Generalized harmonic analysis. Acta mathematica 55(1), 117–258
+     (1930)
+
+[65] Henderson, T.: Rcatch22: Calculation of 22 CAnonical Time-Series CHaracteris-
+     tics. (2021). R package version 0.1.12
+
+[66] Ismail-Fawaz, A., Dempster, A., Tan, C.W., Herrmann, M., Miller, L., Schmidt,
+     D.F., Berretti, S., Weber, J., Devanne, M., Forestier, G., Webb, G.I.: An
+
+
+                                          23
+    Approach to Multiple Comparison Benchmark Evaluations that is Stable Under
+    Manipulation of the Comparate Set (2023)
+
+[67] Thiyagalingam, J., Shankar, M., Fox, G., Hey, T.: Scientific machine learning
+     benchmarks. Nature Reviews Physics 4(6), 413–420 (2022)
+
+[68] Fischer, S., Lang, M., Becker, M.: Large-scale benchmarking. In: Applied Machine
+     Learning Using Mlr3 in R, pp. 240–258. Chapman and Hall/CRC, New York, NY
+     (2024)
+
+[69] Tan, C.W., Bergmeir, C., Petitjean, F., Webb, G.I.: Monash university, uea, ucr
+     time series extrinsic regression archive. arXiv preprint arXiv:2006.10996 (2020)
+
+[70] Tan, C.W., Bergmeir, C., Petitjean, F., Webb, G.I.: Time series extrinsic
+     regression: Predicting numeric values from time series data. Data Mining and
+     Knowledge Discovery 35(3), 1032–1060 (2021)
+
+[71] Guijo-Rubio, D., Middlehurst, M., Arcencio, G., Silva, D.F., Bagnall, A.: Unsu-
+     pervised feature based algorithms for time series extrinsic regression. Data Mining
+     and Knowledge Discovery 38(4), 2141–2185 (2024)
+
+[72] Hastie, T.: The elements of statistical learning: data mining, inference, and
+     prediction. Springer (2009)
+
+[73] Alam, I., Harris, B., Cahill, P., Cliff, O., Markicevic, M., Zerbi, V., Fulcher,
+     B.D.: Canonical time-series features for characterizing biologically informative
+     dynamical patterns in fmri. bioRxiv, 2024–07 (2024)
+
+
+
+
+                                          24
+
