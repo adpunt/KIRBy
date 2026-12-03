@@ -136,7 +136,7 @@ One row is one TBD. "Candidate table" means the table she needs in order to choo
 | TBD | what it sets | candidate table | state on 2026-11-30 |
 |---|---|---|---|
 | TBD1 | the set of coefficients | — | DECIDED 2026-11-04: manhattan, cosine, minkowski p=0.5, tanimoto, dice |
-| TBD2 | the set of representations | eight hybrids, one score each | WAITING on the eight-hybrid comparison, `/data/stat-ecr/scat9264/cliff_tbd2/scores.jsonl` |
+| TBD2 | the set of representations | twelve candidates, ten numbers each | DECIDED 2026-12-03: her five hybrids, below |
 | TBD3 | the similarity cutoff and its scope | 14 cutoffs x 3 scopes | BLOCKED, see the loop below |
 | TBD4 | MoleculeACE's own cutoff | — | DECIDED 2026-11-06: 0.90 |
 | TBD5 | the hybrid overlap cutoff | 14 cutoffs and 7 shares of pairs | CLOSED by her 2026-12-01: both forms sweep on her four datasets and the code picks neither |
@@ -272,13 +272,12 @@ covered four restricted hybrids on herg_ki and caco2 where they should have cove
 that redoing both datasets costs about 1.1 hours plus herg_ki's unmeasured time, her decision
 of 2026-11-30 was: "1.1 hours is fine". Both datasets therefore rerun with `--force-rerun`.
 
-### TBD2, the set of representations: partly decided
+### TBD2, the set of representations: DECIDED 2026-12-03
 
 In the set, her words.
 
 - the two base representations ("I have the two bases")
-- the first hybrid of the general search ("Obviously I'm using this: 1.
-  predictive objective, model 1, first hybrid")
+- her five hybrids, written out below under "TBD2, which representations"
 
 ### The kNN search searches kNN and nothing else
 
@@ -295,25 +294,71 @@ Her words: "n_reps=all - for binary only. Because not many reps are binary only.
 
 ## TBD2, which representations
 
-### Her decision so far
+### DECIDED 2026-12-03. Her five hybrids.
 
-Single representations: the top base plus ecfp4, or the next best if the top is ecfp4.
+Her words, closing TBD2: "Final set, no more discussion."
 
-Hybrids: the first hybrid of the general search. Seven candidates left:
+| her name for it | the name in `scores.jsonl` | what the search was |
+|---|---|---|
+| similarity search, binary only | `hybrid_bits__similarity` | general tier, similarity objective, the dataset's 0/1 representations only, n_reps=all. Fits no model, so one per dataset. |
+| general, binary + counts, model 1 | `hybrid_counts__<model 1>` | general tier, prediction objective, the dataset's 0/1 and count representations, n_reps=all |
+| general, binary + counts, model 2 | `hybrid_counts__<model 2>` | the same search, winner taken for model 2 |
+| kNN search | `hybrid__distance1` | the distance search over the dataset's whole representation pool, scored by knn alone (`decided_grid._knn_only_distance`). Built once, shared by both models. |
+| general, model 1, first hybrid | `hybrid__<model 1>` | the general search over the whole representation pool, winner for model 1. Her 2026-11-04 "Obviously I'm using this". |
 
-1. general search, model 1, first hybrid — **taken**
-2. general search, model 1, second hybrid
-3. general search, model 2, first hybrid
-4. general search, model 2, second hybrid
-5. similarity search — one per dataset, fits no model
-6. kNN search
-7. general search, binary input only
-8. similarity search, binary input only, all representations
+Model 1 and model 2 are that dataset's two decided models, from `experiments.decided_grid`:
+herg_ki svm then dnn, caco2 dnn then svm, qm9 dnn then lightgbm, logd dnn then svm.
 
-### What has to run
+Single representations, unchanged: the top base plus ecfp4, or the next best if the top is
+ecfp4.
 
-All eight hybrids on several small-molecule datasets, fast tier, so each one has a score
-on the same molecules and folds.
+### What her five leave out, and why she chose as she did
+
+The comparison that decided it ran 2026-12-03 and wrote
+`/data/stat-ecr/scat9264/cliff_tbd2_3fold/scores.jsonl` (herg_ki and caco2, folds 0, 1, 2) and
+`/data/stat-ecr/scat9264/cliff_tbd2_1fold/scores.jsonl` (qm9 and logd, fold 0). Twelve
+candidates: her eight, with candidates 7 and 8 each splitting across the two restricted input
+lists and candidate 7 also across the two models.
+
+Mean rank over the four sim eval metrics, out of twelve candidates, hERG Ki / Caco-2 / QM9 /
+LogD, then the mean of those four. Lower is better. The five she took are marked.
+
+| candidate | hERG Ki | Caco-2 | QM9 | LogD | all four |
+|---|---|---|---|---|---|
+| similarity search, binary only — **TAKEN** | 4.25 | 2.50 | 1.00 | 1.75 | 2.38 |
+| similarity search, binary + counts | 2.75 | 2.25 | 2.00 | 2.75 | 2.44 |
+| general, binary + counts, model 2 — **TAKEN** | 3.25 | 3.00 | 4.50 | 4.75 | 3.88 |
+| general, binary only, model 2 | 6.00 | 3.75 | 3.50 | 3.75 | 4.25 |
+| kNN search — **TAKEN** | 8.00 | 6.00 | 5.00 | 2.00 | 5.25 |
+| general, binary + counts, model 1 — **TAKEN** | 2.25 | 5.00 | 6.50 | 7.75 | 5.38 |
+| general, binary only, model 1 | 3.50 | 7.00 | 5.50 | 6.75 | 5.69 |
+| similarity search, whole pool | 8.50 | 6.50 | 8.00 | 11.00 | 8.50 |
+| general, model 2, second hybrid | 11.00 | 10.00 | 9.75 | 9.00 | 9.94 |
+| general, model 1, second hybrid | 10.00 | 11.75 | 10.25 | 8.00 | 10.00 |
+| general, model 2, first hybrid | 12.00 | 9.00 | 11.00 | 8.50 | 10.12 |
+| general, model 1, first hybrid — **TAKEN** | 6.50 | 11.25 | 11.00 | 12.00 | 10.19 |
+
+⛔ THE FIFTH MEMBER IS IN AGAINST THESE NUMBERS, and that is hers to have decided. The general
+whole-pool hybrid for model 1 is last or next to last on three of the four datasets. She kept
+it; she had written "Obviously I'm using this" on 2026-11-04 and did not withdraw that
+sentence. Nothing in this file is to re-argue it.
+
+WHY BINARY ONLY FOR THE SIMILARITY SEARCH AND BINARY + COUNTS FOR THE GENERAL SEARCH. The
+numbers go that way on both. The similarity search is a tie between the two input lists (2.38
+against 2.44); the general search is ahead on counts for both models (5.38 against 5.69 on
+model 1, 3.88 against 4.25 on model 2).
+
+⛔ ON QM9 AND LOGD THE COUNT LIST ADDS NOTHING, so her five are four distinct candidates
+there. Read from the `provenance_representations` field of `scores.jsonl` on 2026-12-03: the
+binary + counts search drew on avalon and ecfp4 on QM9 and on avalon, ecfp4 and top_torsion on
+LogD, which is each dataset's binary-only list unchanged. On hERG Ki and Caco-2 the count list
+adds exactly one representation, `graph_kernel`. She has not said what to do about the two
+datasets where the two lists coincide.
+
+### What ran to decide it
+
+All twelve candidates on four small-molecule datasets, fast tier, so each one has a score on
+the same molecules and folds. Done; see the two `scores.jsonl` paths above.
 
 ### ⛔ THE TRAP IN SCORING A REPRESENTATION, which decides which metrics are usable
 
@@ -1444,9 +1489,10 @@ the cliff units read, and was last changed in git on 2026-11-05. Its `representa
 block still lists cliff shares to 30. The code reads shares from `settings.py`, so the 45
 per cent runs regardless.
 
-**The eight-hybrid comparison has no script.** Nothing joins the hybrids to `simeval.py`. Also
-`simeval.run_battery` returns nine numbers from eight metrics, because `eval_knn_readacross`
-gives two. So the grid is 360 numbers rather than the 320 written above.
+**The comparison's script is `tests/experiments/cliffs/hybrid_metric_scores.py`**, written and
+run 2026-12-03; the sentence that stood here, that nothing joined the hybrids to `simeval.py`,
+is out of date. `simeval.run_battery` returns nine numbers from eight metrics, because
+`eval_knn_readacross` gives two. So the grid is 360 numbers rather than the 320 written above.
 
 ---
 
@@ -1587,7 +1633,7 @@ One line is one setting. None has a value until she writes it.
 
 **Before the grid review.**
 
-- TBD2: how many of the other seven hybrids. Waits on the eight-hybrid comparison.
+- TBD2: DECIDED 2026-12-03, five hybrids. Four of the five carry a 500-feature budget or less; the general whole-pool hybrid for model 1 assembled 500 to 2,000 features depending on the dataset.
 - TBD3: the cutoff and its scope. Chosen from the first portion of the noise grid (section
   N1, 2026-11-09). `cliff_sets` and `definition_agreement` alone cannot choose it.
 - Which portion of the noise grid runs first, and which cutoffs it sweeps.
@@ -1782,8 +1828,8 @@ START HERE, before anything is built or run. One exchange each, in this order.
    "Move the gap until some percentage of molecules are cliffs (percent TBD6)", put the nine
    shares in front of her, and ask whether agreement with MoleculeACE's own flag is the right
    yardstick for choosing a share at all. She has not said.
-2. TBD2. Read /data/stat-ecr/scat9264/cliff_tbd2/scores.jsonl and give her the eight hybrids
-   with a score each, against her own eight-item list in "What she has decided".
+2. TBD2. DONE, decided 2026-12-03. Her five hybrids are written out under "TBD2, which
+   representations". Do not reopen it; her words were "Final set, no more discussion.".
 3. Then the rest, one at a time, from the plan's TBD table.
 
 DO NOT. Do not add a classifier, an axis, a dataset or an experiment she has not named. Do not
@@ -1799,9 +1845,11 @@ built in between.
 
 WHAT IS STILL OUTSTANDING, from the plan's TBD table. Do not put this list in a reply to her;
 it is yours to work through one at a time.
-- TBD2 waits on the eight-hybrid comparison. herg_ki has all five folds and caco2 has fold 0;
-  logd and qm9 have not started. Her eighth hybrid was refused on every fold until commit
-  e7550d3e, so herg_ki and caco2 need their missing rows filled.
+- TBD2 is CLOSED, decided 2026-12-03: her five hybrids, written out under "TBD2, which
+  representations". Her words: "Final set, no more discussion." The comparison that decided it
+  ran on four datasets, three folds on herg_ki and caco2 and one on qm9 and logd. Still
+  unasked, and only hers to answer: on qm9 and logd the count list adds no representation, so
+  her five are four distinct candidates there.
 - TBD3 has no entry point as this plan is written: it waits on the first portion of the noise
   grid and the grid review waits on the cliff decisions. That loop is hers to break.
 - TBD5 is CLOSED by her, 2026-12-01. Do not reopen it and do not narrow
