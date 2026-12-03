@@ -126,7 +126,7 @@ the held-out score, and does either answer change with the feature space.
   leaves QM9 unchanged or slightly worse. Keeping a random 90% of molecules, best of 20
   seeds, is the yardstick for any best-of-several-settings result.
 - **The feature space the neighbors are found in, measured on its own before any
-  detector runs.** Five entries, all from the similarity suite. They establish what a
+  detector runs.** Six entries, all from the similarity suite. They establish what a
   distance can do on each dataset, which is the setup for every detector and cleanup that
   reads neighbors.
 - **How far apart two molecules are in one representation, against how far apart their
@@ -162,6 +162,36 @@ the held-out score, and does either answer change with the feature space.
   representation is one of about ten names. Both of those differences sit inside any lead.
   The part that needs no such caveat is what happens as the hybrid is given more features.
   Source s02.
+- **Ten numbers from the similarity suite, with the hybrids as the candidates.** The two
+  entries above measure one thing, the correlation between distance and label difference, in a
+  single representation and then in a hybrid. This entry widens the measurement to every metric
+  the similarity suite holds and narrows the spaces to hybrids, so the hybrids are compared
+  with each other rather than with a single representation. Every candidate is scored on the
+  same molecules and folds, that fold's training molecules only (Adelaide, 2026-11-16: "Over
+  that 80").
+  The eight metrics give ten numbers: predicting each molecule's activity from its five nearest
+  neighbors, reported as Spearman rho and as negative RMSE; the class-balanced rate at which a
+  molecule's nearest neighbor shares its activity class (MODI); the 95th percentile of the
+  label difference among the closest pairs (Patterson); whether local label disagreement among
+  the nearest neighbors flags an externally defined cliff set; the share of nearest-neighbor
+  pairs whose label difference exceeds the global median; BEDROC over the most active quarter;
+  agreement with ECFP4 Tanimoto's own distances; and, with noise injected, whether the space
+  finds the damaged molecules and how much of the lost score a correction read off the
+  neighbors recovers. Citations are in the file that computes them: Golbraikh et al. 2014,
+  Patterson et al. 1996, Guha and Van Drie 2008, Truchon and Bayly 2007. The share of
+  violating pairs carries none there.
+  Which of the ten the paper reports is open (Adelaide, 2026-12-03): they are listed as
+  options, not chosen as a set. The two measured with noise injected are kept apart from the
+  other eight because they carry a noise condition, a level and a repetition, and they change
+  if the noise mitigation method they read changes once the rest of the noise results are in --
+  a re-run, not a redesign (Adelaide, 2026-12-03: "that's a simple re-run later").
+  The candidates are the eight hybrids of her TBD2 list, which come to twelve rows because the
+  searches given a restricted input split four ways: the dataset's binary representations
+  alone, or those with its count representations added, each under the general search and under
+  the similarity search.
+  Source: `tests/experiments/cliffs/hybrid_metric_scores.py`, which calls
+  `tests/experiments/similarity_metrics/simeval.py` directly and carries no s number. Nothing
+  in `tests/experiments/cliffs/` called one of these metrics before it.
 - **Predicting each molecule from its nearest training molecules, in a hybrid's features
   and in one representation's.** Nothing is fitted: the prediction is the average of the
   labels of the nearest training molecules, so the only thing that changes between the two
@@ -237,7 +267,7 @@ order.
 
 **What a distance can do before any detector runs**
 
-The setup for everything that follows. Short: four tables and the paragraphs beside them.
+The setup for everything that follows. Short: six tables and the paragraphs beside them.
 
 - **One short table and one sentence, the premise the rest of the section is measured
   against.** The highest correlation any single representation and distance reaches on each
@@ -258,6 +288,26 @@ The setup for everything that follows. Short: four tables and the paragraphs bes
   was lower on Caco-2, anti-coronavirus binding and expression titer, and on LogD and QM9
   multiplying a single representation's features by importance reached a higher correlation
   than the plain hybrid. In the thesis this is `tab:distance_tracks_activity`. Source s02.
+- **Table, one row per candidate hybrid and one column per dataset, in one metric, plus one
+  short paragraph on whether the ten metrics agree.** The metric the table is in is the one
+  Adelaide names; the other nine are reported as the paragraph. One row is one candidate, so
+  the table is twelve rows, and the number of folds behind each column is stated in the caption
+  because it is not the same on every dataset.
+  Measured 2026-12-03 on four datasets, three folds on hERG $K_i$ and Caco-2 and one on QM9 and
+  LogD. The searches given only the binary representations lead on all four datasets under both
+  the cliff AUROC and the nearest-neighbor Spearman reading: on hERG $K_i$ the lowest of those
+  six candidates is 0.7368 AUROC against 0.6853 for the highest candidate searched over the
+  whole representation pool. The kNN search is the only candidate that beats them anywhere, on
+  LogD nearest-neighbor Spearman 0.8088 against 0.7892, and it does not beat them on the same
+  dataset's cliff AUROC, 0.5351 against 0.6242.
+  The paragraph's own finding, and the reason this entry is in a noise paper: the eight metrics
+  measured with no noise injected separate the candidates widely, and the two measured with
+  noise injected barely separate them at all. On Caco-2 the cliff AUROC runs 0.7628 to 0.6274
+  across the twelve candidates and the AUROC for finding the damaged molecules runs 0.7521 to
+  0.7246; on LogD the latter runs 0.7583 to 0.7393 and puts the candidates in a different order
+  from every other metric. That is the same statement as this paper's sixth takeaway, reached by
+  a second route: the space matters for prediction and hardly at all for finding wrong labels.
+  Source: `tests/experiments/cliffs/hybrid_metric_scores.py`.
 - **Table, one row per dataset and downstream model, blocks by metric, plus one short
   paragraph.** Predicting each molecule from its nearest training molecules in the hybrid's
   features against the same in the best single representation's, in the dataset's own
@@ -347,6 +397,9 @@ readings; the setting imbalance fixed or stated), s08 (both sides swept over the
 budgets), s09 (builds the per-fold hybrid-minus-single-representation tables from the others;
 run it last), s10 (small; the Gaussian process not reported)
 opig_moleculeace_cliff_check
+the hybrid comparison across the ten metrics (`tests/experiments/cliffs/hybrid_metric_scores.py`;
+ran 2026-12-03 on hERG Ki, Caco-2, QM9 and LogD; the two metrics measured with noise injected
+re-run once the noise mitigation method they read is settled)
 
 ## Needs work
 
@@ -394,6 +447,16 @@ opig_moleculeace_cliff_check
   agreed with their cliff flag best on the metrics we were considering. Measured
   2026-11-06 over the 30 targets: pooled Matthews correlation 0.7647 at 0.90 against
   0.5876 at 0.95 and 0.5387 at 0.85, with the same ordering at every label gap swept.
+
+- the hybrid comparison across the ten metrics — every candidate hybrid of the TBD2 list
+  scored on all eight metrics of `tests/experiments/similarity_metrics/simeval.py`, which give
+  ten numbers, on one dataset at a time. Fits the per-fold searches it needs and then fits no
+  model: each candidate becomes a distance matrix and the metrics read that. Built for this
+  paper because no cliff or noise experiment called those metrics before (checked 2026-11-18).
+  Adelaide, 2026-11-06, on using all of them: "great yes please add all 8". Her settings of
+  2026-11-18: that fold's training molecules only, the 2,000-feature budget cut, four datasets,
+  the two noise metrics at the outliers and gaussian conditions at level 1. Ran 2026-12-03 to
+  `/data/stat-ecr/scat9264/cliff_tbd2_3fold` and `_1fold`, 1,764 and 588 rows.
 
 <!-- TODO: no published method confirms that a pair is really an activity cliff, and the
      paper should say so where it introduces the cliff work. Searched 2026-11-04. What the
