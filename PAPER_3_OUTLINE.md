@@ -180,26 +180,24 @@ the held-out score, and does either answer change with the feature space.
   neighbors recovers. Citations are in the file that computes them: Golbraikh et al. 2014,
   Patterson et al. 1996, Guha and Van Drie 2008, Truchon and Bayly 2007. The share of
   violating pairs carries none there.
-  Which of them the paper reports, decided 2026-12-03 in two groups. Five evaluate a
-  similarity space and may rank the candidates: the nearest-neighbor prediction as negative
-  RMSE, MODI, Patterson, the share of violating pairs and BEDROC. Four are diagnostics and
-  never rank anything: cliff AUROC, agreement with ECFP4 Tanimoto, and the two measured with
-  noise injected. Her reason for that line, which is the paper's own argument: "I'm challenging
-  the premise that ECFP4/tanimoto should be the standard similarity metric, so a comparison
-  like this is a real-world extension/test of ECFP4/Tanimoto agreement". Cliff AUROC is a
-  diagnostic because its answer key is ECFP4 Tanimoto at 0.55 plus a large label difference,
-  which `simeval.EVAL_IS_ACTIVITY_GROUNDED` already marks False, and agreement with ECFP4 is
-  one by its own docstring. The tenth number, the nearest-neighbor prediction's Spearman rho,
-  is dropped: it and the negative RMSE are one prediction scored twice and ranked the
-  candidates together at +0.89 to +0.99 on all four datasets. Patterson appears in both halves
-  of her message, in the removals and in the five she keeps, and is open on that account.
-  The two diagnostics measured with noise injected are to be rebuilt before the paper reports
-  them (Adelaide, 2026-12-03). They are to show the three training sets of her put-back test,
-  the damaged set and the two cleaned ones, and the detector and cleanup are to come from this
-  paper's own lists rather than the fixed pair inside `simeval.py`, chosen once the rest of the
-  noise results are in: "I just need a good all-around detection method that will help me show
-  using the hybrid reps help". `PAPER_3_NOISE_EXPERIMENTS.md` section 3 holds where in the run
-  that choice is made.
+  The numbers divide in two, decided 2026-12-03, and the division is the paper's own argument.
+  Five evaluate a similarity space and may rank the candidates. Four are diagnostics and never
+  rank anything: they say how far a candidate sits from the standard fingerprint, and how it
+  behaves in a downstream noise task. Her reason: "I'm challenging the premise that
+  ECFP4/tanimoto should be the standard similarity metric, so a comparison like this is a
+  real-world extension/test of ECFP4/Tanimoto agreement". Cliff AUROC is in the diagnostic half
+  because its answer key is ECFP4 Tanimoto at 0.55 plus a large label difference, which
+  `simeval.EVAL_IS_ACTIVITY_GROUNDED` already marks as not activity-grounded, and agreement
+  with ECFP4 is one by its own docstring.
+  The downstream diagnostic is to be rebuilt before the paper reports it (Adelaide,
+  2026-12-03). It becomes one column, the share of the lost score a cleanup wins back on each
+  of the three training sets of the put-back test, by Equation~\ref{eq:recovery}: the damaged
+  set, the set cleaned without AC-awareness, and the set cleaned with it. Its detector and its
+  cleanup come from this paper's own lists and not from the fixed pair inside `simeval.py`, and
+  which ones is chosen once the rest of the noise results are in: "I just need a good
+  all-around detection method that will help me show using the hybrid reps help".
+  `PAPER_3_NOISE_EXPERIMENTS.md` section 3 names the checkpoint in the run where that choice is
+  made, and nothing in this entry's first table waits on it.
   The candidates are the eight hybrids of her TBD2 list, which come to twelve rows because the
   searches given a restricted input split four ways: the dataset's binary representations
   alone, or those with its count representations added, each under the general search and under
@@ -303,11 +301,13 @@ The setup for everything that follows. Short: six tables and the paragraphs besi
   was lower on Caco-2, anti-coronavirus binding and expression titer, and on LogD and QM9
   multiplying a single representation's features by importance reached a higher correlation
   than the plain hybrid. In the thesis this is `tab:distance_tracks_activity`. Source s02.
-- **Table, one row per candidate hybrid and one column per dataset, in one metric, plus one
-  short paragraph on whether the ten metrics agree.** The metric the table is in is the one
-  Adelaide names; the other nine are reported as the paragraph. One row is one candidate, so
-  the table is twelve rows, and the number of folds behind each column is stated in the caption
-  because it is not the same on every dataset.
+- **Two tables, both one row per candidate hybrid: the five metrics that evaluate a
+  similarity space, then the diagnostics.** One row is one candidate, so each table is twelve
+  rows, and the number of folds behind each column is stated in the caption because it is not
+  the same on every dataset. The first table is blocked by metric, since the five are in
+  different units. The second holds the diagnostics: agreement with ECFP4 Tanimoto, cliff
+  AUROC, and the share of the lost score won back on each of the three training sets of the
+  put-back test. Neither table ranks a candidate on a diagnostic.
   Measured 2026-12-03 on four datasets, three folds on hERG $K_i$ and Caco-2 and one on QM9 and
   LogD. The searches given only the binary representations lead on all four datasets under both
   the cliff AUROC and the nearest-neighbor Spearman reading: on hERG $K_i$ the lowest of those

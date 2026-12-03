@@ -126,16 +126,27 @@ both from the lists in section 5, chosen for being good all round rather than fo
 dataset. Her test of good all round, her words: "I just need a good all-around detection method
 that will help me show using the hybrid reps help".
 
-WHAT IT FEEDS. The two columns of the similarity evaluation tables that are measured with
-noise injected, in `tests/experiments/cliffs/hybrid_metric_scores.py`. Today those two use one
-fixed pair built into `simeval.py` and nothing from these lists, and they are to show the three
-training sets of the put-back test instead: the damaged set, the set cleaned without
-AC-awareness, and the set cleaned with it. `AC_GRID_TEST_PLAN.md`, TBD2, holds what the two
-columns currently compute and why she is replacing them; `PAPER_3_OUTLINE.md` holds the entry
-they appear in.
+THE CHECKPOINT. This decision has its own point in the ledger and is not taken before it. It
+sits in the `paper3` step, after every standard cleanup run unit on the four datasets of the
+similarity comparison is `ok`, and before the variant cleanups run opens. The same checkpoint
+releases her M and her L, so one reading of the standard cleanup run's scores settles all
+three. Until it is passed, the diagnostics table below cannot be built and nothing else waits
+on it.
 
-NOT A BLOCKER EITHER WAY. The five metrics that evaluate a similarity space do not read a
-noise condition, so those columns are final once the comparison has run; only these two wait.
+WHAT IS CHOSEN THERE. One detector and one cleanup, both from the lists in section 5, chosen
+for working across the four datasets rather than for topping one.
+
+WHAT IT FEEDS: the diagnostics table of the similarity evaluation
+(`tests/experiments/cliffs/hybrid_metric_scores.py`, and `PAPER_3_OUTLINE.md` for the entry it
+appears in). One row is one candidate hybrid. The downstream column is the share of the lost
+score the cleanup wins back, by the recovery of `thesis.tex` Equation `eq:recovery`, 100 times
+the treated score minus the damaged score over the clean score minus the damaged score, in the
+dataset's own metric. It is reported on each of the three training sets of the put-back test:
+the damaged set, the set cleaned without AC-awareness, and the set cleaned with it.
+
+NOT A BLOCKER FOR THE REST. The five metrics that evaluate a similarity space read no noise
+condition, so their table is final once the comparison has run. Only the diagnostics table
+waits on this checkpoint.
 
 ### Smaller questions, one per line
 - `hybrid__general2`, the second hybrid, is decided for all five (Adelaide, 2026-12-01:
