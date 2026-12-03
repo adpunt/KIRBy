@@ -1004,6 +1004,9 @@ def fit_kirby_dnn(Xtr, ytr, Xte, n_classes, epochs, deadline=None):
         t = time.perf_counter()
         clf.fit(Xtr.reshape(len(Xtr), -1), ytr)
         fit_s = time.perf_counter() - t
+        # src/kirby/models/dnn.py predicts with CPU tensors but leaves the network on the GPU
+        # after fit; move it to the CPU here (src/ is not edited by f41).
+        clf.model_ = clf.model_.cpu()
     finally:
         torch.optim.lr_scheduler.ReduceLROnPlateau.step = orig
     t = time.perf_counter()

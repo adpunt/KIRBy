@@ -745,6 +745,10 @@ def _fit_one(task, args, tmeta, d):
     t = time.perf_counter()
     _fit_model(m, Xtr, ytr, groups=None)
     r['fit_seconds'] = time.perf_counter() - t
+    if getattr(m, 'model_', None) is not None and hasattr(m.model_, 'cpu'):
+        # src/kirby/models/dnn.py predicts with CPU tensors but leaves the network on the GPU
+        # after fit; move it to the CPU here (src/ is not edited by f41).
+        m.model_ = m.model_.cpu()
     t = time.perf_counter()
     pred = None
     if clf:
