@@ -113,6 +113,30 @@ to the cliff grid." Comes next, after this document. Related, in `AC_GRID_TEST_P
 - Its `cliff_aware_cleanup` waits on the best detector and best cleanup from these noise
   results.
 
+### The similarity evaluation tables wait on this run (Adelaide, 2026-12-03)
+
+Her words: "based on other results, I'll need to select a noise detection/cleanup method from
+MY methods (not what's currently in place) to demonstrate this effect a few times ... So this
+is a TODO for later - but I need to formalise this, after a certain point in the experiments
+ledger, this decision needs to be made to create these similarity evaluation tables".
+
+WHERE IN THE RUN. The choice is made at the same point as her M and her L: after the standard
+cleanup run's scores are in and before the variant cleanups run. One detector and one cleanup,
+both from the lists in section 5, chosen for being good all round rather than for topping one
+dataset. Her test of good all round, her words: "I just need a good all-around detection method
+that will help me show using the hybrid reps help".
+
+WHAT IT FEEDS. The two columns of the similarity evaluation tables that are measured with
+noise injected, in `tests/experiments/cliffs/hybrid_metric_scores.py`. Today those two use one
+fixed pair built into `simeval.py` and nothing from these lists, and they are to show the three
+training sets of the put-back test instead: the damaged set, the set cleaned without
+AC-awareness, and the set cleaned with it. `AC_GRID_TEST_PLAN.md`, TBD2, holds what the two
+columns currently compute and why she is replacing them; `PAPER_3_OUTLINE.md` holds the entry
+they appear in.
+
+NOT A BLOCKER EITHER WAY. The five metrics that evaluate a similarity space do not read a
+noise condition, so those columns are final once the comparison has run; only these two wait.
+
 ### Smaller questions, one per line
 - `hybrid__general2`, the second hybrid, is decided for all five (Adelaide, 2026-12-01:
   "let's add second hybrid to that list, for everything. Considering those were the results").

@@ -502,6 +502,73 @@ metrics in `tests/experiments/similarity_metrics/simeval.py`:
 The grid is 8 hybrids times 5 datasets times 8 metrics = 320 numbers.
 (Corrected 2026-11-07: `eval_knn_readacross` gives two numbers, so it is 360. Part 2, section N4.)
 
+### Her split of the ten numbers, decided 2026-12-03
+
+Her words: "Sim eval metrics (5): the nearest-neighbour prediction (knn -RMSE), MODI,
+Patterson, violation and BEDROC" and "Diagnostic: cliff AUROC, ECFP4 agree, noise AUROC,
+noise recovery".
+
+WHAT A DIAGNOSTIC IS HERE, her reason: "Diagnostics = ECFP/tanimoto agreement and the noise
+downstream tests and cliff AUROC (I'm challenging the premise that ECFP4/tanimoto should be
+the standard similarity metric, so a comparison like this is a real-world extension/test of
+ECFP4/Tanimoto agreement)". A diagnostic describes how far a candidate sits from the standard
+or how it behaves downstream. It never ranks the candidates. The code already said this of two
+of the four: `simeval.diag_ecfp_agreement`'s docstring is "DIAGNOSTIC ONLY -- NOT a quality
+score ... Never enters the ranking", and `simeval.EVAL_IS_ACTIVITY_GROUNDED` marks
+`cliff_auroc` False because its target is ECFP4 Tanimoto at 0.55 plus a large label
+difference.
+
+REMOVED, her words: "Remove the following metrics: knn rho (keep knn -RMSE), Patterson". knn
+rho goes because it and knn -RMSE are the same nearest-neighbour prediction scored twice; they
+ranked the twelve candidates together at +0.89 to +0.99 on all four datasets of the
+2026-12-03 run. knn -RMSE is the one kept because it is in the dataset's own label units.
+
+⛔ PATTERSON IS IN BOTH OF HER SENTENCES and this file does not choose. Her removal line names
+it and her list of five keeps it. If it is removed the sim eval set is four, not the five her
+own line says. The numbers that bear on it, from the 2026-12-03 run: Patterson is the weakest
+agreer of the eight that read no injected noise, +0.67 on hERG Ki and +0.51 on LogD against
+the other nine metrics, and on LogD six of the twelve candidates score exactly -2.4000 or
+-2.5000, because the number is a percentile of a label difference and lands on that dataset's
+label grid.
+
+### ⛔ TODO: the two noise columns are to be rebuilt, not read as they stand
+
+Her words, 2026-12-03: "The noise AUROC and noise recov columns need to be modified. They
+should reflect the D, D' and D'' situations first off. And then based on other results, I'll
+need to select a noise detection/cleanup method from MY methods (not what's currently in
+place) to demonstrate this effect a few times ... I just need a good all-around detection
+method that will help me show using the hybrid reps help. So this is a TODO for later - but I
+need to formalise this, after a certain point in the experiments ledger, this decision needs
+to be made to create these similarity evaluation tables".
+
+What is in place now, which is what she is replacing. The two columns use one fixed pair built
+into `simeval.py` and nothing from her own lists is swept: the detector is each molecule's
+label against the median label of its 5 nearest neighbours in that candidate's space, which is
+her `neighbor_residual` detector at 5 neighbours and a median rather than a weighted mean of
+10; the correction is a distance-weighted estimate from the same 5 neighbours with every
+molecule moved, which is the thesis's Neighbor-mean smoothing, `label_smooth` (`thesis.tex`
+3634: selected by the Forest residual or the Neighbor-label gap, how many "All", target the
+neighbours' mean, alpha 0.25). Both read nothing but the neighbours, which is why the space is
+the only thing that changes between candidates.
+
+Two measured facts about those columns, from the 2026-12-03 run, which are the reason she is
+replacing them. They separate the twelve candidates by 0.019 to 0.079 on every dataset, while
+the eight others separate them by 0.11 to 0.90. And the detection column runs on the outliers
+condition alone: under gaussian every training label is damaged, so the mask marks every
+molecule, there is no negative class and the AUROC is undefined and dropped.
+
+HER TWO GOALS for the rebuilt table, her words: "1) really interesting and comprehensive way
+of both calculating and evaluating similarity in the context of molecules, backed up by
+down-stream noise application" and "2) ideally, proof that using hybrid features hand-picked
+for the dataset/model or even the similarity task (similarity hybrids) outperforms standard
+base feature sets".
+
+⛔ GOAL 2 NEEDS A ROW THE RUN DOES NOT HAVE. `candidate_hybrids` in
+`tests/experiments/cliffs/hybrid_metric_scores.py` builds hybrids only, so no single
+representation is scored and the table cannot yet say a hybrid beats a base feature set on any
+of these numbers. Her TBD2 line already names the single representations that belong in it:
+the top base plus ecfp4, or the next best if the top is ecfp4.
+
 ### Her settings for the eight-hybrid comparison, decided 2026-11-18
 
 One line is one setting, in her words.

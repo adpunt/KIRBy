@@ -180,11 +180,26 @@ the held-out score, and does either answer change with the feature space.
   neighbors recovers. Citations are in the file that computes them: Golbraikh et al. 2014,
   Patterson et al. 1996, Guha and Van Drie 2008, Truchon and Bayly 2007. The share of
   violating pairs carries none there.
-  Which of the ten the paper reports is open (Adelaide, 2026-12-03): they are listed as
-  options, not chosen as a set. The two measured with noise injected are kept apart from the
-  other eight because they carry a noise condition, a level and a repetition, and they change
-  if the noise mitigation method they read changes once the rest of the noise results are in --
-  a re-run, not a redesign (Adelaide, 2026-12-03: "that's a simple re-run later").
+  Which of them the paper reports, decided 2026-12-03 in two groups. Five evaluate a
+  similarity space and may rank the candidates: the nearest-neighbor prediction as negative
+  RMSE, MODI, Patterson, the share of violating pairs and BEDROC. Four are diagnostics and
+  never rank anything: cliff AUROC, agreement with ECFP4 Tanimoto, and the two measured with
+  noise injected. Her reason for that line, which is the paper's own argument: "I'm challenging
+  the premise that ECFP4/tanimoto should be the standard similarity metric, so a comparison
+  like this is a real-world extension/test of ECFP4/Tanimoto agreement". Cliff AUROC is a
+  diagnostic because its answer key is ECFP4 Tanimoto at 0.55 plus a large label difference,
+  which `simeval.EVAL_IS_ACTIVITY_GROUNDED` already marks False, and agreement with ECFP4 is
+  one by its own docstring. The tenth number, the nearest-neighbor prediction's Spearman rho,
+  is dropped: it and the negative RMSE are one prediction scored twice and ranked the
+  candidates together at +0.89 to +0.99 on all four datasets. Patterson appears in both halves
+  of her message, in the removals and in the five she keeps, and is open on that account.
+  The two diagnostics measured with noise injected are to be rebuilt before the paper reports
+  them (Adelaide, 2026-12-03). They are to show the three training sets of her put-back test,
+  the damaged set and the two cleaned ones, and the detector and cleanup are to come from this
+  paper's own lists rather than the fixed pair inside `simeval.py`, chosen once the rest of the
+  noise results are in: "I just need a good all-around detection method that will help me show
+  using the hybrid reps help". `PAPER_3_NOISE_EXPERIMENTS.md` section 3 holds where in the run
+  that choice is made.
   The candidates are the eight hybrids of her TBD2 list, which come to twelve rows because the
   searches given a restricted input split four ways: the dataset's binary representations
   alone, or those with its count representations added, each under the general search and under
