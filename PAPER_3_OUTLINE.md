@@ -169,19 +169,20 @@ the held-out score, and does either answer change with the feature space.
   with each other rather than with a single representation. Every candidate is scored on the
   same molecules and folds, that fold's training molecules only (Adelaide, 2026-11-16: "Over
   that 80").
-  The eight metrics give ten numbers: predicting each molecule's activity from its five nearest
-  neighbors, reported as Spearman rho and as negative RMSE; the class-balanced rate at which a
-  molecule's nearest neighbor shares its activity class (MODI); the 95th percentile of the
-  label difference among the closest pairs (Patterson); whether local label disagreement among
-  the nearest neighbors flags an externally defined cliff set; the share of nearest-neighbor
-  pairs whose label difference exceeds the global median; BEDROC over the most active quarter;
-  agreement with ECFP4 Tanimoto's own distances; and, with noise injected, whether the space
-  finds the damaged molecules and how much of the lost score a correction read off the
-  neighbors recovers. Citations are in the file that computes them: Golbraikh et al. 2014,
-  Patterson et al. 1996, Guha and Van Drie 2008, Truchon and Bayly 2007. The share of
-  violating pairs carries none there.
+  The paper reports seven numbers per candidate: predicting each molecule's activity from its
+  five nearest neighbors, as negative RMSE in the dataset's own label units; the
+  class-balanced rate at which a molecule's nearest neighbor sits on the same side of the
+  median activity (MODI); the share of nearest-neighbor pairs whose label difference exceeds
+  the global median; BEDROC over the most active quarter; whether local label disagreement
+  among the nearest neighbors flags an externally defined cliff set; agreement with ECFP4
+  Tanimoto's own distances; and how much of the lost score a cleanup wins back once labels
+  have been damaged. Citations are in the file that computes them: Golbraikh et al. 2014,
+  Guha and Van Drie 2008, Truchon and Bayly 2007. The share of violating pairs carries none
+  there.
   The numbers divide in two, decided 2026-12-03, and the division is the paper's own argument.
-  Five evaluate a similarity space and may rank the candidates. Four are diagnostics and never
+  Four evaluate a similarity space and may rank the candidates: the nearest-neighbor
+  prediction, MODI, the share of violating pairs and BEDROC, each of them scored against the
+  measured labels alone with no fingerprint anywhere in it. Three are diagnostics and never
   rank anything: they say how far a candidate sits from the standard fingerprint, and how it
   behaves in a downstream noise task. Her reason: "I'm challenging the premise that
   ECFP4/tanimoto should be the standard similarity metric, so a comparison like this is a
@@ -301,10 +302,10 @@ The setup for everything that follows. Short: six tables and the paragraphs besi
   was lower on Caco-2, anti-coronavirus binding and expression titer, and on LogD and QM9
   multiplying a single representation's features by importance reached a higher correlation
   than the plain hybrid. In the thesis this is `tab:distance_tracks_activity`. Source s02.
-- **Two tables, both one row per candidate hybrid: the five metrics that evaluate a
+- **Two tables, both one row per candidate hybrid: the four metrics that evaluate a
   similarity space, then the diagnostics.** One row is one candidate, so each table is twelve
   rows, and the number of folds behind each column is stated in the caption because it is not
-  the same on every dataset. The first table is blocked by metric, since the five are in
+  the same on every dataset. The first table is blocked by metric, since the four are in
   different units. The second holds the diagnostics: agreement with ECFP4 Tanimoto, cliff
   AUROC, and the share of the lost score won back on each of the three training sets of the
   put-back test. Neither table ranks a candidate on a diagnostic.
@@ -315,8 +316,8 @@ The setup for everything that follows. Short: six tables and the paragraphs besi
   whole representation pool. The kNN search is the only candidate that beats them anywhere, on
   LogD nearest-neighbor Spearman 0.8088 against 0.7892, and it does not beat them on the same
   dataset's cliff AUROC, 0.5351 against 0.6242.
-  The paragraph's own finding, and the reason this entry is in a noise paper: the eight metrics
-  measured with no noise injected separate the candidates widely, and the two measured with
+  The paragraph's own finding, and the reason this entry is in a noise paper: the metrics
+  measured with no noise injected separate the candidates widely, and the ones measured with
   noise injected barely separate them at all. On Caco-2 the cliff AUROC runs 0.7628 to 0.6274
   across the twelve candidates and the AUROC for finding the damaged molecules runs 0.7521 to
   0.7246; on LogD the latter runs 0.7583 to 0.7393 and puts the candidates in a different order

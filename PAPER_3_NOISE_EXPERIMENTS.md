@@ -144,7 +144,7 @@ the treated score minus the damaged score over the clean score minus the damaged
 dataset's own metric. It is reported on each of the three training sets of the put-back test:
 the damaged set, the set cleaned without AC-awareness, and the set cleaned with it.
 
-NOT A BLOCKER FOR THE REST. The five metrics that evaluate a similarity space read no noise
+NOT A BLOCKER FOR THE REST. The four metrics that evaluate a similarity space read no noise
 condition, so their table is final once the comparison has run. Only the diagnostics table
 waits on this checkpoint.
 

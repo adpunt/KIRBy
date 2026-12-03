@@ -506,7 +506,8 @@ The grid is 8 hybrids times 5 datasets times 8 metrics = 320 numbers.
 
 Her words: "Sim eval metrics (5): the nearest-neighbour prediction (knn -RMSE), MODI,
 Patterson, violation and BEDROC" and "Diagnostic: cliff AUROC, ECFP4 agree, noise AUROC,
-noise recovery".
+noise recovery". The sim eval set is FOUR, not the five of that sentence: she cut Patterson
+on 2026-12-03 (below).
 
 WHAT A DIAGNOSTIC IS HERE, her reason: "Diagnostics = ECFP/tanimoto agreement and the noise
 downstream tests and cliff AUROC (I'm challenging the premise that ECFP4/tanimoto should be
@@ -523,13 +524,28 @@ rho goes because it and knn -RMSE are the same nearest-neighbour prediction scor
 ranked the twelve candidates together at +0.89 to +0.99 on all four datasets of the
 2026-12-03 run. knn -RMSE is the one kept because it is in the dataset's own label units.
 
-⛔ PATTERSON IS IN BOTH OF HER SENTENCES and this file does not choose. Her removal line names
-it and her list of five keeps it. If it is removed the sim eval set is four, not the five her
-own line says. The numbers that bear on it, from the 2026-12-03 run: Patterson is the weakest
-agreer of the eight that read no injected noise, +0.67 on hERG Ki and +0.51 on LogD against
-the other nine metrics, and on LogD six of the twelve candidates score exactly -2.4000 or
--2.5000, because the number is a percentile of a label difference and lands on that dataset's
-label grid.
+PATTERSON IS CUT. Her words, 2026-12-03, after being shown that her own list of five counted
+it: "okay cut patterson and make sure all the documentation you changed earlier reflects that".
+So the sim eval set is FOUR: knn -RMSE, MODI, violation and BEDROC. The numbers that bore on
+it, from the 2026-12-03 run: Patterson was the weakest agreer of the metrics that read no
+injected noise, +0.67 on hERG Ki and +0.51 on LogD against the other nine, and on LogD six of
+the twelve candidates scored exactly -2.4000 or -2.5000, because the number is a percentile of
+a label difference and lands on that dataset's label grid.
+
+THE SIM EVAL SET AFTER THAT CUT, four columns, all of them scored against the measured labels
+alone with no ECFP4 anywhere in them (`simeval.EVAL_IS_ACTIVITY_GROUNDED` marks all four
+True):
+
+| column | what it computes | unit |
+|---|---|---|
+| knn -RMSE | minus the root-mean-square error of predicting each molecule's activity from its five nearest neighbours | the dataset's own label units |
+| MODI | the class-balanced rate at which a molecule's single nearest neighbour sits on the same side of the median activity | fraction, 0 to 1 |
+| -violation | minus the share of the five-nearest-neighbour pairs whose absolute label difference exceeds the dataset's median pair difference | fraction, 0 to 1 |
+| BEDROC | retrieval of the other most-active molecules from an active query, alpha 20 | 0 to 1 |
+
+⛔ `eval_patterson` STAYS IN `simeval.py` AND STAYS IN THE RUN. The cut is to the reported
+table, not to the code: nothing in `simeval.EVALS` or `hybrid_metric_scores.py` is to be
+edited for it, so a rerun still writes the column and it is simply not read.
 
 ### ⛔ TODO: the two noise columns are to be rebuilt, not read as they stand
 
