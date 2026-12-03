@@ -30,6 +30,9 @@ Usage:
     add --no-smoke to skip step 8.
 """
 import os
+# The server's GPU nodes (NVIDIA driver 580, CUDA 13) crash when stumpy, imported by tsfresh, compiles a
+# numba CUDA kernel at import. No f41 model uses numba on the GPU; torch keeps its own CUDA.
+os.environ.setdefault('NUMBA_DISABLE_CUDA', '1')
 import sys
 import json
 import time

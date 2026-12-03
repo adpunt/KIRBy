@@ -94,6 +94,9 @@ Usage:
         --max-seconds-per-fit S [--datasets ...] [--models ...]
 """
 import os
+# The server's GPU nodes (NVIDIA driver 580, CUDA 13) crash when stumpy, imported by tsfresh, compiles a
+# numba CUDA kernel at import. No f41 model uses numba on the GPU; torch keeps its own CUDA.
+os.environ.setdefault('NUMBA_DISABLE_CUDA', '1')
 os.environ.setdefault('KMP_DUPLICATE_LIB_OK', 'TRUE')
 import sys
 import json
