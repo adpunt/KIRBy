@@ -294,9 +294,13 @@ Her words: "n_reps=all - for binary only. Because not many reps are binary only.
 
 ## TBD2, which representations
 
-### DECIDED 2026-12-03. Her five hybrids.
+### DECIDED 2026-12-03. The set.
 
 Her words, closing TBD2: "Final set, no more discussion."
+
+TBD2 IS NOT ONLY THE HYBRIDS. Her words, 2026-12-03: "outside of the hybrids ECFP4 and the
+best 2 base reps should also be in there somehow." The set is three things: the two base
+representations, ecfp4, and the five hybrids below.
 
 | her name for it | the name in `scores.jsonl` | what the search was |
 |---|---|---|
@@ -311,6 +315,47 @@ herg_ki svm then dnn, caco2 dnn then svm, qm9 dnn then lightgbm, logd dnn then s
 
 Single representations, unchanged: the top base plus ecfp4, or the next best if the top is
 ecfp4.
+
+⛔ THE SINGLE REPRESENTATIONS WERE NOT MEASURED. The 2026-12-03 comparison scored hybrids
+only: `candidate_hybrids` in `hybrid_metric_scores.py` builds hybrids and nothing else, so
+every number below is hybrid against hybrid. "The top base" also does not say top by which
+metric, so which representation that is on each dataset is fixed nowhere in this file.
+
+### ⛔ THREE OF HER FIVE HYBRIDS CANNOT BE REACHED FROM THE NOISE EXPERIMENTS
+
+Traced 2026-12-03 at her request: "just confirm that for all the actual downstream noise
+experiments that these similarity hybrids will be used appropriately. Trace through the code".
+
+WHAT IS RIGHT. The space a detector finds neighbours in and the features the model is fitted
+on are separate axes. `n44_detect_and_clean.py` fits the model on `MODEL_INPUTS = ('base_1',
+'hybrid', 'hybrid__general2')`; the neighbour lists come from a `SimilaritySetting`, which
+carries its own space. The model's own features as a neighbour space are in no swept list, cut
+on her instruction of 2026-10-05 ("degenerate, the same features the model trains on",
+recorded in `similarity_space.py`). No single similarity is written into the code: the space,
+the distance, the neighbour count (`SWEPT_KS = (5, 10, 20)`) and the neighbour weighting
+(`SWEPT_NEIGHBOUR_SCHEMES`) are all swept lists, and ECFP4 Tanimoto is one arm among them. The
+cliff units read their model inputs from `CLIFF_SETTINGS.json`.
+
+WHAT IS WRONG, as two lists that disagree. Every swept neighbour space comes from
+`similarity_space.GROUP_SPACES`, whose hybrid entries are `similarity_space.HYBRID_SPACES` =
+`hybrid`, `hybrid__general2`, `hybrid_similarity`, `hybrid__distance1`. Two of her five are
+there: the general whole-pool first hybrid (`hybrid`) and the kNN search
+(`hybrid__distance1`). Three are not: the similarity search on binary only, and the general
+search on binary + counts for each of her two models. Those three are built only by
+`restricted_hybrids` in `tests/experiments/cliffs/definitions.py`, and nothing under
+`tests/experiments/noise/` calls it. The only hits for `hybrid_bits`, `hybrid_counts`,
+`restricted_hybrids` and `binary_hybrid` in that directory are in `cliff_rules.py`, where
+those names decide WHICH PAIRS ARE CLIFFS, never which features neighbours are found in. In
+the other direction, two spaces the noise experiments do sweep are not in her set:
+`hybrid__general2` and `hybrid_similarity`.
+
+SO her D, D', D'' chain as the code stands would run its detector and its smoothing in two of
+her five hybrids, and the three it cannot reach are the three that came top of the comparison.
+
+THE CHANGE, not written: `HYBRID_SPACES` and `GROUP_SPACES` to name the three;
+`n07.fold_similarity_spaces` to build them; and whatever hands that function its recipes,
+since `restricted_hybrids` runs its own per-fold search while `fold_similarity_spaces` takes
+recipes from `fold_neighbour_space_recipes` alone.
 
 ### What her five leave out, and why she chose as she did
 
