@@ -3,8 +3,8 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G
-#SBATCH --time=47:59:00
-#SBATCH --partition=medium
+#SBATCH --time=23:59:00
+#SBATCH --partition=medium,long
 #SBATCH --output=/data/stat-ecr/scat9264/cliff_logs/%x_%j.out
 
 # One queued job for the activity-cliff study: one dataset, at one outer fold
@@ -30,7 +30,18 @@
 #                /data/stat-ecr/scat9264/cliff_tbd2_<NF>fold
 #
 # Submit, from /data/stat-ecr/scat9264/KIRBy after a git pull:
-#   sbatch -J cl_herg --export=ALL,DS=herg_ki,NF=3,WHAT=cliffs tests/slurm_scripts/cliffs_job.sh
+#   sbatch --account=stat-cadd -J cl_herg --export=ALL,DS=herg_ki,NF=3,WHAT=cliffs tests/slurm_scripts/cliffs_job.sh
+#
+# RESOURCES, from where_to_submit.sh run by her on 2026-12-03. --fits 8 64G:
+# every partition reports 8 GB per core, a MEM-FOOTPRINT of 9 cores for this
+# shape, and medium FITS-NOW on 66 of its 262 nodes, so 64 GB over 8 cores ties
+# up one core more than it asks for and still places. --best-cluster-account:
+# "arc stat-cadd", which is the login node's own cluster, so no --clusters flag;
+# the account is worth passing because arc's two differ, stat-cadd FairShare
+# 0.1360 against stat-ecr 0.1002. medium's wall limit is 2 days and long's is
+# 30, they share the same nodes (1,930 idle CPUs each), and short cannot hold
+# this wall at all (12 hours). The wall here is 1 day: every measured piece is
+# hours, not days, and a shorter wall backfills into gaps a 2-day one cannot.
 #
 # NF IS NOT IN THE RESUME KEY. cliffs_helpers.run_all writes
 # config['n_splits'] = DEFAULT_N_FOLDS (5) whenever the caller passes no
