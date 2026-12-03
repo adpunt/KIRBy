@@ -20,8 +20,8 @@ reason, and carries on after a failure:
   7. esig: whether it imports, which Signatures backend the scripts pick, and
      where esig imports, aeon's SignatureTransformer against the numpy port.
   8. Each script's --smoke on one small dataset, stopped after --smoke-seconds:
-     per-series on LSST (300 series), per-time-step on FI-2010 (first 1,500
-     time steps), transformations on LSST (150 series). The transformation
+     per-series on LSST (300 series), per-time-step on FI-2010 (published
+     split, <= 1,500 training samples), transformations on LSST (150 series). The transformation
      smoke leaves out tsfresh_selected, which needs --tsfresh-selected-features.
      On macOS a smoke is stopped if swap use passes 4 GB.
 

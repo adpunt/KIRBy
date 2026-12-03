@@ -458,7 +458,14 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                 inputs, unavailable, what = fold_model_inputs(
                     data, dataset_name, model, entry,
                     train_idx=train_idx, val_idx=val_idx, y_train=y_tr,
-                    factory=factory, metric=metric_name, spaces=SPACES)
+                    # ⛔ `metric`, the get_domain_metric TRIPLE, not
+                    # metric_name. fold_model_inputs hands this argument
+                    # straight to n07.fold_similarity_spaces, which unpacks it
+                    # into three names (n07_remediation.py:2143). A string got
+                    # there until 2026-12-03 and raised ValueError: too many
+                    # values to unpack (expected 3) on every dataset of job
+                    # 14026600 to 14026603, after the fold's inputs were built.
+                    factory=factory, metric=metric, spaces=SPACES)
                 for space, why in (unavailable or {}).items():
                     errors[f'fold{fold_i}|{model}|{space}'] = why
                 sp_tr = sp_va = sp_unavail = None

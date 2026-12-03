@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Grid input turned into vector input by each transformation in
+"""STANDALONE SCRIPT. Not connected to the KIRBy framework (src/kirby/, find_best_hybrid, run_dataset.py) or its fold structure. It mimics each dataset's authors: their published train/test split, used once. The author decided this for these standalone scripts only (2026-12-03: "these are standalone scripts meant to mimic the authors"). It is NOT a decision about folds in the framework. Never carry "one split, no folds" into src/ or any framework experiment.
+
+Grid input turned into vector input by each transformation in
 scratchpad/new_dataset_intake/grid_model_options_2026-12-02/final_lists_2026-12-02.md,
 then fitted with KIRBy's fast-tier default models.
 
@@ -26,15 +28,16 @@ Transformations (final lists, "Transformations into vector-based modelling"):
 
 Models: every entry of src/kirby/find_best_hybrid.py DEFAULT_MODELS whose tier
 is 'fast' (rf, lightgbm, dnn on 2026-12-03), classifier or regressor by task,
-built by its own factory. Each fold goes through KIRBy's own per-fold steps from
-_evaluate_single: kirby.scaling.FeatureScaler fitted on the training fold,
+built by its own factory. The split goes through KIRBy's own per-fold steps from
+_evaluate_single: kirby.scaling.FeatureScaler fitted on the training set,
 find_best_hybrid._impute_nan (training medians, all-NaN features dropped), then
 find_best_hybrid._fit_model with groups=None. Infinite transformation outputs are
 set to NaN first, because StandardScaler refuses infinity.
 
 Per-series datasets (one vector per sample): LSST, Speck 5/6/7 rounds, RoBo6,
-UCR Crop, from grid_per_series_model_scores.py's loaders and cache. Folds:
-stratified K-fold, shuffled, seed 42.
+UCR Crop, from grid_per_series_model_scores.py's loaders and cache, with that
+script's published train/test split (LSST is_train, Crop_TRAIN / Crop_TEST,
+RoBo6 meta.csv split, Speck --speck-n-train / --speck-n-test pairs).
 
 Per-time-step datasets (one vector per labelled (entity, time step)): fi2010,
 lobench, qlib_csi300_alpha158 (and any folder qlib_csi300_alpha158_* with a
@@ -51,8 +54,13 @@ runs on the window, channels = features. Then appended:
                      LOBench: seconds since midnight. FI-2010: none (its time
                      stamps are slot numbers, not clock times; meta.json
                      time_layout).
-Folds: K blocks of labelled time steps in time order; test block k = 1..K-1,
-training = every labelled time step before block k. Block 0 is written as skipped.
+Split (her decision 2026-12-03: "1 fold", "USE THEIR SPLITS"): each dataset's
+published split from grid_per_time_step_model_scores.py get_split (meta.json /
+split.npy), used once. These models use no validation set, so they train on the
+published training segment (FI-2010: days 1-7) and are scored on the published
+test segment. option_panel: the authors' monthly refit (GS25 IPCA_oos.m), her
+decision 2026-12-03: one transformation and one fit per test month (162),
+each on all earlier months; the line's scores pool the 162 months.
 Samples without a full window are dropped (counts recorded), as in the
 per-time-step script.
 
@@ -67,7 +75,8 @@ When a label is fully observed (LABEL_RULES below):
               label's end date (time_end.npy)
 
 Inputs she has not decided have no default (the run stops without them):
-    --folds K
+    --speck-n-train N / --speck-n-test N   Speck only (candidates in
+                                  grid_per_series_model_scores.py --help)
     --max-seconds-per-fit S       one transformation or one fit past S seconds is
                                   written as such; killed at S + 300 s
     --window-bonds-options N ...  months, for corporate_bonds and option_panel
@@ -80,20 +89,20 @@ Inputs she has not decided have no default (the run stops without them):
     --fi2010-features {40, 144}
 
 Operational limits (no research meaning; leave unset on the cluster):
-    --max-feature-matrix-gb G  a (transformation, fold) whose vector matrix would
+    --max-feature-matrix-gb G  a (transformation, split) whose vector matrix would
                                pass G GB is written as failed before computing it
     --max-rss-gb G             a worker past G GB resident memory is killed
     --max-swap-gb G            the run stops when system swap use passes G GB
 
-Output: /Volumes/seagate/grid_transform_scores/scores_folds<K>.jsonl, one line
-per (dataset, task, transformation, window, target lags, model, fold). A rerun
+Output: /Volumes/seagate/grid_transform_scores/scores_published_split.jsonl, one
+line per (dataset, task, transformation, window, target lags, model). A rerun
 skips lines whose status is ok, exceeded_time_box, killed_at_time_box, skipped
 or failed_memory_limit; error lines are tried again.
 
 Usage:
-    python grid_transform_to_vector_scores.py --dry-run [--folds K] [settings]
+    python grid_transform_to_vector_scores.py --dry-run [settings]
     python grid_transform_to_vector_scores.py --smoke [settings]
-    python grid_transform_to_vector_scores.py --folds K --max-seconds-per-fit S \
+    python grid_transform_to_vector_scores.py --max-seconds-per-fit S \
         --window-bonds-options N --target-lags L --feature-scaling train_zscore \
         --tsfresh-selected-features efficient --fi2010-features 40 [--datasets ...]
     python grid_transform_to_vector_scores.py --check-signatures-esig /path/to/venv/python
@@ -126,8 +135,8 @@ KILL_GRACE_S = 300
 CHUNK_BYTES = 256 * 2 ** 20          # one chunk of windows, float64, before the transformation
 
 SMOKE_N_S = 150                       # per-series: seeded samples per dataset
-SMOKE_TRAIN_T, SMOKE_TEST_T = 150, 75  # per-time-step: samples per fold
-SMOKE_FOLDS, SMOKE_BOX = 2, 1800
+SMOKE_TRAIN_T, SMOKE_TEST_T = 150, 75  # per-time-step: training / test samples kept
+SMOKE_BOX = 1800
 
 TRANSFORMS = ['quant', 'tsfresh_all', 'tsf_set', 'tsfresh_selected', 'catch22', 'signatures']
 S_DATASETS = ['lsst', 'speck5', 'speck6', 'speck7', 'robo6', 'crop']
@@ -345,25 +354,26 @@ class Transformer:
 _S = {}
 
 
-def s_data(ds, smoke):
-    key = (ds, smoke)
+def s_data(ds, smoke, args):
+    """X, y and is_train (the published split) from the per-series script's cache."""
+    ps = ps_mod()
+    key = (ds, smoke, ps.split_id(ds, args))
     if key not in _S:
-        ps = ps_mod()
-        retry(ps.prepare_dataset, ds)
-        px, py = ps.cache_paths(ds)
-        X, y = retry(np.load, px, mmap_mode='r'), retry(np.load, py)
+        retry(ps.prepare_dataset, ds, args)
+        px, py, pi = ps.cache_paths(ps.cache_name(ds, args))
+        X, y, it = retry(np.load, px, mmap_mode='r'), retry(np.load, py), retry(np.load, pi)
         if smoke:
             idx = np.sort(np.random.default_rng(SEED).permutation(len(y))[:SMOKE_N_S])
-            X, y = np.ascontiguousarray(X[idx]), y[idx]
+            X, y, it = np.ascontiguousarray(X[idx]), y[idx], it[idx]
             _, y = np.unique(y, return_inverse=True)
         _S.clear()
-        _S[key] = (X, np.asarray(y, dtype=np.int64))
+        _S[key] = (X, np.asarray(y, dtype=np.int64), np.asarray(it, dtype=bool))
     return _S[key]
 
 
-def s_fold(y, K, fold):
-    from sklearn.model_selection import StratifiedKFold
-    return list(StratifiedKFold(n_splits=K, shuffle=True, random_state=SEED).split(np.zeros(len(y)), y))[fold]
+def s_split(is_train):
+    """The published split: (training indices, test indices)."""
+    return np.flatnonzero(is_train), np.flatnonzero(~is_train)
 
 
 # ═══════════════════════════ per-time-step samples ═══════════════════════════
@@ -417,14 +427,25 @@ def t_task_names(ds):
     return ts.task_names(b)
 
 
-def t_fold(P, j, K, fold):
-    ent, ts_, y = P.labels(j)
-    uniq = np.unique(ts_)
-    blocks = np.array_split(uniq, K)
-    tb = blocks[fold]
-    te = np.flatnonzero((ts_ >= tb[0]) & (ts_ <= tb[-1]))
-    tr = np.flatnonzero(ts_ < tb[0])
-    return ent, ts_, y, tr, te, [str(P.time[tb[0]]), str(P.time[tb[-1]])]
+def t_splits(P, ds, j, args):
+    """The published split as a list of (ent, ts, y, tr, te, split description):
+    one entry, or for option_panel one per test month (the authors' monthly
+    refit). These models use no validation set, so tr is the published training
+    segment (FI-2010: days 1-7)."""
+    ts = ts_mod()
+    if base_of(ds) == 'option_panel':
+        ns = argparse.Namespace(validation_share=None, smoke=args.smoke)
+        fds = ts.option_panel_months(P, j, ns)
+    else:
+        fds = [ts.get_split(P, j)]
+    return [(fd['ent'], fd['ts'], fd['y'], fd['tr'], fd['te'],
+             dict(fd['split'], labelled_in_no_segment=fd['labelled_in_no_segment'])) for fd in fds]
+
+
+def split_tag(ds, args):
+    if ds in S_DATASETS:
+        return ps_mod().split_id(ds, args)
+    return 'authors_monthly_refit' if base_of(ds) == 'option_panel' else 'published'
 
 
 def _cap(idx, n, salt):
@@ -492,7 +513,7 @@ def feature_dir(task, args):
              task['transformation'] + (f"_{args.tsfresh_selected_features}" if task['transformation'] ==
                                        'tsfresh_selected' else ''),
              f"N{task['window']}", f"lags{task['target_lags']}", f"{task.get('feature_scaling')}",
-             f"fold{task['fold']}of{task['folds']}"]
+             task['split']]
     return OUT.joinpath(*[str(p) for p in parts])
 
 
@@ -503,19 +524,63 @@ def _clean(F):
     return F, n_inf
 
 
-def run_transform(task, args):
-    d = feature_dir(task, args)
+def _cached(d):
     mp_ = d / 'meta.json'
     if retry(mp_.exists):
         m = json.loads(retry(mp_.read_text))
-        if m.get('status') == 'ok' and retry((d / 'Ftr.npy').exists) and retry((d / 'Fte.npy').exists):
+        if m.get('status') == 'ok' and (m.get('month_dirs') or (retry((d / 'Ftr.npy').exists) and
+                                                                retry((d / 'Fte.npy').exists))):
             m['reused_cached_features'] = True
             return m
+    return None
+
+
+def run_transform(task, args):
+    d = feature_dir(task, args)
+    m = _cached(d)
+    if m is not None:
+        return m
+    if task['kind'] == 'S':
+        return _transform_one(task, args, d, None)
+    P = t_panel(task['dataset'], args, args.smoke)
+    splits = t_splits(P, task['dataset'], task['task_index'], args)
+    if len(splits) == 1:
+        return _transform_one(task, args, d, splits[0])
+    # option panel: one transformation per test month, each on all earlier months
+    per_month, dirs = [], []
+    for k, sp in enumerate(splits):
+        dm = d / f'month{k:03d}'
+        rm = _cached(dm) or _transform_one(task, args, dm, sp)
+        per_month.append({x: rm.get(x) for x in ('status', 'n_train', 'n_test', 'transform_seconds_train',
+                                                 'transform_seconds_test', 'n_vector_features')})
+        per_month[-1]['test_month'] = sp[5].get('test_month')
+        if rm.get('status') != 'ok':
+            rm.update(per_month=per_month, months_total=len(splits), months_done=k)
+            return rm
+        dirs.append(str(dm))
+    r = {x: rm.get(x) for x in ('task_kind', 'n_classes', 'channels', 'window_length', 'transform_backend',
+                                'n_vector_features', 'extra_features', 'lag_rule', 'calendar_variables')}
+    r.update(feature_dir=str(d), month_dirs=dirs, per_month=per_month, months_total=len(splits),
+             split=dict(rule='authors_monthly_refit', first_test_month=per_month[0]['test_month'],
+                        last_test_month=per_month[-1]['test_month']),
+             n_train=None, n_test=int(sum(x['n_test'] for x in per_month)),
+             transform_seconds_train=float(sum(x['transform_seconds_train'] or 0 for x in per_month)),
+             transform_seconds_test=float(sum(x['transform_seconds_test'] or 0 for x in per_month)),
+             status='ok')
+    d.mkdir(parents=True, exist_ok=True)
+    retry((d / 'meta.json').write_text, json.dumps(_jsonable(r)))
+    return r
+
+
+def _transform_one(task, args, d, sp):
+    """One transformation on one split (sp from t_splits; None for per-series), written to d."""
+    mp_ = d / 'meta.json'
     r = dict(feature_dir=str(d))
     tf = Transformer(task['transformation'], args)
     if task['kind'] == 'S':
-        X, y = s_data(task['dataset'], args.smoke)
-        tr, te = s_fold(y, task['folds'], task['fold'])
+        X, y, it = s_data(task['dataset'], args.smoke, args)
+        tr, te = s_split(it)
+        r['split'] = dict(rule='published', split_id=ps_mod().split_id(task['dataset'], args))
         n, c, T = len(y), X.shape[1], X.shape[2]
         r.update(n_classes=int(y.max()) + 1, task_kind='classification', series_shape=[int(c), int(T)])
         get_tr = lambda a, b: np.asarray(X[tr[a:b]], dtype=np.float32)
@@ -527,12 +592,12 @@ def run_transform(task, args):
         ts = ts_mod()
         P = t_panel(task['dataset'], args, args.smoke)
         j, N = task['task_index'], int(task['window'])
-        ent, tsl, y, tr, te, block = t_fold(P, j, task['folds'], task['fold'])
-        r['test_block'] = block
+        ent, tsl, y, tr, te, split = sp
+        r['split'] = split
         if args.smoke:
             tr, te = _cap(tr, SMOKE_TRAIN_T, 1), _cap(te, SMOKE_TEST_T, 2)
         if len(tr) == 0 or len(te) == 0:
-            r.update(status='skipped', skip_reason='no training or no test samples in this fold')
+            r.update(status='skipped', skip_reason='no training or no test samples in this split')
             return r
         _, ok = P.window_index(ent, tsl, N)
         r['samples_without_full_window'] = dict(train=int((~ok[tr]).sum()), test=int((~ok[te]).sum()))
@@ -573,8 +638,8 @@ def run_transform(task, args):
                  lagged_target_nan_share_train=float(np.isnan(lag_tr).mean()) if L else None)
         if why:
             r['no_calendar_reason'] = why
-        # training labels whose observation time falls inside the test block
-        r['label_horizon_note'] = 'training uses every labelled time step before the test block (no gap)'
+        r['label_horizon_note'] = ('training uses the published training segment as given (no gap added '
+                                   'before the test segment)')
     n_tr, n_te = len(ytr), len(yte)
     r.update(n_train=int(n_tr), n_test=int(n_te), channels=int(c), window_length=int(T))
     # size check before computing
@@ -621,9 +686,34 @@ def run_transform(task, args):
 # ═══════════════════════════ stage 2: one model (tree or dnn worker) ═══════════════════════════
 
 def run_fit(task, args, tmeta):
+    if not tmeta.get('month_dirs'):
+        return _fit_one(task, args, tmeta, Path(tmeta['feature_dir']))[0]
+    # option panel: one fit per test month, predictions pooled, then scored
+    ts = ts_mod()
+    parts, per_month, fit_s, pred_s = [], [], 0.0, 0.0
+    for k, dm in enumerate(tmeta['month_dirs']):
+        r, pred = _fit_one(task, args, tmeta, Path(dm))
+        per_month.append({x: r.get(x) for x in ('status', 'fit_seconds', 'predict_seconds')})
+        if r.get('status') not in ('ok', 'exceeded_time_box') or pred is None:
+            r.update(per_month=per_month, months_done=k)
+            return r
+        fit_s += r['fit_seconds']
+        pred_s += r['predict_seconds']
+        parts.append((retry(np.load, Path(dm) / 'yte.npy'), pred, retry(np.load, Path(dm) / 'ts_te.npy')))
+    info = ts.DATASETS[base_of(task['dataset'])]
+    Pflags = argparse.Namespace(daily_ic=bool(info.get('daily_ic')), source_r2=bool(info.get('source_r2')))
+    yy, pp, tt = (np.concatenate([p_[i] for p_ in parts]) for i in range(3))
+    r.pop('scores', None)
+    r.update(per_month=per_month, fit_seconds=fit_s, predict_seconds=pred_s,
+             scores=ts.regression_scores(yy, pp, tt, Pflags))
+    r['status'] = 'exceeded_time_box' if any(x['status'] == 'exceeded_time_box' for x in per_month) else 'ok'
+    return r
+
+
+def _fit_one(task, args, tmeta, d):
+    """One fast-tier model on the features in d. Returns (line, regression predictions or None)."""
     from kirby.find_best_hybrid import DEFAULT_MODELS, _impute_nan, _fit_model
     from kirby.scaling import FeatureScaler
-    d = Path(tmeta['feature_dir'])
     Ftr = retry(np.load, d / 'Ftr.npy')
     Fte = retry(np.load, d / 'Fte.npy')
     ytr, yte = retry(np.load, d / 'ytr.npy'), retry(np.load, d / 'yte.npy')
@@ -648,11 +738,12 @@ def run_fit(task, args, tmeta):
     r['kirby_imputed'] = bool(imputed)
     if Xtr.shape[1] == 0:
         r.update(status='error', error='no features left after the transformation and KIRBy imputation')
-        return r
+        return r, None
     t = time.perf_counter()
     _fit_model(m, Xtr, ytr, groups=None)
     r['fit_seconds'] = time.perf_counter() - t
     t = time.perf_counter()
+    pred = None
     if clf:
         ps = ps_mod()
         nc = int(tmeta['n_classes'])
@@ -669,7 +760,7 @@ def run_fit(task, args, tmeta):
         ts_te = retry(np.load, d / 'ts_te.npy')
         r['scores'] = ts.regression_scores(yte, pred, ts_te, Pflags)
     r['status'] = 'exceeded_time_box' if r['fit_seconds'] > args.max_seconds_per_fit else 'ok'
-    return r
+    return r, pred
 
 
 # ═══════════════════════════ workers ═══════════════════════════
@@ -781,6 +872,8 @@ def needs(args, ds):
     miss = []
     b = base_of(ds)
     if ds in S_DATASETS:
+        if ds.startswith('speck') and (args.speck_n_train is None or args.speck_n_test is None):
+            miss.append('--speck-n-train / --speck-n-test')
         return miss
     if args.feature_scaling is None:
         miss.append('--feature-scaling')
@@ -794,16 +887,16 @@ def needs(args, ds):
 
 
 def build_groups(args):
-    """One group = one (dataset, task, transformation, window, lags, fold): the
-    transformation runs once, then every fast-tier model."""
-    K = SMOKE_FOLDS if args.smoke else args.folds
+    """One group = one (dataset, task, transformation, window, lags) on the
+    published split: the transformation runs once (option_panel: once per test
+    month), then every fast-tier model."""
     groups = []
     for ds in args.datasets:
+        sid = split_tag(ds, args)
         if ds in S_DATASETS:
             for tf in args.transformations:
-                for fold in range(K):
-                    groups.append(dict(kind='S', dataset=ds, task_index=0, task='class', transformation=tf,
-                                       window=None, target_lags=0, feature_scaling=None, fold=fold, folds=K))
+                groups.append(dict(kind='S', dataset=ds, task_index=0, task='class', transformation=tf,
+                                   window=None, target_lags=0, feature_scaling=None, split=sid))
             continue
         names = t_task_names(ds)
         tasks = range(1) if args.smoke else range(len(names))
@@ -811,18 +904,16 @@ def build_groups(args):
             for wl, N in t_windows(ds, args):
                 for L in args.target_lags:
                     for tf in args.transformations:
-                        for fold in range(K):
-                            groups.append(dict(kind='T', dataset=ds, task_index=j, task=names[j],
-                                               transformation=tf, window=int(N), window_label=wl,
-                                               target_lags=int(L), feature_scaling=args.feature_scaling,
-                                               fold=fold, folds=K))
+                        groups.append(dict(kind='T', dataset=ds, task_index=j, task=names[j],
+                                           transformation=tf, window=int(N), window_label=wl,
+                                           target_lags=int(L), feature_scaling=args.feature_scaling, split=sid))
     return groups
 
 
 def line_key(d):
     return json.dumps([d.get(k) for k in ('dataset', 'task_index', 'transformation', 'tsfresh_selected_features',
                                           'window', 'target_lags', 'feature_scaling', 'fi2010_features', 'model',
-                                          'fold', 'folds', 'smoke')])
+                                          'split', 'smoke')])
 
 
 DONE = ('ok', 'exceeded_time_box', 'killed_at_time_box', 'skipped', 'failed_memory_limit')
@@ -853,19 +944,20 @@ def append_line(path, d):
 # ═══════════════════════════ dry run ═══════════════════════════
 
 def dry_run(args):
-    K = args.folds
     rows = []
     for ds in args.datasets:
         miss = needs(args, ds)
         if ds in S_DATASETS:
-            X, y = s_data(ds, False)
+            if miss:
+                rows.append(dict(dataset=ds, missing_inputs=miss))
+                print(json.dumps(rows[-1]), flush=True)
+                continue
+            X, y, it = s_data(ds, False, args)
             n, c, T = X.shape
-            fold_n = None
-            if K:
-                tr, te = s_fold(y, K, 0)
-                fold_n = (len(tr), len(te))
+            tr, te = s_split(it)
             row = dict(dataset=ds, kind='per-series', tasks=1, windows='whole series', samples=int(n),
-                       channels=int(c), steps=int(T), fold0_train_test=fold_n, missing_inputs=miss)
+                       channels=int(c), steps=int(T), published_train_test=(len(tr), len(te)),
+                       missing_inputs=miss)
             nf = {}
             for tf in args.transformations:
                 try:
@@ -876,7 +968,7 @@ def dry_run(args):
                 except Exception as e:  # noqa: BLE001
                     nf[tf] = f'{type(e).__name__}: {str(e)[:120]}'
             row['features_per_transformation'] = nf
-            row['lines'] = len(args.transformations) * len(args.models) * (K or 0)
+            row['lines'] = len(args.transformations) * len(args.models)
             rows.append(row)
             print(json.dumps(_jsonable(row)), flush=True)
             continue
@@ -897,12 +989,11 @@ def dry_run(args):
             _, ok = P.window_index(ent, tsl, N)
             full[int(N)] = int(ok.sum())
         row['samples_with_full_window_task0'] = full
-        if K:
-            per_fold = []
-            for f in range(1, K):
-                _, _, _, tr, te, blk = t_fold(P, 0, K, f)
-                per_fold.append(dict(fold=f, train=int(len(tr)), test=int(len(te)), test_block=blk))
-            row['folds_task0'] = per_fold
+        sps = t_splits(P, ds, 0, args)
+        row['published_split_task0'] = dict(train=int(len(sps[0][3])), test=int(sum(len(x[4]) for x in sps)),
+                                            fits_per_line=len(sps), **sps[0][5]) if len(sps) == 1 else \
+            dict(rule='authors_monthly_refit', test_months=len(sps), first=sps[0][5], last=sps[-1][5],
+                 test=int(sum(len(x[4]) for x in sps)))
         live = None
         try:
             rows_, _ = ts_mod().scaler_rows(P, ent[:50000], tsl[:50000])
@@ -925,7 +1016,7 @@ def dry_run(args):
                     nf[tf] = f'{type(e).__name__}: {str(e)[:120]}'
         row['features_per_transformation_first_window'] = nf
         nl = len(args.target_lags or [None])
-        row['lines'] = len(names) * len(wins) * nl * len(args.transformations) * len(args.models) * (K or 0)
+        row['lines'] = len(names) * len(wins) * nl * len(args.transformations) * len(args.models)
         rows.append(row)
         print(json.dumps(_jsonable(row)), flush=True)
     OUT.mkdir(parents=True, exist_ok=True)
@@ -945,18 +1036,25 @@ import esig, aeon; print('aeon', aeon.__version__)
 '''
 
 
-def check_signatures(python):
+_SIG_ARGS = None
+
+
+def check_signatures(python, args):
+    global _SIG_ARGS
+    _SIG_ARGS = args
     ps = ps_mod()
     d = OUT / 'signature_check'
     d.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(SEED)
     cases = OrderedDict()
     for ds in S_DATASETS:
+        if ds.startswith('speck') and args.speck_n_train is None:
+            continue                                    # waits on --speck-n-train / --speck-n-test
         if ds == 'robo6':
             continue                                    # length 10,000: numpy port loops 40,000 steps; one case kept
-        X, _ = s_data(ds, True)
+        X = s_data(ds, True, _SIG_ARGS)[0]
         cases[ds] = np.asarray(X[:4], np.float64)
-    cases['robo6_first_500_steps'] = np.asarray(s_data('robo6', True)[0][:2, :, :500], np.float64)
+    cases['robo6_first_500_steps'] = np.asarray(s_data('robo6', True, _SIG_ARGS)[0][:2, :, :500], np.float64)
     cases['random_3ch_len20'] = rng.normal(size=(4, 3, 20))
     out = OrderedDict()
     for name, X in cases.items():
@@ -989,8 +1087,12 @@ def check_signatures(python):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('--folds', type=int)
-    ap.add_argument('--max-seconds-per-fit', type=float)
+    ap.add_argument('--folds', type=int, help='removed: every dataset is scored once on its published '
+                    'train/test split (her decision 2026-12-03); giving --folds is an error')
+    ap.add_argument('--speck-n-train', type=int, help='Speck training pairs per round count; no default '
+                    '(candidates: grid_per_series_model_scores.py --help)')
+    ap.add_argument('--speck-n-test', type=int, help='Speck test pairs per round count; no default')
+    ap.add_argument('--max-seconds-per-fit', type=float, help='per transformation or fit; option_panel: per month')
     ap.add_argument('--window-bonds-options', type=int, nargs='+')
     ap.add_argument('--target-lags', type=int, nargs='+')
     ap.add_argument('--feature-scaling', choices=['train_zscore', 'train_robust_zscore_clip3'])
@@ -1002,15 +1104,17 @@ def main():
     ap.add_argument('--max-rss-gb', type=float)
     ap.add_argument('--max-swap-gb', type=float)
     ap.add_argument('--smoke', action='store_true',
-                    help=f'per-series: {SMOKE_N_S} seeded samples, {SMOKE_FOLDS} folds; per-time-step: first '
-                         f'1,500 time steps, first task, <= {SMOKE_TRAIN_T} training and {SMOKE_TEST_T} test '
-                         f'samples, {SMOKE_FOLDS} blocks; every window, transformation and model; time box '
+                    help=f'per-series: {SMOKE_N_S} seeded samples with their published train/test labels; '
+                         f'per-time-step: published split, first task, <= {SMOKE_TRAIN_T} training and '
+                         f'{SMOKE_TEST_T} test samples (option_panel: first test months only); every window, transformation and model; time box '
                          f'{SMOKE_BOX} s unless given')
     ap.add_argument('--dry-run', action='store_true', help='counts per dataset; fits nothing')
     ap.add_argument('--check-signatures-esig', metavar='PYTHON',
                     help='python of a venv with esig + aeon 1.3.0: compare the numpy port with aeon')
     ap.add_argument('--out-name')
     args = ap.parse_args()
+    if args.folds is not None:
+        ap.error('--folds is removed: every dataset is scored once on its published train/test split')
     all_ds = S_DATASETS + t_datasets()
     args.datasets = args.datasets or all_ds
     bad = [d for d in args.datasets if d not in all_ds]
@@ -1019,7 +1123,7 @@ def main():
     args.models = fast_models()
 
     if args.check_signatures_esig:
-        check_signatures(args.check_signatures_esig)
+        check_signatures(args.check_signatures_esig, args)
         return
     if args.dry_run:
         dry_run(args)
@@ -1027,8 +1131,6 @@ def main():
     if args.smoke:
         args.max_seconds_per_fit = args.max_seconds_per_fit or SMOKE_BOX
     missing = []
-    if not args.smoke and not args.folds:
-        missing.append('--folds')
     if not args.max_seconds_per_fit:
         missing.append('--max-seconds-per-fit')
     if 'tsfresh_selected' in args.transformations and not args.tsfresh_selected_features:
@@ -1041,9 +1143,8 @@ def main():
     if not args.target_lags:
         args.target_lags = [0]
 
-    K = SMOKE_FOLDS if args.smoke else args.folds
     stamp = time.strftime('%Y%m%d_%H%M%S')
-    path = OUT / (args.out_name or (f'smoke_{stamp}.jsonl' if args.smoke else f'scores_folds{K}.jsonl'))
+    path = OUT / (args.out_name or (f'smoke_{stamp}.jsonl' if args.smoke else 'scores_published_split.jsonl'))
     done = read_done(path)
     groups = build_groups(args)
     print(f'{len(groups)} transformation groups x {len(args.models)} models -> {path}', flush=True)
@@ -1071,17 +1172,13 @@ def main():
             keys = {m: line_key(dict(base, model=m)) for m in args.models}
             if all(k in done for k in keys.values()):
                 continue
-            if g['kind'] == 'T' and g['fold'] == 0:
-                for m in args.models:
-                    append_line(path, dict(base, model=m, status='skipped',
-                                           skip_reason='block 0 has no time step before it',
-                                           time=time.strftime('%Y-%m-%d %H:%M:%S')))
-                continue
             t0 = time.time()
-            tmeta = workers['transform'].run(('transform', g, None), box + KILL_GRACE_S)
+            n_fits = (2 if args.smoke else 162) if g['split'] == 'authors_monthly_refit' else 1
+            tmeta = workers['transform'].run(('transform', g, None), (box + KILL_GRACE_S) * n_fits)
             tmeta.setdefault('transform_seconds_train', None)
             print(f"[{gi + 1}/{len(groups)}] {g['dataset']} task{g['task_index']} {g['transformation']} "
-                  f"N={g['window']} L={g['target_lags']} fold {g['fold']}: transform {tmeta['status']} "
+                  f"N={g['window']} L={g['target_lags']} {g['split']}: train {tmeta.get('n_train')} "
+                  f"test {tmeta.get('n_test')}: transform {tmeta['status']} "
                   f"{time.time() - t0:.1f}s nfeat={tmeta.get('n_vector_features')}", flush=True)
             tstat = tmeta['status']
             if tstat == 'ok' and (tmeta.get('transform_seconds_train') or 0) + \
@@ -1099,7 +1196,7 @@ def main():
                     append_line(path, line)
                     continue
                 w = workers['dnn' if m == 'dnn' else 'tree']
-                r = w.run(('fit', dict(base, model=m), tmeta), box + KILL_GRACE_S)
+                r = w.run(('fit', dict(base, model=m), tmeta), (box + KILL_GRACE_S) * n_fits)
                 line.update(r)
                 line['stage'] = 'model'
                 append_line(path, line)

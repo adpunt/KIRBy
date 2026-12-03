@@ -77,6 +77,19 @@ nh.fold_configurations = lambda *a, **k: {
 
 def _inputs(data, dataset_name, model, entry, *, train_idx, val_idx, spaces,
             **k):
+    # ⛔ THE REAL fold_model_inputs HANDS `metric` TO
+    # n07.fold_similarity_spaces, WHICH UNPACKS IT INTO THREE NAMES. Both
+    # units passed the metric NAME instead of the get_domain_metric triple
+    # until 2026-12-03 and raised "too many values to unpack (expected 3)" on
+    # all four datasets, hours into jobs 14026600 to 14026603. This stub
+    # replaces the real function, so nothing here would have caught that: the
+    # check is made explicitly instead.
+    metric = k.get('metric')
+    if metric is None or isinstance(metric, str) or len(tuple(metric)) != 3:
+        raise AssertionError(
+            f'fold_model_inputs was given metric={metric!r}. It must be the '
+            f'get_domain_metric triple (name, function, lower_is_better), '
+            f'because n07.fold_similarity_spaces unpacks it into three names.')
     a, b = data['reps']['cont_a'], data['reps']['cont_b']
     full = {'base_1': a, 'base_2': b, 'hybrid': np.hstack([a, b])}
     got = {s: (full[s][train_idx], full[s][val_idx]) for s in spaces

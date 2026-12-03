@@ -252,7 +252,12 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                     data, dataset_name, model, entries.get(model),
                     train_idx=train_idx, val_idx=val_idx,
                     y_train=labels[train_idx], factory=factory,
-                    metric=metric_name, spaces=SPACES)
+                    # ⛔ The get_domain_metric TRIPLE, not metric_name: this
+                    # argument reaches n07.fold_similarity_spaces, which
+                    # unpacks it into three names. See the same fix in
+                    # cliff_aware_cleanup.py.
+                    metric=(metric_name, metric_fn, lower_is_better),
+                    spaces=SPACES)
                 for space, why in (unavailable or {}).items():
                     fit_failed[f'{model}|{space}'] = why
                 for space, (X_tr, X_va) in inputs.items():

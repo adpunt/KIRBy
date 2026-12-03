@@ -413,7 +413,7 @@ class Panel:
             return code, False
         if self.ds.startswith('master'):
             return np.asarray(self.split)[ent, ts].astype(np.int8), False   # split.npy: 0 / 1 / 2 / -1
-        if self.ds == 'qlib_csi300_alpha158':
+        if self.ds.startswith('qlib_csi300_alpha158'):          # also a rebuilt copy (same segments)
             by_dates(meta['published_segments'])
             return code, False
         if self.ds == 'corporate_bonds':
