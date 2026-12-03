@@ -6,9 +6,18 @@ HER ASK, 2026-11-28: "I set those up, but I need to get a sense of progres".
 This script fits and scores nothing. It opens the files the three runs write and prints what
 is in them, so it is safe to run on the login node while all three jobs are going:
 
-  the eight-hybrid comparison      <root>/cliff_tbd2/scores.jsonl
-  cliff_sets, definition_agreement <root>/cliff_tbd3/<unit>/<dataset>.json
+  the eight-hybrid comparison      <root>/cliff_tbd2*/scores.jsonl
+  the four cliff units             <root>/cliff_*fold/<unit>/<dataset>.json
+                                   and <root>/cliff_tbd3/<unit>/<dataset>.json
   the pair-classifier sweep        <root>/cliff_pair_sweep/cliff_classifier_sweep.partial.jsonl
+
+UPDATED 2026-12-03, when the runs moved from interactive sessions to queued jobs
+(tests/slurm_scripts/cliffs_job.sh). Three things changed. The output directory now carries
+the outer fold count, because the fold count is not in the resume key, so one dataset's
+3-fold and 1-fold files must not share a directory: cliff_3fold, cliff_1fold,
+cliff_tbd2_3fold, cliff_tbd2_1fold. All four cliff units run, not two. And the older
+cliff_tbd2 and cliff_tbd3 directories are still read, since the interactive runs wrote
+there.
 
 "Last wrote" is minutes since the file was last changed. A run that is working writes within
 the last few minutes; a run whose last write was an hour ago has either finished or died, and
@@ -30,8 +39,17 @@ SERVER_ROOT = '/data/stat-ecr/scat9264'
 #: The datasets the eight-hybrid comparison and the two cliff units were started on.
 EXPECTED_DATASETS = ('herg_ki', 'caco2', 'logd', 'qm9')
 
-#: The two units run_dataset.py was given, in the order they were asked for.
-EXPECTED_UNITS = ('cliff_sets', 'definition_agreement')
+#: Every unit run_dataset.py gives the cliffs category, in dependency order. The same
+#: four names as cliffs_helpers.SINGLE_DATASET_EXPERIMENTS, typed out rather than imported
+#: so this file stays standard-library only and runs on a login node.
+EXPECTED_UNITS = ('cliff_sets', 'definition_agreement',
+                  'error_by_cliff_status', 'cliff_aware_cleanup')
+
+#: Where the eight-hybrid comparison's scores land, newest naming first.
+TBD2_DIRS = ('cliff_tbd2_3fold', 'cliff_tbd2_1fold', 'cliff_tbd2')
+
+#: Where the four cliff units' files land, newest naming first.
+UNIT_DIRS = ('cliff_3fold', 'cliff_1fold', 'cliff_tbd3')
 
 #: MoleculeACE ships 30 targets, so the pair sweep's denominator is 30 unless --targets cut it.
 MOLECULEACE_TARGETS = 30
@@ -55,13 +73,21 @@ def _age_text(minutes):
 
 def eight_hybrid(root):
     """The eight-hybrid comparison, which feeds TBD2, which representations."""
-    path = Path(root) / 'cliff_tbd2' / 'scores.jsonl'
     print('=' * 72)
     print('The eight-hybrid comparison, feeds TBD2 (which representations)')
-    print(f'  {path}')
-    if not path.exists():
-        print('  no file yet: this run has written no scores')
+    paths = [Path(root) / d / 'scores.jsonl' for d in TBD2_DIRS]
+    for path in paths:
+        print(f'  {path}' + ('' if path.exists() else '   no file'))
+    if not any(path.exists() for path in paths):
+        print('  no file in any of them: this run has written no scores')
         return
+    for path in paths:
+        if path.exists():
+            _one_tbd2_file(path)
+
+
+def _one_tbd2_file(path):
+    print(f'  --- {path}')
 
     per_dataset = {}
     broken = 0
@@ -102,37 +128,45 @@ def eight_hybrid(root):
 
 
 def cliff_units(root):
-    """cliff_sets and definition_agreement, which feed TBD3 and TBD6."""
-    out = Path(root) / 'cliff_tbd3'
+    """The four cliff units, which feed TBD3, TBD5 and TBD6."""
     print('=' * 72)
-    print('cliff_sets and definition_agreement, feed TBD3 and TBD6')
-    print(f'  {out}')
-    if not out.exists():
-        print('  no directory yet: this run has written nothing')
+    print('The four cliff units, feed TBD3, TBD5 and TBD6')
+    print('  Each unit writes one file per dataset, at the END of that dataset.')
+    print('  A dataset still running has no file, so no file is not the same as no work.')
+    dirs = [Path(root) / d for d in UNIT_DIRS]
+    for out in dirs:
+        print(f'  {out}' + ('' if out.exists() else '   no directory'))
+    if not any(out.exists() for out in dirs):
+        print('  no directory in any of them: these runs have written nothing')
         return
-    print('  Each unit writes one file per dataset, at the end of that dataset.')
-    print('  A dataset that is running has no file until it finishes.')
-    for unit in EXPECTED_UNITS:
-        done, missing = [], []
-        for dataset in EXPECTED_DATASETS:
-            path = out / unit / f'{dataset}.json'
-            if path.exists():
-                size = path.stat().st_size / 1024
-                done.append(f'{dataset} ({size:.0f} KB, '
-                            f'{_age_text(_age(path))})')
-            else:
-                missing.append(dataset)
-        print(f'    {unit}: {len(done)} of {len(EXPECTED_DATASETS)} datasets written')
-        for text in done:
-            print(f'      {text}')
-        if missing:
-            print(f'      no file yet: {", ".join(missing)}')
 
-    errors = out / '_errors'
-    if errors.exists():
-        files = sorted(p.name for p in errors.glob('*.json'))
-        if files:
-            print(f'    error reports in {errors}: {", ".join(files)}')
+    #: {dataset: [where its files were found]}, so "not started" counts every directory.
+    seen = {d: [] for d in EXPECTED_DATASETS}
+    for out in dirs:
+        if not out.exists():
+            continue
+        print(f'  --- {out}')
+        for unit in EXPECTED_UNITS:
+            done = []
+            for dataset in EXPECTED_DATASETS:
+                path = out / unit / f'{dataset}.json'
+                if path.exists():
+                    size = path.stat().st_size / 1024
+                    done.append(f'{dataset} ({size:.0f} KB, '
+                                f'{_age_text(_age(path))})')
+                    seen[dataset].append(out.name)
+            print(f'    {unit}: {len(done)} file(s)')
+            for text in done:
+                print(f'      {text}')
+        errors = out / '_errors'
+        if errors.exists():
+            files = sorted(p.name for p in errors.glob('*.json'))
+            if files:
+                print(f'    ⛔ error reports in {errors}: {", ".join(files)}')
+
+    nothing = [d for d in EXPECTED_DATASETS if not seen[d]]
+    if nothing:
+        print(f'  no file for these datasets in any directory: {", ".join(nothing)}')
 
 
 def pair_sweep(root):

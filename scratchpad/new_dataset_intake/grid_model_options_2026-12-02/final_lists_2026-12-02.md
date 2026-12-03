@@ -1,5 +1,10 @@
 # Final model lists and hyperparameter options for grid input, 2026-12-02
 
+**Framework experiment f41** (scripts in tests/experiments/framework/f41_*). It uses each dataset's published
+train/test split once, as the dataset's authors did. Her words, 2026-12-03: "these are standalone scripts meant to
+mimic the authors", "USE THEIR SPLITS". This is NOT a decision about folds in the KIRBy framework (src/kirby/,
+find_best_hybrid, run_dataset.py). Never carry "one split, no folds" into src/ or any other experiment.
+
 Per-series (S) = one label per whole time series. Per-time-step (T) = one label at every time step.
 Her changes of 2026-12-02 applied: LSTM/GRU no 100 cells; Gohr adds depth 5; Transformer adds width 256;
 LITETime adds 7 networks; attention pooling 1 and 4 heads; per-time-step DNN rows added; per-time-step tree and
