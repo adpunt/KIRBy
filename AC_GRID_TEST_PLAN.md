@@ -1689,9 +1689,15 @@ One line is one setting. None has a value until she writes it.
 - hERG in the eight-hybrid comparison. Five of the eight metrics do not work on a 0/1
   label (Part 1, "The five datasets"), and Prompt 1 runs all eight on it.
 - TBD5 is CLOSED by her, 2026-12-01: both forms sweep and the code picks neither, so a single
-  number for Paper 3 is read off the run's own table later. The one thing closing it leaves
-  open is whether the 30-target comparison against MoleculeACE's own flag is dropped or is
-  separate work. It is not blocked by decided_grid.json; that claim was wrong.
+  number for Paper 3 is read off the run's own table later. DECIDED by her, 2026-12-03: the 30-target comparison
+  against MoleculeACE's own flag is included, and on all 30 targets. Her words: "include it,
+  all 30". The 2026-11-28 run scored her own definitions on 15 of the 30 targets, because
+  `/Volumes/seagate/moleculeace_reps/` holds a `sim_<target>.npz` for 15. The other 15 npz are
+  built by `tests/experiments/similarity_metrics/build_moleculeace.py` from the 30 CSVs at
+  `/Volumes/seagate/moleculeace_benchmark/`. Measured 2026-12-03: 40.25 seconds for
+  CHEMBL2835_Ki at 615 molecules on the laptop. The 15 missing targets hold 22,901 molecules
+  in all, which is about 25 minutes scaled by molecule count, and more on the largest targets
+  because the stored Tanimoto matrix grows with the square of the molecule count. It is not blocked by decided_grid.json; that claim was wrong.
 - TBD7. `train_cliff_model_on_moleculeace` is empty, so `moleculeace_cliff_model` does not run.
 - mmpdb. Not installed, so it runs only on the three targets that ship their own pairs. And
   whether a gap of exactly 2.000 counts: 460 cliffs or 456.
@@ -1700,7 +1706,10 @@ Not a decision, work for the next chat: a `cliff_sets` fold is estimated, not me
 about 8 hours on hERG and 3.3 on LogD and QM9, scaled from 15.8 minutes at 1,412 molecules by
 the square of the molecule count. Sessions last at most 4 hours. Whether a fold can resume
 partway is not checked.
-- TBD6: the share. Waits on the sweep to 45 per cent.
+- TBD6: the share. All nine shares, 5 to 45 per cent, are measured and read; the table is in
+  "TBD6's candidate table" above. No share is chosen. The per-target reading of 2026-12-01 is
+  that the best-agreeing share is the share nearest that target's own flag rate, from 8.8 to
+  54.0 per cent, so the median cannot choose the share.
 - Which datasets the TBD3 runs use. This file says six and the TBD2 comparison uses her five.
 - Which molecules the eight metrics read for a hybrid searched on one fold's training molecules.
   DECIDED by her, 2026-11-16: that fold's training molecules only. Her words: "Over that 80".
