@@ -36,6 +36,7 @@ Interval models:
 
 Transformations into vector-based modelling, capped at random forest (her words: "let's cap that at RF testing"):
 - quantiles (QUANT), tsfresh all, TSF set (mean, standard deviation, slope), tsfresh selected, catch22, Signatures
+  - f41 runs tsfresh selected on tsfresh's "efficient" set only. Her words, 2026-12-04: "sure do efficient for now, this is a basic test. make note that this has to be expanded for actual kirby". For KIRBy, tsfresh selection must be expanded.
 
 Per-series datasets for local testing (not the final set): LSST; Speck at 5, 6 and 7 rounds; RoBo6; UCR Crop.
 BEANS bats has no per-time-step grid on disk.

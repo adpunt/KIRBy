@@ -1257,7 +1257,7 @@ def option_panel_months(P, j, args):
     ent, ts, y = P.labels(j)
     lo, hi = P._meta()['published_split']['test_month_index_0based']
     months = list(range(int(lo), int(hi) + 1))
-    if args.smoke:
+    if args.smoke or getattr(args, 'timing_run', False):
         months = months[:SMOKE_REFIT_MONTHS]
     out = []
     for m in months:
@@ -2046,6 +2046,13 @@ def main():
                          f'samples (option_panel: first {SMOKE_REFIT_MONTHS} test months), {SMOKE_EPOCHS} epoch, {SMOKE_TREES} trees (default dataset fi2010)')
     ap.add_argument('--dry-run', action='store_true',
                     help='print configurations per dataset and model under both --combine values')
+    ap.add_argument('--timing-run', action='store_true',
+                    help='measure seconds only: full data and full settings, first task only (unless --tasks), '
+                         f'option_panel first {SMOKE_REFIT_MONTHS} test months; every fit stopped at '
+                         '--max-seconds-per-fit (networks write seconds per epoch); writes '
+                         'timing_<date>.jsonl, never the scores file. Lines are timings, not results')
+    ap.add_argument('--out-name', help='output file name in the output folder (default '
+                    'scores_published_split.jsonl); give each concurrent job its own name')
     args = ap.parse_args()
     if args.folds is not None:
         ap.error('--folds is removed: every dataset is scored once on its published train/test split '
@@ -2077,8 +2084,18 @@ def main():
     if 'fi2010' in args.datasets and args.fi2010_features is None:
         ap.error('--fi2010-features is required when fi2010 runs (40 or 144; the sources use both)')
 
+    if args.timing_run:
+        if args.smoke:
+            ap.error('--timing-run and --smoke cannot be combined')
+        args.tasks = args.tasks or [0]
     OUT.mkdir(parents=True, exist_ok=True)
-    out = OUT / (f'smoke_{time.strftime("%Y%m%d_%H%M%S")}.jsonl' if args.smoke else f'scores_published_split.jsonl')
+    out = OUT / (args.out_name or (f'smoke_{time.strftime("%Y%m%d_%H%M%S")}.jsonl' if args.smoke else
+                                   f'timing_{time.strftime("%Y%m%d_%H%M%S")}.jsonl' if args.timing_run else
+                                   'scores_published_split.jsonl'))
+    if args.timing_run and not out.name.startswith('timing_'):
+        ap.error('--timing-run output names must start with timing_ so timings never mix with scores')
+    if not (args.smoke or args.timing_run) and out.name.startswith(('timing_', 'smoke_')):
+        ap.error('a scoring run cannot write to a timing_ or smoke_ file')
     done = read_done(out)
     print(f'writing {out}; {len(done)} lines already finished', flush=True)
     ps = per_series()
@@ -2114,7 +2131,7 @@ def main():
                                     validation_share=args.validation_share if refit else None,
                                     fi2010_features=args.fi2010_features if ds == 'fi2010' else None,
                                     tree_values=args.tree_values if fam == 'tree' else None,
-                                    seed=SEED, smoke=bool(args.smoke), host=socket.gethostname(),
+                                    seed=SEED, smoke=bool(args.smoke), timing_run=bool(args.timing_run), host=socket.gethostname(),
                                     versions=versions, time=time.strftime('%Y-%m-%d %H:%M:%S'))
                         if line_key(base) in done:
                             continue
@@ -2132,7 +2149,7 @@ def main():
                                                                    'and the shortest runnable window only')
                         else:
                             task = dict(dataset=ds, task_index=j, model=model, config=cfg)
-                            n_fits = (SMOKE_REFIT_MONTHS if args.smoke else 162) if refit else 1
+                            n_fits = (SMOKE_REFIT_MONTHS if args.smoke or args.timing_run else 162) if refit else 1
                             r = w.run(task, timeout * n_fits)
                         base.update(r)
                         append_line(out, base)

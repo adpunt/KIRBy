@@ -1789,8 +1789,10 @@ def write_crash_table(jsonl, md, rss_limit):
 
 def crash_check(args, versions):
     date = time.strftime('%Y-%m-%d')
-    jsonl = OUT / f'crash_check_{date}.jsonl'
-    md = OUT / f'crash_check_{date}.md'
+    # one file per dataset list, so concurrent server jobs on different datasets never share a file
+    stem = f'crash_check_{date}_' + '_'.join(args.datasets)
+    jsonl = OUT / f'{stem}.jsonl'
+    md = OUT / f'{stem}.md'
     done = set()
     if retry(jsonl.exists):
         for line in retry(jsonl.read_text).splitlines():
@@ -1910,6 +1912,8 @@ def main():
     ap.add_argument('--rss-limit-gb', type=float,
                     help='crash check: a fit whose worker (and children) passes this resident memory is stopped '
                          'and written as needing more memory')
+    ap.add_argument('--out-name', help='output file name in the output folder (default '
+                    'scores_published_split.jsonl); give each concurrent job its own name')
     ap.add_argument('--dry-run', action='store_true',
                     help='print configurations per dataset and model under both --combine values, and LSST hours')
     args = ap.parse_args()
@@ -1950,7 +1954,10 @@ def main():
         ap.error('--max-seconds-per-fit is required; it has no default')
 
     OUT.mkdir(parents=True, exist_ok=True)
-    out = OUT / (f'smoke_{time.strftime("%Y%m%d_%H%M%S")}.jsonl' if args.smoke else f'scores_published_split.jsonl')
+    out = OUT / (args.out_name or (f'smoke_{time.strftime("%Y%m%d_%H%M%S")}.jsonl' if args.smoke else
+                                   'scores_published_split.jsonl'))
+    if not args.smoke and out.name.startswith(('smoke_', 'crash_check_')):
+        ap.error('a scoring run cannot write to a smoke_ or crash_check_ file')
     done = read_done(out)
     print(f'writing {out}; {len(done)} lines already finished', flush=True)
     worker = Worker(args, rss_limit_gb=args.rss_limit_gb)  # --rss-limit-gb also applies to --smoke and scoring runs

@@ -18,6 +18,25 @@ next month, 162 test months (her decision, 2026-12-03). `--validation-share` is 
 option panel, the one dataset with no published validation set. Scores are written to
 `scores_published_split.jsonl` in each score folder.
 
+## Settings she has decided (2026-12-04, her words quoted)
+
+- `--combine cross` ("How model options are combined - cross").
+- Speck: `--speck-n-train 10000000 --speck-n-test 1000000` ("gohr's sizes are good").
+- `--tsfresh-selected-features efficient` ("sure do efficient for now, this is a basic test. make note
+  that this has to be expanded for actual kirby"). **For KIRBy itself, tsfresh selection must be
+  expanded beyond "efficient"; f41's choice is not KIRBy's.**
+- `--tree-values table` ("Tree model values - table").
+- `--fi2010-features`: both 40 and 144, as two runs ("sure run both").
+- `--validation-share 0.2` for the option panel ("yea 0.2 is fine").
+
+Still open: `--max-seconds-per-fit` (she asked for it to be worked out from measured run times and
+the number of fits, spread over several jobs), `--feature-scaling`, `--window-bonds-options`
+(research on published windows for monthly panels under way), the four attention pooling inputs.
+
+Timing: `f41_per_series_model_scores.py --crash-check` and `f41_per_time_step_model_scores.py
+--timing-run` measure seconds on the server without touching the score files. Every concurrent job
+gets its own `--out-name`.
+
 ## 0. Before the server
 
 The three f41 scripts, `f41_server_check.py`, `f41_server_files.txt` and this file are untracked
