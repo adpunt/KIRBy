@@ -1,13 +1,13 @@
 #!/bin/bash
 # Framework experiment f41, per-series scoring run for one dataset and one group of models.
 # Settings she decided 2026-12-04: --combine cross, Gohr's Speck sizes, tsfresh "efficient".
-# The time limit per fit is the last argument (seconds); it has no default.
+# Time limit per fit: 3,600 s (her decision 2026-12-04: "3,600 s per fit time limit").
 # Attention pooling lines are written as "waiting on input" until its four settings are given.
 # A job that hits the Slurm time limit loses nothing: submit the same line again and finished
 # configurations are skipped.
 #
-#   sbatch f41_score_job.sh lsst networks 1800
-#   sbatch f41_score_job.sh lsst others 1800
+#   sbatch f41_score_job.sh lsst networks
+#   sbatch f41_score_job.sh lsst others
 #SBATCH --clusters=htc
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
@@ -27,7 +27,7 @@ mkdir -p "$TMPDIR"
 
 DS=$1
 GROUP=$2
-MAXS=$3
+MAXS=3600
 if [ "$GROUP" = networks ]; then
     MODELS=("DNN, flattened" "MLP (Wang 2017), flattened" "Attention pooling" "FCN" "ResNet" "Gohr ResNet"
             "Inception / InceptionTime" "LITE / LITETime" "LSTM" "GRU" "Transformer")

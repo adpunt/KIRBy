@@ -28,10 +28,23 @@ option panel, the one dataset with no published validation set. Scores are writt
 - `--tree-values table` ("Tree model values - table").
 - `--fi2010-features`: both 40 and 144, as two runs ("sure run both").
 - `--validation-share 0.2` for the option panel ("yea 0.2 is fine").
+- `--max-seconds-per-fit 3600` ("3,600 s per fit time limit"). Option panel: per monthly refit.
+- `--feature-scaling`: both `train_zscore` and `train_robust_zscore_clip3`, as separate runs
+  ("Feature scaling - yea try both"). **For KIRBy itself this is a decision still to be made:
+  whether to scale features at all, and if so which scaling, possibly both. Her words: "make it
+  clear in documentation that this should be a decision - whther to use feature scaling and if so,
+  which (potentially both)". f41 running both is not that decision.**
+- `--window-bonds-options 6 12 36` for corporate bonds and the option panel ("yes" to 6, 12 and 36
+  months for both datasets). Sources: 12 months in the monthly-stock sequence papers (Cong et al.
+  2021; AlphaPortfolio; Chen et al. 2026); 6 months bond momentum (Jostova et al. 2013); 36 months
+  (Bell et al. variable `var`; Heston et al. 2023 option momentum, upper end). No paper runs a
+  sequence model on monthly bond or option returns.
 
-Still open: `--max-seconds-per-fit` (she asked for it to be worked out from measured run times and
-the number of fits, spread over several jobs), `--feature-scaling`, `--window-bonds-options`
-(research on published windows for monthly panels under way), the four attention pooling inputs.
+Still open: the four attention pooling training settings (optimizer, learning rate, epochs, batch
+size); no source publishes them.
+
+Job files: `f41_score_job.sh` (per-series, one dataset and model group per job) and
+`f41_score_job_time_step.sh` (per-time-step, one dataset, scaling and FI-2010 feature count per job).
 
 Timing: `f41_per_series_model_scores.py --crash-check` and `f41_per_time_step_model_scores.py
 --timing-run` measure seconds on the server without touching the score files. Every concurrent job
