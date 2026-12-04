@@ -124,6 +124,17 @@ BENCH = ROOT / 'tests/experiments/benchmarks'
 # layout below it as on the Seagate drive; unset = /Volumes/seagate (the Mac).
 DATA_ROOT = Path(os.environ.get('GRID_DATA_ROOT') or '/Volumes/seagate')
 OUT_ROOT = Path(os.environ.get('GRID_OUT_ROOT') or '/Volumes/seagate')
+
+def gpu_name():
+    """GPU model of this node from nvidia-smi (no CUDA start in this process); 'none' without a GPU."""
+    import subprocess
+    try:
+        out = subprocess.run(['nvidia-smi', '--query-gpu=name', '--format=csv,noheader'], capture_output=True,
+                             text=True, timeout=30).stdout.strip().splitlines()
+        return out[0].strip() if out else 'none'
+    except (OSError, subprocess.SubprocessError):
+        return 'none'
+
 OUT = OUT_ROOT / 'grid_per_series_scores'
 CACHE = OUT / 'dataset_cache'
 TIMING = DATA_ROOT / 'grid_s_timing/seconds_both_20261202_191602.jsonl'
@@ -1926,7 +1937,8 @@ def main():
         import aeon
         import torch
         try:
-            crash_check(args, dict(aeon=aeon.__version__, torch=torch.__version__, python=sys.version.split()[0]))
+            crash_check(args, dict(aeon=aeon.__version__, torch=torch.__version__, python=sys.version.split()[0],
+                                   gpu=gpu_name()))
         except SwapStop as e:
             print('STOPPED:', e, flush=True)
             sys.exit(3)
@@ -1954,7 +1966,7 @@ def main():
     timeout = args.max_seconds_per_fit + KILL_GRACE_S
     import aeon
     import torch
-    versions = dict(aeon=aeon.__version__, torch=torch.__version__, python=sys.version.split()[0])
+    versions = dict(aeon=aeon.__version__, torch=torch.__version__, python=sys.version.split()[0], gpu=gpu_name())
     try:
         for ds in args.datasets:
             print(f'== {ds}: preparing cache', flush=True)

@@ -115,6 +115,17 @@ ROOT = HERE.parents[2]
 # layout below it as on the Seagate drive; unset = /Volumes/seagate (the Mac).
 DATA_ROOT = Path(os.environ.get('GRID_DATA_ROOT') or '/Volumes/seagate')
 OUT_ROOT = Path(os.environ.get('GRID_OUT_ROOT') or '/Volumes/seagate')
+
+def gpu_name():
+    """GPU model of this node from nvidia-smi (no CUDA start in this process); 'none' without a GPU."""
+    import subprocess
+    try:
+        out = subprocess.run(['nvidia-smi', '--query-gpu=name', '--format=csv,noheader'], capture_output=True,
+                             text=True, timeout=30).stdout.strip().splitlines()
+        return out[0].strip() if out else 'none'
+    except (OSError, subprocess.SubprocessError):
+        return 'none'
+
 OUT = OUT_ROOT / 'grid_per_time_step_scores'
 DATA = DATA_ROOT / 'grid_t_data'
 SEED = 42
@@ -2086,7 +2097,7 @@ def main():
     workers = dict(torch=Worker(args), other=Worker(args))
     timeout = args.max_seconds_per_fit + KILL_GRACE_S
     import aeon
-    versions = dict(aeon=aeon.__version__, python=sys.version.split()[0], numpy=np.__version__)
+    versions = dict(aeon=aeon.__version__, python=sys.version.split()[0], numpy=np.__version__, gpu=gpu_name())
     try:
         for ds in args.datasets:
             try:

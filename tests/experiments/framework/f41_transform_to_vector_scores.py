@@ -132,6 +132,18 @@ HERE = Path(__file__).resolve().parent
 # GRID_DATA_ROOT / GRID_OUT_ROOT: the folder holding the inputs / outputs, same
 # layout below it as on the Seagate drive; unset = /Volumes/seagate (the Mac).
 OUT = Path(os.environ.get('GRID_OUT_ROOT') or '/Volumes/seagate') / 'grid_transform_scores'
+
+
+def gpu_name():
+    """GPU model of this node from nvidia-smi (no CUDA start in this process); 'none' without a GPU."""
+    import subprocess
+    try:
+        out = subprocess.run(['nvidia-smi', '--query-gpu=name', '--format=csv,noheader'], capture_output=True,
+                             text=True, timeout=30).stdout.strip().splitlines()
+        return out[0].strip() if out else 'none'
+    except (OSError, subprocess.SubprocessError):
+        return 'none'
+
 DATA = Path(os.environ.get('GRID_DATA_ROOT') or '/Volumes/seagate') / 'grid_t_data'
 SEED = 42
 KILL_GRACE_S = 300
@@ -1159,7 +1171,7 @@ def main():
     import torch
     # plain str: torch.__version__ is a TorchVersion, and unpickling one in a tree worker imports torch,
     # after which a multi-threaded LightGBM fit segfaults (src/kirby/hybrid.py lgbm_n_jobs)
-    versions = dict(aeon=str(aeon.__version__), python=sys.version.split()[0], torch=str(torch.__version__))
+    versions = dict(aeon=str(aeon.__version__), python=sys.version.split()[0], torch=str(torch.__version__), gpu=gpu_name())
     try:
         import tsfresh
         import lightgbm
