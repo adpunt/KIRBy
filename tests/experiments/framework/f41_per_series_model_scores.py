@@ -34,9 +34,7 @@ Inputs she has not decided have no default:
                              then one row changed at a time
     --speck-n-train N / --speck-n-test N   (Speck only; candidates above)
     --max-seconds-per-fit S  a fit past S seconds is written as such
-Four more inputs are needed only by the model that has no source for them:
-    --attention-pooling-optimizer / -lr / -epochs / -batch  (attention pooling
-        has no published setting; without these it writes "waiting_on_input")
+One more input is needed only by the model that has no source for it:
     --tsfresh-selected-features {efficient,comprehensive}  (the bake off redux
         README runs tsfresh + FRESH selection on "efficient"; "tsfresh all" here
         is "comprehensive"; without this input it writes "waiting_on_input")
@@ -61,7 +59,7 @@ training loss (aeon's ModelCheckpoint on "loss"), except: Gohr and the
 Transformer keep the lowest validation loss on a held-out part of the
 published training set (Gohr: 1/11, from his 10^7 training / 10^6 validation pairs;
 Zerveas 2021 Sec. 4: 20%); the DNN is KIRBy's own class (80/20 holdout,
-patience 20); attention pooling keeps the last epoch (no source).
+patience 20); attention pooling copies FCN's training (her decision 2026-12-04).
 Kernel rule (her note): a kernel longer than the series is dropped from a
 layer that has several; a layer with only one kernel keeps it.
 
@@ -375,9 +373,15 @@ MODELS = OrderedDict([
         ('epochs', [('5,000 (R19)', 5000), ('2,000 (aeon)', 2000)]),
         ('batch', [('16 (R19, aeon)', 16), ('64 (tsai)', 64)]),
     ], dict(arch='mlp', layers=[500, 500, 500], select='train_loss', keras=True))),
+    # Attention pooling has no published code or training settings. It copies FCN's training: Adam
+    # 0.001 (Keras eps), learning rate halved after 50 epochs without a fall in training loss (min 1e-4),
+    # 2,000 epochs, the epoch with the lowest training loss kept, Keras weight initialisation, batch 16 or
+    # 64. Her decision 2026-12-04: "Attention pooling - sure copy FCN".
     ('Attention pooling', _net([
         ('heads', [('1', 1), ('4', 4)]),
-    ], dict(arch='attention', select='last', keras=False, needs_inputs=True))),
+        ('batch', [('16 (as FCN: R19, aeon)', 16), ('64 (as FCN: tsai)', 64)]),
+    ], dict(arch='attention', optimizer=dict(ADAM_KERAS, schedule=KERAS_PLATEAU_50), epochs=2000,
+            select='train_loss', keras=True))),
     ('FCN', _net([
         ('kernels', [('8, 5, 3 (W17, R19, aeon)', [8, 5, 3]), ('7, 5, 3 (tsai)', [7, 5, 3])]),
         ('batch', [('16 (R19, aeon)', 16), ('64 (tsai)', 64)]),
@@ -1285,9 +1289,6 @@ def run_one(task, args):
     progress(stage='fit_start', n_train=int(len(tr)), fit_start_t=_now(), force=True)
     t_start = time.perf_counter()
     if fam == 'network':
-        if v.get('needs_inputs'):
-            v['optimizer'] = dict(name=args.attention_pooling_optimizer, lr=args.attention_pooling_lr, schedule=None)
-            v['epochs'], v['batch'] = args.attention_pooling_epochs, args.attention_pooling_batch
         epochs = SMOKE_EPOCHS if args.smoke else v['epochs']
         r['epochs_set'] = epochs
         try:
@@ -1554,8 +1555,6 @@ def _measured_seconds(model, v, M):
         arch = v['arch']
         name = {'mlp': 'MLP (Wang 2017), flattened', 'fcn': 'FCN', 'resnet': 'ResNet',
                 'inception': 'Inception, one network', 'lite': 'LITE, one network'}.get(arch)
-        if arch == 'attention':
-            return None, 'epochs wait on --attention-pooling-epochs'
         if arch == 'gohr':
             name = {1: 'Gohr ResNet, depth 1', 10: 'Gohr ResNet, depth 10'}.get(v['depth'])
         if arch == 'rnn':
@@ -1874,11 +1873,6 @@ def append_line(path, d):
 
 
 def _waiting(model, args):
-    if MODELS[model]['fixed'].get('needs_inputs'):
-        miss = [n for n in ('attention_pooling_optimizer', 'attention_pooling_lr', 'attention_pooling_epochs',
-                            'attention_pooling_batch') if getattr(args, n) is None]
-        if miss:
-            return 'needs --' + ', --'.join(m.replace('_', '-') for m in miss) + ' (no published setting)'
     if MODELS[model]['fixed'].get('transform') == 'tsfresh_selected' and args.tsfresh_selected_features is None:
         return 'needs --tsfresh-selected-features (efficient: bake off redux README; comprehensive: as "tsfresh all")'
     return None
@@ -1897,10 +1891,6 @@ def main():
     ap.add_argument('--max-seconds-per-fit', type=float)
     ap.add_argument('--datasets', nargs='+', default=list(DATASETS), choices=list(DATASETS))
     ap.add_argument('--models', nargs='+', default=list(MODELS), choices=list(MODELS), metavar='MODEL')
-    ap.add_argument('--attention-pooling-optimizer', choices=['adam', 'radam', 'adadelta', 'sgd'])
-    ap.add_argument('--attention-pooling-lr', type=float)
-    ap.add_argument('--attention-pooling-epochs', type=int)
-    ap.add_argument('--attention-pooling-batch', type=int)
     ap.add_argument('--tsfresh-selected-features', choices=['efficient', 'comprehensive'])
     ap.add_argument('--smoke', action='store_true',
                     help=f'LSST, {SMOKE_N} random series with their published train/test labels, '

@@ -2,7 +2,7 @@
 # Framework experiment f41, per-series scoring run for one dataset and one group of models.
 # Settings she decided 2026-12-04: --combine cross, Gohr's Speck sizes, tsfresh "efficient".
 # Time limit per fit: 3,600 s (her decision 2026-12-04: "3,600 s per fit time limit").
-# Attention pooling lines are written as "waiting on input" until its four settings are given.
+# Attention pooling copies FCN's training settings (her decision 2026-12-04).
 # A job that hits the Slurm time limit loses nothing: submit the same line again and finished
 # configurations are skipped.
 #

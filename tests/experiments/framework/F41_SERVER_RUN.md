@@ -40,8 +40,13 @@ option panel, the one dataset with no published validation set. Scores are writt
   (Bell et al. variable `var`; Heston et al. 2023 option momentum, upper end). No paper runs a
   sequence model on monthly bond or option returns.
 
-Still open: the four attention pooling training settings (optimizer, learning rate, epochs, batch
-size); no source publishes them.
+- Attention pooling copies FCN's training settings ("Attention pooling - sure copy FCN"): Adam 0.001,
+  learning rate halved after 50 epochs without a fall in training loss (minimum 0.0001), 2,000 epochs,
+  the epoch with the lowest training loss kept, batch 16 or 64. No source publishes attention
+  pooling's own settings.
+
+Nothing is queued. Her words, 2026-12-04: "I don't feel confiednt queing up the FINAL set of
+framework experiments before the main set of implementation changes".
 
 Job files: `f41_score_job.sh` (per-series, one dataset and model group per job) and
 `f41_score_job_time_step.sh` (per-time-step, one dataset, scaling and FI-2010 feature count per job).

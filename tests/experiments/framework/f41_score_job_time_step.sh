@@ -4,7 +4,7 @@
 # --combine cross, --tree-values table, 3,600 s per fit (option panel: per monthly refit),
 # --validation-share 0.2 (option panel), windows of 6, 12 and 36 months (bonds, option panel),
 # FI-2010 at 40 and at 144 features, and both feature scalings.
-# Attention pooling lines are written as "waiting on input" until its four settings are given.
+# Attention pooling copies FCN's training settings (her decision 2026-12-04).
 # A job that hits the Slurm time limit loses nothing: submit the same line again and finished
 # configurations are skipped.
 #

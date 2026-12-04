@@ -63,8 +63,7 @@ Needed only where they are used:
     --fi2010-features {40,144}   FI-2010 features 1-40 or all 144 (sources use both)
     --window-bonds-options N...  window lengths (months) for corporate bonds and
                                  the option panel; the sources give none
-    --attention-pooling-optimizer / -lr / -epochs / -batch  (attention pooling
-        has no published setting; without these it writes "waiting_on_input")
+Attention pooling copies FCN's training settings (her decision 2026-12-04).
 
 One JSON line per (dataset, task, model, configuration), in
 /Volumes/seagate/grid_per_time_step_scores/scores_published_split.jsonl. A rerun skips
@@ -1438,10 +1437,6 @@ def _run_split(task, args, P, fd):
         else:
             ps = per_series()
             pv = dict(v)
-            if pv.get('needs_inputs'):
-                pv['optimizer'] = dict(name=args.attention_pooling_optimizer, lr=args.attention_pooling_lr,
-                                       schedule=None)
-                pv['epochs'], pv['batch'] = args.attention_pooling_epochs, args.attention_pooling_batch
             net_v = {k: x for k, x in pv.items()}
             members = pv.get('networks in ensemble', 1)
             layout, out_kind = 'NFT', 'logits' if task_kind == 'classification' else 'reg'
@@ -1964,8 +1959,6 @@ def dry_run(args):
                             totals.setdefault((ds, mode), [0, 0])
                             totals[(ds, mode)][0] += len(cfgs) * ntask
                             totals[(ds, mode)][1] += sk * ntask
-                    if T_MODELS[model]['family'] == 'psnet' and T_MODELS[model]['ps_model'] == 'Attention pooling':
-                        notes.add('waits on --attention-pooling-* (no published setting)')
                     dsl = f'{ds}[{feats} features]' if feats else ds
                     print(f'{dsl:22} {name:42} {ntask:>5} {cells[0]:>7} {cells[1]:>5} {cells[2]:>7} {cells[3]:>5}  '
                           f'{"; ".join(sorted(notes))}')
@@ -2011,11 +2004,6 @@ def append_line(path, d):
 
 def _waiting(model, v, args):
     spec = T_MODELS[model]
-    if spec['family'] == 'psnet' and spec['ps_model'] == 'Attention pooling':
-        miss = [n for n in ('attention_pooling_optimizer', 'attention_pooling_lr', 'attention_pooling_epochs',
-                            'attention_pooling_batch') if getattr(args, n) is None]
-        if miss:
-            return 'needs --' + ', --'.join(m.replace('_', '-') for m in miss) + ' (no published setting)'
     if v.get('window (last N steps)', 0) is None or v.get('window', 0) is None:
         return 'needs --window-bonds-options (the sources give no window for bonds and options)'
     return None
@@ -2037,10 +2025,6 @@ def main():
     ap.add_argument('--datasets', nargs='+', default=list(DATASETS), choices=list(DATASETS))
     ap.add_argument('--models', nargs='+', default=list(T_MODELS), choices=list(T_MODELS), metavar='MODEL')
     ap.add_argument('--tasks', nargs='+', type=int, help='task indices to run (all if not given)')
-    ap.add_argument('--attention-pooling-optimizer', choices=['adam', 'radam', 'adadelta', 'sgd'])
-    ap.add_argument('--attention-pooling-lr', type=float)
-    ap.add_argument('--attention-pooling-epochs', type=int)
-    ap.add_argument('--attention-pooling-batch', type=int)
     ap.add_argument('--smoke', action='store_true',
                     help=f'published split, first task, <= {SMOKE_TRAIN} training and {SMOKE_TEST} test '
                          f'samples (option_panel: first {SMOKE_REFIT_MONTHS} test months), {SMOKE_EPOCHS} epoch, {SMOKE_TREES} trees (default dataset fi2010)')
