@@ -137,7 +137,7 @@ One row is one TBD. "Candidate table" means the table she needs in order to choo
 |---|---|---|---|
 | TBD1 | the set of coefficients | — | DECIDED 2026-11-04: manhattan, cosine, minkowski p=0.5, tanimoto, dice |
 | TBD2 | the set of representations | twelve candidates, ten numbers each | DECIDED 2026-12-03: her five hybrids, below |
-| TBD3 | the similarity cutoff and its scope | 14 cutoffs x 3 scopes | BLOCKED, see the loop below |
+| TBD3 | the similarity cutoff and its scope | 14 cutoffs x 3 scopes | SWEEPS, nothing halts: read off the run's own table, checked 2026-12-04 |
 | TBD4 | MoleculeACE's own cutoff | — | DECIDED 2026-11-06: 0.90 |
 | TBD5 | the hybrid overlap cutoff | 14 cutoffs and 7 shares of pairs | CLOSED by her 2026-12-01: both forms sweep on her four datasets and the code picks neither |
 | TBD6 | the cliff share | nine shares, one score each | DECIDED 2026-12-04: 25, 35 and 45 per cent |
@@ -262,6 +262,20 @@ the gap moved. On the 15 targets with representations, her best definition reach
 of 0.441 to 0.673, and its best share is 30 to 45 per cent on 14 of the 15 and 5 per cent on
 CHEMBL4203_Ki. Script for both readings: `scratchpad/cliff_tbd6/per_target.py` (not yet
 written to disk; the numbers were computed inline this session).
+
+### ⛔ TBD3 DOES NOT HALT A RUN. Checked in the code on 2026-12-04.
+
+`CLIFF_SETTINGS.json` holds `"similarity_cutoffs": "all"` and `"cutoff_scope": "all"`. A unit
+refuses to start only on a setting whose stored value is `null` (`settings.unset`), so neither
+of TBD3's two settings holds anything up. All 14 cutoffs, 0.30 to 0.95, run on every dataset.
+
+`settings.py` says of `cutoff_scope`: "Recorded only: every cutoff runs on every dataset either
+way, and which of the three the numbers support is read off the result". So global, per domain
+and per dataset are told apart afterwards from the per-dataset numbers, not by choosing first.
+
+That is the same form in which she closed TBD5 on 2026-12-01: both forms sweep, the code picks
+neither, and the single number for the paper is read off the run's own table. Whether TBD3 is
+recorded closed in that same form is hers to say; nothing in the code waits on it.
 
 ### ⛔ TBD3 has no entry point as this file is written
 
