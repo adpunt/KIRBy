@@ -2084,6 +2084,21 @@ THE SETTINGS. Map all of them against the results before going deep on any one.
 - Everything in AC_GRID_TEST_PLAN.md section N7 under "In the grid review". Those include what the
   cliff sweep adds: the kNN and binary hybrids as neighbor spaces or as inputs of configurations, and
   Tanimoto and Dice as neighbor distances.
+- ⛔ THE ONE IMPLEMENTATION CHANGE THIS CHAT OWNS, found 2026-12-03 and not built. TBD2 closed
+  on 2026-12-03 with five hybrids, and three of the five cannot be reached from
+  tests/experiments/noise/. The swept neighbour spaces come from similarity_space.HYBRID_SPACES,
+  which names hybrid, hybrid__general2, hybrid_similarity and hybrid__distance1. Her other three
+  are hybrid_bits__similarity and the two hybrid_counts__<model>, built by
+  definitions.restricted_hybrids in the cliff code from a search restricted to the dataset's 0/1
+  representations, or those and the count ones. n07.fold_similarity_spaces builds a space from a
+  recipe in the stored search pool, and that pool holds only searches over the whole
+  representation list. So the two sides differ in two ways: a different input list for the
+  search, and a different place the winning recipe is kept. Adding the three names to
+  HYBRID_SPACES alone would make every setting that asks for them come back unavailable, so the
+  list and the recipe source change together. Her words, 2026-12-04: "the whole point of this AC
+  grid noise plan is an implementation change plan right? So this should be changed?" The cost in
+  precompute time is not measured. Prompt 2 left this under DO NOT DECIDE as "which hybrids join
+  the neighbor settings", so it is this chat's to build.
 
 WHAT TO READ.
 - ~/Documents/ch7_noise_methods_audit.html section #s6, her two lists of methods that raised the
@@ -2097,7 +2112,11 @@ WHAT TO READ.
 - PAPER_3_OUTLINE.md, Methods, "What counts as a method having raised the score", for her
   definition and the two checks that support it.
 - The timing in AC_GRID_TEST_PLAN.md section N6, plus any new logs she gives you.
-- The cliff results Prompt 1 produced, and what she decided from them.
+- The cliff results Prompt 1 produced, and what she decided from them. As of 2026-12-04 those
+  are: TBD1 five coefficients; TBD2 the two base representations, ecfp4 and five hybrids; TBD4
+  0.90; TBD5 closed as a form of test; TBD6 25, 35 and 45 per cent; TBD7 true and measured. TBD3
+  halts nothing and is read off the run's own per-dataset table.
+- PAPER_3_NOISE_EXPERIMENTS.md section 3, "WHAT TO WATCH WHEN THE EXPERIMENTS LEDGER RUNS".
 
 HOW.
 - "Worked" means raised the top score. Shuffled detector scores and QM9 support it and do not sort

@@ -113,6 +113,36 @@ to the cliff grid." Comes next, after this document. Related, in `AC_GRID_TEST_P
 - Its `cliff_aware_cleanup` waits on the best detector and best cleanup from these noise
   results.
 
+### ⛔ WHAT TO WATCH WHEN THE EXPERIMENTS LEDGER RUNS (Adelaide, 2026-12-04)
+
+Her words: "I'll just add it in as a note for myself when experiments ledger is running".
+Three settings of the activity-cliff study are decided and one is answered only after the run.
+
+**TBD6, the share of molecules a moved gap aims at. DECIDED.** Her words: "A range of a few.
+Three values.", then "okay thats good, set that". `target_cliff_shares` in
+`tests/experiments/cliffs/CLIFF_SETTINGS.json` holds 25, 35 and 45 per cent. Any run started
+before 2026-12-04 was submitted under all nine shares and sweeps six she did not pick.
+
+**TBD3, the similarity cutoff and its scope. NOT CHOSEN BEFORE THE RUN.** `similarity_cutoffs`
+and `cutoff_scope` both hold `"all"`, and a unit refuses to start only on a `null`, so nothing
+halts and all 14 cutoffs, 0.30 to 0.95, run on every dataset. `settings.py` says of the scope:
+"Recorded only: every cutoff runs on every dataset either way, and which of the three the
+numbers support is read off the result". So the cutoff and whether one cutoff serves every
+dataset are read off the run's own per-dataset table, the way TBD5 was closed on 2026-12-01.
+
+**TBD2, the set of representations. DECIDED, and three of its members are not yet reachable
+here.** The set is the two base representations, ecfp4, and five hybrids
+(`AC_GRID_TEST_PLAN.md`, "TBD2, which representations"). The swept neighbour spaces come from
+`similarity_space.HYBRID_SPACES`, which names `hybrid`, `hybrid__general2`,
+`hybrid_similarity` and `hybrid__distance1`. Two of her five are in that list. The other three
+are `hybrid_bits__similarity` and the two `hybrid_counts__<model>`, built by
+`definitions.restricted_hybrids` in the cliff code from a search restricted to the dataset's
+0/1 representations, or those and the count ones. The noise code builds a neighbour space from
+a recipe in the stored search pool, and that pool holds only searches over the whole
+representation list. So the two sides differ in two ways: a different input list for the
+search, and a different place the winning recipe is kept. Until that is built, a noise
+experiment reaches two of her five.
+
 ### The similarity evaluation tables wait on this run (Adelaide, 2026-12-03)
 
 Her words: "based on other results, I'll need to select a noise detection/cleanup method from
