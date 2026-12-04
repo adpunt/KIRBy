@@ -147,6 +147,7 @@ def gpu_name():
 DATA = Path(os.environ.get('GRID_DATA_ROOT') or '/Volumes/seagate') / 'grid_t_data'
 SEED = 42
 KILL_GRACE_S = 300
+JOB_MARGIN_S = 1800   # --job-hours: the last 30 minutes are kept free for the final step's overrun
 CHUNK_BYTES = 256 * 2 ** 20          # one chunk of windows, float64, before the transformation
 
 SMOKE_N_S = 150                       # per-series: seeded samples per dataset
@@ -792,6 +793,8 @@ def worker_loop(conn, args):
         if msg is None:
             return
         stage, task, tmeta = msg
+        if task.get('box'):                  # --job-hours: this step's share of the job's remaining time
+            args.max_seconds_per_fit = task['box']
         try:
             r = run_transform(task, args) if stage == 'transform' else run_fit(task, args, tmeta)
         except Exception as e:  # noqa: BLE001  written to the line, never hidden
@@ -1111,7 +1114,11 @@ def main():
     ap.add_argument('--speck-n-train', type=int, help='Speck training pairs per round count; no default '
                     '(candidates: f41_per_series_model_scores.py --help)')
     ap.add_argument('--speck-n-test', type=int, help='Speck test pairs per round count; no default')
-    ap.add_argument('--max-seconds-per-fit', type=float, help='per transformation or fit; option_panel: per month')
+    ap.add_argument('--max-seconds-per-fit', type=float, help='smoke only; scoring runs use --job-hours')
+    ap.add_argument('--job-hours', type=float,
+                    help='the whole job finishes within this many hours: every transformation and fit is stopped '
+                         'at the time left divided by the steps left. Her decision 2026-12-04: no per-fit limit, '
+                         'a budget per job')
     ap.add_argument('--window-bonds-options', type=int, nargs='+')
     ap.add_argument('--target-lags', type=int, nargs='+')
     ap.add_argument('--feature-scaling', choices=['train_zscore', 'train_robust_zscore_clip3'])
@@ -1150,8 +1157,10 @@ def main():
     if args.smoke:
         args.max_seconds_per_fit = args.max_seconds_per_fit or SMOKE_BOX
     missing = []
+    if args.job_hours is not None:
+        args.max_seconds_per_fit = args.job_hours * 3600   # replaced step by step in the loop below
     if not args.max_seconds_per_fit:
-        missing.append('--max-seconds-per-fit')
+        missing.append('--job-hours')
     if 'tsfresh_selected' in args.transformations and not args.tsfresh_selected_features:
         missing.append('--tsfresh-selected-features')
     for ds in args.datasets:
@@ -1182,6 +1191,17 @@ def main():
         pass
     workers = dict(transform=Worker(args, 'transform'), tree=Worker(args, 'tree'), dnn=Worker(args, 'dnn'))
     box = args.max_seconds_per_fit
+    deadline = time.time() + args.job_hours * 3600 - JOB_MARGIN_S if args.job_hours is not None else None
+    def _key(g_, m_):
+        return line_key(dict(g_, tsfresh_selected_features=args.tsfresh_selected_features
+                             if g_['transformation'] == 'tsfresh_selected' else None,
+                             fi2010_features=args.fi2010_features if base_of(g_['dataset']) == 'fi2010' else None,
+                             smoke=bool(args.smoke), model=m_))
+
+    n_left = sum(1 for g_ in groups for m in args.models if _key(g_, m) not in done)
+    if deadline is not None:
+        print(f'{n_left} fits (plus their transformations) to run within {args.job_hours} hours; each step gets '
+              f'the time left divided by the steps left', flush=True)
     try:
         for gi, g in enumerate(groups):
             base = dict(g, tsfresh_selected_features=args.tsfresh_selected_features if g['transformation'] ==
@@ -1193,6 +1213,12 @@ def main():
                 continue
             t0 = time.time()
             n_fits = (2 if args.smoke else 162) if g['split'] == 'authors_monthly_refit' else 1
+            if deadline is not None:
+                # one transformation plus this group's fits; each step gets an equal share of the time left
+                n_steps = n_left + sum(1 for g2 in groups[gi:] if any(
+                    _key(g2, m2) not in done for m2 in args.models))
+                box = max((deadline - time.time()) / max(n_steps, 1), 1.0) / n_fits
+                g = dict(g, box=box)
             tmeta = workers['transform'].run(('transform', g, None), (box + KILL_GRACE_S) * n_fits)
             tmeta.setdefault('transform_seconds_train', None)
             print(f"[{gi + 1}/{len(groups)}] {g['dataset']} task{g['task_index']} {g['transformation']} "
@@ -1215,7 +1241,13 @@ def main():
                     append_line(path, line)
                     continue
                 w = workers['dnn' if m == 'dnn' else 'tree']
-                r = w.run(('fit', dict(base, model=m), tmeta), (box + KILL_GRACE_S) * n_fits)
+                if deadline is not None:
+                    n_steps = n_left + sum(1 for g2 in groups[gi + 1:] if any(
+                        _key(g2, m2) not in done for m2 in args.models))
+                    box = max((deadline - time.time()) / max(n_steps, 1), 1.0) / n_fits
+                    line['time_box_s'] = box * n_fits
+                n_left -= 1
+                r = w.run(('fit', dict(base, model=m, box=box), tmeta), (box + KILL_GRACE_S) * n_fits)
                 line.update(r)
                 line['stage'] = 'model'
                 append_line(path, line)

@@ -130,6 +130,7 @@ OUT = OUT_ROOT / 'grid_per_time_step_scores'
 DATA = DATA_ROOT / 'grid_t_data'
 SEED = 42
 KILL_GRACE_S = 300
+JOB_MARGIN_S = 1800   # --job-hours: the last 30 minutes are kept free for the final fit's overrun
 PER_SERIES = HERE / 'f41_per_series_model_scores.py'
 
 FI_SRC = DATA_ROOT / 'finance_intake_sources/fi2010'
@@ -1302,6 +1303,8 @@ _CAPTURE = {'on': False, 'parts': []}
 
 def run_one(task, args):
     ds, j = task['dataset'], task['task_index']
+    if task.get('box'):                      # --job-hours: this fit's share of the job's remaining time
+        args.max_seconds_per_fit = task['box']
     P = get_panel(ds, args)
     if ds != 'option_panel':
         return _run_split(task, args, P, get_split(P, j))
@@ -2025,7 +2028,12 @@ def main():
     ap.add_argument('--combine', choices=['cross', 'one_at_a_time'])
     ap.add_argument('--folds', type=int, help='removed: every dataset is scored once on its published '
                     'train/test split (her decision 2026-12-03); giving --folds is an error')
-    ap.add_argument('--max-seconds-per-fit', type=float, help='per fit; for option_panel per monthly refit')
+    ap.add_argument('--max-seconds-per-fit', type=float,
+                    help='smoke and --timing-run only; scoring runs use --job-hours')
+    ap.add_argument('--job-hours', type=float,
+                    help='the whole job finishes within this many hours: every fit is stopped at the time left '
+                         'divided by the fits left (option panel: split over its monthly refits). Her decision '
+                         '2026-12-04: no per-fit limit, a budget per job')
     ap.add_argument('--tree-values', choices=['table', 'kirby_defaults'])
     ap.add_argument('--validation-share', type=float,
                     help='option_panel only (no published validation set); no default. Every other dataset '
@@ -2070,6 +2078,10 @@ def main():
                        ('window_bonds_options', [6])):
             if getattr(args, k) is None:
                 setattr(args, k, val)
+    if args.job_hours is not None:
+        args.max_seconds_per_fit = args.job_hours * 3600   # replaced fit by fit in the loop below
+    elif not (args.smoke or args.timing_run):
+        ap.error('--job-hours is required (the whole job finishes within this many hours)')
     for name in ('max_seconds_per_fit', 'tree_values', 'feature_scaling'):
         if getattr(args, name) is None:
             ap.error(f'--{name.replace("_", "-")} is required; it has no default')
@@ -2099,63 +2111,84 @@ def main():
     import aeon
     versions = dict(aeon=aeon.__version__, python=sys.version.split()[0], numpy=np.__version__, gpu=gpu_name())
     try:
-        for ds in args.datasets:
-            try:
-                tnames = task_names(ds)
-            except OSError as e:
-                print(f'== {ds}: folder not readable ({e}); nothing written', flush=True)
-                continue
-            tasks = args.tasks if args.tasks is not None else range(len(tnames))
-            F = int(args.fi2010_features) if ds == 'fi2010' else (40 if ds == 'lobench' else 0)
-            for j in tasks:
-                for model in args.models:
-                    rows, why = model_rows(model, ds, args, ps)
-                    if rows is None:
-                        continue
-                    fam = T_MODELS[model]['family']
-                    w = workers['torch' if fam in TORCH_FAMILIES else 'other']
-                    for cfg in expand(rows, args.combine):
-                        cid = config_id(cfg)
-                        v = resolve(model, rows, cfg)
-                        refit = ds == 'option_panel'
-                        base = dict(dataset=ds, task=tnames[j], task_index=j, model=model, family=fam,
-                                    source=T_MODELS[model]['source'], config=cfg, config_id=cid,
-                                    values=v, split_rule='authors_monthly_refit' if refit else 'published',
-                                    combine_when_run=args.combine,
-                                    feature_scaling=args.feature_scaling,
-                                    validation_share=args.validation_share if refit else None,
-                                    fi2010_features=args.fi2010_features if ds == 'fi2010' else None,
-                                    tree_values=args.tree_values if fam == 'tree' else None,
-                                    seed=SEED, smoke=bool(args.smoke), timing_run=bool(args.timing_run), host=socket.gethostname(),
-                                    versions=versions, time=time.strftime('%Y-%m-%d %H:%M:%S'))
-                        if line_key(base) in done:
+        n_left = 0
+        t_job = time.time()
+        deadline = t_job + args.job_hours * 3600 - JOB_MARGIN_S if args.job_hours is not None else None
+        # --job-hours: a first pass counts the fits still to run, the second runs them
+        for counting in ((True, False) if deadline is not None else (False,)):
+            if not counting and deadline is not None:
+                print(f'{n_left} fits to run within {args.job_hours} hours; each fit gets the time left divided '
+                      f'by the fits left', flush=True)
+            for ds in args.datasets:
+                try:
+                    tnames = task_names(ds)
+                except OSError as e:
+                    print(f'== {ds}: folder not readable ({e}); nothing written', flush=True)
+                    continue
+                tasks = args.tasks if args.tasks is not None else range(len(tnames))
+                F = int(args.fi2010_features) if ds == 'fi2010' else (40 if ds == 'lobench' else 0)
+                for j in tasks:
+                    for model in args.models:
+                        rows, why = model_rows(model, ds, args, ps)
+                        if rows is None:
                             continue
-                        wait = _waiting(model, v, args)
-                        sk = skip_reason(model, v, ds, F)
-                        if wait:
-                            r = dict(status='waiting_on_input', waiting_on=wait)
-                        elif sk:
-                            r = dict(status='skipped', skip_reason=sk)
-                        elif args.smoke and fam == 'interval' and v['window (last N steps)'] not in (
-                                rows['window (last N steps)'][0][1],
-                                min(o[1] for o in rows['window (last N steps)'] if not skip_reason(
-                                    model, dict(v, **{'window (last N steps)': o[1]}), ds, F))):
-                            r = dict(status='skipped', skip_reason='smoke: interval models run on the first '
-                                                                   'and the shortest runnable window only')
-                        else:
-                            task = dict(dataset=ds, task_index=j, model=model, config=cfg)
-                            n_fits = (SMOKE_REFIT_MONTHS if args.smoke or args.timing_run else 162) if refit else 1
-                            r = w.run(task, timeout * n_fits)
-                        base.update(r)
-                        append_line(out, base)
-                        sc = base.get('scores') or {}
-                        main_score = sc.get('balanced_accuracy', sc.get('spearman_rho'))
-                        print(f"{ds} | t{j} | {model} | {cid[:90]} | {base['status']} | train "
-                              f"{base.get('n_train')} val {base.get('n_validation')} test {base.get('n_test')} | fit "
-                              f"{base.get('fit_seconds') or 0:.1f} s | {main_score} "
-                              f"{('| ' + base.get('error', '')[:200]) if base['status'] == 'error' else ''}"
-                              f"{('| ' + base.get('skip_reason', '')[:120]) if base['status'] == 'skipped' else ''}",
-                              flush=True)
+                        fam = T_MODELS[model]['family']
+                        w = workers['torch' if fam in TORCH_FAMILIES else 'other']
+                        for cfg in expand(rows, args.combine):
+                            cid = config_id(cfg)
+                            v = resolve(model, rows, cfg)
+                            refit = ds == 'option_panel'
+                            base = dict(dataset=ds, task=tnames[j], task_index=j, model=model, family=fam,
+                                        source=T_MODELS[model]['source'], config=cfg, config_id=cid,
+                                        values=v, split_rule='authors_monthly_refit' if refit else 'published',
+                                        combine_when_run=args.combine,
+                                        feature_scaling=args.feature_scaling,
+                                        validation_share=args.validation_share if refit else None,
+                                        fi2010_features=args.fi2010_features if ds == 'fi2010' else None,
+                                        tree_values=args.tree_values if fam == 'tree' else None,
+                                        seed=SEED, smoke=bool(args.smoke), timing_run=bool(args.timing_run), host=socket.gethostname(),
+                                        versions=versions, time=time.strftime('%Y-%m-%d %H:%M:%S'))
+                            if line_key(base) in done:
+                                continue
+                            wait = _waiting(model, v, args)
+                            sk = skip_reason(model, v, ds, F)
+                            if wait:
+                                r = dict(status='waiting_on_input', waiting_on=wait)
+                            elif sk:
+                                r = dict(status='skipped', skip_reason=sk)
+                            elif args.smoke and fam == 'interval' and v['window (last N steps)'] not in (
+                                    rows['window (last N steps)'][0][1],
+                                    min(o[1] for o in rows['window (last N steps)'] if not skip_reason(
+                                        model, dict(v, **{'window (last N steps)': o[1]}), ds, F))):
+                                r = dict(status='skipped', skip_reason='smoke: interval models run on the first '
+                                                                       'and the shortest runnable window only')
+                            else:
+                                task = dict(dataset=ds, task_index=j, model=model, config=cfg)
+                                n_fits = (SMOKE_REFIT_MONTHS if args.smoke or args.timing_run else 162) if refit else 1
+                                if counting:
+                                    n_left += 1
+                                    continue
+                                if deadline is not None:
+                                    # this fit's share of the job's remaining time (option panel: split over
+                                    # its monthly refits); fast fits leave theirs to later fits
+                                    share = max((deadline - time.time()) / max(n_left, 1), 1.0)
+                                    task['box'] = share / n_fits
+                                    timeout = task['box'] + KILL_GRACE_S
+                                    base['time_box_s'] = share
+                                n_left -= 1
+                                r = w.run(task, timeout * n_fits)
+                            if counting:
+                                continue
+                            base.update(r)
+                            append_line(out, base)
+                            sc = base.get('scores') or {}
+                            main_score = sc.get('balanced_accuracy', sc.get('spearman_rho'))
+                            print(f"{ds} | t{j} | {model} | {cid[:90]} | {base['status']} | train "
+                                  f"{base.get('n_train')} val {base.get('n_validation')} test {base.get('n_test')} | fit "
+                                  f"{base.get('fit_seconds') or 0:.1f} s | {main_score} "
+                                  f"{('| ' + base.get('error', '')[:200]) if base['status'] == 'error' else ''}"
+                                  f"{('| ' + base.get('skip_reason', '')[:120]) if base['status'] == 'skipped' else ''}",
+                                  flush=True)
     finally:
         for w in workers.values():
             w.stop()

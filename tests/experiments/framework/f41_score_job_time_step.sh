@@ -1,12 +1,11 @@
 #!/bin/bash
 # Framework experiment f41, per-time-step scoring run for one dataset, one feature scaling and
 # (FI-2010 only) one feature count. Settings she decided 2026-12-04, quoted in F41_SERVER_RUN.md:
-# --combine cross, --tree-values table, 3,600 s per fit (option panel: per monthly refit),
+# --combine cross, --tree-values table, a 47-hour budget per job (no per-fit limit),
 # --validation-share 0.2 (option panel), windows of 6, 12 and 36 months (bonds, option panel),
 # FI-2010 at 40 and at 144 features, and both feature scalings.
 # Attention pooling copies FCN's training settings (her decision 2026-12-04).
-# A job that hits the Slurm time limit loses nothing: submit the same line again and finished
-# configurations are skipped.
+# Submitting the same line again skips finished configurations.
 #
 #   sbatch f41_score_job_time_step.sh lobench train_zscore
 #   sbatch f41_score_job_time_step.sh fi2010 train_robust_zscore_clip3 144
@@ -14,7 +13,7 @@
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G
-#SBATCH --time=24:00:00
+#SBATCH --time=48:00:00
 #SBATCH --output=/data/stat-ecr/scat9264/grid_out/f41_score_time_step_%j.out
 
 set -u
@@ -35,7 +34,7 @@ NAME="scores_${DS}_${SCALING}"
 [ "$DS" = fi2010 ] && NAME="${NAME}_${FEAT}features"
 echo "host $(hostname)  start $(date)  dataset $DS  scaling $SCALING  fi2010 features $FEAT"
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
-$PY f41_per_time_step_model_scores.py --combine cross --max-seconds-per-fit 3600 --datasets "$DS" \
+$PY f41_per_time_step_model_scores.py --combine cross --job-hours 47 --datasets "$DS" \
     --tree-values table --feature-scaling "$SCALING" --fi2010-features "$FEAT" \
     --validation-share 0.2 --window-bonds-options 6 12 36 --out-name "${NAME}.jsonl"
 echo "end $(date)"

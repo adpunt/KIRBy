@@ -28,7 +28,11 @@ option panel, the one dataset with no published validation set. Scores are writt
 - `--tree-values table` ("Tree model values - table").
 - `--fi2010-features`: both 40 and 144, as two runs ("sure run both").
 - `--validation-share 0.2` for the option panel ("yea 0.2 is fine").
-- `--max-seconds-per-fit 3600` ("3,600 s per fit time limit"). Option panel: per monthly refit.
+- No per-fit time limit: `--job-hours 47` per job, Slurm `--time=48:00:00` ("give every job a 48-hour
+  budget instead of a fixed limit per fit. - sure, get rid of per fit time limits", 2026-12-04; this
+  replaces her earlier "3,600 s per fit time limit"). Each fit is stopped at the time the job has left
+  divided by the fits it has left, so fast fits leave their time to slow ones; the last 30 minutes
+  are kept free. Option panel: a fit's share is split over its 162 monthly refits.
 - `--feature-scaling`: both `train_zscore` and `train_robust_zscore_clip3`, as separate runs
   ("Feature scaling - yea try both"). **For KIRBy itself this is a decision still to be made:
   whether to scale features at all, and if so which scaling, possibly both. Her words: "make it

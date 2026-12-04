@@ -140,6 +140,7 @@ CACHE = OUT / 'dataset_cache'
 TIMING = DATA_ROOT / 'grid_s_timing/seconds_both_20261202_191602.jsonl'
 SEED = 42
 KILL_GRACE_S = 300
+JOB_MARGIN_S = 1800   # --job-hours: the last 30 minutes are kept free for the final fit's overrun
 SMOKE_N, SMOKE_EPOCHS, SMOKE_TREES, SMOKE_BOX = 300, 1, 5, 300
 # --speck-n-train / --speck-n-test candidates (no default; printed in --help)
 SPECK_SIZE_CANDIDATES = ('10**6 (b11_speck_published.py --n-train / --n-test defaults)',
@@ -1281,6 +1282,8 @@ def run_one(task, args):
     """One (dataset, model, configuration) on the published split. Returns the result line."""
     import torch
     ds, model, cfg = task['dataset'], task['model'], task['config']
+    if task.get('box'):                      # --job-hours: this fit's share of the job's remaining time
+        args.max_seconds_per_fit = task['box']
     spec = MODELS[model]
     v = resolve(model, cfg)
     name = cache_name(ds, args)
@@ -1899,7 +1902,10 @@ def main():
                          + '; '.join(SPECK_SIZE_CANDIDATES))
     ap.add_argument('--speck-n-test', type=int,
                     help='Speck test pairs per round count; no default (both candidates above give 10**6)')
-    ap.add_argument('--max-seconds-per-fit', type=float)
+    ap.add_argument('--max-seconds-per-fit', type=float, help=argparse.SUPPRESS)   # smoke only; see --job-hours
+    ap.add_argument('--job-hours', type=float,
+                    help='the whole job finishes within this many hours: every fit is stopped at the time left '
+                         'divided by the fits left (her decision 2026-12-04: no per-fit limit, a budget per job)')
     ap.add_argument('--datasets', nargs='+', default=list(DATASETS), choices=list(DATASETS))
     ap.add_argument('--models', nargs='+', default=list(MODELS), choices=list(MODELS), metavar='MODEL')
     ap.add_argument('--tsfresh-selected-features', choices=['efficient', 'comprehensive'])
@@ -1952,8 +1958,10 @@ def main():
         if args.max_seconds_per_fit is None:
             args.max_seconds_per_fit = SMOKE_BOX
     check_speck()
-    if args.max_seconds_per_fit is None:
-        ap.error('--max-seconds-per-fit is required; it has no default')
+    if args.job_hours is None and not args.smoke:
+        ap.error('--job-hours is required (the whole job finishes within this many hours)')
+    if args.job_hours is not None:
+        args.max_seconds_per_fit = args.job_hours * 3600   # replaced fit by fit below
 
     OUT.mkdir(parents=True, exist_ok=True)
     out = OUT / (args.out_name or (f'smoke_{time.strftime("%Y%m%d_%H%M%S")}.jsonl' if args.smoke else
@@ -1967,14 +1975,26 @@ def main():
     import aeon
     import torch
     versions = dict(aeon=aeon.__version__, torch=torch.__version__, python=sys.version.split()[0], gpu=gpu_name())
+    t_job = time.time()
+    deadline = t_job + args.job_hours * 3600 - JOB_MARGIN_S if args.job_hours is not None else None
     try:
+        sids = {}
         for ds in args.datasets:
             print(f'== {ds}: preparing cache', flush=True)
             prepare_dataset(ds, args)
-            sid = split_id(ds, args)
+            sids[ds] = split_id(ds, args)
             it = retry(np.load, cache_paths(cache_name(ds, args))[2])
             print(f'   published split: {int(it.sum()):,} training series, {int((~it).sum()):,} test series',
                   flush=True)
+        pending = [(ds, model, cfg) for ds in args.datasets for model in args.models
+                   for cfg in expand(MODELS[model]['rows'], args.combine)
+                   if (ds, model, config_id(cfg), sids[ds]) not in done and not _waiting(model, args)]
+        n_left = len(pending)
+        if deadline is not None:
+            print(f'{n_left} fits to run within {args.job_hours} hours; each fit gets the time left divided by '
+                  f'the fits left', flush=True)
+        for ds in args.datasets:
+            sid = sids[ds]
             for model in args.models:
                 cfgs = expand(MODELS[model]['rows'], args.combine)
                 for cfg in cfgs:
@@ -1993,6 +2013,12 @@ def main():
                         r = dict(status='waiting_on_input', waiting_on=wait)
                     else:
                         task = dict(dataset=ds, model=model, config=cfg)
+                        if deadline is not None:
+                            # this fit's share of the job's remaining time; fast fits leave theirs to later fits
+                            task['box'] = max((deadline - time.time()) / max(n_left, 1), 1.0)
+                            timeout = task['box'] + KILL_GRACE_S
+                            base['time_box_s'] = task['box']
+                        n_left -= 1
                         try:
                             r = worker.run(task, timeout)
                         except SwapStop as e:
