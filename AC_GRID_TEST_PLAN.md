@@ -140,7 +140,7 @@ One row is one TBD. "Candidate table" means the table she needs in order to choo
 | TBD3 | the similarity cutoff and its scope | 14 cutoffs x 3 scopes | BLOCKED, see the loop below |
 | TBD4 | MoleculeACE's own cutoff | — | DECIDED 2026-11-06: 0.90 |
 | TBD5 | the hybrid overlap cutoff | 14 cutoffs and 7 shares of pairs | CLOSED by her 2026-12-01: both forms sweep on her four datasets and the code picks neither |
-| TBD6 | the cliff share | nine shares, one score each | MEASURED 2026-11-28, table below |
+| TBD6 | the cliff share | nine shares, one score each | DECIDED 2026-12-04: 25, 35 and 45 per cent |
 | TBD7 | whether to train a model on their flag | true or false | DECIDED 2026-11-27: true, and measured |
 
 ### Her decisions of 2026-12-01 that let all four cliff units start
@@ -173,6 +173,54 @@ any dataset and are not in this table.
 | caco2 | 2,158 | 3 | 1,439 | 0.4 | 1.3 |
 | qm9 | 5,000 | 1 | 4,000 | 3.3 | 3.3 |
 | logd | 5,028 | 1 | 4,022 | 3.3 | 3.3 |
+
+### TBD6 IS DECIDED, 2026-12-04: 25, 35 and 45 per cent
+
+Her words, asked whether to set a single value or a range: "A range of a few. Three values."
+Then, on 25, 35 and 45 per cent: "okay thats good, set that". `target_cliff_shares` in
+`tests/experiments/cliffs/CLIFF_SETTINGS.json` holds those three. Nothing in this file is to
+re-argue the three.
+
+### TBD6's candidate table on all 30 targets, run 2026-12-04
+
+`/data/stat-ecr/scat9264/cliff_tbd6_mace30/moleculeace_agreement.json`, queued by
+`tests/slurm_scripts/cliffs_job.sh` with `WHAT=mace30`, 30 targets, 7,344 definitions, 12,179
+seconds on 8 cores. Her words asking for this run, 2026-12-03: "include it, all 30". This is
+the first run in which her own definitions scored on all 30 targets; the 2026-11-28 run had
+representation files for 15.
+
+One row is one cliff share, in per cent of molecules. The number is the per-target median,
+over 30 targets, of the best Matthews correlation her own definitions reach against
+MoleculeACE's own per-molecule cliff flag.
+
+| cliff share, per cent | best per-target median Matthews |
+|---|---|
+| 5 | 0.2753 |
+| 10 | 0.3726 |
+| 15 | 0.4362 |
+| 20 | 0.4737 |
+| 25 | 0.5076 |
+| 30 | 0.5236 |
+| 35 | 0.5223 |
+| 40 | 0.5176 |
+| 45 | 0.5248 |
+
+Agreement stops improving at 30 per cent. The four shares 30, 35, 40 and 45 span 0.5176 to
+0.5248, a spread of 0.0072 Matthews, so agreement alone cannot pick one share.
+
+MoleculeACE's own any-of-three rule with the gap moved scored 0.2832, 0.4154, 0.5228, 0.6194,
+0.7112, 0.7866, 0.8696, 0.9410 and 0.8744 over the same nine shares. That column is their
+definition agreeing with itself and is not a candidate for this setting; the peak at 40 per
+cent is the share matching their flag's own rate of 38.7 per cent.
+
+Per target, the best share follows that target's own flagged share. 35 and 45 per cent are the
+best share on 17 of the 30 targets, and every target with a best share of 45 per cent has a
+flagged share of 39.1 per cent or more. The four targets flagging under 20 per cent of
+molecules score best at 5, 10, 20 and 25 per cent. Her own definitions reach 0.4409 to 0.6734
+Matthews at each target's own best share.
+
+Printed by `tests/experiments/cliffs/moleculeace_agreement_table.py`, which reads the results
+file and writes nothing.
 
 ### TBD6's candidate table, measured 2026-11-28, read 2026-11-30
 
@@ -1706,10 +1754,9 @@ Not a decision, work for the next chat: a `cliff_sets` fold is estimated, not me
 about 8 hours on hERG and 3.3 on LogD and QM9, scaled from 15.8 minutes at 1,412 molecules by
 the square of the molecule count. Sessions last at most 4 hours. Whether a fold can resume
 partway is not checked.
-- TBD6: the share. All nine shares, 5 to 45 per cent, are measured and read; the table is in
-  "TBD6's candidate table" above. No share is chosen. The per-target reading of 2026-12-01 is
-  that the best-agreeing share is the share nearest that target's own flag rate, from 8.8 to
-  54.0 per cent, so the median cannot choose the share.
+- TBD6: DECIDED 2026-12-04. Her words: "A range of a few. Three values.", then "okay thats
+  good, set that" to 25, 35 and 45 per cent. `target_cliff_shares` in `CLIFF_SETTINGS.json`
+  now holds those three in place of "all". The nine candidates stay listed in `_candidates`.
 - Which datasets the TBD3 runs use. This file says six and the TBD2 comparison uses her five.
 - Which molecules the eight metrics read for a hybrid searched on one fold's training molecules.
   DECIDED by her, 2026-11-16: that fold's training molecules only. Her words: "Over that 80".
