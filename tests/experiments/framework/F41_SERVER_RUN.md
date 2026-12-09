@@ -100,12 +100,18 @@ is `f41_server_files.txt` next to this file.
 | 16,095 | grid_t_data/master/last_day/meta.json |
 | 2,606,378,656 | grid_t_data/master/last_day/X.npy |
 | 11,793,696 | grid_t_data/master/last_day/y.npy |
+| 11,793,696 | grid_t_data/master/last_day/y_h2.npy |
+| 11,793,696 | grid_t_data/master/last_day/y_h7.npy |
+| 11,793,696 | grid_t_data/master/last_day/y_h10.npy |
 | 29,320 | grid_t_data/master/last_day/time.npy |
 | 2,948,520 | grid_t_data/master/last_day/split.npy |
 | 25,984 | grid_t_data/master/last_day/entities.npy |
 | 113,344 | grid_t_data/master/window_8d/meta.json |
 | 20,851,028,352 | grid_t_data/master/window_8d/X.npy |
 | 11,793,696 | grid_t_data/master/window_8d/y.npy |
+| 11,793,696 | grid_t_data/master/window_8d/y_h2.npy |
+| 11,793,696 | grid_t_data/master/window_8d/y_h7.npy |
+| 11,793,696 | grid_t_data/master/window_8d/y_h10.npy |
 | 29,320 | grid_t_data/master/window_8d/time.npy |
 | 2,948,520 | grid_t_data/master/window_8d/split.npy |
 | 25,984 | grid_t_data/master/window_8d/entities.npy |
@@ -134,7 +140,7 @@ is `f41_server_files.txt` next to this file.
 | 3,951 | finance_intake_sources/fi2010/code_tlob_f1c0af4/models/binctabl.py |
 | 2,576 | finance_intake_sources/fi2010/code_tlob_f1c0af4/models/bin.py |
 
-Total: 27,438,006,311 bytes (27.4 GB). `grid_t_data/master/window_8d/X.npy` is 20,851,028,352 bytes of it.
+Total: 27,508,768,487 bytes (27.5 GB). `grid_t_data/master/window_8d/X.npy` is 20,851,028,352 bytes of it.
 
 The Qlib files are read as text. The per-time-step script executes their class definitions with
 stand-ins for Qlib's own imports, so the `qlib` package is not installed on the server.
