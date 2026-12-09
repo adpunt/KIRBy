@@ -7,6 +7,7 @@
 #   sbatch f41_timing_job.sh per_series lsst
 #   sbatch f41_timing_job.sh per_time_step fi2010 40
 #SBATCH --clusters=htc
+#SBATCH --partition=short,medium,long
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G

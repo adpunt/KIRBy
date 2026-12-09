@@ -6,6 +6,7 @@
 #   sbatch f41_smoke_one.sh transform option_panel
 # The log ends with every line that is an error, waiting on input, or killed.
 #SBATCH --clusters=htc
+#SBATCH --partition=short,medium,long
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G
