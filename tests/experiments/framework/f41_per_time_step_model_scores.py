@@ -129,6 +129,9 @@ def gpu_name():
 OUT = OUT_ROOT / 'grid_per_time_step_scores'
 DATA = DATA_ROOT / 'grid_t_data'
 SEED = 42
+# cores this job may use. os.cpu_count() and aeon's n_jobs=-1 count every core of the node, not the
+# job's share: on an htc node tsfresh then starts one process per node core and passes --mem.
+NCPU = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else (os.cpu_count() or 1)
 KILL_GRACE_S = 300
 JOB_MARGIN_S = 1800   # --job-hours: the last 30 minutes are kept free for the final fit's overrun
 PER_SERIES = HERE / 'f41_per_series_model_scores.py'
@@ -1596,7 +1599,7 @@ def fit_tree(algo, v, P, gather_step, tr, va, te, y, args):
         else:
             kw = dict(n_estimators=smoke_n or v['trees'], max_depth=v['max depth'], learning_rate=v['learning rate'],
                       subsample=v['sample fraction'], reg_lambda=v['L2 (lambda)'])
-        m = (XGBClassifier if clf else XGBRegressor)(random_state=SEED, n_jobs=-1, verbosity=0, **kw)
+        m = (XGBClassifier if clf else XGBRegressor)(random_state=SEED, n_jobs=NCPU, verbosity=0, **kw)
         t = time.perf_counter()
         m.fit(Xtr, y[tr])
         fit_s = time.perf_counter() - t
@@ -1610,7 +1613,7 @@ def fit_tree(algo, v, P, gather_step, tr, va, te, y, args):
         else:
             kw = dict(n_estimators=smoke_n or v['trees'], max_features=v['max features'], max_depth=v['max depth'],
                       min_samples_leaf=v['min samples per leaf'], min_samples_split=v['min samples per split'])
-        m = (RandomForestClassifier if clf else RandomForestRegressor)(random_state=SEED, n_jobs=-1, **kw)
+        m = (RandomForestClassifier if clf else RandomForestRegressor)(random_state=SEED, n_jobs=NCPU, **kw)
         t = time.perf_counter()
         m.fit(Xtr, y[tr])
         fit_s = time.perf_counter() - t
@@ -1844,7 +1847,7 @@ def make_t_interval(name, v, kind, args):
     from sklearn.ensemble import ExtraTreesRegressor
     P_ = ps._interval_classes()
     trees = trees_override or v.get('trees') or v.get('trees (extra trees)')
-    kw = dict(random_state=SEED, n_jobs=-1)
+    kw = dict(random_state=SEED, n_jobs=NCPU)
     if name == 'TSF':
         if v['min interval'] < 3:
             class TSFRegAnyMin(TimeSeriesForestRegressor):       # the per-series TSF patch, on the regressor
@@ -1860,7 +1863,7 @@ def make_t_interval(name, v, kind, args):
         return DrCIFRegressor(n_estimators=trees, **kw)
     if name == 'QUANT':
         et = ExtraTreesRegressor(n_estimators=trees, max_features=v['features per split'], random_state=SEED,
-                                 n_jobs=-1)
+                                 n_jobs=NCPU)
         return QUANTRegressor(interval_depth=v['interval depth'], quantile_divisor=v['quantile divisor'],
                               estimator=et, random_state=SEED)
     raise ValueError(name)

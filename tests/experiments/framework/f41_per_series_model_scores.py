@@ -63,7 +63,7 @@ patience 20); attention pooling copies FCN's training (her decision 2026-12-04).
 Kernel rule (her note): a kernel longer than the series is dropped from a
 layer that has several; a layer with only one kernel keeps it.
 
-Interval models: aeon 1.3.0, n_jobs=-1, seed 42. Patched to reproduce the
+Interval models: aeon 1.3.0, n_jobs = the job's cores (NCPU), seed 42. Patched to reproduce the
 sources: TSF min interval 1 and STSF min interval 2 (aeon raises both to 3);
 R-STSF base trees (aeon hard-codes extra trees, sqrt features).
 
@@ -139,6 +139,9 @@ OUT = OUT_ROOT / 'grid_per_series_scores'
 CACHE = OUT / 'dataset_cache'
 TIMING = DATA_ROOT / 'grid_s_timing/seconds_both_20261202_191602.jsonl'
 SEED = 42
+# cores this job may use. os.cpu_count() and aeon's n_jobs=-1 count every core of the node, not the
+# job's share: on an htc node tsfresh then starts one process per node core and passes --mem.
+NCPU = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else (os.cpu_count() or 1)
 KILL_GRACE_S = 300
 JOB_MARGIN_S = 1800   # --job-hours: the last 30 minutes are kept free for the final fit's overrun
 SMOKE_N, SMOKE_EPOCHS, SMOKE_TREES, SMOKE_BOX = 300, 1, 5, 300
@@ -1118,7 +1121,7 @@ def make_interval(model, v, trees_override):
     from sklearn.ensemble import ExtraTreesClassifier
     P = _interval_classes()
     trees = trees_override or v.get('trees') or v.get('trees (extra trees)')
-    kw = dict(random_state=SEED, n_jobs=-1)
+    kw = dict(random_state=SEED, n_jobs=NCPU)
     if model == 'TSF':
         cls = P['TSF'] if v['min interval'] < 3 else TimeSeriesForestClassifier
         return cls(n_estimators=trees, min_interval_length=v['min interval'], **kw)
@@ -1137,7 +1140,7 @@ def make_interval(model, v, trees_override):
         return DrCIFClassifier(n_estimators=trees, **kw)
     if model == 'QUANT':
         et = ExtraTreesClassifier(n_estimators=trees, max_features=v['features per split'], criterion='entropy',
-                                  random_state=SEED, n_jobs=-1)
+                                  random_state=SEED, n_jobs=NCPU)
         return QUANTClassifier(interval_depth=v['interval depth'], quantile_divisor=v['quantile divisor'],
                                estimator=et, random_state=SEED)
     raise ValueError(model)
@@ -1220,7 +1223,7 @@ def signatures_numpy(X, depth=4, window_depth=3):
 
 def make_transform(kind, v, args):
     """Return (fit_transform(Xtr, ytr) -> Ftr, transform(Xte) -> Fte, backend note)."""
-    ncpu = os.cpu_count() or 1
+    ncpu = NCPU
     if kind == 'tsf_set':
         return (lambda X, y: tsf_set(X)), tsf_set, 'numpy'
     if kind == 'quant':
@@ -1228,7 +1231,7 @@ def make_transform(kind, v, args):
         t = QUANTTransformer()
     elif kind == 'catch22':
         from aeon.transformations.collection.feature_based import Catch22
-        t = Catch22(n_jobs=-1)
+        t = Catch22(n_jobs=NCPU)
     elif kind == 'tsfresh_all':
         from aeon.transformations.collection.feature_based import TSFresh
         t = TSFresh(default_fc_parameters='comprehensive', n_jobs=ncpu, disable_progressbar=True)
@@ -1384,7 +1387,7 @@ def run_one(task, args):
                  trees_total=SMOKE_TREES if args.smoke else 100, forest_start_t=_now(),
                  force=True)
         rf = RandomForestClassifier(n_estimators=SMOKE_TREES if args.smoke else 100, max_features='sqrt',
-                                    random_state=SEED, n_jobs=-1)
+                                    random_state=SEED, n_jobs=NCPU)
         t2 = time.perf_counter()
         rf.fit(Ftr, ytr)
         r['forest_fit_seconds'] = time.perf_counter() - t2

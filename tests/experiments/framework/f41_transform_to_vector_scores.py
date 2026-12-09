@@ -146,6 +146,9 @@ def gpu_name():
 
 DATA = Path(os.environ.get('GRID_DATA_ROOT') or '/Volumes/seagate') / 'grid_t_data'
 SEED = 42
+# cores this job may use. os.cpu_count() and aeon's n_jobs=-1 count every core of the node, not the
+# job's share: on an htc node tsfresh then starts one process per node core and passes --mem.
+NCPU = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else (os.cpu_count() or 1)
 KILL_GRACE_S = 300
 JOB_MARGIN_S = 1800   # --job-hours: the last 30 minutes are kept free for the final step's overrun
 CHUNK_BYTES = 256 * 2 ** 20          # one chunk of windows, float64, before the transformation
@@ -269,7 +272,7 @@ class Transformer:
         return max(1, int(CHUNK_BYTES // per))
 
     def _make(self):
-        ncpu = os.cpu_count() or 1
+        ncpu = NCPU
         k = self.kind
         if k == 'tsf_set':
             self.backend = 'numpy (f41_per_series_model_scores.tsf_set)'
@@ -290,7 +293,7 @@ class Transformer:
         if k == 'catch22':
             from aeon.transformations.collection.feature_based import Catch22
             self.backend = 'aeon Catch22'
-            return Catch22(n_jobs=-1)
+            return Catch22(n_jobs=NCPU)
         if k == 'tsfresh_all':
             from aeon.transformations.collection.feature_based import TSFresh
             self.backend = 'aeon TSFresh comprehensive'
