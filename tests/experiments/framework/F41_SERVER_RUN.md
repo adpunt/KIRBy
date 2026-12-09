@@ -60,6 +60,18 @@ Her decisions of 2026-12-09:
 
 Queued on 2026-12-09: per-series LSST and Crop, networks and other models, 10 parts each (40 jobs).
 
+Her cuts of 2026-12-09 ("I just need to get a sense of a handfulof tasks across different datasets to see
+what default models/settings work best. this is not publication level results"; "the cross still needs to
+happen"):
+- Speck 5 and Speck 7 only (Speck 6 not run).
+- Per-time-step: one feature scaling, train_zscore.
+- FI-2010 at 40 features only; endpoints 10 and 100 events ahead only (tasks 0 and 4).
+- Option panel: ret_daily only (task 1), the return in every table and figure script of the authors' code.
+- MASTER: last-day view only; label horizon 5 days only.
+- Minimum per fit 6 minutes ("6 min per fit"): FI-2010 18 jobs, option panel 6, LOBench 5, Qlib 5,
+  MASTER last-day 6, bonds 6 (46 jobs). Per-series RoBo6, Speck 5, Speck 7: 10 network jobs and 3 jobs
+  for the other models each (39 jobs).
+
 Job files: `f41_score_job.sh` (per-series, one dataset and model group per job) and
 `f41_score_job_time_step.sh` (per-time-step, one dataset, scaling and FI-2010 feature count per job).
 

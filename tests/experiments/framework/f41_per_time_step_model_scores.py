@@ -2050,6 +2050,9 @@ def main():
     ap.add_argument('--datasets', nargs='+', default=list(DATASETS), choices=list(DATASETS))
     ap.add_argument('--models', nargs='+', default=list(T_MODELS), choices=list(T_MODELS), metavar='MODEL')
     ap.add_argument('--tasks', nargs='+', type=int, help='task indices to run (all if not given)')
+    ap.add_argument('--master-label-horizons', nargs='+', type=int, choices=[2, 5, 7, 10],
+                    help="MASTER's label horizons in days to run (all four if not given); her cut of "
+                         "2026-12-09 keeps 5 only")
     ap.add_argument('--smoke', action='store_true',
                     help=f'published split, first task, <= {SMOKE_TRAIN} training and {SMOKE_TEST} test '
                          f'samples (option_panel: first {SMOKE_REFIT_MONTHS} test months), {SMOKE_EPOCHS} epoch, {SMOKE_TREES} trees (default dataset fi2010)')
@@ -2142,6 +2145,10 @@ def main():
                         if rows is None:
                             continue
                         fam = T_MODELS[model]['family']
+                        if fam == 'master' and args.master_label_horizons:
+                            rows = dict(rows)
+                            rows['label horizon'] = [o for o in rows['label horizon']
+                                                     if o[1] in args.master_label_horizons]
                         w = workers['torch' if fam in TORCH_FAMILIES else 'other']
                         for cfg in expand(rows, args.combine):
                             n_cfg += 1
