@@ -12,7 +12,7 @@
 #   sbatch f41_score_job_time_step.sh lobench train_zscore 40 10 0
 #   sbatch f41_score_job_time_step.sh fi2010 train_robust_zscore_clip3 144 10 0
 #SBATCH --clusters=htc
-#SBATCH --partition=medium,long
+#SBATCH --partition=medium
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G

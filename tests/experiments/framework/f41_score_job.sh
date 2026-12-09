@@ -10,7 +10,7 @@
 # N-th configuration, so N jobs share one dataset and group and each fit gets about N times more time.
 #   sbatch f41_score_job.sh lsst networks 10 0      (then parts 1 to 9)
 #SBATCH --clusters=htc
-#SBATCH --partition=medium,long
+#SBATCH --partition=medium
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G

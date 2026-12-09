@@ -11,7 +11,7 @@
 #   sbatch f41_transform_job.sh lsst train_zscore 40 1 0      (per-series: the scaling is not used)
 #   sbatch f41_transform_job.sh fi2010 train_zscore 144 4 0 <target lags ...>
 #SBATCH --clusters=htc
-#SBATCH --partition=medium,long
+#SBATCH --partition=medium
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G
