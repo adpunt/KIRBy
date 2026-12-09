@@ -49,8 +49,16 @@ option panel, the one dataset with no published validation set. Scores are writt
   the epoch with the lowest training loss kept, batch 16 or 64. No source publishes attention
   pooling's own settings.
 
-Nothing is queued. Her words, 2026-12-04: "I don't feel confiednt queing up the FINAL set of
-framework experiments before the main set of implementation changes".
+Her decisions of 2026-12-09:
+- The defaults this experiment decides are four: per-series fast, per-series full, per-time-step fast,
+  per-time-step full. The vector defaults are already set.
+- The transformations to vector input need no defaults of their own: "those don't need defaults they
+  will use the vector-based defaults".
+- A network that runs out of its time share stays without a score: "Either it does just run too long
+  and shouldn't be considered or the scripts are broken up enough that it works".
+- Every per-series dataset and every per-time-step dataset is queued: "I need it all / every single one".
+
+Queued on 2026-12-09: per-series LSST and Crop, networks and other models, 10 parts each (40 jobs).
 
 Job files: `f41_score_job.sh` (per-series, one dataset and model group per job) and
 `f41_score_job_time_step.sh` (per-time-step, one dataset, scaling and FI-2010 feature count per job).
