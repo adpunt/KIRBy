@@ -7,8 +7,10 @@
 # Attention pooling copies FCN's training settings (her decision 2026-12-04).
 # Submitting the same line again skips finished configurations.
 #
-#   sbatch f41_score_job_time_step.sh lobench train_zscore
-#   sbatch f41_score_job_time_step.sh fi2010 train_robust_zscore_clip3 144
+# Arguments: dataset, scaling, FI-2010 feature count (40 or 144; give 40 for other datasets), number of
+# parts N, this job's part (0 to N-1). Each part runs every N-th configuration.
+#   sbatch f41_score_job_time_step.sh lobench train_zscore 40 10 0
+#   sbatch f41_score_job_time_step.sh fi2010 train_robust_zscore_clip3 144 10 0
 #SBATCH --clusters=htc
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
@@ -28,13 +30,16 @@ mkdir -p "$TMPDIR"
 
 DS=$1
 SCALING=$2
-FEAT=${3:-40}
+FEAT=${3:?FI-2010 feature count, 40 or 144 (40 for other datasets)}
+PARTS=${4:?number of parts}
+PART=${5:?part number, 0 to parts-1}
 case "$SCALING" in train_zscore|train_robust_zscore_clip3) ;; *) echo "second argument: train_zscore or train_robust_zscore_clip3"; exit 2;; esac
 NAME="scores_${DS}_${SCALING}"
 [ "$DS" = fi2010 ] && NAME="${NAME}_${FEAT}features"
+NAME="${NAME}_part${PART}of${PARTS}"
 echo "host $(hostname)  start $(date)  dataset $DS  scaling $SCALING  fi2010 features $FEAT"
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 $PY f41_per_time_step_model_scores.py --combine cross --job-hours 47 --datasets "$DS" \
     --tree-values table --feature-scaling "$SCALING" --fi2010-features "$FEAT" \
-    --validation-share 0.2 --window-bonds-options 6 12 36 --out-name "${NAME}.jsonl"
+    --validation-share 0.2 --window-bonds-options 6 12 36 --parts "$PARTS" --part "$PART" --out-name "${NAME}.jsonl"
 echo "end $(date)"

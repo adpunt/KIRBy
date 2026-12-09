@@ -6,8 +6,10 @@
 # The number of lagged targets has NO value from her yet: it is the fourth argument onward and the
 # job stops without it (per-time-step datasets only; per-series datasets ignore it).
 #
-#   sbatch f41_transform_job.sh lsst train_zscore      (per-series: one job; the scaling is not used)
-#   sbatch f41_transform_job.sh fi2010 train_zscore 144 <target lags ...>
+# Arguments: dataset, scaling, FI-2010 feature count (40 for other datasets), number of parts N, this
+# job's part (0 to N-1), then the target lags (per-time-step datasets only).
+#   sbatch f41_transform_job.sh lsst train_zscore 40 1 0      (per-series: the scaling is not used)
+#   sbatch f41_transform_job.sh fi2010 train_zscore 144 4 0 <target lags ...>
 #SBATCH --clusters=htc
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
@@ -27,8 +29,10 @@ mkdir -p "$TMPDIR"
 
 DS=$1
 SCALING=$2
-FEAT=${3:-40}
-shift 3 2>/dev/null || shift $#
+FEAT=${3:?FI-2010 feature count, 40 or 144 (40 for other datasets)}
+PARTS=${4:?number of parts}
+PART=${5:?part number, 0 to parts-1}
+shift 5
 LAGS=("$@")
 case "$SCALING" in train_zscore|train_robust_zscore_clip3) ;; *) echo "second argument: train_zscore or train_robust_zscore_clip3"; exit 2;; esac
 case "$DS" in lsst|crop|robo6|speck5|speck6|speck7) LAGARGS=() ;;
@@ -38,10 +42,11 @@ esac
 # per-series datasets: the transform script does not scale them, so one job per dataset, scaling ignored
 case "$DS" in lsst|crop|robo6|speck5|speck6|speck7) NAME="scores_${DS}" ;; *) NAME="scores_${DS}_${SCALING}" ;; esac
 [ "$DS" = fi2010 ] && NAME="${NAME}_${FEAT}features"
+NAME="${NAME}_part${PART}of${PARTS}"
 echo "host $(hostname)  start $(date)  dataset $DS  scaling $SCALING  fi2010 features $FEAT  target lags ${LAGS[*]:-none}"
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 $PY f41_transform_to_vector_scores.py --datasets "$DS" --job-hours 47 \
     --speck-n-train 10000000 --speck-n-test 1000000 --tsfresh-selected-features efficient \
     --feature-scaling "$SCALING" --fi2010-features "$FEAT" --window-bonds-options 6 12 36 \
-    "${LAGARGS[@]}" --out-name "${NAME}.jsonl"
+    "${LAGARGS[@]}" --parts "$PARTS" --part "$PART" --out-name "${NAME}.jsonl"
 echo "end $(date)"

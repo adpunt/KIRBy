@@ -2030,6 +2030,9 @@ def main():
                     'train/test split (her decision 2026-12-03); giving --folds is an error')
     ap.add_argument('--max-seconds-per-fit', type=float,
                     help='smoke and --timing-run only; scoring runs use --job-hours')
+    ap.add_argument('--parts', type=int, default=1,
+                    help='split this run into N jobs: each job runs every N-th configuration (default 1 = all)')
+    ap.add_argument('--part', type=int, default=0, help='which of the --parts this job runs, 0 to N-1')
     ap.add_argument('--job-hours', type=float,
                     help='the whole job finishes within this many hours: every fit is stopped at the time left '
                          'divided by the fits left (option panel: split over its monthly refits). Her decision '
@@ -2078,6 +2081,8 @@ def main():
                        ('window_bonds_options', [6])):
             if getattr(args, k) is None:
                 setattr(args, k, val)
+    if not 0 <= args.part < args.parts:
+        ap.error('--part must be 0 to --parts - 1')
     if args.job_hours is not None:
         args.max_seconds_per_fit = args.job_hours * 3600   # replaced fit by fit in the loop below
     elif not (args.smoke or args.timing_run):
@@ -2116,6 +2121,7 @@ def main():
         deadline = t_job + args.job_hours * 3600 - JOB_MARGIN_S if args.job_hours is not None else None
         # --job-hours: a first pass counts the fits still to run, the second runs them
         for counting in ((True, False) if deadline is not None else (False,)):
+            n_cfg = -1                      # --parts: index of every configuration, the same in both passes
             if not counting and deadline is not None:
                 print(f'{n_left} fits to run within {args.job_hours} hours; each fit gets the time left divided '
                       f'by the fits left', flush=True)
@@ -2135,6 +2141,9 @@ def main():
                         fam = T_MODELS[model]['family']
                         w = workers['torch' if fam in TORCH_FAMILIES else 'other']
                         for cfg in expand(rows, args.combine):
+                            n_cfg += 1
+                            if n_cfg % args.parts != args.part:
+                                continue
                             cid = config_id(cfg)
                             v = resolve(model, rows, cfg)
                             refit = ds == 'option_panel'

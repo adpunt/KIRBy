@@ -1903,6 +1903,9 @@ def main():
     ap.add_argument('--speck-n-test', type=int,
                     help='Speck test pairs per round count; no default (both candidates above give 10**6)')
     ap.add_argument('--max-seconds-per-fit', type=float, help=argparse.SUPPRESS)   # smoke only; see --job-hours
+    ap.add_argument('--parts', type=int, default=1,
+                    help='split this run into N jobs: each job runs every N-th configuration (default 1 = all)')
+    ap.add_argument('--part', type=int, default=0, help='which of the --parts this job runs, 0 to N-1')
     ap.add_argument('--job-hours', type=float,
                     help='the whole job finishes within this many hours: every fit is stopped at the time left '
                          'divided by the fits left (her decision 2026-12-04: no per-fit limit, a budget per job)')
@@ -1958,6 +1961,8 @@ def main():
         if args.max_seconds_per_fit is None:
             args.max_seconds_per_fit = SMOKE_BOX
     check_speck()
+    if not 0 <= args.part < args.parts:
+        ap.error('--part must be 0 to --parts - 1')
     if args.job_hours is None and not args.smoke:
         ap.error('--job-hours is required (the whole job finishes within this many hours)')
     if args.job_hours is not None:
@@ -1986,9 +1991,12 @@ def main():
             it = retry(np.load, cache_paths(cache_name(ds, args))[2])
             print(f'   published split: {int(it.sum()):,} training series, {int((~it).sum()):,} test series',
                   flush=True)
-        pending = [(ds, model, cfg) for ds in args.datasets for model in args.models
-                   for cfg in expand(MODELS[model]['rows'], args.combine)
-                   if (ds, model, config_id(cfg), sids[ds]) not in done and not _waiting(model, args)]
+        allcfg = [(ds, model, cfg) for ds in args.datasets for model in args.models
+                  for cfg in expand(MODELS[model]['rows'], args.combine)]
+        # --parts: this job runs every --parts-th configuration, starting at --part
+        mine = {(d, m, config_id(c)) for i, (d, m, c) in enumerate(allcfg) if i % args.parts == args.part}
+        pending = [(ds, model, cfg) for ds, model, cfg in allcfg if (ds, model, config_id(cfg)) in mine
+                   and (ds, model, config_id(cfg), sids[ds]) not in done and not _waiting(model, args)]
         n_left = len(pending)
         if deadline is not None:
             print(f'{n_left} fits to run within {args.job_hours} hours; each fit gets the time left divided by '
@@ -2001,7 +2009,7 @@ def main():
                     cid = config_id(cfg)
                     v = resolve(model, cfg)
                     key = (ds, model, cid, sid)
-                    if key in done:
+                    if key in done or (ds, model, cid) not in mine:
                         continue
                     base = dict(dataset=ds, model=model, family=MODELS[model]['family'], config=cfg,
                                 config_id=cid, values={k: x for k, x in v.items()}, split=sid,

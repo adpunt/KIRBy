@@ -1115,6 +1115,9 @@ def main():
                     '(candidates: f41_per_series_model_scores.py --help)')
     ap.add_argument('--speck-n-test', type=int, help='Speck test pairs per round count; no default')
     ap.add_argument('--max-seconds-per-fit', type=float, help='smoke only; scoring runs use --job-hours')
+    ap.add_argument('--parts', type=int, default=1,
+                    help='split this run into N jobs: each job runs every N-th transformation (with its model fits) (default 1 = all)')
+    ap.add_argument('--part', type=int, default=0, help='which of the --parts this job runs, 0 to N-1')
     ap.add_argument('--job-hours', type=float,
                     help='the whole job finishes within this many hours: every transformation and fit is stopped '
                          'at the time left divided by the steps left. Her decision 2026-12-04: no per-fit limit, '
@@ -1174,7 +1177,9 @@ def main():
     stamp = time.strftime('%Y%m%d_%H%M%S')
     path = OUT / (args.out_name or (f'smoke_{stamp}.jsonl' if args.smoke else 'scores_published_split.jsonl'))
     done = read_done(path)
-    groups = build_groups(args)
+    if not 0 <= args.part < args.parts:
+        ap.error('--part must be 0 to --parts - 1')
+    groups = [g for i, g in enumerate(build_groups(args)) if i % args.parts == args.part]
     print(f'{len(groups)} transformation groups x {len(args.models)} models -> {path}', flush=True)
     import aeon
     import torch

@@ -6,8 +6,9 @@
 # Attention pooling copies FCN's training settings (her decision 2026-12-04).
 # Submitting the same line again skips finished configurations.
 #
-#   sbatch f41_score_job.sh lsst networks
-#   sbatch f41_score_job.sh lsst others
+# Arguments: dataset, model group, number of parts N, this job's part (0 to N-1). Each part runs every
+# N-th configuration, so N jobs share one dataset and group and each fit gets about N times more time.
+#   sbatch f41_score_job.sh lsst networks 10 0      (then parts 1 to 9)
 #SBATCH --clusters=htc
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
@@ -27,6 +28,8 @@ mkdir -p "$TMPDIR"
 
 DS=$1
 GROUP=$2
+PARTS=${3:?number of parts}
+PART=${4:?part number, 0 to parts-1}
 if [ "$GROUP" = networks ]; then
     MODELS=("DNN, flattened" "MLP (Wang 2017), flattened" "Attention pooling" "FCN" "ResNet" "Gohr ResNet"
             "Inception / InceptionTime" "LITE / LITETime" "LSTM" "GRU" "Transformer")
@@ -37,9 +40,9 @@ elif [ "$GROUP" = others ]; then
 else
     echo "second argument must be networks or others"; exit 2
 fi
-echo "host $(hostname)  start $(date)  dataset $DS  group $GROUP  job budget 47 hours"
+echo "host $(hostname)  start $(date)  dataset $DS  group $GROUP  part $PART of $PARTS  job budget 47 hours"
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 $PY f41_per_series_model_scores.py --combine cross --job-hours 47 --datasets "$DS" \
     --models "${MODELS[@]}" --speck-n-train 10000000 --speck-n-test 1000000 \
-    --tsfresh-selected-features efficient --out-name "scores_${DS}_${GROUP}.jsonl"
+    --tsfresh-selected-features efficient --parts "$PARTS" --part "$PART" --out-name "scores_${DS}_${GROUP}_part${PART}of${PARTS}.jsonl"
 echo "end $(date)"
