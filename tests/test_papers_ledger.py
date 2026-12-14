@@ -214,10 +214,13 @@ def test_progress_table(env):
         stage(L, 'herg_ki', 'search_fast')['units']['search_f1'].update(status='failed')
     lines = PL.render_progress(L.state).splitlines()
     assert lines[0].split() == ['dataset', 'reps', 'search_pruned', 'search_fast', 'search_full',
-                                'paper2', 'paper3', 'running', 'failed', 'skipped', 'hours']
+                                'paper2', 'paper3', 'paper3_noise_rest', 'running', 'failed', 'skipped',
+                                'hours']
     row = next(x.split() for x in lines if x.startswith('herg_ki'))
-    n2, n3 = (len(stage(L, 'herg_ki', s)['units']) for s in ('paper2', 'paper3'))
-    assert row == ['herg_ki', '1/1', '0/5', '0/5', '0/5', f'0/{n2}', f'0/{n3}', '1', '1', '0', '2.0']
+    n2, n3, nr = (len(stage(L, 'herg_ki', s)['units'])
+                  for s in ('paper2', 'paper3', P.NOISE_REST_STEP))
+    assert row == ['herg_ki', '1/1', '0/5', '0/5', '0/5', f'0/{n2}', f'0/{n3}', f'0/{nr}',
+                   '1', '1', '0', '2.0']
 
 
 def test_full_search_space(monkeypatch):
@@ -288,7 +291,8 @@ META_KEYS = [f'meta_f{i}' for i in range(5)]
 
 def test_meta_learner_is_in_the_paper2_step_and_no_step_of_its_own(env):
     L = make(env)
-    assert P.STEPS == ('reps', 'search_pruned', 'search_fast', 'search_full', 'paper2', 'paper3')
+    assert P.STEPS == ('reps', 'search_pruned', 'search_fast', 'search_full', 'paper2', 'paper3',
+                       'paper3_noise_rest')
     units = list(stage(L, 'herg_ki', 'paper2')['units'])
     assert units[-5:] == META_KEYS
     assert not set(META_KEYS) & set(stage(L, 'herg_ki', 'paper3')['units'])
@@ -522,3 +526,43 @@ def test_paper3_noise_runs_her_grid_not_the_screen(env, monkeypatch):
     assert e['KIRBY_NOISE_PROMOTE'] == 'n44'
     _, e, _ = W.command_for('logd', row, 'paper3', 'n20__gaussian', L.root)
     assert 'KIRBY_NOISE_PROMOTE' not in e
+
+
+def test_noise_grid_pauses_after_fold_0(env, monkeypatch):
+    """Adelaide, 2026-12-14: "just after fold 0 the queue gets shifted". paper3
+    runs n43-n47 on fold 0 only; folds 1-4 are units of paper3_noise_rest, which
+    start only when no other work is queued, written to <run>/noise_rest so fold
+    0's files are never overwritten."""
+    from experiments.papers import worker as W
+    monkeypatch.delenv('KIRBY_NOISE_ONLY_FOLDS', raising=False)
+    L = make(env)
+    p3 = list(stage(L, 'logd', 'paper3')['units'])
+    rest = list(stage(L, 'logd', P.NOISE_REST_STEP)['units'])
+    assert rest and set(rest) == {k for k in p3 if k.split('__')[0] in P.PAPER3_FULL_GRID_NOISE}
+    assert 'n20__gaussian' in p3 and 'n20__gaussian' not in rest
+    s = json.loads((L.root / PL.SETTINGS_NAME).read_text())
+    assert P.NOISE_REST_STEP not in s['open']      # no gate: a queue order
+    s['experiments_search'] = 'full'
+    s['open'].update({k: True for k in s['open']})
+    (L.root / PL.SETTINGS_NAME).write_text(json.dumps(s))
+    L.settings()
+    row = L.state['rows']['logd']
+    # Other work queued anywhere: folds 1-4 wait at the back of the queue.
+    assert 'back of the queue' in L.hold_reason(row, stage(L, 'logd', P.NOISE_REST_STEP))
+    # Everything else ok: folds 1-4 may start.
+    with L.locked():
+        for r in L.state['rows'].values():
+            for st in r['stages']:
+                if st['name'] != P.NOISE_REST_STEP:
+                    for u in st['units'].values():
+                        u['status'] = 'ok'
+    assert L.hold_reason(row, stage(L, 'logd', P.NOISE_REST_STEP)) is None
+    _, e, out = W.command_for('logd', row, 'paper3', 'n44__gaussian', L.root)
+    assert e['KIRBY_NOISE_ONLY_FOLDS'] == '0' and out == L.root / 'noise'
+    _, e, out = W.command_for('logd', row, P.NOISE_REST_STEP, 'n44__gaussian', L.root)
+    assert e['KIRBY_NOISE_ONLY_FOLDS'] == '1,2,3,4' and e['KIRBY_NOISE_PROMOTE'] == 'n44'
+    assert out == L.root / 'noise_rest'
+    _, e, _ = W.command_for('logd', row, 'paper3', 'n20__gaussian', L.root)
+    assert 'KIRBY_NOISE_ONLY_FOLDS' not in e
+    f = P.result_file(L.root, P.NOISE_REST_STEP, 'logd', 'n44__gaussian')
+    assert 'noise_rest' in str(f)

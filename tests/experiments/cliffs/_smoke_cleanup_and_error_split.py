@@ -6,7 +6,7 @@ WHAT IT CHECKS (the changes of 2026-11-16):
   - Both units refuse to start, naming the setting, while their model inputs
     have no value, and fit only the inputs named once they do.
   - cliff_aware_cleanup takes detectors and cleanups only n44 had before
-    (oof_residual, rewrite), a flag detector (conformal_bh), a neighbour
+    (oof_residual, rewrite), a flag detector (two_learner_small_loss), a neighbour
     detector and a neighbour cleanup, all through n44's own functions.
   - The fit count it prints is at least what it built, L's own settings
     included.
@@ -114,7 +114,7 @@ check(r.get('skipped') and 'cliff_aware_cleanup_model_inputs'
       in r['meta']['waiting_for'], 'refuses and names the model input setting')
 
 print('\ncliff_aware_cleanup with n44-only, flag and neighbour methods')
-M = ['oof_residual', 'cross_val', 'conformal_bh', 'neighbor_residual']
+M = ['oof_residual', 'cross_val', 'two_learner_small_loss', 'neighbor_residual']   # conformal_bh cut 2026-12-14
 L = ['rewrite', 'remove', 'exp_downweight', 'label_smooth',
      'reliability_weight']
 check(all(m in C.known_detectors(False) for m in M),
@@ -131,7 +131,7 @@ check(len(rows) > 0, 'rows written')
 check({x['model_input'] for x in rows} == {'base_1'}, 'only base_1 fitted')
 dets = {x['outlier_detection_method'].split('@')[0] for x in rows}
 cls = {x['label_handling_method'] for x in rows}
-check({'oof_residual', 'cross_val', 'conformal_bh', 'neighbor_residual'} <= dets
+check({'oof_residual', 'cross_val', 'neighbor_residual'} <= dets
       or print('  detectors with rows:', dets, '\n  errors:',
                list(r['errors'].items())[:8]),
       f'rows under each M: {sorted(dets)}')

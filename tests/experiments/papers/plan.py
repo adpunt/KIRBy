@@ -18,7 +18,12 @@ One row per dataset. Its steps, in order:
                     hybrids (meta_learner_own_hybrids.py), has one unit per outer
                     fold, and each is held until Adelaide names the dataset in
                     RUN_SETTINGS.json, chosen from results and runtime (2026-11-05)
-    paper3          the Paper 3 run list's experiments that run on one dataset
+    paper3          the Paper 3 run list's experiments that run on one dataset.
+                    The noise grid (n43-n47) runs fold 0 only here
+    paper3_noise_rest  folds 1-4 of the same noise-grid units, at the back of
+                    the queue: none starts while any dataset has other work a
+                    job could start. Adelaide cuts the grid on the fold-0
+                    results meanwhile (2026-12-14)
 
 Each search step has one unit per outer fold. A unit runs the three kinds of
 search the experiments read back (_shared.fold_neighbour_space_recipes:
@@ -62,11 +67,21 @@ SEARCH_STEPS = tuple(f'search_{t}' for t in SEARCHES)
 META_UNIT = 'meta_f{fold}'
 META_UNIT_RE = re.compile(r'^meta_f(\d+)$')
 META_DIR = 'meta_learner'
-STEPS = ('reps',) + SEARCH_STEPS + ('paper2', 'paper3')
+# The noise grid after fold 0 (Adelaide, 2026-12-14): "after 1 fold run of the noise
+# grid its paused and I have to make additional cuts", then "you don't need a formal
+# pause, just after fold 0 the queue gets shifted". paper3 runs the five noise-grid
+# experiments on fold 0 only; their other folds are this step's units, which start
+# only when no dataset has any other work a job could start. She cuts on the fold-0
+# results while that queue drains ("maybe when 60% of the results are in for fold 0").
+NOISE_REST_STEP = 'paper3_noise_rest'
+NOISE_FIRST_FOLDS = (0,)
+STEPS = ('reps',) + SEARCH_STEPS + ('paper2', 'paper3', NOISE_REST_STEP)
 # Steps the settings file can hold. reps is never held.
 GATED_STEPS = SEARCH_STEPS + ('paper2', 'paper3')
 # Steps whose units each write one result file the ledger checks.
-RESULT_STEPS = ('paper2', 'paper3')
+RESULT_STEPS = ('paper2', 'paper3', NOISE_REST_STEP)
+# Steps that read the chosen search and wait for its folds.
+EXPERIMENT_STEPS = RESULT_STEPS
 SEARCH_UNIT = OP.SEARCH_UNIT
 SEARCH_UNIT_RE = OP.SEARCH_UNIT_RE
 
@@ -173,7 +188,8 @@ def _paper3_noise_units(ds, exps):
 AFTER = {'c08': ('c02',), 'c09': ('c02', 'c06')}
 # Where a unit's result goes: <run>/<category>/<exp dir>/<ds>[__<cond>].json
 CATEGORY_DIR = {'complexity': 'complexity', 'similarity': 'similarity',
-                'noise': 'noise', 'cliffs': 'cliffs', 'meta_learner': META_DIR}
+                'noise': 'noise', 'cliffs': 'cliffs', 'meta_learner': META_DIR,
+                'noise_rest': 'noise_rest'}
 
 
 #: Which category each unit key belongs to. Read from the category's own list
@@ -239,6 +255,17 @@ def paper_units(paper, ds):
     return out
 
 
+def noise_rest_units(ds):
+    """The paper3 noise-grid units (n43-n47) whose folds after fold 0 wait for
+    her cuts. Same keys as in paper3; the step tells them apart."""
+    return [k for k, c in paper_units(3, ds)
+            if c == 'noise' and k.split('__', 1)[0] in PAPER3_FULL_GRID_NOISE]
+
+
+def noise_rest_folds(n_folds):
+    return tuple(f for f in range(int(n_folds)) if f not in NOISE_FIRST_FOLDS)
+
+
 def unit_category(unit_key):
     return experiment_category(unit_key.split('__', 1)[0])
 
@@ -256,6 +283,7 @@ def build_row(ds, n_folds=None):
                             if 2 in papers else []))
     stages.append(OP._stage('paper3', [k for k, _ in paper_units(3, ds)]
                             if 3 in papers else []))
+    stages.append(OP._stage(NOISE_REST_STEP, noise_rest_units(ds) if 3 in papers else []))
     return {'kind': 'dataset', 'dataset': ds, 'domain': domain,
             'task_type': task_type, 'n_samples': n_samples, 'papers': papers,
             'mem': OP.mem_class(ds), 'priority': OP.default_priority(ds),
@@ -300,14 +328,15 @@ def unit_deps(stage_name, unit_key):
 def result_file(run_root, stage_name, ds, unit_key):
     """The unit's final result file, or None (reps and search units write
     into the cache, not the run)."""
-    if stage_name not in ('paper2', 'paper3'):
+    if stage_name not in RESULT_STEPS:
         return None
     if META_UNIT_RE.match(unit_key):
         return Path(run_root) / META_DIR / f'{ds}__{unit_key}.json'
     exp = unit_key.split('__', 1)[0]
     cond = unit_key.split('__', 1)[1] if '__' in unit_key else None
     name = f'{ds}__{cond}.json' if cond else f'{ds}.json'
-    base = Path(run_root) / CATEGORY_DIR[unit_category(unit_key)]
+    base = Path(run_root) / (CATEGORY_DIR['noise_rest'] if stage_name == NOISE_REST_STEP
+                             else CATEGORY_DIR[unit_category(unit_key)])
     dirs = sorted(d for d in base.glob(f'{exp}_*') if d.is_dir()) if base.is_dir() else []
     for d in dirs:
         if (d / name).exists():

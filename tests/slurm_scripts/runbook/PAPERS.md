@@ -48,7 +48,8 @@ representation step uses.
 | search_fast | one outer fold, the engine's fast tier | same |
 | search_full | one outer fold, full search space, no pruning | same |
 | paper2 | one experiment of the Paper 2 run list. The meta-learner has one unit per outer fold, `meta_f0` to `meta_f4`, each also held until the dataset is named (below) | the step is open, `experiments_search` is set, and that search's folds are ok on the dataset |
-| paper3 | one experiment (or experiment x noise condition) of the Paper 3 run list, or one unit of the activity-cliff study (the `cliffs` category, `PAPER3_EXPERIMENTS` in `tests/experiments/papers/plan.py`). Cliff units run on molecular and antibody datasets only | same |
+| paper3 | one experiment (or experiment x noise condition) of the Paper 3 run list, or one unit of the activity-cliff study (the `cliffs` category, `PAPER3_EXPERIMENTS` in `tests/experiments/papers/plan.py`). Cliff units run on molecular and antibody datasets only. The noise grid (n43 to n47) runs fold 0 only here | same |
+| paper3_noise_rest | folds 1 to 4 of the same noise grid units (n43 to n47), written to `noise_rest/` | no other unit of any dataset can start: these wait at the back of the queue (below) |
 
 **Not in the ledger.** c03, s09 and every OPIG script on the two run lists have no unit. They
 read several datasets, and `tests/experiments/papers/plan.py` marks them "not planned yet". So
@@ -57,6 +58,18 @@ no job runs them. The OPIG scripts are:
   opig_modnet_feature_scores, opig_scaffold_hybrid, opig_shared_vectors_census,
   opig_shared_vectors_remedy, opig_trastuzumab_enrichment.
 - Paper 3: opig_activity_cliff_qsar, opig_moleculeace_cliff_check.
+
+**The noise grid runs fold 0 first, then the queue shifts.** Your words, 2026-12-14: "after 1 fold
+run of the noise grid its paused and I have to make additional cuts", and "you don't need a formal
+pause, just after fold 0 the queue gets shifted". In the paper3 step, the noise grid units (n43 to
+n47) run fold 0 only, into `noise/`. Folds 1 to 4 of the same units are the `paper3_noise_rest`
+step. Its units start only when no dataset has any other unit a job could start, so they sit at the
+back of the queue. There is nothing to open. You make the cuts on the fold-0 results while that
+queue drains: at about 60% of fold-0 results ("maybe when 60% of the results are in for fold 0 we
+make the decisions"), with fold 0 in on the four datasets of the similarity comparison (agreed
+2026-12-14). The cuts go into the grid code before folds 1 to 4 start, so those folds run only what
+is left. How the cuts are made: `NOISE_GRID_CUT_WALKTHROUGH.md`, "the pause in the ledger". Folds 1
+to 4 go to `noise_rest/`, so fold 0's files are never overwritten.
 
 **The noise grid.** It follows `PAPER_3_NOISE_EXPERIMENTS.md` (Adelaide, 2026-11-04). In the experiment that pairs every
 detector with every cleanup (n44), the standard cleanup run has no Cliff put-back, Random put-back, shuffled cleanup results or shuffled detector scores. The variant cleanups run adds those checks only for the results you choose. It starts only when `KIRBY_N44_SECOND_RUN` names a JSON file listing those results. The same file must give `cliff_definitions`: "all" or a list of definition keys. Nothing in this ledger sets that variable. A worker passes its shell environment on to each unit it starts. So if the variable is exported in a job, every n44 unit that job runs is a variant cleanups run and writes `__second_run` files.

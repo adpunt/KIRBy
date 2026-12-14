@@ -46,7 +46,7 @@ def command_for(row_name, row, stage_name, unit_key, run_root):
     search = None
     if stage_name in P.SEARCH_STEPS:
         search = stage_name[len('search_'):]
-    elif stage_name in ('paper2', 'paper3'):
+    elif stage_name in P.EXPERIMENT_STEPS:
         search = st.get('experiments_search')
         if not search:
             raise ValueError('experiments_search is not set in RUN_SETTINGS.json')
@@ -80,11 +80,12 @@ def command_for(row_name, row, stage_name, unit_key, run_root):
                  '--inner-folds', str(m['inner_folds']),
                  '--min-rows', str(m['min_rows']),
                  '--output', str(out)], env, out)
-    if stage_name in ('paper2', 'paper3'):
+    if stage_name in P.EXPERIMENT_STEPS:
         exp = unit_key.split('__', 1)[0]
         cond = unit_key.split('__', 1)[1] if '__' in unit_key else None
         category = P.unit_category(unit_key)
-        out = run_root / P.CATEGORY_DIR[category]
+        out = run_root / (P.CATEGORY_DIR['noise_rest'] if stage_name == P.NOISE_REST_STEP
+                          else P.CATEGORY_DIR[category])
         argv = [py, '-u', str(TESTS / 'experiments' / 'run_dataset.py'),
                 category, ds, '--experiments', exp, '--output', str(out)]
         if cond:
@@ -94,6 +95,13 @@ def command_for(row_name, row, stage_name, unit_key, run_root):
             # decided levels (plan.PAPER3_FULL_GRID_NOISE). Promoted by its own
             # name only, so nothing else this unit starts is promoted.
             env['KIRBY_NOISE_PROMOTE'] = exp
+            # The noise-grid pause: fold 0 here, the other folds in
+            # paper3_noise_rest once she opens it (plan.NOISE_REST_STEP).
+            env['KIRBY_NOISE_ONLY_FOLDS'] = ','.join(str(f) for f in P.NOISE_FIRST_FOLDS)
+        if stage_name == P.NOISE_REST_STEP:
+            env['KIRBY_NOISE_PROMOTE'] = exp
+            env['KIRBY_NOISE_ONLY_FOLDS'] = ','.join(
+                str(f) for f in P.noise_rest_folds(st.get('n_outer_folds') or 5))
         return argv, env, out
     raise ValueError(f'no command for step {stage_name!r} yet')
 

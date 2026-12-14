@@ -120,8 +120,9 @@ FIT_COST_MEASURED = (
     'A real per-fit time is whatever this run records.')
 
 
-#: The two flag detectors, by the name n44 writes before '@'.
-FLAG_DETECTORS = ('conformal_bh', n44.TWO_LEARNER_DETECTOR)
+#: The flag detectors, by the name n44 writes before '@'. conformal_bh was cut from
+#: the grid 2026-12-14 (n44.CONFORMAL_FLAG_SETTINGS).
+FLAG_DETECTORS = (n44.TWO_LEARNER_DETECTOR,)
 
 
 def score_detectors(is_clf):

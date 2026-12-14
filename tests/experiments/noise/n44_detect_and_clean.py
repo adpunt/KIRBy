@@ -346,9 +346,12 @@ RESIDUAL_DETECTORS = ('oof_residual', 'ngboost_rescaled',
                       'knn_shapley', 'cleanlab')
 N41_DETECTORS = ('isolation_forest', 'lof', 'residual_low_disagreement')
 # Flag detectors: a boolean per molecule instead of a score.
-CONFORMAL_FLAG_SETTINGS = tuple((float(sh), float(q))
-                                for sh in n41.CALIBRATION_SHARES
-                                for q in n41.BH_QS)
+# conformal_bh is cut from the grid (Adelaide, 2026-12-14: "sure cut them all"): on
+# caco2, herg_ki, logd and qm9 its score equalled the untreated score, because a random
+# calibration set holds noisy molecules and Benjamini-Hochberg flags almost nothing.
+# PAPER_3_NOISE_EXPERIMENTS.md section 18. Its six settings were every
+# (n41.CALIBRATION_SHARES, n41.BH_QS) pair.
+CONFORMAL_FLAG_SETTINGS = ()
 CONTROL_DETECTORS = ('random',)
 # Co-teaching (audit m69), as n32 split it: two learners each pick the
 # lowest-loss share for the OTHER to train on, for n32.EXCHANGE_ROUNDS rounds,
@@ -566,7 +569,7 @@ def flag_detectors(sp):
     """[(name, flags)] for the flag detectors in space `sp`."""
     u = sp.u
     out = []
-    if not u.is_clf:
+    if not u.is_clf and CONFORMAL_FLAG_SETTINGS:
         p = sp.p()
         if p is not None:
             y0 = np.asarray(u.y0, dtype=float)
@@ -1497,7 +1500,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
         'detectors': {'registry': list(REGISTRY_DETECTORS),
                       'residual': list(RESIDUAL_DETECTORS),
                       'n41': list(N41_DETECTORS),
-                      'flag': ['conformal_bh@cal|q', 'oracle@precision|flag_share'],
+                      'flag': ['oracle@precision|flag_share'],
                       'controls': list(CONTROL_DETECTORS),
                       'spread': list(SPREAD_DETECTORS),
                       'regression_only': list(REGRESSION_ONLY_DETECTORS)},

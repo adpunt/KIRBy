@@ -205,11 +205,35 @@ class PapersLedger(L_mod.Ledger):
             return 'its representation files failed to build (see Failed units)'
         if name in P.GATED_STEPS and not (st.get('open') or {}).get(name):
             return f'step {name} is not open in RUN_SETTINGS.json'
-        if name in ('paper2', 'paper3') and not st.get('experiments_search'):
+        if name in P.EXPERIMENT_STEPS and not st.get('experiments_search'):
             return 'experiments_search is not set in RUN_SETTINGS.json'
         if name != 'reps' and not P.models_recorded(row['dataset']):
             return 'its two models are not recorded (no row in decided_grid.json)'
+        if name == P.NOISE_REST_STEP and self.front_of_queue_left():
+            return 'back of the queue: other work is still queued (noise grid folds 1-4)'
         return None
+
+    def front_of_queue_left(self):
+        """True while any dataset has a unit a job could start now in a step
+        other than paper3_noise_rest. Folds 1-4 of the noise grid wait behind
+        all of it (Adelaide, 2026-12-14: "just after fold 0 the queue gets
+        shifted")."""
+        from experiments.orchestrate.ledger import Ledger as _Base
+        for row in self.state['rows'].values():
+            reps = self.stage_of(row, 'reps')
+            for s in row['stages']:
+                if s['name'] == P.NOISE_REST_STEP or s['status'] in CLOSED:
+                    continue
+                if self.hold_reason(row, s):
+                    continue
+                if s['name'] != 'reps' and reps and reps['status'] not in CLOSED:
+                    continue
+                if s['name'] in P.EXPERIMENT_STEPS and not self.searches_ready(row):
+                    continue
+                units = _Base.runnable_units(self, row, s)
+                if any(not self.unit_hold_reason(row, s, k) for k in units):
+                    return True
+        return False
 
     # ── what differs from the experiments' ledger ─────────────────────────
 
@@ -260,7 +284,7 @@ class PapersLedger(L_mod.Ledger):
                 continue
             if s['name'] != 'reps' and reps and reps['status'] not in CLOSED:
                 continue
-            if s['name'] in ('paper2', 'paper3') and not self.searches_ready(row):
+            if s['name'] in P.EXPERIMENT_STEPS and not self.searches_ready(row):
                 continue
             out.append(s)
         return out

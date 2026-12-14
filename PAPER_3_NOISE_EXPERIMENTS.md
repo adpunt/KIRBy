@@ -637,3 +637,281 @@ accuracy, Matthews correlation and weighted F1. Built in `d_vs_dprime.py` (`ALL_
 result fields `all_D`, `all_Dprime`, `all_clean`). Every experiment that writes its results through
 `n07.dprime_rows` or `score_d_dprime` gets them. The old experiments that score with their own
 `_fit_score` still save one metric, and are being replaced.
+
+## 17. The grid review: every detector and cleanup against the old results (2026-12-04)
+
+**Claude's reading, not reviewed by Adelaide. Nothing here is a cut.** Her cuts go in section 18
+as she makes them.
+
+**How it was read.** Every `rows.jsonl` under `/Volumes/seagate/kirby_results_2026-10-10b/noise`
+(1,381,300 rows; patient-data files skipped by name and never opened; Buchwald--Hartwig left out as
+Paper 2). Each old row was given the n44 name of its detector and its cleanup. Her definition: the
+best treated held-out score beats the best untreated score, across every model and input, on the
+same damaged labels (same experiment, dataset, noise condition, level, repetition and fold). Only
+the four injected noise conditions still in the grid, at non-zero levels, count below; censoring is
+separate. Cliff put-back, Random put-back and every shuffled or random control are left out.
+Scripts and output: `/Volumes/seagate/kirby_scratch/grid_review_2026-12-04/` (`map_methods.py`,
+`tables.py`, `per_entry.py`).
+
+Caveats that hold for every line: older code; fold 0 only (n27 alone has five folds); each
+method's best setting, picked on the molecules that score it; several entries a single repetition.
+
+**The recount, 2026-12-04.** `count_paper3.py` still counted two inputs per model after the second
+hybrid joined n43 to n47 on 2026-12-01. Changed to read `n44.MODEL_INPUTS`. n44's standard cleanup
+run is now 5,277,580 results on a four-level regression dataset where both models take a weight
+(was 3,789,030), 2,438,660 on LogD (was 1,752,810), 124,915,705 over all 28 Paper 3 datasets, of
+which 109,491,205 regression. The last column below is results per four-level regression dataset,
+from `n44.run_unit` with fitting stubbed (`per_entry.txt`).
+
+**Score detectors and neighbor detectors that ran with a cleanup.** One row is one n44 detector.
+"Raised the top on" lists the small molecules among Caco-2, hERG Ki, LogD, QM9 and MDR1; the pair is
+the largest gain among them, in the dataset's own metric.
+
+| detector | old experiments | raised the top on | one score pair, top untreated to best treated | results per dataset |
+|---|---|---|---|---|
+| `cross_val` | n07, n18, n24, n25, n42 | all five, and four antibody sets | QM9 grouped-shifted 1.0, 0.9087 to 0.6651 RMSE | 110,740 |
+| `neighbor_residual` | n11, n12, n17, n18, n21, n24, n25, n42 | all five, and seven antibody sets | QM9 grouped-shifted 1.0, 0.9087 to 0.6365 RMSE | 216,090 |
+| `local_variance_ratio` | n11, n12, n21 | all five, and seven antibody sets | Caco-2 shift 1.0, 0.2631 to 0.2448 RMSE | 216,090 |
+| `distance_weighted` | n11 | no small molecule; three Ginkgo sets | Ginkgo colloidal gaussian 1.0, 0.0467 to 0.2049 Spearman | 216,090 |
+| `activity_cliff_aware` | n23, n25, n42 | all five | QM9 grouped-shifted 1.0, 0.9087 to 0.6356 RMSE | 216,090 |
+| `gaussian_process` | n23, n42 | all five | LogD grouped-shifted 1.0, 0.7668 to 0.6377 RMSE | 112,700 |
+| `hetero_gp` | n23, n42 | all five | LogD grouped-shifted 1.0, 0.7668 to 0.6320 RMSE | 112,700 |
+| `heteroscedastic_nn` | n23, n42 | all five | QM9 grouped-shifted 1.0, 0.9087 to 0.5987 RMSE | 112,700 |
+| `ngboost` | n23, n42 | all five | QM9 grouped-shifted 1.0, 0.9087 to 0.5993 RMSE | 112,700 |
+| `oof_residual` (n31's residual from an out-of-fold prediction; same model not checked) | n31, n42 | all five | QM9 outliers 1.0, 0.5195 to 0.3766 RMSE | 110,740 |
+
+**Score detectors with no result through any cleanup.** 25 of the 32, plus the `random` control.
+None of them is a method that failed; none ran. 19 at 110,740 and 6 at 112,700 results per dataset,
+2,780,260 together, 52.7 per cent of the 5,277,580: `ensemble`, `leave_one_out`, `hybrid`,
+`conformal`, `deep_ensemble`, `bayesian_rf`, `quantile_regression`, `quantile_forest`,
+`neighbor_label_spread`, `label_zscore`, `feature_outlier`, `net_small_loss`, `net_loss_mixture`,
+`net_josrc_test`, `net_meta_weight`, `net_evidential_spread`, `net_trusted_weight`,
+`ngboost_rescaled`, `quantile_forest_rescaled`, `conformal_rescaled`, `knn_shapley`, `cleanlab`,
+`isolation_forest`, `lof`, `residual_low_disagreement`. The six `net_*` are the detector halves of
+LNL methods; the whole methods are in her list 1 (Small-loss selection, DivideMix, Meta-Weight-Net,
+MentorNet, Contrast-to-divide, Evidential network) and run in n43, not here. n32 graded six of the
+25 for detection only, which her definition does not count.
+
+**Flagging methods.**
+
+| flagging method | old experiment | result | results per dataset |
+|---|---|---|---|
+| `conformal_bh` (random calibration share 20 or 50 per cent, q 0.05, 0.1, 0.2) | n41, on Caco-2, LogD, QM9 | Never raised the top. In 96 to 100 per cent of its rows the cleaned score equals the damaged score D, which is what a flag set with no molecule in it gives (cause not read in the code) | 352,800 |
+| conformal flags calibrated on clean molecules | n41 | Raised the top on Caco-2, LogD and QM9 (QM9 shift 1.0, 0.4146 to 0.3847 RMSE). Not in n44: it needs clean labels a user would not have | 0 |
+| `two_learner_small_loss` | n32 | LogD and QM9, and four antibody sets (QM9 shift 1.0, 0.4158 to 0.4001 RMSE) | 176,400 |
+| flags of known content (`oracle`) | n31 | all five (QM9 outliers 1.0, 0.5195 to 0.3582 RMSE) | 283,500 |
+
+**Cleanups.** One row is one n44 cleanup.
+
+| cleanup | old experiments | raised the top on | one score pair | results per dataset |
+|---|---|---|---|---|
+| `knn_smooth` | n07, n17, n18, n24, n25, n42 | all five | QM9 grouped-shifted 1.0, 0.9087 to 0.6356 RMSE | 476,280 |
+| `label_smooth` | n07, n17, n18, n24, n25, n42 | all five | QM9 grouped-shifted 1.0, 0.9087 to 0.6519 RMSE | 476,280 |
+| `exp_downweight` | n11 | no small molecule; three Ginkgo sets | Ginkgo colloidal gaussian 1.0, 0.0467 to 0.1321 Spearman | 429,800 |
+| `downweight` | n07, n11, n12, n17, n18, n21, n24, n25, n42 | all five | QM9 grouped-shifted 1.0, 0.9087 to 0.6798 RMSE | 322,350 |
+| `huber_weight` | n24, n25, n42 | all five | QM9 grouped-shifted 1.0, 0.9087 to 0.7024 RMSE | 322,350 |
+| `js_shrink` | n07, n25, n42 | all five | QM9 grouped-shifted 1.0, 0.9087 to 0.6378 RMSE | 322,350 |
+| `oof_smooth` | n07, n11, n17, n18, n23, n24, n25, n42 | all five | QM9 grouped-shifted 1.0, 0.9087 to 0.6519 RMSE | 322,350 |
+| `move_confidence` | n11, n23, n42 | all five | QM9 grouped-shifted 1.0, 0.9087 to 0.5993 RMSE | 322,350 |
+| `gp_smooth` | n07, n17, n18, n42 | no small molecule has a score: it refuses above 1,000 training molecules. Four antibody sets | Ginkgo titer outliers 1.0, 0.1353 to 0.2665 Spearman | 322,350 |
+| `remove` | eleven | all five | QM9 grouped-shifted 1.0, 0.9087 to 0.5987 RMSE | 268,170 |
+| `rewrite` | n31, n42 | all five | QM9 outliers 1.0, 0.5195 to 0.3589 RMSE | 268,170 |
+| `top_share_downweight` (n31's "downweight") | n31, n42 | all five | QM9 outliers 1.0, 0.5195 to 0.3973 RMSE | 268,170 |
+| `bayes_shrink` | n31 | Caco-2, hERG Ki, LogD, QM9 | QM9 outliers 1.0, 0.5195 to 0.3606 RMSE | 268,170 |
+| `winsorise_flagged` (n41's "winsorise") | n41, n42 | Caco-2, LogD, QM9, on clean-calibrated flags only | QM9 shift 1.0, 0.4146 to 0.3847 RMSE | 268,170 |
+| `reliability_weight` | n02, n42 | all five | QM9 grouped-shifted 1.0, 0.9087 to 0.7132 RMSE | 17,640 |
+| `shrink_flagged_one_weight` | n32, n42 | Caco-2, hERG Ki, LogD, QM9 | QM9 grouped-shifted 1.0, 0.9087 to 0.6697 RMSE | 4,410 |
+| `shrink_flagged_per_row` | n32, n42 | Caco-2, hERG Ki, LogD, QM9 | QM9 grouped-shifted 1.0, 0.9087 to 0.7284 RMSE | 4,410 |
+| `winsorise` | n30, n38, n42 | all five | LogD grouped-shifted 1.0, 0.7668 to 0.6659 RMSE | 4,410 |
+| `huber_teacher_blend` | n33 | Caco-2, hERG Ki, LogD | LogD grouped-shifted 1.0, 0.6218 to 0.5669 RMSE | 1,470 |
+| `constant_lift` | n07, n17, n18, n25, n30, n42 | none under the four; under censoring, nine datasets (her list 2) | abcov_kd censoring 0.25, 0.3394 to 0.4197 Spearman | 1,470 |
+| `invvar_weight` | n42 | none, injected or censoring | none | 1,470 |
+| `prox_smooth` | n25, n42 | Caco-2, hERG Ki, LogD, QM9 | Caco-2 outliers 1.5, 0.3136 to 0.2988 RMSE | 0 in this count; runs only on a forest neighbor setting |
+
+**Cleanups with no result.** `network_rewrite` 268,170, `ema_rewrite` 268,170, `score_weight`
+38,850, `spread_invvar_weight` 9,800; 584,990 together, 11.1 per cent. All four are the split LNL
+parts (`kirby.utils.lnl_parts`), built after these results.
+
+**What the map does and does not separate (Claude's reading).** Among the entries that ran, her
+definition separates almost nothing: every score detector that ran raised the top on at least one
+dataset, and every cleanup that ran did too, except `invvar_weight`, and `constant_lift` outside
+censoring. The entries it cannot speak to are the ones that never ran, which hold 52.7 per cent of
+the results (detectors) and 11.1 per cent (cleanups).
+
+**Not yet mapped against results:** detector feature spaces (own or first hybrid), the
+detector-cleanup pairing rules, the neighbor settings beyond thesis Table
+`tab:noise:res:detect_families`, and every item of `AC_GRID_TEST_PLAN.md` N7 "In the grid review".
+
+## 18. Her cuts from the grid review
+
+**Her test for a cut (Adelaide, 2026-12-04).** Her words: "There's two things to look out for:
+Consistently poor or mediocre results; Results that are heavily in agreement with another
+method/setting - no use running the same thing twice". On entries with no results: "Then there's
+some things that can be handled like TBD3 - maybe run everything once for 1 fold and make
+additional cuts." On scale: "I really think there's a lot more to cut than you're thinking".
+
+Section 17 checked neither of her two tests. It checked only whether a method raised the top score
+somewhere. Neither test has been run on any entry below.
+
+**The criteria, agreed 2026-12-04.** Her words: "I like this, but I am mildly concerned about some
+of the cutoffs, make sure they're flexible. If you're finding not enough/too much, feel free to
+modify as you go", and "I like this otherwise, proceed with the workflow". So every cutoff below is
+a starting value, changed during the review when it finds too few or too many, and any change is
+written here with the reason.
+- What is compared depends on what is cut: detectors and cleanups against D and against the other
+  entries on the same labels; a method's settings against its other settings; neighbor settings
+  also by how well the detector they feed finds the damaged labels; n43's methods against the
+  plain model.
+- Poor, for one result: recovery (`eq:recovery`, 100 x (treated - damaged) / (clean - damaged))
+  below 10 per cent. Starting value.
+- Consistently: poor on at least 80 per cent of injected-noise results, and never above the
+  untreated score on any small-molecule dataset. Level 0 left out. Starting values.
+- Similar, in order: the same training set; cleaned scores within the DNN's spread between fits
+  (about 0.002 RMSE on QM9, 0.362 against 0.364); for detectors, at least 90 per cent of the same
+  molecules flagged at one share. Starting value. Which of two similar entries stays is hers.
+- Her definition of worked is unchanged; these two tests are for cutting only. (Asked, not yet
+  answered: whether an entry that raised the top once can still be cut.)
+
+Cuts made (2026-12-14, on the old results, one item at a time):
+- **conformal_bh, all six settings (n44 flag detector), cut.** Her words: "sure cut them all".
+  Reason given: its score equals the untreated score on caco2, herg_ki, logd and qm9, because a
+  random reference set holds noisy molecules and Benjamini-Hochberg then flags almost nothing.
+  Removed from the grid code 2026-12-14 (`n44_detect_and_clean.CONFORMAL_FLAG_SETTINGS` is
+  empty; `cliffs/cliff_aware_cleanup.FLAG_DETECTORS` holds two_learner only). n45 still grades it.
+
+## 19. Every potential cut, to be checked against her two tests
+
+One line is one thing that could be cut. Status for every line on 2026-12-04: poor or mediocre,
+not checked; in agreement with another, not checked. Result counts are n44 results per
+four-level regression dataset (section 17). "No results" means it never ran with a cleanup.
+
+**n44 score detectors, 32.** cross_val 110,740; ensemble 110,740 (no results); leave_one_out
+110,740 (no results); hybrid 110,740 (no results); gaussian_process 112,700; hetero_gp 112,700;
+heteroscedastic_nn 112,700; conformal 110,740 (no results); deep_ensemble 110,740 (no results);
+bayesian_rf 110,740 (no results); quantile_regression 110,740 (no results); quantile_forest
+110,740 (no results); ngboost 112,700; neighbor_label_spread 110,740 (no results); label_zscore
+110,740 (no results); feature_outlier 110,740 (no results); net_small_loss 110,740 (no results);
+net_loss_mixture 112,700 (no results); net_josrc_test 112,700 (no results); net_meta_weight
+112,700 (no results); net_evidential_spread 112,700 (no results); net_trusted_weight 112,700 (no
+results); oof_residual 110,740; ngboost_rescaled 110,740 (no results); quantile_forest_rescaled
+110,740 (no results); conformal_rescaled 110,740 (no results); knn_shapley 110,740 (no results);
+cleanlab 112,700 (no results); isolation_forest 110,740 (no results); lof 110,740 (no results);
+residual_low_disagreement 110,740 (no results); random 112,700 (a control).
+
+**n44 neighbor detectors, 4.** neighbor_residual, local_variance_ratio, distance_weighted,
+activity_cliff_aware; 216,090 each.
+
+**n44 flagging methods, 3, with 24 settings.** conformal_bh, 6 settings (calibration share 20 or
+50 per cent x q 0.05, 0.1, 0.2), 352,800; two_learner_small_loss, 3 settings, 176,400; flags of
+known content, 15 settings (3 shares x precision 0, 0.25, 0.5, 0.75, 1), 283,500.
+
+**n44 cleanups, 26, with 68 settings.** remove (share 5, 10, 20 per cent); downweight (strength
+1, 3, 9); huber_weight (0.5, 1.345, 3); js_shrink (0.5, 1, 2); label_smooth (0.25, 0.5, 1);
+knn_smooth (share 5, 10, 20); prox_smooth (one); oof_smooth (0.25, 0.5, 1); gp_smooth (0.25, 0.5,
+1); invvar_weight (one); reliability_weight (0.3, 1, 3, 9); constant_lift (one); score_weight
+(one, no results); spread_invvar_weight (one, no results); network_rewrite (share 5, 10, 20, no
+results); ema_rewrite (share 5, 10, 20, no results); rewrite (share); top_share_downweight
+(share); bayes_shrink (share); shrink_flagged_one_weight (share); shrink_flagged_per_row (share);
+winsorise (c 1, 1.25, 1.5); winsorise_flagged (share); huber_teacher_blend (one); exp_downweight
+(0.3, 1, 3, 9); move_confidence (0.25, 0.5, 1).
+
+**Settings shared across n44.** Share of training molecules flagged, 5, 10 and 20 per cent, one
+grid for every flag-reading cleanup: each value. The detector read in the first hybrid for a
+configuration on the base representation (her pairing 2 of section 16). A flagging method fed to
+the score-reading cleanups as a 0/1 score. The 3 neighbor settings kept per configuration by the
+screen.
+
+**Neighbor settings (`similarity_space.py`).** Spaces, larger noise grid: base_1, base_2,
+base_1_aug_uncapped, base_2_aug_uncapped, hybrid, hybrid__general2, hybrid_similarity,
+hybrid__distance1, tanimoto_ecfp4, forest_proximity; smaller grid: base_1, base_1_aug_uncapped,
+the four hybrids, forest_proximity. Distances: manhattan, cosine, minkowski p=0.5 (larger grid),
+manhattan and cosine (smaller). Neighbor counts 5, 10, 20. Neighbor weighting rank,
+inverse_square. To add or not (cliff sweep): her three TBD2 hybrids not yet reachable, ecfp4 as a
+space on the smaller grid, Tanimoto and Dice as distances.
+
+**n43 (noise-aware training).** Nine LNL methods: early_learning, self_paced_learning, dividemix,
+meta_weight_net, mentornet, mentornet_dd, heteroscedastic_gp, evidential_kernel,
+multistage_cleaning. n33 label arms: yeo_johnson, c_mixup, target_noise_bagging. Loss swaps at
+HUBER_C 0.5, 1, 1.5, 2: lightgbm Huber, fair, median, Tukey, two expectiles; xgboost
+pseudo-Huber and absolute; rf_l1; DNN Huber; and ngboost_t. n40 model arms: retuned,
+tuned_clean_reused, seed_one, seed_avg, rf_1000_trees. n40 host arms: stack, gp_ml_nugget,
+gp_nugget_cv, gp_nugget_from_gamma, gp_nugget_cp, lightgbm_plus_gp_residual, lightgbm,
+gp_means_ml_nugget, gp_means_per_molecule_alpha, knn_mean. Feature spaces: weighted_hybrid and
+hybrid__general2 (open in N7).
+
+**n45 (detector grading).** Grades every n44 detector and every neighbor setting with no screen;
+each n44 detector or neighbor cut removes its grade here too.
+
+**n46 (structure-specific fixes).** Censoring: winsorise (3 values), constant_lift,
+per_molecule_lift and its three shuffled controls, truncated_normal_mean, censored_em,
+drop_clipped, not_at_floor_control, xgboost_aft, rf_l1, lightgbm_huber. Real censoring pass.
+Grouped: group_center, group_center_3plus, random_intercept. Close pairs: the pair estimate, pair
+test and pair weights per kept neighbor setting. Sources pass: offset_removed, weights_n19_fitted,
+weights_within_var and the rest of n39's arms. Repeat-measurements pass: n19's arms.
+
+**n47 (measurements).** Third input hybrid__general2 (open in N7). Removal curve: 5 shares x 20
+seeds.
+
+**n15, n20, n36.** Their grids are open (N7): n15's searches on damaged labels; n20's cleaning
+before the search (three arms, its cleanups and detectors); n36's re-measurement priority scores.
+
+**Classification grid.** Six label-flip noise conditions at six levels, 3 repetitions, on five
+datasets; whether larger datasets run fewer levels.
+
+## 20. What the check of her two tests found, 2026-12-04
+
+**Claude's reading, not reviewed by Adelaide. Nothing here is a cut until section 18 says so.**
+Five checkers ran both tests on every entry of section 19 that has old results, and five skeptics
+recomputed every proposed cut and tried to refute it. Old code, fold 0. Every report, script and
+table: `/Volumes/seagate/kirby_scratch/grid_review_2026-12-04/` (folders g1 to g5,
+`workflow_result.json`, digest in `workflow_digest.txt`).
+
+**The poor test, at the agreed starting values, finds one n44 entry: `conformal_bh`.** The clause
+that blocks the rest is "never better than the best untreated score on any small-molecule dataset".
+The old random-deletion control passes the poor test as well: n24's random removal is below 10 per
+cent recovery on 31.1 per cent of 315 results and beat the untreated top on 35 of 42 small-molecule
+sets of labels. Detectors are below 10 per cent on 19.9 to 48.6 per cent.
+
+**The spread between two fits is larger than the 0.5 per cent assumed.** n40's `seed_one`, the
+same DNN with only the seed changed, on damaged labels at level above 0, moves the score by a median
+of 2.66 per cent (436 results, five small molecules, fold 0; LightGBM 1.61 per cent on 52). Read
+from `g4_training_and_fixes/g4_long.parquet` by Claude on 2026-12-04. The 0.5 per cent came from one
+QM9 pair (0.362 against 0.364).
+
+**Upheld by the skeptics.**
+- `conformal_bh`, poor: the cleaned score equals D on 96 to 100 per cent of its results; its six
+  settings are identical to one another. Cause read in n41 lines 43-58: a p-value cannot fall below
+  1/(calibration size + 1), so Benjamini-Hochberg flags nothing or many. 352,800 results per
+  four-level dataset.
+- Same training set by construction, on the flagging methods (n44 lines 709-710 feed a flag list to
+  score-reading cleanups as a 0/1 score): `move_confidence` 0.5 with `js_shrink` 0.5;
+  `move_confidence` 1 with `js_shrink` 1; `oof_smooth` 0.5 with `js_shrink` 1 (to 1e-10);
+  `oof_smooth` 1 with `rewrite` (to 1e-10). 27,090 results each. `huber_weight`, all three strengths,
+  gives every weight 1, which is D: 81,270.
+- `prox_smooth` on regression reads no detector score (n07 1197-1266) but runs once per detector.
+- `label_smooth`'s three strengths on classification are one training set (n07 1130-1148).
+- n20: `downweight`, `js_shrink`, `label_smooth`, `oof_smooth`, `gp_smooth`, `prox_smooth` do not
+  read the flag rate; two of every three of their n20 results repeat the third.
+- n43 `knn_mean`: identical scores across the four feature spaces on 8,304 of 8,304 non-forest
+  groups; `_n40_neighbours` keys the neighbor list on the setting name alone.
+- n46 repeat pass (n19, hERG IC50 only): `gp_per_molecule_noise` equals D on all 24 results;
+  `invvar_weighted` equals D on 40 of 48; `invvar_and_count_feature` equals `count_feature` on 38 of
+  48. Cause: the slope of squared error on 1/(number of measurements) was negative in every fit and
+  floored to zero. Whether current code does the same: not checked.
+- `hybrid__distance1` and `hybrid` as neighbor spaces give identical scores on ginkgo_titer, abcov_kd
+  and flab_thermo_tresanco; not on any small molecule. Cause not read.
+- Poor only under a loosened rule (70 per cent share, a beat counts only above 2.9 per cent): n43
+  `c_mixup`; n46 `winsorise` under censoring (n30 alone stays under 80 per cent).
+
+**Refuted by the skeptics.** `winsorise_flagged` poor (its only old rows read the empty conformal
+flags, so no evidence); `constant_lift` poor under injected noise (1,074 of 1,086 rows have no
+score); `remove` against `winsorise_flagged`; `label_smooth` against `oof_smooth` (52.8 per cent within
+0.5 per cent, needs 90); `hybrid__general2` as a neighbor space (rests on a detection tolerance she
+has not set); the second base as a neighbor space (neither poor nor similar); all 120 `knn_mean`
+settings poor (86 are, strictly); `lightgbm_huber` under censoring; n35 pair weights; `score_weight`
+against `remove`; `downweight` 3 against `top_share_downweight`; classification noise conditions.
+
+**Faults in the code, found on the way, no fix written.** n44 keeps a conformal flag list with no
+molecule in it (lines 587-589; flags of known content check, line 632). `prox_smooth` is listed as
+reading a score (line 393). n43 `knn_mean` finds neighbors without the feature space. Section 6's
+known repeats still stand.
