@@ -4893,6 +4893,8 @@ def _evaluate_hybrid_config(
     from kirby.hybrid import create_hybrid, apply_feature_selection, apply_augmentation_selection
 
     start_time = time.time()
+    _step_seconds = {'build hybrid': 0.0, 'tune model': 0.0,
+                     'fit model': 0.0, 'predict': 0.0}
 
     # Identity of the MCS pair set, so a run that records structural fidelity
     # and a run that does not cannot be served each other's cached folds.
@@ -5181,6 +5183,7 @@ def _evaluate_hybrid_config(
         try:
             # Pass fold-level groups for group-aware internal split
             fold_groups = groups[train_idx] if groups is not None else None
+            _t_step = time.time()
             X_train, feature_info = create_hybrid(
                 train_reps, y_train,
                 allocation_method=allocation_method,
@@ -5213,6 +5216,7 @@ def _evaluate_hybrid_config(
                            if row_index is not None else None),
                 structural_pairs=structural_pairs,
             )
+            _step_seconds['build hybrid'] += time.time() - _t_step
 
             # How many features each representation actually got, this fold.
             # create_hybrid computes this and puts it on feature_info; nothing
@@ -5369,13 +5373,19 @@ def _evaluate_hybrid_config(
         if tune_per_fold:
             # Tune on the hybrid's SELECTED features for this fold — the
             # budget-many columns m is about to be fitted on.
+            _t_step = time.time()
             m = _tune_on_training_fold(m, X_train_s, y_train, task_type,
                                        groups=_fg, n_iter=tune_n_iter,
                                        seed=seed, model_name=model_name,
                                        metric_fn=metric_fn)
+            _step_seconds['tune model'] += time.time() - _t_step
         _set_knn_k(m, len(train_idx))
+        _t_step = time.time()
         _fit_model(m, X_train_s, y_train, groups=_fg)
+        _step_seconds['fit model'] += time.time() - _t_step
+        _t_step = time.time()
         y_pred = _predict_for_metric(m, X_val_s, metric_fn)
+        _step_seconds['predict'] += time.time() - _t_step
         score = metric_fn(y_val, y_pred)
         fold_scores.append(score)
         fold_n_features.append(X_train.shape[1])
@@ -5481,6 +5491,12 @@ def _evaluate_hybrid_config(
             f"That is the dataset's grouping, not the recipe.")
 
     elapsed = time.time() - start_time
+    # Seconds per step, summed over the inner folds; printed to the log only,
+    # never stored. "other" is the rest of the configuration's seconds.
+    _other = elapsed - sum(_step_seconds.values())
+    print(f"      step seconds: " + ", ".join(
+        f"{k} {v:.1f}" for k, v in _step_seconds.items())
+        + f", other {_other:.1f}, total {elapsed:.1f}", flush=True)
     # Include both frozen and fine-tuned rep names
     rep_names = list(base_reps.keys())
     if fold_reps:
@@ -6698,6 +6714,7 @@ def _run_search(
     alloc_cache = {}  # (fold_idx, evaluator) -> {rep_name: score}  (R²/accuracy, backward compat)
                       # (fold_idx, evaluator, metric_name) -> {rep_name: comparable_score}
     _alloc_t0 = time.time()
+    _alloc_seconds_by_evaluator = {}   # printed to the log only, never stored
     _n_alloc_cached = 0
 
     # Collect ALL unique evaluator names that will actually be used.
@@ -6810,10 +6827,14 @@ def _run_search(
                     # (sensitivity + specificity) / 2, not AUROC. The direction
                     # was never wrong; the quantity was.
                     _graded = {}
+                    _t_ev = time.time()
                     default_score, y_pred = _evaluate_allocation(
                         X_tr, X_va, _train_labels, _val_labels,
                         internal_evaluator=ev, return_predictions=True,
                         graded_out=_graded)
+                    _alloc_seconds_by_evaluator[ev] = (
+                        _alloc_seconds_by_evaluator.get(ev, 0.0)
+                        + time.time() - _t_ev)
                     default_scores[rep_name] = max(default_score, 0.0)
                     _y_graded = _graded.get('y')
 
@@ -6911,6 +6932,12 @@ def _run_search(
                   f"{len(_alloc_metrics)} metrics, "
                   f"{_n_alloc_cached} read from disk, "
                   f"evaluators: {sorted(_all_evaluator_names)})")
+            if _alloc_seconds_by_evaluator:
+                print("    seconds per internal evaluator (all folds and "
+                      "representations): " + ", ".join(
+                          f"{k} {v:.1f}" for k, v in
+                          sorted(_alloc_seconds_by_evaluator.items())),
+                      flush=True)
 
     # ── Per-fold representation ranking for the rep_count axis, geometry mode ──
     #

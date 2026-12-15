@@ -4674,6 +4674,31 @@ def DATASET_REPS_FOR_LHASA():
     return list(DATASET_REPS['lhasa_herg']['general'])
 
 
+NUCLEOTIDE_N_SEQUENCES = 5000   # Adelaide, 2026-12-09
+NUCLEOTIDE_DRAW_SEED = 42
+
+
+def nucleotide_sequence_draw(labels, task_type, n, seed):
+    """Sorted row positions of `n` of `labels` drawn at random with `seed`.
+    Classification keeps each class's share of the rows (largest remainder
+    rounding); regression draws uniformly."""
+    rng = np.random.default_rng(seed)
+    labels = np.asarray(labels)
+    total = len(labels)
+    if task_type == 'classification':
+        classes, counts = np.unique(labels, return_counts=True)
+        take = np.floor(counts * n / total).astype(int)
+        rem = counts * n / total - take
+        for i in np.argsort(-rem)[: n - int(take.sum())]:
+            take[i] += 1
+        idx = np.concatenate([
+            rng.choice(np.flatnonzero(labels == c), size=k, replace=False)
+            for c, k in zip(classes, take)])
+    else:
+        idx = rng.choice(total, size=n, replace=False)
+    return np.sort(idx)
+
+
 def _load_data_impl(dataset_name: str, rep_preset: str = 'fast',
                     delta: bool = False, augment: bool = False,
                     rep_names: Optional[List[str]] = None,
@@ -4935,6 +4960,25 @@ def _load_data_impl(dataset_name: str, rep_preset: str = 'fast',
                 sequences, ','.join(names)),
             identity=list(sequences),
         )
+
+        # Every nucleotide dataset is searched on NUCLEOTIDE_N_SEQUENCES
+        # sequences drawn at random, as qm9 is on 5,000 molecules (Adelaide,
+        # 2026-12-09: "lets do 5k going forward for all nuclceotides"). The draw
+        # comes after the embeddings, which are cached for the whole dataset,
+        # so no embedding is recomputed; the draw slices them.
+        if len(labels) > NUCLEOTIDE_N_SEQUENCES:
+            _n_all = len(labels)
+            _idx = nucleotide_sequence_draw(labels, task_type,
+                                            NUCLEOTIDE_N_SEQUENCES,
+                                            NUCLEOTIDE_DRAW_SEED)
+            sequences = [sequences[i] for i in _idx]
+            labels = np.asarray(labels)[_idx]
+            groups = np.asarray(groups)[_idx] if groups is not None else None
+            n_groups = (len(np.unique(groups)) if groups is not None
+                        else n_groups)
+            reps = {k: np.asarray(v)[_idx] for k, v in reps.items()}
+            print(f"  {dataset_name}: {_n_all} sequences -> random draw of "
+                  f"{len(labels)} (seed {NUCLEOTIDE_DRAW_SEED}, class shares kept)")
 
         print(f"  {dataset_name}: {len(sequences)} sequences, {n_groups} groups, "
               f"{len(reps)} reps ({', '.join(f'{k}={v.shape[1]}' for k, v in reps.items())})")

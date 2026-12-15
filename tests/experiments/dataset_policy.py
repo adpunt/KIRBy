@@ -33,7 +33,11 @@ _DOMAIN_MODEL_SKIPS = {
     # knn dropped: 13% of time per condition, weakest contributor to nucleotide
     # hybrids in prior surveys. xgboost dropped: near-redundant with lightgbm
     # (both gradient-boosted trees); keeping lightgbm as the faster of the two.
-    'nucleotide': ['knn', 'xgboost'],
+    # svm: never run on any nucleotide dataset (Adelaide, 2026-12-09: "ensure
+    # SVM is never run"). Measured that day on nt_promoter_tata at 5,000
+    # sequences: an svm configuration took 42 s at budget 500 and 81 s at
+    # budget 1000, against 8 s and 14 s for lightgbm.
+    'nucleotide': ['knn', 'xgboost', 'svm'],
 }
 
 # Per (domain, strategy) extra skips, applied on top of _DOMAIN_MODEL_SKIPS.

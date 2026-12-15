@@ -40,9 +40,9 @@ from kirby.noise_spec import (CLASSIFICATION_STRATEGIES, DEFAULT_STRATEGY_CLF,  
 
 UNIT = {
     'n43': 'fold x version (its 9 network methods and feature spaces run inside)',
-    'n44': 'fold x version x model x model input (base_1, hybrid)',
-    'n45': 'fold x version x model x model input (base_1, hybrid)',
-    'n46': 'fold x version x model x model input (base_1, hybrid); level 0 per kind; '
+    'n44': 'fold x version x model x model input (base_1, hybrid, hybrid__general2)',
+    'n45': 'fold x version x model x model input (base_1, hybrid, hybrid__general2)',
+    'n46': 'fold x version x model x model input (base_1, hybrid, hybrid__general2); level 0 per kind; '
            'its sources, repeat and real-censoring passes not counted',
     'n47': 'fold x version x model x configuration (base_1, hybrid, hybrid__general2); '
            'one clean cell per kind; its labels-as-delivered part not counted',
@@ -167,7 +167,9 @@ def main():
             elif e == 'n47':
                 pieces = nv * folds * len(ms) * len(n47.CONFIGURATION_SPACES)
             else:
-                pieces = nv * folds * len(ms) * 2
+                # n44, n45 and n46 fit every input in their MODEL_INPUTS
+                # (base_1, hybrid and, since 2026-12-01, hybrid__general2)
+                pieces = nv * folds * len(ms) * len(dc.MODEL_INPUTS)
             r = dict(base, experiment=e, kinds=len(kinds), versions=nv,
                      pieces=pieces)
             if e == 'n44':
@@ -175,7 +177,8 @@ def main():
                 for k, lv, d in vs:
                     oracle = (not is_clf and k in nh.DETECTION_IS_DEFINED and lv > 0)
                     for m in ms:
-                        for hy in (False, True):
+                        for mi in dc.MODEL_INPUTS:
+                            hy = mi in dc.HYBRID_INPUTS
                             res += n44_per_piece(is_clf, hy, tw[m], oracle,
                                                  len(ms) > 1) * d * folds
                 r['results'] = res

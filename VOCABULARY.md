@@ -136,8 +136,11 @@ Grid input is samples x time steps x features. There are two kinds, named by whe
   colloqually using S and T behind the scenes because it's easier"); they never appear in a paper.
 - Grammar: hyphenated before a noun ("per-series labels", "a per-time-step dataset"); open after
   it ("one label per time step").
-- Never "sequence" for either: the sequences here are time series (Adelaide, 2026-12-02:
-  "sequences in my case are time series").
+- Task names (Adelaide, 2026-12-14: "sequence classification and sequence labelling"):
+  per-series input is **sequence classification**, per-time-step input is **sequence labelling**
+  (Graves 2012). "Sequence" is allowed for this data; the data need not be time series.
+- The dataset registry's domain field stays the subject of the data (for example finance,
+  astronomy); the kind of input is its own field.
 
 ## Server words
 

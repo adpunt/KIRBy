@@ -2144,6 +2144,124 @@ recounted, and she decides whether paper3 opens.
 
 ---
 
+## Prompt 3, second attempt: cut the noise grid (written 2026-12-04)
+
+Prompt 3 failed. The chat pooled results ten ways, listed the items to check without the
+detector and cleanup pairs, used a tolerance it never measured, and its "poor" test let deleting
+molecules at random pass. Its sections 17 to 20 of PAPER_3_NOISE_EXPERIMENTS.md are not results.
+Paste everything inside the block into a new Claude Code chat in `~/repos/KIRBy`.
+
+```
+Read ~/repos/KIRBy/CLAUDE.md in full and follow it in every reply. Then read MEMORY.md in the
+memory folder. Read PAPER_3_NOISE_EXPERIMENTS.md in full, then AC_GRID_TEST_PLAN.md Part 1 and
+Part 2, including "Prompt 3" and this prompt.
+
+THE JOB. Adelaide reviews everything inside the noise mitigation grid and decides what goes. Her
+words: "those should be massive cuts. Right now I'm throwing everything at the kitchen sink for
+noise", and "THERES SO MUCH POTENTIAL. If I see 3 measley recommendations for cuts I will toss my
+laptop out the window". Her two tests for a cut: "Consistently poor or mediocre results" and
+"Results that are heavily in agreement with another method/setting - no use running the same
+thing twice". What she expects: "a full analysis of everything, and every single item in the
+list is properly addressed". The analysis informs two kinds of cut: settings and configurations
+she can cut down on, and whole methods.
+
+WHY THE FIRST ATTEMPT FAILED. Do not repeat any of these.
+- It pooled results she never allowed pooled (her rules below).
+- Its list of items left out every detector and cleanup pair, and every combination of neighbor
+  settings. The list is the first thing to get right.
+- It refused a large workflow at first, then ran ten agents and took every shortcut. This chat
+  runs as large a workflow as the list needs. Her words: "you didn't do nearly enough and you cut
+  every possible shortcut imagineable".
+- Its "similar" tolerance, 0.5 per cent of the score, came from one QM9 pair. Refitting the same
+  DNN with only the seed changed (n40 seed_one, damaged labels, fold 0) moves the score by a median
+  of 2.66 per cent over 436 results. That number is Claude's reading, unreviewed.
+- Its "poor" test let random deletion through. n24's random deletion beat the untreated score on
+  36 of 42 small-molecule sets of labels by luck. Her words: "that SHOULD be poor".
+
+HER POOLING RULES, 2026-12-04. Never pooled: each kind of noise, the two outlier conditions as
+two, each dataset ("each dataset needs to be considered separaately"), each noise level, each old
+experiment ("you NEVER should have pooled this, this is SUPER bad"), each setting of a method,
+each detector and cleanup pair, each neighbor setting ("9, 10, 11 were all the same"). Pooled:
+the repetitions of the noise, "if this was done in the same experimental setup". Models and
+model inputs: "pooling is semi-appropriate but I should be able to ask you about model-specific
+performance and you should know off the top of your head". So every result is stored per model
+and per model input, and any question about one model or one input is answered from the stored
+table at once.
+
+STEP 1. THE LIST. Build the full list of items on the chopping block from the code, not from a
+document. Read every constant that sets a grid in tests/experiments/noise/ (n43 to n47,
+similarity_space.py, n15, n20, n36, the classification grid) and every value of each. One item
+is one thing she could cut: a method, one setting of a method, a detector and cleanup pair, a
+neighbor space, distance, count or weighting, a combination of neighbor settings, a model input,
+a model, a noise condition or level where the code runs it. Write the list to a file with each
+item's result count in the recounted grid (scratchpad/paper3_grid_counts/). Show her the count of
+items per kind and stop. She checks the list before any analysis.
+
+⛔ THE PROCESS FOR JUDGING EACH ITEM IS IN NOISE_GRID_CUT_WALKTHROUGH.md. Read it in full before
+step 2. Only the steps marked AGREED there are agreed. Finish the walk-through with her, one step
+at a time, before any analysis. After every verdict in the workflow, a separate check
+cross-references the item with that file, as the file says. Her words: "I KNOW HOW YOU LOVE
+SHORTCUTS NOT FUCKING TODAY".
+
+STEP 2. HOW EACH ITEM IS JUDGED. Follow the numbered steps in NOISE_GRID_CUT_WALKTHROUGH.md for
+every item, written for that item. Only steps marked AGREED there are agreed; finish the rest with
+her before any analysis.
+
+STEP 3. WHICH RESULTS. Not decided. Ask her which of these, with what each costs:
+(a) each old experiment in /Volumes/seagate/kirby_results_2026-10-10b/noise on its own, as it
+stands; (b) old results only where the code has not changed since (NOISE_CODE_FIX_DECISIONS and
+git history say which); (c) the current grid run once on one fold, her suggestion for TBD3 ("maybe
+run everything once for 1 fold and make additional cuts"). Items with no old results need (c)
+whatever she picks. The server time of (c) is not measured.
+
+STEP 4. THE ANALYSIS. One verdict per item on the list, no item skipped, never pooled against
+her rules. Each verdict is one of: poor (with the results that make it poor); the same as or
+heavily in agreement with a named other item (with the shared results); same training set by
+construction (file and line); keep (with the result that keeps it); no evidence (never ran). The
+verdict follows the steps in NOISE_GRID_CUT_WALKTHROUGH.md and is stored in every combination of the item's step-1 axes, so any
+question about one dataset, condition, level, model, input, setting, partner or neighbor setting is
+answered from the stored table. The report shows each item's verdict per combination, not one
+summary number. Use a workflow sized to the list: one analyst per small group of items, a skeptic per
+group who recomputes every candidate and tries to refute it, and a completeness check that
+compares the verdicts with the list and sends back every item missing one, repeated until none
+is missing. Log anything dropped. Never report a group done unless every item in it has a verdict.
+
+STEP 5. THE REPORT. Two lists in one file: settings and configurations to cut, and whole methods
+to cut. Each line: the item, which test, the score pairs in the dataset's own metric, the
+results it saves, and anything it removes from cliff_aware_cleanup's M and L candidates. Then
+bring her the decisions, at most three at a time. Write her cuts into PAPER_3_NOISE_EXPERIMENTS.md
+with her words.
+
+LEADS FROM THE FIRST ATTEMPT, NOT VERDICTS. Check each one under the new rules. Section 20 of
+PAPER_3_NOISE_EXPERIMENTS.md holds them with file and line: conformal_bh flags no molecule on
+96 to 100 per cent of old results; several cleanups give the same training set when a flagging
+method feeds them; prox_smooth on regression ignores the detector; label_smooth's strengths do
+nothing on classification; six n20 cleanups ignore the flag rate; n43 knn_mean ignores the feature
+space; n46's repeat-measurement weights equal the plain model on hERG IC50. Loaded data and
+scripts: /Volumes/seagate/kirby_scratch/grid_review_2026-12-04/ (the name mapping in
+map_methods.py and summarise.py must be rechecked).
+
+STILL OWNED BY THIS CHAT. The implementation change in Prompt 3: her three TBD2 hybrids
+(hybrid_bits__similarity and the two hybrid_counts__<model>) reachable from tests/experiments/
+noise/, by changing similarity_space.HYBRID_SPACES and the recipe source in n07.fold_similarity_
+spaces together. Built when she says "build".
+
+HOW. "Worked" means raised the top score, her definition in PAPER_3_OUTLINE.md; do not change it
+without telling her. Score pairs, not tallies. No significance tests. A method that never ran is
+not a method that failed. Say where old code or fold 0 matters. Mark anything of yours in her
+documents as unreviewed. Every cut is hers; never cut for cost.
+
+Rules. Never ssh to the server. One `srun ... --pty /bin/bash` line, then plain commands inside. No
+sbatch. Sessions last at most 4 hours. No `rm` in anything she pastes. Before asking for a server
+session, say what it is for and how long it takes. No patient data anywhere. Do not touch Connectome.
+Commit or push only when she asks.
+
+Done means: every item on the list has a verdict and her decision, the code that carries the cuts
+is built and tested, the grid is recounted, and she decides whether paper3 opens.
+```
+
+---
+
 ## Prompt 4: after the standard cleanup run, the variant cleanups run and D, D' and D''
 
 Paste everything inside the block into a new Claude Code chat in `~/repos/KIRBy`, only once n44's
