@@ -20,8 +20,9 @@ ROOT = Path(os.environ.get('GRID_OUT_ROOT') or '/Volumes/seagate')
 
 
 def lines(sub):
-    files = sorted(f for f in glob.glob(str(ROOT / sub / '*.jsonl'))
-                   if not os.path.basename(f).startswith('smoke_'))
+    # oldest file first, so a configuration rerun into a newer file replaces its older line
+    files = sorted((f for f in glob.glob(str(ROOT / sub / '*.jsonl'))
+                    if not os.path.basename(f).startswith('smoke_')), key=os.path.getmtime)
     last = {}
     for f in files:
         for line in open(f):
@@ -31,7 +32,9 @@ def lines(sub):
                 continue
             if 'status' not in d or 'model' not in d:
                 continue
-            last[(d.get('dataset'), d.get('task'), d['model'], d.get('config_id'), os.path.basename(f))] = d
+            key = d.get('config_id') or json.dumps(d.get('values') or {}, sort_keys=True)
+            last[(d.get('dataset'), d.get('task'), d['model'], key, d.get('split'), d.get('split_rule'),
+                  d.get('feature_scaling'), d.get('validation_share'), d.get('fi2010_features'))] = d
     return files, list(last.values())
 
 

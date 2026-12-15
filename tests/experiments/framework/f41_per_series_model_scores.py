@@ -891,6 +891,15 @@ def fit_network(v, Xtr, ytr, Xte, n_classes, epochs, deadline, device, per_batch
     l2 = v.get('L2', 0.0)
     info = dict(epochs_run=[], sec_per_epoch_members=[], batch_used=min(batch, n), loss='mse_sigmoid' if binary_mse
                 else 'cross_entropy', selection=v['select'], validation_fraction=v.get('val_fraction'))
+    if v['arch'] == 'tst':
+        # Zerveas 2021 code (datasets/data.py Normalizer, --normalization standardization, the default):
+        # each feature scaled by the training set's mean and SD over all samples and time steps.
+        # Without it LSST (values -239,080 to 611,360) gave NaN predictions in all 144 configurations.
+        mu = Xtr.mean(axis=(0, 2), keepdims=True, dtype=np.float64)
+        sd = Xtr.std(axis=(0, 2), keepdims=True, dtype=np.float64) + np.finfo(float).eps
+        Xtr = ((Xtr - mu) / sd).astype(np.float32)
+        Xte = ((Xte - mu) / sd).astype(np.float32)
+        info['input_scaling'] = 'training-set mean and SD per feature (Zerveas 2021)'
     probs = []
     for m in range(members):
         seed = SEED + m
@@ -994,7 +1003,10 @@ def fit_network(v, Xtr, ytr, Xte, n_classes, epochs, deadline, device, per_batch
         info['predict_seconds'] = info.get('predict_seconds', 0.0) + time.perf_counter() - tp
         del net, opt
     info['sec_per_epoch'] = float(np.sum([s for s in info['sec_per_epoch_members'] if s]))
-    return np.mean(probs, 0), info
+    p = np.mean(probs, 0)
+    if not np.isfinite(p).all():           # NaN outputs would score as "every sample is class 0"
+        raise FloatingPointError(f'network predictions contain NaN or inf after {info["epochs_run"]} epochs')
+    return p, info
 
 
 def fit_kirby_dnn(Xtr, ytr, Xte, n_classes, epochs, deadline=None):

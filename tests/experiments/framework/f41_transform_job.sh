@@ -24,6 +24,11 @@ export GRID_DATA_ROOT=/data/stat-ecr/scat9264/grid_data
 export GRID_OUT_ROOT=/data/stat-ecr/scat9264/grid_out
 export TMPDIR=/data/stat-ecr/scat9264/tmp_grid
 export NUMBA_DISABLE_CUDA=1
+# setup.sh thread settings (the job never sources setup.sh): numba 1 thread, OpenMP the allocated cores,
+# so joblib workers x numba threads do not oversubscribe the 8 cores
+export NUMBA_NUM_THREADS=1
+export OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK:-8}
+export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 PY=/data/stat-cadd/scat9264/py311-kirby/bin/python
 cd /data/stat-ecr/scat9264/KIRBy/tests/experiments/framework
 mkdir -p "$TMPDIR"
