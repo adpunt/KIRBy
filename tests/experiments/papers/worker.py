@@ -187,6 +187,16 @@ def main(argv=None):
                 print(f'{name:28s} complete')
                 continue
             why = L.hold_reason(r, s)
+            if not why and not units:
+                # The step itself is not held, but every unit of it is: the
+                # pretraining units while the molecule list has no value, the
+                # meta-learner units while the dataset list is empty, the
+                # activity-cliff units while their own settings file is unset.
+                # Without this the line reads '0 runnable' and says nothing.
+                held = {L.unit_hold_reason(r, s, k) for k, u in s['units'].items()
+                        if u['status'] not in ('ok', 'skipped')}
+                held.discard(None)
+                why = '; '.join(sorted(held)) or None
             print(f"{name:28s} step {s['name']:7s} {len(units):3d} runnable"
                   f"{': ' + ', '.join(units[:4]) if units else ''}"
                   f"{'  (held: ' + why + ')' if why and not units else ''}")
