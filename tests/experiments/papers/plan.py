@@ -13,11 +13,29 @@ One row per dataset. Its steps, in order:
     search_pruned   the full search space with calibrated pruning
     search_fast     the engine's fast tier
     search_full     the full search space with no pruning
+    search_reps_excluded  a search with three representations left out of the
+                    candidate list: mordred, graph_kernel and dimenetpp
+                    (Adelaide, 2026-12-15). The three names are in
+                    RUN_SETTINGS.json searches.reps_excluded.reps_excluded and
+                    reach the unit as KIRBY_SEARCH_REPS_EXCLUDE. Its space and
+                    its pruning have no value from her: a unit of this step
+                    raises until she writes both in RUN_SETTINGS.json
     paper2          the Paper 2 run list's experiments that run on one dataset.
                     One of them, the meta-learner over models with their own
                     hybrids (meta_learner_own_hybrids.py), has one unit per outer
                     fold, and each is held until Adelaide names the dataset in
                     RUN_SETTINGS.json, chosen from results and runtime (2026-11-05)
+    pretraining     one unit per outer fold (pretraining_f0 to pretraining_f4),
+                    each writing one result file. A unit takes its own fold's
+                    blueprint from search_reps_excluded, applies it to that
+                    fold's training molecules, pretrains a network on those
+                    features and is scored on that fold's held-out molecules.
+                    It waits for search_reps_excluded's folds on the same
+                    dataset, not for the search experiments_search names. The
+                    script a unit runs is pretraining.py beside this file; the
+                    objective and the file of pretraining molecules have no
+                    value from Adelaide, so a unit is held until she writes both
+                    in RUN_SETTINGS.json, and the step is closed by default
     paper3          the Paper 3 run list's experiments that run on one dataset.
                     The noise grid (n43-n47) runs fold 0 only here
     paper3_noise_rest  folds 1-4 of the same noise-grid units, at the back of
@@ -61,8 +79,59 @@ for p in (REPO / 'src', TESTS, TESTS / 'experiments'):
 
 from experiments.orchestrate import plan as OP   # noqa: E402
 
-SEARCHES = ('pruned', 'fast', 'full')
+# The fourth search leaves three representations out of the candidate list.
+# Its name here is what it does; Adelaide has not named it.
+REPS_EXCLUDED_SEARCH = 'reps_excluded'
+SEARCHES = ('pruned', 'fast', 'full', REPS_EXCLUDED_SEARCH)
 SEARCH_STEPS = tuple(f'search_{t}' for t in SEARCHES)
+# The names left out of that search's candidate list (Adelaide, 2026-12-15),
+# and the settings key that holds them.
+REPS_EXCLUDED_KEY = 'reps_excluded'
+REPS_EXCLUDED_REPS = ('mordred', 'graph_kernel', 'dimenetpp')
+# Settings of a search that have no value from her. A unit of that search
+# raises when one of them is still null (ledger.settings_env).
+#
+# Empty since 2026-12-16: the fourth search's space and pruning are hers now --
+# space 'full' and pruning none, the same two values search_full runs, so the
+# only difference between the two searches is the three representations left out
+# of the candidate list. The raise stays in settings_env for a search added
+# later whose settings she has not written.
+SEARCH_SETTINGS_UNDECIDED = {}
+# The step beside paper2 that reads search_reps_excluded. Adelaide named it
+# 'pretraining' on 2026-12-16: "i don't know what there is to name. maybe
+# "pretraining"?".
+#
+# One unit per outer fold, decided by her 2026-12-15 on being shown that a single
+# fixed hybrid is chosen using molecules that are held-out molecules in the other
+# four folds: "okay if that looks good then implement it like that". So each fold
+# keeps its own blueprint, applies it to its own training molecules, pretrains a
+# network on those features and is scored on its own held-out molecules. Nothing
+# chooses between the five folds, because nothing has to.
+#
+# The script each unit runs is pretraining.py beside this file. The step is gated
+# and closed by default, and each unit is also held while the objective or the
+# file of pretraining molecules has no value in RUN_SETTINGS.json
+# (ledger.pretraining_hold).
+PRETRAINING_STEP = 'pretraining'
+PRETRAINING_UNIT = '{objective}__f{fold}'
+PRETRAINING_UNIT_RE = re.compile(r'^([a-z_]+)__f(\d+)$')
+PRETRAINING_DIR = 'pretraining'
+# The settings of the pretraining step that have no value from her. A unit is
+# held, not failed, while one of them is null (ledger.pretraining_hold).
+PRETRAINING_SETTINGS_UNDECIDED = ('molecule_list',)
+# What the network is trained to predict while it is pretrained. One unit per
+# outer fold per objective, so all four run (Adelaide, 2026-12-16: all four
+# parallels run; the GraphMVP one is dropped, so there is no fifth).
+PRETRAINING_OBJECTIVES = ('chembl_activity', 'rdkit_descriptors',
+                          'rdkit_functional_groups', 'hidden_features')
+# The eleven datasets a network is pretrained for (Adelaide, 2026-12-15: "I mean
+# it's a single training task for each, why not all?", naming these eleven). The
+# step sits beside paper2, whose datasets are 39, so the list is named here
+# rather than taken from the step's position.
+PRETRAINING_DATASETS = (
+    'logd', 'caco2', 'herg_ki', 'herg_ic50', 'adme_hlm', 'adme_rlm',
+    'adme_mdr1', 'chembl_qsar_d2', 'chembl_qsar_fxa', 'chembl_qsar_mpro', 'qm9',
+)
 # The meta-learner's units in the paper2 step: one per outer fold.
 META_UNIT = 'meta_f{fold}'
 META_UNIT_RE = re.compile(r'^meta_f(\d+)$')
@@ -75,13 +144,24 @@ META_DIR = 'meta_learner'
 # results while that queue drains ("maybe when 60% of the results are in for fold 0").
 NOISE_REST_STEP = 'paper3_noise_rest'
 NOISE_FIRST_FOLDS = (0,)
-STEPS = ('reps',) + SEARCH_STEPS + ('paper2', 'paper3', NOISE_REST_STEP)
+# Steps that start only when no dataset has any other work a job could start
+# (Adelaide, 2026-12-16: "it doesn't hurt to add it to the bottom of the queue
+# now, and keep it at the bottom so stuff chips away at this massive task").
+# The noise grid's folds 1-4 were already there (2026-12-14).
+BACK_OF_QUEUE = (NOISE_REST_STEP, f'search_{REPS_EXCLUDED_SEARCH}', PRETRAINING_STEP)
+STEPS = ('reps',) + SEARCH_STEPS + ('paper2', PRETRAINING_STEP, 'paper3',
+                                    NOISE_REST_STEP)
 # Steps the settings file can hold. reps is never held.
-GATED_STEPS = SEARCH_STEPS + ('paper2', 'paper3')
+GATED_STEPS = SEARCH_STEPS + ('paper2', PRETRAINING_STEP, 'paper3')
 # Steps whose units each write one result file the ledger checks.
-RESULT_STEPS = ('paper2', 'paper3', NOISE_REST_STEP)
-# Steps that read the chosen search and wait for its folds.
-EXPERIMENT_STEPS = RESULT_STEPS
+RESULT_STEPS = ('paper2', PRETRAINING_STEP, 'paper3', NOISE_REST_STEP)
+# Steps that read the search experiments_search names and wait for its folds.
+EXPERIMENT_STEPS = ('paper2', 'paper3', NOISE_REST_STEP)
+# The search whose folds a step waits for on its own dataset. None: the one
+# experiments_search names. pretraining waits for search_reps_excluded
+# whatever experiments_search says.
+STEP_SEARCH = dict({s: None for s in EXPERIMENT_STEPS},
+                   **{PRETRAINING_STEP: REPS_EXCLUDED_SEARCH})
 SEARCH_UNIT = OP.SEARCH_UNIT
 SEARCH_UNIT_RE = OP.SEARCH_UNIT_RE
 
@@ -189,6 +269,7 @@ AFTER = {'c08': ('c02',), 'c09': ('c02', 'c06')}
 # Where a unit's result goes: <run>/<category>/<exp dir>/<ds>[__<cond>].json
 CATEGORY_DIR = {'complexity': 'complexity', 'similarity': 'similarity',
                 'noise': 'noise', 'cliffs': 'cliffs', 'meta_learner': META_DIR,
+                'pretraining': PRETRAINING_DIR,
                 'noise_rest': 'noise_rest'}
 
 
@@ -255,6 +336,19 @@ def paper_units(paper, ds):
     return out
 
 
+def pretraining_units(ds, n_folds=None):
+    """[unit_key] for the pretraining step on one dataset.
+
+    One unit per outer fold per objective, named '<objective>__f<fold>'. A
+    dataset outside her eleven gets none.
+    """
+    if ds not in PRETRAINING_DATASETS:
+        return []
+    n = int(n_folds or OP.n_outer_folds())
+    return [PRETRAINING_UNIT.format(objective=o, fold=i)
+            for o in PRETRAINING_OBJECTIVES for i in range(n)]
+
+
 def noise_rest_units(ds):
     """The paper3 noise-grid units (n43-n47) whose folds after fold 0 wait for
     her cuts. Same keys as in paper3; the step tells them apart."""
@@ -281,6 +375,8 @@ def build_row(ds, n_folds=None):
                for st in SEARCH_STEPS]
     stages.append(OP._stage('paper2', [k for k, _ in paper_units(2, ds)]
                             if 2 in papers else []))
+    # One unit per outer fold per objective, on her eleven datasets only.
+    stages.append(OP._stage(PRETRAINING_STEP, pretraining_units(ds, n)))
     stages.append(OP._stage('paper3', [k for k, _ in paper_units(3, ds)]
                             if 3 in papers else []))
     stages.append(OP._stage(NOISE_REST_STEP, noise_rest_units(ds) if 3 in papers else []))
@@ -330,6 +426,8 @@ def result_file(run_root, stage_name, ds, unit_key):
     into the cache, not the run)."""
     if stage_name not in RESULT_STEPS:
         return None
+    if stage_name == PRETRAINING_STEP:
+        return Path(run_root) / PRETRAINING_DIR / f'{ds}__{unit_key}.json'
     if META_UNIT_RE.match(unit_key):
         return Path(run_root) / META_DIR / f'{ds}__{unit_key}.json'
     exp = unit_key.split('__', 1)[0]

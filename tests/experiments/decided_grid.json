@@ -1201,7 +1201,8 @@
     ],
     "models": [
      "svm",
-     "lightgbm"
+     "lightgbm",
+     "dnn"
     ],
     "rep_counts": [
      null
@@ -1237,6 +1238,7 @@
     "models": [
      "svm",
      "lightgbm",
+     "dnn",
      "knn"
     ],
     "rep_counts": [
@@ -1274,7 +1276,8 @@
     ],
     "models": [
      "lightgbm",
-     "rf"
+     "rf",
+     "dnn"
     ],
     "rep_counts": [
      null
@@ -1310,6 +1313,7 @@
     "models": [
      "lightgbm",
      "rf",
+     "dnn",
      "knn"
     ],
     "rep_counts": [

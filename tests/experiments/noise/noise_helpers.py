@@ -265,11 +265,14 @@ def noise_spec_for(dataset_name, condition, level, base_seed=42,
     outlier_p10 before this, and 1.000 after (noiseInject d39d611, 2026-08-27).
     """
     import zlib
-    from kirby.noise_spec import (CLASSIFICATION_STRATEGIES, DEFAULT_STRATEGY_CLF,
-                                  NoiseSpec)
+    from kirby.noise_spec import (ALL_CLASSIFICATION_STRATEGIES,
+                                  DEFAULT_STRATEGY_CLF, NoiseSpec)
     from experiments.dataset_policy import noise_dose_units
 
-    if is_clf and condition not in CLASSIFICATION_STRATEGIES:
+    # ALL_CLASSIFICATION_STRATEGIES, not CLASSIFICATION_STRATEGIES: `grouped_flip`
+    # is a classification condition that no run list sweeps, and testing the
+    # swept tuple here would turn a job asked for it into a `uniform` job.
+    if is_clf and condition not in ALL_CLASSIFICATION_STRATEGIES:
         # A flipped class label has no magnitude, so none of the dose-matched
         # conditions has a classification counterpart and the level stops being a
         # dose and becomes a flip rate. Fall back to the symmetric flip model rather
@@ -384,8 +387,10 @@ def inject_train_labels(y_all, spec, *, train_idx, is_clf=False, groups=None,
                 f"draw runs over the whole column.")
 
     if is_clf:
+        # `groups` reaches the classification injector too since 2026-12-16, for
+        # `grouped_flip`; the six flip models ignore it.
         y_noisy_train, _ = make_noisy_train_labels(y_all, spec, train_idx,
-                                                   is_clf=True)
+                                                   is_clf=True, groups=groups)
         return (y_noisy_train, y_noisy_train != y_all[train_idx],
                 {'noise_spec_id': spec.spec_id})
 
@@ -737,10 +742,10 @@ def detection_is_defined(condition) -> bool:
     # A flip kind on a classification set flips a share of the labels and
     # leaves the rest, so a corrupted subset exists (added 2026-10-05, chat 5;
     # n21, n23 and n24 had each worked around its absence).
-    from kirby.noise_spec import CLASSIFICATION_STRATEGIES
+    from kirby.noise_spec import ALL_CLASSIFICATION_STRATEGIES
     return (str(condition) in DETECTION_IS_DEFINED
             or str(condition) in DETECTION_DEFINED_WITHOUT_INJECTION
-            or str(condition) in CLASSIFICATION_STRATEGIES)
+            or str(condition) in ALL_CLASSIFICATION_STRATEGIES)
 
 
 def detection_scores(corrupted_mask, suspicion, condition, *, higher_is_suspicious=True):
@@ -1631,6 +1636,12 @@ def load_noise_data(dataset_name, rep_names=None):
                 f"or add it to DATASET_REPS in complexity_helpers.py."
             )
         rep_names = ds_reps['general']
+        # The names of KIRBY_SEARCH_REPS_EXCLUDE come out here, the one place
+        # every per-fold search unit resolves its candidate list. The
+        # representations are not one of the six settings a search covers, so a
+        # search that leaves some out can only be made by shortening this list.
+        from experiments.decided_grid import drop_excluded_reps
+        rep_names = drop_excluded_reps(rep_names, dataset_name, 'general')
 
     t0 = time.time()
     print(f"\nLoading {dataset_name}...")
@@ -1648,7 +1659,22 @@ def load_noise_data(dataset_name, rep_names=None):
             reps_data[rname] = np.nan_to_num(X, nan=0.0)
 
     # ── Load augmentation reps ──
-    aug_rep_names = DATASET_REPS.get(dataset_name, {}).get('augmentation', [])
+    # REP_LIST_FROM here too (2026-12-16). herg_ic50 has no DATASET_REPS entry
+    # of its own, so this lookup found nothing and herg_ic50 searched with no
+    # augmentation representations at all while its general list came from
+    # herg_ki. One dataset name resolves one entry for both lists.
+    aug_rep_names = DATASET_REPS.get(
+        REP_LIST_FROM.get(dataset_name, dataset_name), {}
+    ).get('augmentation', [])
+    if aug_rep_names:
+        from experiments.decided_grid import reps_excluded_env
+        _out = reps_excluded_env()
+        if _out:
+            _taken = [r for r in aug_rep_names if r in _out]
+            if _taken:
+                print(f'  [reps excluded] {dataset_name} augmentation: '
+                      f'left out {_taken}')
+            aug_rep_names = [r for r in aug_rep_names if r not in _out]
     if aug_rep_names:
         missing = [r for r in aug_rep_names if r not in reps_data]
         if missing:

@@ -54,6 +54,12 @@ CHEMBL_SPECIES_HUMAN = ['human']
 CHEMBL_SPECIES_RODENT = ['rat', 'mouse']
 CHEMBL_SPECIES_MAMMALIAN = ['human', 'rat', 'mouse', 'dog', 'cow', 'horse']
 
+# LIMITATION, recorded on Adelaide's instruction 2026-12-15, for the ChemBERTa parallel.
+# ChemBERTa was pretrained by its authors on 77,000,000 PubChem molecules. The parallel in
+# this repository predicts the same 200 RDKit descriptors but on 11,000,000 molecules, because
+# 77,000,000 is 10 jobs of 7 days at 8 cores and 616 GB of features. So a ChemBERTa parallel
+# that loses may be losing on the molecule count rather than on the objective, and this run
+# cannot tell those two apart. Any figure, table or write-up using it has to say so.
 CORPUS_DEFINITIONS: Dict[str, dict] = {
     'human_chembl':        {'kind': 'chembl', 'species': CHEMBL_SPECIES_HUMAN},
     'rodent_chembl':       {'kind': 'chembl', 'species': CHEMBL_SPECIES_RODENT},
@@ -62,6 +68,32 @@ CORPUS_DEFINITIONS: Dict[str, dict] = {
     'human_microsomes':    {'kind': 'microsomes', 'sources': ['adme_hlm']},
     'microsome_all':       {'kind': 'microsomes', 'sources': ['adme_hlm', 'adme_rlm']},
 }
+
+# A set of molecules with NO measured property, read from a file of SMILES.
+#
+# Why it exists: every published model on the comparison side pretrained on
+# molecules with no measured property, and only the owner's own parallel predicts
+# a measured ChEMBL activity. All six sets above carry one, so none of them can
+# stand for what the published models were given.
+#
+# Why the file is an input and not a name in this code. The decided molecule
+# counts are 2,084,472, which section 9.2 of PRETRAINING_ON_HYBRID_INPUT_2026-12-09.md
+# records as ChEMBL v30 whole, exactly SELFormer's published protocol, and
+# 11,000,000, which needs a ZINC15 download beside ChEMBL. Neither is what
+# download_chembl_bioactivity returns: that fetches IC50 measurements from the top
+# `max_targets` targets of one species at a time
+# (src/kirby/datasets/chembl_bioactivity.py:208-231) and caps at
+# max_compounds unique compounds per species (:299-305). So the molecules are
+# selected by having a measurement at a top target, not by being in a release.
+# Building the set from that path would be a different set of molecules under the
+# same number, so the molecules are read from a file instead and the file is named
+# by the caller.
+#
+# The order of the file is the order of the returned molecules, and it matters:
+# a representation is cached under a hash of the joined SMILES list
+# (tests/find_best_hybrid_molecular.py:653), so reordering the list rebuilds
+# every representation.
+UNLABELLED_SCHEMA = ['smiles', 'inchikey', 'source']
 
 POLARIS_SOURCE_ORGANISM = {
     'adme_hlm': 'human',
@@ -223,7 +255,129 @@ def compose(
             sources=spec['sources'],
             exclude_inchikeys=exclude_inchikeys,
         )
+    if kind == 'unlabelled':
+        return compose_unlabelled(
+            path=spec.get('path'),
+            source=spec.get('source'),
+            exclude_inchikeys=exclude_inchikeys,
+        )
     raise AssertionError(f"Unhandled corpus kind '{kind}' for '{name}'")
+
+
+def read_molecule_list(path) -> List[str]:
+    """The SMILES of a molecule file, in the file's own order.
+
+    One SMILES per line, or a .csv/.tsv whose first field of each line is the
+    SMILES; a first line that is a header naming a smiles field is skipped. Blank
+    lines and lines beginning # are skipped. Nothing is sorted, deduplicated or
+    standardized here: the file's order is the order, because a representation is
+    cached under a hash of the joined list
+    (tests/find_best_hybrid_molecular.py:653) and any reordering rebuilds
+    everything.
+    """
+    p = Path(path)
+    if not p.exists():
+        raise FileNotFoundError(
+            f'molecule file {p} does not exist. The molecules of an unlabelled '
+            f'set are read from a file; this code downloads none.')
+    sep = '\t' if p.suffix.lower() in ('.tsv', '.tab') else ','
+    out: List[str] = []
+    with p.open() as fh:
+        for i, line in enumerate(fh):
+            line = line.strip()
+            if not line or line.startswith('#'):
+                continue
+            field = line.split(sep)[0].strip().strip('"')
+            if i == 0 and field.lower() in ('smiles', 'canonical_smiles'):
+                continue
+            if field:
+                out.append(field)
+    if not out:
+        raise ValueError(f'molecule file {p} holds no SMILES.')
+    return out
+
+
+def compose_unlabelled(
+    path=None,
+    source: Optional[str] = None,
+    exclude_inchikeys: Optional[Set[str]] = None,
+    standardize: Optional[bool] = None,
+) -> pd.DataFrame:
+    """A set of molecules with no measured property, read from a file.
+
+    Returns a frame of smiles, inchikey and source, one row per molecule, in the
+    file's own order. It carries no label, which is the point: every published
+    model on the comparison side pretrained without one.
+
+    Args:
+        path: the molecule file. REQUIRED, with no default: which molecules the
+            network pretrains on is the owner's to name, and the counts her table
+            gives (2,084,472 and 11,000,000) come from releases this code does not
+            download. See the comment above UNLABELLED_SCHEMA.
+        source: a short name recorded beside every molecule, so a later count can
+            say where the molecules came from. REQUIRED, no default.
+        exclude_inchikeys: molecules to drop, by InChIKey. The hard rule is that
+            the molecules a network pretrains on are never the molecules of the
+            eleven datasets it predicts on, and this is the argument that enforces
+            it. Passing None is allowed and prints that nothing was excluded, so
+            the absence is visible in the log rather than silent.
+        standardize: whether the SMILES are standardized and the InChIKey computed
+            here, with RDKit, or taken as the file gives them. REQUIRED, no
+            default: an InChIKey computed one way and an exclusion list computed
+            another way do not match, and a silent mismatch lets an excluded
+            molecule through. True computes both with the same code the ChEMBL
+            path uses; False keeps the file's SMILES and computes the InChIKey
+            with RDKit anyway, because the exclusion needs one.
+
+    An unparseable SMILES is dropped and counted, never given a row, because a row
+    with no InChIKey cannot be checked against the exclusion list.
+    """
+    if path is None:
+        raise ValueError(
+            'compose_unlabelled needs path: the file of molecules the network '
+            'pretrains on. No default exists, because which molecules those are '
+            'has to be named, and the counts of 2,084,472 and 11,000,000 come '
+            'from releases this code does not download.')
+    if not source:
+        raise ValueError(
+            'compose_unlabelled needs source: a short name recorded beside every '
+            'molecule, so a later count can say where the molecules came from.')
+    if standardize is None:
+        raise ValueError(
+            'compose_unlabelled needs standardize (True or False): whether the '
+            'SMILES are standardized here before the InChIKey is computed. An '
+            'InChIKey computed one way does not match an exclusion list computed '
+            'another way, and the mismatch would let an excluded molecule '
+            'through, so there is no default.')
+
+    smiles = read_molecule_list(path)
+    print(f'  [pretrain_corpora] {source}: {len(smiles)} molecules read from {path}')
+
+    from kirby.datasets.chembl_bioactivity import _standardize_and_inchikey
+    series = pd.Series(smiles, dtype=object)
+    if standardize:
+        std, keys = _standardize_and_inchikey(series)
+    else:
+        _, keys = _standardize_and_inchikey(series)
+        std = series
+    df = pd.DataFrame({'smiles': std, 'inchikey': keys, 'source': source})
+    n_before = len(df)
+    df = df.dropna(subset=['smiles', 'inchikey'])
+    if len(df) != n_before:
+        print(f'  [pretrain_corpora] {source}: dropped {n_before - len(df)} '
+              f'molecules RDKit could not read')
+
+    if exclude_inchikeys:
+        n_before = len(df)
+        df = df[~df['inchikey'].isin(exclude_inchikeys)]
+        print(f'  [pretrain_corpora] {source}: excluded '
+              f'{n_before - len(df)} molecules by InChIKey ({len(df)} left)')
+    else:
+        print(f'  [pretrain_corpora] {source}: NO molecules excluded. The '
+              f'molecules a network pretrains on are never the molecules of the '
+              f'datasets it predicts on; pass exclude_inchikeys to enforce that.')
+
+    return df.reset_index(drop=True)[UNLABELLED_SCHEMA]
 
 
 def collect_vet_inchikeys(

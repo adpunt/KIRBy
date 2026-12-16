@@ -38,6 +38,7 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn as nn
+from kirby import stored_feature_choice
 from kirby.paths import data_dir
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))          # src/
@@ -225,6 +226,16 @@ def pretrain_one_rep(
         'y_mean': y_mean,
         'y_std': y_std,
         'rep_name': rep_name,
+        # Which features the net was trained on, as (representation name,
+        # feature index) pairs in the feature order of the matrix. Here the
+        # matrix is one whole representation, so the pairs run
+        # (rep_name, 0) ... (rep_name, width - 1): molecules with a non-finite
+        # feature were dropped above, no feature was. Read by
+        # PretrainedDNNRegressor, which without it can only compare widths and
+        # so loads one hybrid's weights onto another hybrid's features.
+        stored_feature_choice.CHECKPOINT_KEY:
+            stored_feature_choice.one_representation_pairs(
+                rep_name, X.shape[1]),
         # Pretrain feature scaler (mean_/scale_ as plain lists so the
         # checkpoint stays loadable under torch.load(weights_only=True)).
         # Required for faithful zero-shot transfer: the net's weights only

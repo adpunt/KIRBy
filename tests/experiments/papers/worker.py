@@ -9,11 +9,17 @@ each one, go on until nothing is left for this job or the job ends.
     python tests/experiments/papers/worker.py --dataset herg_ki --unit search_f2
     python tests/experiments/papers/worker.py --dry-run
 
+The steps are plan.py's: reps, search_pruned, search_fast, search_full,
+search_reps_excluded (the search with three representations left out of the
+candidate list), paper2, pretraining (one network pretrained per outer fold on
+that fold's blueprint, pretraining.py beside this file), paper3 and
+paper3_noise_rest.
+
 The run is tests/results/CURRENT_PAPERS (written by ledger.py init), --run,
 or KIRBY_PAPERS_RUN. The unit loop is the experiments' worker's own
 (tests/experiments/worker.py work_row). Every unit runs with the environment
-the run's RUN_SETTINGS.json gives (its own cache, the full search space, the
-pruning mode), read when the unit starts.
+the run's RUN_SETTINGS.json gives (its own cache, the search space, the
+pruning mode, the representations left out), read when the unit starts.
 """
 import argparse
 import os
@@ -46,6 +52,11 @@ def command_for(row_name, row, stage_name, unit_key, run_root):
     search = None
     if stage_name in P.SEARCH_STEPS:
         search = stage_name[len('search_'):]
+    elif stage_name == P.PRETRAINING_STEP:
+        # This step reads search_reps_excluded's blueprints, so it runs in that
+        # search's own cache (plan.STEP_SEARCH), not the one experiments_search
+        # names.
+        search = P.STEP_SEARCH[P.PRETRAINING_STEP]
     elif stage_name in P.EXPERIMENT_STEPS:
         search = st.get('experiments_search')
         if not search:
@@ -79,6 +90,33 @@ def command_for(row_name, row, stage_name, unit_key, run_root):
                  '--candidates', ','.join(candidates),
                  '--inner-folds', str(m['inner_folds']),
                  '--min-rows', str(m['min_rows']),
+                 '--output', str(out)], env, out)
+    if stage_name == P.PRETRAINING_STEP:
+        m = P.PRETRAINING_UNIT_RE.match(unit_key)
+        if m is None:
+            raise ValueError(f'{unit_key!r} is not a unit of the '
+                             f'{P.PRETRAINING_STEP} step')
+        pt = st.get('pretraining') or {}
+        for key in P.PRETRAINING_SETTINGS_UNDECIDED:
+            if pt.get(key) in (None, ''):
+                raise ValueError(f'pretraining.{key} has no value in '
+                                 'RUN_SETTINGS.json: write one, then run this unit')
+        # The objective comes from the unit's own name, not from the settings
+        # file: there is one unit per outer fold per objective, so all four run.
+        objective, fold = m.group(1), m.group(2)
+        if objective not in P.PRETRAINING_OBJECTIVES:
+            raise ValueError(f'{unit_key!r} names the objective {objective!r}, '
+                             f'which is not one of {P.PRETRAINING_OBJECTIVES}')
+        out = run_root / P.PRETRAINING_DIR
+        return ([py, '-u', str(HERE / 'pretraining.py'), ds,
+                 '--fold', fold,
+                 '--n-folds', str(st.get('n_outer_folds') or 5),
+                 '--objective', objective,
+                 '--pretraining-molecules', str(pt['molecule_list']),
+                 '--fractions-hidden',
+                 ','.join(str(f) for f in pt['fractions_hidden']),
+                 '--hidden-sizes',
+                 ','.join(str(h) for h in (pt.get('hidden_sizes') or [256, 128, 64])),
                  '--output', str(out)], env, out)
     if stage_name in P.EXPERIMENT_STEPS:
         exp = unit_key.split('__', 1)[0]
@@ -115,7 +153,10 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--run', default=None)
     ap.add_argument('--dataset', default=None)
-    ap.add_argument('--stage', default=None, help='reps, search_pruned, search_fast, search_full, paper2 or paper3')
+    ap.add_argument('--stage', default=None,
+                    help='reps, search_pruned, search_fast, search_full, '
+                         'search_reps_excluded, paper2, pretraining, '
+                         'paper3 or paper3_noise_rest')
     ap.add_argument('--unit', default=None, help='only this unit; resets it when it failed')
     ap.add_argument('--max-units', type=int, default=None)
     ap.add_argument('--sleep', type=float, default=0)

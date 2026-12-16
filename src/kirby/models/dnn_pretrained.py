@@ -41,12 +41,21 @@ class PretrainedDNNRegressor(BaseEstimator, RegressorMixin):
             directly. Requires a checkpoint carrying 'feat_mean'/'feat_scale'.
             Ignores epochs/finetune_lr/freeze_layers. Used as the zero-shot
             transfer baseline.
+        feature_choice: which features the matrix passed to fit() holds, as
+            (representation name, feature index) pairs in the feature order of
+            the matrix, or the `feature_info` dict a hybrid rebuild produced
+            (`kirby.stored_feature_choice.feature_pairs` turns one into the
+            other). When the checkpoint records its own feature choice, the two
+            are compared and a different set of features is refused even when
+            the widths agree. Left None, only the width is checked and a line
+            says so.
     """
 
     def __init__(self, hidden_sizes=(256, 128, 64), dropout=0.2,
                  pretrained_path=None, finetune_lr=0.0001,
                  freeze_layers=0, epochs=200, batch_size=256,
-                 patience=20, random_state=42, zero_shot=False):
+                 patience=20, random_state=42, zero_shot=False,
+                 feature_choice=None):
         self.hidden_sizes = hidden_sizes
         self.dropout = dropout
         self.pretrained_path = pretrained_path
@@ -57,6 +66,7 @@ class PretrainedDNNRegressor(BaseEstimator, RegressorMixin):
         self.patience = patience
         self.random_state = random_state
         self.zero_shot = zero_shot
+        self.feature_choice = feature_choice
 
     def _build_net(self, input_dim):
         import torch.nn as nn
@@ -70,8 +80,44 @@ class PretrainedDNNRegressor(BaseEstimator, RegressorMixin):
         layers.append(nn.Linear(prev, 1))
         return nn.Sequential(*layers)
 
+    def _check_feature_choice(self, checkpoint, input_dim):
+        """Refuse a checkpoint trained on different features from the ones
+        given, even when the two matrices are the same width.
+
+        The checkpoint records one (representation name, feature index) pair
+        per feature it was trained on, and `feature_choice` says what the
+        matrix being fitted holds. Two different hybrids of the same width used
+        to load into each other without a word, because only the width was
+        compared. Either list being absent leaves the width check as the only
+        one there is, and prints one line saying so.
+        """
+        from kirby.stored_feature_choice import (
+            CHECKPOINT_KEY, check_feature_pairs,
+        )
+
+        saved = None
+        if isinstance(checkpoint, dict):
+            saved = checkpoint.get(CHECKPOINT_KEY)
+
+        if saved is None:
+            print(f"  WARNING: checkpoint '{self.pretrained_path}' records "
+                  f"width only ({input_dim} features), not which features it "
+                  f"was trained on, so the width is the only thing checked.")
+            return
+        if self.feature_choice is None:
+            print(f"  WARNING: checkpoint '{self.pretrained_path}' records "
+                  f"which features it was trained on, but this fit named none "
+                  f"(feature_choice=None), so the width is the only thing "
+                  f"checked.")
+            return
+
+        check_feature_pairs(
+            saved, self.feature_choice,
+            where=f"the pre-trained network '{self.pretrained_path}'")
+
     def _load_pretrained(self, net, input_dim):
-        """Load pre-trained weights from disk. Validates input_dim match.
+        """Load pre-trained weights from disk. Validates input_dim match and,
+        when both sides record them, the features themselves.
 
         Returns the checkpoint dict (or None if the file was a bare
         state_dict) so callers can read extra fields, e.g. the pretrain
@@ -91,6 +137,8 @@ class PretrainedDNNRegressor(BaseEstimator, RegressorMixin):
         else:
             state_dict = checkpoint
             checkpoint = None
+
+        self._check_feature_choice(checkpoint, input_dim)
 
         # Load all weights (hidden + output) — output dim is (64→1) for both
         # pre-training (pIC50 regression) and downstream (regression)

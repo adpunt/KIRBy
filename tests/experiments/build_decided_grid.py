@@ -251,8 +251,14 @@ def build():
     # run; no model had a search of its own, so those hybrid scores do not
     # stand in for a searched hybrid). tests/experiments/model_choice_test.py,
     # run on the server 2026-11-04.
-    CHEMBL_QSAR_MODELS = {'d2': ['dnn', 'svm'], 'fxa': ['svm', 'lightgbm'],
-                          'mpro': ['lightgbm', 'rf']}
+    #
+    # The DNN on fxa and mpro as well (Adelaide, 2026-12-16): d2's pair already
+    # held it, fxa's and mpro's did not, so neither of those two targets had a
+    # network among its models. Added to the pair rather than replacing a member
+    # of it, so fxa runs three models and mpro runs three.
+    CHEMBL_QSAR_MODELS = {'d2': ['dnn', 'svm'],
+                          'fxa': ['svm', 'lightgbm', 'dnn'],
+                          'mpro': ['lightgbm', 'rf', 'dnn']}
     from kirby.datasets.chembl_qsar import TARGETS as CHEMBL_QSAR_TARGETS
     for t in CHEMBL_QSAR_TARGETS:
         assert f'chembl_qsar_{t}' not in out, t

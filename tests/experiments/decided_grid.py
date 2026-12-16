@@ -170,6 +170,127 @@ def search_pruning_mode():
     return None if v in ('', 'none', 'off') else v
 
 
+@lru_cache(maxsize=1)
+def _builder_rep_names():
+    """The names of the representation builders in get_representations.
+
+    They are the keys of the rep_funcs dict at
+    tests/find_best_hybrid_molecular.py, which is a local variable inside the
+    function, so it cannot be imported. The names are read out of the source
+    with ast rather than copied here, because a second copy would drift. Three of
+    them -- dimenetpp, schnet and unimol -- have a builder and are in no
+    dataset's list and in no preset, so without this they would read as typos.
+    """
+    import ast
+    path = (Path(__file__).resolve().parent.parent / 'find_best_hybrid_molecular.py')
+    try:
+        tree = ast.parse(path.read_text())
+    except Exception:
+        return frozenset()
+    found = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign):
+            continue
+        targets = [t.id for t in node.targets if isinstance(t, ast.Name)]
+        if 'rep_funcs' not in targets or not isinstance(node.value, ast.Dict):
+            continue
+        for key in node.value.keys:
+            if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                found.add(key.value)
+    return frozenset(found)
+
+
+def known_rep_names():
+    """Every representation name the code has a place for.
+
+    The union of the molecular survey list (tests/find_best_hybrid_molecular.py
+    REP_PRESETS['all']) and every dataset's own two lists in DATASET_REPS. A name
+    outside this set is a name no search could ever hand to find_best_hybrid, so
+    it is a typo and not a cut.
+    """
+    names = set(_builder_rep_names())
+    try:
+        from find_best_hybrid_molecular import REP_PRESETS
+        names |= set(REP_PRESETS.get('all', ()))
+    except Exception:
+        pass
+    try:
+        from experiments.complexity.complexity_helpers import DATASET_REPS
+    except Exception:
+        return names
+    for entry in DATASET_REPS.values():
+        if not isinstance(entry, dict):
+            continue
+        for key in ('general', 'augmentation', 'similarity'):
+            value = entry.get(key)
+            if isinstance(value, (list, tuple)):
+                names |= set(value)
+    return names
+
+
+def reps_excluded_env():
+    """KIRBY_SEARCH_REPS_EXCLUDE: the representation names a search leaves out.
+
+    A comma list of names. Unset or empty, nothing is left out and every caller
+    keeps the list it already had. This is the only way to narrow the candidate
+    representations of a search: the representations are not one of the six
+    settings a search covers (AXES above), so they cannot be cut by the search
+    grid, only by the list the caller builds.
+
+    Every name is checked against known_rep_names(). A name the code has no place
+    for raises here, in the same shape as _budgets_env above, so a typo fails
+    before a search runs rather than running a wider list than was asked for.
+    """
+    raw = (os.environ.get('KIRBY_SEARCH_REPS_EXCLUDE') or '').strip()
+    if not raw:
+        return []
+    want = [x.strip() for x in raw.split(',') if x.strip()]
+    known = known_rep_names()
+    unknown = [r for r in want if r not in known]
+    if unknown and known:
+        raise ValueError(
+            f'KIRBY_SEARCH_REPS_EXCLUDE={raw!r} names {unknown}, for which the '
+            f'code has no builder, no dataset list entry and no preset entry. '
+            f'A name the code has '
+            f'no place for cannot be left out of a search, because no search '
+            f'ever offers it. Check the spelling, or take the name out of the '
+            f'list: leaving it in hides whether the cut it was meant to make '
+            f'happened at all.')
+    return want
+
+
+def drop_excluded_reps(rep_names, dataset_name=None, which='general'):
+    """`rep_names` with the names of KIRBY_SEARCH_REPS_EXCLUDE taken out.
+
+    Returns a new list in the same order. A name that is excluded and that this
+    list does not hold is printed rather than raised: a dataset whose list never
+    had it is not an error (mordred is in nine of the eleven Papers 2 and 3
+    molecular lists and not in caco2's). Unset, the list comes back unchanged and
+    nothing is printed.
+
+    Raises ValueError when the exclusion would leave no representation at all,
+    so a search with an empty candidate list fails here instead of inside the
+    engine.
+    """
+    excluded = reps_excluded_env()
+    if not excluded:
+        return list(rep_names)
+    kept = [r for r in rep_names if r not in excluded]
+    taken = [r for r in rep_names if r in excluded]
+    absent = [r for r in excluded if r not in rep_names]
+    where = f'{dataset_name} {which}' if dataset_name else which
+    if taken:
+        print(f'  [reps excluded] {where}: left out {taken}')
+    if absent:
+        print(f'  [reps excluded] {where}: {absent} named for exclusion and not '
+              f'in this list anyway')
+    if not kept:
+        raise ValueError(
+            f'KIRBY_SEARCH_REPS_EXCLUDE leaves {where} no representation at all; '
+            f'its list is {list(rep_names)}.')
+    return kept
+
+
 def decided_search(dataset_name, tier='general') -> dict:
     """The decided grid for one dataset and one search, as a fresh dict.
 

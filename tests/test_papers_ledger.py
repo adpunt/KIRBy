@@ -24,6 +24,10 @@ from experiments.papers import ledger as PL   # noqa: E402
 from experiments.papers import plan as P      # noqa: E402
 
 DS = ('herg_ki', 'logd')
+# All four search steps have a space and a pruning from her: the fourth got
+# hers on 2026-12-16, the full space with no pruning, so a unit of it no longer
+# raises (test_the_fourth_search_matches_the_full_search).
+SEARCH_STEPS_WITH_VALUES = P.SEARCH_STEPS
 
 
 @pytest.fixture
@@ -104,11 +108,18 @@ def test_only_reps_runs_until_steps_are_opened(env):
         assert L.open_stages(row) == []
         # named by hand: still held
         assert L.runnable_units(row, stage(L, 'herg_ki', 'paper2'), only_unit='c02') == []
-    set_open(L, search_pruned=True, search_fast=True, search_full=True)
+    set_open(L, search_pruned=True, search_fast=True, search_full=True,
+             search_reps_excluded=True)
     with L.locked():
         row = L.row('herg_ki')
-        assert [s['name'] for s in L.open_stages(row)] == list(P.SEARCH_STEPS)
-        for st in P.SEARCH_STEPS:
+        # search_reps_excluded is at the back of the queue (plan.BACK_OF_QUEUE),
+        # so opening it does not put it beside the other three searches while
+        # any dataset still has work a job could start.
+        front = [st for st in SEARCH_STEPS_WITH_VALUES if st not in P.BACK_OF_QUEUE]
+        assert [s['name'] for s in L.open_stages(row)] == front
+        assert 'back of the queue' in L.hold_reason(
+            row, stage(L, 'herg_ki', f'search_{P.REPS_EXCLUDED_SEARCH}'))
+        for st in SEARCH_STEPS_WITH_VALUES:
             close_step(L, 'herg_ki', st)
         assert L.open_stages(row) == []
     set_open(L, paper2=True)
@@ -136,11 +147,11 @@ def test_each_search_has_its_own_cache_and_settings(env):
     from experiments.papers import worker as W
     seen = {}
     row = L.state['rows']['herg_ki']
-    for st in P.SEARCH_STEPS:
+    for st in SEARCH_STEPS_WITH_VALUES:
         argv, e, _ = W.command_for('herg_ki', row, st, 'search_f3', L.root)
         assert argv[-3:] == ['3', '--n-folds', '5'] and 'KIRBY_RUN' not in e
         seen[st] = e
-    assert len({e['KIRBY_CACHE_DIR'] for e in seen.values()}) == 3
+    assert len({e['KIRBY_CACHE_DIR'] for e in seen.values()}) == 4
     assert seen['search_pruned']['KIRBY_SEARCH_PRUNING'] == 'calibrated'
     assert seen['search_full']['KIRBY_SEARCH_PRUNING'] == 'none'
     assert seen['search_fast']['KIRBY_SEARCH_SPACE'] == 'fast'
@@ -214,13 +225,17 @@ def test_progress_table(env):
         stage(L, 'herg_ki', 'search_fast')['units']['search_f1'].update(status='failed')
     lines = PL.render_progress(L.state).splitlines()
     assert lines[0].split() == ['dataset', 'reps', 'search_pruned', 'search_fast', 'search_full',
-                                'paper2', 'paper3', 'paper3_noise_rest', 'running', 'failed', 'skipped',
+                                'search_reps_excluded', 'paper2', 'pretraining',
+                                'paper3', 'paper3_noise_rest', 'running', 'failed', 'skipped',
                                 'hours']
     row = next(x.split() for x in lines if x.startswith('herg_ki'))
-    n2, n3, nr = (len(stage(L, 'herg_ki', s)['units'])
-                  for s in ('paper2', 'paper3', P.NOISE_REST_STEP))
-    assert row == ['herg_ki', '1/1', '0/5', '0/5', '0/5', f'0/{n2}', f'0/{n3}', f'0/{nr}',
-                   '1', '1', '0', '2.0']
+    n2, npt, n3, nr = (len(stage(L, 'herg_ki', s)['units'])
+                       for s in ('paper2', P.PRETRAINING_STEP, 'paper3',
+                                 P.NOISE_REST_STEP))
+    # One pretraining unit per outer fold per objective, so the step plans 20.
+    assert npt == len(P.PRETRAINING_OBJECTIVES) * 5 == 20
+    assert row == ['herg_ki', '1/1', '0/5', '0/5', '0/5', '0/5', f'0/{n2}', f'0/{npt}',
+                   f'0/{n3}', f'0/{nr}', '1', '1', '0', '2.0']
 
 
 def test_full_search_space(monkeypatch):
@@ -249,7 +264,8 @@ def test_three_workers_drain_reps_and_searches(env):
     """Three worker processes, commands stubbed: every reps and search unit
     ends ok once; nothing behind the gate starts."""
     L = make(env)
-    set_open(L, search_pruned=True, search_fast=True, search_full=True)
+    set_open(L, search_pruned=True, search_fast=True, search_full=True,
+             search_reps_excluded=True)
     e = dict(os.environ, KW_RUNNER_CMD='true', KIRBY_PAPERS_RUN=str(L.root))
     cmd = [sys.executable, str(REPO / 'tests/experiments/papers/worker.py'), '--no-sync']
     procs = [subprocess.Popen(cmd, env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -258,7 +274,7 @@ def test_three_workers_drain_reps_and_searches(env):
     assert all(p.returncode == 0 for p in procs), outs
     L.load()
     for ds in DS:
-        for name in ('reps',) + P.SEARCH_STEPS:
+        for name in ('reps',) + SEARCH_STEPS_WITH_VALUES:
             us = stage(L, ds, name)['units'].values()
             assert all(u['status'] == 'ok' and u['attempts'] == 1 for u in us), (ds, name)
         assert all(u['status'] == 'pending' for u in stage(L, ds, 'paper2')['units'].values())
@@ -291,7 +307,8 @@ META_KEYS = [f'meta_f{i}' for i in range(5)]
 
 def test_meta_learner_is_in_the_paper2_step_and_no_step_of_its_own(env):
     L = make(env)
-    assert P.STEPS == ('reps', 'search_pruned', 'search_fast', 'search_full', 'paper2', 'paper3',
+    assert P.STEPS == ('reps', 'search_pruned', 'search_fast', 'search_full',
+                       'search_reps_excluded', 'paper2', 'pretraining', 'paper3',
                        'paper3_noise_rest')
     units = list(stage(L, 'herg_ki', 'paper2')['units'])
     assert units[-5:] == META_KEYS
@@ -566,3 +583,351 @@ def test_noise_grid_pauses_after_fold_0(env, monkeypatch):
     assert 'KIRBY_NOISE_ONLY_FOLDS' not in e
     f = P.result_file(L.root, P.NOISE_REST_STEP, 'logd', 'n44__gaussian')
     assert 'noise_rest' in str(f)
+
+
+# ── The fourth search and the pretraining step that reads it ───────────────
+# The step and the experiment are called "pretraining" (Adelaide, 2026-12-16).
+
+def test_the_fourth_search_runs_one_unit_per_fold_and_carries_the_three_names(env):
+    """search_reps_excluded: one unit per outer fold like the other three
+    search steps, no result file, and the three names left out of its
+    candidate list reaching the unit as KIRBY_SEARCH_REPS_EXCLUDE."""
+    from experiments.papers import worker as W
+    L = make(env)
+    st = f'search_{P.REPS_EXCLUDED_SEARCH}'
+    assert st in P.STEPS and st in P.SEARCH_STEPS
+    assert list(stage(L, 'herg_ki', st)['units']) == [f'search_f{i}' for i in range(5)]
+    assert P.result_file(L.root, st, 'herg_ki', 'search_f0') is None
+    cfg = L.settings()['searches'][P.REPS_EXCLUDED_SEARCH]
+    assert cfg[P.REPS_EXCLUDED_KEY] == ['mordred', 'graph_kernel', 'dimenetpp']
+    row = L.state['rows']['herg_ki']
+    argv, e, out = W.command_for('herg_ki', row, st, 'search_f3', L.root)
+    assert 'search_unit.py' in argv[2] and argv[-3:] == ['3', '--n-folds', '5']
+    assert out is None
+    assert e['KIRBY_SEARCH_REPS_EXCLUDE'] == 'mordred,graph_kernel,dimenetpp'
+    assert e['KIRBY_CACHE_DIR'].endswith('_reps_excluded')
+    _, e_full, _ = W.command_for('herg_ki', row, 'search_full', 'search_f3', L.root)
+    assert 'KIRBY_SEARCH_REPS_EXCLUDE' not in e_full
+
+
+def test_the_fourth_search_matches_the_full_search(env):
+    """Her values of 2026-12-16: the full search space, no pruning. The same two
+    values search_full runs, so the only difference between the two searches is
+    the three representations left out of the candidate list."""
+    from experiments.papers import worker as W
+    L = make(env)
+    cfg = L.settings()['searches'][P.REPS_EXCLUDED_SEARCH]
+    assert cfg['space'] == 'full' and cfg['pruning'] is None
+    row = L.state['rows']['herg_ki']
+    _, e, _ = W.command_for('herg_ki', row, f'search_{P.REPS_EXCLUDED_SEARCH}',
+                            'search_f0', L.root)
+    _, e_full, _ = W.command_for('herg_ki', row, 'search_full', 'search_f0', L.root)
+    assert e['KIRBY_SEARCH_SPACE'] == e_full['KIRBY_SEARCH_SPACE'] == 'full'
+    assert e['KIRBY_SEARCH_PRUNING'] == e_full['KIRBY_SEARCH_PRUNING'] == 'none'
+    drop = ('KIRBY_CACHE_DIR', 'KIRBY_SEARCH_REPS_EXCLUDE')
+    assert ({k: v for k, v in e.items() if k not in drop}
+            == {k: v for k, v in e_full.items() if k not in drop})
+    assert e['KIRBY_CACHE_DIR'].endswith('_reps_excluded')
+    assert e_full['KIRBY_CACHE_DIR'].endswith('_full')
+
+
+def test_a_search_setting_with_no_value_still_stops_a_unit(env, monkeypatch):
+    """No search has a null setting now. The raise stays for a search added
+    later whose settings she has not written, so it is tested on a stand-in."""
+    from experiments.papers import worker as W
+    L = make(env)
+    monkeypatch.setattr(P, 'SEARCH_SETTINGS_UNDECIDED',
+                        {P.REPS_EXCLUDED_SEARCH: ('space',)})
+    p = L.root / PL.SETTINGS_NAME
+    s = json.loads(p.read_text())
+    s['searches'][P.REPS_EXCLUDED_SEARCH]['space'] = None
+    p.write_text(json.dumps(s))
+    with pytest.raises(ValueError) as exc:
+        W.command_for('herg_ki', L.state['rows']['herg_ki'],
+                      f'search_{P.REPS_EXCLUDED_SEARCH}', 'search_f0', L.root)
+    assert f'searches.{P.REPS_EXCLUDED_SEARCH}.space' in str(exc.value)
+
+
+def finish_every_step_in_front_of_the_queue(L):
+    """Every unit of every step that is not in plan.BACK_OF_QUEUE ends ok on
+    every dataset, and the reps step is closed, so no dataset has work a job
+    could start in front and a back-of-the-queue step may start. The pattern
+    test_noise_grid_pauses_after_fold_0 uses for paper3_noise_rest, over all
+    three steps at the back of the queue."""
+    with L.locked():
+        for name, r in L.state['rows'].items():
+            for st in r['stages']:
+                if st['name'] in P.BACK_OF_QUEUE:
+                    continue
+                for u in st['units'].values():
+                    u['status'] = 'ok'
+            close_step(L, name, 'reps')
+
+
+def test_the_gate_holds_the_pretraining_step_beside_paper2(env):
+    """pretraining is in the open block and closed until she opens it. Once she
+    opens it, it is still held at the back of the queue (plan.BACK_OF_QUEUE)
+    while any dataset has work a job could start in another step."""
+    L = make(env)
+    assert P.PRETRAINING_STEP == 'pretraining'
+    assert P.PRETRAINING_STEP in P.GATED_STEPS and P.PRETRAINING_STEP in P.RESULT_STEPS
+    s = stage(L, 'herg_ki', P.PRETRAINING_STEP)
+    assert L.settings()['open'][P.PRETRAINING_STEP] is False
+    assert f'step {P.PRETRAINING_STEP} is not open' in L.hold_reason(L.row('herg_ki'), s)
+    set_open(L, **{P.PRETRAINING_STEP: True})
+    L.settings()
+    assert 'back of the queue' in L.hold_reason(L.row('herg_ki'), s)
+    finish_every_step_in_front_of_the_queue(L)
+    assert L.hold_reason(L.row('herg_ki'), stage(L, 'herg_ki', P.PRETRAINING_STEP)) is None
+
+
+def test_the_new_search_and_the_pretraining_wait_at_the_back_of_the_queue(env, monkeypatch):
+    """Three steps are at the back of the queue (plan.BACK_OF_QUEUE): folds 1-4
+    of the noise grid, the search with three representations left out of the
+    candidate list, and the pretraining. Each is held while any dataset has a
+    unit a job could start in any other step, and all three are released
+    together once nothing in front is runnable."""
+    monkeypatch.setattr(P, 'models_recorded', lambda ds: True)
+    L = make(env)
+    assert P.BACK_OF_QUEUE == (P.NOISE_REST_STEP, f'search_{P.REPS_EXCLUDED_SEARCH}',
+                               P.PRETRAINING_STEP)
+    p = L.root / PL.SETTINGS_NAME
+    s = json.loads(p.read_text())
+    s['open'].update({k: True for k in s['open']})
+    s['experiments_search'] = 'full'
+    p.write_text(json.dumps(s))
+    L.settings()
+    # Every step open and the reps units still pending: work a job could start.
+    assert L.front_of_queue_left() is True
+    for name in P.BACK_OF_QUEUE:
+        st = stage(L, 'herg_ki', name)
+        assert 'back of the queue' in L.hold_reason(L.row('herg_ki'), st)
+        assert L.runnable_units(L.row('herg_ki'), st) == []
+    finish_every_step_in_front_of_the_queue(L)
+    assert L.front_of_queue_left() is False
+    for name in P.BACK_OF_QUEUE:
+        assert L.hold_reason(L.row('herg_ki'), stage(L, 'herg_ki', name)) is None
+
+
+def test_one_unit_per_outer_fold_and_objective(env):
+    """Her decision of 2026-12-15: each outer fold keeps its own blueprint and
+    pretrains its own network, so nothing chooses between the five folds. All
+    four objectives run (Adelaide, 2026-12-16), so the step plans one unit per
+    outer fold per objective, named '<objective>__f<fold>'. The units and the
+    result folder carry her name for the step (2026-12-16)."""
+    L = make(env)
+    units = stage(L, 'herg_ki', P.PRETRAINING_STEP)['units']
+    assert P.PRETRAINING_OBJECTIVES == ('chembl_activity', 'rdkit_descriptors',
+                                        'rdkit_functional_groups', 'hidden_features')
+    assert len(units) == 4 * 5 == 20
+    assert sorted(units) == sorted(f'{o}__f{i}' for o in P.PRETRAINING_OBJECTIVES
+                                   for i in range(5))
+    assert list(units) == P.pretraining_units('herg_ki')
+    for objective in P.PRETRAINING_OBJECTIVES:
+        folds = sorted(k.rsplit('__f', 1)[1] for k in units
+                       if k.rsplit('__f', 1)[0] == objective)
+        assert folds == ['0', '1', '2', '3', '4']
+    for key in units:
+        assert P.result_file(L.root, P.PRETRAINING_STEP, 'herg_ki', key) == (
+            L.root / 'pretraining' / f'herg_ki__{key}.json')
+    assert (L.root / 'pretraining').is_dir()
+    # The old name of a unit is not a unit of the step any more.
+    assert 'pretraining_f0' not in units
+
+
+def test_only_her_eleven_datasets_are_pretrained():
+    """Adelaide named eleven datasets on 2026-12-15. A Paper 2 dataset outside
+    that list gets no pretraining unit at all, and its step is empty rather than
+    held."""
+    assert len(P.PRETRAINING_DATASETS) == 11
+    assert set(P.PRETRAINING_DATASETS) <= set(P.PAPER2_DATASETS)
+    assert 'herg_ki' in P.PRETRAINING_DATASETS and 'qm9' in P.PRETRAINING_DATASETS
+    outside = 'humanness_therapeutic'
+    assert outside not in P.PRETRAINING_DATASETS
+    assert P.pretraining_units(outside) == []
+    row = P.build_row(outside)
+    assert 2 in row['papers']
+    s = [s for s in row['stages'] if s['name'] == P.PRETRAINING_STEP][0]
+    assert s['units'] == {} and s['status'] == 'empty'
+    assert len(P.pretraining_units('qm9')) == 20
+
+
+def set_pretraining(L, **kw):
+    p = L.root / PL.SETTINGS_NAME
+    s = json.loads(p.read_text())
+    s['pretraining'].update(**kw)
+    p.write_text(json.dumps(s))
+
+
+def test_a_pretraining_unit_waits_for_the_molecule_list(env, monkeypatch):
+    """The file of pretraining molecules is the one setting of the step with no
+    value from her (plan.PRETRAINING_SETTINGS_UNDECIDED), so every unit is held
+    by its own name rather than failed, and writing the file releases all twenty
+    at the next claim. What the network is trained to predict is no longer a
+    setting at all: it is in each unit's own name."""
+    monkeypatch.setattr(P, 'models_recorded', lambda ds: True)
+    L = make(env)
+    pt = L.settings()['pretraining']
+    assert P.PRETRAINING_SETTINGS_UNDECIDED == ('molecule_list',)
+    assert pt['molecule_list'] is None and 'objective' not in pt
+    assert pt['fractions_hidden'] == [0.15, 0.30, 0.60]
+    assert pt['model'] == 'dnn' and pt['hidden_sizes'] == [256, 128, 64]
+    set_open(L, **{P.PRETRAINING_STEP: True})
+    finish_every_step_in_front_of_the_queue(L)
+    with L.locked():
+        close_step(L, 'herg_ki', f'search_{P.REPS_EXCLUDED_SEARCH}')
+        L.settings()
+        row, s = L.row('herg_ki'), stage(L, 'herg_ki', P.PRETRAINING_STEP)
+        assert L.hold_reason(row, s) is None
+        for key in ('chembl_activity__f0', 'hidden_features__f4'):
+            assert 'pretraining.molecule_list' in L.unit_hold_reason(row, s, key)
+        assert L.runnable_units(row, s) == []
+    set_pretraining(L, molecule_list=str(env / 'molecules.smi'))
+    with L.locked():
+        L.settings()
+        row, s = L.row('herg_ki'), stage(L, 'herg_ki', P.PRETRAINING_STEP)
+        assert L.unit_hold_reason(row, s, 'chembl_activity__f0') is None
+        assert sorted(L.runnable_units(row, s)) == sorted(P.pretraining_units('herg_ki'))
+        assert len(L.runnable_units(row, s)) == 20
+
+
+def test_the_command_a_pretraining_unit_runs(env):
+    """One dataset, one outer fold, the objective off the unit's own name, her
+    molecule list and the three fractions of features hidden, in the fourth
+    search's own cache. The script's own parser accepts exactly that argv."""
+    from experiments.papers import worker as W
+    from experiments.papers import pretraining as PT
+    L = make(env)
+    molecules = str(env / 'molecules.smi')
+    set_pretraining(L, molecule_list=molecules)
+    row = L.state['rows']['herg_ki']
+    argv, e, out = W.command_for('herg_ki', row, P.PRETRAINING_STEP,
+                                 'hidden_features__f2', L.root)
+    assert argv[2].endswith('papers/pretraining.py') and argv[3] == 'herg_ki'
+    assert out == L.root / 'pretraining'
+    assert e['KIRBY_CACHE_DIR'].endswith('_reps_excluded')
+    assert e['KIRBY_SEARCH_REPS_EXCLUDE'] == 'mordred,graph_kernel,dimenetpp'
+    a = PT.build_parser().parse_args(argv[3:])
+    assert a.dataset == 'herg_ki' and a.fold == 2 and a.n_folds == 5
+    assert a.objective == 'hidden_features' and a.model_name == 'dnn'
+    assert a.pretraining_molecules == molecules
+    assert a.fractions_hidden == [0.15, 0.30, 0.60]
+    assert a.hidden_sizes == [256, 128, 64]
+    assert a.output == str(L.root / 'pretraining')
+
+
+def test_the_command_takes_the_objective_from_the_unit_name(env):
+    """Each of the four objectives reaches the script as --objective, read off
+    the unit's own name, with the fold of that same name. RUN_SETTINGS.json
+    holds no objective for the step to read."""
+    from experiments.papers import worker as W
+    from experiments.papers import pretraining as PT
+    L = make(env)
+    set_pretraining(L, molecule_list=str(env / 'molecules.smi'))
+    assert 'objective' not in L.settings()['pretraining']
+    row = L.state['rows']['herg_ki']
+    for objective in P.PRETRAINING_OBJECTIVES:
+        argv, _, _ = W.command_for('herg_ki', row, P.PRETRAINING_STEP,
+                                   f'{objective}__f3', L.root)
+        assert argv[argv.index('--objective') + 1] == objective
+        a = PT.build_parser().parse_args(argv[3:])
+        assert a.objective == objective and a.fold == 3
+
+
+def test_a_pretraining_unit_naming_an_unknown_objective_raises(env):
+    """A unit whose name carries an objective outside her four cannot run: the
+    command is not built at all. Nor can a unit named the way the step named
+    them before the objective moved into the name."""
+    from experiments.papers import worker as W
+    L = make(env)
+    set_pretraining(L, molecule_list=str(env / 'molecules.smi'))
+    row = L.state['rows']['herg_ki']
+    with pytest.raises(ValueError) as exc:
+        W.command_for('herg_ki', row, P.PRETRAINING_STEP, 'graphmvp__f0', L.root)
+    assert 'graphmvp' in str(exc.value)
+    with pytest.raises(ValueError) as exc:
+        W.command_for('herg_ki', row, P.PRETRAINING_STEP, 'pretraining_f0', L.root)
+    assert 'not a unit' in str(exc.value)
+
+
+def test_the_pretraining_script_has_four_objectives_and_no_default(env):
+    """The four values are a measured ChEMBL activity, the descriptor block,
+    the functional groups and the hidden features. GraphMVP was dropped
+    (Adelaide, 2026-12-16), so there is no fifth. Neither the objective nor the
+    molecule list has a default."""
+    from experiments.papers import pretraining as PT
+    assert sorted(PT.OBJECTIVES) == ['chembl_activity', 'hidden_features',
+                                     'rdkit_descriptors', 'rdkit_functional_groups']
+    assert 'graphmvp' not in ' '.join(PT.OBJECTIVES).lower()
+    ap = PT.build_parser()
+    for missing in ('--objective', '--pretraining-molecules'):
+        argv = ['herg_ki', '--fold', '0', '--objective', 'hidden_features',
+                '--pretraining-molecules', 'x.smi', '--output', str(env)]
+        at = argv.index(missing)
+        with pytest.raises(SystemExit):
+            ap.parse_args(argv[:at] + argv[at + 2:])
+    # her two decided target settings, and the hiding objective's loss
+    assert PT.DESCRIPTOR_LIST == 'rdkit_desclist_minus_ipc'
+    assert PT.DESCRIPTOR_STANDARDIZE == 'training_part_only'
+    assert PT.HIDING_LOSS_OVER == 'hidden_entries_only'
+    assert PT.HIDING_BINARY_HANDLING == 'one_term_for_every_feature'
+
+
+def test_the_pretraining_step_waits_for_its_own_search_not_the_chosen_one(env, monkeypatch):
+    """paper2 waits for the folds of the search experiments_search names;
+    pretraining waits for search_reps_excluded's folds on the same dataset,
+    whatever experiments_search says."""
+    monkeypatch.setattr(P, 'models_recorded', lambda ds: True)
+    L = make(env)
+    set_open(L, paper2=True, **{P.PRETRAINING_STEP: True})
+    set_field(L, experiments_search='full')
+    # search_reps_excluded is at the back of the queue, so its own hold has to be
+    # out of the way before this step can show what search it waits for.
+    finish_every_step_in_front_of_the_queue(L)
+    with L.locked():
+        L.settings()
+        row = L.row('herg_ki')
+        assert L.searches_ready(row, 'paper2') is True
+        assert L.searches_ready(row) is True
+        assert L.searches_ready(row, P.PRETRAINING_STEP) is False
+        assert P.PRETRAINING_STEP not in [x['name'] for x in L.open_stages(row)]
+        close_step(L, 'herg_ki', f'search_{P.REPS_EXCLUDED_SEARCH}')
+        assert L.searches_ready(row, P.PRETRAINING_STEP) is True
+        assert P.PRETRAINING_STEP in [x['name'] for x in L.open_stages(row)]
+        # paper2 does not read that search: it was open all along.
+        assert 'paper2' in [x['name'] for x in L.open_stages(row)]
+
+
+def test_the_pretraining_step_needs_no_chosen_search(env, monkeypatch):
+    """experiments_search unset holds paper2 and paper3; it does not hold
+    pretraining, which reads a search of its own. The only hold left on
+    pretraining is the back of the queue, and it goes when nothing in front is
+    runnable, experiments_search still unset."""
+    monkeypatch.setattr(P, 'models_recorded', lambda ds: True)
+    L = make(env)
+    set_open(L, paper2=True, **{P.PRETRAINING_STEP: True})
+    L.settings()
+    row = L.row('herg_ki')
+    assert 'experiments_search' in L.hold_reason(row, stage(L, 'herg_ki', 'paper2'))
+    assert 'experiments_search' not in L.hold_reason(
+        row, stage(L, 'herg_ki', P.PRETRAINING_STEP))
+    finish_every_step_in_front_of_the_queue(L)
+    assert L.settings()['experiments_search'] is None
+    assert L.hold_reason(L.row('herg_ki'), stage(L, 'herg_ki', P.PRETRAINING_STEP)) is None
+
+
+def test_extend_puts_an_added_step_at_its_place_in_the_plan(env):
+    """A run made before these two steps existed: extend adds each at its
+    index in plan.STEPS, so neither is worked in after paper2 and paper3."""
+    L = make(env)
+    gone = (f'search_{P.REPS_EXCLUDED_SEARCH}', P.PRETRAINING_STEP)
+    with L.locked():
+        row = L.row('herg_ki')
+        row['stages'] = [s for s in row['stages'] if s['name'] not in gone]
+        stage(L, 'herg_ki', 'reps')['units']['reps'].update(status='ok')
+    PL.main(['--run', str(L.root), 'extend', '--all'])
+    L2 = PL.PapersLedger(L.root)
+    L2.load()
+    assert [s['name'] for s in L2.state['rows']['herg_ki']['stages']] == list(P.STEPS)
+    assert list(stage(L2, 'herg_ki', gone[0])['units']) == [f'search_f{i}' for i in range(5)]
+    assert stage(L2, 'herg_ki', 'reps')['units']['reps']['status'] == 'ok'

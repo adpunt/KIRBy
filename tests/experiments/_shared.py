@@ -4006,7 +4006,28 @@ ALL_FOLDS_DATASETS = frozenset({
     'abcov_kd', 'cdr_flexibility_h3', 'cdr_flexibility_l3', 'ddg_combined',
     'ginkgo_acsins', 'ginkgo_colloidal', 'ginkgo_hic', 'ginkgo_pr_cho',
     'ginkgo_titer',
-    'herg_ki', 'tz_her2_binary'})
+    'herg_ki', 'tz_her2_binary',
+    # Every per-series and per-time-step dataset entry, one per task, added
+    # 2026-12-16: each runs every outer fold. The per-time-step folds are
+    # walk-forward, so folds 0-2 are the three shortest training periods and
+    # the two folds this table would drop are the two with the most training
+    # samples. One entry per task; the dataset entries are in
+    # tests/experiments/dataset_policy.py (DATASET_REGISTRY_DATA).
+    # Per-series: 7 entries.
+    'lsst', 'ucr_crop', 'beans_bats', 'robo6',
+    'speck5', 'speck6', 'speck7',
+    # Per-time-step: 22 entries.
+    'fi2010_k10', 'fi2010_k20', 'fi2010_k30', 'fi2010_k50', 'fi2010_k100',
+    'lobench',
+    'qlib_csi300_alpha158',
+    'master_last_day_h5', 'master_last_day_h2', 'master_last_day_h7',
+    'master_last_day_h10',
+    'corporate_bonds',
+    'option_panel_ret', 'option_panel_ret_daily',
+    'option_panel_ret_long_60_daily', 'option_panel_ret_long_60m_daily',
+    'option_panel_ret_short_60_daily', 'option_panel_ret_short_60m_daily',
+    'option_panel_ret_long_60', 'option_panel_ret_long_60m',
+    'option_panel_ret_short_60', 'option_panel_ret_short_60m'})
 
 
 def first_outer_folds(folds, exp_id, dataset_name=None):
@@ -4288,6 +4309,46 @@ def _is_dta_dataset(name: str) -> bool:
     return n in _DTA_DATASETS or any(n.startswith(p) for p in _DTA_PREFIXES)
 
 
+# ── Per-series and per-time-step dataset entries ──────────────────────────
+#
+# One entry per task, named as tests/experiments/dataset_policy.py registers
+# it. The loaders live in kirby.datasets.per_series and
+# kirby.datasets.per_time_step and are reached from _load_data_impl; without a
+# branch there every one of these names falls through to the molecular loader,
+# which is what the final `else` does with any unknown name.
+#
+# PER-SERIES (sequence classification): the registry name IS the loader's name.
+_PER_SERIES_DATASETS = ('lsst', 'ucr_crop', 'beans_bats', 'robo6',
+                        'speck5', 'speck6', 'speck7')
+
+# PER-TIME-STEP (sequence labelling): the registry name, then the entry name in
+# kirby.datasets.per_time_step.PER_TIME_STEP_ENTRIES, which spells the panel
+# and the task. The two namings differ, so the map is written out rather than
+# derived -- a derived rule would have to encode five special cases anyway.
+_PER_TIME_STEP_ENTRY_BY_DATASET = {
+    **{f'fi2010_k{_k}': f'fi2010__mid_price_direction_{_k}_events'
+       for _k in (10, 20, 30, 50, 100)},
+    'lobench': 'lobench__trend_h5_th0_0003',
+    'qlib_csi300_alpha158': 'qlib_csi300_alpha158__label0',
+    **{f'master_last_day_h{_h}': f'master_last_day__horizon_{_h}_days'
+       for _h in (5, 2, 7, 10)},
+    'corporate_bonds': 'corporate_bonds__nextretexcwins',
+    **{f'option_panel_{_t}': f'option_panel__{_t}'
+       for _t in ('ret', 'ret_daily', 'ret_long_60_daily',
+                  'ret_long_60m_daily', 'ret_short_60_daily',
+                  'ret_short_60m_daily', 'ret_long_60', 'ret_long_60m',
+                  'ret_short_60', 'ret_short_60m')},
+}
+
+
+def _is_per_series_dataset(name: str) -> bool:
+    return name.lower() in _PER_SERIES_DATASETS
+
+
+def _is_per_time_step_dataset(name: str) -> bool:
+    return name.lower() in _PER_TIME_STEP_ENTRY_BY_DATASET
+
+
 # ── Large-n / domain experiment-scope policy (2026-06-09; user-approved) ──
 # The similarity (s*) and neighbor-based noise (n*) experiments rest on the
 # premise that "points close together in representation space have similar
@@ -4396,6 +4457,10 @@ def approved_rep_pool(dataset_name, extra=(), override=None):
               f"approved pool of {len(entry['general'])} bypassed")
         return list(override)
     pool = list(entry['general']) + list(entry.get('augmentation', []))
+    # The names of KIRBY_SEARCH_REPS_EXCLUDE come out here for the suites that do
+    # not load through noise_helpers.load_noise_data, which applies it itself.
+    from experiments.decided_grid import drop_excluded_reps
+    pool = drop_excluded_reps(pool, dataset_name, 'approved pool')
     out = list(pool)
     for rep in extra:
         if rep not in out:
@@ -4541,17 +4606,46 @@ def _smoke_subsample(data: dict) -> dict:
     # compute_or_load_reps straight after this call, so under KIRBY_SMOKE_N the
     # sequence lists shrank and the mutation list did not, and the two arms were
     # built from rows that no longer lined up.
+    # 'period' and 'entity' belong here for the same reason: a per-time-step
+    # loader returns one period and one entity per sample, the period is what
+    # the walk-forward splitter takes as its groups, and a period array that
+    # kept every sample while the labels shrank would pair each label with
+    # another sample's day or month.
     for key in ('labels', 'groups', 'heavy_seqs', 'light_seqs', 'sequences',
-                'seqs', 'smiles', 'sample_ids', 'sample_weights', 'mutations'):
+                'seqs', 'smiles', 'sample_ids', 'sample_weights', 'mutations',
+                'period', 'entity'):
         if key in data and data[key] is not None:
             data[key] = _take(data[key])
     # Rep dicts (and augmentation dict)
+    #
+    # ⛔ THE TEST IS hasattr(arr, 'shape'), NOT isinstance(arr, np.ndarray). A
+    # per-time-step view (kirby.timeseries.WindowedView) is not an ndarray, so
+    # under the ndarray test the labels shrank to N and the view kept every
+    # sample. _finalize_load_data's row-count guard runs BEFORE this (its own
+    # comment says so), so nothing caught it: the search then read labels[i]
+    # against the features of a different sample. Indexing the view returns
+    # another view of the chosen samples and gathers no window.
     for key in ('reps', 'augmentations'):
         v = data.get(key)
         if isinstance(v, dict):
-            data[key] = {r: (arr[idx] if isinstance(arr, np.ndarray)
-                             and len(arr) == n else arr)
+            data[key] = {r: (arr[idx] if hasattr(arr, 'shape')
+                             and getattr(arr, 'ndim', 1) >= 1
+                             and arr.shape[0] == n else arr)
                          for r, arr in v.items()}
+        if isinstance(v, dict):
+            # Only an entry that still holds the FULL sample count, which is
+            # one that should have shrunk and did not. An entry of some other
+            # length was never a per-sample array and is left alone, exactly as
+            # before.
+            _wrong = {r: int(a.shape[0]) for r, a in data[key].items()
+                      if hasattr(a, 'shape') and getattr(a, 'ndim', 1) >= 1
+                      and a.shape[0] == n and len(idx) != n}
+            if _wrong:
+                raise ValueError(
+                    f"KIRBY_SMOKE_N kept {len(idx)} samples of {n} and these "
+                    f"{key} still hold other counts: {_wrong}. A view that "
+                    f"does not shrink with the labels misaligns every sample "
+                    f"from its label.")
     # Recompute group counts if present
     if 'groups' in data and isinstance(data['groups'], np.ndarray):
         n_uniq = int(len(np.unique(data['groups'])))
@@ -4572,7 +4666,30 @@ REP_DTYPE = np.float32
 
 
 def as_rep_dtype(arr):
-    """A representation matrix in REP_DTYPE; non-float arrays pass through."""
+    """A representation matrix in REP_DTYPE; non-float arrays pass through.
+
+    ⛔ A LAZY VIEW IS NOT MATERIALISED HERE. A per-time-step view
+    (kirby.timeseries.WindowedView) holds the panel plus the entity and time
+    step of each sample and gathers windows in batches; np.asarray() on one
+    builds every window at once -- for LOBench that is 2.4 million samples x
+    100 time steps x 40 features. Such a view carries its own dtype and
+    gathers in it, so it is handed back untouched: anything that is not an
+    ndarray but has a dtype and a shape is left to guarantee its own. All six
+    stored per-time-step panels are float32 on disk, which is REP_DTYPE, so
+    nothing is being skipped today; a lazy view in another float precision
+    raises here rather than being gathered to convert it.
+    """
+    if not isinstance(arr, np.ndarray) and hasattr(arr, 'dtype') \
+            and hasattr(arr, 'shape'):
+        _d = np.dtype(arr.dtype)
+        if _d.kind == 'f' and _d != REP_DTYPE:
+            raise ValueError(
+                f"a lazy view of shape {tuple(arr.shape)} gathers windows as "
+                f"{_d}, and every representation is {np.dtype(REP_DTYPE)} "
+                f"(Adelaide, 2026-10-05). Converting it here would gather "
+                f"every window at once; build the view with "
+                f"dtype={np.dtype(REP_DTYPE)} in its loader instead.")
+        return arr
     a = np.asarray(arr)
     if a.dtype.kind == 'f' and a.dtype != REP_DTYPE:
         return a.astype(REP_DTYPE)
@@ -4593,6 +4710,14 @@ def _finalize_load_data(data: dict, dataset_name: str) -> dict:
     for _k in ('reps', 'augmentations'):
         if isinstance(data.get(_k), dict):
             data[_k] = {r: as_rep_dtype(a) for r, a in data[_k].items()}
+    # The kind of input the loader returned, against the registry's. A loader
+    # that reorders the stored axes wrongly -- the stored per-series files are
+    # (samples, features, time steps) and KIRBy wants (samples, time steps,
+    # features) -- is caught here, before any search runs. Every loader written
+    # before 2026-12-16 returns no 'input_kind' and every registry entry
+    # written before then says 'vector', so this passes for all of them.
+    from kirby.registry import crosscheck_input_kind
+    crosscheck_input_kind(dataset_name, data.get('input_kind', 'vector'))
     info = registry_lookup(dataset_name)
     if info is not None:
         loader_task = data.get('task_type')
@@ -4644,17 +4769,24 @@ def _finalize_load_data(data: dict, dataset_name: str) -> dict:
 def load_data(dataset_name: str, rep_preset: str = 'fast',
               delta: bool = False, augment: bool = False,
               rep_names: Optional[List[str]] = None,
-              finetune: bool = False) -> dict:
+              finetune: bool = False,
+              loader_kwargs: Optional[dict] = None) -> dict:
     """Public entry point — loads data and stamps it with registry metadata.
 
     Thin wrapper around `_load_data_impl` that:
     - Injects `data['dataset_name']`.
     - Cross-checks `data['task_type']` against DATASET_REGISTRY.
     - Backfills `data['domain']` from registry when missing.
+
+    loader_kwargs: arguments for ONE dataset's own loader, for a setting that
+    has no default. Three entries need it and no other dataset reads it:
+    ucr_crop and robo6 take `groups` (their groups are her per-dataset intake),
+    and the option panel's ten tasks take `label_horizon_periods`. Default None
+    passes nothing, so every other dataset loads exactly as before.
     """
     data = _load_data_impl(
         dataset_name, rep_preset=rep_preset, delta=delta, augment=augment,
-        rep_names=rep_names, finetune=finetune)
+        rep_names=rep_names, finetune=finetune, loader_kwargs=loader_kwargs)
     # KIRBY_LOCAL_MAX_FEATURES_PER_REP: one place, so every experiment that
     # loads through here sees the same matrices. Unset, this is a no-op. The
     # columns kept are the highest-variance ones, chosen without the labels, so
@@ -4702,7 +4834,8 @@ def nucleotide_sequence_draw(labels, task_type, n, seed):
 def _load_data_impl(dataset_name: str, rep_preset: str = 'fast',
                     delta: bool = False, augment: bool = False,
                     rep_names: Optional[List[str]] = None,
-                    finetune: bool = False) -> dict:
+                    finetune: bool = False,
+                    loader_kwargs: Optional[dict] = None) -> dict:
     """Load dataset, generate representations, assign groups.
 
     Domain-aware: detects TCGA, antibody, or molecular dataset names and
@@ -5347,7 +5480,87 @@ def _load_data_impl(dataset_name: str, rep_preset: str = 'fast',
         result['rep_factories'] = _build_rep_factories(dataset_name, result) if finetune else {}
         return result
 
+    elif _is_per_series_dataset(dataset_name):
+        # PER-SERIES (sequence classification): one label for each whole time
+        # series, so one sample is one series. The loader returns the raw view
+        # already reordered to (samples, time steps, features) -- the stored
+        # files are (samples, features, time steps) -- plus the labels, the
+        # groups the folds use, and the kind of input, which is RECORDED here
+        # and never inferred later. One raw view for now; further views are
+        # added later, each under its own name in the same 'reps' dict.
+        #
+        # ucr_crop and robo6 take `groups` with no default, because their
+        # groups are her per-dataset intake: both are wired and registered and
+        # are not run until she gives them. They arrive through loader_kwargs.
+        from kirby.datasets.per_series import load_per_series
+        _lk = dict(loader_kwargs or {})
+        data = load_per_series(dataset_name.lower(), **_lk)
+        data.setdefault('augmentations', None)
+        data.setdefault('rep_factories', {})
+        data['n_groups'] = (int(len(np.unique(data['groups'])))
+                            if data.get('groups') is not None else None)
+        data['n_scaffolds'] = data['n_groups']
+        # No label horizon: per-series folds are KIRBy's group-aware folds,
+        # unchanged, and nothing is dropped between training and test.
+        data['label_horizon'] = 0
+        print(f"  {dataset_name}: {len(data['labels'])} samples, "
+              f"{data['n_groups']} groups, "
+              f"{data['reps'][next(iter(data['reps']))].shape} "
+              f"(samples, time steps, features), "
+              f"{data.get('n_classes')} classes")
+        return data
+
+    elif _is_per_time_step_dataset(dataset_name):
+        # PER-TIME-STEP (sequence labelling): one label at every time step, so
+        # one sample is one entity at one time step and its input is that
+        # entity's last N time steps. The view is held lazily
+        # (kirby.timeseries.WindowedView): the panel plus the entity and time
+        # step of each sample, gathered in batches. Writing the windows out
+        # would repeat every time step up to N times -- 21.15 GiB on FI-2010,
+        # which the local machine cannot hold at all.
+        #
+        # 'groups' IS each sample's period (the trading day for FI-2010,
+        # LOBench, Qlib and MASTER, the month for the corporate bond panel and
+        # the option panel), which is what the walk-forward splitter takes, her
+        # "kirby should just expect groups". 'label_horizon' is how many
+        # periods the label reaches over, which is what that splitter drops
+        # from the end of each training block.
+        #
+        # The option panel's ten entries need label_horizon_periods, which has
+        # no default; it arrives through loader_kwargs.
+        from kirby.datasets.per_time_step import load_per_time_step
+        _entry = _PER_TIME_STEP_ENTRY_BY_DATASET[dataset_name.lower()]
+        _lk = dict(loader_kwargs or {})
+        data = load_per_time_step(_entry, **_lk).as_dict()
+        data['dataset_name'] = dataset_name
+        data.setdefault('augmentations', None)
+        data.setdefault('rep_factories', {})
+        data['n_groups'] = int(np.unique(data['groups']).shape[0])
+        data['n_scaffolds'] = data['n_groups']
+        _view = data['reps'][next(iter(data['reps']))]
+        print(f"  {dataset_name}: {len(data['labels'])} samples, "
+              f"{data['n_groups']} {data['period_unit']}s as periods, "
+              f"{tuple(_view.shape)} (samples, time steps, features), "
+              f"label horizon {data['label_horizon']} {data['period_unit']}s, "
+              f"window rule {data['window_rule']!r}")
+        return data
+
     else:
+        # ⛔ THIS BRANCH TREATS ANY UNKNOWN NAME AS A MOLECULAR DATASET. A
+        # per-series or per-time-step name that reached it would be handed to
+        # the SMILES loader, which fails with a message about molecules. A name
+        # the registry says is not vector input is refused here instead, naming
+        # the two maps above, so a new entry registered without a branch is a
+        # loud failure rather than a confusing one.
+        _info = registry_lookup(dataset_name)
+        if _info is not None and getattr(_info, 'input_kind', 'vector') != 'vector':
+            raise ValueError(
+                f"'{dataset_name}' is registered as "
+                f"input_kind={_info.input_kind!r}, and _load_data_impl has no "
+                f"branch for it, so it would be loaded as a molecular dataset. "
+                f"Add it to _PER_SERIES_DATASETS or to "
+                f"_PER_TIME_STEP_ENTRY_BY_DATASET in this file, beside the "
+                f"loader that reads it.")
         from find_best_hybrid_molecular import (
             load_dataset as load_molecular_dataset,
             get_representations as get_molecular_representations,
@@ -8292,12 +8505,18 @@ def get_fitted_hybrid(reps, labels, groups, *, downstream_model,
 def get_best_for_downstream(search, downstream_model, budget=None):
     """Select the best config from a SearchResult for a specific downstream model.
 
-    Lookup chain:
+    Lookup chain, every level keyed on `downstream_model` itself:
     1. best_by_model_budget[model][budget] (exact match)
     2. best across all budgets for this model in best_by_model_budget
-    3. best_by_budget[budget] (model-agnostic, budget-specific)
-    4. best_by_model[model] (model-specific, budget-agnostic)
-    5. None — caller must handle.
+    3. best_by_model[model] (model-specific, budget-agnostic)
+    4. the stored search holds no model at all -> None, caller must handle.
+
+    NO CROSS-MODEL SUBSTITUTION (Adelaide, 2026-12-16). Two levels of the old
+    chain answered with another model's row under `downstream_model`'s name:
+    best_by_budget[budget], which is model-agnostic, and a last level that took
+    the best row of any model in best_by_model. Both are gone. When the stored
+    search holds rows for other models and none for this one, this raises and
+    names the dataset, the model asked for and the models the search holds.
 
     Args:
         search: SearchResult from find_best_hybrid.
@@ -8305,7 +8524,12 @@ def get_best_for_downstream(search, downstream_model, budget=None):
         budget: Specific budget to select (None = best across budgets for this model).
 
     Returns:
-        best_config dict with 'blueprint', 'score_mean', etc. or None.
+        best_config dict with 'blueprint', 'score_mean', etc., or None when the
+        search holds no model's rows at all.
+
+    Raises:
+        ValueError: the search holds other models' rows but no usable row for
+            `downstream_model`.
     """
     # Filter entries to those with valid (finite, non-None) score_mean.
     # Previously the key= used `r.get('score_mean', 0)` which silently
@@ -8332,29 +8556,35 @@ def get_best_for_downstream(search, downstream_model, budget=None):
                                      'get_best_for_downstream')
             return (min if lower else max)(valid, key=lambda r: r['score_mean'])
 
-    # Fallback: budget-specific (model-agnostic)
-    if budget is not None and search.best_by_budget and budget in search.best_by_budget:
-        entry = search.best_by_budget[budget]
-        if entry.get('score_mean') is not None and np.isfinite(entry['score_mean']):
-            return entry
-
-    # Fallback: model-specific (budget-agnostic)
+    # Model-specific, budget-agnostic
     if search.best_by_model and downstream_model in search.best_by_model:
         entry = search.best_by_model[downstream_model]
         if entry.get('score_mean') is not None and np.isfinite(entry['score_mean']):
             return entry
 
-    # Cross-model fallback: use overall best blueprint from any model.
-    # The blueprint (allocation/importance/budget) is largely model-agnostic —
-    # create_hybrid builds the same hybrid regardless of downstream model.
-    if search.best_by_model:
-        valid = _valid(search.best_by_model.values())
-        if valid:
-            lower = object_direction(search, 'the SearchResult passed to '
-                                     'get_best_for_downstream')
-            return (min if lower else max)(valid, key=lambda r: r['score_mean'])
-
-    return None
+    # Nothing for this model. The two places that used to answer with another
+    # model's row are here; both raise now.
+    held = sorted(set(search.best_by_model_budget or {})
+                  | set(search.best_by_model or {}))
+    if not held:
+        # The search scored no model at all, so there is no other model's row to
+        # hand back and nothing is being mislabelled. Callers already read None
+        # as "this search produced no hybrid".
+        return None
+    ds = search.dataset_name or 'dataset not recorded on this SearchResult'
+    if downstream_model in held:
+        why = (f'{downstream_model!r} is among them, and none of its stored '
+               f'scores is a finite number')
+    else:
+        why = f'{downstream_model!r} is not among them'
+    raise ValueError(
+        f'get_best_for_downstream: {ds}: asked for downstream model '
+        f'{downstream_model!r}; the stored search holds rows for {held} and '
+        f'{why}. It used to answer with the best row of another model under '
+        f'{downstream_model!r}, which is a score for a different model '
+        f'reported as this one (Adelaide, 2026-12-16: that substitution is '
+        f'gone). Run the search for {downstream_model!r}, or ask for one of '
+        f'{held}.')
 
 
 # =============================================================================

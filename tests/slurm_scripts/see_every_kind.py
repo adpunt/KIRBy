@@ -5,7 +5,7 @@
     python tests/slurm_scripts/see_every_kind.py searches --dataset humanness_therapeutic
     python tests/slurm_scripts/see_every_kind.py paper2 --dataset humanness_therapeutic --search fast
 
-A kind is one view (and model) in one stage of one screening dataset, one of the three
+A kind is one view (and model) in one stage of one screening dataset, one of the four
 searches, or one Paper 2 experiment. Every unit runs at its normal settings. --box is the
 time box in minutes: a unit still running then counts as RUNNING, is stopped, and goes back
 in the ledger unchanged, with no attempt used. A kind that has finished or passed its box is
@@ -105,7 +105,7 @@ def ledger_unit(a, run, worker, ledger, kind, dataset, stage, unit):
     if rc is None:
         cmd = [sys.executable, str(ledger), 'reset', dataset, unit]
         if worker.parent.name == 'papers':
-            cmd += ['--stage', stage]      # search_f0 is in all three searches
+            cmd += ['--stage', stage]      # search_f0 is in all four searches
         subprocess.run(cmd, capture_output=True, text=True, cwd=REPO)
         return 'RUNNING', f'no error in {minutes}; stopped by the time box and put back'
     if u.get('status') == 'ok':
@@ -192,8 +192,31 @@ def cmd_searches(a):
     ledger = TESTS / 'experiments/papers/ledger.py'
     jobs = [(f'{a.dataset} {s} search_f0', lambda s=s, k=f'{a.dataset} {s} search_f0':
              ledger_unit(a, run, worker, ledger, k, a.dataset, s, 'search_f0'))
-            for s in ('search_pruned', 'search_fast', 'search_full')]
+            for s in ('search_pruned', 'search_fast', 'search_full',
+                      'search_reps_excluded')]
     run_all(a, run, jobs, 'seen_running.jsonl')
+
+
+def cmd_pretraining(a):
+    """One unit per pretraining objective on fold 0, through the ledger.
+
+    The four objectives are plan.PRETRAINING_OBJECTIVES. Every one of them is
+    run, because an objective missing from this list is an objective nothing
+    checks. A unit the gate holds comes back HELD, which is what the gate is
+    there to do: the step runs only after she writes the pretraining settings
+    into the run's settings file and opens the step.
+    """
+    from experiments.papers import plan as P
+    run = pointer('CURRENT_PAPERS')
+    worker = TESTS / 'experiments/papers/worker.py'
+    ledger = TESTS / 'experiments/papers/ledger.py'
+    jobs = []
+    for objective in P.PRETRAINING_OBJECTIVES:
+        unit = P.PRETRAINING_UNIT.format(objective=objective, fold=0)
+        kind = f'{a.dataset} {P.PRETRAINING_STEP} {unit}'
+        jobs.append((kind, lambda u=unit, k=kind: ledger_unit(
+            a, run, worker, ledger, k, a.dataset, P.PRETRAINING_STEP, u)))
+    run_all(a, run, jobs, 'seen_pretraining.jsonl')
 
 
 def cmd_paper2(a):
@@ -233,9 +256,9 @@ def cmd_paper2(a):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('what', choices=('screen', 'searches', 'paper2'))
+    ap.add_argument('what', choices=('screen', 'searches', 'paper2', 'pretraining'))
     ap.add_argument('--dataset', default='humanness_therapeutic')
-    ap.add_argument('--search', default='fast', choices=('pruned', 'fast', 'full'))
+    ap.add_argument('--search', default='fast', choices=('pruned', 'fast', 'full', 'reps_excluded'))
     ap.add_argument('--box', type=float, default=10, help='minutes per unit')
     ap.add_argument('--parallel', type=int, default=4)
     ap.add_argument('--again', type=lambda v: v.split(','), default=None,
@@ -243,7 +266,8 @@ def main():
     a = ap.parse_args()
     if not os.environ.get('SLURM_JOB_ID'):
         sys.exit('see_every_kind runs real units: start an srun first (this shell has no Slurm job)')
-    {'screen': cmd_screen, 'searches': cmd_searches, 'paper2': cmd_paper2}[a.what](a)
+    {'screen': cmd_screen, 'searches': cmd_searches, 'paper2': cmd_paper2,
+     'pretraining': cmd_pretraining}[a.what](a)
 
 
 if __name__ == '__main__':

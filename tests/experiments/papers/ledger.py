@@ -81,6 +81,16 @@ def default_settings(cache_dir, shared_cache):
             'pruned': {'space': 'full', 'pruning': 'calibrated'},
             'fast': {'space': 'fast', 'pruning': None},
             'full': {'space': 'full', 'pruning': None},
+            # The search with three representations left out of the candidate
+            # list. The three names are Adelaide's (2026-12-15), and so are the
+            # space and the pruning (2026-12-16): the full space with no
+            # pruning, the same two values 'full' above runs, so the only
+            # difference between the two searches is those three names.
+            P.REPS_EXCLUDED_SEARCH: {
+                'space': 'full',
+                'pruning': None,
+                P.REPS_EXCLUDED_KEY: list(P.REPS_EXCLUDED_REPS),
+            },
         },
         'experiments_search': None,
         'aug_conditions': ['none'],
@@ -101,6 +111,34 @@ def default_settings(cache_dir, shared_cache):
             'inner_folds': 5,
             'min_rows': 500,
         },
+        # The pretraining step beside paper2 (plan.PRETRAINING_STEP). Hers,
+        # 2026-12-16: the fractions of features hidden are 0.15, 0.30 and 0.60,
+        # the model is the DNN at its default settings with hidden sizes 256,
+        # 128 and 64, and both carried-weight scenarios run (the pretrained
+        # network with no further training, and the same network trained
+        # further on her dataset).
+        #
+        # Two keys are null because she has written no value for either, and a
+        # unit is held by its own name while one of them is null
+        # (pretraining_hold, plan.PRETRAINING_SETTINGS_UNDECIDED):
+        #   objective      what the network is trained to predict while it is
+        #                  pretrained. The four values the script accepts are
+        #                  chembl_activity, rdkit_descriptors,
+        #                  rdkit_functional_groups and hidden_features.
+        #   molecule_list  the file holding the pretraining molecules, one
+        #                  SMILES per line, written by
+        #                  scripts/build_pretraining_molecule_list.py. Which
+        #                  molecules those are is hers to name, and the counts
+        #                  her table gives come from releases this code does not
+        #                  download.
+        # The objective is not here: it is in each unit's own name, one unit per
+        # outer fold per objective, so all four run (Adelaide, 2026-12-16).
+        'pretraining': {
+            'molecule_list': None,
+            'fractions_hidden': [0.15, 0.30, 0.60],
+            'model': 'dnn',
+            'hidden_sizes': [256, 128, 64],
+        },
         'notes': [],
     }
 
@@ -115,6 +153,24 @@ def meta_learner_hold(settings, dataset):
         return 'meta_learner.candidate_models is empty in RUN_SETTINGS.json'
     if dataset not in (m.get('datasets') or []):
         return 'not named in meta_learner.datasets in RUN_SETTINGS.json'
+    return None
+
+
+def pretraining_hold(settings):
+    """Why a unit of the pretraining step may not start at all, or None.
+
+    One setting in the run's own file has no value from Adelaide: which file
+    holds the pretraining molecules. A unit cannot run at a value nobody has
+    written, so it is HELD by its own name rather than failed, and writing the
+    value releases it at the next claim with no ledger command. What the network
+    is trained to predict is not held: it is in the unit's own name, one unit per
+    outer fold per objective."""
+    pt = settings.get('pretraining') or {}
+    for key in P.PRETRAINING_SETTINGS_UNDECIDED:
+        if pt.get(key) in (None, ''):
+            return f'pretraining.{key} is not set in {SETTINGS_NAME}'
+    if not pt.get('fractions_hidden'):
+        return f'pretraining.fractions_hidden is empty in {SETTINGS_NAME}'
     return None
 
 
@@ -138,15 +194,28 @@ def search_cache(settings, search):
 
 
 def settings_env(settings, search=None):
-    """The environment a unit runs with. search names one of the three
-    searches; None is the reps step, which only needs the shared files."""
+    """The environment a unit runs with. search names one of the searches in
+    plan.SEARCHES; None is the reps step, which only needs the shared files.
+
+    A search setting Adelaide has not given a value (plan.
+    SEARCH_SETTINGS_UNDECIDED) stops the unit here, by its own name: the unit
+    cannot run at a value nobody has written."""
     env = {'KIRBY_CACHE_DIR': settings['cache_dir'],
            'KIRBY_SEARCH_AUG': ','.join(settings.get('aug_conditions') or ['none'])}
     if search:
         cfg = settings['searches'][search]
+        for key in P.SEARCH_SETTINGS_UNDECIDED.get(search, ()):
+            if cfg.get(key) is None:
+                raise ValueError(f'searches.{search}.{key} has no value in '
+                                 f'{SETTINGS_NAME}: write one, then run this unit')
         env.update(KIRBY_CACHE_DIR=search_cache(settings, search),
                    KIRBY_SEARCH_SPACE=cfg['space'],
                    KIRBY_SEARCH_PRUNING=cfg.get('pruning') or 'none')
+        excluded = cfg.get(P.REPS_EXCLUDED_KEY)
+        if excluded:
+            # The names left out of this search's candidate list. Read by the
+            # search itself, not by anything in this file.
+            env['KIRBY_SEARCH_REPS_EXCLUDE'] = ','.join(excluded)
     return env
 
 
@@ -209,8 +278,10 @@ class PapersLedger(L_mod.Ledger):
             return 'experiments_search is not set in RUN_SETTINGS.json'
         if name != 'reps' and not P.models_recorded(row['dataset']):
             return 'its two models are not recorded (no row in decided_grid.json)'
-        if name == P.NOISE_REST_STEP and self.front_of_queue_left():
-            return 'back of the queue: other work is still queued (noise grid folds 1-4)'
+        if name in P.BACK_OF_QUEUE and self.front_of_queue_left():
+            return ('back of the queue: other work is still queued '
+                    '(noise grid folds 1-4, the search with representations '
+                    'left out, and the pretraining)')
         return None
 
     def front_of_queue_left(self):
@@ -222,13 +293,13 @@ class PapersLedger(L_mod.Ledger):
         for row in self.state['rows'].values():
             reps = self.stage_of(row, 'reps')
             for s in row['stages']:
-                if s['name'] == P.NOISE_REST_STEP or s['status'] in CLOSED:
+                if s['name'] in P.BACK_OF_QUEUE or s['status'] in CLOSED:
                     continue
                 if self.hold_reason(row, s):
                     continue
                 if s['name'] != 'reps' and reps and reps['status'] not in CLOSED:
                     continue
-                if s['name'] in P.EXPERIMENT_STEPS and not self.searches_ready(row):
+                if s['name'] in P.STEP_SEARCH and not self.searches_ready(row, s['name']):
                     continue
                 units = _Base.runnable_units(self, row, s)
                 if any(not self.unit_hold_reason(row, s, k) for k in units):
@@ -262,18 +333,27 @@ class PapersLedger(L_mod.Ledger):
         except Exception as exc:          # the document must never block a run
             print(f'papers ledger: PAPERS.md not rendered: {exc}', file=sys.stderr)
 
-    def searches_ready(self, row):
-        """Every fold of the search the experiments read is ok on this row."""
-        chosen = self.settings(reload=False).get('experiments_search')
+    def searches_ready(self, row, stage_name=None):
+        """Every fold of the search this step reads is ok on this row.
+
+        Which search that is comes from plan.STEP_SEARCH: paper2, paper3 and
+        paper3_noise_rest read the one experiments_search names, and
+        pretraining reads search_reps_excluded whatever
+        experiments_search says. With no step named, the search
+        experiments_search names, as before."""
+        chosen = P.STEP_SEARCH.get(stage_name)
+        if chosen is None:
+            chosen = self.settings(reload=False).get('experiments_search')
         s = self.stage_of(row, f'search_{chosen}') if chosen else None
         if s is None:
             return False
         return all(u['status'] in ('ok', 'skipped') for u in s['units'].values())
 
     def open_stages(self, row):
-        """Steps a job may work in: reps first; the three searches once reps
-        is closed; paper2 and paper3 once the chosen search's folds are ok. A
-        held step is left out (hold_reason)."""
+        """Steps a job may work in: reps first; the searches once reps is
+        closed; paper2 and paper3 once the chosen search's folds are ok, and
+        pretraining once search_reps_excluded's folds are ok
+        (plan.STEP_SEARCH). A held step is left out (hold_reason)."""
         self.settings()
         out = []
         reps = self.stage_of(row, 'reps')
@@ -284,7 +364,7 @@ class PapersLedger(L_mod.Ledger):
                 continue
             if s['name'] != 'reps' and reps and reps['status'] not in CLOSED:
                 continue
-            if s['name'] in P.EXPERIMENT_STEPS and not self.searches_ready(row):
+            if s['name'] in P.STEP_SEARCH and not self.searches_ready(row, s['name']):
                 continue
             out.append(s)
         return out
@@ -314,6 +394,8 @@ class PapersLedger(L_mod.Ledger):
         """
         if P.META_UNIT_RE.match(unit_key):
             return meta_learner_hold(self.settings(reload=False), row['dataset'])
+        if P.PRETRAINING_UNIT_RE.match(unit_key):
+            return pretraining_hold(self.settings(reload=False))
         # By the unit's own name, not by its category: unit_category reads
         # the first letter for the older suites and raises on 'reps'.
         try:
@@ -415,6 +497,22 @@ class PapersLedger(L_mod.Ledger):
         self.event(what='replan', rows=len(self.state['rows']))
         return len(self.state['rows'])
 
+    @staticmethod
+    def _stage_position(stages, name):
+        """Where a step the plan has and the row lacks goes: its own place in
+        plan.STEPS, before the first step of the row that comes after it
+        there. Appended at the end it would be worked in after paper2 and
+        paper3, open_stages reading the stored order. A step the plan no
+        longer has keeps its place."""
+        steps = list(P.STEPS)
+        if name not in steps:
+            return len(stages)
+        i = steps.index(name)
+        for pos, s in enumerate(stages):
+            if s['name'] in steps and steps.index(s['name']) > i:
+                return pos
+        return len(stages)
+
     def extend(self, names):
         added = {}
         for name in names:
@@ -425,7 +523,8 @@ class PapersLedger(L_mod.Ledger):
                 for fs in fresh['stages']:
                     s = self.stage_of(row, fs['name'])
                     if s is None:
-                        row['stages'].append(fs)
+                        row['stages'].insert(
+                            self._stage_position(row['stages'], fs['name']), fs)
                         n += len(fs['units'])
                         continue
                     for k, u in fs['units'].items():
@@ -622,7 +721,10 @@ def main(argv=None):
     elif a.cmd == 'settings':
         print(json.dumps(L.settings(), indent=1))
         for t in P.SEARCHES:
-            print(f'search_{t} environment:', settings_env(L.settings(), t))
+            try:
+                print(f'search_{t} environment:', settings_env(L.settings(), t))
+            except ValueError as exc:      # a setting with no value from her
+                print(f'search_{t} environment: {exc}')
     elif a.cmd == 'show':
         L.load()
         r = L.row(a.dataset)
@@ -644,6 +746,7 @@ def main(argv=None):
             new = default_settings(old['cache_dir'], old.get('shared_cache'))
             new['future_work'] = old.get('future_work') or []
             new['meta_learner'] = old.get('meta_learner') or new['meta_learner']
+            new['pretraining'] = old.get('pretraining') or new['pretraining']
             new['notes'] = old.get('notes') or []
             (root / SETTINGS_NAME).write_text(json.dumps(new, indent=1) + '\n')
             n = L.replan()
