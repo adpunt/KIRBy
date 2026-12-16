@@ -271,3 +271,34 @@ def test_the_file_is_readable_without_pickle(tmp_path, fitted):
             arr = z[f'rep__{name}']
             assert arr.dtype == np.int64
             assert len(arr) == meta['n_features_per_rep'][name]
+
+
+def test_each_objective_of_one_fold_writes_its_own_result_file(tmp_path):
+    """The unit name the script writes under is the one the ledger claims.
+
+    plan.PRETRAINING_UNIT carries the objective and the fold, because there is
+    one unit per fold per objective. A result file named by the fold alone would
+    be one file four objectives overwrite in turn, and the ledger would never
+    match it to the unit that produced it.
+
+    The dataset here is an antibody dataset, so the script stops before it reads
+    any molecule: all this checks is the name it writes under.
+    """
+    import subprocess
+    import sys
+    from pathlib import Path
+    repo = Path(__file__).resolve().parent.parent
+    out = tmp_path / 'pretraining'
+    molecules = tmp_path / 'molecules.smi'
+    molecules.write_text('CCO\n')
+    written = []
+    for objective in ('chembl_activity', 'rdkit_descriptors',
+                      'rdkit_functional_groups', 'hidden_features'):
+        r = subprocess.run(
+            [sys.executable, str(repo / 'tests/experiments/papers/pretraining.py'),
+             'humanness_therapeutic', '--fold', '0', '--objective', objective,
+             '--pretraining-molecules', str(molecules), '--output', str(out)],
+            capture_output=True, text=True, cwd=repo)
+        assert r.returncode == 0, r.stdout + r.stderr
+        written.append(f'humanness_therapeutic__{objective}__f0.json')
+    assert sorted(p.name for p in out.glob('*.json')) == sorted(written)

@@ -494,7 +494,9 @@ def run(a):
 
     ds, fold = a.dataset, a.fold
     n_outer = int(a.n_folds or DEFAULT_N_FOLDS)
-    unit = P.PRETRAINING_UNIT.format(fold=fold)
+    # The objective is part of the unit's name, so the four objectives of one
+    # fold write four result files instead of overwriting one.
+    unit = P.PRETRAINING_UNIT.format(objective=a.objective, fold=fold)
     out_file = Path(a.output) / f'{ds}__{unit}.json'
     nets_dir = Path(a.output) / f'{ds}__{unit}.networks'
     base = dict(result_schema=RESULT_SCHEMA, dataset=ds, fold=fold,
