@@ -13,76 +13,165 @@ from statistics import mean
 import sys
 
 
+TWINS = ('__shuffled_scores_twin', '__shuffled_twin', '__random_twin')
+MEASUREMENTS = ('c10_score_drop', 'n37_model_error', 'n37_simex')
+
+
+def _role(method):
+    if method == 'n40/seed_one':
+        return 'seed comparison'
+    if (method.startswith('n44/random/') or method == 'n27_removal_cost'
+            or method.endswith(('/not_at_floor_control', '/per_molecule_lift_shuffled'))):
+        return 'control'
+    if method.startswith(('n44/oracle@', 'oracle@')):
+        return 'flags of known content'
+    return 'treatment'
+
+
+def _finite(value):
+    return type(value) in (float, int) and math.isfinite(value)
+
+
+def _gain(untreated, treated, lower):
+    return untreated - treated if lower else treated - untreated
+
+
+def _support(records, expected, lower, method, spreads, ds, metric):
+    """Keep every measured score pair, including the models below the best."""
+    best = min if lower else max
+    support = []
+    for (model, config), by_rep in sorted(records.items()):
+        missing = sorted(expected - {k for k, pair in by_rep.items() if pair['treated'] is not None
+                                     and pair['untreated'] is not None})
+        spread = spreads.get(ds, {}).get(model, {}).get(metric)
+        if spread is not None and (not _finite(spread) or spread < 0):
+            raise ValueError(f'Invalid refit spread for {ds} {model} {metric}')
+        item = dict(model=model, model_input=config, refit_spread=spread, missing_repetitions=missing,
+                    scores=[by_rep[k] for k in sorted(by_rep)])
+        if method == 'n27_removal_cost' and not missing and expected == set(range(20)):
+            item['best_of_20'] = best(pair['treated'] for pair in by_rep.values())
+        support.append(item)
+    return support
+
+
 def scores(records, spreads, database=':memory:'):
     """Compare all models on matching labels. Keep large reviews on the run drive."""
     with closing(sqlite3.connect(database)) as db:
         db.execute("PRAGMA temp_store=MEMORY")
         db.execute("CREATE TABLE fits (labels TEXT, method TEXT, repetition INTEGER,"
-                   " model TEXT, config TEXT, untreated REAL, treated REAL)")
+                   " model TEXT, config TEXT, untreated REAL, treated REAL, expected INTEGER,"
+                   " unavailable TEXT, control TEXT)")
         db.execute("CREATE INDEX by_method ON fits(labels, method, repetition)")
         db.execute("CREATE TABLE identical (profile TEXT PRIMARY KEY, method TEXT)")
         baseline = {}
         for r in records:
-            if (r['fold'] != 0 or r.get('score_D') is None or not math.isfinite(r['score_D'])
-                    or r['method'].endswith(('__shuffled_scores_twin', '__shuffled_twin'))):
+            if r['fold'] != 0:
                 continue
+            method = r['method']
+            setting = r['method_setting']
+            twin = next((suffix for suffix in TWINS if method.endswith(suffix)), '')
+            if twin:
+                method = method[:-len(twin)]
+            rep = r['draw']
+            if method == 'n27_removal_cost':
+                # n47 includes the same random seed in the setting and repetition.
+                setting = setting.removesuffix(f'|draw=r{rep}')
             labels = json.dumps([r['dataset'], r['noise_condition'], r['level'],
                                  r['metric'], r['lower_is_better'], r.get('_training')])
-            rep = r['draw']
             top = baseline.get((labels, rep))
-            if top is None or (r['score_D'] < top['score_D'] if r['lower_is_better']
-                               else r['score_D'] > top['score_D']):
+            if (not twin and _finite(r.get('score_D')) and
+                    (top is None or (r['score_D'] < top['score_D'] if r['lower_is_better']
+                                     else r['score_D'] > top['score_D']))):
                 baseline[labels, rep] = r
-            if r['score_Dprime'] is None or not math.isfinite(r['score_Dprime']):
+            if method in MEASUREMENTS:
                 continue
-            method = json.dumps([r['experiment'], r['method'], r['method_setting'],
-                                 r['similarity_setting']], sort_keys=True)
-            db.execute("INSERT INTO fits VALUES (?,?,?,?,?,?,?)",
-                       (labels, method, rep, r['model'], r['model_input'], r['score_D'], r['score_Dprime']))
+            # A reference-only score can raise the untreated top. A refused
+            # treatment is written in d_vs_dprime with NaN or a reason.
+            if r.get('score_Dprime') is None and not r.get('dprime_not_run') and '_batch' not in r:
+                continue
+            key = json.dumps([r['experiment'], method, setting, r['similarity_setting']], sort_keys=True)
+            db.execute("INSERT INTO fits VALUES (?,?,?,?,?,?,?,?,?,?)",
+                       (labels, key, rep, r['model'], r['model_input'],
+                        r['score_D'] if _finite(r.get('score_D')) else None,
+                        r['score_Dprime'] if _finite(r.get('score_Dprime')) else None,
+                        r.get('_repetitions'), r.get('dprime_not_run'), twin))
 
         fits = db.execute("SELECT * FROM fits ORDER BY labels, method, repetition")
         for (labels, method_key), group in groupby(fits, key=lambda fit: fit[:2]):
             ds, condition, level, metric, lower, _training = json.loads(labels)
             exp, method, setting, space = json.loads(method_key)
             best = min if lower else max
-            reps = defaultdict(list)
-            profile = []
-            for _, _, rep, model, config, untreated, treated in group:
+            role = _role(method)
+            reps, pairs, controls = defaultdict(list), defaultdict(dict), defaultdict(dict)
+            expected, profile = set(), []
+            for _, _, rep, model, config, untreated, treated, total, why, twin in group:
+                if twin:
+                    controls[rep, model, config][twin[2:]] = treated
+                    continue
+                expected.update(range(total) if total is not None else [rep])
+                if rep in pairs[model, config]:
+                    raise ValueError(f'Duplicate score for {ds} {method_key} {model} {config} repetition {rep}')
+                pair = dict(repetition=rep, untreated=untreated, treated=treated)
+                pairs[model, config][rep] = pair
+                if treated is None or untreated is None:
+                    pair['unavailable'] = why or 'missing finite score pair'
+                    continue
+                pair['gain_over_same_model'] = _gain(untreated, treated, lower)
+                if role == 'seed comparison' and model == 'dnn':
+                    # n40.seeded_model also changes subsampling for the two tree models.
+                    pair['absolute_refit_difference'] = abs(untreated - treated)
                 reps[rep].append((treated, model, config))
                 profile.append((rep, model, config, untreated, treated))
+            if not pairs:
+                continue
+            for (rep, model, config), twins in controls.items():
+                if rep in pairs.get((model, config), {}):
+                    pairs[model, config][rep]['controls'] = twins
+            support = _support(pairs, expected, lower, method, spreads, ds, metric)
+            missing = sorted(expected - reps.keys())
+            complete = not missing and not any(s['missing_repetitions'] for s in support)
             details = []
             for rep, candidates in reps.items():
                 top = baseline[labels, rep]
                 reference = top['score_D']
                 score, model, config = best(candidates, key=lambda t: t[0])
                 spread = spreads.get(ds, {}).get(model, {}).get(metric)
-                gain = (reference - score) if lower else (score - reference)
+                gain = _gain(reference, score, lower)
                 details.append(dict(repetition=rep, model=model, model_input=config,
                                     untreated=reference, untreated_model=top['model'],
                                     untreated_experiment=top['experiment'],
                                     untreated_model_input=top['model_input'], gain=gain,
                                     treated=score, refit_spread=spread, raised_top=gain > 0,
                                     smaller_than_refit=None if spread is None else 0 < gain < spread))
-            ever = any(d['raised_top'] for d in details)
-            identity = json.dumps([labels, sorted(profile)])
-            same = db.execute("SELECT method FROM identical WHERE profile=?", (identity,)).fetchone()
-            if same:
-                same = json.loads(same[0])
-                reason = 'identical scores on every matching model, representation and repetition'
-            else:
-                match = dict(experiment=exp, method=method, method_setting=setting,
-                             similarity_setting=space)
-                db.execute("INSERT INTO identical VALUES (?,?)", (identity, json.dumps(match)))
-                reason = None
-            if not same and not ever:
-                reason = 'never raised the top score in these repetitions'
+            ever = any(d['raised_top'] for d in details) if details else None
+            same = reason = recommendation = None
+            if not complete:
+                reason = 'incomplete score pairs'
+            elif role == 'treatment':
+                identity = json.dumps([labels, sorted(profile)])
+                match = db.execute("SELECT method FROM identical WHERE profile=?", (identity,)).fetchone()
+                if match:
+                    same = json.loads(match[0])
+                    reason = 'identical scores on every matching model, representation and repetition'
+                else:
+                    entry = dict(experiment=exp, method=method, method_setting=setting,
+                                 similarity_setting=space)
+                    db.execute("INSERT INTO identical VALUES (?,?)", (identity, json.dumps(entry)))
+                    if not ever:
+                        reason = 'never raised the top score in these repetitions'
+                # A single setting at one level cannot establish consistently
+                # poor performance across every setting or prediction task.
+                recommendation = 'review for removal' if same else 'review gains'
             yield dict(dataset=ds, experiment=exp, condition=condition, level=level,
-                       metric=metric, method=method, method_setting=setting,
-                       similarity_setting=space, untreated=mean(d["untreated"] for d in details),
-                       treated=mean(d["treated"] for d in details), gain=mean(d['gain'] for d in details),
+                       metric=metric, lower_is_better=lower, method=method, method_setting=setting,
+                       similarity_setting=space, role=role, support=support,
+                       expected_repetitions=len(expected), measured_repetitions=len(details),
+                       missing_repetitions=missing, complete=complete,
+                       untreated=mean(d["untreated"] for d in details) if details else None,
+                       treated=mean(d["treated"] for d in details) if details else None,
+                       gain=mean(d['gain'] for d in details) if details else None,
                        ever_raised_top=ever, repetitions=details,
-                       identical_scores=same, reason=reason,
-                       recommendation='review for removal' if reason else 'review gains')
+                       identical_scores=same, reason=reason, recommendation=recommendation)
 
 
 def _records(path, ds, exp, condition, summary):
@@ -97,6 +186,8 @@ def _records(path, ds, exp, condition, summary):
     training = (fp['labels_hash'], fp.get('groups_hash'), fp['n_splits'],
                 summary.get('noise_seed', 42), summary.get('search_condition_suffix') or '')
     expected = None if condition in (*STRUCTURE, 'labels_as_delivered') else expected_passes(summary)
+    if condition == 'sources':
+        from experiments.noise.n39_correlated_sources import NOISE_DRAWS
     seen = set()
     count = 0
     with source.open() as stream:
@@ -120,6 +211,34 @@ def _records(path, ds, exp, condition, summary):
             if r.get('score_D') is not None and math.isfinite(r['score_D']):
                 seen.add(pair)
             r['_training'] = training
+            # A single file can interleave simulated source conditions and
+            # several models. Preserve all repetitions in the same batch.
+            r['_batch'] = condition
+            if expected is not None:
+                r['_repetitions'] = summary['draws_per_nonzero_level'] if r['level'] else 1
+            elif condition == 'repeat_measurements':
+                family = r['method'].split('/')[0]
+                if family == 'repeats_n19':
+                    # The two ways of building training labels share a
+                    # condition name. n29 also grades a different held-out set.
+                    build = r['method_setting'].split('|')[0]
+                    if build not in {f'label_build={v}' for v in summary['label_builds']}:
+                        raise ValueError(f'{source} line {count}: unknown training labels')
+                    r['_training'] = (*training, family, build)
+                    r['_repetitions'] = summary['n19_draws']
+                elif family == 'repeats_n29':
+                    r['_training'] = (*training, family)
+                    r['_repetitions'] = 1
+                else:
+                    raise ValueError(f'{source} line {count}: unknown repeat measurement method')
+            elif condition == 'sources':
+                r['_repetitions'] = len(NOISE_DRAWS)
+            elif r['method'] == 'n27_removal_cost':
+                r['_repetitions'] = summary['n27']['repeats']
+            elif condition == 'real_censoring' or r['method'].startswith('n27_move_toward_oof'):
+                r['_repetitions'] = 1
+            if '_repetitions' in r and r['draw'] not in range(r['_repetitions']):
+                raise ValueError(f'{source} line {count}: unexpected repetition')
             # The additional metrics never enter a comparison.
             for field in ('all_D', 'all_Dprime', 'all_clean'):
                 r.pop(field, None)
@@ -139,8 +258,8 @@ def _complete_results(root, state):
     from experiments.dataset_policy import DATASET_REGISTRY_DATA
 
     settings = json.loads((root / 'RUN_SETTINGS.json').read_text())
-    if settings.get('paper3_smoke'):
-        raise ValueError('Use the current experiment results, not a crash check')
+    if settings.get('paper3_smoke') or settings.get('worker_smoke'):
+        raise ValueError('A crash check cannot supply results for the fold 0 review')
     results = []
     for ds in dict.fromkeys((*plan.CHECKPOINT, *plan.PAPER3_DATASETS)):
         entry = state['rows'].get(ds, {})
@@ -242,7 +361,7 @@ def main():
     # failure must never leave a partial set of recommendations on stdout.
     with tempfile.TemporaryFile(mode='w+', dir=scratch) as report:
         records = current_scores(root)
-        for _, batch in groupby(records, key=lambda r: (r['dataset'], r['noise_condition'])):
+        for _, batch in groupby(records, key=lambda r: (r['dataset'], r['_batch'])):
             with tempfile.TemporaryDirectory(dir=scratch) as folder:
                 for item in scores(batch, spread, Path(folder) / 'scores.db'):
                     print(json.dumps(item, allow_nan=False), file=report)

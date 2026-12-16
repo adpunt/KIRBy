@@ -1,4 +1,4 @@
-"""Read completed general searches and retain settings within a score cutoff."""
+"""Read clean scores, apply the shared lists and support framework comparisons."""
 import json
 import math
 import sqlite3
@@ -60,13 +60,22 @@ class Search:
         return grouped
 
 
-def read_search(path, models, *, tier, filters=None):
+def read_search(path, models, *, tier, filters=None, verify_only=False):
     """Read only one untuned, unaugmented general search. Never open blueprints."""
     path = Path(path)
     if any(part.lower().startswith(('tcga', 'annitia', 'nhanes', 'connectome'))
            for part in path.resolve().parts):
         raise ValueError('excluded dataset')
-    with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+    uri = path.resolve().as_uri() + '?mode=ro'
+    if verify_only:
+        # A completed database can be checked without creating SQLite side files.
+        # Immutable reads cannot see an outstanding transaction.
+        for suffix in ('-wal', '-journal'):
+            side = Path(str(path) + suffix)
+            if side.exists() and side.stat().st_size:
+                raise ValueError(f'Outstanding SQLite journal at {side}')
+        uri += '&immutable=1'
+    with closing(sqlite3.connect(uri, uri=True)) as db:
         db.row_factory = sqlite3.Row
         names = {r[1] for r in db.execute('pragma table_info(results)')}
         identity = ['metric', 'labels_hash', 'groups_hash', 'seed', 'n_folds',
@@ -150,25 +159,12 @@ def clean_tier(dataset):
     return 'general'
 
 
-@lru_cache(maxsize=None)
 def pruned_gaps(cache, dataset, n, fold):
-    from experiments.decided_grid import decided_search
-    from kirby.find_best_hybrid import nested_cv_cache_namespace
-    from experiments._shared import FULL_BUDGETS
-    grid = decided_search(dataset)
-    grid['budgets'] = FULL_BUDGETS
-    models = grid['models']
-    ns = nested_cv_cache_namespace(fold, n, 42)
-    path = Path(cache) / 'result_db' / f'{dataset}__{ns}.db'
-    search = read_search(path, models, tier=clean_tier(dataset))
-    expected = {(m, b) for m in models for b in grid['budgets']}
-    missing = expected.difference(search.groups(models))
-    if len(set(models)) != 2 or missing:
-        raise ValueError(f'{path}: need both models at every budget, missing {sorted(missing)}')
-    unexpected = set(search.groups(models)) - expected
-    if unexpected or any(not s.inside(grid) for s in search.scores):
-        raise ValueError(f'{path}: settings outside the standard general search')
-    return grid, gaps(search, models, grid)
+    """Validate a finished standard search before the ledger marks it complete."""
+    from experiments.reduction_record import source_path, standard_grid, standard_search
+    grid = standard_grid(dataset)
+    search = standard_search(source_path(cache,dataset,n,fold),dataset,grid)
+    return grid, gaps(search,grid['models'],grid)
 
 
 def dataset_gaps(evidence):
@@ -181,31 +177,34 @@ def dataset_gaps(evidence):
     return observed
 
 
-def reduce_search(kwargs, dataset, request):
+def reduce_search(kwargs, dataset, request, *, verify_only=False):
     """Use the same four lists on every outer fold, preserving explicit restrictions."""
-    if dataset not in request['datasets']:
-        raise ValueError(f'{dataset}: no standard pruned search requested')
-    folds = request['folds']
-    grids = [pruned_gaps(request['cache'], dataset, request['n'], i) for i in folds]
-    grid = grids[0][0]
-    observed = dataset_gaps(evidence for _, evidence in grids)
-    lists = retained(grid, observed, request['cutoff'])
-    _report(dataset, tuple(folds), request['cutoff'], json.dumps(lists))
+    from experiments.reduction_record import reduced_record
+    record = reduced_record(dataset, request, verify_only=verify_only)
+    lists = record['lists']
+    if not verify_only:
+        _report(dataset,tuple(request['folds']),record['id'],json.dumps(lists))
     for key, values in lists.items():
         if key == 'internal_evaluators' and kwargs[key] == ['knn']:
             continue
         if key == 'rep_counts' and kwargs[key] == [None]:
             continue
         kept = [v for v in kwargs[key] if v in values]
+        if key == 'internal_evaluators' and len(kwargs.get('models') or ()) == 1:
+            # On one model, 'match' and its explicit name are equivalent.
+            model = next(iter(kwargs['models']))
+            actual = {model if v == 'match' else v for v in values}
+            kept = [v for v in kwargs[key] if (model if v == 'match' else v) in actual]
         if not kept:
             raise ValueError(f'{dataset}: no retained {key} in {kwargs[key]}')
         kwargs[key] = kept
+    return record['id']
 
 
 @lru_cache(maxsize=None)
-def _report(dataset, folds, cutoff, lists):
+def _report(dataset, folds, record_id, lists):
     print(f'{dataset} reduced search from clean pruned outer folds {folds}, '
-          f'cutoff {cutoff}, {lists}', flush=True)
+          f'record {record_id}, {lists}', flush=True)
 
 
 def setting_evidence(searches, grid):

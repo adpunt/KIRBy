@@ -116,6 +116,230 @@ def check_folds(records, count):
         raise ValueError(f'Expected {count} distinct outer folds in order')
 
 
+def _score(obj, field='heldout_score'):
+    value = (obj or {}).get(field)
+    if type(value) not in (int, float) or not math.isfinite(value) or obj.get('error'):
+        raise ValueError(f'Missing or invalid {field}')
+    return value
+
+
+def _check_meta(data, settings, count, lower):
+    cfg = settings['meta_learner']
+    expected = cfg['candidate_models'] + cfg['net_sizes']
+    learners = (settings.get('paper2') or {}).get('meta_learners')
+    searches = data.get('candidate_searches') or {}
+    if (not learners or data.get('learners_requested') != learners
+            or data.get('candidates') != expected or set(searches) != set(expected)
+            or data.get('candidates_unavailable') or data.get('n_rows', 0) < 500
+            or data.get('n_outer_folds') != count or data.get('inner_folds') != 5):
+        raise ValueError('Incomplete meta-learner settings or searches')
+
+    # Match the search's alphabetical tie break, in the task's metric direction.
+    sign = 1 if lower else -1
+    ranked = sorted(searches, key=lambda m: (sign * _score(searches[m], 'score'), m))
+    chosen = ranked[:5]
+    models = data.get('models') or {}
+    if len(chosen) != 5 or data.get('top_models') != chosen or set(models) != set(chosen):
+        raise ValueError('Expected the five best training scores')
+    for model in chosen:
+        _score(models[model])
+    results = data.get('meta_learners') or {}
+    if set(results) != set(learners) | {'equal_weights'}:
+        raise ValueError('Incomplete meta-learner scores')
+    for result in results.values():
+        _score(result)
+        _score(result, 'train_rows_cv_score')
+    best = min(learners, key=lambda m: (sign * results[m]['train_rows_cv_score'], m))
+    comparison = data.get('comparison') or {}
+    winner = comparison.get('meta_learner_that_counts') or {}
+    first = comparison.get('best_model_hybrid') or {}
+    pair = comparison.get('best_model_base_pair') or {}
+    if (winner.get('name') != best or _score(winner) != _score(results[best])
+            or first.get('model') != chosen[0] or _score(first) != _score(models[chosen[0]])
+            or _score(comparison.get('plain_average_of_5')) != _score(results['equal_weights'])
+            or pair.get('model') not in searches or not pair.get('representation')):
+        raise ValueError('Incomplete or inconsistent meta-learner comparisons')
+    _score(pair)
+
+
+def _check_c02(data, ds, models):
+    if data.get('models_dropped'):
+        raise ValueError('Missing c02 models')
+    for fold in data['per_fold']:
+        for model in models:
+            scores = (fold.get('standard_selection') or {}).get(model) or {}
+            if not scores.get('base') or not scores.get('hybrids'):
+                raise ValueError(f'Missing c02 comparison for {model}')
+            for item in scores['base'] + scores['hybrids']:
+                _score(item)
+                if ds in CHEMBL:
+                    _score(item, 'mae')
+                if ds in TZ:
+                    counts = item.get('by_mutation_count') or {}
+                    if not counts or sum(x.get('n_samples', 0) for x in counts.values()) != fold.get('n_val'):
+                        raise ValueError('Incomplete trastuzumab mutation counts')
+                    for bucket in counts.values():
+                        if bucket.get('n_samples', 0) <= 0:
+                            raise ValueError('Empty trastuzumab mutation count')
+                        if bucket.get('heldout_score') is not None or not bucket.get('reason'):
+                            _score(bucket)
+            budget = scores['hybrids'][0].get('budget')
+            pca = fold.get('pca') or {}
+            if budget not in data.get('budgets', []):
+                raise ValueError('Missing c02 hybrid budget')
+            _score((pca.get(str(budget)) or pca.get(budget) or {}).get(model))
+
+
+def _check_c04(data, count, settings):
+    methods = data.get('importance_methods') or []
+    space = settings.get('searches', {}).get(settings.get('experiments_search'), {}).get('space')
+    if space in ('full', 'fast'):
+        from kirby.find_best_hybrid import DEFAULT_IMPORTANCE_METHODS, FAST_IMPORTANCE_METHODS
+        methods = FAST_IMPORTANCE_METHODS if space == 'fast' else DEFAULT_IMPORTANCE_METHODS
+    if (not data.get('paper2_joined_views') or not methods or set(data.get('methods') or {}) != set(methods)
+            or set(data.get('importance_methods') or []) != set(methods)):
+        raise ValueError('Expected c04 on joined views for every importance method')
+    for method in methods:
+        sim = data['methods'][method].get('similarity') or {}
+        shuffled = sim.get('shuffled_dataset_metric_per_shuffle_per_fold') or []
+        if len(shuffled) != 3:
+            raise ValueError('Expected 3 weight permutations per fold')
+        for scores in [sim.get('unweighted_dataset_metric_per_fold'),
+                       sim.get('weighted_dataset_metric_per_fold'), *shuffled]:
+            if not scores or len(scores) != count or any(
+                    type(v) not in (float, int) or not math.isfinite(v) for v in scores):
+                raise ValueError(f'Incomplete c04 scores for {method}')
+
+
+def _check_c16(data, models, settings):
+    from experiments._shared import FULL_BUDGETS
+    budgets = sorted(set(data.get('searched_budgets') or []))
+    if not budgets or budgets != data.get('budgets') or budgets != sorted(FULL_BUDGETS):
+        raise ValueError('Expected the searched budgets for c16')
+    families = data.get('families_run') or {}
+    if set(families.values()) != set(models) or 'paper2_sweeps' not in data:
+        raise ValueError('Incomplete c16 families')
+    sweeps = (settings.get('paper2') or {}).get('c16_sweeps') or {}
+    for family, model in families.items():
+        variants = sweeps.get(model)
+        if model not in ('rf', 'svm'):
+            if not variants or variants != data['paper2_sweeps'].get(model):
+                raise ValueError(f'Wrong c16 sweep for {model}')
+        for fold in data['per_fold']:
+            bases = (fold.get('base_cells') or {}).get(family) or {}
+            if fold.get('errors') or not bases:
+                raise ValueError(f'Missing c16 single views for {model}')
+            expected = (set(map(str, variants)) if model not in ('rf', 'svm')
+                        else set(next(iter(bases.values())).get('settings') or {}))
+            if not expected:
+                raise ValueError(f'Empty c16 sweep for {model}')
+
+            def check_sweep(scores):
+                if set(scores) != expected:
+                    raise ValueError(f'Incomplete c16 sweep for {model}')
+                for result in scores.values():
+                    _score(result, 'val')
+
+            for base in bases.values():
+                check_sweep(base.get('settings') or {})
+            for budget in budgets:
+                # The experiment leaves the all-features comparison empty.
+                if budget >= data['total_dim']:
+                    continue
+                sel = ((fold.get('selection') or {}).get(str(budget)) or {}).get(model) or {}
+                if not sel.get('hybrids') or not sel.get('base') or sel.get('recipe_budget_relaxed'):
+                    raise ValueError(f'Incomplete c16 selection for {model} at {budget} features')
+                for i, rep in enumerate(sel['base'][:2], 1):
+                    if bases.get(f'base{i}', {}).get('rep') != rep:
+                        raise ValueError(f'Missing c16 single view {rep}')
+                for i, entry in enumerate(sel['hybrids'][:2], 1):
+                    if entry.get('budget') != budget:
+                        raise ValueError(f'Wrong c16 budget for {model}')
+                    name = family if i == 1 else family + '__hybrid2'
+                    check_sweep(fold.get('cells', {}).get(name, {}).get(str(budget), {}))
+
+
+def _check_c21(data, ds, settings, count, models):
+    methods = ((settings.get('paper2') or {}).get('c21_admission') or {}).get(ds)
+    if (not methods or data.get('admission_methods_run') != methods
+            or data.get('augmentation_skipped_reason') or data.get('h1_skipped_reason')
+            or not data.get('summary', {}).get('n_tests') or data.get('n_folds') != count):
+        raise ValueError(f'Incomplete c21 augmentation for {ds}')
+    for group in ('rep_results', 'hybrid_results'):
+        seen = set()
+        for item in data.get(group) or []:
+            strategy = item.get('augmentation_strategy')
+            seen.add((item.get('model'), strategy))
+            single = group == 'rep_results'
+            if item.get('aug_status') != ('baseline' if single and strategy == 'none' else 'ok'):
+                raise ValueError(f'Failed c21 comparison for {ds}')
+            if strategy != 'none' and not item.get('decoys_planted'):
+                raise ValueError('Missing c21 decoys')
+            check_folds(item.get('per_fold') or [], count)
+            for fold in item['per_fold']:
+                if single:
+                    _score(fold, 'base_heldout_score')
+                    if strategy != 'none':
+                        _score(fold, 'aug_heldout_score')
+                else:
+                    _score(fold)
+        if seen != {(m, s) for m in models for s in ['none', *methods]}:
+            raise ValueError(f'Missing c21 comparisons in {group}')
+
+
+def _check_s03(data, models):
+    if data.get('format') != 's03_held_out_2026_12_16':
+        raise ValueError('Expected held-out s03')
+    for fold in data['folds']:
+        for model in models:
+            block = (fold.get('models') or {}).get(model) or {}
+            if not block.get('hybrids'):
+                raise ValueError(f'Missing s03 hybrid for {model}')
+            for hybrid in block['hybrids']:
+                kept = {k: v for k, v in (hybrid.get('per_rep') or {}).items()
+                        if v.get('n_selected', 0) > 0}
+                if not kept or hybrid.get('error'):
+                    raise ValueError(f'Incomplete s03 hybrid for {model}')
+                for name, record in kept.items():
+                    full = (fold.get('rep_full') or {}).get(name) or {}
+                    _score(full.get('summed_component_mi_full'), 'held_out')
+                    for kind in ('selected', 'random', 'pca'):
+                        _score(record.get(f'summed_component_mi_{kind}'), 'held_out')
+                    for kind in ('random', 'pca'):
+                        _score(record, f'summed_component_mi_selected_minus_{kind}_held_out')
+
+
+def _validate_vector(data, ds, key, settings, count):
+    from experiments import dataset_policy  # noqa: F401  populate the registry
+    from experiments.decided_grid import decided_models
+    from kirby.registry import require
+    meta = key.startswith('meta_f')
+    info = require(ds)
+    metric_field = 'dataset_metric_name' if key == 'c04' else (
+        'metric_name' if key in ('c02', 'c21') else 'metric')
+    direction = 'dataset_lower_is_better' if key == 'c04' else 'lower_is_better'
+    if data.get(metric_field) != info.metric or data.get(direction) != info.lower_is_better:
+        raise ValueError(f'Wrong {key} metric for {ds}')
+    if meta:
+        return _check_meta(data, settings, count, info.lower_is_better)
+    if key != 'c21':
+        check_folds(data.get('folds' if key == 's03' else 'per_fold') or [], count)
+    if key == 'c04':
+        return _check_c04(data, count, settings)
+    models = [m for m in decided_models(ds) if m != 'knn']
+    actual = data.get('decided_models' if key == 'c16' else 'models') or []
+    if not models or sorted(actual) != sorted(models):
+        raise ValueError(f'Wrong {key} models for {ds}')
+    if key == 'c02':
+        _check_c02(data, ds, models)
+    elif key == 'c16':
+        _check_c16(data, models, settings)
+    elif key == 'c21':
+        _check_c21(data, ds, settings, count, models)
+    elif key == 's03':
+        _check_s03(data, models)
+
+
 def validate(data, ds, key, settings):
     count = settings.get('n_outer_folds') or 5
     if data.get('result_status') not in (None, 'skipped', 'ok'):
@@ -140,24 +364,14 @@ def validate(data, ds, key, settings):
     task = data.get('dataset') or (data.get('input_fingerprint') or {}).get('dataset')
     if (task or data.get('prediction_task')) != ds or data.get('prediction_task', ds) != ds:
         raise ValueError(f'Expected prediction task {ds}')
-    if key.startswith('meta_f'):
-        if key != f"meta_f{data.get('fold')}":
-            raise ValueError(f'Expected {key}')
-        if data.get('result_status') == 'skipped':
-            return
-        chosen = data.get('top_models') or []
-        cfg = settings['meta_learner']
-        expected = cfg['candidate_models'] + cfg['net_sizes']
-        learners = (settings.get('paper2') or {}).get('meta_learners')
-        if not learners or data.get('learners_requested') != learners:
-            raise ValueError('Missing or different meta-learner settings')
-        if (len(set(chosen)) != 5 or len(chosen) != 5 or data.get('candidates') != expected
-                or set(data.get('candidate_searches', {})) != set(expected)
-                or data.get('n_outer_folds') != count or data.get('inner_folds') != 5
-                or not data.get('comparison', {}).get('meta_learner_that_counts')):
-            raise ValueError('Incomplete meta-learner comparison')
+    if key.startswith('meta_f') and key != f"meta_f{data.get('fold')}":
+        raise ValueError(f'Expected {key}')
     if data.get('skipped') or data.get('result_status') == 'skipped':
+        if data.get('result_status') == 'ok':
+            raise ValueError(f'Contradictory status for {key}')
         return
+    if key in ('c02', 'c04', 'c16', 'c21', 's03') or key.startswith('meta_f'):
+        return _validate_vector(data, ds, key, settings, count)
     if key == 'c01':
         info = data['_meta']
         if not info['models_fitted'] or not info['representations']:
@@ -173,49 +387,9 @@ def validate(data, ds, key, settings):
             groups.setdefault((item['model'], item['condition']), []).append(item)
         for group in groups.values():
             check_folds(group, count)
-    if key == 'c21':
-        if (not data.get('admission_methods_run') or data.get('augmentation_skipped_reason')
-                or not data.get('summary', {}).get('n_tests') or data.get('n_folds') != count):
-            raise ValueError(f'No c21 augmentation for {ds}')
-        if 'paper2' in settings and data['admission_methods_run'] != settings['paper2']['c21_admission'][ds]:
-            raise ValueError(f'Wrong c21 admission methods for {ds}')
-        for item in data.get('rep_results', []) + data.get('hybrid_results', []):
-            check_folds(item['per_fold'], count)
-    if key in (SCAFFOLD, 'c02', 'c04', 'c06', 'c08', 'c09', 'c11', 'c16', 'c17',
-               'c18', 'c19', 'c22', 'c24', 'c33', 's03'):
-        records = data.get('folds' if key == 's03' else 'per_fold') or []
+    if key in (SCAFFOLD, 'c06', 'c08', 'c09', 'c11', 'c17', 'c18', 'c19', 'c22', 'c24', 'c33'):
+        records = data.get('per_fold') or []
         check_folds(records, count)
-        if key == 's03' and data.get('format') != 's03_held_out_2026_12_16':
-            raise ValueError('Expected held-out s03')
-        if key == 'c04':
-            if not data.get('paper2_joined_views') or not data.get('methods'):
-                raise ValueError('Expected c04 on joined views')
-            for method in data['importance_methods']:
-                sim = data['methods'][method]['similarity']
-                shuffled = sim['shuffled_dataset_metric_per_shuffle_per_fold']
-                if len(shuffled) != 3 or any(len(scores) != count for scores in shuffled):
-                    raise ValueError('Expected 3 weight permutations per fold')
-        if key == 'c16' and 'paper2' in settings:
-            for model in data['decided_models']:
-                if model in ('lightgbm', 'gp', 'dnn', 'xgboost'):
-                    if data['paper2_sweeps'][model] != settings['paper2']['c16_sweeps'][model]:
-                        raise ValueError(f'Wrong c16 sweep for {model}')
-        if key == 'c16' and ('paper2_sweeps' not in data or data['budgets'] != sorted(set(data['searched_budgets']))):
-            raise ValueError('Expected the searched budgets for c16')
         if key == SCAFFOLD and any(r.get('dataset') != ds or r.get('search_failures')
                                    or not r.get('models') for r in records):
             raise ValueError('Incomplete scaffold comparison')
-        if key == 'c02':
-            if not data.get('models') or data.get('models_dropped'):
-                raise ValueError('Missing c02 models')
-            for fold in records:
-                for model in data['models']:
-                    scores = fold['standard_selection'][model]
-                    for group in ('base', 'hybrids'):
-                        item = scores[group][0]
-                        if not math.isfinite(item['heldout_score']):
-                            raise ValueError(f'Missing held-out score for {model}')
-                        if ds in CHEMBL and not math.isfinite(item['mae']):
-                            raise ValueError('Missing ChEMBL MAE')
-                        if ds in TZ and not item.get('by_mutation_count'):
-                            raise ValueError('Missing trastuzumab mutation counts')

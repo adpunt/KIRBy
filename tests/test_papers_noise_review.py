@@ -94,9 +94,10 @@ def test_checkpoint_rechecked_and_review_reads_only_current_scores(tmp_path, mon
     check.score_file(path, summary).write_text(''.join(json.dumps(r) + '\n' for r in items))
     path.with_suffix('.old.rows.jsonl').write_text('invalid')
     assert len(list(review.current_scores(tmp_path))) == 4
-    (tmp_path / 'RUN_SETTINGS.json').write_text('{"paper3_smoke":true}')
-    with pytest.raises(ValueError, match='crash check'):
-        list(review.current_scores(tmp_path))
+    for flag in ('paper3_smoke', 'worker_smoke'):
+        (tmp_path / 'RUN_SETTINGS.json').write_text(json.dumps({flag: True}))
+        with pytest.raises(ValueError, match='crash check'):
+            list(review.current_scores(tmp_path))
 
 
 def test_gaussian_detector_grading_requires_real_noise_file(tmp_path):
@@ -156,3 +157,87 @@ def test_registered_metrics_match_noise_experiment_metrics():
         metric, _, lower = get_domain_metric(dict(dataset_name=ds, task_type=info.task_type,
                                                    domain=info.domain))
         assert (metric, lower) == (info.metric, info.lower_is_better), ds
+
+
+def test_model_support_missing_repetition_and_refusal_do_not_prompt_removal(tmp_path):
+    path, summary, _ = example(tmp_path)
+    items = [record(level=0), record(score_Dprime=2.1),
+             record(draw=1, score_Dprime=float('nan'), dprime_not_run='no fit'),
+             record(draw=2, method='other', score_Dprime=1.8)]
+    check.score_file(path, summary).write_text(''.join(json.dumps(r) + '\n' for r in items))
+    measured = review.scores(review._records(path, 'logd', 'n44', 'gaussian', summary), {})
+    result = next(item for item in measured if item['level'] == 1 and item['method'] == 'a/b')
+    assert result['expected_repetitions'] == 3 and result['measured_repetitions'] == 1
+    assert result['missing_repetitions'] == [1, 2]
+    assert result['recommendation'] is None and not result['complete']
+    assert result['support'][0]['scores'][1]['unavailable'] == 'no fit'
+    json.dumps(result, allow_nan=False)
+
+
+def test_unavailable_setting_is_reported_without_a_score_or_recommendation():
+    result, = review.scores([record(score_Dprime=float('nan'), dprime_not_run='not applicable')], {})
+    assert result['recommendation'] is None and result['ever_raised_top'] is None
+    assert result['measured_repetitions'] == 0 and result['gain'] is None
+    json.dumps(result, allow_nan=False)
+
+
+def test_repeated_measurement_builds_and_grading_sets_have_separate_references(tmp_path):
+    path, summary, _ = example(tmp_path)
+    summary.update(experiment='n46_structure_specific_fixes', label_builds=['single', 'averaged'],
+                   n19_draws=3, row_noise_condition='real_replicate_disagreement')
+    items = [record(experiment='n46', noise_condition='real_replicate_disagreement', level=None,
+                    method=method, method_setting=setting, score_D=score, score_Dprime=score - .1)
+             for method, setting, score in [('repeats_n19/x', 'label_build=single', 2.),
+                                            ('repeats_n19/y', 'label_build=single|against=x', 1.9),
+                                            ('repeats_n19/y', 'label_build=averaged', 1.6),
+                                            ('repeats_n29/x', 'ridge_alpha=1', .8)]]
+    check.score_file(path, summary).write_text(''.join(json.dumps(r) + '\n' for r in items))
+    measured = review.scores(review._records(path, 'logd', 'n46', 'repeat_measurements', summary), {})
+    references = {item['method_setting']: item['untreated'] for item in measured}
+    assert references == {'label_build=single': 1.9, 'label_build=single|against=x': 1.9,
+                          'label_build=averaged': 1.6, 'ridge_alpha=1': .8}
+
+
+def test_seed_comparison_reports_paired_dnn_change_separately_from_supplied_spread():
+    entries = [record(experiment='n43', method='n40/seed_one', method_setting='seeds=1',
+                      model=m, score_Dprime=score) for m, score in [('dnn', 2.3), ('lightgbm', 1.7)]]
+    result, = review.scores(entries, {'logd': {'dnn': {'rmse': .2}}})
+    assert result['role'] == 'seed comparison' and result['recommendation'] is None
+    dnn, tree = result['support']
+    assert dnn['refit_spread'] == .2 and tree['refit_spread'] is None
+    assert dnn['scores'][0]['absolute_refit_difference'] == pytest.approx(.3)
+    assert 'absolute_refit_difference' not in tree['scores'][0]
+    with pytest.raises(ValueError, match='Invalid refit spread'):
+        list(review.scores(entries, {'logd': {'dnn': {'rmse': -1}}}))
+
+
+def test_controls_match_same_model_input_setting_and_repetition():
+    entries = [record(model_input='base_1', score_Dprime=1.8), record(score_Dprime=1.9)]
+    for suffix, score in [('__shuffled_twin', .1), ('__shuffled_scores_twin', .2), ('__random_twin', .3)]:
+        entries.append(record(method='a/b' + suffix, score_Dprime=score))
+    result, = review.scores(entries, {})
+    assert result['treated'] == 1.8 and result['gain'] == pytest.approx(.2)
+    first, second = result['support']
+    assert 'controls' not in first['scores'][0]
+    assert second['scores'][0]['controls'] == {
+        'shuffled_scores_twin': .2, 'shuffled_twin': .1, 'random_twin': .3}
+    for method in ('n44/random/remove', 'censoring/per_molecule_lift_shuffled',
+                   'real_censoring/not_at_floor_control'):
+        control, = review.scores([record(method=method, score_Dprime=3.)], {})
+        assert control['role'] == 'control' and control['recommendation'] is None
+
+
+def test_random_retention_control_uses_best_of_twenty_per_model(tmp_path):
+    path, summary, _ = example(tmp_path)
+    summary.update(experiment='n47_noise_measurements', n27={'repeats': 20},
+                   similarity={'rows_written_this_run': 39})
+    entries = [record(experiment='n47', method='n27_removal_cost', method_setting=f'share=0.9|draw=r{i}',
+                      model=m, noise_condition='none', level=None, draw=i, score_Dprime=2. - i / 100)
+               for m, n in [('svm', 20), ('dnn', 19)] for i in range(n)]
+    check.score_file(path, summary).write_text(''.join(json.dumps(r) + '\n' for r in entries))
+    result, = review.scores(review._records(path, 'logd', 'n47', 'labels_as_delivered', summary), {})
+    dnn, svm = result['support']
+    assert result['role'] == 'control' and result['recommendation'] is None
+    assert result['method_setting'] == 'share=0.9'
+    assert 'best_of_20' not in dnn and dnn['missing_repetitions'] == [19]
+    assert svm['best_of_20'] == pytest.approx(1.81)

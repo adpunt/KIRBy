@@ -1,0 +1,145 @@
+"""Synthetic saved comparisons. No searches, data loads or fits."""
+from copy import deepcopy
+
+import pytest
+
+from test_paper2_vector import c02, meta_result
+from experiments.papers import paper2, plan
+
+
+def rejected(result, key, settings=None):
+    with pytest.raises(ValueError):
+        paper2.validate(result, result['dataset'], key, settings or {})
+
+
+@pytest.mark.parametrize('ds', plan.PAPER2_DATASETS)
+def test_c02_models_metrics_and_pca(ds):
+    result = c02(ds)
+    paper2.validate(result, ds, 'c02', {})
+    rejected(dict(result, metric_name='wrong'), 'c02')
+    rejected(dict(result, models=result['models'][:1]), 'c02')
+    model = result['models'][-1]
+    fold = result['per_fold'][-1]
+    fold['pca']['25'][model]['heldout_score'] = None
+    rejected(result, 'c02')
+
+
+@pytest.mark.parametrize('ds', paper2.CHEMBL + paper2.TZ)
+def test_c02_extra_scores_and_undefined_mutation_groups(ds):
+    result = c02(ds)
+    paper2.validate(result, ds, 'c02', {})
+    item = result['per_fold'][2]['standard_selection'][result['models'][-1]]['hybrids'][0]
+    if ds in paper2.CHEMBL:
+        item['mae'] = float('nan')
+    else:
+        counts = item['by_mutation_count']
+        counts['2'].pop('reason')
+        rejected(result, 'c02')
+        counts.pop('2')
+    rejected(result, 'c02')
+
+
+def test_c04_requires_joined_scores_and_every_permutation():
+    sim = dict(unweighted_dataset_metric_per_fold=[1.] * 5,
+               weighted_dataset_metric_per_fold=[.8] * 5,
+               shuffled_dataset_metric_per_shuffle_per_fold=[[.9] * 5 for _ in range(3)])
+    result = dict(dataset='logd', paper2_joined_views=True,
+                  metric_name='r2', lower_is_better=False,
+                  dataset_metric_name='rmse', dataset_lower_is_better=True,
+                  per_fold=[dict(fold=i) for i in range(5)],
+                  importance_methods=['method'], methods={'method': dict(similarity=sim)})
+    paper2.validate(result, 'logd', 'c04', {})
+    for name in sim:
+        changed = deepcopy(result)
+        changed['methods']['method']['similarity'].pop(name)
+        rejected(changed, 'c04')
+    sim['shuffled_dataset_metric_per_shuffle_per_fold'][2][3] = None
+    rejected(result, 'c04')
+
+
+def test_c16_excludes_only_full_width_and_checks_each_fit():
+    from experiments._shared import FULL_BUDGETS
+    budgets = list(FULL_BUDGETS)
+    settings = dict(paper2=dict(c16_sweeps=dict(dnn=[.1, .4])))
+    models = {'DNN': 'dnn', 'SVM': 'svm'}
+    fold = dict(base_cells={}, cells={}, selection={})
+    for family, model in models.items():
+        values = ['0.1', '0.4'] if model == 'dnn' else ['0.01', '0.1', '1.0', '10.0', '100.0']
+        scores = {v: dict(val=.8) for v in values}
+        fold['base_cells'][family] = {name: dict(rep=name, settings=scores)
+                                     for name in ('base1', 'base2')}
+        fold['cells'][family] = {}
+        for b in budgets:
+            fold['selection'].setdefault(str(b), {})[model] = dict(
+                base=['base1', 'base2'], hybrids=[dict(budget=b)])
+            fold['cells'][family][str(b)] = deepcopy(scores) if b < max(budgets) else {}
+    result = dict(dataset='logd', metric='rmse', lower_is_better=True,
+                  budgets=budgets, searched_budgets=budgets, families_run=models,
+                  decided_models=list(models.values()), total_dim=max(budgets),
+                  paper2_sweeps=settings['paper2']['c16_sweeps'],
+                  per_fold=[dict(deepcopy(fold), fold=k) for k in range(5)])
+    paper2.validate(result, 'logd', 'c16', settings)
+    rejected(dict(result, budgets=budgets[:-1], searched_budgets=budgets[:-1]), 'c16', settings)
+    result['per_fold'][1]['cells']['DNN'][str(budgets[0])].pop('0.4')
+    rejected(result, 'c16', settings)
+
+
+def test_c21_requires_both_comparisons_and_accepts_null_baseline_augmentation():
+    settings = dict(paper2=dict(c21_admission={'logd': ['capped']}))
+    result = dict(dataset='logd', metric_name='rmse', lower_is_better=True,
+                  models=['svm', 'dnn'], admission_methods_run=['capped'], n_folds=5,
+                  rep_results=[], hybrid_results=[], summary=dict(n_tests=2))
+    for model in result['models']:
+        for strategy in ['none', 'capped']:
+            augmented = strategy != 'none'
+            common = dict(model=model, augmentation_strategy=strategy, decoys_planted=augmented)
+            result['rep_results'].append(dict(common, aug_status='ok' if augmented else 'baseline',
+                per_fold=[dict(fold=i, base_heldout_score=.8,
+                               aug_heldout_score=.7 if augmented else None) for i in range(5)]))
+            result['hybrid_results'].append(dict(common, aug_status='ok',
+                per_fold=[dict(fold=i, heldout_score=.7) for i in range(5)]))
+    paper2.validate(result, 'logd', 'c21', settings)
+    rejected(dict(result, h1_skipped_reason='not run'), 'c21', settings)
+    rejected(dict(result, hybrid_results=result['hybrid_results'][:-1]), 'c21', settings)
+    result['rep_results'][-1]['per_fold'][2]['aug_heldout_score'] = float('nan')
+    rejected(result, 'c21', settings)
+
+
+def test_s03_requires_held_out_measures_only_for_contributing_views():
+    view = dict(n_selected=4, summed_component_mi_selected=dict(held_out=.5),
+                summed_component_mi_random=dict(held_out=.4),
+                summed_component_mi_pca=dict(held_out=.3),
+                summed_component_mi_selected_minus_random_held_out=.1,
+                summed_component_mi_selected_minus_pca_held_out=.2)
+    hybrid = dict(per_rep={'used': view, 'other': dict(n_selected=0)})
+    models = ['svm', 'dnn']
+    result = dict(dataset='logd', metric='rmse', lower_is_better=True, models=models,
+                  format='s03_held_out_2026_12_16',
+                  folds=[dict(fold=i, models={m: dict(hybrids=[hybrid]) for m in models},
+                              rep_full={'used': dict(summed_component_mi_full=dict(held_out=.6))})
+                         for i in range(5)])
+    paper2.validate(result, 'logd', 's03', {})
+    rejected(dict(result, folds=[dict(fold=i) for i in range(5)]), 's03')
+    view['summed_component_mi_pca'] = dict(train=.2)
+    rejected(result, 's03')
+
+
+def test_meta_all_nine_candidates_and_training_selection():
+    from experiments.papers.ledger import default_settings
+    settings = default_settings('unused', None)
+    cfg = settings['meta_learner']
+    candidates = cfg['candidate_models'] + cfg['net_sizes']
+    assert len(candidates) == 9
+    settings['paper2']['meta_learners'] = ['ridge_a1', 'equal_weights']
+    result = meta_result('logd', candidates)
+    result['learners_requested'] = settings['paper2']['meta_learners']
+    paper2.validate(result, 'logd', 'meta_f0', settings)
+    for change in (dict(n_rows=499), dict(top_models=candidates[1:6]),
+                   dict(top_models=candidates[:4] + ['invented'])):
+        rejected(dict(result, **change), 'meta_f0', settings)
+    for comparison in result['comparison']:
+        copy = deepcopy(result)
+        copy['comparison'].pop(comparison)
+        rejected(copy, 'meta_f0', settings)
+    result['candidate_searches'][candidates[-1]]['score'] = None
+    rejected(result, 'meta_f0', settings)

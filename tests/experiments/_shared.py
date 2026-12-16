@@ -1577,9 +1577,9 @@ def search_on_fold(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
     if os.environ.get('KIRBY_REDUCED_SEARCH'):
         from experiments.reduced_search import reduce_search
         request = json.loads(os.environ['KIRBY_REDUCED_SEARCH'])
-        reduce_search(_grid_kw, dataset_name, request)
+        record_id = reduce_search(_grid_kw, dataset_name, request)
         # Keep later searches out of the standard search's result database.
-        cache_namespace = 'reduced_' + (cache_namespace or nested_cv_cache_namespace(
+        cache_namespace = f'reduced_{record_id}_' + (cache_namespace or nested_cv_cache_namespace(
             fold_i, n_outer_folds, seed))
 
     # Augmentation conditions are Step 8's: 'none' everywhere, plus 'uncapped'

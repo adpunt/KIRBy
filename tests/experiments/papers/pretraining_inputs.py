@@ -11,6 +11,7 @@ CORPUS = {'chembl_activity': 'chembl', 'hidden_features': 'chembl',
           'rdkit_functional_groups': 'chembl_zinc15'}
 FRACTIONS = [0.15, 0.30, 0.60]
 SIZES = [256, 128, 64]
+RESULT_SCHEMA = 'pretraining_on_hybrid_input_2026_12_16'
 
 
 def defaults():
@@ -95,7 +96,11 @@ def manifest(path, objective):
     from experiments.papers.plan import PRETRAINING_DATASETS
     code = CORPUS[objective]
     record = json.loads(Path(str(path) + '.build.json').read_text())
-    if (record['corpus'] != code or record['molecules_in_fixed_list'] != COUNTS[code]
+    counts = ('molecules_in_fixed_list', 'molecules_in_downloaded_file',
+              'molecules_removed_by_exclusion', 'molecules_rdkit_could_not_read',
+              'inchikeys_in_exclusion_list')
+    if (any(type(record[k]) is not int or record[k] < 0 for k in counts)
+            or record['corpus'] != code or record['molecules_in_fixed_list'] != COUNTS[code]
             or sorted(record['excluded_tasks']) != sorted(PRETRAINING_DATASETS)
             or record['inchikeys_in_exclusion_list'] <= 0 or not record['source']
             or record['molecules_in_downloaded_file'] != COUNTS[code]
@@ -116,7 +121,14 @@ def hold(pt, objective):
     try:
         path = molecule_path(pt, objective)
         options(pt, objective)
-        manifest(path, objective)
+        record = manifest(path, objective)
+        for corpus, other in pt['molecule_lists'].items():
+            if not other or corpus == record['corpus'] or corpus not in COUNTS:
+                continue
+            other_build = Path(str(other) + '.build.json')
+            if (other_build.is_file() and json.loads(other_build.read_text())['exclusion_sha256']
+                    != record['exclusion_sha256']):
+                raise ValueError('The fixed molecule lists have different exclusions')
     except (OSError, TypeError, KeyError, ValueError, AttributeError) as exc:
         return f'Pretraining held for {objective}: {exc}'
     return None
@@ -127,34 +139,43 @@ def arguments(pt, objective):
             '--training-options', json.dumps(options(pt, objective), sort_keys=True)]
 
 
-def validate_result(d, pt, dataset, objective, fold, n_folds):
+def validate_result(d, pt, dataset, objective, fold, n_folds, *, result_path=None):
     """Do not count a different prediction task, fold or input as complete."""
+    from experiments import dataset_policy  # noqa: F401  register the prediction tasks
+    from experiments.papers import plan, pretraining_artifacts
+    from kirby.registry import require
+
     try:
+        if dataset not in plan.PRETRAINING_DATASETS or not 0 <= fold < n_folds:
+            raise ValueError('Unknown pretraining prediction task or fold')
         path = molecule_path(pt, objective)
+        task = require(dataset)
         expected = dict(dataset=dataset, objective=objective, fold=int(fold),
+                        result_schema=RESULT_SCHEMA, metric=task.metric,
+                        lower_is_better=task.lower_is_better,
+                        search=plan.REPS_EXCLUDED_SEARCH, search_space='full', search_pruning='none',
                         n_outer_folds=n_folds, model='dnn', hidden_sizes=SIZES,
                         fractions_hidden=FRACTIONS, result_status='ok',
-                        input_manifest=manifest(path, objective),
+                        input_manifest=manifest(path, objective), pretraining_molecules=str(path),
                         training_options=options(pt, objective),
                         n_pretraining_molecules=COUNTS[CORPUS[objective]])
         for key, value in expected.items():
             if d[key] != value:
                 raise ValueError(f'Pretraining {key} differs for {dataset}, fold {fold}')
-        if checked_digest(Path(d['feature_choice'])) != d['feature_choice_sha256']:
-            raise ValueError('Stored features changed')
+        if set(d['representations_left_out'].split(',')) != set(plan.REPS_EXCLUDED_REPS):
+            raise ValueError('Pretraining search exclusions changed')
+        if (type(d['n_features']) is not int or d['n_features'] <= 0 or
+                set(d['blueprint_reps']).intersection(plan.REPS_EXCLUDED_REPS)):
+            raise ValueError('Check the pretraining blueprint and selected features')
+        if set(d['per_fraction']) != {f'{f:g}' for f in FRACTIONS}:
+            raise ValueError('Check the fractions of features hidden')
         for fraction in FRACTIONS:
             entry = d['per_fraction'][f'{fraction:g}']
-            if (entry['fraction_hidden'] != fraction
-                    or checked_digest(Path(entry['checkpoint'])) != entry['checkpoint_sha256']):
-                raise ValueError('Pretraining checkpoint changed')
-            scores = [entry['trained_further']]
+            if entry['fraction_hidden'] != fraction:
+                raise ValueError('Pretraining fraction changed')
             before = entry['no_further_training']
-            if objective == 'chembl_activity':
-                scores.append(before)
-            elif before['scored'] is not False or not before['reason']:
+            if objective != 'chembl_activity' and (before['scored'] is not False or not before['reason']):
                 raise ValueError('Check the reason for no score before further training')
-            if any(s['scored'] is not True or not math.isfinite(s['heldout_score'])
-                   for s in scores):
-                raise ValueError('Missing or invalid pretraining score')
+        pretraining_artifacts.verify_result(d, result_path)
     except (TypeError, OSError, KeyError, AttributeError) as exc:
         raise ValueError(f'Incomplete pretraining result: {exc}') from exc

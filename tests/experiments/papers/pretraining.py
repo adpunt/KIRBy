@@ -1,88 +1,24 @@
 #!/usr/bin/env python3
-"""Pretraining on a hybrid input: one dataset, one outer fold, one result file.
+"""Pretrain on the selected features for one prediction task, objective and outer fold.
 
-    python tests/experiments/papers/pretraining.py DATASET --fold 2 \
-        --objective rdkit_descriptors \
-        --pretraining-molecules /path/to/molecules.smi \
-        --fractions-hidden 0.15,0.30,0.60 --output <run>/pretraining
+The worker passes the molecule list, training options and fold. Each fold
+uses its own DNN blueprint from the full search without pruning, with
+mordred, graph_kernel and dimenetpp excluded. Each of the 4 objectives
+has a separate result file.
 
-This is one unit of the `pretraining` step of the Papers 2 and 3 ledger
-(tests/experiments/papers/plan.py). Adelaide named the step and the experiment
-on 2026-12-16: *"i don't know what there is to name. maybe "pretraining"?"*.
+Apply the blueprint to the training molecules and save the feature choice.
+Use the same features in the same order on the pretraining molecules and
+on the held-out molecules. Build the pretraining features and targets in
+batches. Fit the descriptor scaling on the training part only.
 
-WHAT ONE UNIT DOES, in order:
+Pretrain a DNN for each of the 3 fractions hidden. Save the input identity,
+feature choice and weights for restart. Score measured activity before and
+after further training. For the other 3 objectives the original network has
+multiple outputs per molecule. Record why the original network has no score
+and score the single output after further training.
 
-1.  Takes this fold's best-scoring blueprint from `search_reps_excluded`, the
-    search with mordred, graph_kernel and dimenetpp left out of the candidate
-    representations. The search is read from its stored file; none is run here.
-2.  Applies that blueprint to this fold's TRAINING molecules with
-    `kirby.find_best_hybrid.apply_blueprint`, which is what produces the stored
-    feature choice: which feature of each representation the blueprint took
-    (`kirby.stored_feature_choice`). The choice is written beside the result.
-3.  Builds those same features on the pretraining molecules, through
-    `kirby.hybrid.apply_feature_selection`. It raises rather than returning a
-    narrower matrix when a representation is missing or an index is out of
-    range.
-4.  Pretrains a network on those features at each fraction of features hidden.
-5.  Scores this fold's held-out molecules twice per fraction: once with the
-    pretrained weights and no further training, once with those weights trained
-    further on this fold's training molecules.
-
-Her decisions of 2026-12-16, each implemented here and none re-opened:
-
-  - One unit per outer fold. Each fold keeps its own blueprint, applies it to
-    its own training molecules, pretrains on those features and is scored on
-    its own held-out molecules. Nothing here chooses between the five folds.
-  - The model is the DNN at its default settings, hidden sizes 256, 128, 64.
-    No tabular transformer.
-  - Both carried-weight scenarios run.
-  - The descriptor target is RDKit's own full descriptor list minus `Ipc`,
-    which is the procedure ChemBERTa's own code runs
-    (`descriptor_list='rdkit_desclist_minus_ipc'`).
-  - Descriptor targets are standardised over the training part only
-    (`standardize='training_part_only'`), never over every molecule.
-  - The hiding objective scores the hidden features only and uses one loss term
-    for all features (`loss_over='hidden_entries_only'`,
-    `binary_feature_handling='one_term_for_every_feature'`).
-  - The fractions of features hidden are 0.15, 0.30 and 0.60.
-  - The GraphMVP comparison is dropped entirely, so there is no objective that
-    contrasts a 3D feature block against a 2D feature block, and this script
-    takes no argument that would build one.
-
-TRAINING SETTINGS. The pretraining runs the settings already in
-`src/kirby/models/pretrain_chembl_dnn.py`: Adam, learning rate 1e-3, 200
-epochs, batch 1024, early stopping at 30 epochs, ReduceLROnPlateau with
-patience 10 and factor 0.5, gradient norm clipped at 1.0, and a 90/10 holdout
-of the pretraining molecules for early stopping.
-
-TWO ARGUMENTS ARE REQUIRED AND HAVE NO DEFAULT.
-
-  --pretraining-molecules   the file of molecules the network pretrains on, one
-      SMILES per line, in the file's own order. Which molecules those are is
-      Adelaide's to name: the counts in her table (2,084,472 and 11,000,000)
-      come from releases this repository does not download, and the file is
-      written by `scripts/build_pretraining_molecule_list.py`, which also
-      applies the exclusion list that keeps the molecules of her eleven
-      datasets out. The order of the file is the order of the molecules,
-      because every representation is cached under a hash of the joined list.
-  --objective               what the network is trained to predict while it is
-      pretrained. Four values, listed in OBJECTIVES below. GraphMVP is dropped,
-      so there is no fifth.
-
-The ledger supplies --training-options with the loss, feature scaling and
-further training settings. A missing setting holds the objective.
-The measured activity objective also requires a .pActivity file written in
-the same order as the molecule list. Both files are checked before training.
-
-WHAT THE NO-FURTHER-TRAINING SCORE CAN AND CANNOT COVER. The carried output
-layer predicts what the network was pretrained to predict. For
-`chembl_activity` that is one measured activity per molecule, so the carried
-network produces one number per molecule and is scored directly. For the other
-three objectives the carried output layer produces 207 descriptor values, 85
-functional-group values or one value per feature of the hybrid, and the
-dataset's label is one number, so those outputs are not a prediction of her
-label at all. That scenario is then recorded as not scored, with both widths
-named, rather than being turned into a number by a rule nobody wrote.
+The settings and data checks are in pretraining_inputs.py. The ledger holds
+each objective until the required settings and files are present.
 """
 import argparse
 import hashlib
@@ -100,11 +36,11 @@ for p in (REPO / 'src', TESTS, TESTS / 'experiments'):
         sys.path.insert(0, str(p))
 
 import numpy as np   # noqa: E402
-from experiments.papers import pretraining_inputs as inputs
+from experiments.papers import pretraining_inputs as inputs, pretraining_artifacts as artifacts
 
 SEED = 42
 TIER = 'general'
-RESULT_SCHEMA = 'pretraining_on_hybrid_input_2026_12_16'
+RESULT_SCHEMA = inputs.RESULT_SCHEMA
 
 #: What the network can be trained to predict while it is pretrained. One entry
 #: per value `--objective` accepts; the text is what that value means.
@@ -174,6 +110,9 @@ def load_inputs(a):
     if inputs.options(supplied, a.objective) != opts:
         raise ValueError('Unexpected pretraining settings')
     record = inputs.manifest(path, a.objective)
+    excluded = inputs.exclusions(record['exclusion_list'])
+    if len(excluded) != record['inchikeys_in_exclusion_list']:
+        raise ValueError('Exclusion count differs from the eleven prediction tasks')
     with path.open() as fh:
         smiles = [line.rstrip('\r\n') for line in fh]
     if len(smiles) != record['molecules_in_fixed_list'] or not all(smiles):
@@ -189,12 +128,22 @@ def load_inputs(a):
     return record, smiles, activity
 
 
-def check_checkpoint(ckpt, identity, fraction, pairs):
+def training_settings():
+    return dict(optimizer='adam', learning_rate=LEARNING_RATE, epochs=EPOCHS,
+                batch_size=BATCH_SIZE, early_stop_patience=EARLY_STOP_PATIENCE,
+                plateau_patience=PLATEAU_PATIENCE, plateau_factor=PLATEAU_FACTOR,
+                dropout=DROPOUT, gradient_clip=GRAD_CLIP, pretraining_holdout=PRETRAIN_HOLDOUT_SHARE,
+                further_holdout=FURTHER_HOLDOUT_SHARE,
+                **{'from': 'src/kirby/models/pretrain_chembl_dnn.py'})
+
+
+def check_checkpoint(ckpt, identity, fraction, pairs, *, saving=False):
     if (ckpt.get('identity') != identity or ckpt.get('fraction_hidden') != fraction
             or ckpt.get('feature_choice') != pairs or not ckpt.get('state_dict')
             or any(ckpt.get(k) != identity[k] for k in
                    ('input_width', 'output_width', 'objective', 'hidden_sizes'))):
         raise ValueError('Pretraining checkpoint differs from the current fold or inputs')
+    artifacts.check_network(ckpt, identity, saving=saving)
 
 
 # ── The network ────────────────────────────────────────────────────────────
@@ -247,18 +196,11 @@ def batch_input(X, rows, fraction_hidden, rng):
 
 
 def batch_loss(net, objective, X, target, rows, fraction_hidden, rng):
-    """One batch's loss, by the objective.
+    """Compute the loss on one batch of molecules.
 
-    `rows` is the positions of this batch. Under 'hidden_features' the loss
-    scores the hidden entries only, with one loss term for all features, which
-    is her decision of 2026-12-16.
-    Under 'rdkit_functional_groups' the target is 0 or 1 per group, so the loss
-    is binary cross entropy on the network's output read as a logit, which is
-    what GROVER's own code uses for the same target
-    (grover/model/models.py:219, BCEWithLogitsLoss(reduction="mean"), no
-    positive-class weighting). Under every other value, including the further
-    training on her dataset, the loss is a mean squared error against `target`
-    and nothing is hidden.
+    For hidden features, score only the hidden entries.
+    The functional group objective can request binary cross entropy.
+    A request for mean squared error uses the same loss as further training.
     """
     import torch
     from kirby.feature_hiding import hidden_feature_loss
@@ -375,6 +317,15 @@ def carry_weights(net, state_dict):
     what was carried is read off the file and not assumed.
     """
     own = net.state_dict()
+    expected = {name: tuple(tensor.shape) for name, tensor in own.items()}
+    weight, bias = list(own)[-2:]
+    # Only the last layer can differ, and only in its number of outputs.
+    if weight in state_dict and state_dict[weight].ndim == 2:
+        width = state_dict[weight].shape[0]
+        if width > 1 and expected[bias] == (1,):
+            expected[weight] = (width, expected[weight][1])
+            expected[bias] = (width,)
+    artifacts.check_weights(state_dict, expected)
     carried, fresh = [], []
     for name, tensor in own.items():
         source = (state_dict or {}).get(name)
@@ -435,11 +386,12 @@ def run(a):
                                         get_model, nested_cv_cache_namespace,
                                         nested_cv_outer_folds)
     from kirby.hybrid import apply_feature_selection
-    from kirby.scaling import FeatureScaler
+    from experiments.papers import pretraining_features, pretraining_targets_disk
     from kirby.stored_feature_choice import (CHECKPOINT_KEY, feature_pairs,
                                              write_feature_choice)
     from experiments import dataset_policy  # noqa: F401  fills the registry
-    from experiments._shared import get_domain_metric, get_fold_best_search
+    from experiments._shared import get_domain_metric
+    from experiments.papers.saved_search import get_fold_best_search
     from experiments.decided_grid import decided_models
     from experiments.noise.noise_helpers import (MOLECULE_MEAN_SEARCH_SUFFIX,
                                                  load_noise_data,
@@ -461,12 +413,7 @@ def run(a):
                 pretraining_molecules=str(a.pretraining_molecules),
                 fractions_hidden=list(a.fractions_hidden),
                 model='dnn', hidden_sizes=list(a.hidden_sizes), seed=SEED,
-                training_settings={'optimizer': 'adam', 'learning_rate': LEARNING_RATE,
-                                   'epochs': EPOCHS, 'batch_size': BATCH_SIZE,
-                                   'early_stop_patience': EARLY_STOP_PATIENCE,
-                                   'plateau_patience': PLATEAU_PATIENCE,
-                                   'plateau_factor': PLATEAU_FACTOR,
-                                   'from': 'src/kirby/models/pretrain_chembl_dnn.py'},
+                training_settings=training_settings(),
                 training_options=a.training_options,
                 search=P.REPS_EXCLUDED_SEARCH,
                 search_space=os.environ.get('KIRBY_SEARCH_SPACE'),
@@ -490,13 +437,12 @@ def run(a):
 
     if ds not in P.PRETRAINING_DATASETS or not 0 <= fold < n_outer:
         raise ValueError('Unknown pretraining prediction task or fold')
+    if base['search_space'] != 'full' or base['search_pruning'] != 'none':
+        raise ValueError('Expected the full pretraining search without pruning')
     if set((base['representations_left_out'] or '').split(',')) != set(P.REPS_EXCLUDED_REPS):
         raise ValueError('Expected the pretraining search exclusions')
-    record, smiles, activity = load_inputs(a)
-    base['input_manifest'] = record
 
     # ── This fold's molecules, and its blueprint from the fourth search ────
-    os.environ.setdefault('KIRBY_NO_COLD_SEARCH', '1')
     data, rep_names = load_noise_data(ds)
     suffix = None
     if ds in MOLECULE_MEAN_SEARCH_DATASETS:
@@ -546,6 +492,8 @@ def run(a):
     if metric_name not in BUILTIN_METRICS:
         return stop(f'metric {metric_name!r} is not in BUILTIN_METRICS, so the '
                     f'rebuild has no metric to score its model branch with')
+    record, smiles, activity = load_inputs(a)
+    base['input_manifest'] = record
     rebuild_metric = BUILTIN_METRICS[metric_name][0]
     base.update(metric=metric_name, lower_is_better=bool(lower),
                 n_molecules=int(len(labels)), n_train=int(len(train_idx)),
@@ -580,6 +528,12 @@ def run(a):
         groups=train_groups, model=model_instance, metric_fn=rebuild_metric,
         lower_is_better=None, is_clf=False)
     pairs = feature_pairs(feature_info)
+    from kirby.feature_hiding import hidden_count_per_sample
+    for fraction in a.fractions_hidden:
+        if a.objective == 'hidden_features' and not hidden_count_per_sample(
+                len(pairs), fraction_hidden=fraction):
+            raise ValueError(f'{len(pairs)} selected features leave no hidden features '
+                             f'at fraction {fraction:g} on {ds} fold {fold}')
     if {name for name, _ in pairs}.intersection(P.REPS_EXCLUDED_REPS):
         raise ValueError('Blueprint uses an excluded view')
     identity = {k: base[k] for k in ('dataset', 'fold', 'n_outer_folds', 'objective',
@@ -587,10 +541,17 @@ def run(a):
                                      'input_manifest', 'training_settings')}
     identity.update(input_width=2 * len(pairs),
                     fold_sha256=hashlib.sha256(train_idx.tobytes()).hexdigest(),
+                    heldout_sha256=hashlib.sha256(held_out.tobytes()).hexdigest(),
+                    task_sha256=artifacts.fingerprint(dict(
+                        labels=labels.tolist(), groups=groups.tolist() if groups is not None else None,
+                        metric=metric_name, lower_is_better=bool(lower),
+                        features=hashlib.sha256(np.ascontiguousarray(X_train_her)).hexdigest())),
                     blueprint=json.loads(json.dumps(blueprint.to_dict(), default=str)),
                     pairs=pairs)
     key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     nets_dir = nets_dir / key
+    artifacts.check_folder(nets_dir)
+    base['network_id'] = key
     choice_path = nets_dir / 'feature_choice.npz'
     tmp_choice = choice_path.with_suffix(f'.{os.getpid()}.npz')
     write_feature_choice(
@@ -604,15 +565,15 @@ def run(a):
         n_train_molecules=int(len(train_idx)), condition_suffix=suffix,
         extra={'step': P.PRETRAINING_STEP, 'objective': a.objective})
     width = int(X_train_her.shape[1])
-    if choice_path.exists():
-        from kirby.stored_feature_choice import read_feature_choice
-        existing, metadata = read_feature_choice(choice_path)
-        if (feature_pairs(existing) != pairs or metadata['dataset'] != ds
-                or metadata['fold'] != fold or metadata['blueprint'] != identity['blueprint']):
-            raise ValueError('Saved selection differs from the current blueprint')
-        tmp_choice.unlink()
-    else:
-        os.replace(tmp_choice, choice_path)
+    artifacts.publish_once(tmp_choice, choice_path)
+    artifacts.verify_selection(choice_path, base, dict(
+        dataset=ds, fold=fold, n_outer_folds=n_outer, seed=SEED, width=width,
+        search_namespace=nested_cv_cache_namespace(fold, n_outer, SEED), tier=TIER,
+        aug_condition=meta['aug_condition'], model=a.model_name, score_mean=meta['score_mean'],
+        score_metric=metric_name, lower_is_better=bool(lower), blueprint=identity['blueprint'],
+        n_train_molecules=len(train_idx), condition_suffix=suffix,
+        extra={'step': P.PRETRAINING_STEP, 'objective': a.objective}), pairs)
+    base['selection_sha256'] = artifacts.lock_selection(out_file, base, identity)
     base.update(n_features=width, feature_choice=str(choice_path),
                 feature_choice_sha256=inputs.digest(choice_path))
     print(f'{ds} fold {fold}: the blueprint takes {width} features; the stored '
@@ -627,7 +588,7 @@ def run(a):
     # ── The same features on the pretraining molecules ────────────────────
     needed = [k for k, v in feature_info.items()
               if isinstance(v, dict) and 'selected_indices' in v]
-    from find_best_hybrid_molecular import FACTORY_REPS, get_representations
+    from find_best_hybrid_molecular import FACTORY_REPS
     factory = [r for r in needed if r in FACTORY_REPS]
     if factory:
         return stop(f'this fold\'s blueprint takes features of {factory}, which '
@@ -637,39 +598,28 @@ def run(a):
     print(f'{ds} fold {fold}: {len(smiles)} pretraining molecules read from '
           f'{a.pretraining_molecules}; building {needed}', flush=True)
     t_build = time.time()
-    pre_reps = get_representations(smiles, ','.join(needed))
-    missing = [r for r in needed if r not in pre_reps]
-    if missing:
-        return stop(f'{missing} could not be built on the pretraining '
-                    f'molecules, so the stored choice cannot be applied to them')
-    X_pre_raw = apply_feature_selection(pre_reps, feature_info)
-    del pre_reps
-    if int(X_pre_raw.shape[1]) != width:
-        return stop(f'the pretraining molecules give {int(X_pre_raw.shape[1])} '
-                    f'features and this fold\'s training molecules give {width}')
-    build_seconds = round(time.time() - t_build, 1)
-    print(f'{ds} fold {fold}: {X_pre_raw.shape[0]} molecules by '
-          f'{X_pre_raw.shape[1]} features built in {build_seconds} s', flush=True)
-
-    # ── The pretraining molecules' own 90/10 holdout, and the targets ─────
     rng = np.random.RandomState(SEED)
-    order = rng.permutation(len(X_pre_raw))
+    order = rng.permutation(len(smiles))
     cut = int(round((1.0 - PRETRAIN_HOLDOUT_SHARE) * len(order)))
     pre_train_rows, pre_holdout_rows = order[:cut], order[cut:]
-    training_part = np.zeros(len(X_pre_raw), dtype=bool)
+    training_part = np.zeros(len(smiles), dtype=bool)
     training_part[pre_train_rows] = True
     if len(pre_train_rows) == 0 or len(pre_holdout_rows) == 0:
-        return stop(f'{len(X_pre_raw)} pretraining molecules cannot be split '
+        return stop(f'{len(smiles)} pretraining molecules cannot be split '
                     f'into a training part and a holdout for early stopping')
 
-    scaler = None
-    if a.training_options['standardize_features']:
-        scaler = FeatureScaler().fit(np.asarray(X_pre_raw[pre_train_rows], dtype=np.float64))
-    X_pre = np.empty(X_pre_raw.shape, dtype=np.float32)
-    for start in range(0, len(X_pre), BATCH_SIZE):
-        section = slice(start, start + BATCH_SIZE)
-        X_pre[section] = on_the_pretraining_scale(X_pre_raw[section], scaler)
-    del X_pre_raw
+    directory = Path(a.output) / 'inputs'
+    X_pre, scaler, feature_digest = pretraining_features.build(
+        smiles, feature_info, {name: int(train_reps[name].shape[1]) for name in needed},
+        directory, cache=os.environ.get('KIRBY_CACHE_DIR'), train_indices=pre_train_rows,
+        standardize=a.training_options['standardize_features'])
+    if X_pre.shape != (len(smiles), width):
+        raise ValueError('Pretraining feature dimensions differ from the stored choice')
+    base.update(pretraining_features_sha256=feature_digest)
+    identity.update(pretraining_features_sha256=feature_digest)
+    build_seconds = round(time.time() - t_build, 1)
+    print(f'{ds} fold {fold}: {len(X_pre)} molecules by '
+          f'{width} features built in {build_seconds} s', flush=True)
 
     target, target_record = None, {}
     if a.objective == 'chembl_activity':
@@ -680,37 +630,19 @@ def run(a):
         target_record = {'kind': OBJECTIVES[a.objective], 'width': 1,
                          'standardised_over': 'the pretraining training part only',
                          'mean': y_mean, 'spread': y_spread}
-    elif a.objective == 'rdkit_descriptors':
-        from kirby.pretraining_targets import descriptor_targets
-        block = descriptor_targets(smiles, descriptor_list=DESCRIPTOR_LIST,
-                                   standardize=DESCRIPTOR_STANDARDIZE,
-                                   training_part=training_part)
-        target = np.asarray(block['values'], dtype=np.float32)
-        target_record = {'kind': OBJECTIVES[a.objective],
-                         'width': int(target.shape[1]),
-                         'descriptor_list': DESCRIPTOR_LIST,
-                         'standardize': DESCRIPTOR_STANDARDIZE,
-                         'names': list(block['names']),
-                         'molecules_rdkit_could_not_parse':
-                             int(np.asarray(block['unparsed']).sum()),
-                         'entries_not_computed':
-                             int(np.asarray(block['not_computed']).sum())}
-    elif a.objective == 'rdkit_functional_groups':
-        from kirby.pretraining_targets import functional_group_targets
-        block = functional_group_targets(smiles)
-        target = np.asarray(block['values'], dtype=np.float32)
-        target_record = {'kind': OBJECTIVES[a.objective],
-                         'width': int(target.shape[1]),
-                         'names': list(block['names']),
-                         'molecules_rdkit_could_not_parse':
-                             int(np.asarray(block['unparsed']).sum()),
-                         'entries_not_computed':
-                             int(np.asarray(block['not_computed']).sum())}
+    elif a.objective in ('rdkit_descriptors', 'rdkit_functional_groups'):
+        target, target_record = pretraining_targets_disk.build(
+            smiles, a.objective, training_part, directory / 'targets',
+            descriptor_list=DESCRIPTOR_LIST, standardize=DESCRIPTOR_STANDARDIZE)
+        target_record['kind'] = OBJECTIVES[a.objective]
+        identity.update(pretraining_target_cache=Path(target.filename).parent.name)
+        base.update(pretraining_target_cache=identity['pretraining_target_cache'])
     else:
         target = X_pre          # the hidden features themselves
         target_record = {'kind': OBJECTIVES[a.objective], 'width': width,
                          'loss_over': HIDING_LOSS_OVER,
                          'binary_feature_handling': HIDING_BINARY_HANDLING}
+    del smiles, activity, training_part
     out_width = 1 if target.ndim == 1 else int(target.shape[1])
     base.update(target=target_record, output_width=out_width,
                 n_pretraining_molecules=int(len(X_pre)),
@@ -730,10 +662,15 @@ def run(a):
     from kirby.feature_hiding import hide_features, network_input
     nets_dir.mkdir(parents=True, exist_ok=True)
     identity.update(output_width=out_width, target=target_record)
+    identity.update(feature_choice_sha256=base['feature_choice_sha256'],
+                    feat_mean=scaler.mean_.tolist() if scaler is not None else [0.] * width,
+                    feat_scale=scaler.scale_.tolist() if scaler is not None else [1.] * width)
     per_fraction = {}
     for fraction in a.fractions_hidden:
         key = f'{fraction:g}'
         ckpt_path = nets_dir / f'fraction_{key}.pt'
+        if ckpt_path.is_symlink():
+            raise ValueError('Linked pretraining checkpoint')
         print(f'{ds} fold {fold}: fraction {key} of features hidden', flush=True)
         if ckpt_path.exists():
             ckpt = torch.load(ckpt_path, map_location='cpu', weights_only=True)
@@ -762,8 +699,8 @@ def run(a):
                     'epochs_run': trained['epochs_run'],
                     'seconds': trained['seconds'],
                     'history': trained['history'],
-                    'feat_mean': scaler.mean_.tolist() if scaler is not None else [0.] * width,
-                    'feat_scale': scaler.scale_.tolist() if scaler is not None else [1.] * width,
+                    'feat_mean': identity['feat_mean'],
+                    'feat_scale': identity['feat_scale'],
                     # Which features these weights were trained on, as
                     # (representation name, feature index) pairs in the feature
                     # order of the matrix, under the key
@@ -778,10 +715,12 @@ def run(a):
             if a.objective == 'chembl_activity':
                 ckpt['y_mean'] = target_record['mean']
                 ckpt['y_spread'] = target_record['spread']
-            check_checkpoint(ckpt, identity, fraction, pairs)
+            check_checkpoint(ckpt, identity, fraction, pairs, saving=True)
             tmp = ckpt_path.with_suffix(f'.{os.getpid()}.part')
             torch.save(ckpt, tmp)
-            os.replace(tmp, ckpt_path)
+            artifacts.publish_once(tmp, ckpt_path)
+            ckpt = torch.load(ckpt_path, map_location='cpu', weights_only=True)
+            check_checkpoint(ckpt, identity, fraction, pairs)
             print(f'  pretrained in {trained["seconds"]} s over '
                   f'{trained["epochs_run"]} epochs, best holdout loss '
                   f'{trained["best_holdout_loss"]:.5f}; saved {ckpt_path}',
@@ -858,10 +797,12 @@ def run(a):
               f'{trained["seconds"]} s', flush=True)
         per_fraction[key] = record
 
-    write_result(out_file, dict(
+    completed = dict(
         base, result_status='ok', per_fraction=per_fraction,
         seconds=round(time.time() - t_start, 1),
-        timestamp=time.strftime('%Y-%m-%dT%H:%M:%S')))
+        timestamp=time.strftime('%Y-%m-%dT%H:%M:%S'))
+    artifacts.verify_result(completed, out_file, publish=True)
+    write_result(out_file, completed)
     print(f'{ds} fold {fold}: wrote {out_file} in {time.time() - t_start:.0f} s',
           flush=True)
 

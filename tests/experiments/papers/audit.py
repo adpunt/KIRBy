@@ -1,0 +1,413 @@
+"""Read the Papers ledger without taking a queue claim or writing files.
+
+    python tests/experiments/papers/audit.py [--run PATH] [--verify]
+
+Status is a snapshot. Verification checks saved results and the general search
+scores for completed folds. A representation build has no result file.
+"""
+import argparse
+import ast
+from collections import Counter, defaultdict
+from contextlib import closing
+import json
+import math
+from pathlib import Path
+import sqlite3
+import sys
+
+if __package__ in (None, ''):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from experiments.papers import ledger, plan as P
+from experiments.papers.paper3_results import MOLECULEACE_TARGETS
+
+
+# Outline names identify sources. A source can supply several datasets, and a
+# dataset can have several prediction tasks. Never count sources as datasets.
+SOURCES = {
+    'QM9': ('qm9', 'qm9_mu', 'qm9_alpha'),
+    'hERG Ki': ('herg_ki',),
+    'hERG IC50': ('herg_ic50',),
+    'Caco-2': ('caco2',),
+    'LogD': ('logd',),
+    'Polaris ADME-Fang': ('adme_rlm', 'adme_hlm', 'adme_mdr1'),
+    'hERG blocking': ('herg',),
+    'ChEMBL': ('chembl_qsar_d2', 'chembl_qsar_fxa', 'chembl_qsar_mpro'),
+    'Koenig': ('flab_expression_koenig', 'flab_binding_koenig'),
+    'Adams': ('flab_expression_adams', 'flab_binding_adams'),
+    'Binding free energy': ('ddg_combined',),
+    'AbAgym': ('abagym_EGFR', 'abagym_Ang2'),
+    'Ginkgo': ('ginkgo_titer', 'ginkgo_acsins', 'ginkgo_colloidal', 'ginkgo_hic'),
+    'CDR3 flexibility': ('cdr_flexibility_h3', 'cdr_flexibility_l3'),
+    'Anti-coronavirus binding': ('abcov_kd',),
+    'Trastuzumab–HER2': ('tz_her2_binary', 'tz_her2_multiclass'),
+    'Antibody humanness': ('humanness_therapeutic',),
+    'Nucleotide Transformer Revised': ('nt_H3K27me3', 'nt_H3K4me3', 'nt_H3K9ac',
+                                       'nt_H3K9me3', 'nt_promoter_tata'),
+    'Genomic Benchmarks': ('gb_human_enhancers_cohn',),
+    'Buchwald–Hartwig yield': ('buchwald_hartwig',),
+    'Doyle plate run': ('bh_doyle_plates',),
+}
+STATUSES = ('ok', 'running', 'failed', 'skipped', 'pending')
+
+
+def _count(n, noun):
+    return f"{n} {noun}{'' if n == 1 else 's'}"
+
+
+class Snapshot(ledger.PapersLedger):
+    """Evaluate holds against one saved state. Running units never trigger a Slurm lookup."""
+
+    def unit_runnable(self, unit):
+        return unit['status'] != 'running' and super().unit_runnable(unit)
+
+    def front_of_queue_left(self):
+        if not hasattr(self, '_front'):
+            self._front = super().front_of_queue_left()
+        return self._front
+
+    def checkpoint_ready(self):
+        if not hasattr(self, '_ready'):
+            self._ready = super().checkpoint_ready()
+        return self._ready
+
+    def reduction_hold(self, request):
+        # All units for these prediction tasks use the same settings and folds
+        # in this snapshot. Check each shared set of files once.
+        if not hasattr(self, '_search_holds'):
+            self._search_holds = {}
+        key = tuple(request['datasets'])
+        if key not in self._search_holds:
+            self._search_holds[key] = super().reduction_hold(request)
+        return self._search_holds[key]
+
+    def step_hold(self, row, step):
+        reason = self.hold_reason(row, step)
+        if reason:
+            return reason
+        if step['status'] in ledger.CLOSED:
+            return 'step closed with pending units'
+        reps = self.stage_of(row, 'reps')
+        if (row['kind'] == 'dataset' and step['name'] != 'reps'
+                and (not reps or reps['status'] != 'done')):
+            return 'waiting for representations'
+        if any(not self.stage_of(self.state['rows'].get(ds, {'stages': []}), dep)
+               for ds, dep in step.get('after', ())) or not self.after_satisfied(step):
+            return 'waiting for required steps'
+        if step['name'] in P.STEP_SEARCH and not self.searches_ready(row, step['name']):
+            return 'waiting for required search folds'
+
+    def unit_hold(self, row, step, key):
+        reason = self.unit_hold_reason(row, step, key)
+        if reason:
+            return reason
+        deps = self.deps_state(row, step, key)
+        if deps != 'ok':
+            return f'{deps} on required units'
+
+
+def _stamp(path):
+    s = path.stat()
+    return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns
+
+
+def _search_stamp(path):
+    for suffix in ('-wal', '-journal'):
+        side = Path(str(path) + suffix)
+        if side.exists() and side.stat().st_size:
+            raise ValueError(f'Cannot verify a search with an outstanding SQLite journal at {side}')
+    return _stamp(path)
+
+
+def verify_search_scores(settings, name, step, key):
+    """Inspect the clean search in place, without schema updates or blueprint loading."""
+    from experiments._shared import DISTANCE_BUDGETS, FULL_BUDGETS
+    from experiments.dataset_policy import similarity_objective_undefined
+    from kirby.find_best_hybrid import _objective_metric_name
+    from experiments.decided_grid import decided_models
+    from experiments.reduced_search import clean_tier
+    from experiments.reduction_record import source_path
+    from kirby.result_cache import ALL_COLS
+    from kirby.registry import require
+
+    if step not in P.SEARCH_STEPS or name not in P.PAPER2_DATASETS:
+        raise ValueError('Expected a Papers vector search')
+    match = P.SEARCH_UNIT_RE.fullmatch(key)
+    n = settings['n_outer_folds']
+    if not match or not 0 <= int(match[1]) < n:
+        raise ValueError('Invalid search fold')
+    cache = ledger.search_cache(settings, step[len('search_'):])
+    path = source_path(cache, name, n, int(match[1]))
+    if path.is_symlink() or path.parent.is_symlink():
+        raise ValueError(f'Cannot verify a linked result database at {path}')
+    before = _search_stamp(path)
+    task = P.dataset_info(name)[1]
+    metric = require(name).metric
+    general = clean_tier(name)
+    distance = general.replace('general', 'general_distance', 1)
+    models = decided_models(name)
+    # The similarity objective never fits a downstream model. One complete
+    # score for the budget can therefore come from any registered model.
+    searches = [
+        ('general', general, 'predictive', metric, models, FULL_BUDGETS),
+        ('kNN', distance, 'predictive', metric, ['knn'], DISTANCE_BUDGETS),
+    ]
+    if similarity_objective_undefined(name) is None:
+        searches.append(('similarity', general, 'similarity',
+                         _objective_metric_name('similarity'), [None], FULL_BUDGETS))
+    # mode=ro alone can create SQLite shared memory files beside a WAL database.
+    uri = path.resolve().as_uri() + '?mode=ro&immutable=1'
+    with closing(sqlite3.connect(uri, uri=True)) as db:
+        actual = {r[1] for r in db.execute('PRAGMA table_info(results)')}
+        missing = sorted(set(ALL_COLS).difference(actual))
+        if missing:
+            raise ValueError(f'Missing search fields {missing} in {path}. Preserve this database.')
+        source = None
+        for title, tier, objective, metric_name, names, budgets in searches:
+            expected = {(model, int(b)) for model in names for b in budgets}
+            seen = set()
+            identity = None
+            records = db.execute(
+                "SELECT model, budget, score_mean, fold_scores_json, n_folds, rep_pool, "
+                "labels_hash, groups_hash, cv_splitter_id, rep_factories_id FROM results "
+                "WHERE tier=? AND objective=? AND aug_strategy='none' "
+                "AND rep_subset='all' AND seed='42' AND task_type=? AND metric=? "
+                "AND input_kind='V' AND tune=''",
+                (tier, objective, task, metric_name))
+            for model, budget, score, scores, *signature in records:
+                pair = (None if objective == 'similarity' else model), int(budget)
+                if pair not in expected or score is None or not math.isfinite(score):
+                    continue
+                if identity is None:
+                    identity = signature
+                    if source is None:
+                        source = identity[2:4]
+                    if source != identity[2:4]:
+                        raise ValueError(f'{title} search uses different labels or groups in {path}')
+                    representations = dict(ast.literal_eval(identity[1]))
+                    if not representations:
+                        raise ValueError(f'Missing representation names in {path}')
+                    if step == f'search_{P.REPS_EXCLUDED_SEARCH}':
+                        unexpected = sorted(set(P.REPS_EXCLUDED_REPS).intersection(representations))
+                        if unexpected:
+                            raise ValueError(f'Excluded representations {unexpected} in {path}')
+                elif identity != signature:
+                    raise ValueError(f'Mixed labels, groups, folds or representations in {path}')
+                if pair in seen:
+                    continue
+                values = json.loads(scores or '[]')
+                if (isinstance(values, list) and 2 <= len(values) <= int(identity[0]) and
+                        all(type(v) in (float, int) and math.isfinite(v) for v in values)):
+                    seen.add(pair)
+            if not seen or expected - seen:
+                missing = (sorted(b for _, b in expected - seen) if objective == 'similarity'
+                           else sorted(expected - seen))
+                raise ValueError(f'Missing {title} search scores at budgets in features '
+                                 f'{missing} with {metric_name} in {path}')
+    if _search_stamp(path) != before:
+        raise ValueError('Search changed during verification')
+
+
+def _expected(row, settings):
+    """Mirror the step subset in make_smoke. A worker smoke keeps all folds."""
+    chosen = 'search_' + str(settings.get('experiments_search'))
+    for step in row['stages']:
+        name = step['name']
+        if settings.get('paper3_smoke'):
+            if name == chosen:
+                yield name, {P.SEARCH_UNIT.format(fold=0)}
+                continue
+            if name not in ('reps', 'paper3'):
+                continue
+        yield name, set(step['units'])
+
+
+def _coverage(tasks, settings, errors):
+    smoke = settings.get('worker_smoke') or settings.get('paper3_smoke')
+    if not tasks:
+        errors.append('No prediction tasks in the ledger')
+    for number, names in ((2, P.PAPER2_DATASETS), (3, P.PAPER3_DATASETS)):
+        present = tasks.intersection(names)
+        print(f'Paper {number} has {len(present)} of {len(names)} vector prediction tasks in this run.')
+        if not smoke and set(names) - tasks:
+            errors.append(f"Paper {number} missing prediction tasks {', '.join(sorted(set(names) - tasks))}")
+    shared = tasks.intersection(P.PAPER3_DATASETS)
+    print(f"{_count(len(shared), 'prediction task')} shared by both papers. "
+          f"{_count(len(tasks), 'distinct prediction task')} in this run.")
+    identifiers = {target.rsplit('_', 1)[0] for target in MOLECULEACE_TARGETS}
+    print(f'MoleculeACE has {len(MOLECULEACE_TARGETS)} prediction tasks for {len(identifiers)} '
+          'distinct ChEMBL identifiers outside the main counts.')
+    print('Source name | Prediction tasks present')
+    for label, names in SOURCES.items():
+        present = [name for name in names if name in tasks]
+        if present:
+            print(f"{label} | {', '.join(present)}")
+    if tasks.difference(*SOURCES.values()):
+        errors.append('Missing source names for prediction tasks in this run')
+
+
+def _verify_plan(current, tasks, settings, errors):
+    expected = dict(P.comparison_rows(tasks))
+    expected.update(P.sweep_rows(settings))
+    if settings.get('paper3_smoke') and 'opig:opig_moleculeace_cliff_check' in expected:
+        for key in P.MOLECULEACE_CHECKS:
+            expected['cross:' + key] = {'stages': [{'name': 'paper3', 'units': {key: {}}}]}
+    for name in sorted(tasks):
+        try:
+            expected[name] = P.build_row(name, settings=settings)
+        except Exception as exc:
+            errors.append(f'{name} plan unavailable. {exc}')
+    for name, plan in expected.items():
+        row = current.state['rows'].get(name)
+        if not row:
+            errors.append(f'Missing comparison {name}')
+            continue
+        for step, keys in _expected(plan, settings):
+            actual = current.stage_of(row, step)
+            if not actual and keys:
+                errors.append(f'{name} missing step {step}')
+            elif actual and keys - actual['units'].keys():
+                missing = sorted(keys - actual['units'].keys())
+                errors.append(f"{name} {step} missing {_count(len(missing), 'unit')} including {', '.join(missing[:5])}")
+            if actual and actual['units'].keys() - keys:
+                extra = sorted(actual['units'].keys() - keys)
+                errors.append(f"{name} {step} unexpected {_count(len(extra), 'unit')} including {', '.join(extra[:5])}")
+
+
+def _verify_unit(current, name, step, key):
+    if step in P.SEARCH_STEPS:
+        verify_search_scores(current.settings(False), name, step, key)
+    elif step in P.RESULT_STEPS:
+        path = P.result_file(current.root, step, name, key)
+        before = _stamp(path)
+        result = current.read_result(path, name, step, key)
+        if result.get('result_status') not in (None, 'ok') or result.get('skipped'):
+            raise ValueError('Saved result disagrees with ledger status ok')
+        if before != _stamp(path):
+            raise ValueError('Result changed during verification')
+    else:
+        return False
+    return True
+
+
+def _report(current, verify, errors):
+    settings = current.settings(False)
+    rows = current.state['rows']
+    tasks = {name for name, row in rows.items() if row['kind'] == 'dataset'}
+    _coverage(tasks, settings, errors)
+    if verify:
+        _verify_plan(current, tasks, settings, errors)
+    totals, holds = defaultdict(Counter), defaultdict(Counter)
+    failed, invalid = [], set()
+    checked = 0
+    for name, row in rows.items():
+        for step in row['stages']:
+            title = step['name']
+            counts = totals[title]
+            reason = None
+            for key, unit in step['units'].items():
+                status = unit['status']
+                counts[status] += 1
+                if status == 'pending':
+                    try:
+                        if reason is None:
+                            reason = current.step_hold(row, step) or ''
+                        why = reason or current.unit_hold(row, step, key)
+                        if why:
+                            holds[title][why] += 1
+                    except Exception as exc:
+                        why = f'Cannot check hold. {exc}'
+                        holds[title][why] += 1
+                        errors.append(f'{name} {title} {key} {why}')
+                elif status == 'failed':
+                    failed.append(f"{name} {title} {key} | job {unit.get('job') or 'unknown'} | "
+                                  f"{unit.get('error') or 'no saved reason'} | log {unit.get('log') or 'unknown'}")
+                elif status == 'ok':
+                    label = f'{name} {title} {key}'
+                    if (title == 'paper3' and (current.unit_exp(key) in P.PAPER3_FULL_GRID_NOISE
+                            or key.startswith('n44_variant_cleanups__')) and not unit.get('verified_fold0')):
+                        errors.append(f'{label} unverified fold 0')
+                    if verify:
+                        try:
+                            checked += int(_verify_unit(current, name, title, key))
+                        except Exception as exc:
+                            errors.append(f'{label} {exc}')
+                            invalid.add((name, title, key))
+                elif status not in STATUSES:
+                    errors.append(f'{name} {title} {key} unknown unit status')
+    print('Step | ok | running | failed | skipped | pending | held among pending')
+    for name, counts in totals.items():
+        numbers = ' | '.join(str(counts[s]) for s in STATUSES)
+        print(f'{name} | {numbers} | {sum(holds[name].values())}')
+        for why, count in holds[name].most_common():
+            print(f"  {_count(count, 'unit')} held. {why}")
+    for failure in failed:
+        print('Failed', failure)
+    checkpoint = tasks.intersection(P.CHECKPOINT)
+    if settings.get('paper3_smoke') or settings.get('worker_smoke'):
+        print('Smoke run. Fold 0 results are for debugging only.')
+    else:
+        complete = current.checkpoint_ready() and not any(
+            name in checkpoint and step == 'paper3' and current.unit_exp(key) in P.PAPER3_FULL_GRID_NOISE
+            for name, step, key in invalid)
+        print('Representative fold 0 results ' + ('complete in the ledger.' if complete else 'incomplete.'))
+    for name in P.CHECKPOINT:
+        if name in checkpoint:
+            keys = P._paper3_noise_units(name, P.PAPER3_FULL_GRID_NOISE)
+            saved = (current.stage_of(rows[name], 'paper3') or {}).get('units', {})
+            done = sum(saved.get(k, {}).get('status') == 'ok' and bool(saved[k].get('verified_fold0'))
+                       and (name, 'paper3', k) not in invalid for k in keys)
+            print(f'  {name} fold 0 has {done} of {len(keys)} verified units.')
+    if verify:
+        print(f"{_count(checked, 'completed result or search file')} passed validation. "
+              "Representation builds have no result file.")
+
+
+def run(root, *, verify=False):
+    """Return 0 for a readable report, 1 for discrepancies, 2 for an unreadable run."""
+    if not root:
+        print('Specify a Papers run with --run.', file=sys.stderr)
+        return 2
+    current = Snapshot(root)
+    errors = []
+    try:
+        # Ledger.save publishes a complete state with os.replace. Do not use
+        # locked(write=False), which creates a lock file even for readers.
+        before = _stamp(current.path)
+        settings = _stamp(current.root / ledger.SETTINGS_NAME)
+        state = current.load()
+        current.settings()
+        if state.get('kind') != 'papers':
+            raise ValueError('Expected a Papers ledger')
+        valid = set(P.PAPER2_DATASETS) | dict(P.comparison_rows(P.PAPER2_DATASETS)).keys()
+        valid.update('cross:' + name for name in P.MOLECULEACE_CHECKS)
+        valid.update(P.model_sweep.PREFIX + task for task in P.model_sweep.ADAPTERS)
+        for name, row in state['rows'].items():
+            if name not in valid or row['dataset'] != name.split(':')[-1]:
+                raise ValueError('Prediction task or comparison outside the Papers plan')
+            if name.startswith(P.model_sweep.PREFIX):
+                if row['kind'] != P.model_sweep.STEP or row['dataset'] not in P.model_sweep.tasks(current.settings(False)):
+                    errors.append(f'{name} has no current model sweep settings')
+        _report(current, verify, errors)
+        if _stamp(current.root / ledger.SETTINGS_NAME) != settings:
+            errors.append('Run settings changed during the report.')
+        if _stamp(current.path) != before:
+            print('The ledger changed during the report. Counts reflect the original snapshot.')
+    except (ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
+        print(f'Cannot read the Papers run. {exc}', file=sys.stderr)
+        return 2
+    for message in errors:
+        print('Check', message)
+    return int(bool(errors))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--run')
+    parser.add_argument('--verify', action='store_true')
+    args = parser.parse_args(argv)
+    return run(ledger.resolve_run(args.run), verify=args.verify)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -10,41 +10,82 @@ runs its units one at a time and records each one in the ledger. Queued jobs and
 sessions can run at once without repeating work. If one dies, its unfinished unit runs again
 in the next job or session that takes that dataset.
 
+## Check the server copy and saved results
+
+Run these read-only commands on the login node before changing the checkout.
+An older copy of the cliff progress script rejected `--pairs-only`.
+The first block checks support before requesting a report.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy
+git rev-parse --short HEAD
+df -h /data/stat-ecr
+quota -s
+ls -lh /data/stat-ecr/scat9264/results/cliff_pair_sweep | head -15
+ls -lh /data/stat-ecr/scat9264/grid_out/grid_per_time_step_scores | head -25
+if python3 tests/experiments/cliffs/cliff_run_progress.py --help | grep -q -- '--pairs-only'
+then
+    python3 tests/experiments/cliffs/cliff_run_progress.py --pairs-only --root /data/stat-ecr/scat9264/results
+fi
+squeue -M arc,htc -u "$USER" -o '%i %j %P %T %M %l %R'
+```
+
+Read any finished results before starting new work.
+The new commands require the corresponding files on the server.
+Local uncommitted changes do not transfer through Git.
+
 ## Every login
-Go to the repo, get the latest code and load the Python environment. `KIRBY_SKIP_INSTALLS=1`
-stops `setup.sh` installing packages. Every command below assumes you did this.
+Use the current checkout and load the Python environment.
+`KIRBY_SKIP_INSTALLS=1` stops `setup.sh` installing packages.
 ```
 cd /data/stat-ecr/scat9264/KIRBy
 git pull
 export KIRBY_SKIP_INSTALLS=1 && . ./setup.sh
 ```
 
-## Queue more jobs
-Every job serves both ledgers and names no dataset. It takes whatever work is runnable, and
-ends by itself when nothing is left, so a job queued too many costs nothing. Jobs are named `kl`.
+Check the current settings and saved scores before running isolated worker tests.
+The audit reports failed units even when the saved files for completed units pass verification.
+Keep every search database, including databases with an older set of fields.
+If the audit reports a missing `input_kind`, check compatibility before running a worker against the existing database.
 
-See when a job would start on arc and htc, in each partition. This submits nothing. It also
-lists your jobs and any Papers steps still closed.
+```bash
+python3 tests/experiments/papers/ledger.py settings
+python3 tests/experiments/papers/ledger.py audit --verify
 ```
+
+After all 195 standard pruned folds finish, use the [ARC reduced search check](PAPERS.md#verify-the-reduced-search-on-arc).
+The check uses the approved conditional expansion up to 3 configurations.
+
+## Check the queues
+
+Use the login node for the read-only checks.
+The first command compares start times and lists waiting jobs by partition.
+The second estimates remaining work by step.
+The third checks current node capacity for 8 CPUs and 64 GB.
+
+```bash
 python3 tests/slurm_scripts/queue_ledgers.py check
-```
-Queue 20 jobs. They are split evenly between arc and htc. On each cluster they take the
-earliest start. A wall under 47:59:00 is taken only if it starts more than 6 hours sooner,
-because a job killed at its wall uses up one of the 4 attempts its unit gets.
-```
-python3 tests/slurm_scripts/queue_ledgers.py submit 20
-```
-Queue 60 jobs at 47:59:00 on `medium,long`, split evenly between arc and htc. Use this for
-units longer than the 12 hours `short` allows.
-```
-python3 tests/slurm_scripts/queue_ledgers.py submit 60 --long
-```
-How many jobs the remaining units need, per step. It reads the ledgers and changes nothing.
-```
 python3 tests/slurm_scripts/queue_ledgers.py estimate
+bash tests/slurm_scripts/where_to_submit.sh --fits 8 64G
 ```
-Each job gets 8 CPUs and 64G. On arc, 64G is exactly what 8 CPUs come with, so it does not
-slow the job's start. No dataset in either ledger is in the memory class that needs 128G.
+
+Wait for the [worker checks](#check-the-ledger-and-worker-before-submission) and Adelaide’s approval before any submission.
+Check the starts again immediately before submission.
+The shared worker takes runnable work from both ledgers.
+The submit command divides jobs between clusters with verified start estimates.
+Each cluster gets the longest eligible wall within 6 hours of the earliest estimated start.
+A job killed at the wall uses one of the unit’s 4 attempts.
+
+Use `--dry-run` to inspect a proposed submission.
+Replace `COUNT` with the requested number of jobs.
+
+```bash
+python3 tests/slurm_scripts/queue_ledgers.py submit COUNT --dry-run
+```
+
+`--long` compares 47 hours and 59 minutes on medium and long.
+The standard requests use 8 CPUs and 64 GB.
+Check disk capacity separately for pretraining.
 
 ## Old held jobs
 Jobs named `x_*`, `opig_*` or `pc_*` now run the same two ledgers as a `kl` job, with their
@@ -103,19 +144,33 @@ python tests/experiments/papers/ledger.py progress
 The longer version, with each failed unit's error and log. For Papers 2 and 3 it also says why
 a step is held. Screening sweep:
 ```
-python tests/experiments/screen/ledger.py status | less
+python tests/experiments/screen/ledger.py status
 ```
 Papers 2 and 3:
 ```
-python tests/experiments/papers/ledger.py status | less
+python tests/experiments/papers/ledger.py status
+python tests/experiments/papers/ledger.py audit --verify
 ```
 
 ## Interactive session
-This runs the same worker as a queued job, in a shell you can watch. Start the session from
-the login node. It ends after 4 hours; whatever was unfinished runs again later.
+
+Check the requested CPU session from the login node.
+
+```bash
+bash tests/slurm_scripts/where_to_submit.sh --interactive 8 64G 04:00:00
 ```
-srun --clusters=htc --exclude=htc-g011 -p interactive --cpus-per-task=8 --mem=64G --time=04:00:00 --pty /bin/bash
+
+For a GPU session, check the same request with 1 GPU on htc.
+
+```bash
+python3 tests/slurm_scripts/queue_ledgers.py check --gpu --interactive --cpus 8 --mem 64G --time 04:00:00
 ```
+
+Use the single session command printed after a verified start estimate.
+Wait for the shell prompt.
+For a check before submission, load the environment and use the isolated commands below.
+The following worker commands are for approved live work.
+
 At the new prompt, for the screening sweep. The third line loads the file of interpreter paths, if the run has one.
 ```
 cd /data/stat-ecr/scat9264/KIRBy
@@ -131,30 +186,56 @@ python tests/experiments/papers/worker.py
 ```
 To stay on one dataset, add `--dataset NAME` to the worker line.
 
-ARC's guide says the interactive partition is for pre- and post-processing and building
-software, so long worker sessions fall outside that. The same shell on `short` runs for up to
-12 hours but can wait in the queue:
-```
-srun --clusters=htc --exclude=htc-g011 -p short --cpus-per-task=8 --mem=64G --time=11:59:00 --pty /bin/bash
-```
+Use a batch partition for long worker sessions.
+Check the partition and wall against the latest estimates.
 
-## Watch one unit of every kind run
-In an interactive session. Time box 10 minutes per unit, 4 at a time. A unit still going at
-the box counts as running and goes back in the ledger with no attempt used. Restart the same
-command to go on with the rest.
-```
+## Check the ledger and worker before submission
+
+Use the [server environment](SERVER_ENVIRONMENT.md) to choose the session from fresh start estimates.
+The following commands run inside the session after setup.
+The screening sweep still uses `CURRENT_SCREEN`.
+
+```bash
 python tests/slurm_scripts/see_every_kind.py screen
-python tests/slurm_scripts/see_every_kind.py searches --dataset humanness_therapeutic
-python tests/slurm_scripts/see_every_kind.py paper2 --dataset humanness_therapeutic --search fast
 ```
-Each time the command reaches a unit or Paper 2 experiment, it adds one line to a file. The line holds `kind`, `word`, `detail`, `host` and `time`. The file is `seen_running.jsonl` for `screen` and `searches`, and `seen_paper2.jsonl` for `paper2`. `screen` keeps it in the Screening sweep run folder, named in `tests/results/CURRENT_SCREEN`. `searches` and `paper2` keep it in the Papers 2 and 3 run folder, named in `tests/results/CURRENT_PAPERS`. Below, `<run>` is that Papers 2 and 3 run folder. Each unit or experiment the command starts writes its whole output to a log: `logs/see_every_kind/` in its run folder for `screen` and `searches`, `<run>/see_paper2/logs/` for `paper2`.
 
-The `paper2` line runs each complexity and similarity experiment outside the ledger, with results in `<run>/see_paper2`. It does not run the `meta_f0` to `meta_f4` units (`meta_learner_own_hybrids.py`, one per outer fold).
-The ledger records nothing. A Paper 2 experiment already seen is not run again. To run named
-ones again from scratch, list them after `--again`, separated by commas:
+Papers checks require an isolated folder.
+The source ledger supplies the settings and open steps.
+Every search starts with an empty results database.
+The commands leave `CURRENT_PAPERS`, the source settings and completed searches unchanged.
+
+```bash
+SOURCE=$(cat tests/results/CURRENT_PAPERS)
+SMOKE=/data/stat-ecr/scat9264/papers/worker_smoke_$(date +%Y%m%d_%H%M%S)
+python tests/experiments/papers/ledger.py worker-smoke --source "$SOURCE" --run "$SMOKE"
+python tests/experiments/papers/ledger.py audit --run "$SMOKE"
 ```
-python tests/slurm_scripts/see_every_kind.py paper2 --dataset humanness_therapeutic --search fast --again c04,c06,c17
+
+Run the required checks separately.
+Read the report and unit logs after each command.
+The default Papers check allows 10 minutes per unit and runs one prediction task at a time.
+
+```bash
+python tests/slurm_scripts/see_every_kind.py reps --run "$SMOKE"
+python tests/slurm_scripts/see_every_kind.py searches --run "$SMOKE"
+python tests/slurm_scripts/see_every_kind.py paper2 --run "$SMOKE"
+python tests/slurm_scripts/see_every_kind.py pretraining --run "$SMOKE"
+python tests/slurm_scripts/see_every_kind.py paper3 --run "$SMOKE"
+python tests/experiments/papers/ledger.py audit --verify --run "$SMOKE"
 ```
+
+Use `--dataset NAME` for one prediction task and `--unit NAME` for one planned unit.
+Only `searches` takes `--search`.
+Paper 2 checks include the meta-learner.
+Paper 3 checks include comparisons.
+A separate `ledger.py smoke --source "$SOURCE" --run "$NEW_FOLDER"` creates the Paper 3 fold 0 checks in a new folder.
+
+Only `FINISHED` passes.
+A timeout uses an attempt in the isolated ledger.
+The report stays in `$SMOKE/seen_<command>.jsonl`.
+Unit logs appear under `$SMOKE/logs/` and worker logs under `$SMOKE/logs/see_every_kind/`.
+Repeating a command checks completed outputs again.
+Each failed check keeps the failure and log until the cause has been addressed.
 
 ## Papers 2 and 3 only: open the next steps
 Representation builds always run. Every later step is closed until you open it, and a closed
@@ -176,33 +257,32 @@ p.write_text(json.dumps(s, indent=1))
 print(s['open'])
 EOF
 ```
-Open Paper 2 once you have chosen the search the experiments read. Replace CHOSEN with `pruned`,
-`fast` or `full`. Each dataset's experiments then wait for that search's folds on that dataset.
+The chosen search for Paper 2 and Paper 3 is `pruned`.
+Check all settings and the server smoke results before opening Paper 2.
+Each prediction task waits for all 5 pruned search folds.
+
 ```
 python - <<'EOF'
 import json, pathlib
 p = pathlib.Path(open('tests/results/CURRENT_PAPERS').read().strip()) / 'RUN_SETTINGS.json'
 s = json.loads(p.read_text())
-s['experiments_search'] = 'CHOSEN'
+s['experiments_search'] = 'pruned'
 s['open'].update(paper2=True)
 p.write_text(json.dumps(s, indent=1))
 print(s['experiments_search'], s['open'])
 EOF
 ```
 
-Opening Paper 2 does not start its meta-learner over models with their own hybrids. Its units run
-only on datasets you name. Replace DATASET below. Add to `datasets` at any time; the next job picks
-it up. Details are in `PAPERS.md`.
+For the meta-learner, first read each c02 score and the hours per prediction task.
+
+```bash
+python tests/experiments/papers/meta_learner_summary.py --c02
 ```
-python - <<'EOF'
-import json, pathlib
-p = pathlib.Path(open('tests/results/CURRENT_PAPERS').read().strip()) / 'RUN_SETTINGS.json'
-s = json.loads(p.read_text())
-s['meta_learner'].update(datasets=['DATASET'])
-p.write_text(json.dumps(s, indent=1))
-print(s['meta_learner'])
-EOF
-```
+
+Adelaide chooses the prediction tasks and meta-learners.
+Check both `meta_learner.datasets` and `paper2.meta_learners` in the settings.
+Preserve earlier selections when adding a prediction task.
+See [the meta-learner settings](PAPERS.md#meta-learner-over-models-with-their-own-hybrids).
 
 Open Paper 3. It also needs `experiments_search` set, as in the Paper 2 block above. Each
 dataset's experiments then wait for that search's folds on that dataset. Some activity-cliff units
@@ -229,31 +309,18 @@ python tests/experiments/screen/ledger.py reset DATASET UNIT
 ```
 Papers 2 and 3:
 ```
-python tests/experiments/papers/ledger.py reset DATASET UNIT
+python tests/experiments/papers/ledger.py reset DATASET UNIT --stage STEP
 ```
-A search unit such as `search_f2` is in all four search steps, and this resets it in all four.
-To reset it in one step only, add `--stage search_pruned`, `--stage search_fast`,
-`--stage search_full` or `--stage search_reps_excluded`.
+Always name the step for a unit shared by several steps.
+Naming a unit in the worker preserves earlier attempts.
+The ledger refuses an ambiguous reset or a reset of a running unit.
 
-## Papers 2 and 3 only: open the pretraining step
-The `pretraining` step beside paper2 runs one unit per outer fold: that fold's blueprint from
-`search_reps_excluded`, the same features built on the pretraining molecules, one DNN pretrained
-per fraction of features hidden, and two held-out scores. Opening the step is not enough: each unit
-is held while `pretraining.objective` or `pretraining.molecule_list` is null. Replace OBJECTIVE
-with `chembl_activity`, `rdkit_descriptors`, `rdkit_functional_groups` or `hidden_features`, and
-PATH with the molecule list written by `scripts/build_pretraining_molecule_list.py`. Details are in
-`PAPERS.md`.
-```
-python - <<'EOF'
-import json, pathlib
-p = pathlib.Path(open('tests/results/CURRENT_PAPERS').read().strip()) / 'RUN_SETTINGS.json'
-s = json.loads(p.read_text())
-s['pretraining'].update(objective='OBJECTIVE', molecule_list='PATH')
-s['open'].update(pretraining=True)
-p.write_text(json.dumps(s, indent=1))
-print(s['pretraining'], s['open'])
-EOF
-```
+## Pretraining
+
+Each of the 11 prediction tasks has 4 objectives and 5 outer folds.
+All 220 units wait for the corresponding search without the 3 excluded representations.
+The [Papers runbook](PAPERS.md) lists both molecule lists, losses, scaling and further training.
+The old `objective` and `molecule_list` fields cannot release the units.
 
 ## Papers 2 and 3 only: other commands
 Start the run. This was done once, on the login node, for run_2026_11_03:
@@ -266,18 +333,16 @@ python tests/experiments/papers/ledger.py show herg_ki
 python tests/experiments/papers/ledger.py settings
 python tests/experiments/papers/worker.py --dry-run
 ```
-Queue jobs for this ledger only, or for one dataset. The first argument is how many. After `--`
-come the sbatch flags. Left out, they default to 47:59:00, 8 CPUs, 64G, and `--exclude=htc-g011`
-on htc. `DRY=1` before `bash` prints the lines and submits nothing. Jobs are named `kp` or
-`kp_<dataset>`, which `setup.sh` never redirects.
-```
-bash tests/slurm_scripts/submit_papers_workers.sh 10 -- --clusters=htc -p medium,long
-bash tests/slurm_scripts/submit_papers_workers.sh 2 --dataset qm9 -- --clusters=htc -p medium,long
-```
-Run one unit by hand, in an interactive session. Without `--stage`, a search unit runs in the
-first open search step where it can still run. Add `--stage search_full` to choose the step.
-```
-python tests/experiments/papers/worker.py --dataset herg_ki --unit search_f2
+For a Papers-only submission, check the proposed cluster, partition and wall with `queue_ledgers.py check`.
+`DRY=1` before `bash tests/slurm_scripts/submit_papers_workers.sh` prints the commands without submitting.
+The script accepts a job count, worker arguments and then Slurm arguments after `--`.
+Every job excludes `htc-g011`.
+
+For one unit, name the prediction task, step and unit inside the session.
+The same prerequisites apply to every worker.
+
+```bash
+python tests/experiments/papers/worker.py --dataset herg_ki --stage search_pruned --unit search_f2
 ```
 Free a dataset a dead job still holds. Mark units ok from result files written outside the
 ledger. Add a dataset once its loader and `DATASET_REPS` entry exist:

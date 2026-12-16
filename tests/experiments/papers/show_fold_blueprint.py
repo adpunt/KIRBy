@@ -8,11 +8,8 @@ name, whether any of the left-out representations is in it.
 
     python tests/experiments/papers/show_fold_blueprint.py caco2 --fold 0 --run <run>
 
-By default it reads the stored search and nothing else. A search that is not
-stored yet is refused rather than run here, because find_best_hybrid runs a
-search of at most KIRBY_COLD_SEARCH_MAX_CONFIGS configurations (default 500)
-on the spot rather than refusing it, and this script is meant to read a result,
-not to produce one. --run-the-search-if-missing lifts that.
+The default reads a completed fold directly. Missing or mismatched scores
+stop the check. Only --run-the-search-if-missing permits a new search.
 
 The settings and the cache are the run's own, the same ones the unit runs with
 (ledger.settings_env), so the search it reads is the search the unit stored.
@@ -51,25 +48,28 @@ def main(argv=None):
                     help='one of the models recorded for this dataset in '
                          'decided_grid.json; every one of them if left out')
     a = ap.parse_args(argv)
+    if a.dataset not in P.PAPER2_DATASETS:
+        ap.error('Expected a registered vector prediction task')
+    if a.search == P.REPS_EXCLUDED_SEARCH and a.dataset not in P.PRETRAINING_DATASETS:
+        ap.error('No pretraining search for this prediction task')
 
     root = resolve_run(a.run)
     if root is None:
         sys.exit('no papers run: pass --run or set KIRBY_PAPERS_RUN')
     st = read_settings(root)
+    for var in ('KIRBY_SEARCH_REPS_EXCLUDE', 'KIRBY_SEARCH_BUDGETS', 'KIRBY_REDUCED_SEARCH',
+                'KIRBY_STANDARD_PRUNED', 'KIRBY_TUNE'):
+        os.environ.pop(var, None)
     os.environ.update(settings_env(st, a.search))
-    os.environ['KIRBY_NO_COLD_SEARCH'] = '1'
-    if not a.run_search:
-        # find_best_hybrid runs a search of at most this many configurations
-        # here rather than refusing it (find_best_hybrid.py:896-911). Zero
-        # leaves nothing small enough, so a fold with no stored search is
-        # refused and this script reads only what is already there.
-        os.environ['KIRBY_COLD_SEARCH_MAX_CONFIGS'] = '0'
     left_out = [x for x in (os.environ.get('KIRBY_SEARCH_REPS_EXCLUDE') or '').split(',') if x]
 
     import numpy as np
     from kirby.find_best_hybrid import DEFAULT_N_FOLDS, nested_cv_outer_folds
     from experiments import dataset_policy  # noqa: F401  fills the registry
-    from experiments._shared import get_fold_best_search
+    if a.run_search:
+        from experiments._shared import get_fold_best_search
+    else:
+        from experiments.papers.saved_search import get_fold_best_search
     from experiments.decided_grid import decided_models
     from experiments.noise.noise_helpers import (MOLECULE_MEAN_SEARCH_SUFFIX,
                                                  load_noise_data, molecule_mean_data)
@@ -77,6 +77,15 @@ def main(argv=None):
 
     ds = a.dataset
     n_outer = int(st.get('n_outer_folds') or DEFAULT_N_FOLDS)
+    if not 0 <= a.fold < n_outer:
+        ap.error(f'Expected an outer fold from 0 to {n_outer - 1}')
+    if not a.run_search:
+        from experiments.papers.audit import _search_stamp
+        from experiments.reduction_record import source_path
+        path = source_path(os.environ['KIRBY_CACHE_DIR'], ds, n_outer, a.fold)
+        if not path.is_file():
+            sys.exit(f'Missing saved search at {path}')
+        _search_stamp(path)
     data, rep_names = load_noise_data(ds)
     suffix = None
     if ds in MOLECULE_MEAN_SEARCH_DATASETS:
@@ -101,8 +110,7 @@ def main(argv=None):
             augmentations=data.get('augmentations'), task_type=task_type,
             seed=42, verbose=False, condition_suffix=suffix)
         if search is None:
-            print(f'  {model:10s} no stored search')
-            continue
+            sys.exit(f'Missing saved search for {ds} {model}, fold {a.fold}')
         bp = meta['best_config']['blueprint']
         reps = list(getattr(bp, 'reps', []))
         inside = [r for r in left_out if r in reps]

@@ -26,7 +26,7 @@ def store(root, fold=0, *, full=False, incomplete=False):
                 continue
             for method, mean in [('deeplift', 1.), ('treeshap', .5 if full or fold else 1.25)]:
                 r = dict(tier='general', objective='predictive', aug_strategy='none',
-                         rep_subset='all', model=m, budget=b, metric='rmse', n_folds=2,
+                         rep_subset='all', model=m, budget=b, metric='rmse', n_folds=2, seed=42,
                          importance_method=method, allocation_method='power_2',
                          internal_evaluator=m, rep_count=2, time_seconds=6.,
                          score_mean=mean, fold_scores=[mean-.125, mean+.125])
@@ -80,8 +80,10 @@ def test_fold_search(tmp_path, grid, monkeypatch):
     from experiments._shared import search_on_fold
     store(tmp_path)
     store(tmp_path, 1)
+    for i in range(2,5):
+        store(tmp_path,i)
     request = dict(cache=str(tmp_path), datasets=['logd'], n=5,
-                   folds=[0, 1], cutoff=0.)
+                   folds=list(range(5)), rule='conditional_3_v1')
     monkeypatch.setenv('KIRBY_REDUCED_SEARCH', json.dumps(request))
     engine = importlib.import_module('kirby.find_best_hybrid')
     monkeypatch.setattr(engine, 'find_best_hybrid', lambda **kw: kw)
@@ -91,11 +93,14 @@ def test_fold_search(tmp_path, grid, monkeypatch):
                               dataset_name='logd', task_type='regression', **kwargs)['none']
     first = run(0)
     assert first['budgets'] == grid['budgets'] and first['models'] == grid['models']
-    assert first['cache_namespace'] == 'reduced_ocv5f0s42'
+    assert first['cache_namespace'].startswith('reduced_')
+    assert first['cache_namespace'].endswith('_ocv5f0s42')
     second = run(1)
     for field in rs.FIELDS:
         assert first[field + 's'] == second[field + 's']
-    assert first['importance_methods'] == grid['importance_methods']
+    assert first['importance_methods'] == ['deeplift','treeshap']
+    assert first['allocation_methods'] == ['power_2']
+    assert first['rep_counts'] == [2]
     assert run(0, tier='general_distance')['internal_evaluators'] == ['knn']
     monkeypatch.delenv('KIRBY_REDUCED_SEARCH')
     assert run(0)['cache_namespace'] == 'ocv5f0s42'
@@ -103,7 +108,7 @@ def test_fold_search(tmp_path, grid, monkeypatch):
 
 def test_missing_budget(tmp_path, grid):
     store(tmp_path, incomplete=True)
-    with pytest.raises(ValueError, match='both models'):
+    with pytest.raises(ValueError, match='every registered model'):
         rs.pruned_gaps(str(tmp_path), 'logd', 5, 0)
 
 
@@ -210,3 +215,79 @@ def test_budget_loss_can_leave_overall_advantage_intact(grid):
     assert result['against_single'] == 'advantage retained'
     assert result['budgets_losing_advantage'] == 1
     assert result['worst_budget'] == 10
+
+
+def test_missing_incomplete_and_changed_clean_results(tmp_path,grid):
+    from experiments.reduction_record import reduced_record, RULE, _prepare
+    import sqlite3
+    req = dict(rule=RULE,cache=str(tmp_path),datasets=['logd'],n=5,folds=list(range(5)))
+    with pytest.raises(ValueError,match='all standard'):
+        reduced_record('logd',dict(req,folds=[0]))
+    for i in range(4):
+        store(tmp_path,i)
+    with pytest.raises(FileNotFoundError):
+        reduced_record('logd',req)
+    store(tmp_path,4,incomplete=True)
+    with pytest.raises(ValueError,match='every registered model'):
+        reduced_record('logd',req)
+    assert not (tmp_path/'reduced_search').exists()
+    path = store(tmp_path,4)
+    rec = reduced_record('logd',req)
+    _prepare.cache_clear()
+    assert reduced_record('logd',req)['id']==rec['id']
+    with sqlite3.connect(path) as db:
+        db.execute("update results set fold_scores_json='[0,0]' where importance_method='deeplift'")
+    with pytest.raises(ValueError,match='changed after dispatch'):
+        reduced_record('logd',dict(req,records={'logd':rec['id']}))
+    assert reduced_record('logd',req)['id']!=rec['id']
+    with sqlite3.connect(path) as db:
+        db.execute("update results set fold_scores_json='[null,1]' where importance_method='deeplift'")
+    with pytest.raises(ValueError,match='incomplete'):
+        reduced_record('logd',req)
+
+
+def test_three_model_source_includes_every_registered_winner(tmp_path,grid):
+    from experiments.reduction_record import reduced_record, RULE, standard_grid
+    ds = 'chembl_qsar_fxa'
+    current = standard_grid(ds)
+    assert len(current['models'])==3
+    for i in range(2):
+        with ResultCache(f'{ds}__ocv2f{i}s42',cache_dir=tmp_path) as db:
+            db.upsert_rows([dict(tier='general',objective='predictive',aug_strategy='none',
+                                 rep_subset='all',model=model,budget=b,metric='rmse',
+                                 n_folds=5,seed=42,importance_method=method,
+                                 allocation_method='power_2',internal_evaluator=model,
+                                 rep_count=2,score_mean=.5,fold_scores=[.4,.6])
+                            for model,method in zip(current['models'],current['importance_methods'])
+                            for b in current['budgets']])
+    record = reduced_record(ds,dict(rule=RULE,cache=str(tmp_path),datasets=[ds],n=2,folds=[0,1]))
+    assert record['lists']['importance_methods']==current['importance_methods']
+    assert set(record['planned_per_fold'])==set(current['models'])
+
+
+def test_actual_dispatch_expands_to_three_when_a_method_is_unseen(tmp_path,grid):
+    from experiments.reduction_record import reduced_record, RULE
+    from itertools import product
+    entries = []
+    for m,b,method,alloc,count in product(grid['models'],grid['budgets'],
+            grid['importance_methods'][:2], grid['allocation_methods'],grid['rep_counts']):
+        # Top three differ in allocation only. Earlier pruning removed a method.
+        mean = 1. + grid['allocation_methods'].index(alloc)
+        if method!=grid['importance_methods'][0] or count!=2:
+            mean += 10.
+        entries.append(dict(tier='general',objective='predictive',aug_strategy='none',
+                            rep_subset='all',model=m,budget=b,metric='rmse',n_folds=2,
+                            seed=42,importance_method=method,allocation_method=alloc,
+                            internal_evaluator=m,rep_count=count,score_mean=mean,
+                            fold_scores=[mean,mean]))
+    for i in range(2):
+        with ResultCache(f'logd__ocv2f{i}s42',cache_dir=tmp_path) as db:
+            db.upsert_rows(entries)
+    request = dict(cache=str(tmp_path),rule=RULE,datasets=['logd'],n=2,folds=[0,1])
+    record = reduced_record('logd',request)
+    # The winner and the never-observed method survive. The observed runner-up
+    # method was absent from all three highest scoring combinations.
+    assert record['lists']['importance_methods']==grid['importance_methods'][::2]
+    assert record['lists']['allocation_methods']==grid['allocation_methods'][:3]
+    assert record['lists']['rep_counts']==[2]
+    assert all(size < len(entries)/len(grid['models']) for size in record['planned_per_fold'].values())

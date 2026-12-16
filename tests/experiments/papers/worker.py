@@ -4,16 +4,15 @@ next dataset with work that is not held, run its units one at a time, record
 each one, go on until nothing is left for this job or the job ends.
 
     python tests/experiments/papers/worker.py                     next dataset with work
-    python tests/experiments/papers/worker.py --dataset herg_ki   this dataset, even if another job holds it
+    python tests/experiments/papers/worker.py --dataset herg_ki   eligible work on this prediction task
     python tests/experiments/papers/worker.py --dataset herg_ki --stage search_pruned
-    python tests/experiments/papers/worker.py --dataset herg_ki --unit search_f2
+    python tests/experiments/papers/worker.py --dataset herg_ki --stage search_pruned --unit search_f2
     python tests/experiments/papers/worker.py --dry-run
 
 The steps are plan.py's: reps, search_pruned, search_fast, search_full,
 search_reps_excluded (the search with three representations left out of the
-candidate list), paper2, pretraining (one network pretrained per outer fold on
-that fold's blueprint, pretraining.py beside this file), paper3 and
-paper3_noise_rest.
+candidate list), paper2, pretraining (one unit per objective per outer fold),
+paper3 and paper3_noise_rest.
 
 The run is tests/results/CURRENT_PAPERS (written by ledger.py init), --run,
 or KIRBY_PAPERS_RUN. The unit loop is the experiments' worker's own
@@ -45,7 +44,34 @@ from experiments.papers.ledger import (PapersLedger, resolve_run,   # noqa: E402
                                        uses_reduced_search)
 
 
-def command_for(row_name, row, stage_name, unit_key, run_root):
+def verify_search(run_root, name, step, unit, log):
+    """Require the current attempt and the saved fold to cover every registered model."""
+    if step not in P.SEARCH_STEPS:
+        return
+    from experiments.decided_grid import decided_models
+    from experiments.papers import audit
+
+    match = P.SEARCH_UNIT_RE.fullmatch(unit)
+    if not match or not log:
+        raise ValueError(f'Missing search fold or log for {name} {step} {unit}')
+    # search_unit.py prints the sorted model names followed by any failures.
+    marker = f'{name} fold {int(match[1])}: searches stored in '
+    expected = sorted(decided_models(name))
+    with Path(log).open('rb') as stream:
+        stream.seek(max(0, stream.seek(0, 2) - 65536))
+        lines = stream.read().decode(errors='replace').splitlines()
+    for line in reversed(lines):
+        if line.startswith('=== '):
+            break
+        if line.startswith(marker):
+            if not expected or not line.endswith(f'; models {expected}; failed []'):
+                raise ValueError(f'Incomplete search for {expected}. {line}')
+            audit.verify_search_scores(read_settings(run_root), name, step, unit)
+            return
+    raise ValueError(f'Missing search summary for {name} {step} {unit} in the latest attempt')
+
+
+def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=False):
     """(argv, env, result_dir) for one unit."""
     run_root = Path(run_root)
     env = runner.common_env(run_root)
@@ -70,7 +96,14 @@ def command_for(row_name, row, stage_name, unit_key, run_root):
         if not search:
             raise ValueError('experiments_search is not set in RUN_SETTINGS.json')
     # Interactive sessions can still have settings from a different search.
-    for variable in ('KIRBY_REDUCED_SEARCH', 'KIRBY_STANDARD_PRUNED',
+    for key in list(env):
+        if key.startswith(('KIRBY_LOCAL_', 'KIRBY_SMOKE_')):
+            del env[key]
+    for variable in ('KIRBY_REDUCED_SEARCH', 'KIRBY_STANDARD_PRUNED', 'KIRBY_TUNE',
+                     'KIRBY_NOISE_CONTROLS', 'KIRBY_NOISE_N_FOLDS', 'KIRBY_NOISE_LIGHT_ESTIMATORS',
+                     'KIRBY_NOISE_CACHE', 'KIRBY_NOISE_CHECKPOINT', 'KIRBY_NOISE_SCREEN_TOP',
+                     'KIRBY_COLD_SEARCH_MAX_CONFIGS', 'KIRBY_N45_SMOKE_DETECTORS', 'KIRBY_FIRST_FOLDS',
+                     'KIRBY_POOL_SUBSET', 'KIRBY_MAX_CLEANUP_FEATURES',
                      'KIRBY_SEARCH_REPS_EXCLUDE', 'KIRBY_SEARCH_BUDGETS',
                      'KIRBY_PAPER2_TASK', 'KIRBY_C16_SWEEPS', 'KIRBY_C21_STRATEGIES',
                      'KIRBY_PAPER3', 'KIRBY_PAPER3_SMOKE', 'KIRBY_CLIFF_SETTINGS',
@@ -86,6 +119,18 @@ def command_for(row_name, row, stage_name, unit_key, run_root):
                    KIRBY_SEARCH_PRUNING='none', KIRBY_TUNE='0')
     py = sys.executable
     ds = row['dataset']
+    if stage_name == P.model_sweep.STEP:
+        sweep = P.model_sweep
+        if (row['kind'] != sweep.STEP or row_name != sweep.PREFIX + ds
+                or not st.get('open', {}).get(sweep.STEP)
+                or st.get('paper3_smoke') or st.get('worker_smoke')):
+            raise ValueError('Initial model sweep is closed or belongs to another task')
+        for key in ('KIRBY_SEARCH_SPACE', 'KIRBY_SEARCH_PRUNING', 'KIRBY_SEARCH_AUG'):
+            env.pop(key, None)
+        argv, env, folder = sweep.command(py, run_root, ds, unit_key, st, env)
+        if not verify_only:
+            folder.mkdir(parents=True, exist_ok=True)
+        return argv, env, folder
     if stage_name == 'reps':
         # The general pool and the augmentation representations: the search
         # loads both (noise_helpers.load_noise_data). A dataset that borrows
@@ -166,7 +211,7 @@ def command_for(row_name, row, stage_name, unit_key, run_root):
         if unit_key.startswith(('n44_cutoff_sweep__', 'n44_variant_cleanups__')):
             label, condition, _ = P.cleanup_requests(ds, st)[unit_key]
             if label == 'cutoff_sweep':
-                env['KIRBY_N44_CUTOFF_SWEEP'] = json.dumps(options[label])
+                env['KIRBY_N44_CUTOFF_SWEEP'] = json.dumps(P.cleanup_cutoff(ds, st))
             else:
                 env['KIRBY_N44_SECOND_RUN'] = str(options[label])
             unit_key = 'n44__' + condition
@@ -188,7 +233,8 @@ def command_for(row_name, row, stage_name, unit_key, run_root):
                      '--output', str(out)], env, out)
         if unit_key in P.COMPARISONS:
             out = run_root / 'comparisons'
-            out.mkdir(exist_ok=True, parents=True)
+            if not verify_only:
+                out.mkdir(exist_ok=True, parents=True)
             if unit_key == 'hybrid_metric_scores':
                 argv = [py, '-u', str(HERE.parent / 'cliffs/hybrid_metric_scores.py'),
                         '--datasets', ','.join(row['datasets']),
@@ -235,20 +281,38 @@ def command_for(row_name, row, stage_name, unit_key, run_root):
     raise ValueError(f'no command for step {stage_name!r} yet')
 
 
-# The runner's subprocess loop (heartbeat every 5 min, exit codes, a log per
-# unit) is used as it is; only the command is ours.
-runner.command_for = command_for
+def prepared_command(row_name, row, stage_name, unit_key, run_root, *, verify_only=False):
+    """Validate the actual clean scores outside the claim lock, before launch."""
+    argv, env, directory = command_for(row_name, row, stage_name, unit_key, run_root,
+                                       verify_only=verify_only)
+    if stage_name == P.PRETRAINING_STEP:
+        from experiments.papers.audit import verify_search_scores
+        fold = P.PRETRAINING_UNIT_RE.fullmatch(unit_key)[2]
+        verify_search_scores(read_settings(run_root), row_name,
+                             f'search_{P.REPS_EXCLUDED_SEARCH}', P.SEARCH_UNIT.format(fold=fold))
+    if 'KIRBY_REDUCED_SEARCH' in env:
+        from experiments.reduction_record import reduced_record
+        request = json.loads(env['KIRBY_REDUCED_SEARCH'])
+        ledger = PapersLedger(run_root)
+        ledger.load()
+        why = ledger.reduction_hold(request)
+        if why:
+            raise ValueError(why)
+        request['records'] = {ds: reduced_record(ds, request, verify_only=verify_only)['id']
+                              for ds in request['datasets']}
+        env['KIRBY_REDUCED_SEARCH'] = json.dumps(request)
+    return argv, env, directory
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--run', default=None)
     ap.add_argument('--dataset', default=None)
-    ap.add_argument('--stage', default=None,
+    ap.add_argument('--stage', default=None, choices=P.STEPS + (P.model_sweep.STEP,),
                     help='reps, search_pruned, search_fast, search_full, '
                          'search_reps_excluded, paper2, pretraining, '
                          'paper3 or paper3_noise_rest')
-    ap.add_argument('--unit', default=None, help='only this unit; resets it when it failed')
+    ap.add_argument('--unit', default=None, help='only this unit, preserving earlier attempts')
     ap.add_argument('--max-units', type=int, default=None)
     ap.add_argument('--sleep', type=float, default=0)
     ap.add_argument('--mem-gb', type=float, default=None)
@@ -256,11 +320,28 @@ def main(argv=None):
     ap.add_argument('--unit-timeout', type=float, default=None)
     ap.add_argument('--dry-run', action='store_true')
     a = ap.parse_args(argv)
+    if a.max_units is not None and a.max_units <= 0:
+        ap.error('--max-units must be positive')
+    if a.unit_timeout is not None and a.unit_timeout <= 0:
+        ap.error('--unit-timeout must be positive')
+    exp_worker._DONE[0] = 0
 
     root = resolve_run(a.run)
     if root is None:
         sys.exit('no papers run: pass --run, set KIRBY_PAPERS_RUN, or run ledger.py init')
     L = PapersLedger(root)
+    if a.dataset or a.unit:
+        L.load()
+        rows = [L.row(a.dataset)] if a.dataset else L.state['rows'].values()
+        matches = {s['name'] for row in rows for s in row['stages']
+                   if (not a.stage or s['name'] == a.stage)
+                   and (not a.unit or a.unit in s['units'])}
+        if a.unit and not matches:
+            ap.error(f'no planned unit {a.unit} for the requested prediction task and step')
+        if a.unit and len(matches) > 1:
+            ap.error(f'{a.unit} occurs in several steps. Supply --stage from {sorted(matches)}')
+        if a.unit:
+            a.stage = next(iter(matches))
     job = L_mod.this_job()
     host = socket.gethostname()
     mem_gb = a.mem_gb if a.mem_gb is not None else L_mod.this_mem_gb()
@@ -292,7 +373,7 @@ def main(argv=None):
                   f"{': ' + ', '.join(units[:4]) if units else ''}"
                   f"{'  (held: ' + why + ')' if why and not units else ''}")
             for k in units[:2]:
-                argv_, _, _ = command_for(name, r, s['name'], k, root)
+                argv_, _, _ = command_for(name, r, s['name'], k, root, verify_only=True)
                 print(f"    {k}: {' '.join(argv_)}")
         return
 
@@ -301,6 +382,7 @@ def main(argv=None):
         time.sleep(a.sleep)
 
     wa = argparse.Namespace(dataset=a.dataset, stage=a.stage, experiment=a.unit,
+                            command_builder=prepared_command, result_verifier=verify_search,
                             max_units=a.max_units, one_stage=False, unit_timeout=a.unit_timeout)
     n_rows = 0
     while True:
@@ -309,17 +391,11 @@ def main(argv=None):
             L.load()
             found = L.scan_disk()
         L_mod.refresh_live_jobs(force=True)
+        L.set_remaining_wall(exp_worker.remaining_wall_s())
         with exp_worker.locked_patiently(L):
             if found:
                 L.apply_scan(found)
-            if a.unit and a.dataset:
-                row = L.row(a.dataset)
-                for s in row['stages']:
-                    u = s['units'].get(a.unit)
-                    if u and (u['status'] == 'failed' or (u['status'] == 'running' and not
-                                                         L_mod.job_alive(u.get('job'), u.get('heartbeat')))):
-                        L.reset_unit(a.dataset, a.unit, s['name'])
-            row_name = L.claim(job, host, a.dataset, mem_gb)
+            row_name = L.claim(job, host, a.dataset, mem_gb, a.stage, a.unit)
         if row_name is None:
             print('no dataset with runnable work for this job (the rest is held or done); done', flush=True)
             break
@@ -330,9 +406,11 @@ def main(argv=None):
             wa.max_units = exp_worker._DONE[0] + 1
         else:
             wa.max_units = a.max_units
-        exp_worker.work_row(L, row_name, job, host, mem_gb, wa)
-        with exp_worker.locked_patiently(L):
-            L.release(row_name, job)
+        try:
+            exp_worker.work_row(L, row_name, job, host, mem_gb, wa)
+        finally:
+            with exp_worker.locked_patiently(L):
+                L.release(row_name, job)
         if a.dataset or (a.max_units and exp_worker._DONE[0] >= a.max_units):
             break
     print(f'papers worker {job} finished: {n_rows} dataset(s), {exp_worker._DONE[0]} unit(s)', flush=True)

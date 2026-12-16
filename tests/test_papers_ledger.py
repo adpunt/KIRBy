@@ -3,7 +3,7 @@ on datasets whose models are not recorded, the run's own cache, the full
 search space switch, and worker processes draining a run.
 
 Run: python -m pytest tests/test_papers_ledger.py -q
-No experiment runs: unit commands are stubbed (KW_RUNNER_CMD=true).
+No experiment runs. Unit commands report synthetic search summaries.
 """
 import json
 import os
@@ -22,6 +22,7 @@ for p in (REPO / 'src', HERE, HERE / 'experiments'):
 
 from experiments.papers import ledger as PL   # noqa: E402
 from experiments.papers import plan as P      # noqa: E402
+from experiments.papers import pretraining_inputs as PI  # noqa: E402
 
 DS = ('herg_ki', 'logd')
 # All four search steps have a space and a pruning from her: the fourth got
@@ -208,13 +209,20 @@ def test_ok_needs_a_result_file(env):
     with L.locked():
         L.finish_unit('herg_ki', 'paper2', 'c02', 'ok', seconds=1, rc=0)
         assert stage(L, 'herg_ki', 'paper2')['units']['c02']['status'] == 'failed'
-    d = L.root / 'complexity' / 'c02_complexity_grid'
+    d = L.root / 'complexity' / 'c02_complexity_matching_grid'
     d.mkdir(parents=True)
-    (d / 'herg_ki.json').write_text(json.dumps({'result_status': 'ok'}))
-    with L.locked():
-        L.reset_unit('herg_ki', 'c02')
-        L.finish_unit('herg_ki', 'paper2', 'c02', 'ok', seconds=1, rc=0)
-        assert stage(L, 'herg_ki', 'paper2')['units']['c02']['status'] == 'ok'
+    from test_paper2_vector import c02
+    complete = c02('herg_ki')
+    folds = complete['per_fold']
+    for result, status in [({'result_status': 'ok'}, 'failed'),
+                           (dict(complete, dataset='logd'), 'failed'),
+                           (dict(complete, per_fold=folds[:-1]), 'failed'),
+                           (complete, 'ok')]:
+        (d / 'herg_ki.json').write_text(json.dumps(result))
+        with L.locked():
+            L.reset_unit('herg_ki', 'c02')
+            L.finish_unit('herg_ki', 'paper2', 'c02', 'ok', seconds=1, rc=0)
+            assert stage(L, 'herg_ki', 'paper2')['units']['c02']['status'] == status
 
 
 def test_progress_table(env):
@@ -266,7 +274,12 @@ def test_three_workers_drain_reps_and_searches(env):
     L = make(env)
     set_open(L, search_pruned=True, search_fast=True, search_full=True,
              search_reps_excluded=True)
-    e = dict(os.environ, KW_RUNNER_CMD='true', KIRBY_PAPERS_RUN=str(L.root))
+    from _papers_search_fixture import search_stub, write_scores
+    for ds in DS:
+        for step in SEARCH_STEPS_WITH_VALUES:
+            for i in range(5):
+                write_scores(L.root, ds, step.removeprefix('search_'), i)
+    e = dict(os.environ, KW_RUNNER_CMD=search_stub(L.root, DS), KIRBY_PAPERS_RUN=str(L.root))
     cmd = [sys.executable, str(REPO / 'tests/experiments/papers/worker.py'), '--no-sync']
     procs = [subprocess.Popen(cmd, env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
              for _ in range(3)]
@@ -337,6 +350,10 @@ def test_opening_paper2_runs_the_others_and_holds_it_until_named(env, monkeypatc
     assert not set(META_KEYS) & set(L.runnable_units(r, s))
     set_meta(L, datasets=['herg_ki'])
     L.settings()
+    assert 'paper2.meta_learners' in L.unit_hold_reason(r, s, 'meta_f0')
+    assert not set(META_KEYS) & set(L.runnable_units(r, s))
+    set_field(L, paper2=dict(L.settings()['paper2'], meta_learners=['ridge_a1']))
+    L.settings()
     assert L.unit_hold_reason(r, s, 'meta_f0') is None
     assert 'meta_f0' in L.runnable_units(r, s)
     other = L.state['rows']['logd']
@@ -348,6 +365,7 @@ def test_meta_learner_command_carries_every_setting(env):
     L = make(env)
     _ready_for_paper2(L)
     set_meta(L, net_sizes=['dnn_small'], datasets=['herg_ki'])
+    set_field(L, paper2=dict(L.settings()['paper2'], meta_learners=['ridge_a1']))
     argv, e, out = W.command_for('herg_ki', L.state['rows']['herg_ki'], 'paper2',
                                  'meta_f2', L.root)
     assert argv[1:3] == ['-u', str(HERE / 'experiments' / 'papers' / 'meta_learner_own_hybrids.py')]
@@ -355,6 +373,7 @@ def test_meta_learner_command_carries_every_setting(env):
     assert argv[argv.index('--inner-folds') + 1] == '5'
     assert argv[argv.index('--min-rows') + 1] == '500'
     assert argv[argv.index('--candidates') + 1].endswith('ngboost,dnn_small')
+    assert json.loads(e['KIRBY_PAPER2_META_LEARNERS']) == ['ridge_a1']
     assert e['KIRBY_SEARCH_SPACE'] == 'full'
     assert e['KIRBY_CACHE_DIR'].endswith('_full')
 
@@ -369,15 +388,28 @@ def test_other_paper2_units_keep_their_command(env):
 
 def test_meta_learner_ok_needs_its_result_file(env):
     L = make(env)
+    set_meta(L, datasets=['herg_ki'])
+    set_field(L, paper2=dict(L.settings()['paper2'], meta_learners=['ridge_a1']))
+    cfg = L.settings()['meta_learner']
     with L.locked():
         L.finish_unit('herg_ki', 'paper2', 'meta_f0', 'ok', seconds=1, rc=0)
         assert stage(L, 'herg_ki', 'paper2')['units']['meta_f0']['status'] == 'failed'
     f = L.root / P.META_DIR / 'herg_ki__meta_f0.json'
-    f.write_text(json.dumps({'result_status': 'skipped', 'reason': 'below min_rows'}))
-    with L.locked():
-        L.reset_unit('herg_ki', 'meta_f0')
-        L.finish_unit('herg_ki', 'paper2', 'meta_f0', 'ok', seconds=1, rc=0)
-        assert stage(L, 'herg_ki', 'paper2')['units']['meta_f0']['status'] == 'skipped'
+    skipped = dict(result_status='skipped', reason='below min_rows')
+    candidates = cfg['candidate_models'] + cfg['net_sizes']
+    from test_paper2_vector import meta_result
+    complete = meta_result('herg_ki', candidates)
+    for result, status in [(skipped, 'failed'),
+                           (dict(skipped, dataset='herg_ki', fold=1), 'failed'),
+                           (dict(skipped, dataset='herg_ki', fold=0), 'skipped'),
+                           (dict(complete, learners_requested=['equal_weights']), 'failed'),
+                           (dict(complete, top_models=candidates[:4]), 'failed'),
+                           (complete, 'ok')]:
+        f.write_text(json.dumps(result))
+        with L.locked():
+            L.reset_unit('herg_ki', 'meta_f0')
+            L.finish_unit('herg_ki', 'paper2', 'meta_f0', 'ok', seconds=1, rc=0)
+            assert stage(L, 'herg_ki', 'paper2')['units']['meta_f0']['status'] == status
 
 
 def test_extend_all_adds_the_units_to_an_older_run_and_keeps_settings(env):
@@ -428,9 +460,8 @@ def test_extend_writes_the_blocks_an_older_settings_file_has_no_entry_for(env):
         P.REPS_EXCLUDED_REPS)
     assert back['open'][f'search_{P.REPS_EXCLUDED_SEARCH}'] is False
     assert back['open'][P.PRETRAINING_STEP] is False
-    # The one setting that waits on her is still waiting.
-    for key in P.PRETRAINING_SETTINGS_UNDECIDED:
-        assert back['pretraining'][key] is None
+    for key, value in PI.defaults().items():
+        assert back['pretraining'][key] == value
     # The fourth search's units can now build an environment.
     PL.settings_env(back, P.REPS_EXCLUDED_SEARCH)
 
@@ -439,6 +470,7 @@ def test_extend_never_changes_a_value_the_settings_file_already_holds(env):
     L = make(env)
     sp = L.root / PL.SETTINGS_NAME
     st = json.loads(sp.read_text())
+    del st['pretraining']['molecule_lists']
     st['pretraining']['molecule_list'] = '/data/somewhere/her_list.smi'
     st['open'][P.PRETRAINING_STEP] = True
     st['searches'][P.REPS_EXCLUDED_SEARCH]['space'] = 'fast'
@@ -448,6 +480,8 @@ def test_extend_never_changes_a_value_the_settings_file_already_holds(env):
 
     back = json.loads(sp.read_text())
     assert back['pretraining']['molecule_list'] == '/data/somewhere/her_list.smi'
+    assert back['pretraining']['molecule_lists'] == {'chembl': None, 'chembl_zinc15': None}
+    assert 'molecule_lists.chembl' in PI.hold(back['pretraining'], 'chembl_activity')
     assert back['open'][P.PRETRAINING_STEP] is True
     assert back['searches'][P.REPS_EXCLUDED_SEARCH]['space'] == 'fast'
 
@@ -816,17 +850,31 @@ def set_pretraining(L, **kw):
     p.write_text(json.dumps(s))
 
 
-def test_a_pretraining_unit_waits_for_the_molecule_list(env, monkeypatch):
-    """The file of pretraining molecules is the one setting of the step with no
-    value from her (plan.PRETRAINING_SETTINGS_UNDECIDED), so every unit is held
-    by its own name rather than failed, and writing the file releases all twenty
-    at the next claim. What the network is trained to predict is no longer a
-    setting at all: it is in each unit's own name."""
+@pytest.fixture
+def synthetic_pretraining(env):
+    """Temporary inputs for command and hold checks only."""
+    paths = {}
+    for code in ('chembl', 'chembl_zinc15'):
+        path = env / f'{code}.smi'
+        path.write_text('C\n')
+        paths[code] = str(path)
+    return dict(molecule_lists=paths, standardize_features=False,
+                further_training=dict(learning_rate=0.01, batch_size=4, patience=2),
+                losses=dict(chembl_activity='mean_squared_error',
+                            rdkit_descriptors='mean_squared_error',
+                            rdkit_functional_groups='binary_cross_entropy'))
+
+
+def test_a_pretraining_unit_waits_for_the_molecule_list(env, monkeypatch, synthetic_pretraining):
+    """Only verified inputs and complete training settings release the units."""
     monkeypatch.setattr(P, 'models_recorded', lambda ds: True)
     L = make(env)
     pt = L.settings()['pretraining']
-    assert P.PRETRAINING_SETTINGS_UNDECIDED == ('molecule_list',)
-    assert pt['molecule_list'] is None and 'objective' not in pt
+    assert set(P.PRETRAINING_SETTINGS_UNDECIDED) == set(synthetic_pretraining)
+    assert pt['molecule_lists'] == {'chembl': None, 'chembl_zinc15': None}
+    assert pt['losses'] == dict.fromkeys(synthetic_pretraining['losses'])
+    assert pt['standardize_features'] is None and pt['further_training'] is None
+    assert 'objective' not in pt
     assert pt['fractions_hidden'] == [0.15, 0.30, 0.60]
     assert pt['model'] == 'dnn' and pt['hidden_sizes'] == [256, 128, 64]
     set_open(L, **{P.PRETRAINING_STEP: True})
@@ -836,10 +884,24 @@ def test_a_pretraining_unit_waits_for_the_molecule_list(env, monkeypatch):
         L.settings()
         row, s = L.row('herg_ki'), stage(L, 'herg_ki', P.PRETRAINING_STEP)
         assert L.hold_reason(row, s) is None
-        for key in ('chembl_activity__f0', 'hidden_features__f4'):
-            assert 'pretraining.molecule_list' in L.unit_hold_reason(row, s, key)
+        for objective, corpus in PI.CORPUS.items():
+            assert f'pretraining.molecule_lists.{corpus}' in L.unit_hold_reason(
+                row, s, f'{objective}__f0')
         assert L.runnable_units(row, s) == []
-    set_pretraining(L, molecule_list=str(env / 'molecules.smi'))
+    set_pretraining(L, molecule_lists=synthetic_pretraining['molecule_lists'])
+    L.settings()
+    assert 'standardize_features' in L.unit_hold_reason(row, s, 'hidden_features__f4')
+    set_pretraining(L, **synthetic_pretraining)
+    L.settings()
+    assert 'chembl.smi.build.json' in L.unit_hold_reason(row, s, 'chembl_activity__f0')
+    assert L.runnable_units(row, s) == []
+
+    def synthetic_manifest(path, objective):
+        assert str(path) == synthetic_pretraining['molecule_lists'][PI.CORPUS[objective]]
+        assert path.read_text() == 'C\n'
+        return dict(corpus=PI.CORPUS[objective])
+
+    monkeypatch.setattr(PI, 'manifest', synthetic_manifest)
     with L.locked():
         L.settings()
         row, s = L.row('herg_ki'), stage(L, 'herg_ki', P.PRETRAINING_STEP)
@@ -848,15 +910,14 @@ def test_a_pretraining_unit_waits_for_the_molecule_list(env, monkeypatch):
         assert len(L.runnable_units(row, s)) == 20
 
 
-def test_the_command_a_pretraining_unit_runs(env):
+def test_the_command_a_pretraining_unit_runs(env, synthetic_pretraining):
     """One dataset, one outer fold, the objective off the unit's own name, her
     molecule list and the three fractions of features hidden, in the fourth
     search's own cache. The script's own parser accepts exactly that argv."""
     from experiments.papers import worker as W
     from experiments.papers import pretraining as PT
     L = make(env)
-    molecules = str(env / 'molecules.smi')
-    set_pretraining(L, molecule_list=molecules)
+    set_pretraining(L, **synthetic_pretraining)
     row = L.state['rows']['herg_ki']
     argv, e, out = W.command_for('herg_ki', row, P.PRETRAINING_STEP,
                                  'hidden_features__f2', L.root)
@@ -867,20 +928,22 @@ def test_the_command_a_pretraining_unit_runs(env):
     a = PT.build_parser().parse_args(argv[3:])
     assert a.dataset == 'herg_ki' and a.fold == 2 and a.n_folds == 5
     assert a.objective == 'hidden_features' and a.model_name == 'dnn'
-    assert a.pretraining_molecules == molecules
+    assert a.pretraining_molecules == synthetic_pretraining['molecule_lists']['chembl']
+    assert a.training_options == dict(loss='hidden_entries_only', standardize_features=False,
+                                      further_training=synthetic_pretraining['further_training'])
     assert a.fractions_hidden == [0.15, 0.30, 0.60]
     assert a.hidden_sizes == [256, 128, 64]
     assert a.output == str(L.root / 'pretraining')
 
 
-def test_the_command_takes_the_objective_from_the_unit_name(env):
+def test_the_command_takes_the_objective_from_the_unit_name(env, synthetic_pretraining):
     """Each of the four objectives reaches the script as --objective, read off
     the unit's own name, with the fold of that same name. RUN_SETTINGS.json
     holds no objective for the step to read."""
     from experiments.papers import worker as W
     from experiments.papers import pretraining as PT
     L = make(env)
-    set_pretraining(L, molecule_list=str(env / 'molecules.smi'))
+    set_pretraining(L, **synthetic_pretraining)
     assert 'objective' not in L.settings()['pretraining']
     row = L.state['rows']['herg_ki']
     for objective in P.PRETRAINING_OBJECTIVES:
@@ -889,6 +952,25 @@ def test_the_command_takes_the_objective_from_the_unit_name(env):
         assert argv[argv.index('--objective') + 1] == objective
         a = PT.build_parser().parse_args(argv[3:])
         assert a.objective == objective and a.fold == 3
+        corpus = ('chembl' if objective in ('chembl_activity', 'hidden_features')
+                  else 'chembl_zinc15')
+        assert a.pretraining_molecules == synthetic_pretraining['molecule_lists'][corpus]
+        assert a.training_options['loss'] == synthetic_pretraining['losses'].get(
+            objective, 'hidden_entries_only')
+
+
+def test_pretraining_requires_its_own_completed_fold_before_launch(env, synthetic_pretraining):
+    from _papers_search_fixture import write_scores
+    from experiments.papers import worker as W
+    L = make(env)
+    set_pretraining(L, **synthetic_pretraining)
+    args = 'logd', L.row('logd'), P.PRETRAINING_STEP, 'hidden_features__f2', L.root
+    write_scores(L.root, 'logd', 'full', 2)
+    write_scores(L.root, 'logd', 'reps_excluded', 1)
+    with pytest.raises(FileNotFoundError):
+        W.prepared_command(*args)
+    write_scores(L.root, 'logd', 'reps_excluded', 2)
+    assert W.prepared_command(*args)[0] == W.command_for(*args)[0]
 
 
 def test_a_pretraining_unit_naming_an_unknown_objective_raises(env):
@@ -897,7 +979,6 @@ def test_a_pretraining_unit_naming_an_unknown_objective_raises(env):
     them before the objective moved into the name."""
     from experiments.papers import worker as W
     L = make(env)
-    set_pretraining(L, molecule_list=str(env / 'molecules.smi'))
     row = L.state['rows']['herg_ki']
     with pytest.raises(ValueError) as exc:
         W.command_for('herg_ki', row, P.PRETRAINING_STEP, 'graphmvp__f0', L.root)
@@ -992,6 +1073,7 @@ def test_extend_puts_an_added_step_at_its_place_in_the_plan(env):
 
 def test_paper3_coverage_and_dispatch(env):
     from experiments.papers.worker import command_for
+    from kirby.noise_spec import ALL_CLASSIFICATION_STRATEGIES
     L = make(env, P.PAPER3_DATASETS)
     assert len(P.PAPER3_DATASETS) == 30
     set_field(L, reduced_search_cutoff=0.1, experiments_search='pruned')
@@ -1000,9 +1082,16 @@ def test_paper3_coverage_and_dispatch(env):
         work = stage(L, ds, 'paper3')['units']
         assert set(P.PAPER3_EXPERIMENTS['similarity']) <= work.keys()
         assert ('cliff_sets' in work) == (r['domain'] == 'molecular')
-        condition = 'grouped_flip' if r['task_type'] == 'classification' else 'outlier_only_p05'
+        classification = r['task_type'] == 'classification'
+        conditions = set(ALL_CLASSIFICATION_STRATEGIES if classification else P.PAPER3_KIND_ORDER)
+        assert ('grouped_flip' if classification else 'outlier_only_p05') in conditions
+        if r['domain'] == 'antibody':
+            conditions -= {'grouped_shifted', 'grouped_flip'}
         for exp in P.PAPER3_FULL_GRID_NOISE:
-            assert f'{exp}__{condition}' in work
+            expected = set() if classification and exp in ('n46', 'n47') else conditions
+            assert {key.split('__', 1)[1] for key in work
+                    if key.startswith(exp + '__')} == expected
+        assert ('n46' in work) == (not classification)
         argv, _, out = command_for(ds, r, 'paper3', 's09', L.root)
         assert Path(argv[2]).exists() and out == L.root / 'similarity'
         assert L.deps_state(r, stage(L, ds, 'paper3'), 's09') == 'waiting'
@@ -1029,6 +1118,10 @@ def test_paper3_checkpoint_and_smoke(env):
         assert stage(smoke, ds, P.NOISE_REST_STEP) is None
         close_step(smoke, ds, 'reps')
         close_step(smoke, ds, 'search_pruned')
+        # This dispatch-only check never opens the scores.
+        db = Path(PL.search_cache(smoke.settings(), 'pruned')) / 'result_db'
+        db.mkdir(exist_ok=True)
+        (db / f'{ds}__ocv5f0s42.db').touch()
     smoke.row('herg')['priority'] = -10
     first = smoke.claim('test', 'host')
     assert first in P.CHECKPOINT
@@ -1045,6 +1138,11 @@ def test_paper3_checkpoint_and_smoke(env):
         for k, u in stage(smoke, ds, 'paper3')['units'].items():
             if k.startswith('n'):
                 u.update(status='ok')
+    assert not smoke.checkpoint_ready()
+    for ds in P.CHECKPOINT:
+        for k, u in stage(smoke, ds, 'paper3')['units'].items():
+            if k.split('__')[0] in P.PAPER3_FULL_GRID_NOISE:
+                u.update(verified_fold0=True)
     assert smoke.checkpoint_ready()
     assert smoke.claim('test2', 'host') == 'herg'
 
@@ -1067,18 +1165,38 @@ def test_comparison_refuses_incomplete_outputs(env):
     L = make(env, P.CHECKPOINT)
     name = 'cross:hybrid_metric_scores'
     exp = 'hybrid_metric_scores'
-    set_field(L, paper3={'metric_folds': 5})
+    config = env / 'coefficients.json'
+    config.write_text(json.dumps(dict(coefficients=['cosine'])))
+    set_field(L, paper3=dict(metric_folds=5, metric_repetitions=1, cliff_settings=str(config)))
+    L.settings()
     output = P.result_file(L.root, 'paper3', name, exp)
     output.parent.mkdir()
-    output.write_text('{"dataset":"qm9","fold":0}\n')
+    records = []
+    for ds in P.CHECKPOINT:
+        output.with_name(ds + '__counts.json').write_text(json.dumps(
+            {str(i): dict(hybrids=1, single=0) for i in range(5)}))
+        for i in range(5):
+            base = dict(dataset=ds, fold=i, hybrid='hybrid', coefficient='cosine',
+                        n_training_molecules=80, n_features=4, feature_kind='continuous',
+                        metrics_that_raised=None, provenance_single=False)
+            records.append(dict(base, noise_condition=None, noise_level=None, repetition=None,
+                                knn_rho=.5, knn_neg_rmse=-1., modi=.5, patterson=-1.,
+                                cliff_auroc=.7, n_cliffs=8, violation_neg=-.2, bedroc=.8,
+                                diag_ecfp_agreement=.6))
+            for condition in ('gaussian', 'outliers'):
+                full = condition == 'gaussian'
+                records.append(dict(base, noise_condition=condition, noise_level=1., repetition=0,
+                                    noise_detect_auroc=float('nan') if full else .7,
+                                    noise_detect_defined=not full, corrupted_molecules=80 if full else 4,
+                                    noise_recovery=.2, noise_recovery_defined=True))
     with L.locked():
-        L.finish_unit(name, 'paper3', exp, 'ok')
         work = stage(L, name, 'paper3')['units'][exp]
-        assert work['status'] == 'failed' and 'missing scores' in work['error']
-        output.write_text(''.join(json.dumps({'dataset': ds, 'fold': i}) + '\n'
-                                  for ds in P.CHECKPOINT for i in range(5)))
-        L.finish_unit(name, 'paper3', exp, 'ok')
-        assert work['status'] == 'ok'
+        for subset, expected in [(records[:1], 'failed'), (records[:-1], 'failed'), (records, 'ok')]:
+            output.write_text(''.join(json.dumps(s) + '\n' for s in subset))
+            L.finish_unit(name, 'paper3', exp, 'ok')
+            assert work['status'] == expected, work['error']
+            if expected == 'failed':
+                assert 'missing scores' in work['error']
 
 
 def test_review_ignores_older_work_and_other_folds(env):
@@ -1096,7 +1214,9 @@ def test_review_ignores_older_work_and_other_folds(env):
     current = dict(old, level=1)
     (d / 'logd__gaussian__x__paper3_20261216_v2.rows.jsonl').write_text(
         json.dumps(current) + '\n' + json.dumps(dict(current, fold=1)))
-    assert list(current_scores(L.root)) == [current]
+    with pytest.raises(ValueError, match='incomplete'):
+        list(current_scores(L.root))
+    assert list(current_scores(L.root, strict=False)) == [current]
 
 
 def test_requested_cleanup_runs_have_independent_outputs(env, monkeypatch):
@@ -1140,7 +1260,8 @@ def test_smoke_report_uses_original_metric(env):
     (d / 'logd__gaussian__test.rows.jsonl').write_text(
         '{"fold":0,"metric":"rmse","score_D":1.2,"score_Dprime":1.4}')
     with S.locked():
-        S.finish_unit('logd', 'paper3', 'n44__gaussian', 'ok', seconds=2)
+        stage(S, 'logd', 'paper3')['units']['n44__gaussian'].update(
+            status='ok', seconds=2., verified_fold0=True)
     result = next(r for r in report(S.root) if r[0] == 'logd' and r[2] == 'n44__gaussian')
     assert result[3:] == ('ok', 2., 'rmse', 1.2, 1.4)
 
@@ -1207,6 +1328,7 @@ def test_moleculeace_build_restarts_after_incomplete_file(env, monkeypatch):
 
 
 def test_smoke_detects_refused_moleculeace_hybrids(env):
+    from experiments.papers.paper3_results import MOLECULEACE_TARGETS
     L = make(env)
     set_field(L, experiments_search='pruned')
     S = PL.make_smoke(L.root, env / 'smoke')
@@ -1214,14 +1336,21 @@ def test_smoke_detects_refused_moleculeace_hybrids(env):
     name = 'cross:' + key
     out = P.result_file(S.root, 'paper3', name, key)
     out.parent.mkdir(exist_ok=True)
-    targets = [dict(target=str(i), per_fold=[dict(fold=0, representations=['hybrid'])])
-               for i in range(30)]
+    targets = [dict(target=target, rows=[dict(fold=0, definition_scope='per_fold')],
+                    per_fold=[dict(fold=0, definition_scope='per_fold',
+                                   representations=['hybrid'], n_definitions=1)])
+               for target in sorted(MOLECULEACE_TARGETS)]
+    result = dict(n_targets=30, per_target=targets, gap_comparison='>=',
+                  definition_scopes_run=['per_fold'])
     targets[-1]['per_fold'][0]['hybrids_refused'] = {'bits': 'no search'}
     with S.locked():
         for expected in ('failed', 'ok'):
-            out.write_text(json.dumps(dict(n_targets=30, per_target=targets)))
+            out.write_text(json.dumps(result))
             S.finish_unit(name, 'paper3', key, 'ok')
-            assert stage(S, name, 'paper3')['units'][key]['status'] == expected
+            unit = stage(S, name, 'paper3')['units'][key]
+            assert unit['status'] == expected, unit['error']
+            if expected == 'failed':
+                assert 'Incomplete MoleculeACE agreement' in unit['error']
             targets[-1]['per_fold'][0]['hybrids_refused'] = {}
 
 
@@ -1246,13 +1375,26 @@ def test_reduced_waits_for_clean_pruned_folds(env, monkeypatch):
     key = 'n44__gaussian'
     def reason():
         return L.unit_hold_reason(row, stage(L, 'logd', 'paper3'), key)
-    assert 'cutoff' in reason()
-    set_field(L, reduced_search_cutoff=0)
-    L.settings()
+    assert 'waiting' in reason()
     close_step(L, 'logd', 'search_full')
     assert 'waiting' in reason()
     close_step(L, 'logd', 'search_pruned')
+    assert 'waiting for standard pruned scores' in reason()
+    from test_reduced_search import store
+    from experiments.papers.worker import prepared_command
+    cache = Path(PL.search_cache(L.settings(), 'pruned'))
+    monkeypatch.setenv('KIRBY_SEARCH_SPACE','full')
+    for i in range(5):
+        store(cache, i)
     assert reason() is None
+    with L.locked():
+        close_step(L, 'logd', 'search_pruned')
+    _, prepared, _ = prepared_command('logd', L.row('logd'), 'paper3', key, L.root)
+    record_id = json.loads(prepared['KIRBY_REDUCED_SEARCH'])['records']['logd']
+    saved, = (cache / 'reduced_search').glob('logd__*.json')
+    record = json.loads(saved.read_text())
+    assert record['id'] == record_id and len(record['folds']) == 5
+    assert record['lists']['importance_methods'] == ['deeplift','treeshap']
     stage(L, 'logd', 'search_pruned')['units']['search_f2']['status'] = 'skipped'
     assert 'waiting' in reason()
     monkeypatch.setenv('KIRBY_REDUCED_SEARCH', 'stale')
@@ -1260,5 +1402,8 @@ def test_reduced_waits_for_clean_pruned_folds(env, monkeypatch):
     assert 'KIRBY_REDUCED_SEARCH' not in clean
     assert clean['KIRBY_SEARCH_PRUNING'] == 'calibrated'
     _, reduced, _ = command_for('logd', row, 'paper3', key, L.root)
-    assert json.loads(reduced['KIRBY_REDUCED_SEARCH'])['cache'] == clean['KIRBY_CACHE_DIR']
+    request = json.loads(reduced['KIRBY_REDUCED_SEARCH'])
+    assert request['cache'] == clean['KIRBY_CACHE_DIR']
+    assert request['rule'] == 'conditional_3_v1' and 'cutoff' not in request
+    assert request['folds'] == list(range(5))
     assert reduced['KIRBY_SEARCH_PRUNING'] == 'none'

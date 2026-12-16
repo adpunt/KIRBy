@@ -1,87 +1,135 @@
-# Running Papers 2 and 3 on the server: one job script, one ledger
+# Papers 2 and 3 on the server
 
-Since 2026-11-03. Built on the same ledger code as the screening ledger (`SCREEN.md`):
-`tests/experiments/orchestrate/ledger.py`. A job takes the next dataset that has work and is
-not held, runs one unit at a time, records each one, and moves on. Queued jobs and sruns
-record into the same file.
+See [the server environment](SERVER_ENVIRONMENT.md) and [the two ledgers](RUN_BOTH_LEDGERS.md) before submission.
+The [plan](../../experiments/papers/plan.py) uses separate labels, folds, searches, blueprints, results and attempts for each prediction task.
 
-The day-to-day commands for this ledger and the screening ledger are in `RUN_BOTH_LEDGERS.md`.
+Paper 2 has 39 vector prediction tasks.
+Paper 3 shares 30 of those prediction tasks.
+QM9 has 3 prediction tasks. Adams has 2 prediction tasks.
+MoleculeACE adds 30 benchmark tasks across 29 target identifiers.
+CHEMBL237 has separate Ki and EC50 results.
+The MoleculeACE comparison uses supplied flags.
+The 30 benchmark tasks have no KIRBy search units in this plan.
 
-The old experiments ledger (run_2026_10_06) is no longer run. c07 and c15 were in its plan.
-Paper 2 is written from their results that already exist; neither is rerun (`PAPER_2_OUTLINE.md`).
+Per-series and per-time-step experiments await model lists, importance methods and finalized datasets.
+The [importance comparison](../../experiments/framework/F44.md) runs separately.
+The [Paper 2 outline](../../../PAPER_2_OUTLINE.md) uses the existing c07 and c15 results.
 
 ## Files in the run folder
 
-| file | what |
+| File | Contents |
 |---|---|
-| `RUN_SETTINGS.json` | every setting the run depends on, and the gate. Written by `init` and rewritten by `replan`; otherwise only you edit it |
-| `ledger.json` | the state; every change goes through a lock on `ledger.lock` |
-| `PAPERS.md` | the document: one row per dataset. Each step shows units `ok` out of units planned, then any running and failed counts, and the time summed over its units. "(held)" follows when the whole step is held and not finished. Why a step is held is in the last column. A unit held on its own, such as a meta-learner unit or an activity-cliff unit waiting for a setting in `CLIFF_SETTINGS.json`, does not add "(held)" to its step. A step with no units, or one missing from a run started before it existed, shows "–". A skipped unit is not counted as `ok`. `ledger.py progress` adds skipped units to the `ok` units in each step's count, so only its per-step counts can differ from the `ok` counts in the run's `PAPERS.md` |
-| `events.jsonl` | one line per change |
-| `logs/<dataset>__<step>__<unit>.log` | each unit's output |
-| `cache/` | this run's own `KIRBY_CACHE_DIR` (below) |
-| `complexity/ similarity/ noise/ cliffs/ meta_learner/ pretraining/` | the experiments' result files |
+| `RUN_SETTINGS.json` | Steps open for work, search settings and experiment inputs |
+| `ledger.json` | Unit states and claims. Writes use `ledger.lock` |
+| `PAPERS.md` | Progress, holds, elapsed hours and failed units |
+| `events.jsonl` | Changes to the ledger |
+| `logs/<task>__<step>__<unit>.log` | Unit output |
+| `cache/` | Representations and downloaded data |
+| `complexity/`, `similarity/`, `noise/`, `noise_rest/`, `cliffs/`, `comparisons/`, `meta_learner/`, `pretraining/` | Experiment results |
 
-`tests/results/CURRENT_PAPERS` names the live run. The old `CURRENT_RUN` and the screen's
-`CURRENT_SCREEN` are never read or written.
+`tests/results/CURRENT_PAPERS` names the live run.
+Use `ledger.py extend --all` to update an existing plan.
+The [audit](../../experiments/papers/audit.py) reads the ledger without changing the run.
+`ledger.py audit --verify` checks the plan and saved outputs for completed units.
+Representation builds have no result file.
+The audit reports skipped units separately.
 
 ## The caches
 
-Each of the four search steps has its own cache and starts with an empty score store, so no search step reuses another step's scores. The four caches are
-`<run>/cache_pruned`, `<run>/cache_fast`, `<run>/cache_full` and `<run>/cache_reps_excluded`. The hours recorded for one fold cover every search the step runs on that fold, together. `<run>/cache` is what the
-representation step uses.
-- **These start empty in each:** search results (`result_db`, `searches`), baselines, fold
-  scores and checkpoints. The list is `FRESH_CACHE_ENTRIES` in `tests/experiments/papers/ledger.py`.
-- **These are links into the thesis cache** (`/data/stat-ecr/scat9264/.cache/kirby`):
-  representation files and downloaded data.
-- **These are not linked at all:** patient data, and leftovers no search reads (old checkpoints
-  at the top of the cache, stale or trashed copies).
-- **The thesis results are never touched.** The one write that reaches the thesis cache is a
-  representation build adding a file that was missing.
+Each search uses a separate cache with an initially empty score store.
+The directories are `cache_pruned`, `cache_fast`, `cache_full` and `cache_reps_excluded` inside the run.
+The elapsed hours per search unit cover all applicable searches for one prediction task and outer fold.
 
-## Steps per dataset, in order
+- The representation step uses `<run>/cache`.
+- Each new search cache starts without search results, baselines, fold scores or checkpoints.
+- The live run shares representation files and downloaded data with the thesis cache.
+- Representation builds can add missing files to the shared representation cache.
+- An isolated worker check keeps new files in the isolated run. Existing search scores stay in their original directories.
 
-| step | a unit is | starts when |
+## Steps and prerequisites
+
+| Step | Work per prediction task | Prerequisites |
 |---|---|---|
-| reps | `tests/precompute_reps.py DATASET --include-augmentation`: builds the missing representation files and checks the rest | at once |
-| search_pruned | one outer fold, full search space, calibrated pruning | reps finished without failure, the step is open, and the dataset's two models are recorded |
-| search_fast | one outer fold, the engine's fast tier | same |
-| search_full | one outer fold, full search space, no pruning | same |
-| search_reps_excluded | one outer fold, with mordred, graph_kernel and dimenetpp left out of the candidate representations (Adelaide, 2026-12-15). It runs the full search space with no pruning (Adelaide, 2026-12-16), the two values `search_full` runs, so the only difference between the two searches is those three names | same |
-| paper2 | one experiment of the Paper 2 run list. The meta-learner has one unit per outer fold, `meta_f0` to `meta_f4`, each also held until the dataset is named (below) | the step is open, `experiments_search` is set, and that search's folds are ok on the dataset |
-| paper3 | one experiment (or experiment x noise condition) of the Paper 3 run list, or one unit of the activity-cliff study (the `cliffs` category, `PAPER3_EXPERIMENTS` in `tests/experiments/papers/plan.py`). Cliff units run on molecular and antibody datasets only. The noise grid (n43 to n47) runs fold 0 only here | same |
-| pretraining | one outer fold, `pretraining_f0` to `pretraining_f4`, each writing one result file in `pretraining/`. A unit takes that fold's blueprint from `search_reps_excluded`, applies it to that fold's training molecules to get the stored feature choice, builds those same features on the pretraining molecules, pretrains a DNN at each of the three fractions of features hidden (0.15, 0.30, 0.60), and scores that fold's held-out molecules twice: with the pretrained weights and no further training, and with those weights trained further. It waits for `search_reps_excluded`'s folds on the same dataset rather than for the search `experiments_search` names. Each unit is also held while `pretraining.objective` or `pretraining.molecule_list` is null in the settings file | the step is open, that search's folds are ok on the dataset, and both of those settings have a value |
-| paper3_noise_rest | folds 1 to 4 of the same noise grid units (n43 to n47), written to `noise_rest/` | no other unit of any dataset can start: these wait at the back of the queue (below) |
+| `reps` | Build missing representations, including augmentation, and check existing files | Task on the run list |
+| `search_pruned` | Full search space with calibrated pruning, one unit per outer fold | Successful representations and registered models |
+| `search_fast` | Fast tier, one unit per outer fold | Same |
+| `search_full` | Full search space without pruning, one unit per outer fold | Same |
+| `search_reps_excluded` | Full search space without pruning, omitting `mordred`, `graph_kernel` and `dimenetpp` | Same, limited to 11 pretraining tasks |
+| `paper2` | Vector experiments, comparisons and one meta-learner unit per outer fold | All 5 selected search folds and applicable settings |
+| `pretraining` | One unit per objective and outer fold | All 5 `search_reps_excluded` folds and verified inputs |
+| `paper3` | Similarity, small-molecule activity cliffs, comparisons and noise fold 0 | Selected search folds and applicable settings |
+| `paper3_noise_rest` | Noise folds 1 to 4 in `noise_rest/` | Verified fold 0 and queue conditions below |
 
-**Not in the ledger.** c03, s09 and every OPIG script on the two run lists have no unit. They
-read several datasets, and `tests/experiments/papers/plan.py` marks them "not planned yet". So
-no job runs them. The OPIG scripts are:
-- Paper 2: opig_blueprint_transfer, opig_cgr_comparison, opig_generator_scoring_swap,
-  opig_modnet_feature_scores, opig_scaffold_hybrid, opig_shared_vectors_census,
-  opig_shared_vectors_remedy, opig_trastuzumab_enrichment.
-- Paper 3: opig_activity_cliff_qsar, opig_moleculeace_cliff_check.
+Each step after `reps` also needs an open gate.
+The later noise folds use the `paper3` gate.
+Read `experiments_search` in the current settings before opening either paper.
+The reduced search requires `experiments_search` set to `pruned`.
+The reduced search requires the standard pruned search for every expected fold.
+The [reduced search settings](../../../PAPER3_IMPLEMENTATION/clean_cutoffs.md) apply separately from the noise review.
 
-**The noise grid runs fold 0 first, then the queue shifts.** Your words, 2026-12-14: "after 1 fold
-run of the noise grid its paused and I have to make additional cuts", and "you don't need a formal
-pause, just after fold 0 the queue gets shifted". In the paper3 step, the noise grid units (n43 to
-n47) run fold 0 only, into `noise/`. Folds 1 to 4 of the same units are the `paper3_noise_rest`
-step. Its units start only when no dataset has any other unit a job could start, so they sit at the
-back of the queue. There is nothing to open. You make the cuts on the fold-0 results while that
-queue drains: at about 60% of fold-0 results ("maybe when 60% of the results are in for fold 0 we
-make the decisions"), with fold 0 in on the four datasets of the similarity comparison (agreed
-2026-12-14). The cuts go into the grid code before folds 1 to 4 start, so those folds run only what
-is left. How the cuts are made: `NOISE_GRID_CUT_WALKTHROUGH.md`, "the pause in the ledger". Folds 1
-to 4 go to `noise_rest/`, so fold 0's files are never overwritten.
+### Verify the reduced search on ARC
 
-**The noise grid.** It follows `PAPER_3_NOISE_EXPERIMENTS.md` (Adelaide, 2026-11-04). In the experiment that pairs every
-detector with every cleanup (n44), the standard cleanup run has no Cliff put-back, Random put-back, shuffled cleanup results or shuffled detector scores. The variant cleanups run adds those checks only for the results you choose. It starts only when `KIRBY_N44_SECOND_RUN` names a JSON file listing those results. The same file must give `cliff_definitions`: "all" or a list of definition keys. Nothing in this ledger sets that variable. A worker passes its shell environment on to each unit it starts. So if the variable is exported in a job, every n44 unit that job runs is a variant cleanups run and writes `__second_run` files.
+Adelaide wrote “Verify the integration on ARC once all standard pruned folds are complete.”
+Use the current code in an allocated CPU session after the [queue check](SERVER_ENVIRONMENT.md#checking-partitions-and-start-times).
+The command needs the Papers run with all 39 vector prediction tasks and 5 outer folds.
+The progress report at commit `e3a50327` showed 85 of 195 standard pruned folds complete.
+The verification command requires the newer ledger code.
 
-A search unit runs `orchestrate/search_unit.py DATASET --fold k`, which runs the three kinds
-of search the experiments read back: the general search, the kNN search and
-the similarity search.
+```bash
+python3 tests/experiments/papers/ledger.py audit --verify-reduced
+```
 
-**What the general search in each search step holds** (`decided_grid.full_space_lists`, `fast_space_lists`). The similarity search in the same step is called with these lists too (`tier='general'`). The dataset's
-two models come from DECISIONS.md through `decided_grid.json`; nothing else is read from that file.
+The check reads the ledger first.
+If any standard pruned fold is unfinished, the check reports the count and stops before opening any search file.
+After all 195 folds finish, the check verifies each database, prediction task, model, metric and budget.
+The check rebuilds the approved conditional expansion up to 3 configurations in memory and compares any existing record.
+The check verifies the worker requests for fold 0, later folds, applicable cliff work and the comparison across the 4 representative tasks.
+No models run, no units start and no files in the run change.
+Preserve all databases on any error.
+The check neither opens the Paper 3 gate nor changes the noise review.
+
+Paper 3 includes `s09` after `s02`, `s05`, `s08` and `s10`.
+The ChEMBL comparison requires D2, Factor Xa and Mpro.
+The MoleculeACE comparison requires all 30 main Paper 3 tasks in the plan.
+The comparison of hybrid metrics needs the 4 representative tasks.
+The isolated Paper 3 check includes the MoleculeACE build, agreement, cliff model and classifier sweep.
+
+### Noise fold 0 and queue order
+
+Adelaide wrote “you don't need a formal pause, just after fold 0 the queue gets shifted”.
+The standard runs of `n43` to `n47` write fold 0 to `noise/`.
+The [16 December decision](../../../PAPER3_IMPLEMENTATION/02_her_decisions.md) replaces the earlier percentage with 4 representative prediction tasks.
+The ledger announces the review once every standard fold 0 result for those tasks passes verification.
+Other prediction tasks with the least progress on Paper 3 then take priority.
+Use [review_fold0.py](../../experiments/papers/review_fold0.py) with the [walkthrough](../../../NOISE_GRID_CUT_WALKTHROUGH.md).
+Neither isolated run supplies results for the review.
+Adelaide chooses the cuts.
+
+Folds 1 to 4 wait for verified fold 0 results on hERG Ki, Caco-2, QM9 gap and LogD.
+Each later unit also waits for the matching verified fold 0 result on the same task.
+Later noise folds, the search with 3 representations excluded and pretraining all wait behind other runnable work.
+The queue can reach later folds before a review finishes.
+
+The standard cleanup run of `n44` precedes the corresponding variant cleanups.
+Use `paper3.cutoff_sweep` for selected cutoff settings and `paper3.variant_cleanups` for the path to the selected comparisons.
+Run `ledger.py extend --all` after changing either selection.
+The plan records the selection in the unit name and result path.
+Earlier shell variables cannot activate a second run.
+
+### Searches
+
+A search unit runs `orchestrate/search_unit.py DATASET --fold k`.
+The unit covers applicable general, kNN and similarity searches.
+The registered models come from `decided_grid.json`.
+The worker requires the latest attempt to finish with every registered model and no failed model.
+The worker and audit both read the general search database for the requested prediction task and outer fold.
+Both checks require finite scores at every budget in the prediction task's metric.
+Scores with different labels, groups, training folds or representations cannot complete one search.
+The fourth search also checks the representation names against the exclusions.
+An active SQLite journal prevents verification. Preserve the database and check again after the writer finishes.
+The kNN check requires all 6 kNN budgets.
+The similarity check requires all 8 budgets where the similarity objective is defined.
+The [dataset rules](../../experiments/dataset_policy.py) identify the tasks with undefined similarity.
 
 | setting | full and pruned | fast |
 |---|---|---|
@@ -91,117 +139,108 @@ two models come from DECISIONS.md through `decided_grid.json`; nothing else is r
 | internal evaluators | match, rf, lightgbm, dnn | same |
 | representation counts | 2, 3, 5, all | 3, all |
 
-The kNN search runs budgets of 10 to 500 features in the `search_pruned`, `search_fast`, `search_full` and `search_reps_excluded` steps, with knn as its only downstream model and its only internal evaluator.
+The kNN search uses 10, 25, 50, 100, 250 and 500 features.
+The sole downstream model and internal evaluator are both kNN.
+Pruning records under `cache_pruned/searches/` list the settings dropped, the voting folds and the configuration counts before and after pruning.
 
-What pruning dropped, the folds it voted on, and the configurations before and after are in
-`cache_pruned/searches/<search name>.pruning.json`.
+Adelaide chose the full search space with adaptive pruning on 2 November 2026.
+The full and pruned searches start with the same settings.
+The fast search uses the fast tier.
+The fourth search uses the full space without pruning and excludes 3 representations.
 
-**Why the full space, not the search grid.** "Every dataset searches the full space, with
-adaptive pruning on" (Adelaide, 2026-11-02). The search grid in `decided_grid.json` was cut by
-hand per dataset. It cuts five settings: budgets, importance methods, allocation methods, internal
-evaluators and representation counts. Two datasets cut differently differ in several ways at
-once, so they cannot be compared. Pruning does not fix that. It drops settings only after folds 0
-and 1 are scored. What a search starts from must be the same on every dataset.
+## Settings and holds
 
-"Adaptive pruning is not being re-tuned now (Adelaide, 2026-11-01). She will check at the Step 3
-gate that it works as intended." In this ledger that gate is the choice of `experiments_search`.
+The worker reads `RUN_SETTINGS.json` at each claim.
+Naming a unit preserves the same gates, prerequisites and attempt limits.
+`future_work` holds unfinished tasks.
+Missing model lists, failed representations and missing settings can also hold work.
+Use `ledger.py audit` to see the reasons.
 
-## The gate and the holds
+For Paper 3, check `paper3.cliff_experiments` and the [cliff settings](../../experiments/cliffs/CLIFF_SETTINGS.json).
+The hybrid metric comparison needs `metric_folds` and `metric_repetitions`.
+`s05` needs `s05_selection` and, for equal weighting, `s05_options`.
+`s10` needs `importance_exponent` and `weight_convention`.
 
-`RUN_SETTINGS.json` has an `open` block with one entry per step past reps. A step that is not
-open never starts, on any dataset, even when named by hand with `--unit`. Set one to `true` and
-the next claim starts it; nothing has to be restarted. `experiments_search` is `pruned`, `fast`
-or `full`: the search the experiments read, chosen once you have compared them.
+For Paper 2, check `paper2.c16_sweeps`, `paper2.c21_admission` and `paper2.census_tasks`.
+The census runs only on named unfinished prediction tasks.
+The scaffold comparison covers both Koenig and both Adams tasks.
+The shared vector remedy covers hERG Ki, Caco-2 and LogD.
 
-`future_work` lists datasets taken out at the gate. Their units not yet ok are held, not deleted.
+### Meta-learner over models with their own hybrids
 
-A dataset with no row in `decided_grid.json` is held at every step after reps, because its two
-models are not recorded. Rebuild the file (`python tests/experiments/build_decided_grid.py`) and
-the next claim releases it. A dataset whose representation build failed for good is also held.
+Read c02 scores and hours before choosing prediction tasks.
 
-Some activity-cliff units also wait for settings in `tests/experiments/cliffs/CLIFF_SETTINGS.json`.
-Such a unit is held until every setting it needs has a value there. Writing the file releases it
-at the next claim.
+```bash
+python tests/experiments/papers/meta_learner_summary.py --c02
+```
 
-## The meta-learner in the paper2 step
+`meta_learner.datasets` names the chosen prediction tasks.
+`paper2.meta_learners` names the methods to compare.
+A task needs at least 500 samples and 5 feasible inner folds.
+The Adams tasks have only 4 training groups.
 
-Paper 2's meta-learner over models with their own hybrids, `tests/experiments/papers/meta_learner_own_hybrids.py`.
-Opening paper2 does not start it: its units also wait for the `meta_learner` block in
-`RUN_SETTINGS.json`, and run only on datasets you name there.
+The [experiment](../../experiments/papers/meta_learner_own_hybrids.py) searches 9 candidate models.
+The 7 base models are RF, DNN, LightGBM, SVM, GP, XGBoost and NGBoost.
+The 2 additional networks use hidden sizes of 64 and 32 units, or 512, 256 and 128 units.
+Each outer fold selects exactly 5 models from the training samples.
+Registered models read the ledger search.
+Each additional model uses a separate search.
 
-| key | what | starts as |
-|---|---|---|
-| `datasets` | the datasets it runs on, chosen from results and runtime | empty |
-| `candidate_models` | every model searched, per outer fold; the top 5 are taken on the fold's training samples | rf, dnn, lightgbm, svm, gp, xgboost, ngboost |
-| `net_sizes` | nets added to the candidates: `dnn_small` is (64, 32), `dnn_wide` is (512, 256, 128) | both |
-| `inner_folds` | folds inside the training folds, for the predictions the meta-learner trains on; every fit uses the model's one fixed feature set | 5 |
-| `min_rows` | a named dataset with fewer samples writes a skipped result and fits nothing | 500 |
+Results go to `meta_learner/<task>__meta_f<fold>.json`.
+The adjacent `.predictions/` folder holds predictions for restarts.
+The [summary](../../experiments/papers/meta_learner_summary.py) compares the held-out scores with c11.
 
-Add a name to `datasets` and the next claim starts it; nothing has to be restarted. To time one
-fold before committing to a dataset, name it, then run
-`python tests/experiments/papers/worker.py --dataset herg_ki --unit meta_f0`. The unit's hours are
-printed by `python tests/experiments/papers/ledger.py show herg_ki`, and each candidate's search seconds are in its result file.
+```bash
+python tests/experiments/papers/meta_learner_summary.py
+```
 
-Because a dataset you do not name keeps these units held, the paper2 step in its row of `PAPERS.md` never shows all units
-`ok`. It stays at least 5 units short of the units planned, and that is not a failure.
+## Pretraining
 
-Read the comparison with `python tests/experiments/papers/meta_learner_summary.py`: one line per dataset
-and outer fold. Choose datasets from c02's results and the search hours.
+The [plan](../../experiments/papers/plan.py) has 220 units across 11 prediction tasks, 4 objectives and 5 outer folds.
+Each unit uses the DNN blueprint from the same task and fold of `search_reps_excluded`.
+The DNN has hidden sizes of 256, 128 and 64 units.
+Every unit runs all 3 fractions of features hidden, 15%, 30% and 60%.
 
-Results: `<run>/meta_learner/<dataset>__meta_f<k>.json`: each candidate's search score and seconds,
-the top models, each model's held-out score, and for every meta-learner its held-out score and its
-cross-validated score on the training samples. The one that counts has the best cross-validated score on the training folds. Predictions
-are in `<dataset>__meta_f<k>.predictions/`, so a killed job resumes, and adding a meta-learner fits
-no downstream model again (reset the unit to rerun it).
+| Field under `pretraining.molecule_lists` | Molecules after exclusions | Objectives |
+|---|---:|---|
+| `chembl` | 2,084,472 | `chembl_activity`, `hidden_features` |
+| `chembl_zinc15` | 11,000,000 | `rdkit_descriptors`, `rdkit_functional_groups` |
 
-Candidates outside the dataset's two recorded models have their own search files, named
-`meta_<model>`, so they do not overwrite the two-model search the experiments read. The two recorded
-models read the ledger's search. Under `pruned`, each extra candidate's pruning votes on that model
-alone, while the two recorded models' pruning voted on both.
+The [builder](../../../scripts/build_pretraining_molecule_list.py) checks the exclusion list across all 11 tasks.
+Each molecule list needs the matching `.build.json` file.
+The activity objective also requires matching `.pActivity` labels in molecule order.
+The [input checks](../../experiments/papers/pretraining_inputs.py) compare file hashes before a claim.
 
-A run started before 2026-11-05 has none of this. `ledger.py extend --all` adds the units to its
-paper2 step and changes no setting and no finished unit. Then add the `meta_learner` block to that
-run's `RUN_SETTINGS.json` by hand. Do not use `replan` for this: it closes every step past reps.
+Set `pretraining.losses` for each objective except `hidden_features`.
+The hidden feature objective scores hidden entries only.
+`pretraining.standardize_features` needs an explicit boolean.
+`pretraining.further_training` needs `learning_rate`, `batch_size` and `patience`.
+Missing settings hold the affected units.
 
-## The pretraining step
+Each unit writes `pretraining/<task>__<objective>__f<fold>.json`.
+Each subfolder under the matching `.networks/` folder stores `feature_choice.npz` and the checkpoints for one set of inputs.
+Before pretraining, the worker checks the saved search with exclusions for the same prediction task and outer fold.
+The worker reads existing representation files without changing the files.
+New representation batches and RDKit targets go under `pretraining/inputs/`.
+Each active worker also needs temporary disk space for one selected feature matrix.
+At 2,000 features the matrix needs 16.68 GB for ChEMBL or 88 GB for the combined list.
+The estimates exclude representations, targets and checkpoints.
+Check current space and quota before opening the step.
+The worker reserves temporary matrix space where the filesystem supports reservation.
+Otherwise each batch checks the remaining space.
+The activity objective gives held-out scores before and after further training.
+The other 3 objectives give held-out scores after further training.
+The result records why the original output width prevents the earlier score.
 
-`tests/experiments/papers/pretraining.py`, one unit per outer fold. Adelaide named the step and
-the experiment on 2026-12-16. Opening it does not start it: each unit also waits for the
-`pretraining` block in `RUN_SETTINGS.json`.
-
-| key | what | starts as |
-|---|---|---|
-| `objective` | what the network is trained to predict while it is pretrained: `chembl_activity`, `rdkit_descriptors`, `rdkit_functional_groups` or `hidden_features`. The GraphMVP objective is dropped (Adelaide, 2026-12-16), so there is no fifth value | null, and every unit is held |
-| `molecule_list` | the file of molecules the network pretrains on, one SMILES per line, written by `scripts/build_pretraining_molecule_list.py`, which also applies the exclusion list that keeps the molecules of her eleven datasets out | null, and every unit is held |
-| `fractions_hidden` | the fractions of features hidden, one network each (Adelaide, 2026-12-16) | 0.15, 0.30, 0.60 |
-| `model` | the model whose blueprint is taken and whose weights are carried (Adelaide, 2026-12-16: the DNN) | dnn |
-| `hidden_sizes` | the DNN's hidden sizes (Adelaide, 2026-12-16) | 256, 128, 64 |
-
-Results: `<run>/pretraining/<dataset>__pretraining_f<k>.json`: the blueprint this fold's search
-picked and its score, how many features it takes, the pretraining target and its width, and for
-each fraction of features hidden the pretraining's epochs and holdout loss, the held-out score with
-the pretrained weights and no further training, and the held-out score with those weights trained
-further. The stored feature choice is `<dataset>__pretraining_f<k>.feature_choice.npz` and the
-pretrained networks are in `<dataset>__pretraining_f<k>.networks/`, so a killed job resumes rather
-than pretraining again.
-
-The no-further-training score exists only under `chembl_activity`. Under the other three
-objectives the carried output layer predicts 207 descriptor values, 85 functional-group values or
-one value per feature of the hybrid, and the dataset's label is one number, so that scenario is
-written as not scored with both widths named.
-
-Every result file written under `rdkit_descriptors` carries the ChemBERTa limitation: its authors
-pretrained on 77,000,000 molecules and this runs their target on the molecule list given here. Any
-figure, table or section reporting such a number has to say so.
+Every report of descriptor pretraining must state the difference in training set size from ChemBERTa.
+ChemBERTa used 77,000,000 molecules.
+This comparison uses 11,000,000 molecules after exclusions.
 
 ## Never on htc-g011 (2026-11-02)
 
-Every htc job and srun carries `--exclude=htc-g011`. On that node jobs are stopped and restarted
-about every four hours. On run_2026_10_06, the searches of flab_binding_adams and
-flab_expression_adams ran there on folds 0 and 3, and neither finished in 36 hours. The same two
-datasets' folds 1 and 2, on ordinary nodes, reached 802 of 840 and 1,003 of 1,960 configurations
-in 22.1 hours. `queue_ledgers.py` and `submit_papers_workers.sh` add the flag on htc. Nothing
-else checks the node, so an srun line must carry it by hand.
+Every batch job and interactive session carries `--exclude=htc-g011`.
+Jobs on the excluded node were stopped and restarted about every 4 hours.
+The Papers submission scripts and the session commands printed by the queue check include the exclusion on both clusters.
 
 ## The commands
 

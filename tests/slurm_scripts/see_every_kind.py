@@ -1,28 +1,32 @@
 #!/usr/bin/env python3
-"""Watch one unit of every kind actually run, in an interactive session.
+"""Check normal ledger units in an interactive Slurm session.
 
     python tests/slurm_scripts/see_every_kind.py screen
-    python tests/slurm_scripts/see_every_kind.py searches --dataset humanness_therapeutic
-    python tests/slurm_scripts/see_every_kind.py paper2 --dataset humanness_therapeutic --search fast
+    python tests/slurm_scripts/see_every_kind.py reps --run FOLDER
+    python tests/slurm_scripts/see_every_kind.py searches --run FOLDER
+    python tests/slurm_scripts/see_every_kind.py paper2 --run FOLDER --dataset TASK
+    python tests/slurm_scripts/see_every_kind.py reps --local --run FOLDER --dataset TASK --box 3
 
-A kind is one view (and model) in one stage of one screening dataset, one of the four
-searches, or one Paper 2 experiment. Every unit runs at its normal settings. --box is the
-time box in minutes: a unit still running then counts as RUNNING, is stopped, and goes back
-in the ledger unchanged, with no attempt used. A kind that has finished or passed its box is
-remembered, so restarting the same command goes on with the rest.
+Papers checks need an isolated worker-smoke or Paper 3 smoke run. Without
+--dataset the requested step covers the whole isolated plan. Paper 2 includes
+the meta-learner. Paper 3 includes comparisons when checking the whole plan.
+The comparisons command runs only the comparisons planned for Paper 3.
+Searches include every planned fold. The run settings control which steps
+are open. No command here opens folds 1 to 4 of the noise grid.
 
-screen and searches run real ledger units, and a unit that finishes is a real result.
-paper2 is closed in RUN_SETTINGS.json and waits for the search you choose, so it runs each
-experiment outside the ledger with results in <run>/see_paper2. The ledger records nothing.
+The worker times each unit. A timeout uses an attempt. Only FINISHED passes.
+The JSONL reports are a history. Each invocation checks the ledger again.
 """
 import argparse
+from collections import Counter
 import json
+import math
 import os
-import signal
 import socket
 import subprocess
 import sys
 import time
+from threading import Lock
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -43,7 +47,7 @@ def rows_of(run):
 
 
 def screen_kinds(rows):
-    """[(kind, dataset, stage, unit, status)], one unit per kind that still has work.
+    """[(kind, dataset, step, unit, status)], one unit per kind with work left.
     A unit already running is preferred, because another job is already showing that kind."""
     kinds = {}
     for name, row in rows.items():
@@ -68,87 +72,15 @@ def unit_of(run, dataset, stage, unit):
     return {}
 
 
-def run_boxed(cmd, env, log, box_s):
-    """(exit code or None if the time box ended it, seconds)."""
-    log.parent.mkdir(parents=True, exist_ok=True)
-    t0 = time.time()
-    with open(log, 'w') as f:
-        p = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT, env=env,
-                             cwd=REPO, start_new_session=True)
-        try:
-            return p.wait(box_s), time.time() - t0
-        except subprocess.TimeoutExpired:
-            os.killpg(p.pid, signal.SIGTERM)
-            time.sleep(5)
-            try:
-                os.killpg(p.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            p.wait()
-            return None, time.time() - t0
-
-
 def last_lines(log, n=3):
+    if not log:
+        return ''
     try:
-        return ' / '.join(x.strip() for x in Path(log).read_text(errors='replace').splitlines()[-n:])[:300]
+        with Path(log).open('rb') as stream:
+            stream.seek(max(0, stream.seek(0, 2) - 16384))
+            return ' / '.join(stream.read().decode(errors='replace').splitlines()[-n:])
     except OSError:
         return ''
-
-
-def ledger_unit(a, run, worker, ledger, kind, dataset, stage, unit):
-    """Run one ledger unit. Returns (word, detail)."""
-    log = run / 'logs' / 'see_every_kind' / (kind.replace(' ', '__') + '.log')
-    cmd = [sys.executable, '-u', str(worker), '--dataset', dataset, '--stage', stage, '--unit', unit, '--no-sync']
-    rc, secs = run_boxed(cmd, dict(os.environ, KIRBY_LEDGER_MANAGED='1'), log, a.box * 60)
-    u = unit_of(run, dataset, stage, unit)
-    minutes = f'{secs / 60:.1f} min'
-    if rc is None:
-        cmd = [sys.executable, str(ledger), 'reset', dataset, unit]
-        if worker.parent.name == 'papers':
-            cmd += ['--stage', stage]      # search_f0 is in all four searches
-        subprocess.run(cmd, capture_output=True, text=True, cwd=REPO)
-        return 'RUNNING', f'no error in {minutes}; stopped by the time box and put back'
-    if u.get('status') == 'ok':
-        return 'FINISHED', f'{minutes}'
-    if u.get('status') == 'skipped':
-        return 'SKIPPED', str(u.get('error'))[:200]
-    if u.get('status') == 'failed':
-        return 'FAILED', f"{str(u.get('error'))[:220]}  log: {u.get('log')}"
-    return 'WAITING', f'did not start: {last_lines(log, 2)}'
-
-
-def run_all(a, run, jobs, seen_name):
-    """jobs: [(kind, fn)]. Prints one line per kind; remembers what passed."""
-    seen_file = run / seen_name
-    passed = set()
-    if seen_file.exists():
-        # A line that only repeated a login-node process's 'running' mark proved nothing.
-        passed = {json.loads(x)['kind'] for x in seen_file.read_text().splitlines() if x.strip()
-                  and json.loads(x)['word'] in ('RUNNING', 'FINISHED', 'SKIPPED')
-                  and 'already running in job local:' not in json.loads(x)['detail']}
-    again = set(getattr(a, 'again', None) or ())
-    todo = [(k, f) for k, f in jobs if k not in passed or k.split()[2] in again]
-    print(f'{len(jobs)} kinds, {len(jobs) - len(todo)} already seen. {a.parallel} at a time, '
-          f'time box {a.box} minutes each.', flush=True)
-    counts = {}
-
-    def one(item):
-        kind, fn = item
-        print(f'start    {kind}', flush=True)
-        try:
-            word, detail = fn()
-        except Exception as e:      # one kind must not stop the others
-            word, detail = 'FAILED', f'{type(e).__name__}: {e}'
-        counts[word] = counts.get(word, 0) + 1
-        print(f'{word:9s}{kind}  {detail}', flush=True)
-        with open(seen_file, 'a') as f:
-            f.write(json.dumps({'kind': kind, 'word': word, 'detail': detail,
-                                'host': socket.gethostname(), 'time': time.ctime()}) + '\n')
-
-    with ThreadPoolExecutor(a.parallel) as pool:
-        list(pool.map(one, todo))
-    print('\nSummary: ' + (', '.join(f'{v} {k}' for k, v in sorted(counts.items())) or 'nothing left to run'))
-    print(f'Every line: {seen_file}')
 
 
 def screen_unit_waits(run, dataset, stage, unit):
@@ -164,151 +96,301 @@ def screen_unit_waits(run, dataset, stage, unit):
     return L.deps_state(row, L.stage_of(row, stage), unit) != 'ok'
 
 
-def cmd_screen(a):
+def papers_ledger(root):
+    """Check the run and its cache paths before starting any worker."""
+    from experiments.papers import ledger, plan
+
+    if root is None:
+        raise ValueError('Supply --run for an isolated Papers smoke check')
+    root = root.expanduser().resolve(strict=True)
+    pointer = ledger.CURRENT_PAPERS_FILE
+    if pointer.exists():
+        current = pointer.read_text().strip()
+        if current and ledger.resolve_run(current).expanduser().resolve() == root:
+            raise ValueError('CURRENT_PAPERS names the live run')
+    if any((root / f).is_symlink() for f in ('ledger.json', ledger.SETTINGS_NAME, 'logs')):
+        raise ValueError('An isolated run needs its own ledger, settings and logs')
+    settings = ledger.read_settings(root)
+    if not any(settings.get(k) is True for k in ('worker_smoke', 'paper3_smoke')):
+        raise ValueError('Expected an isolated Papers smoke run')
+    cache = Path(settings['cache_dir'])
+    for directory in [cache, *(Path(ledger.search_cache(settings, s)) for s in plan.SEARCHES)]:
+        if root not in directory.resolve().parents or root not in (directory / 'result_db').resolve().parents:
+            raise ValueError('Search results must stay in the isolated run')
+    current = ledger.PapersLedger(root)
+    state = current.load()
+    if state.get('kind') != 'papers' or Path(state['root']).resolve() != root:
+        raise ValueError('Wrong ledger for this run')
+    return current
+
+
+def paper_groups(current, args):
+    """Keep dependencies in order within a task. Run cross-dataset work last."""
+    from experiments.papers import plan
+
+    tasks = current.state['rows']
+    if args.dataset and args.dataset not in tasks:
+        raise ValueError(f'Unknown prediction task {args.dataset}')
+    steps = {'searches': plan.SEARCH_STEPS, 'comparisons': ('paper3',)}.get(args.what, (args.what,))
+    if args.search:
+        steps = ('search_' + args.search,)
+    groups = []
+    for step in steps:
+        regular, comparisons = [], []
+        for name, task in tasks.items():
+            if args.dataset and name != args.dataset:
+                continue
+            comparison = task['kind'] != 'dataset'
+            if args.what == 'comparisons' and not comparison:
+                continue
+            stage = current.stage_of(task, step)
+            if not stage:
+                continue
+            jobs = [(name, step, k) for k in stage['units'] if not args.unit or k == args.unit]
+            if not jobs:
+                continue
+            if any(not p or p in ('.', '..') or Path(p).name != p for job in jobs for p in job):
+                raise ValueError('Invalid task or unit name')
+            if not comparison and (name != task['dataset'] or name not in plan.PAPER2_DATASETS):
+                raise ValueError('Prediction task outside the Papers run list')
+            if comparison:
+                comparisons.extend(jobs)
+            else:
+                # The plan lists s09 after its inputs and definition_agreement after cliff_sets.
+                if step == 'paper3' and name in plan.CHECKPOINT:
+                    jobs.sort(key=lambda j: current.unit_exp(j[2]) not in plan.PAPER3_FULL_GRID_NOISE)
+                regular.append(jobs)
+        if regular:
+            groups.append(regular)
+        if comparisons:
+            # The comparison plan puts the benchmark before its representation build.
+            groups.append([comparisons])
+    if not groups:
+        raise ValueError('No units in the requested step for this run')
+    return groups
+
+
+def verify_cached(current, name, step, unit, log):
+    """Representations and searches have no result JSON. Check their actual outputs."""
+    if step == 'reps':
+        st = current.settings(reload=False)
+        import precompute_reps as reps
+        from experiments.noise.noise_helpers import REP_LIST_FROM
+
+        source = REP_LIST_FROM.get(name)
+        override = reps.DATASET_REPS[source]['general'] if source else None
+        wanted = reps.wanted_reps(name, include_augmentation=True, override=override)
+        directory = Path(st['cache_dir']) / 'rep_cache' / reps._rep_cache_name(name)
+        for rep in set(wanted) - set(reps.built_on_load(name, wanted)):
+            path = directory / (rep + '.npy')
+            if not path.is_file() or not path.stat().st_size:
+                raise ValueError(f'Missing representation {path}')
+        summary = last_lines(log, 1).split()
+        if not wanted or not summary or summary[0] != name or summary[-1] != 'COMPLETE':
+            raise ValueError('Missing representation build summary')
+        return
+
+    from experiments.papers.worker import verify_search
+    verify_search(current.root, name, step, unit, log)
+
+
+def paper_status(current, name, step, key):
+    """Check saved results even when a previous report recorded a success."""
+    from experiments.papers import plan
+    from experiments.orchestrate import ledger as base
+
+    task = current.row(name)
+    stage = current.stage_of(task, step)
+    work = stage['units'][key]
+    status = work['status']
+    detail = work.get('error') or status
+    if status == 'ok':
+        if work.get('rc') not in (None, 0):
+            return 'FAILED', f"Ledger exit code {work['rc']}"
+        if step in plan.RESULT_STEPS:
+            path = plan.result_file(current.root, step, name, key)
+            if path is None or not path.is_file():
+                return 'FAILED', f'Missing result {path}'
+            data = current.read_result(path, name, step, key)
+            if data.get('skipped') or data.get('result_status') == 'skipped':
+                return 'SKIPPED', str(data.get('reason') or 'Skipped result')
+            if data.get('result_status') not in (None, 'ok'):
+                return 'FAILED', f'Incomplete result {path}'
+        else:
+            verify_cached(current, name, step, key, work.get('log'))
+        return 'FINISHED', 'Verified saved output'
+    if status == 'running':
+        return 'RUNNING', f"Job {work.get('job')}"
+    if status == 'skipped':
+        return 'SKIPPED', detail
+    if status == 'failed':
+        return ('TIMEOUT' if work.get('rc') == 124 else 'FAILED'), detail
+    if status != 'pending':
+        return 'HELD', detail
+    why = current.hold_reason(task, stage) or current.unit_hold_reason(task, stage, key)
+    if why:
+        return 'HELD', why
+    for dep, prior in stage.get('after', []):
+        previous = current.stage_of(current.row(dep), prior)
+        if not previous or previous['status'] != 'done':
+            return 'WAITING', f'Needs {dep} {prior}'
+    if current.deps_state(task, stage, key) != 'ok':
+        return 'WAITING', 'Needs earlier units'
+    if not current.runnable_units(task, stage, base.this_mem_gb(), key):
+        return 'WAITING', 'Check representations, search folds and memory'
+    return 'READY', ''
+
+
+def worker_call(run, worker, job, seconds, log):
+    name, step, key = job
+    cmd = [sys.executable, '-u', str(worker), '--run', str(run), '--dataset', name,
+           '--stage', step, '--unit', key, '--no-sync', '--max-units', '1',
+           '--unit-timeout', str(seconds)]
+    env = dict(os.environ, KIRBY_LEDGER_MANAGED='1')
+    if worker.parent.name == 'papers':
+        env['KIRBY_PAPERS_RUN'] = str(run)
+        env.pop('KIRBY_RUN', None)
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open('a') as stream:
+        return subprocess.run(cmd, cwd=REPO, env=env, stdout=stream, stderr=subprocess.STDOUT).returncode
+
+
+def check_paper_unit(run, job, seconds):
+    from experiments.orchestrate.runner import log_path
+
+    worker = TESTS / 'experiments/papers/worker.py'
+    name, step, key = job
+    output = log_path(run, name, step, key)
+    log = output.parent / 'see_every_kind' / output.name
+    try:
+        current = papers_ledger(run)
+        word, detail = paper_status(current, *job)
+        if word == 'READY':
+            rc = worker_call(run, worker, job, seconds, log)
+            current = papers_ledger(run)
+            word, detail = paper_status(current, *job)
+            if rc:
+                word, detail = 'FAILED', f'Worker exit {rc}. {last_lines(log, 2)}'
+            elif word == 'READY':
+                word, detail = 'WAITING', last_lines(log, 2) or 'Worker did not start the unit'
+    except Exception as exc:
+        word, detail = 'FAILED', f'{type(exc).__name__} {exc}'
+    return word, f'{detail}  log {output}  worker log {log}'
+
+
+def cmd_papers(args):
+    if os.environ.get('KW_RUNNER_CMD'):
+        raise ValueError('Unset KW_RUNNER_CMD for a worker smoke check')
+    current = papers_ledger(args.run)
+    run = current.root
+    groups = paper_groups(current, args)
+    report = run / f'seen_{args.what}.jsonl'
+    counts = Counter()
+    lock = Lock()
+
+    def check_task(jobs):
+        for job in jobs:
+            kind = ' '.join(job)
+            print(f'Start {kind}', flush=True)
+            start = time.monotonic()
+            word, detail = check_paper_unit(run, job, args.seconds)
+            record = dict(kind=kind, word=word, detail=detail, host=socket.gethostname(),
+                          time=time.ctime(), seconds=time.monotonic() - start)
+            print(f'{word} {kind}  {detail}', flush=True)
+            with lock, report.open('a') as stream:
+                stream.write(json.dumps(record) + '\n')
+                counts[word] += 1
+
+    with ThreadPoolExecutor(args.parallel) as workers:
+        for group in groups:
+            list(workers.map(check_task, group))
+    print(', '.join(f'{n} {word}' for word, n in sorted(counts.items())))
+    print(f'Report {report}')
+    return int(not counts or set(counts) != {'FINISHED'})
+
+
+def cmd_screen(args):
     run = pointer('CURRENT_SCREEN')
     worker = TESTS / 'experiments/screen/worker.py'
-    ledger = TESTS / 'experiments/screen/ledger.py'
-    jobs = []
-    for kind, ds, stage, unit, status in screen_kinds(rows_of(run)):
-        if status == 'running':
-            u = unit_of(run, ds, stage, unit)
-            job = str(u.get('job'))
-            if job.startswith('local:'):      # no Slurm job: the ledger's mark is all there is
-                jobs.append((kind, lambda job=job: ('WAITING', f'marked running by {job}, outside Slurm; not seen')))
-            else:
-                jobs.append((kind, lambda job=job: ('RUNNING', f'already running in job {job}')))
-        else:
-            def go(ds=ds, st=stage, un=unit, k=kind):
-                if screen_unit_waits(run, ds, st, un):
-                    return 'WAITING', f'{un} needs a unit that has not finished; not run'
-                return ledger_unit(a, run, worker, ledger, k, ds, st, un)
-            jobs.append((kind, go))
-    run_all(a, run, jobs, 'seen_running.jsonl')
+    jobs = screen_kinds(rows_of(run))
+    report = run / 'seen_running.jsonl'
+    counts = Counter()
+
+    def check(item):
+        kind, name, step, key, _ = item
+        log = run / 'logs' / 'see_every_kind' / (kind.replace(' ', '__') + '.log')
+        try:
+            work = unit_of(run, name, step, key)
+            if work['status'] == 'pending':
+                if screen_unit_waits(run, name, step, key):
+                    return 'WAITING', f'{key} needs earlier work'
+                rc = worker_call(run, worker, (name, step, key), args.seconds, log)
+                if rc:
+                    return 'FAILED', f'Worker exit {rc}, log {log}'
+                work = unit_of(run, name, step, key)
+            if work.get('rc') == 124:
+                return 'TIMEOUT', f'log {log}'
+            status = {'ok': 'FINISHED', 'running': 'RUNNING', 'skipped': 'SKIPPED',
+                      'failed': 'FAILED'}.get(work['status'], 'WAITING')
+            return status, f"{work.get('error') or work.get('job') or ''}  log {work.get('log') or log}"
+        except Exception as exc:
+            return 'FAILED', f'{exc}  log {log}'
+
+    with ThreadPoolExecutor(args.parallel) as workers:
+        for item, (word, detail) in zip(jobs, workers.map(check, jobs)):
+            print(f'{word} {item[0]}  {detail}', flush=True)
+            counts[word] += 1
+            with report.open('a') as stream:
+                stream.write(json.dumps(dict(kind=item[0], word=word, detail=detail,
+                                             host=socket.gethostname(), time=time.ctime())) + '\n')
+    print(f'Report {report}')
+    return int(bool(set(counts) - {'FINISHED'}))
 
 
-def cmd_searches(a):
-    run = pointer('CURRENT_PAPERS')
-    worker = TESTS / 'experiments/papers/worker.py'
-    ledger = TESTS / 'experiments/papers/ledger.py'
-    jobs = [(f'{a.dataset} {s} search_f0', lambda s=s, k=f'{a.dataset} {s} search_f0':
-             ledger_unit(a, run, worker, ledger, k, a.dataset, s, 'search_f0'))
-            for s in ('search_pruned', 'search_fast', 'search_full',
-                      'search_reps_excluded')]
-    run_all(a, run, jobs, 'seen_running.jsonl')
-
-
-def cmd_pretraining(a):
-    """One unit per pretraining objective on fold 0, through the ledger.
-
-    The four objectives are plan.PRETRAINING_OBJECTIVES. Every one of them is
-    run, because an objective missing from this list is an objective nothing
-    checks. A unit the gate holds comes back HELD, which is what the gate is
-    there to do: the step runs only after she writes the pretraining settings
-    into the run's settings file and opens the step.
-    """
-    from experiments.papers import plan as P
-    run = pointer('CURRENT_PAPERS')
-    worker = TESTS / 'experiments/papers/worker.py'
-    ledger = TESTS / 'experiments/papers/ledger.py'
-    jobs = []
-    for objective in P.PRETRAINING_OBJECTIVES:
-        unit = P.PRETRAINING_UNIT.format(objective=objective, fold=0)
-        kind = f'{a.dataset} {P.PRETRAINING_STEP} {unit}'
-        jobs.append((kind, lambda u=unit, k=kind: ledger_unit(
-            a, run, worker, ledger, k, a.dataset, P.PRETRAINING_STEP, u)))
-    run_all(a, run, jobs, 'seen_pretraining.jsonl')
-
-
-def cmd_paper2(a):
-    from experiments.papers import plan as P
-    from experiments.papers.ledger import read_settings, settings_env
-    from experiments.orchestrate import runner
-    run = pointer('CURRENT_PAPERS')
-    env = runner.common_env(run)
-    env.pop('KIRBY_RUN', None)
-    env['KIRBY_PAPERS_RUN'] = str(run)
-    env.update(settings_env(read_settings(run), a.search))
-    done = [k for k, u in next(s for s in rows_of(run)[a.dataset]['stages']
-                               if s['name'] == f'search_{a.search}')['units'].items() if u['status'] == 'ok']
-    print(f'{a.dataset}: {len(done)} of 5 folds of search_{a.search} finished. An experiment on a fold '
-          f'with no search yet starts that search itself.', flush=True)
-    out = run / 'see_paper2'
-    jobs = []
-    for unit, category in P.paper_units(2, a.dataset):
-        if category not in ('complexity', 'similarity'):
-            continue
-        cmd = [sys.executable, '-u', str(TESTS / 'experiments/run_dataset.py'), category, a.dataset,
-               '--experiments', unit, '--output', str(out / category)]
-        if unit in (a.again or ()):
-            cmd.append('--force-rerun')     # its earlier file would otherwise be reused
-        kind = f'{a.dataset} paper2 {unit} {a.search}'
-
-        def go(cmd=cmd, kind=kind):
-            log = out / 'logs' / (kind.replace(' ', '__') + '.log')
-            rc, secs = run_boxed(cmd, env, log, a.box * 60)
-            if rc is None:
-                return 'RUNNING', f'no error in {secs / 60:.1f} min; stopped by the time box'
-            return ('FINISHED', f'{secs / 60:.1f} min') if rc == 0 else (
-                'FAILED', f'exit {rc}: {last_lines(log)}  log: {log}')
-        jobs.append((kind, go))
-    run_all(a, run, jobs, 'seen_paper2.jsonl')
-
-
-def cmd_paper3(a):
-    from experiments.papers import plan as P, worker
-    from experiments.papers.ledger import PapersLedger, read_settings
-    run = pointer('CURRENT_PAPERS')
-    st = read_settings(run)
-    if not st.get('experiments_search'):
-        sys.exit('Set experiments_search in RUN_SETTINGS.json')
-    if a.dataset not in P.PAPER3_DATASETS:
-        sys.exit('Select a Paper 3 dataset with --dataset')
-    out = run / 'see_paper3' / st['experiments_search']
-    out.mkdir(exist_ok=True, parents=True)
-    st['paper3_smoke'] = True
-    (out / 'RUN_SETTINGS.json').write_text(json.dumps(st))
-    ledger = PapersLedger(out)
-    row = P.build_row(a.dataset)
-    stage = ledger.stage_of(row, 'paper3')
-    jobs = []
-    for key in stage['units']:
-        kind = f'{a.dataset} paper3 {key} {st["experiments_search"]}'
-
-        def go(key=key):
-            why = ledger.unit_hold_reason(row, stage, key)
-            if why:
-                return 'WAITING', why
-            for dep in P.unit_deps('paper3', key):
-                if not P.result_file(out, 'paper3', a.dataset, dep).exists():
-                    return 'WAITING', dep
-            cmd, env, _ = worker.command_for(a.dataset, row, 'paper3', key, out)
-            log = out / 'logs' / f'{a.dataset}__{key}.log'
-            rc, seconds = run_boxed(cmd, env, log, a.box * 60)
-            if rc is None:
-                return 'RUNNING', f'stopped after {seconds:.1f} seconds'
-            result = P.result_file(out, 'paper3', a.dataset, key)
-            if rc or not result.exists():
-                return 'FAILED', f'{log} {last_lines(log)}'
-            return 'FINISHED', f'{seconds:.1f} seconds'
-        jobs.append((kind, go))
-    run_all(a, out, jobs, 'seen_paper3.jsonl')
-
-
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('what', choices=('screen', 'searches', 'paper2', 'paper3', 'pretraining'))
-    ap.add_argument('--dataset', default='humanness_therapeutic')
-    ap.add_argument('--search', default='fast', choices=('pruned', 'fast', 'full', 'reps_excluded'))
-    ap.add_argument('--box', type=float, default=10, help='minutes per unit')
-    ap.add_argument('--parallel', type=int, default=4)
-    ap.add_argument('--again', type=lambda v: v.split(','), default=None,
-                    help='paper2 only: experiments to run again even if seen, e.g. c04,c06,c17')
-    a = ap.parse_args()
-    if not os.environ.get('SLURM_JOB_ID'):
-        sys.exit('see_every_kind runs real units: start an srun first (this shell has no Slurm job)')
-    {'screen': cmd_screen, 'searches': cmd_searches, 'paper2': cmd_paper2, 'paper3': cmd_paper3,
-     'pretraining': cmd_pretraining}[a.what](a)
+    ap.add_argument('what', choices=('screen', 'reps', 'searches', 'paper2', 'paper3',
+                                     'comparisons', 'pretraining'))
+    ap.add_argument('--run', type=Path, help='isolated Papers run folder')
+    ap.add_argument('--dataset', help='one prediction task or comparison name in the ledger')
+    ap.add_argument('--unit', help='one planned Papers unit')
+    ap.add_argument('--search', choices=('pruned', 'fast', 'full', 'reps_excluded'),
+                    help='limit searches to one search')
+    duration = ap.add_mutually_exclusive_group()
+    duration.add_argument('--box', type=float, help='minutes per unit')
+    duration.add_argument('--unit-timeout', type=float, help='seconds per unit')
+    ap.add_argument('--local', action='store_true',
+                    help='one Papers task at a time on the Mac in an isolated run')
+    ap.add_argument('--parallel', type=int, help='simultaneous tasks, 1 for Papers and 4 for Screen')
+    args = ap.parse_args(argv)
+    if args.parallel is None:
+        args.parallel = 4 if args.what == 'screen' else 1
+    if args.box is None:
+        args.box = 3 if args.local else 10
+    args.seconds = args.box * 60 if args.unit_timeout is None else args.unit_timeout
+    if not math.isfinite(args.seconds) or args.seconds <= 0 or args.parallel <= 0:
+        ap.error('Supply a positive time limit and number of simultaneous tasks')
+    if args.what == 'screen':
+        if args.run or args.dataset or args.unit or args.search:
+            ap.error('Screen uses CURRENT_SCREEN and checks every remaining kind')
+    elif not args.run:
+        ap.error('Papers checks require --run pointing to an isolated smoke run')
+    if args.search and args.what != 'searches':
+        ap.error('--search applies to searches only. Paper 2 and Paper 3 read experiments_search.')
+    if args.local:
+        if sys.platform != 'darwin' or os.environ.get('SLURM_JOB_ID') or args.what == 'screen':
+            ap.error('--local is for an isolated Papers check on the Mac')
+        if args.parallel != 1 or not args.dataset:
+            ap.error('Choose one --dataset for a local check with --parallel 1')
+        if not args.run.resolve().is_relative_to(Path('/Volumes/seagate').resolve()):
+            ap.error('Choose a local smoke run under /Volumes/seagate')
+    elif not os.environ.get('SLURM_JOB_ID'):
+        ap.error('Start an interactive Slurm session before checking units')
+    try:
+        return cmd_screen(args) if args.what == 'screen' else cmd_papers(args)
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        ap.error(str(exc))
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

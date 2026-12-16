@@ -26,6 +26,7 @@ import socket
 import subprocess
 import sys
 import time
+import traceback
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -43,6 +44,9 @@ def remaining_wall_s():
     jid = os.environ.get('SLURM_JOB_ID')
     if not jid:
         return None
+    end = os.environ.get('SLURM_JOB_END_TIME', '')
+    if end.isdigit() and int(end) > 0:
+        return max(0., int(end) - time.time())
     try:
         r = subprocess.run(['squeue', '-h', '-j', jid, '-o', '%L'],
                            capture_output=True, text=True, timeout=60)
@@ -223,12 +227,14 @@ def locked_patiently(L):
 def work_row(L, row_name, job, host, mem_gb, a):
     while True:
         remaining = remaining_wall_s()
+        if hasattr(L, 'set_remaining_wall'):
+            L.set_remaining_wall(remaining)
         L_mod.refresh_live_jobs()
         with locked_patiently(L):
             row = L.row(row_name)
             stage, units = L.work_stage(row, mem_gb, a.stage, a.experiment)
             if stage is None:
-                print(f"{row_name}: every stage closed", flush=True)
+                print(f"{row_name}: no open step", flush=True)
                 return
             wait_for_running = False
             if not units:
@@ -263,11 +269,35 @@ def work_row(L, row_name, job, host, mem_gb, a):
             with locked_patiently(L):
                 return L.unit_heartbeat(row_name, stage['name'], unit, job)
 
-        res = runner.run_unit(row_name, row, stage['name'], unit, L.root,
-                              heartbeat=beat, timeout_s=a.unit_timeout)
+        res = None
+        try:
+            res = runner.run_unit(row_name, row, stage['name'], unit, L.root,
+                                  heartbeat=beat, timeout_s=a.unit_timeout,
+                                  command_builder=getattr(a, 'command_builder', None))
+            verify = getattr(a, 'result_verifier', None)
+            if verify and res['status'] == 'ok':
+                # Read saved scores outside the shared ledger lock.
+                verify(L.root, row_name, stage['name'], unit, log)
+        except Exception as exc:
+            if not getattr(a, 'command_builder', None):
+                raise
+            path = Path(log)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open('a') as stream:
+                traceback.print_exc(file=stream)
+            if res is None:
+                res = dict(seconds=None, rc=None, log=log)
+            res.update(status='failed', error=f'{type(exc).__name__}: {exc}')
         with locked_patiently(L):
+            current = L.stage_of(L.row(row_name), stage['name'])['units'].get(unit)
+            if not current or current.get('job') != job or current['status'] != 'running':
+                print(f'{row_name} {unit}: ownership changed, leaving the current result alone',
+                      flush=True)
+                return
             L.finish_unit(row_name, stage['name'], unit, res['status'],
                           seconds=res['seconds'], rc=res['rc'], error=res['error'], log=res['log'])
+            if current['status'] == 'failed':
+                print(f"{row_name} {unit} failed: {current.get('error')}  log {log}", flush=True)
             closed = L.stage_of(L.row(row_name), stage['name'])['status']
         _DONE[0] += 1
         if a.experiment:

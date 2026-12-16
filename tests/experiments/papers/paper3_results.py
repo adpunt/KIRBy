@@ -1,0 +1,390 @@
+"""Read-only completion checks for Paper 3 outside the noise grid."""
+from collections import Counter, defaultdict
+from itertools import product
+import json
+import math
+from pathlib import Path
+
+
+# Benchmark names in thesis_provenance/LITERATURE_SEARCH_TBD7_2026-11-28.md,
+# lines 262–291. A target with both Ki and EC50 contributes two datasets.
+MOLECULEACE_TARGETS = frozenset("""
+CHEMBL4203_Ki CHEMBL262_Ki CHEMBL1871_Ki CHEMBL238_Ki CHEMBL2034_Ki
+CHEMBL218_EC50 CHEMBL2047_EC50 CHEMBL231_Ki CHEMBL237_EC50 CHEMBL3979_EC50
+CHEMBL228_Ki CHEMBL4005_Ki CHEMBL287_Ki CHEMBL4616_EC50 CHEMBL239_EC50
+CHEMBL236_Ki CHEMBL204_Ki CHEMBL235_EC50 CHEMBL2147_Ki CHEMBL1862_Ki
+CHEMBL237_Ki CHEMBL4792_Ki CHEMBL233_Ki CHEMBL219_Ki CHEMBL244_Ki
+CHEMBL214_Ki CHEMBL264_Ki CHEMBL2835_Ki CHEMBL2971_Ki CHEMBL234_Ki
+""".split())
+
+# Matched pairs and cliff pairs verified with equality included in
+# PAPER3_IMPLEMENTATION/07_progress.md, checklist 10.
+CHEMBL_PAIRS = {'d2': (35484, 460), 'fxa': (21292, 1896), 'mpro': (12594, 521)}
+CHEMBL_SEARCH_VERSION = 'registered_scaffold_folds_v1'
+
+
+def chembl_spec(target):
+    """Each task has its own representation list and downstream models."""
+    from experiments.complexity.complexity_helpers import DATASET_REPS
+    from experiments.decided_grid import decided_models
+
+    if target not in CHEMBL_PAIRS:
+        raise ValueError(f'Unknown ChEMBL target {target}')
+    ds = f'chembl_qsar_{target}'
+    return ds, list(DATASET_REPS[ds]['general']), list(decided_models(ds, 'general'))
+
+
+def _chembl(target, result, folds, settings):
+    _require((result['n_mmps'], result['n_acs']) == CHEMBL_PAIRS[target],
+             f'{target} counts differ from the inclusive cliff counts')
+    ds, reps, models = chembl_spec(target)
+    n = settings['n_outer_folds']
+    _require(result.get('dataset_name') == ds and result.get('search_version') == CHEMBL_SEARCH_VERSION
+             and result.get('condition_suffix') is None and result.get('n_outer_folds') == n
+             and result.get('search') == settings.get('experiments_search')
+             and result.get('metric') == 'rmse' and result.get('lower_is_better') is True
+             and result.get('seed') == 42 and result.get('gap_comparison') == '>=',
+             f'Expected registered task {ds} and its clean search')
+    from experiments.complexity.complexity_helpers import DATASET_REPS
+    _require(result['models'] == models and result['reps_requested'] == reps
+             and result['augmentation_reps'] == sorted(DATASET_REPS[ds].get('augmentation', []))
+             and result['reps_built'] == sorted(reps) and not result['reps_missing']
+             and not result['rule_missing'] and result['n_folds_with_failed_search'] == 0,
+             f'Missing representations, models or rules for {ds}')
+    selections = result['per_fold_selection']
+    _require([v['fold'] for v in selections] == folds, f'Incomplete folds for {ds}')
+    for v in selections:
+        _require(v['selection_scope'] == 'fold_train_rows' and set(v['models']) == set(models)
+                 and v['n_train'] + v['n_held_out'] == result['n_compounds']
+                 and v['n_held_out'] > 0 and v['n_train'] > 0 and v['search_id'],
+                 f'Wrong search for {ds} fold {v["fold"]}')
+        for m in v['models'].values():
+            bases = m['top2_base_reps']
+            _require(len(bases) == len(set(bases)) == 2 and set(bases) <= set(reps)
+                     and set(m['hybrids']) == {'general1', 'general2'}
+                     and m['hybrids']['general1']['features'] != m['hybrids']['general2']['features']
+                     and all(h['features'] and _finite(h['inner_score_mean'])
+                             and h['aug_condition'] == 'none' and h['inner_fold_scores']
+                             and all(_finite(score) for score in h['inner_fold_scores'])
+                             for h in m['hybrids'].values()),
+                     f'Missing selections for {ds}')
+    if len(folds) == n:
+        _require(sum(v['n_held_out'] for v in selections) == result['n_compounds'],
+                 f'Incomplete held-out predictions for {ds}')
+    hybrids = {'kirby_hybrid': 'general1', 'kirby_hybrid__general2': 'general2'}
+    _require(set(result['results']) == set(reps).union(hybrids), f'Missing model inputs for {ds}')
+    for rep, fits in result['results'].items():
+        _require(set(fits['models']) == set(models), f'Missing models for {ds} {rep}')
+        for name, scores in fits['models'].items():
+            _require([r['fold'] for r in scores['per_fold']] == folds
+                     and all(_finite(r[side]['rmse']) for r in scores['per_fold']
+                             for side in ('held_out', 'train'))
+                     and scores['qsar']['rmse']['n_folds'] == len(folds)
+                     and _finite(scores['qsar']['rmse']['mean'])
+                     and scores['ac']['ac_threshold'] == 2.0 and _finite(scores['ac']['ac_mcc']),
+                     f'Missing fold scores for {ds} {rep} {name}')
+            if rep in hybrids:
+                bps = scores['per_fold_blueprint']
+                _require(not scores['folds_without_a_recipe'] and [b['fold'] for b in bps] == folds
+                         and all(b == dict(v['models'][name]['hybrids'][hybrids[rep]],
+                                           fold=v['fold'], slot=hybrids[rep],
+                                           top2_base_reps=v['models'][name]['top2_base_reps'])
+                                 for b, v in zip(bps, selections)),
+                         f'Wrong hybrid for {ds} {rep} {name}')
+
+
+def _require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def _records(path):
+    with path.open() as stream:
+        for line in stream:
+            if line.strip():
+                yield json.loads(line)
+
+
+def _finite(x):
+    return type(x) in (int, float) and math.isfinite(x)
+
+
+def _recovery(score, expected, models):
+    _require(score.get('recovery_settings') == expected, 'Wrong recovery settings')
+    seen = set()
+    for entry in score['recovery_percent']:
+        _require(not entry.get('refused') and _finite(entry.get('clean')),
+                 'Missing cleanup recovery score')
+        for k in ('damaged', 'cleaned', 'cliff_put_back'):
+            # The percentage is undefined near the clean score.
+            percent = entry['recovery_percent'][k]
+            _require(_finite(entry['scores'][k]) and (percent is None or _finite(percent)),
+                     f'Invalid {k} recovery score')
+        seen.add((entry['model'], entry['inner_fold']))
+    _require(seen == set(product(models, range(expected['recovery_inner_folds']))),
+             'Incomplete recovery models or inner folds')
+
+
+def _metrics(path, settings):
+    from experiments.cliffs import settings as cliff
+    from experiments.papers.plan import COMPARISONS
+
+    options = settings['paper3']
+    folds = range(1 if settings.get('paper3_smoke') else options['metric_folds'])
+    datasets = COMPARISONS['hybrid_metric_scores']
+    expected = set(product(datasets, folds))
+    repetitions = options.get('metric_repetitions')
+    _require(type(repetitions) is int and repetitions > 0, 'missing scores or metric_repetitions')
+    stored = cliff.read(options.get('cliff_settings'))
+    recovery = {k: stored.get(k) for k in ('outlier_detection_methods', 'label_handling_methods',
+                                          'recovery_inner_folds')}
+    models = {}
+    if all(recovery.values()):
+        from experiments.decided_grid import decided_models
+        models = {ds: set(decided_models(ds, 'general')) - {'knn'} for ds in datasets}
+    # hybrid_metric_scores.main uses these two conditions at level 1 for the worker.
+    required = {(None, None, None)} | set(product(('gaussian', 'outliers'), (1.,), range(repetitions)))
+    seen = defaultdict(set)
+    coefficients = defaultdict(set)
+    candidates = defaultdict(dict)
+    sizes = {}
+    for s in _records(path):
+        ds, fold = s['dataset'], s['fold']
+        _require(type(fold) is int and (ds, fold) in expected, 'Unexpected task or fold')
+        name = s['hybrid']
+        key = (ds, fold, name, s['coefficient'])
+        measurement = s['noise_condition'], s['noise_level'], s['repetition']
+        _require(measurement in required and measurement not in seen[key], f'Unexpected or duplicate {key}')
+        coefficients[ds, fold, name].add(s['coefficient'])
+        _require(not s['metrics_that_raised'], f'Metric failed for {key}')
+        n = s['n_training_molecules']
+        _require(n > 0 and sizes.setdefault((ds, fold), n) == n, f'Inconsistent molecule count for {key}')
+        single = bool(s.get('provenance_single'))
+        rep = s['provenance_space'] if single else name
+        desc = (single, rep, s['feature_kind'], s['n_features'])
+        _require(desc[-1] > 0 and candidates[ds, fold].setdefault(name, desc) == desc,
+                 f'Inconsistent features for {key}')
+        if measurement[0] is None:
+            # Correlations and AUROC can be undefined. Require each metric
+            # and an actual error measurement for every hybrid and coefficient.
+            for metric in ('knn_rho', 'knn_neg_rmse', 'modi', 'patterson', 'cliff_auroc',
+                           'violation_neg', 'bedroc', 'diag_ecfp_agreement'):
+                _require(type(s[metric]) in (int, float) and not math.isinf(s[metric]),
+                         f'Invalid {metric} for {key}')
+            _require(_finite(s['knn_neg_rmse']) and 0 <= s['n_cliffs'] <= n, f'Invalid scores for {key}')
+        else:
+            for prefix, metric in [('noise_detect', 'noise_detect_auroc'), ('noise_recovery', 'noise_recovery')]:
+                _require(type(s[metric]) in (float, int) and not math.isinf(s[metric])
+                         and s[prefix + '_defined'] is _finite(s[metric]), f'Invalid {metric} for {key}')
+            _require(0 <= s['corrupted_molecules'] <= n
+                     and s['noise_detect_defined'] is (3 <= s['corrupted_molecules'] < n),
+                     f'Inconsistent corruption count for {key}')
+            if models:
+                _recovery(s, recovery, models[ds])
+        seen[key].add(measurement)
+
+    _require(set(candidates) == expected, f'missing scores for {sorted(expected - set(candidates))}')
+    for ds in datasets:
+        refused = path.with_name(f'{ds}__refused.json')
+        _require(not refused.exists() or not json.loads(refused.read_text()), f'Refusals in {refused}')
+        counts = json.loads(path.with_name(f'{ds}__counts.json').read_text())
+        _require(set(counts) == set(map(str, folds)), f'Wrong fold counts for {ds}')
+        # Every molecule belongs to one held-out fold. A smoke test gives
+        # only the training count, so size-dependent limits are ambiguous.
+        total = (sum(sizes[ds, f] for f in folds) // (len(folds) - 1) if len(folds) > 1 else None)
+        for f in folds:
+            descs = candidates[ds, f]
+            n_single = sum(d[0] for d in descs.values())
+            _require(n_single < len(descs) and counts[str(f)] == {
+                'hybrids': len(descs) - n_single, 'single': n_single}, f'Candidate count mismatch for {ds} fold {f}')
+            for name, (_, rep, kind, _) in descs.items():
+                allowed = set(cliff.coefficients_for(stored, total or sizes[ds, f], rep, kind))
+                mandatory = allowed if total else set(cliff.coefficients_for(stored, math.inf, rep, kind))
+                actual = coefficients[ds, f, name]
+                _require(mandatory <= actual <= allowed, f'Wrong coefficients for {ds} fold {f} {name}')
+                for c in actual:
+                    _require(seen[ds, f, name, c] == required, f'missing scores for {ds} fold {f} {name} {c}')
+
+
+def _targets(names):
+    _require(Counter(names) == Counter(MOLECULEACE_TARGETS), 'Expected all 30 distinct MoleculeACE targets')
+
+
+def _opig(target, folds):
+    from experiments.noise import cliff_rules as cr
+
+    expected = set(product((s for s, need in cr.SIMILARITY_NEEDS.items() if need == 'smiles'),
+                           cr.GAP_CRITERIA))
+    _require(target['scope'] == 'per_fold' and [v['fold'] for v in target['per_fold']] == folds,
+             f"Wrong folds for {target['target']}")
+    if len(folds) > 1:
+        _require(sum(v['n_molecules'] for v in target['per_fold']) ==
+                 (len(folds) - 1) * target['n_molecules'], 'Incomplete MoleculeACE training folds')
+    for v in target['per_fold']:
+        n, positives = v['n_molecules'], v['n_cliff_molecules_moleculeace']
+        _require(v['target'] == target['target'] and v['scope'] == 'per_fold' and not v['errors']
+                 and 0 <= positives <= n and 0 < n < target['n_molecules'], 'Invalid MoleculeACE fold')
+        _require(Counter((r['similarity'], r['gap']) for r in v['rows']) == Counter(expected),
+                 f"Missing or duplicate cliff definitions for {target['target']}")
+        for r in v['rows']:
+            tp, fp, fn, tn = (r[k] for k in ('both', 'ours_only', 'theirs_only', 'neither'))
+            _require(r['fold'] == v['fold'] and r['scope'] == 'per_fold'
+                     and r['similarity_used_labels'] is False and min(tp, fp, fn, tn) >= 0
+                     and tp + fp + fn + tn == r['n_molecules'] == n
+                     and tp + fn == positives == r['n_theirs']
+                     and tp + fp == r['n_cliff_molecules_ours'] == r['n_ours'],
+                     f"Inconsistent cliff classes for {target['target']}")
+    _require(target['rows'] == [r for f in target['per_fold'] for r in f['rows']],
+             'Incomplete MoleculeACE summary')
+
+
+def _moleculeace(key, data, folds):
+    _require(data['n_targets'] == 30 and not data.get('targets_failed')
+             and not data.get('targets_that_failed'), 'Expected 30 completed MoleculeACE datasets')
+    if key == 'build_moleculeace':
+        return _targets(data['targets'])
+    targets = data['per_target']
+    if key == 'cliff_classifier_sweep':
+        scopes = data['axes']['pair_training_scope']
+        wanted = set(MOLECULEACE_TARGETS) if 'per_target' in scopes else set()
+        if 'pooled' in scopes:
+            wanted.add('pooled')
+        _require(wanted and Counter(t['target'] for t in targets) == Counter(wanted),
+                 'Incomplete classifier sweep')
+    else:
+        _targets(t['target'] for t in targets)
+    if key in ('moleculeace_agreement', 'opig_moleculeace_cliff_check'):
+        _require(data.get('gap_comparison') == '>=', 'Expected inclusive cliff cutoff')
+    if key == 'opig_moleculeace_cliff_check':
+        _require(data['scope'] == 'per_fold' and data['named_only'] is False, 'Wrong MoleculeACE scope')
+    if key == 'moleculeace_agreement':
+        _require(data['definition_scopes_run'] == ['per_fold'], 'Wrong agreement scope')
+    for t in targets:
+        name = t['target']
+        _require(not t.get('refused') and not t.get('errors'), f'Unfinished target {name}')
+        _require({r['fold'] for r in t['rows']} == set(folds), f'Missing scores for {name}')
+        if key == 'opig_moleculeace_cliff_check':
+            _opig(t, folds)
+        elif key == 'moleculeace_agreement':
+            _require([v['fold'] for v in t['per_fold']] == folds, f'Wrong folds for {name}')
+            for v in t['per_fold']:
+                _require(v['definition_scope'] == 'per_fold' and not v.get('hybrids_refused')
+                         and any(r.startswith('hybrid') for r in v['representations'])
+                         and v['n_definitions'] == sum(r['fold'] == v['fold'] for r in t['rows']),
+                         f'Incomplete MoleculeACE agreement for {name}')
+        elif key == 'moleculeace_cliff_model':
+            for f in folds:
+                scores = [r for r in t['rows'] if r['fold'] == f]
+                _require({r['model'] for r in scores if r['arm'] == 'trained_model'} == set(data['models'])
+                         and {r['arm'] for r in scores if r.get('scope') == 'per_fold'
+                              and r.get('held_out_cliff_rule')} == {'rule:n01', 'rule:moleculeace'},
+                         f'Incomplete classifiers or held-out rules for {name}')
+        elif key == 'cliff_classifier_sweep':
+            _targets(t['_identity']['targets'])
+            _require(t['_identity'].get('smoke', False) == (folds == [0]), 'Wrong classifier run')
+            _require({r['target'] for r in t['rows']} == (
+                MOLECULEACE_TARGETS if name == 'pooled' else {name}), 'Missing classifier target names')
+    if key == 'opig_moleculeace_cliff_check':
+        expected = Counter((r['fold'], r['similarity'], r['gap']) for t in targets for r in t['rows'])
+        measured = {(r['fold'], r['similarity'], r['gap']): r['n_targets'] for r in data['pooled']}
+        _require(len(measured) == len(data['pooled']) and measured == dict(expected),
+                 'Missing or duplicate MoleculeACE summary')
+
+
+def _cliffs(path, name, key, data, folds):
+    meta = data['meta']
+    _require(meta['dataset'] == name and meta.get('gap_comparison') == '>='
+             and meta['definition_scopes_run'] == ['per_fold'], 'Expected inclusive per-fold cliff definitions')
+    if key == 'cliff_sets':
+        import numpy as np
+
+        _require(meta['folds_run'] == folds and not data.get('errors'), 'Incomplete cliff definitions')
+        if meta.get('matched_pair_file'):
+            _require(path.with_name(f'{name}__matched_pairs.npz').is_file(), 'Missing matched pairs')
+        keys = defaultdict(set)
+        for r in data['rows']:
+            _require(r['definition_scope'] == 'per_fold' and r['key'] not in keys[r['fold']],
+                     'Invalid cliff definition')
+            keys[r['fold']].add(r['key'])
+        _require(set(keys) == set(folds), 'Missing cliff definitions')
+        for suffix, field in [('molecule_flags', 'flags'), ('cliff_pairs', 'pairs')]:
+            # Check the small key arrays without loading the large pair lists.
+            with np.load(path.with_name(f'{name}__{suffix}.npz'), allow_pickle=False) as z:
+                _require(z.get('gap_comparison') == '>=', f'Expected inclusive cutoff in {suffix}')
+                for fold in folds:
+                    prefix = f'{fold}|per_fold|'
+                    _require(prefix + field in z.files and list(z[prefix + 'keys']) == sorted(keys[fold]),
+                             f'Incomplete {suffix} for fold {fold}')
+        return
+    if key == 'definition_agreement':
+        pair_count = 0
+        for r in _records(path.with_name(f'{name}__pair_agreement.jsonl')):
+            _require(r['dataset'] == name and r['fold'] in folds and r['scope'] == 'per_fold',
+                     'Invalid pair comparison')
+            pair_count += 1
+        _require(pair_count == meta['n_pair_comparisons'], 'Missing pair comparisons')
+    counts = Counter()
+    for r in _records(path.with_name(f'{name}__rows.jsonl')):
+        _require(r['dataset'] == name and r['definition_scope'] == 'per_fold',
+                 'Wrong dataset or cliff definition scope')
+        counts[r['fold']] += 1
+    _require(set(counts) == set(folds) and sum(counts.values()) == meta['n_rows'],
+             f'Incomplete measurements for {key}')
+
+
+def _similarity(name, key, data, folds):
+    if key == 's09':
+        # s09 also reports held-out scores that have no entry in the table.
+        _require(data['per_dataset'].get(name) and not data.get('error')
+                 and all(r['dataset'] == name for r in data['table']),
+                 f'Missing similarity summary for {name}')
+        return
+    scores = data['results'] if key == 's10' else data
+    if key in ('s05', 's10'):
+        records = list(scores['per_fold'].values())
+    else:
+        records = scores['folds']
+    _require(sorted(r['fold'] for r in records) == folds, f'Incomplete folds for {key}')
+    _require(not scores.get('fold_errors') and not any(
+        r.get('error') or r.get('failed') or r.get('selection_error') for r in records),
+        f'Failed fold for {key}')
+    measurements = {'s01': 'reps', 's02': 'comparisons', 's05': 'arms',
+                    's08': 'prediction', 's10': 'arms'}
+    _require(all(r.get(measurements[key]) for r in records), f'No measurements for {key}')
+
+
+def validate_result(path, name, key, data, settings):
+    """Raise ValueError for incomplete output. Pass None for the streaming scores file."""
+    from experiments.papers import plan
+
+    path = Path(path)
+    try:
+        if key == 'hybrid_metric_scores':
+            return _metrics(path, settings)
+        _require(isinstance(data, dict), 'Expected a result object')
+        meta = data.get('meta') or {}
+        _require(not (meta.get('refused') or data.get('refused')), 'Experiment refused the prediction task')
+        if key in plan.CLIFF_EXPERIMENTS or key in plan.PAPER3_EXPERIMENTS['similarity']:
+            identity = data.get('prediction_task') or data.get('dataset') or meta.get('dataset')
+            if key == 's09' and name in (data.get('per_dataset') or {}):
+                identity = identity or name
+            _require(identity == name, f'Expected prediction task {name}')
+            if data.get('skipped') or data.get('result_status') == 'skipped':
+                return
+        smoke = settings.get('paper3_smoke')
+        if key in plan.MOLECULEACE_CHECKS or key == 'opig_moleculeace_cliff_check':
+            # moleculeace_agreement.scaffold_folds uses 5 folds independently of the ledger.
+            return _moleculeace(key, data, [0] if smoke else list(range(5)))
+        folds = [0] if smoke else list(range(settings['n_outer_folds']))
+        if key == 'opig_activity_cliff_qsar':
+            _require(set(data) == set(CHEMBL_PAIRS), 'Expected the three ChEMBL targets')
+            for target in CHEMBL_PAIRS:
+                _chembl(target, data[target], folds, settings)
+        elif key in plan.CLIFF_EXPERIMENTS:
+            _cliffs(path, name, key, data, folds)
+        elif key in plan.PAPER3_EXPERIMENTS['similarity']:
+            _similarity(name, key, data, folds)
+        else:
+            raise ValueError(f'Unknown Paper 3 experiment {key}')
+    except (KeyError, TypeError, AttributeError, OSError) as exc:
+        raise ValueError(f'Incomplete {key} result in {path}: {exc}') from exc

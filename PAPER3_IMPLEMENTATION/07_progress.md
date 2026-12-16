@@ -276,10 +276,9 @@ executing.
 Adelaide wrote “Those pruned searches should be used to determine the settings of the reduced search used in smaller experiments.”
 Adelaide specified “no added noise, no weird training, nothing else going on, just the main searches”.
 
-- In progress. The papers ledger waits for every standard pruned fold. The search checks both models at every budget. The worker passes the clean cache path to the noise and cliff experiments. Later searches use separate database names.
-- `tests/experiments/reduced_search.py` reads completed general searches. A value with no completed score remains eligible. The kNN search keeps kNN. The binary search keeps all representations in the restriction.
-- `tests/experiments/framework/reduced_search.py` compares existing searches without fitting. The earlier searches of the whole dataset are in `/Volumes/seagate/slim_precompute`. The corresponding single view scores were unavailable in these files. Synthetic SQLite tests cover loss, ties, both metric directions, missing results, mixed searches and the lists passed to the hybrid search.
-- The cutoff is open. The ledger reads `reduced_search_cutoff` in the dataset's metric. The cutoff has no default. Adelaide confirmed “dataset wide for the reduced search” on 16 December 2026. All outer folds share the four lists. No run settings changed.
+- Adelaide chose the [expansion up to three](clean_cutoffs.md) after the [frequency comparison](frequency_cutoffs.md). The Papers worker derives shared lists from completed clean pruned folds at first use. The old numeric cutoff field is no longer required.
+- The implementation in `tests/experiments/reduced_space.py` and `reduction_record.py` checks all registered models, including three for Factor Xa and Mpro. The ledger waits for the clean searches and their files. The worker verifies source scores before dispatch. No live settings were changed.
+- Historical replay reproduced all 124 model grids in the main and handwritten comparisons. A same-size SQLite update exposed a stale record on Seagate. The record now checks the SQLite change counter too. Live multi-fold ARC verification remains outstanding.
 
 ## ARC interactive checks reported by Adelaide, 16 December 2026
 

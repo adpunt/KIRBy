@@ -1,0 +1,115 @@
+"""Read Slurm status for running Papers units. Never release or change a claim."""
+from collections import Counter, defaultdict
+from datetime import datetime
+import getpass
+import os
+import re
+import subprocess
+
+from experiments.orchestrate.ledger import MAX_ATTEMPTS_STALE
+
+
+_FINAL = {'TIMEOUT', 'COMPLETED', 'FAILED', 'CANCELLED', 'OUT_OF_MEMORY',
+          'NODE_FAIL', 'PREEMPTED', 'BOOT_FAIL', 'DEADLINE', 'REVOKED'}
+
+
+def _read(cluster, ids, *, accounting=False):
+    """A failed query is different from a successful query with no records."""
+    if not ids:
+        return {}
+    args = ['sacct', '-X', '-n', '-P', '--duplicates',
+            '--format=JobIDRaw,State%32,Partition,Start,End'] if accounting else [
+                'squeue', '-h', '--states=all', '-o', '%i|%T|%P|%S']
+    args += [f'--clusters={cluster}', '--jobs=' + ','.join(sorted(ids)),
+             '--user=' + getpass.getuser()]
+    try:
+        response = subprocess.run(args, capture_output=True, text=True, timeout=30,
+                                  env=dict(os.environ, SLURM_TIME_FORMAT='standard'))
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if response.returncode:
+        return None
+    records = defaultdict(set)
+    for line in response.stdout.splitlines():
+        fields = [v.strip() for v in line.split('|')]
+        if len(fields) != (5 if accounting else 4) or fields[0] not in ids:
+            continue
+        job, state, partition, start, *end = fields
+        records[job].add((state.partition(' ')[0], partition, start, end[0] if end else ''))
+    return records
+
+
+def _classify(job, started, live, history):
+    """Only an allocation spanning the saved claim can confirm a final state."""
+    queued = (live or {}).get(job)
+    if queued:
+        if len(queued) == 1:
+            state, partition, start, _ = next(iter(queued))
+            if state in ('RUNNING', 'COMPLETING', 'SUSPENDED'):
+                if _covers(started, start):
+                    return 'active', state, partition
+        return 'unconfirmed', 'queue entry does not confirm this allocation', '?'
+    if history is None:
+        return 'unconfirmed', 'accounting unavailable', '?'
+    matches = [(state, partition) for state, partition, start, end in history.get(job, ())
+               if _covers(started, start, end)]
+    if len(matches) == 1 and matches[0][0] in _FINAL:
+        state, partition = matches[0]
+        return ('timeout' if state == 'TIMEOUT' else 'other final'), state, partition
+    return 'unconfirmed', 'no matching final accounting record', '?'
+
+
+def _covers(started, start, end=None):
+    try:
+        claim = datetime.fromisoformat(started)
+        return (datetime.fromisoformat(start) <= claim
+                and (end is None or claim <= datetime.fromisoformat(end)))
+    except (TypeError, ValueError):
+        return False
+
+
+def report(state):
+    """Return 1 for an ended or unconfirmed allocation, otherwise 0."""
+    claims = defaultdict(list)
+    for name, row in state['rows'].items():
+        for step in row['stages']:
+            for key, unit in step['units'].items():
+                if unit['status'] != 'running':
+                    continue
+                token = unit.get('job') or ''
+                cluster, _, suffix = token.partition(':')
+                job = suffix.partition(':')[0]
+                if cluster not in ('arc', 'htc') or not re.fullmatch('[0-9]+', job):
+                    cluster = 'local' if cluster == 'local' else 'unknown'
+                claims[cluster].append((step['name'], name, key, job, unit))
+    if not claims:
+        print('No running units in the Papers ledger.')
+        return 0
+
+    totals = defaultdict(Counter)
+    problem = False
+    for cluster, records in sorted(claims.items()):
+        ids = {r[3] for r in records} if cluster in ('arc', 'htc') else set()
+        live = _read(cluster, ids)
+        history = _read(cluster, ids.difference(live or {}), accounting=True)
+        if live is None:
+            print(f'Queue unavailable on {cluster}. Only matching final accounting records count.')
+        for step, name, key, job, unit in records:
+            status, reason, partition = (_classify(job, unit.get('started'), live, history)
+                                         if ids else ('unconfirmed', 'no Slurm cluster and job ID', '?'))
+            attempts = unit.get('attempts') or 0
+            exhausted = status in ('timeout', 'other final') and attempts >= MAX_ATTEMPTS_STALE
+            counts = totals[step, cluster]
+            counts[status] += 1
+            counts['exhausted'] += int(exhausted)
+            problem |= status != 'active'
+            detail = (f" | log {unit.get('log') or 'unknown'}" if status != 'active' else '')
+            print(f"{step} | {name} | {key} | {cluster} {partition} | job {unit.get('job') or 'unknown'}"
+                  f" | {status} | {reason} | {attempts} of {MAX_ATTEMPTS_STALE} attempts"
+                  f"{' exhausted' if exhausted else ''}{detail}")
+    print('Step | cluster | active units | wall timeouts | other final units | '
+          'unconfirmed units | ended units with exhausted attempts')
+    for (step, cluster), n in sorted(totals.items()):
+        print(f"{step} | {cluster} | {n['active']} | {n['timeout']} | {n['other final']} | "
+              f"{n['unconfirmed']} | {n['exhausted']}")
+    return int(problem)

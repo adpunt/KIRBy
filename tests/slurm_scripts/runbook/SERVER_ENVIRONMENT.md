@@ -29,9 +29,9 @@ separate fair share.
 - **htc**: GPUs, high memory, and small CPU jobs. About 10 GB per core (dated 2026-10-06).
 - **A GPU job sent to arc fails with `Invalid feature specification`.** The message names neither
   the GPU nor the cluster, so it looks like a partition problem. It is not; add `--clusters=htc`.
-- **Never use node htc-g011.** Every htc job and srun carries `--exclude=htc-g011`. Jobs on that
+- **Never use node htc-g011.** Every job and interactive session carries `--exclude=htc-g011`. Jobs on that
   node are stopped and restarted about every four hours. Two antibody searches never finished in
-  36 hours there. `queue_ledgers.py` adds the flag on htc; an srun line needs it by hand.
+  36 hours there. `queue_ledgers.py` includes the exclusion in batch and interactive requests on both clusters.
 - Jobs cannot be chained across clusters: an `afterany` dependency on arc cannot wait for an htc job.
 
 ## Partitions and time limits
@@ -75,8 +75,8 @@ separate fair share.
   384 GB node.
 - **Idle CPUs are not free capacity for a memory-heavy job.** f28 job 12923011 (16 cores,
   256 GB, 48 hours) waited a week while the old script reported "69 free 32-cpu slots".
-- On arc, 8 cores with 64G sets aside nothing extra. 8 cores with 128G sets aside 16 cores' worth
-  (`queue_ledgers.py` docstring).
+- The 16 December check on arc reported 9 cores for a request of 8 CPUs and 64 GB.
+  Use the latest node capacity check before choosing the requested memory.
 - Check a shape before submitting it:
   ```
   bash tests/slurm_scripts/where_to_submit.sh --fits <cores> <mem>
@@ -93,43 +93,39 @@ separate fair share.
 - Fair share is kept per cluster and per account. On 2026-09-24 (dated) both htc accounts stood
   higher than both arc accounts: htc stat-cadd 0.0491, htc stat-ecr 0.0360, arc stat-cadd 0.0326
   and arc stat-ecr 0.0195. Higher starts sooner.
-- **Two things here disagree.**
-  - `where_to_submit.sh` sections 2 and `--emit` print an account to bill.
-  - `submit_papers_workers.sh` lines 14-15 say to pass `--account=`.
-  - Her rule says never. Use those outputs only to choose the cluster, and never add `--account`.
+- Slurm selects the billing association. The Papers submission script rejects an explicit account.
 
-## where_to_submit.sh: what it answers and what it does not
+## Checking partitions and start times
 
-`bash tests/slurm_scripts/where_to_submit.sh` is read-only and touches no jobs. Its six sections
-are:
-1. the allowed accounts, partitions and QOS;
-2. fair share per account;
-3. partitions, with wall limit, idle CPUs and GB per core;
-4. her jobs, summarised by state, reason, requested wall, requested memory and partition;
-5. everyone's pending jobs, by partition;
-6. where an interactive session can start, with a ready command.
+Use current measurements from the login node. The following commands only request estimates.
+The examples use 8 CPUs and 64 GB of memory.
 
-What it does not answer:
-- **It reports on the login node's cluster only.** From arc-login it never sees htc, where her fair
-  share was higher. For both clusters, run
-  ```
-  bash tests/slurm_scripts/where_to_submit.sh --best-cluster-account
-  ```
-  and for htc's partitions
-  ```
-  sinfo --clusters=htc
-  squeue --clusters=htc -u scat9264
-  ```
-- **It says nothing about htc GPUs.** On 2026-12-09 her `where_to_submit.sh` and `sinfo` output
-  were both pasted, and 56 GPU jobs still went to the wrong partition.
-  - For GPU work, read `sinfo --clusters=htc` for idle and mixed GPU nodes per partition, and
-    pending jobs per partition.
-- **`--emit` ignores memory.** It prints an account and partition (medium by default) from fair
-  share alone. Run `--fits` by hand for any memory-heavy job.
-- **It counts reserved nodes (state ending in `$`) and nodes in maintenance as not free.** An older
-  version counted them and offered sessions that could never start.
-- **`queue_ledgers.py` does not call `where_to_submit.sh`** (grepped 2026-12-15). The `--fits`
-  check is a separate step.
+```bash
+bash tests/slurm_scripts/where_to_submit.sh --fits 8 64G
+bash tests/slurm_scripts/where_to_submit.sh --fits 8 64G 12:00:00
+bash tests/slurm_scripts/where_to_submit.sh --interactive 8 64G 04:00:00
+```
+
+- The first command compares node capacity on both clusters. Missing free memory remains unknown.
+- The second command compares start times for a batch request with a wall of 12 hours.
+- The third command checks a CPU session with a wall of 4 hours.
+
+For a GPU session, check the same request with 1 GPU on htc.
+
+```bash
+python3 tests/slurm_scripts/queue_ledgers.py check --gpu --interactive --cpus 8 --mem 64G --time 04:00:00
+```
+
+The GPU check uses the requested CPU count, memory, GPU count and wall for the start estimate.
+Check the current htc partitions and waiting jobs alongside the estimate.
+
+```bash
+sinfo --clusters=htc
+squeue --clusters=htc -u "$USER"
+```
+
+Use the single session command printed after a start estimate. No start estimate means no session recommendation.
+All requests exclude `htc-g011`.
 
 ## Before every submission or srun line: the check
 

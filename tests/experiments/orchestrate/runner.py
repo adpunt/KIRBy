@@ -9,6 +9,7 @@ submit_dataset.sh's.
 """
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -125,14 +126,37 @@ def _error_text(result_dir, row, unit_key, started_at, log):
     return ('\n'.join(lines[-5:]) or tail.splitlines()[-1] if tail else '')[:600]
 
 
+def _stop_child(proc, private_group):
+    """Stop only the subprocess started for a timed check, including its children."""
+    if not private_group:
+        proc.terminate()
+        try:
+            proc.wait(timeout=120)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    proc.wait()
+
+
 def run_unit(row_name, row, stage_name, unit_key, run_root, heartbeat=None,
-             timeout_s=None):
+             timeout_s=None, command_builder=None):
     """Run the unit; returns dict(rc, status, seconds, error, log).
 
     heartbeat: callable run every PROGRESS_EVERY_S while the unit runs (the
     worker uses it to stamp the ledger and print a progress line).
     """
-    argv, env, result_dir = command_for(row_name, row, stage_name, unit_key, run_root)
+    build = command_builder or command_for
+    argv, env, result_dir = build(row_name, row, stage_name, unit_key, run_root)
     log = log_path(run_root, row_name, stage_name, unit_key)
     log.parent.mkdir(parents=True, exist_ok=True)
     stub = os.environ.get('KW_RUNNER_CMD')        # tests: replace the real command
@@ -144,21 +168,22 @@ def run_unit(row_name, row, stage_name, unit_key, run_root, heartbeat=None,
     with open(log, 'a') as fh:
         fh.write(f"=== {time.strftime('%Y-%m-%d %H:%M:%S')} {' '.join(argv)}\n")
         fh.flush()
+        private_group = bool(timeout_s)
         proc = subprocess.Popen(argv, env=env, stdout=fh, stderr=subprocess.STDOUT,
-                                stdin=subprocess.DEVNULL, cwd=str(plan.REPO))
+                                stdin=subprocess.DEVNULL, cwd=str(plan.REPO),
+                                start_new_session=private_group)
+        deadline = time.monotonic() + timeout_s if timeout_s else None
         last = time.time()
         while True:
             try:
-                rc = proc.wait(timeout=30)
+                wait = 30 if deadline is None else min(30, max(0, deadline - time.monotonic()))
+                rc = proc.wait(timeout=wait)
                 break
             except subprocess.TimeoutExpired:
                 pass
-            if timeout_s and time.time() - t0 > timeout_s:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=120)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
+            if deadline is not None and time.monotonic() >= deadline:
+                _stop_child(proc, private_group)
+                fh.write(f'\nTimed check ended after {timeout_s:g} seconds\n')
                 rc = 124
                 break
             if time.time() - last >= PROGRESS_EVERY_S:
@@ -173,11 +198,7 @@ def run_unit(row_name, row, stage_name, unit_key, run_root, heartbeat=None,
                         keep = True
                     if keep is False:      # the row was cut while this ran
                         print(f'    {row_name} was cut; stopping {unit_key}', flush=True)
-                        proc.terminate()
-                        try:
-                            proc.wait(timeout=120)
-                        except subprocess.TimeoutExpired:
-                            proc.kill()
+                        _stop_child(proc, private_group)
                         rc = 143
                         break
     secs = time.time() - t0
@@ -185,6 +206,8 @@ def run_unit(row_name, row, stage_name, unit_key, run_root, heartbeat=None,
         rc = 128 - rc
     status = STATUS_BY_RC.get(rc, 'failed')
     error = None if rc == 0 else _error_text(result_dir, row, unit_key, t0, log)
+    if rc == 124 and timeout_s:
+        error = f'Timed check ended after {timeout_s:g} seconds'
     print(f"<<< {row_name} {stage_name} {unit_key}  exit={rc} {status} {secs:.0f}s", flush=True)
     return {'rc': rc, 'status': 'ok' if rc == 0 else 'failed', 'kind': status,
             'seconds': secs, 'error': error, 'log': str(log)}

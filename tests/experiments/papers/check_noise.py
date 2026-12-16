@@ -14,7 +14,8 @@ STRUCTURE = ('sources', 'repeat_measurements', 'real_censoring')
 
 
 def score_file(path, summary):
-    return path.with_name(f"{path.stem}__{summary['result_layout']}.rows.jsonl")
+    suffix = '__second_run' if summary.get('cliff_definitions_named') is not None else ''
+    return path.with_name(f"{path.stem}__{summary['result_layout']}{suffix}.rows.jsonl")
 
 
 def score_count(summary):
@@ -27,17 +28,51 @@ def expected_passes(summary):
     condition = summary['noise_condition']
     passes = {(level, rep) for level in summary['levels'] if level
               for rep in range(summary['draws_per_nonzero_level'])}
-    if (condition in ('gaussian', 'uniform')
+    if 0 in summary['levels'] and (condition in ('gaussian', 'uniform')
             or summary['experiment'].startswith(('n46_', 'n47_'))):
         passes.add((0, 0))
     return passes
 
 
-def validate_result(path, dataset, unit_key, expected_folds, summary):
+def _check_variant_folds(path, summary, spec, folds):
+    """The summary names the definitions. Only the fold records include the chosen methods."""
+    saved = score_file(path, summary).with_suffix('').with_suffix('.folds.jsonl')
+    missing = {(f, level, rep) for f in folds for level, rep in expected_passes(summary)}
+    if not saved.is_file():
+        raise ValueError(f'{path}: missing variant fold records')
+    with saved.open() as stream:
+        for line in stream:
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue  # n07.FoldCheckpoint skips an interrupted write on resume.
+            fp = record.get('fingerprint') or {}
+            if (fp.get('second_run') == spec and fp.get('cutoff') is None
+                    and fp.get('input') == summary['input_fingerprint']
+                    and fp.get('layout') == summary['result_layout']
+                    and fp.get('condition') == summary['noise_condition']):
+                missing.discard(tuple(record['ckpt_key']))
+            if not missing:
+                return
+    raise ValueError(f'{path}: missing or stale variant fold records')
+
+
+def validate_result(path, dataset, unit_key, expected_folds, summary, *, options=None):
     """Check the summary and companion files without reading millions of scores under the ledger lock."""
     path = Path(path)
     exp, _, condition = unit_key.partition('__')
     folds = list(expected_folds)
+    cutoff = spec = None
+    if exp in ('n44_cutoff_sweep', 'n44_variant_cleanups'):
+        from experiments.papers.plan import cleanup_selections
+        selected = cleanup_selections(dataset, {'paper3': options}).get(unit_key)
+        if not selected:
+            raise ValueError(f'{path}: missing or stale cleanup request')
+        label, condition, digest, cutoff, spec = selected
+        exp = 'n44'
+        if (path.parent.parent.name != digest or path.parent.parent.parent.name != label
+                or summary.get('skipped') or cutoff and folds != [cutoff['fold']]):
+            raise ValueError(f'{path}: wrong cleanup request')
 
     def require(ok, reason):
         if not ok:
@@ -81,7 +116,9 @@ def validate_result(path, dataset, unit_key, expected_folds, summary):
     if condition not in STRUCTURE and condition != 'labels_as_delivered':
         require(summary.get('draws_per_nonzero_level') == (1 if condition == 'censoring' else 3),
                 'wrong repetition count')
-        if summary.get('task_type') == 'classification':
+        if cutoff is not None:
+            levels = cutoff['levels']
+        elif summary.get('task_type') == 'classification':
             from experiments.dataset_policy import CLASSIFICATION_NOISE_LEVELS
             levels = list(CLASSIFICATION_NOISE_LEVELS)
         else:
@@ -97,8 +134,16 @@ def validate_result(path, dataset, unit_key, expected_folds, summary):
             require({tuple(p) for p in summary.get('passes', [])} == expected_passes(summary),
                     'incomplete noise levels or repetitions')
         if exp == 'n44':
-            require(summary.get('cutoff_sweep') is None and summary.get('cliff_definitions_named') is None,
-                    'expected the standard cleanup run')
+            variants = spec['cliff_definitions'] if spec is not None else None
+            require(summary.get('cutoff_sweep') == cutoff, 'wrong cutoff sweep')
+            require(summary.get('cliff_definitions_named') == variants, 'wrong variant cleanups')
+            if cutoff is not None:
+                require(summary.get('model_inputs') == ['hybrid'], 'wrong cutoff sweep representation')
+            if variants is not None:
+                require(not summary.get('n25_cliff_reference_error') and not any(
+                    name.startswith(('cliff_definitions', 'cliff_context')) for name in summary.get('errors', {})),
+                        'missing cliff definitions for the variant cleanups')
+                _check_variant_folds(path, summary, spec, folds)
     if exp == 'n45':
         require(summary.get('units_computed_this_run', 0) + summary.get('units_resumed', 0) > 0,
                 'missing detector grades')

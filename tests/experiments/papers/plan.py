@@ -6,7 +6,7 @@ answers of 2026-11-03). It runs on the experiments' ledger code
 (tests/experiments/orchestrate/ledger.py) the way the screening ledger does:
 same lock, claims, liveness, retries and heartbeats; only the plan differs.
 
-One row per dataset. Its steps, in order:
+Each prediction task has a separate search and results.
 
     reps            build and check the dataset's representation files
                     (tests/precompute_reps.py DATASET)
@@ -17,25 +17,18 @@ One row per dataset. Its steps, in order:
                     candidate list: mordred, graph_kernel and dimenetpp
                     (Adelaide, 2026-12-15). The three names are in
                     RUN_SETTINGS.json searches.reps_excluded.reps_excluded and
-                    reach the unit as KIRBY_SEARCH_REPS_EXCLUDE. Its space and
-                    its pruning have no value from her: a unit of this step
-                    raises until she writes both in RUN_SETTINGS.json
+                    reach the unit as KIRBY_SEARCH_REPS_EXCLUDE.
+                    Use the full search without pruning on the 11 pretraining
+                    prediction tasks (Adelaide, 2026-12-16).
     paper2          the Paper 2 run list's experiments that run on one dataset.
                     One of them, the meta-learner over models with their own
                     hybrids (meta_learner_own_hybrids.py), has one unit per outer
                     fold, and each is held until Adelaide names the dataset in
                     RUN_SETTINGS.json, chosen from results and runtime (2026-11-05)
-    pretraining     one unit per outer fold (pretraining_f0 to pretraining_f4),
-                    each writing one result file. A unit takes its own fold's
-                    blueprint from search_reps_excluded, applies it to that
-                    fold's training molecules, pretrains a network on those
-                    features and is scored on that fold's held-out molecules.
-                    It waits for search_reps_excluded's folds on the same
-                    dataset, not for the search experiments_search names. The
-                    script a unit runs is pretraining.py beside this file; the
-                    objective and the file of pretraining molecules have no
-                    value from Adelaide, so a unit is held until she writes both
-                    in RUN_SETTINGS.json, and the step is closed by default
+    pretraining     one unit per objective per outer fold for 4 objectives
+                    on 11 prediction tasks. Every unit reads the corresponding
+                    search_reps_excluded blueprint. pretraining_inputs.py
+                    checks each required setting before the worker starts.
     paper3          the Paper 3 run list's experiments that run on one dataset.
                     The noise grid (n43-n47) runs fold 0 only here
     paper3_noise_rest  folds 1-4 of the same noise-grid units, at the back of
@@ -59,14 +52,13 @@ experiments read: paper2 and paper3 stay held until it is set, and then wait
 for that search's folds on the dataset. "future_work" lists datasets she moved
 out: every unit not yet ok is held (never deleted).
 
-A dataset is HELD until its two models are recorded: it has a row in
-tests/experiments/decided_grid.json, which build_decided_grid.py writes from
-DECISIONS.md. The check is made at every claim, so rebuilding the grid file
-releases the dataset with no ledger command. A NEW_DATASETS.md dataset joins
-the run with `ledger.py extend` once its loader and DATASET_REPS entry exist.
+A prediction task waits for its registered models in tests/experiments/decided_grid.json.
+The check runs at every claim. To include newly finalized prediction tasks,
+use ledger.py extend --all once their loaders and representations are registered.
 """
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -81,6 +73,7 @@ for p in (REPO / 'src', TESTS, TESTS / 'experiments'):
 
 from experiments.orchestrate import plan as OP   # noqa: E402
 from experiments.papers import paper2 as P2  # noqa: E402
+from experiments.papers import model_sweep  # noqa: E402
 
 # The fourth search leaves three representations out of the candidate list.
 # Its name here is what it does; Adelaide has not named it.
@@ -156,9 +149,9 @@ BACK_OF_QUEUE = (NOISE_REST_STEP, f'search_{REPS_EXCLUDED_SEARCH}', PRETRAINING_
 STEPS = ('reps',) + SEARCH_STEPS + ('paper2', PRETRAINING_STEP, 'paper3',
                                     NOISE_REST_STEP)
 # Steps the settings file can hold. reps is never held.
-GATED_STEPS = SEARCH_STEPS + ('paper2', PRETRAINING_STEP, 'paper3')
+GATED_STEPS = SEARCH_STEPS + ('paper2', PRETRAINING_STEP, 'paper3', model_sweep.STEP)
 # Steps whose units each write one result file the ledger checks.
-RESULT_STEPS = ('paper2', PRETRAINING_STEP, 'paper3', NOISE_REST_STEP)
+RESULT_STEPS = ('paper2', PRETRAINING_STEP, 'paper3', NOISE_REST_STEP, model_sweep.STEP)
 # Steps that read the search experiments_search names and wait for its folds.
 EXPERIMENT_STEPS = ('paper2', 'paper3', NOISE_REST_STEP)
 # The search whose folds a step waits for on its own dataset. None: the one
@@ -404,26 +397,131 @@ def unit_category(unit_key):
     return experiment_category(unit_key.split('__', 1)[0])
 
 
-def cleanup_requests(ds, settings):
-    """Keep the selected cutoff sweep and variant cleanups separate from the standard run."""
+def _cleanup_names(names, field):
+    if (not isinstance(names, list) or not names
+            or not all(isinstance(name, str) and name.strip() for name in names)
+            or len(set(names)) != len(names)):
+        raise ValueError(f'Expected a nonempty list of distinct names for {field}')
+    return names
+
+
+def _cleanup_conditions(ds):
+    return [key.split('__')[1] for key in _paper3_noise_units(ds, ('n44',))]
+
+
+def cleanup_cutoff(ds, settings):
+    """The exact selection to send to n44 and hash for this prediction task."""
+    cutoff = (settings.get('paper3') or {}).get('cutoff_sweep')
+    if cutoff is None:
+        return None
+    from experiments.noise import n44_detect_and_clean as n44
+    if not isinstance(cutoff, dict) or set(cutoff) != {'fold', 'conditions', 'levels', 'cleanups'}:
+        raise ValueError('cutoff_sweep requires only fold, conditions, levels and cleanups')
+    fold = cutoff['fold']
+    if type(fold) is not int or fold not in range(5):
+        raise ValueError('Select one outer fold from 0 to 4')
+    conditions = _cleanup_names(cutoff['conditions'], 'cutoff_sweep.conditions')
+    cleanups = _cleanup_names(cutoff['cleanups'], 'cutoff_sweep.cleanups')
+    levels = cutoff['levels']
+    if (not isinstance(levels, list) or not levels
+            or any(type(x) not in (int, float) or x < 0 or not math.isfinite(x) for x in levels)
+            or len(set(levels)) != len(levels)):
+        raise ValueError('Select distinct finite nonnegative noise levels')
+    by_task = {name: _cleanup_conditions(name) for name in n44.CUTOFF_DATASETS}
+    unknown = set(conditions).difference(*by_task.values())
+    if unknown:
+        raise ValueError(f'Unknown cutoff sweep conditions {sorted(unknown)}')
+    if set(cleanups).difference(n44.CLEANUPS):
+        raise ValueError(f'Unknown cutoff sweep cleanups {sorted(set(cleanups).difference(n44.CLEANUPS))}')
+    selected = None
+    used = set()
+    for name, allowed in by_task.items():
+        applicable = [c for c in conditions if c in allowed]
+        if not applicable:
+            continue
+        classification = dataset_info(name)[1] == 'classification'
+        if classification and max(levels) > 1 or 'censoring' in applicable and max(levels) >= 1:
+            raise ValueError(f'Invalid noise level for {name} in the cutoff sweep')
+        if not any(levels) and any(c not in ('gaussian', 'uniform') for c in applicable):
+            raise ValueError('Only gaussian and uniform have measurements at level 0 alone')
+        available = n44.cleanups_for(classification, takes_weight=True)
+        methods = [c for c in cleanups if c in available]
+        if not methods:
+            raise ValueError(f'No selected cleanup applies to {name}')
+        used.update(methods)
+        if name == ds:
+            selected = dict(cutoff, conditions=applicable, cleanups=methods)
+    if set(cleanups) - used:
+        raise ValueError(f'No selected condition supports {sorted(set(cleanups) - used)}')
+    if settings.get('paper3_smoke') and fold != 0:
+        return None
+    return selected
+
+
+def _cleanup_variants(ds, path):
+    from experiments.noise import n44_detect_and_clean as n44
+    try:
+        spec = json.loads(Path(path).read_text())
+    except (TypeError, OSError, ValueError) as exc:
+        raise ValueError(f'Cannot read variant_cleanups file: {exc}') from exc
+    if not isinstance(spec, dict) or set(spec) != {'cliff_definitions', 'results'}:
+        raise ValueError('variant_cleanups requires only cliff_definitions and results')
+    if spec['cliff_definitions'] != 'all':
+        _cleanup_names(spec['cliff_definitions'], 'cliff_definitions')
+    if not isinstance(spec['results'], list) or not spec['results']:
+        raise ValueError('Name the results for variant_cleanups')
+    flags = ('oracle', n44.TWO_LEARNER_DETECTOR)
+    detectors = (n44.REGISTRY_DETECTORS + n44.RESIDUAL_DETECTORS + n44.N41_DETECTORS
+                 + n44.CONTROL_DETECTORS + flags + ('none',))
+    allowed = {name: _cleanup_conditions(name) for name in PAPER3_DATASETS}
+    selected = set()
+    for item in spec['results']:
+        if (not isinstance(item, dict) or set(item) - {'dataset', 'method', 'condition'}
+                or not isinstance(item.get('method'), str)):
+            raise ValueError('Each variant requires a method with optional dataset and condition')
+        detector, _, cleanup = item['method'].partition('/')
+        if detector not in detectors or cleanup not in n44.CLEANUPS:
+            raise ValueError(f"Unknown variant method {item['method']!r}")
+        if detector == 'none':
+            compatible = cleanup in n44.SCORE_FREE_CLEANUPS
+        else:
+            compatible = n44._pairs_with(cleanup, detector, detector in flags)
+            if detector in flags and cleanup in n44.NEIGHBOUR_CLEANUPS:
+                compatible = False
+        if not compatible:
+            raise ValueError(f"Incompatible detector and cleanup {item['method']!r}")
+        matched = False
+        for name, conditions in allowed.items():
+            if item.get('dataset', name) != name:
+                continue
+            classification = dataset_info(name)[1] == 'classification'
+            if classification and (detector in n44.REGRESSION_ONLY_DETECTORS
+                                   or detector == n44.TWO_LEARNER_DETECTOR):
+                continue
+            if cleanup not in n44.cleanups_for(classification, takes_weight=True):
+                continue
+            for condition in conditions:
+                if item.get('condition', condition) != condition:
+                    continue
+                if detector == 'oracle' and condition not in n44.DETECTION_IS_DEFINED:
+                    continue
+                matched = True
+                if name == ds:
+                    selected.add(condition)
+        if not matched:
+            raise ValueError('No Paper 3 prediction task and condition match a selected variant')
+    return spec, [c for c in allowed.get(ds, ()) if c in selected]
+
+
+def cleanup_selections(ds, settings):
+    """Key each selection by the same JSON content as n44.sweep_output."""
     opts = settings.get('paper3') or {}
-    cutoff = opts.get('cutoff_sweep')
-    variant_path = opts.get('variant_cleanups')
-    if not cutoff and not variant_path:
-        return {}
-    kinds = paper3_noise_kinds('n44', dataset_info(ds)[1])
+    cutoff = cleanup_cutoff(ds, settings)
     requests = {}
-    if cutoff and ds in ('qm9', 'herg_ki', 'caco2', 'logd', 'herg'):
-        conditions = cutoff['conditions']
-        if not conditions or set(conditions) - set(kinds):
-            raise ValueError(f'Invalid cutoff sweep conditions for {ds}')
-        if settings.get('paper3_smoke') and cutoff['fold'] != 0:
-            conditions = []
-        requests['cutoff_sweep'] = (cutoff, None, conditions)
-    if variant_path:
-        spec = json.loads(Path(variant_path).read_text())
-        conditions = [c for c in kinds if any(r.get('dataset', ds) == ds and
-                      r.get('condition', c) == c for r in spec['results'])]
+    if cutoff is not None:
+        requests['cutoff_sweep'] = (cutoff, None, cutoff['conditions'])
+    if opts.get('variant_cleanups') is not None:
+        spec, conditions = _cleanup_variants(ds, opts['variant_cleanups'])
         requests['variant_cleanups'] = (None, spec, conditions)
     planned = {}
     for label, (cut, variants, conditions) in requests.items():
@@ -431,8 +529,13 @@ def cleanup_requests(ds, settings):
         digest = hashlib.sha256(packed.encode()).hexdigest()
         for condition in conditions:
             key = f'n44_{label}__{condition}__{digest}'
-            planned[key] = (label, condition, digest)
+            planned[key] = (label, condition, digest, cut, variants)
     return planned
+
+
+def cleanup_requests(ds, settings):
+    """Keep selected cleanups separate from the standard run."""
+    return {key: selection[:3] for key, selection in cleanup_selections(ds, settings).items()}
 
 
 def build_row(ds, n_folds=None, settings=None):
@@ -474,6 +577,22 @@ def build_row(ds, n_folds=None, settings=None):
             'task_type': task_type, 'n_samples': n_samples, 'papers': papers,
             'mem': OP.mem_class(ds), 'priority': OP.default_priority(ds),
             'claim': None, 'stages': stages}
+
+
+def sweep_rows(settings):
+    """Only approved task-specific fits. A sweep never enrolls a task in Paper 2."""
+    if settings.get('paper3_smoke') or settings.get('worker_smoke'):
+        return
+    for task in model_sweep.tasks(settings):
+        name = model_sweep.PREFIX + task
+        fits = model_sweep.units(task, settings)
+        options = settings[model_sweep.STEP][task]
+        mem = options.get('mem', OP.mem_class(task))
+        priority = options.get('priority', OP.default_priority(task))
+        if mem not in OP.MEM_GB or type(priority) is not int:
+            raise ValueError(f'Check memory and priority for {task}')
+        yield name, dict(kind=model_sweep.STEP, dataset=task, papers=[2], mem=mem,
+                         priority=priority, claim=None, stages=[OP._stage(model_sweep.STEP, fits)])
 
 
 def build_rows(datasets=None):
@@ -518,6 +637,10 @@ def result_file(run_root, stage_name, ds, unit_key):
     into the cache, not the run)."""
     if stage_name not in RESULT_STEPS:
         return None
+    if stage_name == model_sweep.STEP:
+        if not ds.startswith(model_sweep.PREFIX):
+            raise ValueError('A model sweep needs a separate prediction task entry')
+        return model_sweep.result_file(run_root, ds[len(model_sweep.PREFIX):], unit_key)
     if unit_key.startswith(('n44_cutoff_sweep__', 'n44_variant_cleanups__')):
         label, condition, digest = unit_key[4:].split('__')
         folder = 'noise_rest' if stage_name == NOISE_REST_STEP else 'noise'

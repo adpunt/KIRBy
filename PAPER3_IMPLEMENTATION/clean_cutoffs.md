@@ -1,8 +1,9 @@
 # How much of the best clean hybrid score survives reduction?
 
-**Proposal for Adelaide.** Keep the exact best score for both models. Where
-earlier pruning removed an entire setting, try the expansion below with up to
-three distinct configurations per model. No cutoff is selected in the experiments.
+**Selected on 16 December 2026.** Adelaide chose the expansion up to three
+after comparing it with the frequency rules. Keep an exact best configuration
+for every registered model on every outer fold. The shared rule is
+`conditional_3_v1`.
 
 The simplest version needs 2,928 configurations and preserves all 62 source
 scores. The expanded version needs 5,296. It also recovers the one known
@@ -18,7 +19,7 @@ configurations across 31 earlier searches. Neither measures runtime.
    smallest shared lists of importance methods, allocations, internal evaluators
    and representation counts that do this. Count distinct combinations after
    resolving the matched evaluator for each model. For equal costs prefer fewer
-   list entries, then the fixed grid order. Keep both models and every budget.
+   list entries, then the fixed grid order. Keep every registered model and every budget.
 3. If every setting occurred somewhere in those source scores, stop. If any
    setting was absent across both models and every fold, try keeping each model's
    top three distinct combinations of the four settings per fold. A combination's
@@ -77,8 +78,8 @@ score returned. Even the top ten alone missed it without restoring absent values
 
 The expansion changed six datasets. On the complete searches it added 416
 configurations on ginkgo_titer and 736 on abagym_EGFR. Only ginkgo_titer improved.
-The threshold of three therefore rests on one recovered winner. It is an
-in-sample proposal. The stronger mathematical result is the exact minimum for
+The threshold of three therefore rests on one recovered winner. This is an
+in-sample comparison. The stronger mathematical result is the exact minimum for
 the stated clean source objective.
 
 On partial searches there are 3,216 planned combinations, of which 2,597 were
@@ -123,6 +124,24 @@ remained relative to the broader recorded search.
 Eight earlier files were unavailable for qm9_mu, qm9_alpha, herg_ic50,
 chembl_qsar_d2, chembl_qsar_fxa, chembl_qsar_mpro, cdr_flexibility_h3 and
 cdr_flexibility_l3. There were no refits.
+
+## Automatic use by the ledger
+
+With `experiments_search` set to `pruned`, the ledger waits for every expected
+standard pruned fold to be marked successful and for the score files to exist.
+It does not wait for full or fast. Before the first dependent experiment starts,
+the worker verifies the clean scores, derives the four lists and saves them
+under `cache_pruned/reduced_search/`. Each record contains a retained winner
+for each model and fold, the source counts and the planned count per fold.
+A separate smoke run uses its own fold 0 only.
+
+The worker checks that each model has valid scores for all eight budgets.
+The source files must agree on the search settings. The ledger does not need
+a numerical `reduced_search_cutoff`. Old values of that field are ignored.
+The record identifier separates reduced results from the standard searches
+and from results produced with earlier lists. The worker refuses to use a
+changed record after dispatch. The dependent experiments retain their own
+explicit restrictions, including the distance search's kNN evaluator.
 
 ## Reproduction
 

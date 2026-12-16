@@ -13,11 +13,44 @@ from experiments.papers import paper2 as P2, plan, meta_learner_summary
 
 
 def c02(ds):
-    return dict(dataset=ds, models=['svm'], metric_name='rmse',
-                result_status='ok',
-                per_fold=[dict(fold=k, standard_selection={
-                    'svm': dict(base=[dict(heldout_score=1.0)],
-                                hybrids=[dict(heldout_score=0.8)])}) for k in range(5)])
+    from experiments import dataset_policy  # noqa: F401
+    from experiments.decided_grid import decided_models
+    from kirby.registry import require
+    models, info = decided_models(ds), require(ds)
+
+    def item(score):
+        extra = {}
+        if ds in P2.TZ:
+            extra['by_mutation_count'] = {
+                '1': dict(n_samples=8, heldout_score=score),
+                '2': dict(n_samples=2, heldout_score=None, reason='metric undefined')}
+        if ds in P2.CHEMBL:
+            extra['mae'] = score / 2
+        return dict(heldout_score=score, **extra)
+
+    return dict(dataset=ds, models=models, metric_name=info.metric,
+                lower_is_better=info.lower_is_better, budgets=[25], result_status='ok',
+                per_fold=[dict(fold=k, n_val=10, standard_selection={
+                    m: dict(base=[item(1.0)], hybrids=[dict(item(.8), budget=25)])
+                    for m in models}, pca={'25': {m: dict(heldout_score=.9) for m in models}})
+                    for k in range(5)])
+
+
+def meta_result(ds, candidates):
+    chosen = candidates[:5]
+    models = {m: dict(heldout_score=1.0 + i) for i, m in enumerate(chosen)}
+    ridge = dict(train_rows_cv_score=.5, heldout_score=.8)
+    mean = dict(train_rows_cv_score=.6, heldout_score=.7)
+    return dict(dataset=ds, fold=0, result_status='ok', n_outer_folds=5, n_rows=800,
+                metric='rmse', lower_is_better=True, inner_folds=5, candidates=candidates,
+                top_models=chosen, models=models, learners_requested=['ridge_a1'],
+                candidate_searches={m: dict(score=.5 + i, recipe=m) for i, m in enumerate(candidates)},
+                meta_learners=dict(ridge_a1=ridge, equal_weights=mean),
+                comparison=dict(meta_learner_that_counts=dict(name='ridge_a1', **ridge),
+                                best_model_hybrid=dict(model=chosen[0], **models[chosen[0]]),
+                                plain_average_of_5=mean,
+                                best_model_base_pair=dict(model=candidates[-1],
+                                                          representation='view', heldout_score=1.1)))
 
 
 def test_c02_metrics():
@@ -46,9 +79,7 @@ def test_meta_needs_all_candidates_and_five_models():
     cfg = dict(paper2=dict(meta_learners=['ridge_a1']), meta_learner=dict(candidate_models=['svm', 'rf', 'gp', 'dnn', 'xgboost', 'lightgbm'],
                                   net_sizes=[]))
     models = cfg['meta_learner']['candidate_models']
-    data = dict(dataset='logd', fold=0, top_models=models[:5], n_outer_folds=5,
-                inner_folds=5, learners_requested=['ridge_a1'], candidates=models, candidate_searches=dict.fromkeys(models),
-                comparison={'meta_learner_that_counts': {'name': 'ridge_a1'}})
+    data = meta_result('logd', models)
     P2.validate(data, 'logd', 'meta_f0', cfg)
     with pytest.raises(ValueError):
         P2.validate(data, 'logd', 'meta_f1', cfg)
@@ -92,7 +123,9 @@ def test_c02_hours(tmp_path):
     path = tmp_path / 'complexity' / 'c02_complexity_matching_grid'
     path.mkdir(parents=True)
     (path / 'logd.json').write_text(json.dumps(c02('logd')))
-    item, = meta_learner_summary.c02_table(tmp_path)
+    items = meta_learner_summary.c02_table(tmp_path)
+    assert {r['model'] for r in items} == {'dnn', 'svm'}
+    item = items[0]
     assert item['c02_hours'] == 0.5 and item['search_hours'] == 1
     assert item['hybrid'] == [.8] * 5
 

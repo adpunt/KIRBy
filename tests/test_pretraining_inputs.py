@@ -11,6 +11,17 @@ from experiments.papers import plan, pretraining, pretraining_inputs as inp
 from scripts.build_pretraining_molecule_list import read_source
 
 
+def synthetic_exclusions(keys):
+    keys.write_text('excluded\n')
+    tasks = {}
+    for name in plan.PRETRAINING_DATASETS:
+        tasks[name] = dict(unique_inchikeys=1, smiles_rdkit_could_not_read=0,
+                           inchikeys=1, molecules_loaded=1)
+        (keys.parent / (name + '.inchikeys.txt')).write_text('excluded\n')
+    (keys.parent / 'eleven_datasets.record.json').write_text(json.dumps(
+        dict(datasets=tasks, unique_inchikeys_across_all=1)))
+
+
 @pytest.fixture
 def pt(tmp_path, monkeypatch):
     # Synthetic file sizes exercise the count check independently of production.
@@ -20,7 +31,7 @@ def pt(tmp_path, monkeypatch):
                     further_training=dict(learning_rate=0.001, batch_size=1024, patience=30))
     settings['losses'] = dict.fromkeys(settings['losses'], 'mean_squared_error')
     keys = tmp_path / 'excluded'
-    keys.write_text('excluded\n')
+    synthetic_exclusions(keys)
     for code, n in inp.COUNTS.items():
         path = tmp_path / code
         settings['molecule_lists'][code] = str(path)
@@ -93,36 +104,55 @@ def test_no_legacy_fallback_and_missing_values(pt):
     assert not inp.hold(pt, 'hidden_features')
 
 
+def test_missing_task_exclusion_stops_before_training(pt, tmp_path):
+    args = pretraining.build_parser().parse_args(
+        ['logd', '--fold', '0', '--objective', 'hidden_features', '--output', 'unused',
+         *inp.arguments(pt, 'hidden_features')])
+    (tmp_path / 'qm9.inchikeys.txt').write_text('different\n')
+    with pytest.raises(ValueError, match='eleven prediction tasks'):
+        pretraining.load_inputs(args)
+
+
+def test_different_exclusions_between_molecule_lists_hold_pretraining(pt):
+    path = Path(pt['molecule_lists']['chembl_zinc15'] + '.build.json')
+    record = json.loads(path.read_text())
+    record['exclusion_sha256'] = 'changed'
+    path.write_text(json.dumps(record))
+    assert 'different exclusions' in inp.hold(pt, 'hidden_features')
+
+
 def test_restart_compares_features_and_fold():
     pairs = [('a', 0)]
     identity = dict(input_width=2, output_width=1, objective='chembl_activity',
                     hidden_sizes=inp.SIZES, fold=2)
     ckpt = dict(identity, identity=identity, state_dict={'a': 1},
                 fraction_hidden=0.15, feature_choice=pairs)
-    pretraining.check_checkpoint(ckpt, identity, 0.15, pairs)
+    with pytest.raises(ValueError, match='parameters'):
+        pretraining.check_checkpoint(ckpt, identity, 0.15, pairs)
     with pytest.raises(ValueError):
         pretraining.check_checkpoint(ckpt, dict(identity, fold=3), 0.15, pairs)
     with pytest.raises(ValueError):
         pretraining.check_checkpoint(ckpt, identity, 0.15, [('a', 1)])
 
 
-def test_result_task_fold_and_files(pt, tmp_path):
+def test_matching_text_file_digests_do_not_prove_a_network(pt, tmp_path):
     obj = 'chembl_activity'
     saved = tmp_path / 'saved'
     saved.write_text('test')
     score = dict(scored=True, heldout_score=0.5)
     result = dict(dataset='logd', objective=obj, fold=1, n_outer_folds=5, model='dnn',
+                  result_schema=inp.RESULT_SCHEMA, metric='rmse', lower_is_better=True,
+                  search='reps_excluded', search_space='full', search_pruning='none',
+                  representations_left_out=','.join(plan.REPS_EXCLUDED_REPS),
+                  n_features=10, blueprint_reps=['synthetic'],
                   hidden_sizes=inp.SIZES, fractions_hidden=inp.FRACTIONS, result_status='ok',
                   input_manifest=inp.manifest(inp.molecule_path(pt, obj), obj),
+                  pretraining_molecules=str(inp.molecule_path(pt, obj)),
                   training_options=inp.options(pt, obj), n_pretraining_molecules=2,
                   feature_choice=str(saved), feature_choice_sha256=inp.digest(saved),
                   per_fraction={str(f): dict(checkpoint=str(saved), checkpoint_sha256=inp.digest(saved),
                                             fraction_hidden=f, no_further_training=score,
                                             trained_further=score) for f in inp.FRACTIONS})
-    inp.validate_result(result, pt, 'logd', obj, 1, 5)
-    for task, fold in [('qm9', 1), ('logd', 2)]:
-        with pytest.raises(ValueError):
-            inp.validate_result(result, pt, task, obj, fold, 5)
-    saved.write_text('changed')
     with pytest.raises(ValueError):
-        inp.validate_result(result, pt, 'logd', obj, 1, 5)
+        inp.validate_result(result, pt, 'logd', obj, 1, 5,
+                            result_path=tmp_path / 'logd__chembl_activity__f1.json')

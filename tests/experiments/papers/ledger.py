@@ -23,10 +23,12 @@ old `CURRENT_RUN` and the screen's `CURRENT_SCREEN` are never touched.
 
     python tests/experiments/papers/ledger.py init --run /data/stat-ecr/scat9264/papers/run_2026_11_03
     python tests/experiments/papers/ledger.py progress          one line per dataset
+    python tests/experiments/papers/ledger.py audit --verify
     python tests/experiments/papers/ledger.py status
     python tests/experiments/papers/ledger.py show herg_ki
     python tests/experiments/papers/ledger.py settings          the settings file as the ledger reads it
-    python tests/experiments/papers/ledger.py reset herg_ki search_f2
+    python tests/experiments/papers/ledger.py reset herg_ki search_f2 --stage search_pruned
+    python tests/experiments/papers/ledger.py worker-smoke --source SOURCE --run NEW_FOLDER
     python tests/experiments/papers/ledger.py release-claim herg_ki
     python tests/experiments/papers/ledger.py extend --datasets <name>
     python tests/experiments/papers/ledger.py set-priority herg_ki 0
@@ -36,6 +38,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -48,7 +51,7 @@ for p in (REPO / 'src', TESTS, TESTS / 'experiments'):
 
 from experiments.orchestrate import ledger as L_mod   # noqa: E402
 from experiments.papers import plan as P              # noqa: E402
-from experiments.papers import paper2, pretraining_inputs  # noqa: E402
+from experiments.papers import model_sweep, paper2, pretraining_inputs  # noqa: E402
 
 CURRENT_PAPERS_FILE = TESTS / 'results' / 'CURRENT_PAPERS'
 SETTINGS_NAME = 'RUN_SETTINGS.json'
@@ -63,7 +66,7 @@ FRESH_CACHE_ENTRIES = (
     'result_db', 'searches', 'baselines', 'fold_scores', 'folds',
     'hybrid_evals', 'hybrid_fold_cache', 'hybrid_search',
     'create_hybrid_cache', 'hybrid_registry.json', 'noise_cache',
-    'fed_autoresearch',
+    'fed_autoresearch', 'reduced_search',
 )
 # Never linked at all: patient data (CLAUDE.md), and leftovers no search reads
 # (old checkpoints at the top of the cache, stale or trashed copies, one-off
@@ -94,6 +97,7 @@ def default_settings(cache_dir, shared_cache):
             },
         },
         'experiments_search': None,
+        model_sweep.STEP: {},
         'paper2': paper2.defaults(),
         'paper3': dict.fromkeys(('cliff_experiments', 'cliff_settings', 'hybrid_roles',
                                  'metric_folds', 'metric_repetitions', 's05_selection',
@@ -185,6 +189,16 @@ def backfill_settings(root):
     """
     sp = Path(root) / SETTINGS_NAME
     st = json.loads(sp.read_text())
+    wrote = fill_missing_settings(st)
+    if wrote:
+        temp = sp.with_suffix(f'.json.tmp.{os.getpid()}')
+        temp.write_text(json.dumps(st, indent=1) + '\n')
+        os.replace(temp, sp)
+    return wrote
+
+
+def fill_missing_settings(st):
+    """Use the same additions for an in-memory preview and a live extension."""
     want = default_settings(st.get('cache_dir') or '', st.get('shared_cache'))
     wrote = []
     for block in ('searches', 'open', 'paper2', 'paper3', 'pretraining'):
@@ -193,14 +207,10 @@ def backfill_settings(root):
             if key not in st[block]:
                 st[block][key] = value
                 wrote.append(f'{block}.{key}')
-    for key in ('meta_learner',):
+    for key in ('meta_learner', model_sweep.STEP):
         if key not in st:
             st[key] = want[key]
             wrote.append(key)
-    if wrote:
-        temp = sp.with_suffix(f'.json.tmp.{os.getpid()}')
-        temp.write_text(json.dumps(st, indent=1) + '\n')
-        os.replace(temp, sp)
     return wrote
 
 
@@ -218,16 +228,19 @@ def uses_reduced_search(stage, key):
 
 
 def reduction_request(settings, row):
-    from experiments.reduced_search import validate_cutoff
+    """Use the agreed rule. No per-run numerical score gap is required."""
+    from experiments.reduction_record import RULE
     if settings.get('experiments_search') != 'pruned':
         raise ValueError('reduced search requires experiments_search=pruned')
     cfg = settings['searches']['pruned']
     if (cfg.get('space') != 'full' or cfg.get('pruning') != 'calibrated'
             or cfg.get(P.REPS_EXCLUDED_KEY)):
         raise ValueError('reduced search requires the standard pruned search')
-    cutoff = validate_cutoff(settings.get('reduced_search_cutoff'))
     n = settings['n_outer_folds']
-    return dict(cache=search_cache(settings, 'pruned'), cutoff=cutoff,
+    if type(n) is not int or n < 2:
+        raise ValueError('invalid number of outer folds for reduced search')
+    return dict(cache=search_cache(settings, 'pruned'), rule=RULE,
+                smoke=bool(settings.get('paper3_smoke')),
                 n=n, folds=[0] if settings.get('paper3_smoke') else list(range(n)),
                 datasets=row.get('datasets') or [row['dataset']])
 
@@ -298,6 +311,35 @@ class PapersLedger(L_mod.Ledger):
         super().__init__(run_root)
         self.md = self.root / 'PAPERS.md'
         self._settings = None
+        self._wall_end = None
+
+    def set_remaining_wall(self, seconds):
+        self._wall_end = None if seconds is None else time.monotonic() + seconds
+
+    def fits_wall(self, step, unit):
+        """Use the worker's timing rule without starting a known overrun."""
+        if self._wall_end is None:
+            return True
+        left = self._wall_end - time.monotonic()
+        if left <= 0:
+            return False
+        from experiments.worker import unit_estimate
+        seconds = unit_estimate(self.state, step, unit)
+        return seconds is None or seconds * 1.2 < left
+
+    def reset_unit(self, name, unit_key, stage_name=None):
+        matches = [s for s in self.row(name)['stages'] if unit_key in s['units']
+                   and (stage_name is None or stage_name == s['name'])]
+        if len(matches) > 1:
+            raise ValueError(f'{unit_key} occurs in several steps. Name one with --stage.')
+        if matches:
+            step = matches[0]
+            u = step['units'][unit_key]
+            if u['status'] == 'running' and L_mod.job_alive(u.get('job'), u.get('heartbeat')):
+                raise ValueError(f'{name} {unit_key} is still running')
+        super().reset_unit(name, unit_key, stage_name)
+        if not self.checkpoint_ready():
+            self.state.pop('checkpoint', None)
 
     # ── settings and holds ────────────────────────────────────────────────
 
@@ -322,6 +364,16 @@ class PapersLedger(L_mod.Ledger):
             return 'its representation files failed to build (see Failed units)'
         if name in P.GATED_STEPS and not (st.get('open') or {}).get(name):
             return f'step {name} is not open in RUN_SETTINGS.json'
+        if name == model_sweep.STEP:
+            if row['kind'] != name or st.get('worker_smoke') or st.get('paper3_smoke'):
+                return 'Initial model sweep outside the approved run'
+            try:
+                fits = model_sweep.units(row['dataset'], st)
+            except ValueError as exc:
+                return str(exc)
+            if not fits or set(fits) != stage['units'].keys():
+                return 'Initial model sweep changed. Check the settings before extend --all.'
+            return None
         if name in (P.PRETRAINING_STEP, f'search_{P.REPS_EXCLUDED_SEARCH}'):
             why = excluded_search_hold(st)
             if why:
@@ -507,10 +559,25 @@ class PapersLedger(L_mod.Ledger):
         if only_unit:
             units = [only_unit] if only_unit in units else []
         units = [k for k in units if not self.unit_hold_reason(row, stage, k)]
+        units = [k for k in units if self.fits_wall(stage['name'], k)]
         if stage['name'] == 'paper3' and row['dataset'] in P.CHECKPOINT:
             first = [k for k in units if self.unit_exp(k) in P.PAPER3_FULL_GRID_NOISE]
             return first or units
         return units
+
+    def reduction_hold(self, request):
+        """Only the named standard searches can release a reduced unit."""
+        from experiments.reduction_record import source_path
+        for ds in request['datasets']:
+            step = self.stage_of(self.row(ds), 'search_pruned')
+            if not step or any(step['units'].get(P.SEARCH_UNIT.format(fold=i), {}).get(
+                    'status') != 'ok' for i in request['folds']):
+                return f'waiting for all standard pruned searches on {ds}'
+            for i in request['folds']:
+                path = source_path(request['cache'], ds, request['n'], i)
+                if not path.is_file():
+                    return f'waiting for standard pruned scores on {ds}, fold {i}'
+        return None
 
     def unit_hold_reason(self, row, stage, unit_key):
         """Why this ONE unit may not start now, or None.
@@ -526,9 +593,15 @@ class PapersLedger(L_mod.Ledger):
         """
         options = self.settings(reload=False).get('paper3', {})
         if stage['name'] in ('paper3', P.NOISE_REST_STEP):
+            if unit_key.startswith('n44_') and not unit_key.startswith('n44__'):
+                try:
+                    if unit_key not in P.cleanup_requests(row['dataset'], self._settings):
+                        return 'Cleanup settings changed. Use extend --all.'
+                except (KeyError, TypeError, ValueError, OSError) as exc:
+                    return f'Check cleanup settings. {exc}'
             if stage['name'] == P.NOISE_REST_STEP:
                 first = self.stage_of(row, 'paper3')['units'].get(unit_key)
-                if not first or first['status'] != 'ok':
+                if not first or first['status'] != 'ok' or not first.get('verified_fold0'):
                     return 'waiting for fold 0'
                 if not self.checkpoint_ready():
                     return 'waiting for fold 0 on the representative prediction tasks'
@@ -560,11 +633,9 @@ class PapersLedger(L_mod.Ledger):
                 request = reduction_request(self._settings, row)
             except ValueError as exc:
                 return str(exc)
-            for ds in request['datasets']:
-                step = self.stage_of(self.row(ds), 'search_pruned')
-                if not step or any(step['units'].get(P.SEARCH_UNIT.format(fold=i), {}).get(
-                        'status') != 'ok' for i in request['folds']):
-                    return f'waiting for all standard pruned searches on {ds}'
+            why = self.reduction_hold(request)
+            if why:
+                return why
         if stage['name'] == 'paper2':
             why = paper2.hold(self._settings, row, stage, unit_key)
             if why:
@@ -616,9 +687,16 @@ class PapersLedger(L_mod.Ledger):
 
     def validate_result(self, path, name, step, key, data):
         """Apply the same prediction task and fold checks at finish and on restart."""
+        settings = self.settings(reload=False)
+        if step == model_sweep.STEP:
+            if not name.startswith(model_sweep.PREFIX):
+                raise ValueError('Expected an initial model sweep')
+            return model_sweep.validate(data, name[len(model_sweep.PREFIX):], key, settings)
+        if key == 'hybrid_metric_scores':
+            from experiments.papers import paper3_results
+            return paper3_results.validate_result(path, name, key, None, settings)
         if not isinstance(data, dict):
             raise ValueError('Expected a result object')
-        settings = self.settings(reload=False)
         if 'prediction_task' in data and data['prediction_task'] != name:
             raise ValueError(f'Expected prediction task {name}')
         if step == 'paper2':
@@ -628,21 +706,29 @@ class PapersLedger(L_mod.Ledger):
             if not m or m[1] not in P.PRETRAINING_OBJECTIVES:
                 raise ValueError(f'Unknown pretraining unit {key}')
             pretraining_inputs.validate_result(
-                data, settings['pretraining'], name, m[1], int(m[2]), settings['n_outer_folds'])
-        elif self.unit_exp(key) in P.PAPER3_FULL_GRID_NOISE:
+                data, settings['pretraining'], name, m[1], int(m[2]), settings['n_outer_folds'],
+                result_path=path)
+        elif self.unit_exp(key) in P.PAPER3_FULL_GRID_NOISE or key.startswith('n44_'):
             from experiments.papers.check_noise import validate_result
             folds = (P.NOISE_FIRST_FOLDS if step == 'paper3'
                      else P.noise_rest_folds(settings['n_outer_folds']))
-            validate_result(path, name, key, folds, data)
-        elif key in P.PAPER3_EXPERIMENTS['similarity'] or key in P.CLIFF_EXPERIMENTS:
-            identity = data.get('prediction_task') or data.get('dataset') or (
-                data.get('meta') or {}).get('dataset')
-            if key == 's09' and name in (data.get('per_dataset') or {}):
-                identity = identity or name
-            if identity != name:
-                raise ValueError(f'Expected prediction task {name}')
-            if (data.get('meta') or {}).get('refused') or data.get('refused'):
-                raise ValueError('Experiment refused the prediction task')
+            options = settings.get('paper3') or {}
+            if key.startswith(('n44_cutoff_sweep__', 'n44_variant_cleanups__')):
+                if key not in P.cleanup_requests(name, settings):
+                    raise ValueError('The requested cleanup settings changed')
+                if key.startswith('n44_cutoff_sweep__'):
+                    folds = [options['cutoff_sweep']['fold']]
+            validate_result(path, name, key, folds, data, options=options)
+        elif step == 'paper3':
+            from experiments.papers import paper3_results
+            paper3_results.validate_result(path, name, key, data, settings)
+        else:
+            raise ValueError(f'Unknown result for {step} {key}')
+
+    def read_result(self, path, name, step, key):
+        data = {} if key == 'hybrid_metric_scores' else json.loads(path.read_text())
+        self.validate_result(path, name, step, key, data)
+        return data
 
     def finish_unit(self, name, stage_name, unit_key, status, seconds=None,
                     rc=None, error=None, log=None):
@@ -653,48 +739,7 @@ class PapersLedger(L_mod.Ledger):
                 status, error = 'failed', f'exited 0 but wrote no result file {f}'
             else:
                 try:
-                    if f.suffix == '.jsonl':
-                        seen = set()
-                        with f.open() as stream:
-                            for line in stream:
-                                if line.strip():
-                                    score = json.loads(line)
-                                    seen.add((score['dataset'], score['fold']))
-                        settings = self.settings()
-                        n = 1 if settings.get('paper3_smoke') else settings['paper3']['metric_folds']
-                        missing = [(ds, i) for ds in row['datasets'] for i in range(n)
-                                   if (ds, i) not in seen]
-                        if missing:
-                            raise ValueError(f'missing scores for {missing}')
-                        d = {}
-                    else:
-                        d = json.loads(f.read_text())
-                        self.validate_result(f, name, stage_name, unit_key, d)
-                    if unit_key in P.MOLECULEACE_CHECKS:
-                        if d.get('n_targets') != 30 or d.get('targets_that_failed'):
-                            raise ValueError('Expected all 30 MoleculeACE datasets')
-                        for target in d.get('per_target', []):
-                            if target.get('refused'):
-                                raise ValueError(str(target['refused']))
-                            if unit_key == 'moleculeace_cliff_model' and target.get('errors'):
-                                raise ValueError(str(target['errors']))
-                            if unit_key == 'moleculeace_agreement':
-                                folds = target.get('per_fold', [])
-                                if [fold.get('fold') for fold in folds] != [0]:
-                                    raise ValueError('Expected MoleculeACE fold 0')
-                                if folds[0].get('hybrids_refused') or not any(
-                                        r.startswith('hybrid') for r in folds[0].get('representations', [])):
-                                    raise ValueError(f"Missing MoleculeACE hybrid for {target['target']}")
-                    if unit_key == 'opig_moleculeace_cliff_check':
-                        if d.get('n_targets') != 30 or d.get('targets_failed'):
-                            raise ValueError('MoleculeACE needs 30 completed datasets')
-                    if unit_key == 'opig_activity_cliff_qsar':
-                        if not {'d2', 'fxa', 'mpro'}.issubset(d):
-                            raise ValueError('Missing ChEMBL target')
-                    if unit_key == 'cliff_sets' and not d.get('skipped'):
-                        for suffix in ('molecule_flags', 'cliff_pairs'):
-                            if not f.with_name(f'{name}__{suffix}.npz').is_file():
-                                raise ValueError(f'Missing {suffix}')
+                    d = self.read_result(f, name, stage_name, unit_key)
                     rs = d.get('result_status')
                     if rs == 'skipped' or (rs is None and d.get('skipped')):
                         status, error = 'skipped', d.get('reason') or 'the experiment skipped itself'
@@ -708,8 +753,11 @@ class PapersLedger(L_mod.Ledger):
         if status != 'ok' and self.experiment_skipped(unit_key):
             status, error = 'skipped', f'experiment skipped: {self.experiment_skipped(unit_key)}'
         u.update(status=status, ended=now(), rc=rc, error=error)
-        if stage_name == 'paper3' and self.unit_exp(unit_key) in P.PAPER3_FULL_GRID_NOISE:
+        if stage_name == 'paper3' and (self.unit_exp(unit_key) in P.PAPER3_FULL_GRID_NOISE
+                                       or unit_key.startswith('n44_variant_cleanups__')):
             u['verified_fold0'] = status == 'ok'
+            if name in P.CHECKPOINT and status != 'ok' and not self.checkpoint_ready():
+                self.state.pop('checkpoint', None)
         if seconds is not None:
             u['seconds'] = round(float(seconds), 1)
         if log:
@@ -718,7 +766,8 @@ class PapersLedger(L_mod.Ledger):
                    status=status, seconds=u['seconds'], rc=rc)
         self.close_stage_if_done(name, stage)
         if (stage_name == 'paper3' and name in P.CHECKPOINT and not self.state.get('checkpoint')
-                and not self.settings(reload=False).get('paper3_smoke') and self.checkpoint_ready()):
+                and not self.settings(reload=False).get('paper3_smoke')
+                and not self._settings.get('worker_smoke') and self.checkpoint_ready()):
             self.state['checkpoint'] = now()
             self.event(what='paper3_checkpoint')
             print('Fold 0 is ready for the noise grid cuts.', flush=True)
@@ -730,10 +779,10 @@ class PapersLedger(L_mod.Ledger):
             for stage in row['stages']:
                 if stage['name'] not in P.RESULT_STEPS:
                     continue
+                if stage['name'] == model_sweep.STEP and self.hold_reason(row, stage):
+                    continue
                 for k, u in stage['units'].items():
                     if u['status'] in ('ok', 'skipped', 'running'):
-                        continue
-                    if k in P.COMPARISONS or k in P.CLIFF_EXPERIMENTS or k in P.MOLECULEACE_CHECKS:
                         continue
                     if self.unit_exp(k) in P.PAPER3_FULL_GRID_NOISE or k.startswith('n44_'):
                         # Only a current worker can verify the noise settings and fold selection.
@@ -742,13 +791,15 @@ class PapersLedger(L_mod.Ledger):
                     if f is None or not f.exists():
                         continue
                     try:
-                        d = json.loads(f.read_text())
-                        self.validate_result(f, name, stage['name'], k, d)
+                        d = self.read_result(f, name, stage['name'], k)
                     except Exception:
                         continue
                     st = d.get('result_status')
                     if st is None and d.get('skipped'):
                         st = 'skipped'
+                    if st is None and (k in P.COMPARISONS or k in P.MOLECULEACE_CHECKS
+                                       or k in P.CLIFF_EXPERIMENTS or k in paper2.SCRIPTS):
+                        st = 'ok'
                     if st in ('ok', 'skipped'):
                         found[(name, stage['name'], k)] = (
                             st, d.get('timestamp'),
@@ -787,15 +838,21 @@ class PapersLedger(L_mod.Ledger):
                 return pos
         return len(stages)
 
-    def extend(self, names):
+    def extend(self, names, *, preview=False, include_sweeps=False):
         added = {}
-        settings = self.settings()
-        names = [n for n in names if not n.startswith(('opig:', 'cross:'))]
+        settings = self.settings(reload=not preview)
+        sweeps = dict(P.sweep_rows(settings)) if include_sweeps else {}
+        names = [n for n in names if not n.startswith(('opig:', 'cross:', model_sweep.PREFIX))]
+        names.extend(sweeps)
         for name in names:
+            fresh = sweeps[name] if name in sweeps else P.build_row(name, settings=settings)
             if name in self.state['rows']:
-                fresh = P.build_row(name, settings=settings)
                 row = self.state['rows'][name]
-                row.update({k: fresh[k] for k in ('domain', 'task_type', 'papers')})
+                if name in sweeps:
+                    if row['kind'] != model_sweep.STEP or row['dataset'] != fresh['dataset']:
+                        raise ValueError(f'Wrong task for {name}')
+                else:
+                    row.update({k: fresh[k] for k in ('domain', 'task_type', 'papers')})
                 n = 0
                 for fs in fresh['stages']:
                     s = self.stage_of(row, fs['name'])
@@ -804,37 +861,120 @@ class PapersLedger(L_mod.Ledger):
                             self._stage_position(row['stages'], fs['name']), fs)
                         n += len(fs['units'])
                         continue
-                    if fs['name'] in ('paper3', P.NOISE_REST_STEP):
-                        for k in list(s['units']):
-                            if k not in fs['units'] and s['units'][k]['status'] != 'running':
-                                row.setdefault('retired', {}).setdefault(fs['name'], {})[k] = s['units'].pop(k)
+                    for k in list(s['units']):
+                        if k in fs['units'] or s['units'][k]['status'] == 'running':
+                            continue
+                        earlier = row.setdefault('retired', {}).setdefault(fs['name'], {})
+                        item = s['units'].pop(k)
+                        if k in earlier:
+                            row.setdefault('retired_history', []).append(
+                                dict(step=fs['name'], unit=k, work=earlier[k]))
+                        earlier[k] = item
                     for k, u in fs['units'].items():
                         if k not in s['units']:
                             s['units'][k] = u
                             n += 1
                             if s['status'] in CLOSED:
                                 s['status'], s['ended'] = 'running', None
+                    if not s['units']:
+                        s['status'] = 'empty'
                 if n:
                     added[name] = f'{n} new unit(s)'
                 continue
-            self.state['rows'][name] = P.build_row(name, settings=settings)
+            self.state['rows'][name] = fresh
             added[name] = 'new row'
         for key, row in P.comparison_rows(self.state['rows']):
             if key not in self.state['rows']:
                 self.state['rows'][key] = row
                 added[key] = 'new comparison'
-        self.event(what='extend', added=added)
+        if not self.checkpoint_ready():
+            self.state.pop('checkpoint', None)
+        if not preview:
+            self.event(what='extend', added=added)
         return added
 
 
-def make_smoke(source, root, datasets=None):
-    st = read_settings(source)
-    if root.exists():
+def _smoke_settings(source, root):
+    """Copy the source settings without copying any completed work."""
+    if root.exists() or root.is_symlink():
         raise FileExistsError(root)
+    st = read_settings(source)
+    if st.get('worker_smoke') or st.get('paper3_smoke'):
+        raise ValueError('Supply the original Papers run as --source')
+    if st.get('n_outer_folds') != 5:
+        raise ValueError('The Papers run requires 5 outer folds')
+    if CURRENT_PAPERS_FILE.exists():
+        current = CURRENT_PAPERS_FILE.read_text().strip()
+        if current and resolve_run(current).resolve() == root.resolve():
+            raise ValueError('Use a different folder from CURRENT_PAPERS')
+    for path in (source, Path(st['cache_dir']), st.get('shared_cache'),
+                 *(search_cache(st, name) for name in P.SEARCHES)):
+        if path and root.resolve().is_relative_to(Path(path).resolve()):
+            raise ValueError('The smoke run needs a folder outside the original run and caches')
+    st.update(cache_dir=str(root / 'cache'))
+    return st
+
+
+def _smoke_caches(st, root, names, searches):
+    """Share existing representation arrays. Keep new arrays and identity files local."""
+    shared = st.get('shared_cache')
+    if shared and not Path(shared).is_dir():
+        raise ValueError(f'Missing shared cache {shared}')
+    root.mkdir(parents=True, exist_ok=False)
+    cache = Path(st['cache_dir'])
+    reps = cache / 'rep_cache'
+    reps.mkdir(parents=True)
+    if shared:
+        from experiments._shared import _rep_cache_name
+        for task in sorted({_rep_cache_name(ds) for ds in names}):
+            folder = Path(shared) / 'rep_cache' / task
+            if not folder.is_dir():
+                continue
+            dest = reps / task
+            dest.mkdir()
+            for f in folder.glob('*.npy'):
+                if not f.name.endswith('.tmp.npy') and f.is_file():
+                    (dest / f.name).symlink_to(f.absolute())
+            identity = folder / '_identity.json'
+            if identity.is_file():
+                (dest / identity.name).write_bytes(identity.read_bytes())
+    prepare_cache(cache, shared)
+    for name in searches:
+        directory = Path(search_cache(st, name))
+        directory.mkdir()
+        (directory / 'rep_cache').symlink_to(reps.absolute(), target_is_directory=True)
+        prepare_cache(directory, shared)
+
+
+def make_worker_smoke(source, root, datasets=None):
+    """Build a separate run with all folds, the same open steps and no live pointer."""
+    st = _smoke_settings(source, root)
+    original = PapersLedger(source)
+    original.load()
+    if original.state.get('kind') != 'papers':
+        raise ValueError('Expected a Papers ledger')
+    tasks = {k: r for k, r in original.state['rows'].items() if r['kind'] == 'dataset'}
+    names = list(tasks if datasets is None else datasets)
+    if not names or len(set(names)) != len(names) or set(names).difference(tasks):
+        raise ValueError('Supply distinct prediction tasks from the source run')
+    st['worker_smoke'] = True
+    rows = {ds: P.build_row(ds, settings=st) for ds in names}
+    rows.update(P.comparison_rows(names))
+    for key, row in rows.items():
+        if key in original.state['rows']:
+            row['priority'] = original.row(key)['priority']
+    _smoke_caches(st, root, names, P.SEARCHES)
+    ledger = PapersLedger(root)
+    ledger.init(rows, st, pointer=False)
+    return ledger
+
+
+def make_smoke(source, root, datasets=None):
+    st = _smoke_settings(source, root)
     chosen = st['experiments_search']
-    if not chosen:
+    if chosen not in ('pruned', 'full', 'fast'):
         raise ValueError('Set experiments_search in the source run')
-    st.update(cache_dir=str(root / 'cache'), paper3_smoke=True)
+    st.update(paper3_smoke=True)
     search = f'search_{chosen}'
     st['open'] = {k: k in (search, 'paper3') for k in P.GATED_STEPS}
     names = datasets or P.PAPER3_DATASETS
@@ -854,8 +994,7 @@ def make_smoke(source, root, datasets=None):
                 kind='cross', dataset=exp, datasets=[], papers=[3], mem='small',
                 priority=600, claim=None, stages=[P.OP._stage(
                     'paper3', [exp], after=[[dependency, 'paper3']])])
-    for path in (st['cache_dir'], search_cache(st, chosen)):
-        prepare_cache(path, st.get('shared_cache'))
+    _smoke_caches(st, root, names, (chosen,))
     ledger = PapersLedger(root)
     ledger.init(rows, st, pointer=False)
     return ledger
@@ -876,7 +1015,7 @@ def _cell(stage, hold):
     c = Counter(u['status'] for u in units)
     secs = sum(u.get('seconds') or 0 for u in units)
     cell = f"{c['ok']}/{len(units)}"
-    for k in ('running', 'failed'):
+    for k in ('running', 'failed', 'skipped'):
         if c[k]:
             cell += f', {c[k]} {k}'
     if secs:
@@ -886,21 +1025,26 @@ def _cell(stage, hold):
     return cell
 
 
+def report_steps(rows):
+    if any(row['kind'] == model_sweep.STEP for row in rows.values()):
+        return P.STEPS + (model_sweep.STEP,)
+    return P.STEPS
+
+
 def render_progress(state):
-    """One plain-text table, one row per dataset: `ledger.py progress`. Each
-    step is units finished / units planned; a skipped unit counts as finished
-    and is also counted in its own column."""
+    """Show successful units out of planned units. Count skips separately."""
     rows = state['rows']
-    head = ['dataset'] + list(P.STEPS) + ['running', 'failed', 'skipped', 'hours']
+    steps = report_steps(rows)
+    head = ['dataset'] + list(steps) + ['running', 'failed', 'skipped', 'hours']
     table = [head]
     for name in sorted(rows, key=lambda k: (rows[k]['priority'], k)):
         r = rows[name]
         cells, all_units = [], []
-        for sn in P.STEPS:
+        for sn in steps:
             s = L_mod.Ledger.stage_of(r, sn)
             us = list(s['units'].values()) if s else []
             all_units += us
-            cells.append(f"{sum(u['status'] in ('ok', 'skipped') for u in us)}/{len(us)}")
+            cells.append(f"{sum(u['status'] == 'ok' for u in us)}/{len(us)}")
         count = Counter(u['status'] for u in all_units)
         secs = sum(u.get('seconds') or 0 for u in all_units)
         table.append([name] + cells + [str(count['running']), str(count['failed']),
@@ -911,31 +1055,38 @@ def render_progress(state):
 
 def render_md(state, L=None):
     rows = state['rows']
+    steps = report_steps(rows)
     try:
         st = L.settings() if L else None
     except Exception:
         st = None
-    out = [f"# Papers 2 and 3 ledger: {state['run']}", '',
-           f"Root `{state['root']}`. Created {state['created']}. Rewritten after every change. "
-           'Runbook: `tests/slurm_scripts/runbook/PAPERS.md`.', '']
-    if state.get('checkpoint'):
+    tasks = sum(r['kind'] == 'dataset' for r in rows.values())
+    out = [f"# Papers 2 and 3 ledger · {state['run']}", '',
+           f"{tasks} prediction tasks and {len(rows) - tasks} comparisons.",
+           f"Run folder `{state['root']}`. Created {state['created']}.",
+           'See `tests/slurm_scripts/runbook/PAPERS.md`.', '']
+    if st and (st.get('worker_smoke') or st.get('paper3_smoke')):
+        out += ['**Isolated smoke check.** The scores are for debugging only.', '']
+    elif state.get('checkpoint') and (L is None or L.checkpoint_ready()):
         out += ['Fold 0 is ready for the noise grid cuts.', '']
     if st:
         opened = ', '.join(k for k, v in (st.get('open') or {}).items() if v) or 'none'
-        out += [f"Settings (`{SETTINGS_NAME}`): augmentation {', '.join(st.get('aug_conditions') or [])}, "
-                f"{st.get('n_outer_folds')} outer folds. Steps open: {opened}. "
-                f"Search the experiments read: {st.get('experiments_search') or 'not chosen'}. "
-                f"Future work: {', '.join(st.get('future_work') or []) or 'none'}.", '']
-    out += ['One row is one dataset. A cell is units finished out of units planned, then '
-            'the hours they took. "held" means the step may not start yet; the reason '
-            'is in the last column.', '',
-            '| dataset | papers | ' + ' | '.join(P.STEPS) + ' | held by job | why held |',
-            '|---|---|' + '---|' * len(P.STEPS) + '---|---|']
+        out += [f"## Settings in `{SETTINGS_NAME}`", '',
+                f"- {st.get('n_outer_folds')} outer folds",
+                f"- Augmentation · {', '.join(st.get('aug_conditions') or [])}",
+                f"- Open steps · {opened}",
+                f"- Search for the experiments · {st.get('experiments_search') or 'not chosen'}",
+                f"- Future work · {', '.join(st.get('future_work') or []) or 'none'}", '']
+    out += ['## Progress by prediction task', '',
+            'Each step shows successful units out of planned units and the recorded time. '
+            'The counts for running, failed and skipped units appear separately.', '',
+            '| Prediction task or comparison | Papers | ' + ' | '.join(steps) + ' | Job | Reason for hold |',
+            '|---|---|' + '---|' * len(steps) + '---|---|']
     order = sorted(rows, key=lambda k: (rows[k]['priority'], k))
     for name in order:
         r = rows[name]
         cells, whys = [], []
-        for sn in P.STEPS:
+        for sn in steps:
             s = L_mod.Ledger.stage_of(r, sn)
             if s is None:       # a run started before this step existed: extend --all
                 cells.append('–')
@@ -948,7 +1099,7 @@ def render_md(state, L=None):
         held = c['job'].split(':')[1] if c and ':' in c['job'] else (c['job'] if c else '')
         gated = [w.split(': ', 1)[0] for w in whys if 'not open' in w]
         other = sorted(set(w.split(': ', 1)[1] for w in whys if 'not open' not in w))
-        why = '; '.join(([f"not open: {', '.join(gated)}"] if gated else []) + other)
+        why = ' · '.join(([f"Closed steps include {', '.join(gated)}"] if gated else []) + other)
         papers = ', '.join(str(x) for x in r.get('papers', []))
         out.append(f"| {name} | {papers} | {' | '.join(cells)} | {held} | {why} |")
     out.append('')
@@ -956,9 +1107,9 @@ def render_md(state, L=None):
               for k, u in s['units'].items() if u['status'] == 'failed']
     if failed:
         out += ['## Failed units', '',
-                'A unit that exited non-zero runs once more; then it stays failed until '
-                '`ledger.py reset DATASET UNIT`.', '',
-                '| dataset | step | unit | attempts | exit | job | first error line | log |',
+                'An ordinary failure allows up to 2 attempts. A lost worker allows up to 4 attempts. '
+                'Read the log before resetting any unit.', '',
+                '| Prediction task or comparison | Step | Unit | Attempts | Exit | Job | First error | Log |',
                 '|---|---|---|---|---|---|---|---|']
         for n, sn, k, u in failed:
             err = (u.get('error') or '').strip().splitlines()
@@ -993,12 +1144,26 @@ def main(argv=None):
                         'to try something out does not become the live run')
     p = sub.add_parser('smoke', help='make a separate Paper 3 fold 0 run')
     p.add_argument('--source', required=True)
+    p = sub.add_parser('worker-smoke', help='copy settings to a separate run with all 5 folds')
+    p.add_argument('--source', required=True)
+    p.add_argument('--datasets', nargs='+', default=None)
     p = sub.add_parser('extend', help='add datasets, or new units and steps to existing ones; '
                                       'changes no setting and no finished unit')
     p.add_argument('--datasets', nargs='+', default=None)
     p.add_argument('--all', action='store_true', help='every dataset already in the run')
+    p.add_argument('--dry-run', action='store_true',
+                   help='show new and retired units without changing any files')
     sub.add_parser('replan', help='rebuild rows and settings from the current code; no worker may be running')
     sub.add_parser('progress')
+    p = sub.add_parser('audit', help='read counts, holds and failures without changing the run')
+    checks = p.add_mutually_exclusive_group()
+    checks.add_argument('--verify', action='store_true', help='also verify the saved outputs')
+    checks.add_argument('--jobs', action='store_true',
+                        help='compare running units with Slurm allocations and wall timeouts')
+    checks.add_argument('--full-searches', action='store_true',
+                        help='check completed full searches for missing configurations and provenance')
+    checks.add_argument('--verify-reduced', action='store_true',
+                        help='check the reduced search after all standard pruned folds finish')
     sub.add_parser('status')
     sub.add_parser('settings')
     p = sub.add_parser('show')
@@ -1015,10 +1180,14 @@ def main(argv=None):
     p.add_argument('priority', type=int)
     a = ap.parse_args(argv)
 
-    if a.cmd == 'smoke':
+    if a.cmd in ('smoke', 'worker-smoke'):
         if not a.run:
-            sys.exit('smoke requires a new --run directory')
-        make_smoke(resolve_run(a.source), resolve_run(a.run))
+            sys.exit(f'{a.cmd} requires a new --run directory')
+        if a.cmd == 'worker-smoke':
+            made = make_worker_smoke(resolve_run(a.source), resolve_run(a.run), a.datasets)
+        else:
+            made = make_smoke(resolve_run(a.source), resolve_run(a.run))
+        print(f'Isolated Papers run {made.root}. CURRENT_PAPERS unchanged.')
         return
     if a.cmd == 'init':
         if not a.run:
@@ -1032,7 +1201,8 @@ def main(argv=None):
         rows = P.build_rows(a.datasets)
         L = PapersLedger(root)
         L.init(rows, settings, force=a.force, pointer=not a.no_pointer)
-        print(f'papers run {root}: {len(rows)} dataset(s)')
+        tasks = sum(r['kind'] == 'dataset' for r in rows.values())
+        print(f'Papers run {root} with {tasks} prediction tasks and {len(rows) - tasks} comparisons')
         print(f'cache {cache}: {len(linked)} entries linked from {a.shared_cache}; '
               f'starting empty: {", ".join(fresh) or "none"}')
         print(f'settings {root / SETTINGS_NAME}: no step past reps is open until you set it')
@@ -1043,6 +1213,21 @@ def main(argv=None):
     root = resolve_run(a.run)
     if root is None:
         sys.exit('no papers run: pass --run, set KIRBY_PAPERS_RUN, or run init')
+    if a.cmd == 'audit':
+        if a.jobs:
+            from experiments.papers.job_status import report
+            state = PapersLedger(root).load()
+            if state.get('kind') != 'papers':
+                sys.exit('Expected a Papers ledger')
+            raise SystemExit(report(state))
+        if a.full_searches:
+            from experiments.papers.full_search_audit import run
+            raise SystemExit(run(root))
+        if a.verify_reduced:
+            from experiments.papers.verify_reduced import run
+            raise SystemExit(run(root))
+        from experiments.papers.audit import run
+        raise SystemExit(run(root, verify=a.verify))
     L = PapersLedger(root)
     if a.cmd == 'progress':
         L.load()
@@ -1086,14 +1271,23 @@ def main(argv=None):
             prepare_cache(search_cache(new, t), new.get('shared_cache'))
         print(f'{n} rows replanned; steps now {", ".join(P.STEPS)}; every step past reps is closed')
     elif a.cmd == 'extend':
-        if L.settings().get('paper3_smoke'):
-            sys.exit('A fold 0 smoke run cannot be extended into a full run')
-        if not a.datasets and not a.all:
-            sys.exit('extend needs --datasets NAME ... or --all')
+        if L.settings().get('paper3_smoke') or L.settings(False).get('worker_smoke'):
+            sys.exit('An isolated smoke run cannot be extended into a production run')
+        if bool(a.datasets) == a.all:
+            sys.exit('Choose exactly one of --datasets NAME ... and --all')
+        if a.datasets and set(a.datasets).difference(P.PAPER2_DATASETS):
+            sys.exit('Expected a registered Papers prediction task')
+        if a.dry_run:
+            from experiments.papers.preview_extend import preview
+            print(preview(root, a.datasets))
+            return
         with L.locked():
+            wrote = backfill_settings(root)
+            settings = L.settings()
+            for search in P.SEARCHES:
+                prepare_cache(search_cache(settings, search), settings.get('shared_cache'))
             names = a.datasets or list(L.state['rows'])
-            print(f'added: {L.extend(names) or "nothing"}')
-        wrote = backfill_settings(root)
+            print(f'added: {L.extend(names, include_sweeps=a.all) or "nothing"}')
         print(f'{SETTINGS_NAME}: ' + (f'added {", ".join(wrote)} (every value '
               'the new blocks need from you is null)' if wrote
               else 'already holds every block this plan needs'))
