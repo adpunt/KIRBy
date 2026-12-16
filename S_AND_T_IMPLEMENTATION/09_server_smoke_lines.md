@@ -289,28 +289,28 @@ KIRBY_RUN=tests/results/st_smoke_2026-12-16 python tests/experiments/worker.py -
 
 ---
 
-## 5. The 45 rows left out of those lines, and what each waits on
+## 5. What is left out of those lines, and what each waits on
 
-Nine rows are in the lines above: `lsst`, `lsst_tabular`, `corporate_bonds`,
-`corporate_bonds_tabular`, `speck5`, `speck6`, `speck7`, `beans_bats`, `beans_bats_tabular`.
-One row is one dataset entry in one mode.
+**Rewritten 2026-12-16, after Adelaide answered four of the settings and three blockers were
+cleared.** One row is one dataset entry in one mode. Of the 58 rows, 46 are now unblocked and 12
+wait on two things.
+
+What changed since this section was first written:
+
+| was waiting on | now |
+|---|---|
+| the option panel's gap (20 rows) | **answered: 0 months.** The ten entries carry `label_horizon=0`; commit `028854b6` |
+| LOBench's already-scaled prices (2 rows) | **answered: undone and refitted per fold.** `LOBENCH_SOURCE_SCALING_DEFAULT`; commit `078cb438` |
+| MASTER's training-label transform (8 rows) | **written from its own code**, `base_model.py:110-112` and `:19-26`; commit `e84cf5f5` |
+| UCR Crop's and RoBo6's groups (4 rows) | **built in the loaders.** Crop takes one group per pixel series, RoBo6 the `id` column of its `meta.csv`; commit `e84cf5f5` |
+| no htc node large enough for the three `speck*_tabular` and five `fi2010_*_tabular` rows (8 rows) | **no longer a blocker.** The size check takes its limit from the job's own memory (`size_limit_for_job_memory`) and a view above it is recorded as refused with its measured size while the run goes on with the other views, which is what brief section 5 says. Those rows run with the transformations that fit; `tests/experiments/st_transformation_sizes.py --job-memory-gb <n>` says which |
+| BEANS bats' audio | **fetched and its view built on this machine**, 2026-12-16. On the server, section 2 above still has to be run once |
+
+Still waiting, 12 rows:
 
 | rows | how many | waits on |
 |---|---:|---|
-| `fi2010_k10/k20/k30/k50/k100`, and each `_tabular` | 10 | **the inner fold count on a training block of fewer than 6 periods.** FI-2010 holds 10 trading days, so outer fold 0 trains on 5 of them, and `WalkForwardGroupSplit` raises when the periods are fewer than the folds plus one (`src/kirby/timeseries/walk_forward.py:110-116`; the 10-period count is `07_progress.md`, section 2 row). At five inner folds every FI-2010 row raises before any fit. |
-| `lobench`, `lobench_tabular` | 2 | **LOBench's already-scaled prices** (`07_progress.md`, section 4 row: its preprocessing path has no default). |
-| `qlib_csi300_alpha158`, `qlib_csi300_alpha158_tabular` | 2 | **Qlib's training-label transform** (its registry entry records the labels as the raw ones, not the per-day z-scores the source trains on). |
-| `master_last_day_h5/h2/h7/h10`, and each `_tabular` | 8 | **MASTER's training-label transform** (same setting, the second of the two sources). |
-| the ten `option_panel_*` rows, and each `_tabular` | 20 | **the option panel's gap**, the periods the label reaches over, which `_make_cv_splitter` refuses to default (`find_best_hybrid.py:5156-5165`: "There is no default, because a gap of 0 periods is a real value"). |
-| `ucr_crop`, `ucr_crop_tabular`, `robo6`, `robo6_tabular` | 4 | **their groups**, held back by brief section 11 itself, not by an open setting. |
-| `speck5_tabular`, `speck6_tabular`, `speck7_tabular` | 3 | not a setting: **no htc node is large enough.** At 11,000,000 samples one round count's tsfresh view is 3,132 features = 128 GB and its signature view 11,700 features = 479 GB (`map_f41_code.md:270` table), against at most 20 cores x 11 GB = 220 GB on one htc node, and the build needs about twice the result. The QUANT view, 536 features = 22 GB, would fit a 128G job on its own. |
+| `fi2010_k10/k20/k30/k50/k100`, and each `_tabular` | 10 | **how many inner folds a training block of fewer than 6 periods gets.** FI-2010 holds 10 trading days, so outer fold 0 trains on 5, and `WalkForwardGroupSplit` refuses 5 folds on 5 periods (checked by calling it: "fi2010 has 5 ordered periods, and 5 walk-forward folds need at least 6 periods"). Nothing picks a smaller count. Their memory is already worked out, so the line is ready the moment she answers: FI-2010's windows are 21.15 GiB as float32 and 16.92 GiB for an 80% training block (`map_check.md` finding 1), halving to about 10.6 GiB for fold 0's five of ten days; `_hash_array` holds the array and its `tobytes()` copy at once, so about 21 GiB for one view on one fold, and the two `X_full[idx].copy()` calls add 13.5 GiB and 3.4 GiB. That is a 128G job at 12 cores, not the 64G every other row takes |
+| `qlib_csi300_alpha158`, `qlib_csi300_alpha158_tabular` | 2 | **which of its two training-label transforms Qlib takes.** Both are ported and neither is a default: `cs_zscore_per_day` is `CSZScoreNorm`, Alpha158's own default (`qlib/contrib/data/handler.py:37-40`), run by 6 of its 15 Alpha158 configurations; `cs_rank_norm_per_day` is `CSRankNorm` (`processor.py:352-360`), run by the other 9, which are its networks. `label_rule_for('qlib_csi300_alpha158')` raises until `qlib_label_transform=` is given |
 
-Those four settings are hers and this file proposes no value for any of them. The FI-2010 rows need
-only the inner fold count: their memory is already worked out, so the line is ready the moment she
-answers. FI-2010's windows are 21.15 GiB as float32 and 16.92 GiB for an 80% training block
-(`map_check.md` finding 1), halving to about 10.6 GiB for fold 0's five of ten days; `_hash_array`
-holds the array and its `tobytes()` copy at once, so about 21 GiB for one view on one fold, and the
-two `X_full[idx].copy()` calls add 13.5 GiB and 3.4 GiB. That is a 128G job at 12 cores, not the 64G
-every other per-series and per-time-step row takes. The five `fi2010_*_tabular` rows are blocked
-twice over: their tsfresh view is 112,752 features = 165 GB (`map_f41_code.md:270`), which is the
-same wall the three `speck*_tabular` rows hit.
+Those two settings are hers and this file proposes no value for either.
