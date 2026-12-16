@@ -396,6 +396,17 @@ def test_extend_all_adds_the_units_to_an_older_run_and_keeps_settings(env):
     assert L2.settings()['open']['search_full'] is True
 
 
+def test_init_can_leave_the_live_run_pointer_alone(env, tmp_path):
+    # A run made to try the new steps out must not become the live run.
+    pointer = PL.CURRENT_PAPERS_FILE
+    before = pointer.read_text() if pointer.exists() else None
+    root = tmp_path / 'try_it_out'
+    PL.main(['--run', str(root), 'init', '--datasets', 'herg_ki', '--no-pointer'])
+    assert (root / 'ledger.json').exists()
+    after = pointer.read_text() if pointer.exists() else None
+    assert after == before
+
+
 def test_extend_writes_the_blocks_an_older_settings_file_has_no_entry_for(env):
     # A run started before the fourth search and the pretraining step existed:
     # its settings file has neither block, and extend adds the units of both.

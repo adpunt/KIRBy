@@ -341,7 +341,7 @@ class PapersLedger(L_mod.Ledger):
 
     # ── what differs from the experiments' ledger ─────────────────────────
 
-    def init(self, rows, settings, run_name=None, force=False):
+    def init(self, rows, settings, run_name=None, force=False, pointer=True):
         self.root.mkdir(parents=True, exist_ok=True)
         if self.path.exists() and not force:
             raise FileExistsError(f'{self.path} exists; use extend to add datasets')
@@ -354,8 +354,9 @@ class PapersLedger(L_mod.Ledger):
             (self.root / sub).mkdir(exist_ok=True)
         self.save()
         self.event(what='init', rows=list(rows))
-        CURRENT_PAPERS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        CURRENT_PAPERS_FILE.write_text(str(self.root) + '\n')
+        if pointer:
+            CURRENT_PAPERS_FILE.parent.mkdir(parents=True, exist_ok=True)
+            CURRENT_PAPERS_FILE.write_text(str(self.root) + '\n')
 
     def save(self):
         tmp = self.path.with_suffix('.json.tmp.%d' % os.getpid())
@@ -700,6 +701,9 @@ def main(argv=None):
                    help='the thesis cache whose representation files are linked '
                         '(default $KIRBY_CACHE_DIR)')
     p.add_argument('--force', action='store_true')
+    p.add_argument('--no-pointer', action='store_true',
+                   help='leave tests/results/CURRENT_PAPERS alone, so a run made '
+                        'to try something out does not become the live run')
     p = sub.add_parser('extend', help='add datasets, or new units and steps to existing ones; '
                                       'changes no setting and no finished unit')
     p.add_argument('--datasets', nargs='+', default=None)
@@ -733,12 +737,13 @@ def main(argv=None):
             prepare_cache(search_cache(settings, t), a.shared_cache)
         rows = P.build_rows(a.datasets)
         L = PapersLedger(root)
-        L.init(rows, settings, force=a.force)
+        L.init(rows, settings, force=a.force, pointer=not a.no_pointer)
         print(f'papers run {root}: {len(rows)} dataset(s)')
         print(f'cache {cache}: {len(linked)} entries linked from {a.shared_cache}; '
               f'starting empty: {", ".join(fresh) or "none"}')
         print(f'settings {root / SETTINGS_NAME}: no step past reps is open until you set it')
-        print(f'CURRENT_PAPERS -> {root}')
+        print(f'CURRENT_PAPERS -> {root}' if not a.no_pointer else
+              f'CURRENT_PAPERS left alone: name this run with --run {root}')
         return
 
     root = resolve_run(a.run)
