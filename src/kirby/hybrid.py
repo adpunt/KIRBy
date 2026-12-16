@@ -673,7 +673,7 @@ def allocate_greedy_forward(rep_dict_train, rep_dict_val, train_labels, val_labe
         # Try adding step_size features from each rep
         for rep_name in rep_dict_train.keys():
             # Check if rep is already maxed out
-            max_features = rep_dict_train[rep_name].shape[1]
+            max_features = rep_dict_train[rep_name].shape[-1]
             if allocation[rep_name] >= max_features:
                 continue  # Already using all features from this rep
 
@@ -689,6 +689,7 @@ def allocate_greedy_forward(rep_dict_train, rep_dict_val, train_labels, val_labe
                 rep_dict_train, train_labels, trial_allocation,
                 importance_cache=_importance_cache,
                 precomputed_importance=precomputed_importance,
+                is_clf=is_clf,
             )
             X_val_trial = apply_feature_selection(rep_dict_val, feat_info)
             
@@ -848,7 +849,7 @@ def allocate_greedy_feature(rep_dict_train, rep_dict_val, train_labels, val_labe
                 rep_dict_train, rep_dict_val, trial_selected
             )
 
-            if X_train_trial.shape[1] == 0:
+            if X_train_trial.shape[-1] == 0:
                 continue
 
             # Evaluate
@@ -920,14 +921,15 @@ def _build_from_selection(rep_dict_train, rep_dict_val, selected):
     for rep_name, indices in selected.items():
         if len(indices) == 0:
             continue
-        train_parts.append(rep_dict_train[rep_name][:, indices])
-        val_parts.append(rep_dict_val[rep_name][:, indices])
+        train_parts.append(rep_dict_train[rep_name][..., indices])
+        val_parts.append(rep_dict_val[rep_name][..., indices])
 
     if not train_parts:
         return np.array([]).reshape(rep_dict_train[list(rep_dict_train.keys())[0]].shape[0], 0), \
                np.array([]).reshape(rep_dict_val[list(rep_dict_val.keys())[0]].shape[0], 0)
 
-    return np.hstack(train_parts), np.hstack(val_parts)
+    return (np.concatenate(train_parts, axis=-1),
+            np.concatenate(val_parts, axis=-1))
 
 
 # ============================================================================
@@ -1827,7 +1829,7 @@ def allocate_performance_weighted(rep_dict_train, rep_dict_val, train_labels, va
         total_w = sum(weights.values())
         allocation = {}
         for rep_name, w in weights.items():
-            max_features = rep_dict_train[rep_name].shape[1]
+            max_features = rep_dict_train[rep_name].shape[-1]
             prop = int(round((w / total_w) * remainder_budget)) if total_w > 0 else 0
             _fl = 0 if rep_name in _unscored else floor_per_rep
             allocation[rep_name] = min(_fl + prop, max_features)
@@ -1840,7 +1842,7 @@ def allocate_performance_weighted(rep_dict_train, rep_dict_val, train_labels, va
             for rep_name, _ in sorted_reps:
                 if remaining <= 0:
                     break
-                can_add = rep_dict_train[rep_name].shape[1] - allocation[rep_name]
+                can_add = rep_dict_train[rep_name].shape[-1] - allocation[rep_name]
                 add_amount = min(can_add, remaining)
                 allocation[rep_name] += add_amount
                 remaining -= add_amount
@@ -1881,7 +1883,7 @@ def allocate_performance_weighted(rep_dict_train, rep_dict_val, train_labels, va
                 f"split recorded under the name {weighting_scheme!r}.")
         warn_once(_msg)
         return allocate_equal_split(
-            {rn: rep_dict_train[rn].shape[1] for rn in weights}, total_budget)
+            {rn: rep_dict_train[rn].shape[-1] for rn in weights}, total_budget)
 
     # ── Proportional shares, rounded by LARGEST REMAINDER ──────────────────
     #
@@ -1907,7 +1909,7 @@ def allocate_performance_weighted(rep_dict_train, rep_dict_val, train_labels, va
     # at least one feature. Zero features means "this representation is not in
     # the hybrid", which is a statement about the representation; arriving there
     # by rounding is an accident of the budget.
-    _cap = {rn: int(rep_dict_train[rn].shape[1]) for rn in weights}
+    _cap = {rn: int(rep_dict_train[rn].shape[-1]) for rn in weights}
     _exact = {rn: (w / total_w) * total_budget for rn, w in weights.items()}
     allocation = {rn: min(int(np.floor(v)), _cap[rn]) for rn, v in _exact.items()}
 
@@ -1995,7 +1997,7 @@ def allocate_dominant_greedy(rep_dict_train, rep_dict_val, train_labels, val_lab
 
     best_rep = max(rep_scores, key=rep_scores.get)
     dominant_budget = int(total_budget * dominant_fraction)
-    max_feats_best = rep_dict_train[best_rep].shape[1]
+    max_feats_best = rep_dict_train[best_rep].shape[-1]
     dominant_budget = min(dominant_budget, max_feats_best)
 
     # --- Phase 2: initialise allocation with dominant rep ---
@@ -2011,6 +2013,7 @@ def allocate_dominant_greedy(rep_dict_train, rep_dict_val, train_labels, val_lab
         rep_dict_train, train_labels, allocation,
         importance_cache=_importance_cache,
         precomputed_importance=precomputed_importance,
+        is_clf=is_clf,
     )
     X_val_init = apply_feature_selection(rep_dict_val, init_feat_info)
     best_val_score = _evaluate_allocation(X_train_init, X_val_init, train_labels, val_labels,
@@ -2037,7 +2040,7 @@ def allocate_dominant_greedy(rep_dict_train, rep_dict_val, train_labels, val_lab
         iter_best_trial_allocation = None
 
         for rep_name in rep_dict_train:
-            max_features = rep_dict_train[rep_name].shape[1]
+            max_features = rep_dict_train[rep_name].shape[-1]
             if allocation[rep_name] >= max_features:
                 continue
 
@@ -2052,6 +2055,7 @@ def allocate_dominant_greedy(rep_dict_train, rep_dict_val, train_labels, val_lab
                 rep_dict_train, train_labels, trial_allocation,
                 importance_cache=_importance_cache,
                 precomputed_importance=precomputed_importance,
+                is_clf=is_clf,
             )
             X_val_trial = apply_feature_selection(rep_dict_val, feat_info)
             score = _evaluate_allocation(X_train_trial, X_val_trial, train_labels, val_labels,
@@ -2106,9 +2110,9 @@ def _concat_rep_dicts(rep_dict):
     offset = 0
     for name in rep_names:
         rep_offsets[name] = offset
-        rep_sizes[name] = rep_dict[name].shape[1]
+        rep_sizes[name] = rep_dict[name].shape[-1]
         offset += rep_sizes[name]
-    X_concat = np.hstack([rep_dict[name] for name in rep_names])
+    X_concat = np.concatenate([rep_dict[name] for name in rep_names], axis=-1)
     return X_concat, rep_names, rep_offsets, rep_sizes
 
 
@@ -2186,7 +2190,7 @@ def allocate_two_stage(rep_dict_train, rep_dict_val, train_labels, val_labels,
         tuple: (allocation, feature_info)
     """
     X_train, rep_names, rep_offsets, rep_sizes = _concat_rep_dicts(rep_dict_train)
-    n_features = X_train.shape[1]
+    n_features = X_train.shape[-1]
     stage1_budget = min(stage1_multiplier * total_budget, n_features)
 
     # Stage 1: Fast screening
@@ -2196,7 +2200,7 @@ def allocate_two_stage(rep_dict_train, rep_dict_val, train_labels, val_labels,
     stage1_candidates = np.argsort(stage1_scores)[-stage1_budget:]
 
     # Stage 2: Precise selection on candidates
-    X_train_subset = X_train[:, stage1_candidates]
+    X_train_subset = X_train[..., stage1_candidates]
     try:
         stage2_scores = compute_feature_importance(
             {'features': X_train_subset}, train_labels, method=stage2_method
@@ -2390,7 +2394,7 @@ def allocate_weighted_global(rep_dict_train, rep_dict_val, train_labels, val_lab
             f"equal split recorded under the name {weighting_scheme!r}.")
     _n_rep = max(1, len(rep_names))
     for rn in rep_names:
-        width = rep_dict_train[rn].shape[1]
+        width = rep_dict_train[rn].shape[-1]
         if _degenerate_w:
             s = int(round(pool_total / _n_rep))
         else:
@@ -2401,11 +2405,12 @@ def allocate_weighted_global(rep_dict_train, rep_dict_val, train_labels, val_lab
     def _rep_importance(rn):
         if precomputed_importance is not None and rn in precomputed_importance:
             imp = np.asarray(precomputed_importance[rn])
-            if len(imp) == rep_dict_train[rn].shape[1]:
+            if len(imp) == rep_dict_train[rn].shape[-1]:
                 return imp
         return compute_feature_importance(
             {rn: rep_dict_train[rn]}, train_labels,
-            method=importance_method, groups=groups_train)[rn]
+            method=importance_method, groups=groups_train,
+            is_clf=is_clf)[rn]
 
     origins = []   # parallel to the glued pool: (rep_name, true_local_col)
     mats = []
@@ -2429,7 +2434,7 @@ def allocate_weighted_global(rep_dict_train, rep_dict_val, train_labels, val_lab
         if _pos > 0 and os.environ.get('KIRBY_FILL_ZERO_GAIN') != '1':
             k = min(k, _pos)
         top_local = np.argsort(imp)[-k:][::-1]
-        X_tr = rep_dict_train[rn][:, top_local]
+        X_tr = rep_dict_train[rn][..., top_local]
         X_tr_c = np.nan_to_num(np.clip(X_tr, -1e10, 1e10),
                                nan=0.0, posinf=1e10, neginf=-1e10)
         mats.append(X_tr_c)
@@ -2438,11 +2443,12 @@ def allocate_weighted_global(rep_dict_train, rep_dict_val, train_labels, val_lab
     # -- 5. glue + ONE global importance rank + top-B --
     feature_info = {}
     if mats:
-        glued = np.hstack(mats)
+        glued = np.concatenate(mats, axis=-1)
         gimp = compute_feature_importance(
             {'__pool__': glued}, train_labels,
-            method=importance_method, groups=groups_train)['__pool__']
-        B = min(int(total_budget), glued.shape[1])
+            method=importance_method, groups=groups_train,
+            is_clf=is_clf)['__pool__']
+        B = min(int(total_budget), glued.shape[-1])
         # Same positive-importance cut as the per-representation take above and
         # as concatenate_features: the budget is a ceiling, not a quota to fill
         # from a block of exact zeros. Fixed 2026-09-10 (metric-direction audit).
@@ -2455,7 +2461,7 @@ def allocate_weighted_global(rep_dict_train, rep_dict_val, train_labels, val_lab
         # sweep records. Measured with KIRBY_ZERO_GAIN_TRACE=1.
         _pos_g = int(np.sum(np.asarray(gimp) > 0))
         if os.environ.get('KIRBY_ZERO_GAIN_TRACE') == '1':
-            print(f"      [zero-gain] weighted_global: pool {glued.shape[1]} "
+            print(f"      [zero-gain] weighted_global: pool {glued.shape[-1]} "
                   f"features wide, {_pos_g} score above zero, budget asked "
                   f"{int(total_budget)}, B before the cut {B}", flush=True)
         if _pos_g > 0:
@@ -2585,30 +2591,102 @@ def allocate_stability_selection(rep_dict_train, rep_dict_val, train_labels, val
     return allocation, feature_info
 
 
-def _is_classification_task(labels):
-    """Determine if this is a classification or regression task.
+# The task-type guess that used to live here (_is_classification_task) was
+# removed on 2026-12-16. It read the labels and returned classification when
+# they held fewer than 10 distinct integral values, which disagreed both with
+# the registered task_type of a dataset carrying 10 or more classes and with
+# find_best_hybrid's own guess (threshold 20). Every function that used it now
+# takes `is_clf`, which the caller sets from task_type: False (regression) by
+# default, True when the caller passes task_type='classification'.
 
-    Heuristic: classification if labels are a small set of non-negative integers.
-    Tighter than just checking dtype to avoid misclassifying count/age data.
+
+_XGB_CLASSIFIER_RENUMBERED = None
+
+
+def xgb_classifier_renumbering_classes(**params):
+    """An XGBClassifier that accepts class labels other than 0..K-1.
+
+    xgboost 2.x refuses a label set that is not exactly 0 to K-1: it raises
+    `ValueError: Invalid classes inferred from unique values of y` (measured
+    here on xgboost 2.1.4 with labels [3, 7, 9]). The classes are therefore
+    renumbered to 0..K-1 before the fit and turned back into the caller's own
+    labels after the predict, which is what `kirby/models/dnn.py` already does
+    for the KIRBy DNN (its `label_map` / `self.classes_[indices]` pair).
+    Adelaide's answer of 2026-12-14 to that proposal was "yes".
+
+    On labels that are already 0..K-1 the renumbering is the identity, so the
+    predictions and the probabilities are bit-identical to the plain estimator
+    (measured both ways on 0/1 labels, 2026-12-16).
+
+    `classes_` keeps the value xgboost gives it, the codes 0..K-1; the caller's
+    own labels are on `kirby_classes_`, in the same order, so column j of
+    `predict_proba` is `kirby_classes_[j]`. Splitting them that way is a code
+    choice: overwriting `classes_` would depend on whether a given xgboost
+    version maps its own predictions through it, and nothing in KIRBy reads
+    `classes_` off a downstream model.
     """
-    labels = np.asarray(labels)
-    unique = np.unique(labels)
-    n_unique = len(unique)
-    # Quick reject: too many unique values for classification
-    if n_unique >= 10:
-        return False
-    # Integer dtype with few unique values: classification
-    if np.issubdtype(labels.dtype, np.integer):
-        return True
-    # Float labels that are actually integers (e.g., 0.0, 1.0, 2.0)
-    if np.issubdtype(labels.dtype, np.floating):
-        return np.allclose(labels, labels.astype(int))
-    return False
+    return _xgb_classifier_class()(**params)
+
+
+def _build_xgb_classifier_class():
+    """Build the subclass. xgboost is imported here, not at module import."""
+    from xgboost import XGBClassifier
+
+    class _XGBClassifierRenumberingClasses(XGBClassifier):
+        __doc__ = xgb_classifier_renumbering_classes.__doc__
+
+        def fit(self, X, y, **kwargs):
+            y = np.asarray(y).ravel()
+            self.kirby_classes_ = np.unique(y)
+            _code = {c: i for i, c in enumerate(self.kirby_classes_)}
+            y_coded = np.asarray([_code[v] for v in y], dtype=int)
+            super().fit(X, y_coded, **kwargs)
+            return self
+
+        def predict(self, X, **kwargs):
+            coded = np.asarray(super().predict(X, **kwargs))
+            own = getattr(self, 'kirby_classes_', None)
+            if own is None:
+                return coded
+            return own[coded.astype(int)]
+
+    # So that pickle can find the class by its module path. A class built
+    # inside a function keeps a __qualname__ of
+    # '<function>.<locals>.<class>', which pickle refuses -- and
+    # SearchResult.tuned_models holds fitted estimators and IS pickled into
+    # searches/*.pkl whenever tune=True.
+    _XGBClassifierRenumberingClasses.__module__ = __name__
+    _XGBClassifierRenumberingClasses.__qualname__ = \
+        '_XGBClassifierRenumberingClasses'
+    return _XGBClassifierRenumberingClasses
+
+
+def _xgb_classifier_class():
+    global _XGB_CLASSIFIER_RENUMBERED
+    if _XGB_CLASSIFIER_RENUMBERED is None:
+        _XGB_CLASSIFIER_RENUMBERED = _build_xgb_classifier_class()
+        globals()['_XGBClassifierRenumberingClasses'] = \
+            _XGB_CLASSIFIER_RENUMBERED
+    return _XGB_CLASSIFIER_RENUMBERED
+
+
+def __getattr__(name):
+    """PEP 562 module attribute hook, for ONE name.
+
+    Unpickling an estimator built by xgb_classifier_renumbering_classes looks
+    up kirby.hybrid._XGBClassifierRenumberingClasses. The class is built on
+    first use, so in a fresh process that name does not exist yet; this builds
+    it on demand. Every other missing name raises as usual.
+    """
+    if name == '_XGBClassifierRenumberingClasses':
+        return _xgb_classifier_class()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _create_hybrid_with_allocation(rep_dict, labels, allocation,
                                     importance_cache=None,
-                                    precomputed_importance=None):
+                                    precomputed_importance=None,
+                                    is_clf=False):
     """Helper: Create hybrid with a pre-computed allocation dict {rep_name: n_features}.
 
     Uses precomputed_importance scores if provided (from compute_feature_importance),
@@ -2621,11 +2699,13 @@ def _create_hybrid_with_allocation(rep_dict, labels, allocation,
         precomputed_importance: Optional dict {rep_name: importance_scores} from
             the pre-computed importance cache in find_best_hybrid. Takes priority
             over importance_cache and RF fallback.
+        is_clf: True when the caller's task_type is 'classification'. Default
+            False = regression. Replaces the removed label guess.
     """
     selected_features = []
     feature_info = {}
 
-    is_classification = _is_classification_task(labels)
+    is_classification = bool(is_clf)
 
     for name, X in rep_dict.items():
         n_select = allocation[name]
@@ -2637,12 +2717,12 @@ def _create_hybrid_with_allocation(rep_dict, labels, allocation,
         X_clipped = np.clip(X, -1e10, 1e10)
         X_clipped = np.nan_to_num(X_clipped, nan=0.0, posinf=1e10, neginf=-1e10)
 
-        if n_select >= X_clipped.shape[1]:
+        if n_select >= X_clipped.shape[-1]:
             selected_features.append(X_clipped)
             feature_info[name] = {
-                'selected_indices': np.arange(X_clipped.shape[1]),
-                'importance_scores': np.ones(X_clipped.shape[1]),
-                'n_features': X_clipped.shape[1]
+                'selected_indices': np.arange(X_clipped.shape[-1]),
+                'importance_scores': np.ones(X_clipped.shape[-1]),
+                'n_features': X_clipped.shape[-1]
             }
             continue
 
@@ -2661,10 +2741,10 @@ def _create_hybrid_with_allocation(rep_dict, labels, allocation,
                 f"failed or the scores weren't passed through."
             )
 
-        n_select = min(n_select, X_clipped.shape[1])
+        n_select = min(n_select, X_clipped.shape[-1])
         top_idx = np.argsort(importances)[-n_select:][::-1]
 
-        X_selected = X_clipped[:, top_idx]
+        X_selected = X_clipped[..., top_idx]
         selected_features.append(X_selected)
 
         feature_info[name] = {
@@ -2677,7 +2757,7 @@ def _create_hybrid_with_allocation(rep_dict, labels, allocation,
         n_samples = len(labels)
         return np.zeros((n_samples, 0), dtype=np.float32), feature_info
 
-    return np.hstack(selected_features).astype(np.float32), feature_info
+    return np.concatenate(selected_features, axis=-1).astype(np.float32), feature_info
 
 
 # Distance-scorer fit cap.
@@ -2767,7 +2847,7 @@ def _evaluate_allocation(X_train, X_val, y_train, y_val,
     If *return_predictions* is True, returns (score, y_pred) so callers
     can compute additional metrics from the same fitted model.
     """
-    if X_train.shape[1] == 0:
+    if X_train.shape[-1] == 0:
         return (-np.inf, None) if return_predictions else -np.inf
 
     # Defensive clip + nan_to_num (consistent with concatenate_features)
@@ -2872,7 +2952,7 @@ def _evaluate_allocation(X_train, X_val, y_train, y_val,
     # Internal evaluator — used during greedy allocation loops.
     # Each branch creates and fits a model m. The common ending at the
     # bottom computes score and optionally returns predictions.
-    is_classification = _is_classification_task(y_train)
+    is_classification = bool(is_clf)
     m = None  # set by each branch
 
     if internal_evaluator == 'ridge':
@@ -2957,8 +3037,12 @@ def _evaluate_allocation(X_train, X_val, y_train, y_val,
         except ImportError as _e:
             _refuse_missing_evaluator_library('xgboost', 'xgboost', _e)
         if is_classification:
-            m = XGBClassifier(n_estimators=50, max_depth=4,
-                              random_state=42, verbosity=0, n_jobs=-1)
+            # Classes renumbered to 0..K-1 for the fit and back for the
+            # predict; identity on 0/1 labels. See
+            # xgb_classifier_renumbering_classes.
+            m = xgb_classifier_renumbering_classes(
+                n_estimators=50, max_depth=4,
+                random_state=42, verbosity=0, n_jobs=-1)
         else:
             m = XGBRegressor(n_estimators=50, max_depth=4,
                              random_state=42, verbosity=0, n_jobs=-1)
@@ -3019,7 +3103,7 @@ def _evaluate_allocation(X_train, X_val, y_train, y_val,
         # gp does (WidthScaledGPR in find_best_hybrid.py, commit ffcd254).
         # A start of 1 on wide scaled inputs leaves the likelihood flat and
         # the fit stuck predicting one value. 2026-10-08.
-        _ls0 = float(np.sqrt(max(int(np.asarray(X_train_scaled).shape[1]), 1)))
+        _ls0 = float(np.sqrt(max(int(np.asarray(X_train_scaled).shape[-1]), 1)))
         kernel = ConstantKernel(1.0) * RBF(length_scale=_ls0)
         if is_classification:
             m = GaussianProcessClassifier(kernel=kernel, random_state=42,
@@ -3114,7 +3198,17 @@ def _evaluate_allocation(X_train, X_val, y_train, y_val,
                                         internal_evaluator='rf',
                                         return_predictions=return_predictions,
                                         graded_predictions_for_clf=graded_predictions_for_clf,
-                                        graded_out=graded_out)
+                                        graded_out=graded_out,
+                                        # Dropped before 2026-12-16: the fallback
+                                        # re-scored the fold with the default
+                                        # metric and as regression, whatever the
+                                        # caller asked for. `model` is None in
+                                        # every branch that reaches here (the
+                                        # model branch returns earlier).
+                                        model=model, metric_fn=metric_fn,
+                                        lower_is_better=lower_is_better,
+                                        objective=objective, is_clf=is_clf,
+                                        groups_val=groups_val)
 
     elif internal_evaluator == 'dnn':
         try:
@@ -3157,7 +3251,17 @@ def _evaluate_allocation(X_train, X_val, y_train, y_val,
                                         internal_evaluator='rf',
                                         return_predictions=return_predictions,
                                         graded_predictions_for_clf=graded_predictions_for_clf,
-                                        graded_out=graded_out)
+                                        graded_out=graded_out,
+                                        # Dropped before 2026-12-16: the fallback
+                                        # re-scored the fold with the default
+                                        # metric and as regression, whatever the
+                                        # caller asked for. `model` is None in
+                                        # every branch that reaches here (the
+                                        # model branch returns earlier).
+                                        model=model, metric_fn=metric_fn,
+                                        lower_is_better=lower_is_better,
+                                        objective=objective, is_clf=is_clf,
+                                        groups_val=groups_val)
 
     elif internal_evaluator == 'cnn':
         try:
@@ -3176,7 +3280,17 @@ def _evaluate_allocation(X_train, X_val, y_train, y_val,
                                         internal_evaluator='dnn',
                                         return_predictions=return_predictions,
                                         graded_predictions_for_clf=graded_predictions_for_clf,
-                                        graded_out=graded_out)
+                                        graded_out=graded_out,
+                                        # Dropped before 2026-12-16: the fallback
+                                        # re-scored the fold with the default
+                                        # metric and as regression, whatever the
+                                        # caller asked for. `model` is None in
+                                        # every branch that reaches here (the
+                                        # model branch returns earlier).
+                                        model=model, metric_fn=metric_fn,
+                                        lower_is_better=lower_is_better,
+                                        objective=objective, is_clf=is_clf,
+                                        groups_val=groups_val)
 
     elif internal_evaluator == 'ngboost':
         try:
@@ -3212,7 +3326,17 @@ def _evaluate_allocation(X_train, X_val, y_train, y_val,
                                         internal_evaluator='dnn',
                                         return_predictions=return_predictions,
                                         graded_predictions_for_clf=graded_predictions_for_clf,
-                                        graded_out=graded_out)
+                                        graded_out=graded_out,
+                                        # Dropped before 2026-12-16: the fallback
+                                        # re-scored the fold with the default
+                                        # metric and as regression, whatever the
+                                        # caller asked for. `model` is None in
+                                        # every branch that reaches here (the
+                                        # model branch returns earlier).
+                                        model=model, metric_fn=metric_fn,
+                                        lower_is_better=lower_is_better,
+                                        objective=objective, is_clf=is_clf,
+                                        groups_val=groups_val)
 
     elif callable(internal_evaluator):
         m = internal_evaluator()
@@ -3342,7 +3466,7 @@ def _select_augmentation_features(X_aug, labels, budget, is_classification):
     X_clean = np.clip(X_aug, -1e10, 1e10)
     X_clean = np.nan_to_num(X_clean, nan=0.0, posinf=1e10, neginf=-1e10)
     
-    n_features = X_clean.shape[1]
+    n_features = X_clean.shape[-1]
     n_select = min(budget, n_features)
     
     if n_select >= n_features:
@@ -3364,7 +3488,7 @@ def _select_augmentation_features(X_aug, labels, budget, is_classification):
     # Select top features
     top_idx = np.argsort(importances)[-n_select:][::-1]
     
-    return X_clean[:, top_idx], top_idx, importances[top_idx]
+    return X_clean[..., top_idx], top_idx, importances[top_idx]
 
 
 def _evaluate_augmentation_addition(
@@ -3393,8 +3517,8 @@ def _evaluate_augmentation_addition(
         tuple: (new_score, improvement)
     """
     # Combine base + augmentation
-    X_train_combined = np.hstack([X_base_train, X_aug_train])
-    X_val_combined = np.hstack([X_base_val, X_aug_val])
+    X_train_combined = np.concatenate([X_base_train, X_aug_train], axis=-1)
+    X_val_combined = np.concatenate([X_base_val, X_aug_val], axis=-1)
 
     new_score = _evaluate_allocation(X_train_combined, X_val_combined, y_train, y_val,
                                      model=model, metric_fn=metric_fn,
@@ -3464,7 +3588,7 @@ def greedy_augmentation_ablation(
             'final_score': Final validation score with all kept augmentations
         }
     """
-    is_classification = _is_classification_task(y_train)
+    is_classification = bool(is_clf)
     
     # Get baseline score (base hybrid only)
     baseline_score = _evaluate_allocation(X_base_train, X_base_val, y_train, y_val,
@@ -3490,7 +3614,7 @@ def greedy_augmentation_ablation(
         X_aug_train_selected, indices, importances = _select_augmentation_features(
             X_aug_train, y_train, augmentation_budget, is_classification
         )
-        X_aug_val_selected = X_aug_val[:, indices]
+        X_aug_val_selected = X_aug_val[..., indices]
         X_aug_val_selected = np.clip(X_aug_val_selected, -1e10, 1e10)
         X_aug_val_selected = np.nan_to_num(X_aug_val_selected, nan=0.0, posinf=1e10, neginf=-1e10)
         
@@ -3528,8 +3652,8 @@ def greedy_augmentation_ablation(
                 'improvement': improvement
             }
             # Update current features
-            X_current_train = np.hstack([X_current_train, X_aug_train_selected])
-            X_current_val = np.hstack([X_current_val, X_aug_val_selected])
+            X_current_train = np.concatenate([X_current_train, X_aug_train_selected], axis=-1)
+            X_current_val = np.concatenate([X_current_val, X_aug_val_selected], axis=-1)
             current_score = new_score
     
     result = {
@@ -3902,15 +4026,15 @@ def _pool_and_rank_aug_features(augmentations_train, augmentations_val,
         X_vl = augmentations_val[aug_name]
         X_tr = np.nan_to_num(np.clip(X_tr, -1e10, 1e10), nan=0.0)
         X_vl = np.nan_to_num(np.clip(X_vl, -1e10, 1e10), nan=0.0)
-        cols = np.arange(X_tr.shape[1], dtype=int)
+        cols = np.arange(X_tr.shape[-1], dtype=int)
         _bud = _budget_for(aug_name)
-        if _bud and X_tr.shape[1] > _bud:
+        if _bud and X_tr.shape[-1] > _bud:
             # Fit on y_train only — this runs inside a fold, so no leakage.
             _, sel_idx, _ = _select_augmentation_features(
                 X_tr, y_train, _bud, is_classification)
             cols = np.asarray(sel_idx, dtype=int)
-            X_tr = X_tr[:, cols]
-            X_vl = X_vl[:, cols]
+            X_tr = X_tr[..., cols]
+            X_vl = X_vl[..., cols]
         for col in cols:
             prov.append((aug_name, int(col)))
         parts_tr.append(X_tr)
@@ -3919,8 +4043,8 @@ def _pool_and_rank_aug_features(augmentations_train, augmentations_val,
     if not parts_tr:
         return None, None, []
 
-    X_pool_tr = np.hstack(parts_tr)
-    X_pool_vl = np.hstack(parts_vl)
+    X_pool_tr = np.concatenate(parts_tr, axis=-1)
+    X_pool_vl = np.concatenate(parts_vl, axis=-1)
 
     scaler = FeatureScaler()
     X_scaled = scaler.fit_transform(X_pool_tr)
@@ -3985,9 +4109,9 @@ def _pool_and_rank_aug_features(augmentations_train, augmentations_val,
         # would be a silent multiplier on every augmentation-enabled search.
         residuals = _oof_base_residuals(X_base_train, y_train,
                                         is_classification, groups_train)
-        scores = np.zeros(X_pool_tr.shape[1])
-        for j in range(X_pool_tr.shape[1]):
-            col = X_pool_tr[:, j]
+        scores = np.zeros(X_pool_tr.shape[-1])
+        for j in range(X_pool_tr.shape[-1]):
+            col = X_pool_tr[..., j]
             if np.std(col) > 1e-12:
                 scores[j] = abs(np.corrcoef(col, residuals)[0, 1])
         scores = np.nan_to_num(scores, nan=0.0)
@@ -3997,8 +4121,8 @@ def _pool_and_rank_aug_features(augmentations_train, augmentations_val,
             f"Valid: {', '.join(CANDIDATE_RANKINGS)}.")
 
     order = np.argsort(scores)[::-1][:max_candidates]
-    ranked_tr = X_pool_tr[:, order]
-    ranked_vl = X_pool_vl[:, order]
+    ranked_tr = X_pool_tr[..., order]
+    ranked_vl = X_pool_vl[..., order]
     ranked_prov = [prov[i] for i in order]
 
     return ranked_tr, ranked_vl, ranked_prov
@@ -4109,8 +4233,8 @@ def augment_capped(
     kept. ``replacements`` is always empty now: nothing is swapped in place, so
     there is no one-for-one correspondence to report.
     """
-    is_clf_task = _is_classification_task(y_train)
-    n_base = X_base_train.shape[1]
+    is_clf_task = bool(is_clf)
+    n_base = X_base_train.shape[-1]
 
     empty = {
         'augmentation_info': {}, 'kept_augmentations': [],
@@ -4182,7 +4306,7 @@ def augment_capped(
         cursor += n_rep
     can_displace = (cursor == n_base)
 
-    n_avail = ranked_tr.shape[1]
+    n_avail = ranked_tr.shape[-1]
     spare = max(0, total_budget - n_base)
     if can_displace:
         k_cap = min(n_avail, max(0, total_budget - 1))
@@ -4219,9 +4343,9 @@ def augment_capped(
     def _cand_block(sel_info, source):
         parts = []
         for name, info in sel_info.items():
-            X = source[name][:, info['selected_indices']]
+            X = source[name][..., info['selected_indices']]
             parts.append(np.nan_to_num(np.clip(X, -1e10, 1e10), nan=0.0))
-        return np.hstack(parts) if parts else None
+        return np.concatenate(parts, axis=-1) if parts else None
 
     def _keep_positions(k):
         """Base column positions retained alongside k extras, in file order."""
@@ -4232,14 +4356,14 @@ def augment_capped(
 
     def _score_for(k):
         pos = _keep_positions(k)
-        Xtr, Xvl = X_base_train[:, pos], X_base_val[:, pos]
+        Xtr, Xvl = X_base_train[..., pos], X_base_val[..., pos]
         if k:
             sel = _selection_for(k)
             ctr = _cand_block(sel, augmentations_train)
             cvl = _cand_block(sel, augmentations_val)
             if ctr is not None:
-                Xtr = np.hstack([Xtr, ctr])
-                Xvl = np.hstack([Xvl, cvl])
+                Xtr = np.concatenate([Xtr, ctr], axis=-1)
+                Xvl = np.concatenate([Xvl, cvl], axis=-1)
         s = _evaluate_allocation(
             Xtr, Xvl, y_train, y_val,
             model=model, metric_fn=metric_fn, lower_is_better=lower_is_better,
@@ -4405,12 +4529,13 @@ def augment_uncapped(
     baseline_score is the k=0 score and final_score the chosen-k score on the
     SAME split, so total_improvement is exactly 0.0 when nothing is kept.
     """
-    # The GUESS from the label values, kept in its own name. It used to be
-    # assigned to `is_clf`, overwriting the task type the caller passed in, so
-    # the same dataset under 'uncapped' and under 'capped' could be scored as
-    # two different task types -- augment_capped keeps the argument and names
-    # its guess separately (is_clf_task, line 3907). Renamed 2026-09-13.
-    is_clf_task = _is_classification_task(y_train)
+    # The caller's flag since 2026-12-16. Until then this was a guess read off
+    # the label values. The guess used to be assigned to `is_clf` itself,
+    # overwriting the task type the caller passed in, so the same dataset under
+    # 'uncapped' and under 'capped' could be scored as two different task types;
+    # renaming it to is_clf_task on 2026-09-13 stopped the overwrite, and
+    # removing the guess is what makes the value the caller's.
+    is_clf_task = bool(is_clf)
 
     # The ranking depends on the donors, the per-donor cap, the ranking rule,
     # the base features and the labels -- and on NOTHING else. It does not
@@ -4432,9 +4557,11 @@ def augment_uncapped(
         ranked_tr, ranked_vl, prov = _pool_and_rank_aug_features(
             augmentations_train, augmentations_val,
             y_train, X_base_train, model,
-            # The GUESS here, matching augment_capped line 3938 -- the ranker
-            # builds a classifier or a regressor from it and the two passes must
-            # rank identically. The SCORE below uses the caller's is_clf.
+            # is_clf_task is the caller's is_clf since 2026-12-16; it used to be
+            # a guess read off y_train, matching the one augment_capped made, so
+            # that the two passes ranked identically. Both now read the caller's
+            # flag, which keeps them identical for the same reason. The ranker
+            # builds a classifier or a regressor from it.
             candidate_ranking, is_clf_task, max_candidates,
             per_source_budget=per_source_budget,
             groups_train=groups_train,
@@ -4447,13 +4574,13 @@ def augment_uncapped(
             'baseline_score': float('nan'), 'final_score': float('nan'),
         }
 
-    n_avail = ranked_tr.shape[1]
+    n_avail = ranked_tr.shape[-1]
     if fraction is None:
         k_ladder = sorted({min(k, n_avail) for k in (0, 5, 10, 20, 40)})
     else:
         # Extras are appended OUTSIDE the budget here, so the reference width
         # is the base hybrid's own width rather than a finished total.
-        k_ladder = [min(int(round(fraction * X_base_train.shape[1])), n_avail)]
+        k_ladder = [min(int(round(fraction * X_base_train.shape[-1])), n_avail)]
 
     # Every k is scored on the split we were handed, and on nothing else.
     # Extra shuffled sub-splits of the TRAINING rows were tried here and
@@ -4482,9 +4609,9 @@ def augment_uncapped(
     def _cand_block_k(sel, source):
         parts = []
         for name, cols in sel.items():
-            X = source[name][:, cols]
+            X = source[name][..., cols]
             parts.append(np.nan_to_num(np.clip(X, -1e10, 1e10), nan=0.0))
-        return np.hstack(parts) if parts else None
+        return np.concatenate(parts, axis=-1) if parts else None
 
     def _score_for_k(k):
         # Score the block in the order the REBUILD produces, not in pooled rank
@@ -4498,8 +4625,8 @@ def augment_uncapped(
         _sel = _selection_for_k(k) if k else {}
         cand_tr = _cand_block_k(_sel, augmentations_train) if k else None
         cand_vl = _cand_block_k(_sel, augmentations_val) if k else None
-        X_tr = np.hstack([X_base_train, cand_tr]) if cand_tr is not None else X_base_train
-        X_vl = np.hstack([X_base_val, cand_vl]) if cand_vl is not None else X_base_val
+        X_tr = np.concatenate([X_base_train, cand_tr], axis=-1) if cand_tr is not None else X_base_train
+        X_vl = np.concatenate([X_base_val, cand_vl], axis=-1) if cand_vl is not None else X_base_val
         s = _evaluate_allocation(
             X_tr, X_vl, y_train, y_val,
             model=model, metric_fn=metric_fn, lower_is_better=lower_is_better,
@@ -4649,7 +4776,7 @@ def _within_group_rank_correlation(X, y, groups):
     _, inverse = np.unique(groups, return_inverse=True)
     order = np.argsort(inverse, kind='stable')
     bounds = np.flatnonzero(np.diff(inverse[order])) + 1
-    p = X.shape[1]
+    p = X.shape[-1]
     # Running mean and sum of squares, per feature. Holding one correlation per
     # group per feature would cost n_groups x n_features floats for no gain.
     n = np.zeros(p)
@@ -4707,7 +4834,7 @@ def _clustered_permutation_importance(X, y, groups, is_classification, n_repeats
     from sklearn.metrics import accuracy_score
     from sklearn.model_selection import GroupShuffleSplit, ShuffleSplit
 
-    p = X.shape[1]
+    p = X.shape[-1]
     if p == 1:
         labels_c = np.array([1])
     else:
@@ -4742,12 +4869,12 @@ def _clustered_permutation_importance(X, y, groups, is_classification, n_repeats
     scores = np.zeros(p)
     for c in np.unique(labels_c):
         members = np.flatnonzero(labels_c == c)
-        kept = X_te[:, members].copy()
+        kept = X_te[..., members].copy()
         drops = []
         for _ in range(n_repeats):
-            X_te[:, members] = kept[rng.permutation(len(te))]
+            X_te[..., members] = kept[rng.permutation(len(te))]
             drops.append(base - _score(X_te))
-        X_te[:, members] = kept
+        X_te[..., members] = kept
         drop = max(float(np.mean(drops)), 0.0)
         total_gain = gain[members].sum()
         if total_gain > 0:
@@ -4756,7 +4883,7 @@ def _clustered_permutation_importance(X, y, groups, is_classification, n_repeats
 
 
 def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
-                               groups=None, **kwargs):
+                               groups=None, is_clf=False, **kwargs):
     """
     Compute feature importance scores for each representation.
 
@@ -4793,6 +4920,12 @@ def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
         groups: Group label per row of labels. Required by
             IMPORTANCE_METHODS_NEEDING_GROUPS, used by 'clustered_permutation',
             ignored by every other method.
+        is_clf: True when the caller's task_type is 'classification'; False
+            (regression) by default. Every branch below picks a Classifier or a
+            Regressor from it. Added 2026-12-16 in place of the label guess
+            this function used to run on `labels`. ⛔ This function takes
+            **kwargs, so before that change a caller passing is_clf= had it
+            swallowed with no TypeError — check each call site by reading it.
         **kwargs: Additional arguments for the importance method
             - n_estimators: Number of trees (default: 50)
             - max_depth: Max tree depth (default: 10)
@@ -4825,7 +4958,7 @@ def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
         capture feature interactions and has high variance with limited samples.
     """
     importance_scores = {}
-    is_classification = _is_classification_task(labels)
+    is_classification = bool(is_clf)
 
     if method in IMPORTANCE_METHODS_NEEDING_GROUPS and groups is None:
         raise ValueError(
@@ -4835,7 +4968,7 @@ def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
     # WITHIN-GROUP RANK CORRELATION
     if method in IMPORTANCE_METHODS_NEEDING_GROUPS:
         for rep_name, X in base_reps.items():
-            if X.shape[1] == 0:
+            if X.shape[-1] == 0:
                 raise ValueError(f"Representation '{rep_name}' has 0 features")
             mean, sd = _within_group_rank_correlation(
                 _clean_for_importance(X), labels, groups)
@@ -4854,7 +4987,7 @@ def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
         if model is not None:
             raise ValueError("clustered_permutation fits its own model; model= is not supported.")
         for rep_name, X in base_reps.items():
-            if X.shape[1] == 0:
+            if X.shape[-1] == 0:
                 raise ValueError(f"Representation '{rep_name}' has 0 features")
             importance_scores[rep_name] = np.nan_to_num(_clustered_permutation_importance(
                 FeatureScaler().fit_transform(_clean_for_importance(X)),
@@ -4875,7 +5008,7 @@ def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
         n_repeats = kwargs.get('n_repeats', 5)
 
         for rep_name, X in base_reps.items():
-            if X.shape[1] == 0:
+            if X.shape[-1] == 0:
                 raise ValueError(f"Representation '{rep_name}' has 0 features")
 
             # Clean data (match random_forest implementation)
@@ -4917,7 +5050,7 @@ def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
         max_features_shap = kwargs.get('max_features_shap', 2000)
 
         for rep_name, X in base_reps.items():
-            if X.shape[1] == 0:
+            if X.shape[-1] == 0:
                 raise ValueError(f"Representation '{rep_name}' has 0 features")
 
             # Clean data
@@ -4934,11 +5067,11 @@ def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
             # features of caco2/grover, and the 2800 features that lost were
             # handed importance exactly 0 and could never be selected.
             selected_idx = None
-            if X_scaled.shape[1] > max_features_shap:
+            if X_scaled.shape[-1] > max_features_shap:
                 variances = np.var(X_clipped, axis=0)
                 selected_idx = np.argsort(variances)[-max_features_shap:]
                 selected_idx.sort()
-                X_fit = X_scaled[:, selected_idx]
+                X_fit = X_scaled[..., selected_idx]
             else:
                 X_fit = X_scaled
 
@@ -4993,7 +5126,7 @@ def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
 
             # Map back to full feature space if pre-screened
             if selected_idx is not None:
-                feature_importance = np.zeros(X_scaled.shape[1])
+                feature_importance = np.zeros(X_scaled.shape[-1])
                 feature_importance[selected_idx] = feature_importance_fit
             else:
                 feature_importance = feature_importance_fit
@@ -5021,7 +5154,7 @@ def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
         torch.manual_seed(random_state)
 
         for rep_name, X in base_reps.items():
-            if X.shape[1] == 0:
+            if X.shape[-1] == 0:
                 raise ValueError(f"Representation '{rep_name}' has 0 features")
 
             # Clean data
@@ -5143,7 +5276,7 @@ def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
         max_eval_samples = kwargs.get('max_eval_samples', 100)
 
         for rep_name, X in base_reps.items():
-            if X.shape[1] == 0:
+            if X.shape[-1] == 0:
                 raise ValueError(f"Representation '{rep_name}' has 0 features")
 
             # Clean data
@@ -5226,7 +5359,7 @@ def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
         max_features_xgb = kwargs.get('max_features_xgb', 2000)
 
         for rep_name, X in base_reps.items():
-            if X.shape[1] == 0:
+            if X.shape[-1] == 0:
                 raise ValueError(f"Representation '{rep_name}' has 0 features")
 
             X_clipped = np.clip(X, -1e10, 1e10)
@@ -5240,11 +5373,11 @@ def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
             # variance 1.0 and the sort orders rounding error. See the note on
             # the same screen in the treeshap branch.
             selected_idx = None
-            if X_scaled.shape[1] > max_features_xgb:
+            if X_scaled.shape[-1] > max_features_xgb:
                 variances = np.var(X_clipped, axis=0)
                 selected_idx = np.argsort(variances)[-max_features_xgb:]
                 selected_idx.sort()
-                X_fit = X_scaled[:, selected_idx]
+                X_fit = X_scaled[..., selected_idx]
             else:
                 X_fit = X_scaled
 
@@ -5255,8 +5388,12 @@ def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
                     raise ValueError("Provided model for xgboost_gain must be an XGBoost model with get_booster()")
             else:
                 if is_classification:
-                    xgb_model = xgb.XGBClassifier(n_estimators=n_estimators, max_depth=max_depth,
-                                                 random_state=random_state, n_jobs=-1, verbosity=0)
+                    # Same renumbering as the xgboost internal evaluator. Only
+                    # the fit matters here -- the scores come off the booster,
+                    # not off a prediction.
+                    xgb_model = xgb_classifier_renumbering_classes(
+                        n_estimators=n_estimators, max_depth=max_depth,
+                        random_state=random_state, n_jobs=-1, verbosity=0)
                 else:
                     xgb_model = xgb.XGBRegressor(n_estimators=n_estimators, max_depth=max_depth,
                                                 random_state=random_state, n_jobs=-1, verbosity=0)
@@ -5266,14 +5403,14 @@ def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
             scores = booster.get_score(importance_type='gain')
 
             # Convert to array
-            feature_importance_fit = np.zeros(X_fit.shape[1])
+            feature_importance_fit = np.zeros(X_fit.shape[-1])
             for fname, score in scores.items():
                 idx = int(fname[1:])  # 'f0' -> 0
                 feature_importance_fit[idx] = score
 
             # Map back to full feature space if pre-screened
             if selected_idx is not None:
-                feature_importance = np.zeros(X_scaled.shape[1])
+                feature_importance = np.zeros(X_scaled.shape[-1])
                 feature_importance[selected_idx] = feature_importance_fit
             else:
                 feature_importance = feature_importance_fit
@@ -5293,7 +5430,7 @@ def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
         max_features_lgb = kwargs.get('max_features_lgb', 2000)
 
         for rep_name, X in base_reps.items():
-            if X.shape[1] == 0:
+            if X.shape[-1] == 0:
                 raise ValueError(f"Representation '{rep_name}' has 0 features")
 
             X_clipped = np.clip(X, -1e10, 1e10)
@@ -5304,7 +5441,7 @@ def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
 
             # Pre-screen high-dimensional reps to avoid slow LightGBM fits
             selected_idx = None
-            if X_scaled.shape[1] > max_features_lgb:
+            if X_scaled.shape[-1] > max_features_lgb:
                 # Use variance as a fast pre-filter, keep top max_features_lgb.
                 # Read off X_clipped, BEFORE standardising — after it every
                 # non-constant feature has variance 1.0 and the sort orders
@@ -5312,7 +5449,7 @@ def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
                 variances = np.var(X_clipped, axis=0)
                 selected_idx = np.argsort(variances)[-max_features_lgb:]
                 selected_idx.sort()
-                X_fit = X_scaled[:, selected_idx]
+                X_fit = X_scaled[..., selected_idx]
             else:
                 X_fit = X_scaled
 
@@ -5334,7 +5471,7 @@ def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
 
             # Map back to full feature space if pre-screened
             if selected_idx is not None:
-                feature_importance = np.zeros(X_scaled.shape[1])
+                feature_importance = np.zeros(X_scaled.shape[-1])
                 feature_importance[selected_idx] = feature_importance_fit
             else:
                 feature_importance = feature_importance_fit
@@ -5365,7 +5502,7 @@ def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
         torch.manual_seed(random_state)
 
         for rep_name, X in base_reps.items():
-            if X.shape[1] == 0:
+            if X.shape[-1] == 0:
                 raise ValueError(f"Representation '{rep_name}' has 0 features")
 
             X_clipped = np.clip(X, -1e10, 1e10)
@@ -5464,7 +5601,7 @@ def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
         torch.manual_seed(random_state)
 
         for rep_name, X in base_reps.items():
-            if X.shape[1] == 0:
+            if X.shape[-1] == 0:
                 raise ValueError(f"Representation '{rep_name}' has 0 features")
 
             X_clipped = np.clip(X, -1e10, 1e10)
@@ -5597,10 +5734,10 @@ def concatenate_features(base_reps, importance_scores, allocation):
             continue
         
         # Verify dimension match
-        if len(scores) != X.shape[1]:
+        if len(scores) != X.shape[-1]:
             raise ValueError(
                 f"Dimension mismatch for '{rep_name}': importance_scores has {len(scores)} values "
-                f"but features has {X.shape[1]} columns. Ensure importance was computed on same data."
+                f"but features has {X.shape[-1]} columns. Ensure importance was computed on same data."
             )
         
         # Clean data (consistent with all other functions)
@@ -5627,7 +5764,7 @@ def concatenate_features(base_reps, importance_scores, allocation):
         # If NOTHING scored above zero the method had no signal to give, and
         # cutting to nothing would silently drop the representation the
         # allocator chose. Take the quota, and record that it happened.
-        n_requested = int(min(n_select, X_clipped.shape[1]))
+        n_requested = int(min(n_select, X_clipped.shape[-1]))
         _positive = int(np.sum(np.asarray(scores) > 0))
         if _positive > 0:
             n_select = min(n_requested, _positive)
@@ -5646,7 +5783,7 @@ def concatenate_features(base_reps, importance_scores, allocation):
         top_indices = np.argsort(scores)[-n_select:][::-1]
 
         # Extract selected features
-        X_selected = X_clipped[:, top_indices]
+        X_selected = X_clipped[..., top_indices]
         selected_parts.append(X_selected)
 
         # Store metadata
@@ -5670,7 +5807,7 @@ def concatenate_features(base_reps, importance_scores, allocation):
             "for at least one representation."
         )
     
-    hybrid_features = np.hstack(selected_parts).astype(np.float32)
+    hybrid_features = np.concatenate(selected_parts, axis=-1).astype(np.float32)
 
     # Say it when the budget could not be filled. The width is recorded per
     # representation above; this is the one line a reader of the log sees, and
@@ -5685,7 +5822,7 @@ def concatenate_features(base_reps, importance_scores, allocation):
             f"slots went unused because no feature left in those "
             f"representations scored above zero importance "
             f"({dict(sorted(_short.items(), key=lambda kv: -kv[1])[:5])}). The "
-            f"hybrid is {hybrid_features.shape[1]} features wide. Padding them "
+            f"hybrid is {hybrid_features.shape[-1]} features wide. Padding them "
             f"out would have added features the importance method ranked at "
             f"exactly zero, chosen by column order.")
 
@@ -5734,14 +5871,14 @@ def apply_feature_selection(base_reps, feature_info, augmentations=None,
         
         # Check that indices are valid for this data
         max_idx = np.max(indices) if len(indices) > 0 else -1
-        if max_idx >= X.shape[1]:
+        if max_idx >= X.shape[-1]:
             raise ValueError(
                 f"Feature index {max_idx} out of bounds for representation '{rep_name}' "
-                f"with {X.shape[1]} features. Ensure test data has same number of features as training data."
+                f"with {X.shape[-1]} features. Ensure test data has same number of features as training data."
             )
         
         # Apply same selection as training
-        X_selected = X[:, indices]
+        X_selected = X[..., indices]
         
         # Apply same clipping as training (CRITICAL for consistency)
         X_selected = np.clip(X_selected, -1e10, 1e10)
@@ -5783,7 +5920,7 @@ def apply_feature_selection(base_reps, feature_info, augmentations=None,
             "warnings for an 'every representation weighed zero' line."
         )
 
-    X_base = np.hstack(selected_parts).astype(np.float32)
+    X_base = np.concatenate(selected_parts, axis=-1).astype(np.float32)
 
     # The extras the fit admitted, in the same place create_hybrid put them:
     # after every base block.
@@ -5796,7 +5933,7 @@ def apply_feature_selection(base_reps, feature_info, augmentations=None,
                 warn_once(
                     f"this recipe admitted {sum(_widths.values())} extra "
                     f"features from {len(_widths)} donor(s) {_widths} on top "
-                    f"of {X_base.shape[1]} base features, and no augmentation "
+                    f"of {X_base.shape[-1]} base features, and no augmentation "
                     f"arrays were passed for these rows, so what comes back is "
                     f"the base block ALONE -- a different feature set from the "
                     f"one that was fitted. Pass augmentations={{name: array}} "
@@ -5805,7 +5942,7 @@ def apply_feature_selection(base_reps, feature_info, augmentations=None,
         else:
             X_aug = apply_augmentation_selection(augmentations, aug_info)
             if X_aug is not None:
-                X_base = np.hstack([X_base, X_aug]).astype(np.float32)
+                X_base = np.concatenate([X_base, X_aug], axis=-1).astype(np.float32)
 
     return X_base
 
@@ -5835,13 +5972,13 @@ def apply_augmentation_selection(augmentations, augmentation_info):
         
         # Check bounds
         max_idx = np.max(indices) if len(indices) > 0 else -1
-        if max_idx >= X.shape[1]:
+        if max_idx >= X.shape[-1]:
             raise ValueError(
                 f"Feature index {max_idx} out of bounds for augmentation '{aug_name}' "
-                f"with {X.shape[1]} features."
+                f"with {X.shape[-1]} features."
             )
         
-        X_selected = X[:, indices]
+        X_selected = X[..., indices]
         X_selected = np.clip(X_selected, -1e10, 1e10)
         X_selected = np.nan_to_num(X_selected, nan=0.0, posinf=1e10, neginf=-1e10)
         
@@ -5850,7 +5987,7 @@ def apply_augmentation_selection(augmentations, augmentation_info):
     if len(selected_parts) == 0:
         return None
     
-    return np.hstack(selected_parts).astype(np.float32)
+    return np.concatenate(selected_parts, axis=-1).astype(np.float32)
 
 
 # ============================================================================
@@ -6097,7 +6234,7 @@ def create_hybrid(base_reps, labels,
     
     # Check for reps with 0 features
     for rep_name, X in base_reps.items():
-        if X.shape[1] == 0:
+        if X.shape[-1] == 0:
             raise ValueError(f"Representation '{rep_name}' has 0 features")
     
     # Validate augmentations if provided
@@ -6105,7 +6242,7 @@ def create_hybrid(base_reps, labels,
         for aug_name, X_aug in augmentations.items():
             if X_aug.shape[0] != n_samples:
                 raise ValueError(f"Augmentation '{aug_name}' has {X_aug.shape[0]} samples, expected {n_samples}")
-            if X_aug.shape[1] == 0:
+            if X_aug.shape[-1] == 0:
                 raise ValueError(f"Augmentation '{aug_name}' has 0 features")
     
     # Check for NaN/inf in labels
@@ -6172,7 +6309,7 @@ def create_hybrid(base_reps, labels,
                     sparsity_threshold=kwargs.get('sparsity_threshold', 0.95),
                     variance_threshold=kwargs.get('variance_threshold', 0.01)
                 )
-                if X_filtered.shape[1] == 0:
+                if X_filtered.shape[-1] == 0:
                     raise ValueError(
                         f"All features filtered out for '{rep_name}'. "
                         f"Adjust sparsity_threshold or variance_threshold, or set apply_filters=False."
@@ -6346,7 +6483,7 @@ def create_hybrid(base_reps, labels,
         else:
             importance_scores = compute_feature_importance(
                 rep_dict_train, train_labels, method=importance_method,
-                groups=groups_train_internal, **kwargs
+                groups=groups_train_internal, is_clf=is_clf, **kwargs
             )
         
         # Select features based on train importance, then apply to full data
@@ -6388,7 +6525,7 @@ def create_hybrid(base_reps, labels,
         else:
             importance_scores = compute_feature_importance(
                 rep_dict_train, train_labels, method=importance_method,
-                groups=groups_train_internal, **kwargs
+                groups=groups_train_internal, is_clf=is_clf, **kwargs
             )
         
         # Equal split of the BUDGET across reps — the neutral reference point
@@ -6397,7 +6534,7 @@ def create_hybrid(base_reps, labels,
         # spends n_per_rep * n_reps features regardless of `budget`.
         if n_per_rep is None:
             allocation = allocate_equal_split(
-                {rn: X.shape[1] for rn, X in rep_dict_train.items()}, budget)
+                {rn: X.shape[-1] for rn, X in rep_dict_train.items()}, budget)
         else:
             allocation = {rep: n_per_rep for rep in base_reps.keys()}
         
@@ -6550,7 +6687,7 @@ def create_hybrid(base_reps, labels,
             sel_idx = info.get('selected_indices', np.array([], dtype=int))
             selected = set(sel_idx.tolist() if hasattr(sel_idx, 'tolist')
                           else list(sel_idx))
-            n_total = X_rep.shape[1]
+            n_total = X_rep.shape[-1]
             if len(selected) >= n_total:
                 continue
 
@@ -6560,7 +6697,6 @@ def create_hybrid(base_reps, labels,
                 X_clean = np.nan_to_num(np.clip(X_rep, -1e10, 1e10), nan=0.0)
                 scaler = FeatureScaler()
                 X_scaled = scaler.fit_transform(X_clean)
-                is_clf = _is_classification_task(train_labels)
                 if is_clf:
                     rf = RandomForestClassifier(n_estimators=50, max_depth=10,
                                                 random_state=42, n_jobs=-1)
@@ -6621,7 +6757,7 @@ def create_hybrid(base_reps, labels,
             for rep_name in demoted_reps:
                 X_full = original_base_reps[rep_name]
                 X_train_rep = X_full[train_idx]
-                n_cols = X_train_rep.shape[1]
+                n_cols = X_train_rep.shape[-1]
 
                 # Rank features by importance — reuse precomputed if available
                 if (precomputed_importance is not None and
@@ -6632,7 +6768,6 @@ def create_hybrid(base_reps, labels,
                         np.clip(X_train_rep, -1e10, 1e10), nan=0.0)
                     scaler = FeatureScaler()
                     X_scaled = scaler.fit_transform(X_clean)
-                    is_clf = _is_classification_task(train_labels)
                     _rf = (RandomForestClassifier if is_clf else
                            RandomForestRegressor)(
                         n_estimators=50, max_depth=10,
@@ -6646,8 +6781,8 @@ def create_hybrid(base_reps, labels,
                 top_idx = np.argsort(imp_scores)[::-1][:n_keep]
                 top_idx = np.sort(top_idx)  # preserve column order
 
-                aug_dict_train[rep_name] = X_full[train_idx][:, top_idx]
-                aug_dict_val[rep_name] = X_full[val_idx][:, top_idx]
+                aug_dict_train[rep_name] = X_full[train_idx][..., top_idx]
+                aug_dict_val[rep_name] = X_full[val_idx][..., top_idx]
 
                 # Also add to full-data augmentations so apply_augmentation_selection
                 # can reconstruct the final hybrid at the end.
@@ -6670,7 +6805,7 @@ def create_hybrid(base_reps, labels,
                 # 2026-09-01, so no default search reaches it at all.
                 if augmentations is None:
                     augmentations = {}
-                augmentations[rep_name] = X_full[:, top_idx]
+                augmentations[rep_name] = X_full[..., top_idx]
 
                 # Record which columns of the base rep were demoted. Callers
                 # that hold a SEPARATE validation-side augmentation dict (the
@@ -6727,7 +6862,7 @@ def create_hybrid(base_reps, labels,
                     augmentations, aug_result['augmentation_info']
                 )
                 if aug_features is not None:
-                    hybrid_features = np.hstack([hybrid_features, aug_features])
+                    hybrid_features = np.concatenate([hybrid_features, aug_features], axis=-1)
         
         elif augmentation_strategy == 'capped':
             # Validated top-k block that displaces base features; total stays
@@ -6784,7 +6919,7 @@ def create_hybrid(base_reps, labels,
                     augmentations, aug_result['augmentation_info']
                 )
                 if aug_features is not None:
-                    hybrid_features = np.hstack([hybrid_features, aug_features])
+                    hybrid_features = np.concatenate([hybrid_features, aug_features], axis=-1)
 
         elif augmentation_strategy == 'uncapped':
             # Feature-level add-if-it-helps, no budget limit
@@ -6823,7 +6958,7 @@ def create_hybrid(base_reps, labels,
                     augmentations, aug_result['augmentation_info']
                 )
                 if aug_features is not None:
-                    hybrid_features = np.hstack([hybrid_features, aug_features])
+                    hybrid_features = np.concatenate([hybrid_features, aug_features], axis=-1)
 
         elif augmentation_strategy == 'all':
             # No accept/reject test: take each donor's top augmentation_budget
@@ -6837,7 +6972,7 @@ def create_hybrid(base_reps, labels,
             # is measured against, and on logd it BEAT real selection
             # (+0.0131 vs +0.0058) -- a comparison that is only meaningful if
             # this arm is as honest as the others.
-            is_classification = _is_classification_task(train_labels)
+            is_classification = bool(is_clf)
             augmentation_info = {}
             aug_parts = []
 
@@ -6854,14 +6989,14 @@ def create_hybrid(base_reps, labels,
                     'importance_scores': importances,
                     'n_features': len(indices)
                 }
-                X_sel = np.clip(X_aug[:, indices], -1e10, 1e10)
+                X_sel = np.clip(X_aug[..., indices], -1e10, 1e10)
                 aug_parts.append(np.nan_to_num(X_sel, nan=0.0))
 
             feature_info['augmentation_info'] = augmentation_info
             feature_info['kept_augmentations'] = list(augmentations.keys())
 
             if aug_parts:
-                hybrid_features = np.hstack([hybrid_features] + aug_parts)
+                hybrid_features = np.concatenate([hybrid_features] + aug_parts, axis=-1)
 
         else:
             # The chain above has always been if/elif with no final branch, so
@@ -6897,7 +7032,7 @@ def create_hybrid(base_reps, labels,
                 raise ValueError(
                     f"forced augmentation {_fname!r} has {_X.shape[0]} rows, "
                     f"the hybrid has {hybrid_features.shape[0]}")
-            _n = _X.shape[1]
+            _n = _X.shape[-1]
             _aug_info[_fname] = {
                 'selected_indices': np.arange(_n, dtype=int),
                 'importance_scores': np.ones(_n),
@@ -6909,5 +7044,5 @@ def create_hybrid(base_reps, labels,
         feature_info['forced_augmentations'] = list(_forced_arrays.keys())
         feature_info['kept_augmentations'] = (
             list(feature_info.get('kept_augmentations') or []) + list(_forced_arrays.keys()))
-        hybrid_features = np.hstack([hybrid_features] + _forced_parts)
+        hybrid_features = np.concatenate([hybrid_features] + _forced_parts, axis=-1)
     return hybrid_features, feature_info

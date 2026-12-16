@@ -79,6 +79,104 @@ warnings.filterwarnings('ignore')
 # safe at module scope and does not pull lightgbm in ahead of torch.
 from kirby._warn import KirbyWarning, warn_once  # noqa: E402
 from kirby.noise_spec import TrainingNoise, label_rows  # noqa: E402
+# ⛔ kirby.registry is NOT imported at module scope. It runs verify_registry()
+# on import, which imports BUILTIN_METRICS from this file, so importing it here
+# is a circular import: find_best_hybrid first -> registry -> BUILTIN_METRICS
+# not defined yet -> ImportError. The three functions this file needs from it
+# are wrapped below instead, each importing it on the call. One
+# implementation, in registry.py; these are the names BUILTIN_METRICS points at.
+
+
+def _daily_rank_correlation(y_true, y_pred) -> float:
+    """kirby.registry.daily_rank_correlation. See BUILTIN_METRICS['daily_ic']."""
+    from kirby.registry import daily_rank_correlation
+    return daily_rank_correlation(y_true, y_pred)
+
+
+def _uncentred_r2(y_true, y_pred) -> float:
+    """kirby.registry.uncentred_r2. See BUILTIN_METRICS['r2_uncentred']."""
+    from kirby.registry import uncentred_r2
+    return uncentred_r2(y_true, y_pred)
+
+
+# =============================================================================
+# THE KIND OF INPUT
+# =============================================================================
+#
+# Three kinds, and the only three values the `input_kind` argument takes.
+# VOCABULARY.md ("Grid input: per-series and per-time-step") fixes the two
+# grid names; 'vector' is the kind every molecular and materials dataset has.
+#
+#   'vector'         (samples, features)                 one row per sample
+#   'per_series'     (samples, time steps, features)     one label per sample
+#   'per_time_step'  (samples, time steps, features)     one label per time step
+#
+# A view is 2-D, or 3-D with the features on the LAST axis. Width is
+# shape[-1], selection is X[..., idx] and stacking is concatenation on the
+# last axis, so on 2-D every one of those is what the code always did.
+INPUT_KIND_VECTOR = 'vector'
+INPUT_KIND_PER_SERIES = 'per_series'
+INPUT_KIND_PER_TIME_STEP = 'per_time_step'
+INPUT_KINDS = (INPUT_KIND_VECTOR, INPUT_KIND_PER_SERIES, INPUT_KIND_PER_TIME_STEP)
+
+
+def detect_input_kind(view, labels) -> str:
+    """Return the kind of input a single view and its labels hold AS STORED.
+
+    A 2-D view is vector input. A 3-D view with 1-D labels is per-series: one
+    label for each whole series. A 3-D view with 2-D labels is per-time-step:
+    one label at every time step.
+
+    ⛔ Read this before using the answer. A per-time-step panel is stored as
+    (entities, time steps, features) with labels (entities, time steps), so
+    this function names it per_time_step only BEFORE the loader windows it.
+    The loader makes each labelled (entity, time step) one sample, which
+    leaves 3-D views and 1-D labels — indistinguishable here from per-series.
+    That is why the kind is RECORDED at load time and threaded in, and why
+    `check_input_kind` below checks a recorded kind instead of replacing it.
+    """
+    n_dim = int(getattr(view, 'ndim', None) or np.ndim(view))
+    label_dim = int(np.ndim(labels))
+    if n_dim == 2:
+        return INPUT_KIND_VECTOR
+    if n_dim == 3:
+        return (INPUT_KIND_PER_TIME_STEP if label_dim == 2
+                else INPUT_KIND_PER_SERIES)
+    raise ValueError(
+        f"A view has {n_dim} axes. A view is 2-D (samples, features) or 3-D "
+        f"(samples, time steps, features).")
+
+
+def check_input_kind(input_kind: str, base_reps, labels,
+                     where: str = 'find_best_hybrid') -> None:
+    """Raise when the recorded kind of input and the arrays disagree.
+
+    What it can tell apart, and nothing more: a 2-D view under a grid kind, a
+    3-D view under 'vector', and per-time-step labels under 'per_series'. It
+    cannot tell per_series from per_time_step once the per-time-step loader has
+    windowed the panel — see detect_input_kind. Per view, as the brief asks.
+    """
+    if input_kind not in INPUT_KINDS:
+        raise ValueError(
+            f"{where}: input_kind={input_kind!r}. One of {INPUT_KINDS}.")
+    label_dim = int(np.ndim(labels))
+    for name, view in (base_reps or {}).items():
+        found = detect_input_kind(view, labels)
+        if input_kind == INPUT_KIND_VECTOR and found != INPUT_KIND_VECTOR:
+            raise ValueError(
+                f"{where}: input_kind='vector' but view {name!r} has "
+                f"{int(getattr(view, 'ndim', None) or np.ndim(view))} axes "
+                f"(shape {tuple(view.shape)}). A vector view is 2-D.")
+        if input_kind != INPUT_KIND_VECTOR and found == INPUT_KIND_VECTOR:
+            raise ValueError(
+                f"{where}: input_kind={input_kind!r} but view {name!r} is 2-D "
+                f"(shape {tuple(view.shape)}). A per-series or per-time-step "
+                f"view is (samples, time steps, features); a univariate series "
+                f"stored 2-D gets a feature axis of size 1 in its loader.")
+    if input_kind == INPUT_KIND_PER_SERIES and label_dim == 2:
+        raise ValueError(
+            f"{where}: input_kind='per_series' but the labels have 2 axes "
+            f"(one label at every time step). That is per_time_step input.")
 
 
 # =============================================================================
@@ -371,6 +469,14 @@ _OPT_IN_META_KEYS = (
     'pruning_strategy_top_n',
     'model_pruning_overrides',
     'pruning_final_strategy_threshold',
+    # Added 2026-12-16, same one-sidedness and same consequence. _make_search_meta
+    # emits these two only when the input is not vector, so every search pickle
+    # written before per-series and per-time-step input existed keeps matching a
+    # vector caller. Without them in this tuple the reverse direction leaks: a
+    # stored per-series search would be served to a later vector caller, whose
+    # expected meta omits the key and so never compares it.
+    'input_kind',
+    'tabular_transformation',
 )
 
 
@@ -819,8 +925,20 @@ def _make_search_meta(
     # (FRAMEWORK_FINALIZATION.md 4). Written unconditionally: every stored
     # search was already invalidated by the 2026-09-04 metric change.
     objective: Optional[str] = None,
+    # The kind of input the search ran on, and whether it ran through the
+    # transformation into vectors. Emitted ONLY when the input is not vector
+    # (and the flag only when it is on), so a vector caller's meta dict stays
+    # byte-identical to what every stored searches/*.pkl was written with.
+    # Both names are in _OPT_IN_META_KEYS, which is what stops the reverse
+    # leak. The number of time steps is already carried by 'rep_shapes'.
+    input_kind: str = INPUT_KIND_VECTOR,
+    tabular_transformation: bool = False,
 ) -> Dict[str, Any]:
     meta_extra: Dict[str, Any] = {}
+    if input_kind != INPUT_KIND_VECTOR:
+        meta_extra['input_kind'] = input_kind
+        if tabular_transformation:
+            meta_extra['tabular_transformation'] = True
     if struct_pairs_id:
         meta_extra['struct_pairs_id'] = struct_pairs_id
     if tune:
@@ -1333,6 +1451,7 @@ def _load_or_compute_folds(
     cv_splitter_id: Optional[str] = None,
     verbose: bool = False,
     task_type: Optional[str] = None,
+    input_kind: str = INPUT_KIND_VECTOR,
 ) -> List[Tuple[np.ndarray, np.ndarray]]:
     """Materialise CV fold indices, caching them per dataset.
 
@@ -1348,6 +1467,15 @@ def _load_or_compute_folds(
 
     if not dataset_name:
         return list(splitter.split(*split_args))
+
+    # The walk-forward splitter is built inside _make_cv_splitter, so no caller
+    # passes a cv_splitter_id for it, and its folds would otherwise be filed
+    # under the same name as this dataset's group-aware folds. The splitter
+    # names itself, gap included (kirby.timeseries.WalkForwardGroupSplit.
+    # cv_splitter_id). Only for a non-vector kind: the vector path cannot reach
+    # this and its cache filenames and meta are unchanged.
+    if input_kind != INPUT_KIND_VECTOR and not cv_splitter_id:
+        cv_splitter_id = getattr(splitter, 'cv_splitter_id', None)
 
     path = _folds_cache_path(dataset_name, n_folds, seed,
                              has_groups=groups is not None)
@@ -1542,6 +1670,14 @@ class Blueprint:
     # same budget over all ten. It is already a column of the result database
     # (`row['rep_count']`); this puts it on the recipe as well. Added 2026-09-13.
     rep_count: Optional[int] = None
+    # The kind of input this recipe was searched on: 'vector', 'per_series' or
+    # 'per_time_step', and whether the run went through the transformation into
+    # vectors. Added 2026-12-16. DATA, not part of any cache key — the kind
+    # reaches the result database by riding on `tier` instead, because the
+    # database has no migration path. Serialised only when not the default, so
+    # every blueprint written before the field existed round-trips unchanged.
+    input_kind: str = INPUT_KIND_VECTOR
+    tabular_transformation: bool = False
 
     def to_dict(self) -> dict:
         d = {
@@ -1591,6 +1727,12 @@ class Blueprint:
         # blueprint serialised before this field existed round-trips unchanged.
         if self.rep_count is not None:
             d['rep_count'] = int(self.rep_count)
+        # Same rule: omitted for vector input, so a blueprint serialised before
+        # these two fields existed round-trips byte-identically.
+        if self.input_kind != INPUT_KIND_VECTOR:
+            d['input_kind'] = self.input_kind
+            if self.tabular_transformation:
+                d['tabular_transformation'] = True
         return d
 
     @classmethod
@@ -1719,6 +1861,11 @@ class SearchResult:
     # stored no reason (FAULTS.md A9: ddg_combined folds 1-4, every
     # configuration refused). Empty on every older pickle.
     config_failures: List[Tuple[str, str]] = field(default_factory=list)
+    # The kind of input this search ran on, and whether it ran through the
+    # transformation into vectors: the five modes V, S, S->V, T, T->V. Added
+    # 2026-12-16. __setstate__ below fills them in for older pickles.
+    input_kind: str = INPUT_KIND_VECTOR
+    tabular_transformation: bool = False
 
     def __setstate__(self, state):
         """Backward-compat: old pickled SearchResult files do not contain
@@ -1745,6 +1892,12 @@ class SearchResult:
         # pruned search's fold-0 term back into a held-out delta.
         if 'fold0_pruned' not in self.__dict__:
             self.__dict__['fold0_pruned'] = None
+        # Every pickle written before 2026-12-16 was a vector search; there was
+        # no other kind of input.
+        if 'input_kind' not in self.__dict__:
+            self.__dict__['input_kind'] = INPUT_KIND_VECTOR
+        if 'tabular_transformation' not in self.__dict__:
+            self.__dict__['tabular_transformation'] = False
 
 
 # =============================================================================
@@ -1827,6 +1980,21 @@ BUILTIN_METRICS = {
     'pearson':     (lambda y, p: float(pearsonr(y, p)[0]), False),
     'ci':          (_concordance_index, False),
     'f1_weighted': (lambda y, p: f1_score(y, p, average='weighted'), False),
+    # Macro F1: the source metric of FI-2010 and LOBench. Higher is better.
+    'f1_macro':    (lambda y, p: f1_score(y, p, average='macro'), False),
+    # Daily rank correlation (IC): the source metric of Qlib CSI300 Alpha158
+    # and MASTER. The Spearman correlation between prediction and label among
+    # the samples of ONE period, averaged over the periods, so it needs each
+    # scored sample's period. The two-argument contract has nowhere to carry a
+    # third array, so the function reads the periods out of
+    # kirby.registry.period_context, which `_period_rows` below opens around
+    # every scoring call. With no context open it RAISES rather than pooling
+    # every period into one correlation. Higher is better.
+    'daily_ic':    (_daily_rank_correlation, False),
+    # Uncentred R2, 1 - sum((y - p)^2) / sum(y^2): the source metric of the
+    # corporate bond panel and the option panel. NOT sklearn's 'r2', which
+    # divides by sum((y - mean(y))^2). Higher is better.
+    'r2_uncentred': (_uncentred_r2, False),
     'mcc':         (matthews_corrcoef, False),
     # SAC: higher is better. CUT as an objective 2026-08-26; the name stays
     # so an old cached metric_name still resolves. Scorer is a guard.
@@ -1839,6 +2007,94 @@ BUILTIN_METRICS = {
     # (see objective='struct_fid').
     'struct_fidelity': (_sac_not_a_prediction_metric, False),
 }
+
+class ImportanceFailed:
+    """What the importance pre-pass stores for a method that failed on a fold.
+
+    Per-series and per-time-step input only. An importance method that raised
+    or ran out of its 20 minutes "gets no score, nothing partial is saved, and
+    it is not retried for the rest of that search". Storing nothing is what
+    leaves it to be recomputed inside every configuration, because
+    `importance_cache.get((fold, method))` cannot tell "not precomputed" from
+    "failed". This instance is the difference.
+
+    Picklable, because importance_cache rides on the SearchResult.
+    """
+
+    __slots__ = ('method', 'fold_idx', 'error')
+
+    def __init__(self, method: str, fold_idx: int, error: str):
+        self.method = str(method)
+        self.fold_idx = int(fold_idx)
+        self.error = str(error)
+
+    def __repr__(self) -> str:
+        return (f'ImportanceFailed(method={self.method!r}, '
+                f'fold_idx={self.fold_idx}, error={self.error!r})')
+
+    def __reduce__(self):
+        return (ImportanceFailed, (self.method, self.fold_idx, self.error))
+
+
+# The metric functions that cannot be scored without each sample's period.
+# kirby.registry.PERIOD_CONTEXT_METRICS holds the same list of NAMES; it cannot
+# be read here, because importing registry at module scope is circular (see the
+# note at the top of this file). _check_period_metric_names below compares the
+# two the first time it is asked, so a name added on one side and not the other
+# is caught instead of silently scored without its periods.
+_PERIOD_AWARE_METRIC_NAMES = ('daily_ic',)
+_PERIOD_AWARE_METRIC_FNS = tuple(
+    BUILTIN_METRICS[_n][0] for _n in _PERIOD_AWARE_METRIC_NAMES
+    if _n in BUILTIN_METRICS)
+_PERIOD_NAMES_CHECKED = []
+
+
+def _check_period_metric_names() -> None:
+    """Raise if this file and kirby.registry disagree on which metrics need
+    the periods. Runs once per process, on the first scoring call."""
+    if _PERIOD_NAMES_CHECKED:
+        return
+    _PERIOD_NAMES_CHECKED.append(True)
+    from kirby.registry import PERIOD_CONTEXT_METRICS
+    if tuple(sorted(PERIOD_CONTEXT_METRICS)) != tuple(
+            sorted(_PERIOD_AWARE_METRIC_NAMES)):
+        raise RuntimeError(
+            f"kirby.registry.PERIOD_CONTEXT_METRICS is "
+            f"{tuple(PERIOD_CONTEXT_METRICS)} and find_best_hybrid's "
+            f"_PERIOD_AWARE_METRIC_NAMES is {_PERIOD_AWARE_METRIC_NAMES}. A "
+            f"metric that needs each sample's period must be in both: this "
+            f"file opens the context, registry.py holds the metric.")
+
+
+def _metric_reads_period(metric_fn) -> bool:
+    """True when `metric_fn` is one of the metrics that needs the periods."""
+    _check_period_metric_names()
+    return any(metric_fn is _fn for _fn in _PERIOD_AWARE_METRIC_FNS)
+
+
+@contextmanager
+def _period_rows(periods, rows=None):
+    """Make the periods of the rows about to be scored readable by the metric.
+
+    `periods` is one period per sample of the WHOLE array being split (which
+    for per-time-step input is `groups`, her "kirby should just expect
+    groups"), and `rows` picks the rows of this fold. `periods=None` opens
+    nothing, so the vector path runs exactly as it did: no context, and the
+    only period-aware metric raises if a vector caller ever asks for it.
+
+    Shaped like `_cache_root_override` above, and for the same reason: a
+    metric is called as metric_fn(y_true, y_pred) at seven sites in this file
+    and from sklearn's make_scorer, so a third array cannot be passed.
+    """
+    if periods is None:
+        yield
+        return
+    from kirby.registry import period_context
+    _check_period_metric_names()
+    _p = np.asarray(periods)
+    with period_context(_p if rows is None else _p[rows]):
+        yield
+
 
 # Objective modes for the hybrid search. 'predictive' = the classic
 # fit-model-then-score-predictions objective. 'similarity' = select the hybrid
@@ -2560,9 +2816,16 @@ def _get_xgb_regressor():
 
 def _get_xgb_classifier():
     try:
-        from xgboost import XGBClassifier
-        return XGBClassifier(n_estimators=100, colsample_bytree=0.5,
-                             random_state=42, n_jobs=-1, verbosity=0)
+        # Classes renumbered to 0..K-1 before the fit and turned back into the
+        # caller's own labels after the predict (Adelaide's "yes", 2026-12-14),
+        # because xgboost 2.x raises on any other label set. On 0/1 labels the
+        # renumbering is the identity, so every registered classification
+        # dataset's predictions and probabilities are unchanged. See
+        # kirby.hybrid.xgb_classifier_renumbering_classes.
+        from kirby.hybrid import xgb_classifier_renumbering_classes
+        return xgb_classifier_renumbering_classes(
+            n_estimators=100, colsample_bytree=0.5,
+            random_state=42, n_jobs=-1, verbosity=0)
     except ImportError:
         from sklearn.ensemble import RandomForestClassifier
         return RandomForestClassifier(n_estimators=100, max_features='sqrt',
@@ -3408,29 +3671,12 @@ def _predict_for_metric(model, X, metric_fn):
     return model.predict(X)
 
 
-def _detect_task_type(labels: np.ndarray) -> str:
-    """Auto-detect regression vs classification from labels.
-
-    LEGACY HEURISTIC — do not use in new code. find_best_hybrid and the
-    experiment entry points now require task_type explicitly (see
-    DATASET_REGISTRY / load_data). This function remains only for two
-    internal callers:
-
-    1. tune_models (callers: find_best_hybrid_{molecular,tcga,dta}.py) —
-       passes task_type=None by default, still auto-detects here.
-    2. _evaluate_single / _evaluate_baselines high-dim feature filter —
-       used as a fallback when task_type is not threaded through (older
-       internal call sites). The explicit task_type is preferred.
-
-    Silent misclassification here would mean the wrong type of LightGBM
-    (Regressor vs Classifier) running the HD filter — it would still
-    produce *a* filter, but with the wrong inductive bias. Registered
-    datasets never hit this path now.
-    """
-    unique = np.unique(labels)
-    if len(unique) <= 20 and np.allclose(labels, labels.astype(int)):
-        return 'classification'
-    return 'regression'
+# The task-type guess that used to live here (_detect_task_type) was removed on
+# 2026-12-16. It returned classification when the labels held 20 or fewer
+# integral values, which disagreed with hybrid.py's own guess (threshold 10) in
+# the 10-to-20-class band and with any registered task_type above that. Every
+# caller now reads task_type, and falls back to 'regression' when nothing was
+# threaded. task_type='classification' is the flag.
 
 
 # =============================================================================
@@ -3609,7 +3855,7 @@ def tune_models(
     )
 
     if task_type is None:
-        task_type = _detect_task_type(labels)
+        task_type = 'regression'
 
     # Concatenate all base reps into a single feature matrix
     # NOTE: scaling is done inside Pipeline per CV fold (no pre-scaling leakage)
@@ -4127,7 +4373,9 @@ def _compute_tail_prunes(
 # =============================================================================
 
 def _make_cv_splitter(groups: Optional[np.ndarray], n_folds: int, seed: int,
-                      cv_splitter=None, task_type: Optional[str] = None):
+                      cv_splitter=None, task_type: Optional[str] = None,
+                      input_kind: str = INPUT_KIND_VECTOR,
+                      label_horizon: int = 0):
     """Return (splitter, use_groups).
 
     Group-aware always. For classification the full-fold case uses
@@ -4138,7 +4386,36 @@ def _make_cv_splitter(groups: Optional[np.ndarray], n_folds: int, seed: int,
     for k-fold RAISES so the caller fixes the upstream grouping instead of
     silently random-splitting. task_type defaults to None → GroupKFold
     (backward-compatible for the ~callers that don't thread it).
+
+    PER-TIME-STEP INPUT GETS THE WALK-FORWARD SPLITTER, built here. The
+    splitter is "chosen by the input kind, never per dataset": a caller passes
+    input_kind='per_time_step' and the number of periods the label horizon
+    reaches over, and gets kirby.timeseries.WalkForwardGroupSplit over the
+    ordered periods, which arrive as `groups`. It is built HERE rather than
+    handed in through cv_splitter= because a caller-supplied splitter comes
+    back with use_groups=False, and a walk-forward splitter with no groups has
+    no periods to order. Vector and per-series input are untouched: they take
+    the branches below, byte for byte.
     """
+    if input_kind == INPUT_KIND_PER_TIME_STEP and cv_splitter is None:
+        from kirby.timeseries import (DEFAULT_N_WALK_FORWARD_FOLDS,
+                                      WalkForwardGroupSplit)
+        if groups is None:
+            raise ValueError(
+                "_make_cv_splitter: per-time-step input needs each sample's "
+                "period as groups (the trading day for FI-2010, LOBench, Qlib "
+                "and MASTER, the month for the corporate bond panel and the "
+                "option panel). groups is None, and there is no random-split "
+                "fallback.")
+        if n_folds == 1:
+            raise ValueError(
+                "_make_cv_splitter: the single 80/20 quick-check split is not "
+                "defined for per-time-step input. Walk-forward folds are "
+                f"{DEFAULT_N_WALK_FORWARD_FOLDS} over the ordered periods; "
+                "pass that fold count, or use walk_forward_holdout for one "
+                "train/held-out carve.")
+        return WalkForwardGroupSplit(n_splits=n_folds,
+                                     gap=int(label_horizon)), True
     if cv_splitter is not None:
         return cv_splitter, False
     _is_clf = (task_type == 'classification')
@@ -4195,6 +4472,17 @@ def _precompute_fold_reps(
     factory_ids: Optional[Dict[str, str]] = None,
     cv_splitter_id: Optional[str] = None,
     task_type: Optional[str] = None,
+    # The kind of input, and how many periods the label horizon reaches over.
+    # 'vector' is what every existing caller gets; see _make_cv_splitter.
+    input_kind: str = INPUT_KIND_VECTOR,
+    label_horizon: int = 0,
+    # Filled with (view name, fold, what it raised) for every per-fold view
+    # that failed, when the input is not vector. See the end of this function.
+    view_failures: Optional[list] = None,
+    # How many views the caller holds outside the per-fold factories. Read only
+    # when every factory failed on non-vector input, to tell "nothing left to
+    # search" from "the raw view is still there".
+    n_frozen_views: int = 0,
 ) -> Tuple[Dict[int, Dict[str, Tuple[np.ndarray, np.ndarray]]], List[Tuple[np.ndarray, np.ndarray]]]:
     """Pre-compute fine-tuned representations for each fold.
 
@@ -4234,11 +4522,14 @@ def _precompute_fold_reps(
 
     # Materialize fold splits (cached when dataset_name is supplied)
     splitter, use_groups = _make_cv_splitter(groups, n_folds, seed,
-                                             cv_splitter=cv_splitter, task_type=task_type)
+                                             cv_splitter=cv_splitter, task_type=task_type,
+                                             input_kind=input_kind,
+                                             label_horizon=label_horizon)
     precomputed_folds = _load_or_compute_folds(
         dataset_name=dataset_name, splitter=splitter, use_groups=use_groups,
         labels=labels, groups=groups, n_folds=n_folds, seed=seed,
-        cv_splitter_id=cv_splitter_id, verbose=verbose, task_type=task_type)
+        cv_splitter_id=cv_splitter_id, verbose=verbose, task_type=task_type,
+        input_kind=input_kind)
 
     _labels_hash = _hash_bytes(_canonical_bytes(labels))
     _groups_hash = (_hash_bytes(_canonical_bytes(groups))
@@ -4268,7 +4559,7 @@ def _precompute_fold_reps(
                     fold_reps[fold_idx][rep_name] = cached
                     n_cache_hits += 1
                     if verbose:
-                        shape_msg = (f"{cached[0].shape[1]}D"
+                        shape_msg = (f"{cached[0].shape[-1]}D"
                                      if isinstance(cached, tuple) else '?')
                         print(f"  Fold {fold_idx+1}/{n_folds}, {rep_name}: "
                               f"loaded from FT cache ({shape_msg}).")
@@ -4283,7 +4574,7 @@ def _precompute_fold_reps(
                 fold_reps[fold_idx][rep_name] = (train_embs, val_embs)
                 elapsed = time.time() - start
                 if verbose:
-                    print(f"done ({train_embs.shape[1]}D, {elapsed:.1f}s)")
+                    print(f"done ({train_embs.shape[-1]}D, {elapsed:.1f}s)")
                 # Persist to cache when we have an id for it.
                 if ft_cache_path is not None:
                     _save_cache_with_meta(
@@ -4298,6 +4589,45 @@ def _precompute_fold_reps(
     if verbose and (n_cache_hits or n_cache_misses):
         print(f"  FT embeddings: {n_cache_hits} cache hits, "
               f"{n_cache_misses} computed + cached")
+
+    # PER-SERIES AND PER-TIME-STEP INPUT: a failed view is recorded and the run
+    # goes on with the other views, which is what brief section 5 asks for --
+    # "A transformation too large to compute, or one that returns 0 features
+    # (tsfresh selected on Speck), is recorded as failed for that dataset with
+    # its size, and the run continues with the other views."
+    #
+    # The failed view is dropped from EVERY fold, not only the fold that
+    # raised. That is what keeps the thing the refusal below protects: a view
+    # present on some folds and absent on others makes the fold mean an average
+    # over different view pools. Dropped everywhere, the remaining views are
+    # the same on every fold and the mean is one quantity again.
+    if _factory_failures and input_kind != INPUT_KIND_VECTOR:
+        _failed_views = sorted({r for r, _, _ in _factory_failures})
+        for _fold in fold_reps:
+            for _r in _failed_views:
+                fold_reps[_fold].pop(_r, None)
+        for _r, _f, _m in _factory_failures:
+            # The size the view would have had, where a fold did build it, so
+            # the record carries the width as well as the error.
+            _w = None
+            for _built in fold_reps.values():
+                if _r in _built:
+                    _w = int(_built[_r][0].shape[-1])
+                    break
+            print(f"  VIEW FAILED, recorded and dropped from every fold: "
+                  f"{_r} on fold {_f}: {_m}"
+                  + (f' (width {_w} features where it did build)'
+                     if _w is not None else ''))
+            if view_failures is not None:
+                view_failures.append((_r, _f, _m))
+        _survivors = sorted({r for f in fold_reps.values() for r in f})
+        if not _survivors and n_frozen_views <= 0:
+            raise RuntimeError(
+                f"Every per-fold view failed on {input_kind} input, so there "
+                f"is nothing left to search. Failures: "
+                + '; '.join(f'{r} on fold {f}: {m}'
+                            for r, f, m in _factory_failures[:8]))
+        _factory_failures = []
 
     # A factory that raised used to leave that ONE fold without that
     # representation, silently under verbose=False. The search then averaged
@@ -4361,7 +4691,7 @@ def _extract_full_embeddings(
             full_embeddings[rep_name] = train_embs
             elapsed = time.time() - start
             if verbose:
-                print(f"done ({train_embs.shape[1]}D, {elapsed:.1f}s)")
+                print(f"done ({train_embs.shape[-1]}D, {elapsed:.1f}s)")
         except Exception as e:
             if verbose:
                 print(f"FAILED: {e}")
@@ -4615,6 +4945,12 @@ def _evaluate_single(
     tune_per_fold: bool = False,
     tune_n_iter: int = 20,
     score_on_noisy_labels: bool = False,
+    # The kind of input, threaded from _find_best_hybrid_inner. 'vector' is
+    # what every existing caller gets, and the whole 2-D path ignores it.
+    input_kind: str = INPUT_KIND_VECTOR,
+    # How many periods the label horizon reaches over, for the walk-forward
+    # folds of per-time-step input. 0 drops no training period.
+    label_horizon: int = 0,
 ) -> Union[Tuple[float, float], Tuple[float, float, Dict[str, Tuple[float, float]]]]:
     """Evaluate one (X, model) with CV.
 
@@ -4641,24 +4977,30 @@ def _evaluate_single(
     safeguard — hybrid search itself is unaffected.
     """
     splitter, use_groups = _make_cv_splitter(groups, n_folds, seed,
-                                             cv_splitter=cv_splitter, task_type=task_type)
+                                             cv_splitter=cv_splitter, task_type=task_type,
+                                             input_kind=input_kind,
+                                             label_horizon=label_horizon)
     split_args = (X, y, groups) if use_groups else (X, y)
+    # For per-time-step input `groups` holds each sample's period, which the
+    # daily rank correlation needs; None for every other kind, which opens no
+    # context and leaves the vector path as it was.
+    _periods = groups if input_kind == INPUT_KIND_PER_TIME_STEP else None
     scores = []
     sec_scores = {name: [] for name in (secondary_metric_fns or {})}
 
     # Decide filter params up-front (const per rep, reused across folds)
-    _apply_hd_filter = X.shape[1] > HIGH_DIM_FILTER_THRESHOLD
+    _apply_hd_filter = X.shape[-1] > HIGH_DIM_FILTER_THRESHOLD
     if _apply_hd_filter:
         _hd_target_n = 500 if len(y) >= 1000 else 200
-        if _hd_target_n >= X.shape[1]:
+        if _hd_target_n >= X.shape[-1]:
             _apply_hd_filter = False
         else:
-            # Prefer explicit task_type (from find_best_hybrid / caller) over
-            # the label-count heuristic. Heuristic remains as a fallback for
-            # the one legacy caller (tune_models) that still auto-detects.
+            # task_type comes from find_best_hybrid / the caller. The
+            # label-count guess that used to stand in for it was removed on
+            # 2026-12-16; a caller that threads nothing gets regression.
             _hd_task_type = (task_type
                              if task_type in ('classification', 'regression')
-                             else _detect_task_type(y))
+                             else 'regression')
 
     # 0/1 features are left raw and the rest standardised, feature by feature,
     # decided on each fold's training rows (kirby.scaling.FeatureScaler,
@@ -4705,15 +5047,18 @@ def _evaluate_single(
         _set_knn_k(m, len(train_idx))
         _fit_model(m, X_train_s, y_train, groups=_fg)
         y_pred = _predict_for_metric(m, X_val_s, metric_fn)
-        scores.append(metric_fn(y_val, y_pred))
+        # One block over the primary metric AND the secondary ones: they are
+        # scored on the same y_val rows, so they need the same periods.
+        with _period_rows(_periods, val_idx):
+            scores.append(metric_fn(y_val, y_pred))
 
-        if secondary_metric_fns:
-            y_pred_labels = m.predict(X_val_s)
-            for sec_name, sec_fn in secondary_metric_fns.items():
-                try:
-                    sec_scores[sec_name].append(sec_fn(y_val, y_pred_labels))
-                except Exception:
-                    pass
+            if secondary_metric_fns:
+                y_pred_labels = m.predict(X_val_s)
+                for sec_name, sec_fn in secondary_metric_fns.items():
+                    try:
+                        sec_scores[sec_name].append(sec_fn(y_val, y_pred_labels))
+                    except Exception:
+                        pass
 
     mean, std = float(np.mean(scores)), float(np.std(scores))
     _folds_out = [float(s) for s in scores]
@@ -4861,6 +5206,13 @@ def _evaluate_hybrid_config(
     score_on_noisy_labels: bool = False,
     row_index: Optional[np.ndarray] = None,
     structural_pairs: Optional[dict] = None,
+    # The kind of input, threaded from _find_best_hybrid_inner. 'vector' is
+    # what every existing caller gets, and the whole 2-D path ignores it.
+    input_kind: str = INPUT_KIND_VECTOR,
+    tabular_transformation: bool = False,
+    # How many periods the label horizon reaches over, for the walk-forward
+    # folds of per-time-step input. 0 drops no training period.
+    label_horizon: int = 0,
 ) -> dict:
     """Evaluate a single hybrid configuration. Returns result dict.
 
@@ -4922,10 +5274,17 @@ def _evaluate_hybrid_config(
         # baseline fold_scores non-comparable fold-for-fold.
         splitter, use_groups = _make_cv_splitter(groups, n_folds, seed,
                                                  cv_splitter=cv_splitter,
-                                                 task_type=task_type)
+                                                 task_type=task_type,
+                                                 input_kind=input_kind,
+                                                 label_horizon=label_horizon)
         sample_X = next(iter(base_reps.values()))
         split_args = (sample_X, labels, groups) if use_groups else (sample_X, labels)
         fold_splits = list(splitter.split(*split_args))
+
+    # Each sample's period, for the daily rank correlation. None for every kind
+    # but per-time-step, which opens no context and leaves the vector path as
+    # it was.
+    _periods = groups if input_kind == INPUT_KIND_PER_TIME_STEP else None
 
     fold_scores = []
     fold_n_features = []
@@ -5026,6 +5385,20 @@ def _evaluate_hybrid_config(
         fold_importance = None
         if importance_cache is not None:
             fold_importance = importance_cache.get((fold_idx, importance_method))
+            # The pre-pass recorded this method as failed on this fold. Refuse
+            # the configuration rather than hand create_hybrid a None, which it
+            # reads as "not precomputed" and answers by computing the same
+            # method again -- once per configuration that names it. The refusal
+            # is recorded in the search's config_failures with this reason, as
+            # every other raising configuration is.
+            if (input_kind != INPUT_KIND_VECTOR
+                    and isinstance(fold_importance, ImportanceFailed)):
+                raise ValueError(
+                    f"importance method {importance_method!r} failed on fold "
+                    f"{fold_idx} in this search's pre-pass "
+                    f"({fold_importance.error}), so it has no scores and is "
+                    f"not computed again for the rest of the search. Every "
+                    f"configuration using it is refused.")
 
         # Look up precomputed allocation scores for this (fold, evaluator).
         # Prefer metric-specific scores when available.
@@ -5111,7 +5484,7 @@ def _evaluate_hybrid_config(
                 # _subset_name_hex. Taken from the live matrices, so it reflects
                 # what this run will actually evaluate.
                 _subset_widths = {
-                    n: int(base_reps[n].shape[1])
+                    n: int(base_reps[n].shape[-1])
                     for n in _predicted_subset if n in base_reps
                 }
                 _subset_hex = _subset_name_hex(_predicted_subset, _subset_widths)
@@ -5290,7 +5663,7 @@ def _evaluate_hybrid_config(
                             f"columns cannot be located on the held-out rows.")
                 aug_val_features = apply_augmentation_selection(val_augs, aug_info)
                 if aug_val_features is not None:
-                    X_val = np.hstack([X_val, aug_val_features])
+                    X_val = np.concatenate([X_val, aug_val_features], axis=-1)
         except Exception as _fold_err:
             import traceback
             traceback.print_exc()
@@ -5361,11 +5734,11 @@ def _evaluate_hybrid_config(
                     _fold_metrics['struct_fidelity_size_controlled'] = float(_sfc)
             score = _geometry_primary(objective, _fold_metrics)
             fold_scores.append(score)
-            fold_n_features.append(X_train.shape[1])
+            fold_n_features.append(X_train.shape[-1])
             fold_metric_dicts.append(_fold_metrics)
             if selection_dedup is not None and sel_hash is not None:
                 selection_dedup[(fold_idx, model_name, sel_hash)] = (
-                    score, X_train.shape[1], _fold_metrics)
+                    score, X_train.shape[-1], _fold_metrics)
             continue
 
         m = deepcopy(model)
@@ -5386,9 +5759,10 @@ def _evaluate_hybrid_config(
         _t_step = time.time()
         y_pred = _predict_for_metric(m, X_val_s, metric_fn)
         _step_seconds['predict'] += time.time() - _t_step
-        score = metric_fn(y_val, y_pred)
+        with _period_rows(_periods, val_idx):
+            score = metric_fn(y_val, y_pred)
         fold_scores.append(score)
-        fold_n_features.append(X_train.shape[1])
+        fold_n_features.append(X_train.shape[-1])
         # Full classic metric set for this fold, plus the designated
         # ranking metric itself (so the row is self-describing even when the
         # ranking metric is non-classic — spearman/ci/mcc).
@@ -5429,7 +5803,7 @@ def _evaluate_hybrid_config(
         # Store in dedup cache (in-memory, per-call)
         if selection_dedup is not None and sel_hash is not None:
             selection_dedup[(fold_idx, model_name, sel_hash)] = (
-                score, X_train.shape[1], _fold_metrics)
+                score, X_train.shape[-1], _fold_metrics)
 
         # Persist to disk for cross-invocation dedup. Skipped
         # if the predicted subset disagreed with the actual picked
@@ -5452,7 +5826,7 @@ def _evaluate_hybrid_config(
             if _actual_picked == _predicted_sorted:
                 _payload = {
                     'score': float(score),
-                    'n_features': int(X_train.shape[1]),
+                    'n_features': int(X_train.shape[-1]),
                     'selection_hash': sel_hash,
                     'had_imputation': bool(_fold_imputed),
                     'metrics': _fold_metrics,   # full classic set for this fold
@@ -5550,6 +5924,12 @@ def _evaluate_hybrid_config(
         kept_augmentations=(fold_kept_aug or None),
         allocation_per_fold=(fold_allocation or None),
         rep_count=rep_count,
+        # Stamped here for the same reason n_folds / seed / task_type are: a
+        # recipe is pickled into result_db from inside _run_search, which runs
+        # BEFORE the patch loop in _find_best_hybrid_inner, so a field set only
+        # there is wrong on disk. Set in both places.
+        input_kind=input_kind,
+        tabular_transformation=tabular_transformation,
     )
 
     return {
@@ -5624,6 +6004,12 @@ def _evaluate_baselines(
     # arm and the hybrid arm were two different quantities.
     structural_pairs: Optional[dict] = None,
     row_index: Optional[np.ndarray] = None,
+    # The kind of input, threaded from _find_best_hybrid_inner. 'vector' is
+    # what every existing caller gets, and the whole 2-D path ignores it.
+    input_kind: str = INPUT_KIND_VECTOR,
+    # How many periods the label horizon reaches over, for the walk-forward
+    # folds of per-time-step input. 0 drops no training period.
+    label_horizon: int = 0,
 ) -> Tuple[Dict[str, Dict[str, float]], Dict[str, Dict[str, list]]]:
     """Evaluate full-dimension baselines for each rep x model.
 
@@ -5760,19 +6146,19 @@ def _evaluate_baselines(
 
     # Frozen reps: standard global-array evaluation
     for rep_name, X in base_reps.items():
-        baselines[rep_name] = {'dimension': X.shape[1]}
+        baselines[rep_name] = {'dimension': X.shape[-1]}
         # A representation wider than HIGH_DIM_FILTER_THRESHOLD is not scored at
         # its full width: _evaluate_single fits a per-fold LightGBM importance
         # filter and keeps 500 features (200 under 1000 rows). 'dimension' still
         # reported the full width, so a table read "esm3, 5120 features" for a
         # score measured on 500. The width actually scored is recorded beside it
         # -- absent when no filter fired, so a full-width baseline is unchanged.
-        if X.shape[1] > HIGH_DIM_FILTER_THRESHOLD:
+        if X.shape[-1] > HIGH_DIM_FILTER_THRESHOLD:
             _scored_w = 500 if len(labels) >= 1000 else 200
-            if _scored_w < X.shape[1]:
+            if _scored_w < X.shape[-1]:
                 baselines[rep_name]['dimension_scored'] = int(_scored_w)
                 if verbose:
-                    print(f"  {rep_name}: {X.shape[1]} features, scored on the "
+                    print(f"  {rep_name}: {X.shape[-1]} features, scored on the "
                           f"top {_scored_w} per fold (high-dimension filter). "
                           f"This is NOT a full-dimension baseline.")
         sec_all = {}
@@ -5888,7 +6274,9 @@ def _evaluate_baselines(
                 _is_clf_b = (task_type == 'classification')
                 _spl, _use_g = _make_cv_splitter(groups, n_folds, seed,
                                                  cv_splitter=cv_splitter,
-                                                 task_type=task_type)
+                                                 task_type=task_type,
+                                                 input_kind=input_kind,
+                                                 label_horizon=label_horizon)
                 _sargs = (X, labels, groups) if _use_g else (X, labels)
                 _sac_folds = []
                 for _tr, _va in _spl.split(*_sargs):
@@ -5916,7 +6304,7 @@ def _evaluate_baselines(
                     # than looping on the 'secondary' missing-key miss above.
                     _save_cache_with_meta(
                         _cache_path, _baseline_meta,
-                        {'score': rounded_score, 'dimension': X.shape[1],
+                        {'score': rounded_score, 'dimension': X.shape[-1],
                          'secondary': {},
                          'fold_scores': [float(s) for s in _sac_folds]})
                 continue
@@ -5932,6 +6320,8 @@ def _evaluate_baselines(
                 score_on_noisy_labels=score_on_noisy_labels,
                 tune_per_fold=tune_per_fold,
                 tune_n_iter=tune_n_iter,
+                input_kind=input_kind,
+                label_horizon=label_horizon,
             )
             _sec_for_model = {}
             if secondary_metric_fns is not None:
@@ -5952,7 +6342,7 @@ def _evaluate_baselines(
                 _baseline_meta['code_timestamp'] = time.time()
                 _save_cache_with_meta(
                     _cache_path, _baseline_meta,
-                    {'score': rounded_score, 'dimension': X.shape[1],
+                    {'score': rounded_score, 'dimension': X.shape[-1],
                      'secondary': _sec_for_model,
                      'fold_scores': [float(s) for s in _fold_scores]},
                 )
@@ -5964,7 +6354,7 @@ def _evaluate_baselines(
             scores_str = ", ".join(
                 f"{m}={baselines[rep_name][m]:.3f}" for m in models
             )
-            print(f"  {rep_name} (dim={X.shape[1]}): {scores_str}")
+            print(f"  {rep_name} (dim={X.shape[-1]}): {scores_str}")
 
     # Factory reps: per-fold evaluation
     if fold_reps and precomputed_folds:
@@ -5977,7 +6367,7 @@ def _evaluate_baselines(
             first_fold = next(iter(fold_reps.values()))
             if rep_name not in first_fold:
                 continue
-            dim = first_fold[rep_name][0].shape[1]
+            dim = first_fold[rep_name][0].shape[-1]
             baselines[rep_name] = {'dimension': dim}
             sec_all = {}
 
@@ -5992,7 +6382,7 @@ def _evaluate_baselines(
                 else:
                     _hd_task_type = (task_type
                                      if task_type in ('classification', 'regression')
-                                     else _detect_task_type(labels))
+                                     else 'regression')
 
             # --- Geometry objective: per-fold factory baseline (no model fit) ---
             # The base-rep loop above has this branch; without the same branch
@@ -6075,15 +6465,20 @@ def _evaluate_baselines(
                     _set_knn_k(m, len(train_idx))
                     _fit_model(m, X_train_s, y_train, groups=_fg)
                     y_pred = _predict_for_metric(m, X_val_s, metric_fn)
-                    fold_scores.append(metric_fn(y_val, y_pred))
+                    # The periods of these held-out rows, for a period-aware
+                    # metric; nothing is opened for any other kind of input.
+                    with _period_rows(
+                            groups if input_kind == INPUT_KIND_PER_TIME_STEP
+                            else None, val_idx):
+                        fold_scores.append(metric_fn(y_val, y_pred))
 
-                    if secondary_metric_fns:
-                        y_pred_labels = m.predict(X_val_s)
-                        for sec_name, sec_fn in secondary_metric_fns.items():
-                            try:
-                                fold_sec_scores[sec_name].append(sec_fn(y_val, y_pred_labels))
-                            except Exception:
-                                pass
+                        if secondary_metric_fns:
+                            y_pred_labels = m.predict(X_val_s)
+                            for sec_name, sec_fn in secondary_metric_fns.items():
+                                try:
+                                    fold_sec_scores[sec_name].append(sec_fn(y_val, y_pred_labels))
+                                except Exception:
+                                    pass
 
                 if fold_scores:
                     baselines[rep_name][model_name] = round(float(np.mean(fold_scores)), 4)
@@ -6146,7 +6541,7 @@ def _rep_pool_key(rep_shapes) -> str:
     out = []
     for name, shape in rep_shapes:
         try:
-            width = int(shape[1])
+            width = int(shape[-1])
         except (TypeError, IndexError, ValueError):
             width = -1
         out.append((str(name), width))
@@ -6414,6 +6809,13 @@ def _run_search(
     # Filled with (configuration, why) for every configuration that raised
     # and was dropped, so the SearchResult can carry the reasons.
     failure_sink: Optional[list] = None,
+    # The kind of input, recorded at load time and threaded down from
+    # _find_best_hybrid_inner. 'vector' is what every existing caller gets.
+    input_kind: str = INPUT_KIND_VECTOR,
+    tabular_transformation: bool = False,
+    # How many periods the label horizon reaches over, for the walk-forward
+    # folds of per-time-step input. 0 drops no training period.
+    label_horizon: int = 0,
 ) -> Tuple[List[dict], Dict, Dict]:
     """Main search loop over all configurations.
 
@@ -6507,6 +6909,15 @@ def _run_search(
                 'knn': 'knn', 'catboost': 'catboost', 'dnn': 'dnn', 'cnn': 'cnn',
                 'bnn': 'bnn', 'ngboost': 'ngboost',
                 'dnn_small': 'dnn_small', 'dnn_wide': 'dnn_wide',
+                # Per-series and per-time-step models, added 2026-12-16. A name
+                # missing from this map silently gets no matched evaluator: the
+                # .get below returns None, the `if` falls through, and the model
+                # is scored by the explicit evaluators alone — or by ['rf']
+                # alone when that list is empty. The evaluator name is kept
+                # EQUAL to the model name because _expected_config_count
+                # re-implements this rule as `evs.append(m)` and would otherwise
+                # drift from it.
+                'quant': 'quant', 'fcn': 'fcn', 'lstm': 'lstm',
             }
             matched_ev = match_map.get(model_name)
             if matched_ev and matched_ev not in evs:
@@ -6578,7 +6989,9 @@ def _run_search(
     else:
         _splitter, _use_groups = _make_cv_splitter(groups, search_folds, seed,
                                                    cv_splitter=cv_splitter,
-                                                   task_type=task_type)
+                                                   task_type=task_type,
+                                                   input_kind=input_kind,
+                                                   label_horizon=label_horizon)
         _sample_X = next(iter(base_reps.values()))
         _split_args = (_sample_X, labels, groups) if _use_groups else (_sample_X, labels)
         _fold_splits_for_cache = list(_splitter.split(*_split_args))
@@ -6590,15 +7003,38 @@ def _run_search(
     # used to live here stayed on a GroupShuffleSplit draw after create_hybrid
     # moved to the first fold of GroupKFold on 2026-08-20, under a comment
     # saying the two matched.
+    #
+    # PER-TIME-STEP INPUT CARVES IT WALK-FORWARD, her "yes walk forward" for the
+    # splits inside training. internal_holdout_split takes the first fold of
+    # GroupKFold over the periods, which puts later periods in the training part
+    # and earlier ones in the held-out part, and with fewer than 2 distinct
+    # periods it falls back to np.random.RandomState(42).permutation -- a random
+    # carve. walk_forward_holdout takes the LAST share of the ordered periods
+    # instead, drops the label-horizon periods before them, and raises rather
+    # than falling back.
     _internal_carve_by_fold = {}
 
     def _internal_carve(fold_idx, train_idx):
         if fold_idx not in _internal_carve_by_fold:
-            _internal_carve_by_fold[fold_idx] = internal_holdout_split(
-                len(train_idx),
-                _train_label_src[train_idx],
-                groups[train_idx] if groups is not None else None,
-                0.2)
+            if input_kind == INPUT_KIND_PER_TIME_STEP:
+                from kirby.timeseries import walk_forward_holdout
+                if groups is None:
+                    raise ValueError(
+                        "the walk-forward internal holdout needs each sample's "
+                        f"period as groups; {dataset_name or 'this dataset'} "
+                        "passed none. There is no random-carve fallback.")
+                _carve = walk_forward_holdout(
+                    len(train_idx),
+                    np.asarray(groups)[train_idx],
+                    0.2, gap=int(label_horizon),
+                    dataset_name=dataset_name)
+            else:
+                _carve = internal_holdout_split(
+                    len(train_idx),
+                    _train_label_src[train_idx],
+                    groups[train_idx] if groups is not None else None,
+                    0.2)
+            _internal_carve_by_fold[fold_idx] = _carve
         return _internal_carve_by_fold[fold_idx]
 
     # Both pre-search score sets are stored per (fold, method) on disk. Gated
@@ -6686,12 +7122,14 @@ def _run_search(
                                 continue
                             _imp_scores[_rn] = compute_feature_importance(
                                 {_rn: _rx}, fold_train_labels, method=imp_method,
-                                groups=_imp_fold_groups)[_rn]
+                                groups=_imp_fold_groups,
+                                is_clf=(task_type == 'classification'))[_rn]
                             _save_cache_with_meta(_pp, _im, _imp_scores)
                     else:
                         _imp_scores = compute_feature_importance(
                             fold_train_reps, fold_train_labels, method=imp_method,
-                            groups=_imp_fold_groups)
+                            groups=_imp_fold_groups,
+                            is_clf=(task_type == 'classification'))
                     importance_cache[(fold_idx, imp_method)] = _imp_scores
                     if _ip is not None:
                         _save_cache_with_meta(_ip, _im, _imp_scores)
@@ -6700,9 +7138,24 @@ def _run_search(
                         e, f"importance pre-pass {imp_method} fold {fold_idx}")
                     if verbose:
                         print(f"    importance {imp_method} fold {fold_idx}: FAILED ({e})")
+                    # THE METHOD IS NOT TRIED AGAIN FOR THE REST OF THIS SEARCH
+                    # (per-series and per-time-step input only). Storing nothing
+                    # leaves importance_cache.get((fold, method)) at None, and
+                    # None means "not precomputed", so create_hybrid computes
+                    # the same method again in EVERY configuration that names it
+                    # -- a method that took its 20 minutes and failed then costs
+                    # 20 minutes per configuration. The sentinel says "this one
+                    # failed", and _evaluate_hybrid_config refuses the
+                    # configuration instead of recomputing.
+                    if input_kind != INPUT_KIND_VECTOR:
+                        importance_cache[(fold_idx, imp_method)] = (
+                            ImportanceFailed(imp_method, fold_idx,
+                                             f'{type(e).__name__}: {e}'))
         if verbose:
+            _n_imp_ok = sum(1 for _v in importance_cache.values()
+                            if not isinstance(_v, ImportanceFailed))
             print(f"  Importance pre-computed in {time.time() - _imp_t0:.1f}s "
-                  f"({len(importance_cache)}/{n_imp_total} successful, "
+                  f"({_n_imp_ok}/{n_imp_total} successful, "
                   f"{_n_imp_cached} read from disk)")
 
     # ── Pre-compute allocation baseline scores for deduplication ──
@@ -6731,9 +7184,18 @@ def _run_search(
     # geometry, never off predictions. Including them raised and caught one
     # exception per representation per fold per evaluator and stored three
     # all-NaN vectors in every cached file, which nothing reads.
+    #
+    # A metric that needs each sample's period is also left out when there are
+    # no periods to give it -- every kind of input but per-time-step. It would
+    # raise once per representation per fold per evaluator, be caught into NaN
+    # by the handler below, and store a column nothing can read.
     _alloc_metrics = {}
+    _periods_available = (input_kind == INPUT_KIND_PER_TIME_STEP
+                          and groups is not None)
     for mname, (mfn, mlib) in BUILTIN_METRICS.items():
         if mfn is _sac_not_a_prediction_metric:
+            continue
+        if mname in _PERIOD_AWARE_METRIC_NAMES and not _periods_available:
             continue
         _alloc_metrics[mname] = (mfn, mlib)
 
@@ -6764,6 +7226,12 @@ def _run_search(
         _tr_idx, _va_idx = _internal_carve(fold_idx, train_idx)
         _train_labels = fold_train_labels[_tr_idx]
         _val_labels = fold_train_labels[_va_idx]
+        # The period of each row the metrics below are scored on, which is
+        # train_idx[_va_idx] of the whole dataset. None for every kind of input
+        # but per-time-step, and then no context is opened at all.
+        _alloc_val_periods = (np.asarray(groups)[train_idx][_va_idx]
+                              if (input_kind == INPUT_KIND_PER_TIME_STEP
+                                  and groups is not None) else None)
 
         _alloc_in_hash = _fold_input_hash(fold_train_reps, fold_train_labels,
                                           _tr_idx, _va_idx)
@@ -6831,6 +7299,12 @@ def _run_search(
                     default_score, y_pred = _evaluate_allocation(
                         X_tr, X_va, _train_labels, _val_labels,
                         internal_evaluator=ev, return_predictions=True,
+                        # Passed since 2026-12-16. _evaluate_allocation used to
+                        # guess the task from the labels and ignore this flag,
+                        # so this pre-pass and its twin below (which already
+                        # passed it) agreed by accident. These are the scores
+                        # that size every view's share of the budget.
+                        is_clf=(task_type == 'classification'),
                         graded_out=_graded)
                     _alloc_seconds_by_evaluator[ev] = (
                         _alloc_seconds_by_evaluator.get(ev, 0.0)
@@ -6847,7 +7321,15 @@ def _run_search(
                                     if (mn in RANKING_METRICS
                                         and _y_graded is not None)
                                     else y_pred)
-                                raw = mfn(_val_labels, _y_for_metric)
+                                # These are the scores that size every view's
+                                # share of the budget, and the `except
+                                # Exception` below turns a raising metric into
+                                # NaN -- so a period-aware metric scored with
+                                # no context open would not fail loudly: it
+                                # would store NaN for every view and the budget
+                                # split would fall back to default_scores.
+                                with _period_rows(_alloc_val_periods):
+                                    raw = mfn(_val_labels, _y_for_metric)
                                 # Convert to "higher = better" comparable form.
                                 # No max(,0) clipping: negated RMSE=-0.5 means
                                 # "RMSE of 0.5" and must stay negative so reps
@@ -6911,6 +7393,29 @@ def _run_search(
                 # same one it was before. _predict_top_k_subset only sorts, and
                 # a shift does not change order.
                 alloc_cache[(fold_idx, ev, mn)] = rep_scores
+
+    # THE RUN'S OWN METRIC MUST HAVE SCORED SOMETHING HERE, on per-series and
+    # per-time-step input. The per-metric `except Exception` above stores NaN,
+    # which cannot be removed without changing the vector path, so a metric
+    # that raised for every view and every fold -- the daily rank correlation
+    # with no period context open, for instance -- leaves a complete set of
+    # NaNs, and _evaluate_hybrid_config then sizes the budget from the
+    # r2/accuracy default_scores with nothing raising. This is the loud failure
+    # that cannot otherwise happen.
+    if (input_kind != INPUT_KIND_VECTOR and metric_name and not _skip_alloc_precompute
+            and metric_name in _alloc_metrics):
+        _m_rows = [v for (k, scores) in alloc_cache.items()
+                   if len(k) == 3 and k[2] == metric_name
+                   for v in scores.values()]
+        if _m_rows and not any(np.isfinite(v) for v in _m_rows):
+            raise RuntimeError(
+                f"the allocation pre-pass scored no view under "
+                f"{metric_name!r}: all {len(_m_rows)} (fold, evaluator, view) "
+                f"entries are NaN, so the budget split would silently fall "
+                f"back to the r2/accuracy default scores. Every call of "
+                f"{metric_name!r} raised. For the daily rank correlation that "
+                f"means no period reached it: the splitter's groups are each "
+                f"sample's period for per-time-step input.")
 
     if verbose:
         # Say when the pass was SKIPPED rather than printing a timing and a
@@ -7079,6 +7584,9 @@ def _run_search(
         score_on_noisy_labels=score_on_noisy_labels,
         row_index=row_index,
         structural_pairs=structural_pairs,
+        input_kind=input_kind,
+        tabular_transformation=tabular_transformation,
+        label_horizon=label_horizon,
     )
 
     def _eval_cfg(cfg, fold_indices=None):
@@ -7976,6 +8484,13 @@ def _run_refinement_phase(
     score_on_noisy_labels: bool = False,
     row_index: Optional[np.ndarray] = None,
     structural_pairs: Optional[dict] = None,
+    # The kind of input, threaded from _find_best_hybrid_inner. 'vector' is
+    # what every existing caller gets, and the whole 2-D path ignores it.
+    input_kind: str = INPUT_KIND_VECTOR,
+    tabular_transformation: bool = False,
+    # How many periods the label horizon reaches over, for the walk-forward
+    # folds of per-time-step input. 0 drops no training period.
+    label_horizon: int = 0,
 ) -> List[dict]:
     """Phase 2: re-evaluate top configs from Phase 1 with alternative step_sizes.
 
@@ -8086,6 +8601,9 @@ def _run_refinement_phase(
                     **({'row_index': row_index} if row_index is not None else {}),
                     **({'structural_pairs': structural_pairs}
                        if structural_pairs is not None else {}),
+                    input_kind=input_kind,
+                    tabular_transformation=tabular_transformation,
+                    label_horizon=label_horizon,
                 )
                 result['refinement_phase'] = True
                 refinement_results.append(result)
@@ -8274,6 +8792,9 @@ def _compute_fitted_result(
     # feature list was therefore a different recipe from the one that won.
     model=None,
     metric_fn: Optional[Callable] = None,
+    # The kind of input, threaded from _find_best_hybrid_inner. 'vector' is
+    # what every existing caller gets, and the whole 2-D path ignores it.
+    input_kind: str = INPUT_KIND_VECTOR,
 ) -> FittedResult:
     """Fit on full data and return concrete feature indices + optional weights.
 
@@ -8335,7 +8856,7 @@ def _compute_fitted_result(
     if weight_method is not None:
         try:
             importance = compute_feature_importance(
-                reps_to_use, labels, method=weight_method
+                reps_to_use, labels, method=weight_method, is_clf=is_clf
             )
             feature_weights = {}
             for rep_name, indices in selected_indices.items():
@@ -8378,7 +8899,7 @@ def find_best_single_rep_augmented(
         labels: Target values.
         groups: Group labels for CV.
         **kwargs: Passed to find_best_hybrid. Defaults:
-            budgets=[primary_features.shape[1]] (use full base dimension),
+            budgets=[primary_features.shape[-1]] (use full base dimension),
             augmentation_strategy='uncapped'.
 
     Returns:
@@ -8387,7 +8908,7 @@ def find_best_single_rep_augmented(
     base_reps = {primary_rep: primary_features}
     augmentations = {k: v for k, v in augmentation_pool.items() if k != primary_rep}
 
-    kwargs.setdefault('budgets', [primary_features.shape[1]])
+    kwargs.setdefault('budgets', [primary_features.shape[-1]])
     kwargs.setdefault('augmentation_strategy', 'uncapped')
 
     return find_best_hybrid(
@@ -8648,6 +9169,28 @@ def _find_best_hybrid_inner(
     # cache paths with a full-width run — pass a distinct cache_namespace /
     # condition_suffix (or wipe the cache) so the two do not collide.
     feature_blacklist: Optional[Dict[str, Sequence[int]]] = None,
+    # The kind of input: 'vector', 'per_series' or 'per_time_step'. RECORDED AT
+    # LOAD TIME and threaded in — never inferred here. By the time the arrays
+    # reach this function `labels` has been ravelled and a per-time-step panel
+    # has been windowed, so the two grid kinds are indistinguishable from the
+    # shapes (detect_input_kind says why). The walk-forward folds and the
+    # label-horizon gap follow the recorded kind, not the shape after
+    # windowing. Default 'vector' = what every molecular and materials caller
+    # already does, and it changes no cache key.
+    input_kind: str = INPUT_KIND_VECTOR,
+    # Transformation into vectors (S->V, T->V). With it on the whole run is
+    # vector input, with the vector defaults. It keeps the same samples and the
+    # same folds. Rides on `tier` with input_kind so the four modes get their
+    # own result-database rows. Ignored when input_kind is 'vector'.
+    tabular_transformation: bool = False,
+    # HOW MANY PERIODS THE LABEL HORIZON REACHES OVER, for per-time-step input:
+    # the number of training periods the walk-forward splitter drops before
+    # each test block, and before each internal holdout. It comes from the
+    # dataset's loader (the label at month t is the return during month t+1, so
+    # the corporate bond panel's is 1 month), never from a guess here. 0 drops
+    # nothing, which is what every vector and per-series caller gets, and the
+    # vector path never reads it.
+    label_horizon: int = 0,
 ) -> SearchResult:
     """
     Find the best hybrid representation configuration.
@@ -8664,6 +9207,14 @@ def _find_best_hybrid_inner(
             'spearman','pearson','ci','f1_weighted')
             or callable(y_true, y_pred)->float, or (callable, lower_is_better).
         task_type: 'regression' or 'classification'. Required — no auto-detect.
+        input_kind: 'vector' (the default), 'per_series' or 'per_time_step'.
+            Recorded at load time and threaded in; this function never infers
+            it. It rides on `tier` into the result database and is an opt-in
+            key of the search pickle's meta, so a vector call writes exactly
+            the keys it always did.
+        tabular_transformation: True when the run went through the
+            transformation into vectors (S->V, T->V). Rides on `tier` with
+            input_kind. Ignored for vector input.
         objective: 'predictive' (default; fit model, score predictions), or
             'similarity' (select by held-out ACTIVITY READ-ACROSS — scaffold-
             grouped kNN Spearman on the hybrid's distance matrix, no model fit;
@@ -8786,13 +9337,22 @@ def _find_best_hybrid_inner(
     # cache keys stay aligned.
     budgets = _apply_budget_policy(dataset_name, budgets)
 
-    labels = np.asarray(labels).ravel()
-
+    # Checked BEFORE the ravel below, which would flatten a (samples, time
+    # steps) label matrix and make per-time-step input look like per-series.
     if not base_reps:
         raise ValueError("base_reps cannot be empty")
+    check_input_kind(input_kind, base_reps, labels)
+
+    labels = np.asarray(labels).ravel()
+
     total_reps = len(base_reps) + (len(rep_factories) if rep_factories else 0)
     n_aug = len(augmentations) if augmentations else 0
-    if total_reps < 2 and n_aug == 0:
+    # One view is allowed for per-series and per-time-step input (brief
+    # section 8: "Allow a single view for S and T"). With one view the
+    # allocation gives it the whole budget and the hybrid is the budget-many
+    # top-importance features of that one view. The 2-view minimum stays for
+    # vector input, where it has always held.
+    if total_reps < 2 and n_aug == 0 and input_kind == INPUT_KIND_VECTOR:
         raise ValueError("Need at least 2 representations for a hybrid "
                          "(or 1 base rep + augmentations)")
 
@@ -8823,15 +9383,15 @@ def _find_best_hybrid_inner(
                     continue
                 drop_idx = np.asarray(sorted({int(i) for i in drop}), dtype=int)
                 if drop_idx.size and (drop_idx.min() < 0
-                                      or drop_idx.max() >= X.shape[1]):
+                                      or drop_idx.max() >= X.shape[-1]):
                     raise ValueError(
                         f"feature_blacklist index out of range for {name!r} "
-                        f"(width {X.shape[1]}).")
-                keep = np.setdiff1d(np.arange(X.shape[1]), drop_idx)
+                        f"(width {X.shape[-1]}).")
+                keep = np.setdiff1d(np.arange(X.shape[-1]), drop_idx)
                 if keep.size == 0:
                     raise ValueError(
                         f"feature_blacklist removes ALL columns of {name!r}.")
-                out[name] = X[:, keep]
+                out[name] = X[..., keep]
             return out
         base_reps = _drop_blacklisted(base_reps)
         if augmentations:
@@ -9179,7 +9739,7 @@ def _find_best_hybrid_inner(
                 "fine-tuned reps separately and pass them as base_reps.")
         _is_clf_noise = (task_type == 'classification'
                          if task_type in ('classification', 'regression')
-                         else _detect_task_type(labels) == 'classification')
+                         else False)
         # Injected per fold on each fold's training rows, from those rows alone
         # (kirby.noise_spec.inject_training_rows). It used to be one column drawn
         # over every label, so the held-out labels set the amount of noise.
@@ -9237,6 +9797,18 @@ def _find_best_hybrid_inner(
     # row keeps matching.
     if tier and condition_suffix:
         tier = f'{tier}__cond-{_sanitize_filename_part(condition_suffix)}'
+
+    # The kind of input, and the transformation flag, in the result database.
+    # The DB has no migration path: adding a key column would force wiping
+    # every result_db (result_cache.py:37-39), so the kind rides on `tier` the
+    # way label_noise, score_on_noisy_labels, objective and condition_suffix
+    # above already do. `tier` is IDENTITY_COLS[0], so the four modes — S,
+    # S->V, T, T->V — get their own rows, and the fifth, V, leaves `tier`
+    # byte-identical, so every stored vector row keeps matching.
+    if tier and input_kind != INPUT_KIND_VECTOR:
+        tier = f'{tier}__kind-{input_kind}'
+        if tabular_transformation:
+            tier = f'{tier}__tab'
 
     # --- Check cache (filename-based, content-validated) ---
     cache_path = None
@@ -9351,6 +9923,8 @@ def _find_best_hybrid_inner(
             rep_factories_id=rep_factories_id,
             pruning_schedule=adaptive_pruning_schedule,
             model_pruning_overrides=model_pruning_aggressiveness,
+            input_kind=input_kind,
+            tabular_transformation=tabular_transformation,
         )
         # condition_suffix is in the filename but also goes in meta so
         # validation catches accidental collisions. Explicit None stored.
@@ -9453,7 +10027,7 @@ def _find_best_hybrid_inner(
                     f"expected {n_samples}"
                 )
         if verbose:
-            aug_dims = {k: v.shape[1] for k, v in augmentations.items()}
+            aug_dims = {k: v.shape[-1] for k, v in augmentations.items()}
             print(f"Augmentations: {aug_dims} (strategy={augmentation_strategy})")
 
     # --- Infer n_folds from cv_splitter ---
@@ -9500,7 +10074,7 @@ def _find_best_hybrid_inner(
     if verbose:
         print(f"Models: {list(resolved_models.keys())}")
         print(f"Representations: {list(base_reps.keys())} "
-              f"(dims: {[X.shape[1] for X in base_reps.values()]})")
+              f"(dims: {[X.shape[-1] for X in base_reps.values()]})")
         if rep_factories:
             print(f"Fine-tuning factories: {list(rep_factories.keys())}")
 
@@ -9533,6 +10107,10 @@ def _find_best_hybrid_inner(
     # --- Pre-compute fine-tuned reps ---
     fold_reps = {}
     precomputed_folds = []
+    # (view name, fold, what it raised) for every per-fold view that failed on
+    # per-series or per-time-step input. Merged into the search's
+    # config_failures below, so the finished SearchResult names it.
+    _view_failures: List[Tuple[str, int, str]] = []
     if rep_factories:
         actual_folds_for_ft = n_folds if n_folds is not None else DEFAULT_N_FOLDS
         # Per-factory ids for the FT embeddings cache: compose the single
@@ -9551,6 +10129,14 @@ def _find_best_hybrid_inner(
             factory_ids=_factory_ids,
             cv_splitter_id=cv_splitter_id,
             task_type=task_type,
+            input_kind=input_kind,
+            label_horizon=label_horizon,
+            # On per-series and per-time-step input a failed view is recorded
+            # and dropped from every fold instead of failing the run (brief
+            # section 5). The record goes into the search's own failure list,
+            # so a finished search says which view was lost and why.
+            view_failures=_view_failures,
+            n_frozen_views=len(base_reps),
         )
     else:
         fold_reps = None
@@ -9586,6 +10172,8 @@ def _find_best_hybrid_inner(
         # like the hybrid arm's, not a nearest-neighbour one.
         structural_pairs=structural_pairs,
         row_index=row_index,
+        input_kind=input_kind,
+        label_horizon=label_horizon,
     )
 
     # --- Run search ---
@@ -9628,6 +10216,11 @@ def _find_best_hybrid_inner(
             augmentation_strategy=augmentation_strategy, verbose=verbose)
 
     _config_failures = []
+    # A view that failed is one line in the same list the refused
+    # configurations go into, named as a view so the two cannot be confused.
+    for _vn, _vf, _vm in _view_failures:
+        _config_failures.append((f'view {_vn} on fold {_vf}',
+                                 f'view build failed: {_vm}'))
     all_results, _imp_cache, _alloc_cache, _fold0_pruned = _run_search(
         base_reps, labels, groups, resolved_models,
         metric_fn,
@@ -9701,6 +10294,9 @@ def _find_best_hybrid_inner(
         noise_id=_noise_id,
         score_on_noisy_labels=score_on_noisy_labels,
         failure_sink=_config_failures,
+        input_kind=input_kind,
+        tabular_transformation=tabular_transformation,
+        label_horizon=label_horizon,
     )
 
     # --- Two-phase refinement ---
@@ -9739,6 +10335,9 @@ def _find_best_hybrid_inner(
             train_labels=_train_labels,
             row_index=row_index,
             structural_pairs=structural_pairs,
+            input_kind=input_kind,
+            tabular_transformation=tabular_transformation,
+            label_horizon=label_horizon,
         )
         all_results.extend(refinement_results)
         # Persist refinement rows to the DB too (they run AFTER _run_search has
@@ -9803,6 +10402,7 @@ def _find_best_hybrid_inner(
                            else resolved_models.get(model_name)),
                     metric_fn=(None if _is_geometry_objective(objective)
                                else metric_fn),
+                    input_kind=input_kind,
                 )
             except Exception as e:
                 if verbose:
@@ -9853,6 +10453,8 @@ def _find_best_hybrid_inner(
         bp.metric = metric_name
         bp.task_type = task_type
         bp.lower_is_better = lower_is_better
+        bp.input_kind = input_kind
+        bp.tabular_transformation = tabular_transformation
         # Attach per-rep scores for the reps in this blueprint
         bp.rep_scores = {rn: _rep_best[rn] for rn in bp.reps if rn in _rep_best}
 
@@ -9881,6 +10483,8 @@ def _find_best_hybrid_inner(
         train_labels_id=_train_labels_id,
         fold0_pruned=bool(_fold0_pruned),
         config_failures=list(_config_failures),
+        input_kind=input_kind,
+        tabular_transformation=tabular_transformation,
     )
 
     # --- Print per-model-budget summary (primary selection unit) ---
@@ -10132,8 +10736,9 @@ def apply_blueprint(
         # that split the budget, and nothing replaces the per-FEATURE
         # importance. LightGBM fitted on a constant target returns 0.0 gain
         # for every feature (measured on caco2's pdv: all 50 scores equal,
-        # `_is_classification_task` also reads the constant vector as a single
-        # class), so the top-k pick inside each representation degenerates to
+        # and the label guess that hybrid.py ran until 2026-12-16 also read the
+        # constant vector as a single class), so the top-k pick inside each
+        # representation degenerates to
         # argsort of a tie — the FIRST columns by index. On caco2 that put the
         # budget on avalon, ecfp4, graph_kernel and atom_pair, where the same
         # recipe applied WITH labels puts it on mhg_gnn, grover and pdv.
@@ -10657,14 +11262,27 @@ def nested_cv_outer_folds(
     n_outer_folds: int,
     seed: int,
     task_type: str,
+    # ⛔ KEYWORD-ONLY, and every argument added here must be. This function has
+    # 59 call sites that pass base_reps, labels, groups, n_outer_folds, seed and
+    # task_type POSITIONALLY; a seventh positional parameter would be filled by
+    # whatever a caller happened to pass next.
+    *,
+    input_kind: str = INPUT_KIND_VECTOR,
+    label_horizon: int = 0,
 ) -> List[Tuple[np.ndarray, np.ndarray]]:
     """The outer (train_idx, test_idx) splits used by nested_cv_evaluate.
 
     SINGLE SOURCE OF TRUTH — precompute calls this so it searches exactly the
     training subsets the experiment will later ask for.
+
+    input_kind='per_time_step' gives walk-forward folds over the ordered
+    periods, which arrive as `groups`, with `label_horizon` periods dropped
+    from the end of each fold's training block. Both default to what every
+    vector caller already gets.
     """
     splitter, use_groups = _make_cv_splitter(
-        groups, n_outer_folds, seed, task_type=task_type)
+        groups, n_outer_folds, seed, task_type=task_type,
+        input_kind=input_kind, label_horizon=label_horizon)
     # A splitter reads only the row count off X, never its values. base_reps can
     # be empty when every representation is fitted per fold and arrives through
     # outer_rep_builders — a pool of similarity recipes has no whole-dataset
@@ -10729,6 +11347,18 @@ def _outer_fit_score(X_train, y_train, X_test, y_test, model_name, task_type,
     X_te = scaler.transform(X_test)
     X_tr, X_te, _ = _impute_nan(X_tr, X_te)
     _is_clf = (task_type == 'classification')
+    # The periods of the held-out rows, for a metric that cannot be scored
+    # without them (the daily rank correlation). This function is not told the
+    # kind of input -- it has no input_kind parameter and its callers pass none
+    # -- so the test is on the metric itself: for per-time-step input
+    # `test_groups` holds each held-out sample's period, because that is what
+    # the walk-forward splitter was given. Every other metric leaves this None
+    # and no context is opened, so the vector path is untouched.
+    _test_periods = (test_groups
+                     if (_metric_reads_period(metric_fn)
+                         or (side_metric_fn is not None
+                             and _metric_reads_period(side_metric_fn)))
+                     else None)
 
     def _geometry_metrics():
         """The two geometry numbers on the held-out features. Never raises."""
@@ -10777,7 +11407,8 @@ def _outer_fit_score(X_train, y_train, X_test, y_test, model_name, task_type,
                     _set_knn_k(_sm, len(y_train))
                     _fit_model(_sm, X_tr, y_train, groups=train_groups)
                     _yp = _predict_for_metric(_sm, X_te, side_metric_fn)
-                    _sv = float(side_metric_fn(y_test, _yp))
+                    with _period_rows(_test_periods):
+                        _sv = float(side_metric_fn(y_test, _yp))
                     if np.isfinite(_sv):
                         metrics['predictive'] = _sv
                     # Same fit, read as a correlation, so a geometry-picked
@@ -10806,7 +11437,8 @@ def _outer_fit_score(X_train, y_train, X_test, y_test, model_name, task_type,
     # group-aware inside the outer training set.
     _fit_model(m, X_tr, y_train, groups=train_groups)
     y_pred = _predict_for_metric(m, X_te, metric_fn)
-    score = float(metric_fn(y_test, y_pred))
+    with _period_rows(_test_periods):
+        score = float(metric_fn(y_test, y_pred))
     metrics = _compute_classic_metrics(m, X_te, y_test, y_pred, task_type)
     metrics['predictive'] = score
     # Recorded for EVERY winner, not only for blends: without it the pure
@@ -11025,7 +11657,13 @@ def nested_cv_evaluate(
     # Outer splits via the shared helper, so precompute warms exactly the
     # training subsets we ask for here.
     outer_folds = nested_cv_outer_folds(
-        base_reps, labels, groups, n_outer_folds, seed, task_type)
+        base_reps, labels, groups, n_outer_folds, seed, task_type,
+        # Keyword-only there, and read out of search_kwargs here because
+        # nested_cv_evaluate forwards everything else to find_best_hybrid.
+        # Without this the outer splits of a per-time-step run would be built
+        # by the vector splitter while the inner search used the other one.
+        input_kind=search_kwargs.get('input_kind', INPUT_KIND_VECTOR),
+        label_horizon=int(search_kwargs.get('label_horizon', 0) or 0))
     n_layout = len(outer_folds)           # names the namespaces below
     if first_outer_folds and first_outer_folds < n_layout:
         outer_folds = outer_folds[:int(first_outer_folds)]
@@ -11107,7 +11745,7 @@ def nested_cv_evaluate(
             if verbose:
                 print(f"  built {len(outer_rep_builders)} label-fitted rep(s) on "
                       f"{len(tr)} training rows: "
-                      + ', '.join(f'{k}={fold_reps[k].shape[1]}d'
+                      + ', '.join(f'{k}={fold_reps[k].shape[-1]}d'
                                   for k in outer_rep_builders))
 
         train_reps = {k: v[tr] for k, v in fold_reps.items()}
@@ -11270,14 +11908,14 @@ def nested_cv_evaluate(
                     if _te_augs:
                         aug_te = apply_augmentation_selection(_te_augs, aug_info)
                         if aug_te is not None:
-                            X_te_h = np.hstack([X_te_h, aug_te])
+                            X_te_h = np.concatenate([X_te_h, aug_te], axis=-1)
                 # The width the hybrid ACTUALLY had on this fold. Reporting used
                 # to fall back to the requested budget, which is neither an
                 # upper nor a lower bound: a representation narrower than its
                 # quota gives fewer, and augmentation extras are appended
                 # OUTSIDE the budget and give more.
                 hybrid_widths.setdefault(model_name, [None] * n_outer)
-                hybrid_widths[model_name][fold_i] = int(X_tr_h.shape[1])
+                hybrid_widths[model_name][fold_i] = int(X_tr_h.shape[-1])
 
                 score, _hyb_metrics = _outer_fit_score(
                     X_tr_h, y_train, X_te_h, y_test, model_name, task_type,
@@ -11380,7 +12018,7 @@ def nested_cv_evaluate(
                 if pick in fold_reps:
                     single_widths.setdefault(model_name, [None] * n_outer)
                     single_widths[model_name][fold_i] = int(
-                        fold_reps[pick].shape[1])
+                        fold_reps[pick].shape[-1])
 
             # ---- per-budget honest scores ----
             bud = (inner.best_by_model_budget or {}).get(model_name, {}) or {}
@@ -11422,7 +12060,7 @@ def nested_cv_evaluate(
                     # realises 826 features -- 'interpolation' by the budget,
                     # 'under' by the width.
                     budget_widths.setdefault(model_name, {}).setdefault(
-                        int(budget), {})[fold_i] = int(Xb_tr.shape[1])
+                        int(budget), {})[fold_i] = int(Xb_tr.shape[-1])
                     te_b = {k: test_reps[k] for k in bbp_obj.reps if k in test_reps}
                     Xb_te = apply_feature_selection(te_b, bfinfo)
                     b_aug = bfinfo.get('augmentation_info')
@@ -11435,7 +12073,7 @@ def nested_cv_evaluate(
                         if _b_augs:
                             a_te = apply_augmentation_selection(_b_augs, b_aug)
                             if a_te is not None:
-                                Xb_te = np.hstack([Xb_te, a_te])
+                                Xb_te = np.concatenate([Xb_te, a_te], axis=-1)
                     bs, _bud_metrics = _outer_fit_score(
                         Xb_tr, y_train, Xb_te, y_test, model_name, task_type,
                         metric_fn, seed=seed, objective=objective,
