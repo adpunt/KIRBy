@@ -29,7 +29,7 @@ def proposals():
     yield 'weighted strict','inverse',[counts(1,1),counts(2,1),counts(1,1),counts(2,9/7)]
     for threshold in (1,1.125):
         yield 'weighted budgets '+str(threshold),'inverse',[
-            ('budgets','either',x,y/sum(1/i for i in range(1,9))) for x,y in
+            ('budget_count','either',x,y) for x,y in
             [(1,1),(2,1),(1,1),(2,threshold)]]
 
 

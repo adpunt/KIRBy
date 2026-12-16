@@ -33,8 +33,9 @@ def lines(sub):
             if 'status' not in d or 'model' not in d:
                 continue
             key = d.get('config_id') or json.dumps(d.get('values') or {}, sort_keys=True)
-            last[(d.get('dataset'), d.get('task'), d['model'], key, d.get('split'), d.get('split_rule'),
-                  d.get('feature_scaling'), d.get('validation_share'), d.get('fi2010_features'))] = d
+            parts = (d.get('dataset'), d.get('task'), d['model'], key, d.get('split'), d.get('split_rule'),
+                     d.get('feature_scaling'), d.get('validation_share'), d.get('fi2010_features'))
+            last[json.dumps(parts, sort_keys=True, default=str)] = d
     return files, list(last.values())
 
 

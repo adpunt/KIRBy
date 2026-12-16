@@ -2,6 +2,7 @@
 import argparse
 import gzip
 import json
+from math import lcm
 from pathlib import Path
 import sys
 import numpy as np
@@ -26,7 +27,6 @@ def votes(search,grid,max_top,weight='equal'):
         rank = 1+sum(v>peak[m,b] for (model,_),v in peak.items() if model==m)
         n = len(grid['budgets'])
         # Use integer multiples for reciprocal ranks so exact ties stay equal.
-        from math import lcm
         multiplier = {'equal':1,'linear':n+1-rank,
                       'inverse':lcm(*range(1,n+1))//rank}[weight]
         rows.sort(key=lambda s:-search.direction*s.mean)
@@ -52,7 +52,7 @@ def votes(search,grid,max_top,weight='equal'):
 def rates(matrix,method,models,unseen):
     """Fold observations are summed before computing each model's rate."""
     numerator,denominator = {
-        'count':(0,None),'share':(0,1),'budgets':(2,3),
+        'count':(0,None),'share':(0,1),'budgets':(2,3),'budget_count':(2,None),
         'eligible_share':(0,5),'eligible_budgets':(2,4),
         'axis':(0,1),'eligible_axis':(0,1)}[method]
     present = matrix[...,4].sum(axis=-2)>0
@@ -136,7 +136,6 @@ def frequency_lists(searches,grid,rules,weight,restore):
     votes are expressed in units of the highest-ranked budget. The caller
     supplies the entire ordered set of clean searches and their eligible grid.
     """
-    from math import lcm
     if not searches or len(rules)!=4:
         raise ValueError('expected clean searches and four rules')
     keys = members(grid)
@@ -156,7 +155,7 @@ def frequency_lists(searches,grid,rules,weight,restore):
         for f,(method,aggregation,x,threshold) in zip(FIELDS,rules):
             tensor = axis[int(method=='eligible_axis')] if method.endswith('axis') else table
             score = rates(tensor[x-1],method,aggregation,False)
-            if weight=='inverse' and method=='count':
+            if weight=='inverse' and method in ('count','budget_count'):
                 score = score/lcm(*range(1,len(grid['budgets'])+1))
             passed |= np.array([name==f for name,v in keys]) & (score>=threshold)
     if restore:
