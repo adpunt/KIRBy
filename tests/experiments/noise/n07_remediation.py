@@ -2134,6 +2134,9 @@ def fold_similarity_spaces(dataset_name, settings, *, model_input_tr,
     from experiments.noise import similarity_space as ss
     from experiments.noise.noise_helpers import recipe_is_geometry
     _non_recipe = {'base_1', 'base_2'} | set(ss.AUG_SPACES)
+    restricted = {k: reps[k] for k in ss.RESTRICTED_ROLES if k in reps}
+    if restricted:
+        reps = {k: v for k, v in reps.items() if k not in restricted}
     need = settings_need_spaces(settings) | set(extra_spaces or ())
     tr = {'model_input': model_input_tr}
     va = {'model_input': model_input_va}
@@ -2205,6 +2208,13 @@ def fold_similarity_spaces(dataset_name, settings, *, model_input_tr,
     _hyb_spaces += [sp for sp in (extra_spaces or ())
                     if sp not in _hyb_spaces and sp not in _non_recipe]
     for sp in _hyb_spaces:
+        if sp in ss.RESTRICTED_ROLES:
+            X = restricted.get(sp)
+            if X is None:
+                unavailable[sp] = f'{sp} unavailable on this fold'
+            else:
+                tr[sp], va[sp] = _scale_pair(X[tr_idx], X[va_idx])
+            continue
         rec = (recipes or {}).get(sp)
         if rec is None or rec[0] is None:
             unavailable[sp] = (

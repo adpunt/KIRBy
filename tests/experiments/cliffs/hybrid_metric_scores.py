@@ -40,35 +40,8 @@ restricted representation list are two axes and neither is cut. Every candidate
 that builds is scored and named; one that does not build is written to
 `refused.json` with the reason, never skipped silently.
 
-DISTANCE COEFFICIENTS. A metric in simeval.py scores a distance matrix, not a
-feature matrix, so each hybrid is turned into one. Which coefficients are
-defined depends on the assembled matrix's feature kind, and every one simeval
-offers for that kind is run: simeval.BIT_COEFFS for a 0/1 matrix,
-COUNT_COEFFS for a count matrix, CONT_COEFFS otherwise. The kind is read from
-the assembled matrix.
-
-THE TWO NOISE METRICS. `noise_detect_auroc` and `noise_recovery` need injected
-label noise, and the other seven numbers do not, so the seven are computed once
-per (hybrid, coefficient) and the two are computed once per (condition, level,
-repetition). Injection goes through `kirby.noise_spec.make_noisy_train_labels`,
-which is the definition the noise suite uses: the level is a fraction of the
-standard deviation of the clean TRAINING labels, and no held-out label is
-touched.
-
-The two noise metrics read a mask of which molecules were corrupted, and that
-mask is not one rule for every condition. Under outliers it is the share whose
-noise scale is above the smallest, the badly-wrong subset. Under gaussian every
-training label gets the same scale, so the mask is every training molecule --
-and `noise_detect_auroc` is then an AUROC with no negative class, which
-simeval.eval_noise_detect returns NaN for. Every row carries
-`corrupted_mask_rule`, `noise_detect_defined` and `noise_recovery_defined`, so
-a number that does not exist is not read as a bad score.
-
-simeval.py is imported READ-ONLY. Nothing here changes it.
-
-WHAT NO ROW CLAIMS. Not which hybrid is best, and not which metric to believe.
-Comparing the metrics against each other is an analysis for after these numbers
-exist.
+The cliff settings supply the coefficients. The paper compares candidates
+on four metrics. The other measurements are stored separately.
 
 Usage (no default for the fold count, the repetition count or the output
 directory):
@@ -98,6 +71,8 @@ for _p in (REPO / 'src', TESTS, TESTS / 'experiments'):
 
 from experiments.similarity_metrics import simeval as SE            # noqa: E402
 from experiments.noise import noise_timing as NT                    # noqa: E402
+
+from experiments.cliffs import settings as S
 
 EXP_ID = 'hybrid_metric_scores'
 
@@ -210,6 +185,18 @@ def candidate_hybrids(data, dataset_name, *, train_idx, fold_i, n_folds,
                 f'{type(exc).__name__}: {exc}'
 
     tr_reps = {k: v[train_idx] for k, v in reps.items()}
+    if 'ecfp4' in tr_reps:
+        built['ecfp4'] = tr_reps['ecfp4'], {'space': 'ecfp4', 'single': True,
+                                             'search_metric': metric_name}
+    for model, entry in per_model.items():
+        bases = (entry or {}).get('base') or []
+        alternative = next((r for r in bases if r != 'ecfp4'), None)
+        if alternative is not None:
+            built[f'base__{model}'] = tr_reps[alternative], {
+                'space': alternative, 'single': True, 'downstream_model': model,
+                'search_metric': metric_name}
+        else:
+            refused[f'base__{model}'] = 'No other base representation'
     aug = data.get('augmentations') or None
     aug_tr = (None if not aug else
               {k: np.asarray(v)[train_idx] for k, v in aug.items()})
@@ -288,19 +275,26 @@ def candidate_hybrids(data, dataset_name, *, train_idx, fold_i, n_folds,
     return built, refused
 
 
-def coefficients_for(X, dataset_name, name):
-    """{coefficient name: function} -- every one simeval defines for this
-    matrix's feature kind, read from the ASSEMBLED matrix."""
+def coefficients_for(X, dataset_name, name, *, stored=None, n_molecules=None):
+    """Apply the same coefficient settings to both experiments."""
     from kirby.similarity.preprocessing import feature_kind
+    from experiments.noise import cliff_rules as cr
     kind = feature_kind(X)
-    table = {'binary': SE.BIT_COEFFS, 'count': SE.COUNT_COEFFS}.get(
-        kind, SE.CONT_COEFFS)
-    return kind, dict(table)
+    stored = S.read() if stored is None else stored
 
+    def distance(matrix, coefficient):
+        if coefficient in cr.REP_DISTANCE_METRICS:
+            metric, options = cr.REP_DISTANCE_METRICS[coefficient]
+            return cr.scipy_cdist(matrix, matrix, metric=metric, **options)
+        ctx = cr.CliffContext(np.zeros(len(matrix)), reps={name: matrix},
+                              dataset_name=dataset_name)
+        result = 1.0 - cr.coefficient_matrix(ctx, name, coefficient)
+        np.fill_diagonal(result, 0.)
+        return result
 
-# ──────────────────────────────────────────────────────────────────────────
-# the metrics
-# ──────────────────────────────────────────────────────────────────────────
+    return kind, {c: (lambda a, c=c: distance(a, c))
+                  for c in S.coefficients_for(stored, n_molecules or len(X), name, kind)}
+
 
 def tanimoto_similarity_reference(reps, train_idx, dataset_name):
     """ECFP4 Tanimoto SIMILARITY over this fold's training molecules.
@@ -453,6 +447,84 @@ def noise_scores(D, y_noisy, mask, eps):
 # one dataset
 # ──────────────────────────────────────────────────────────────────────────
 
+def recovery_percent(clean, damaged, treated):
+    """Equation eq:recovery, undefined within 2 percent of the clean score."""
+    if not all(np.isfinite(v) for v in (clean, damaged, treated)):
+        return None
+    if abs(clean - damaged) <= .02 * abs(clean):
+        return None
+    return float(100 * (treated - damaged) / (clean - damaged))
+
+
+def cleanup_recovery(dataset, data, X, distances, y, noisy, groups, reference,
+                     fold, coefficient, stored):
+    """Use only outer training molecules, scoring on inner held-out scaffolds."""
+    from types import SimpleNamespace
+    from sklearn.model_selection import GroupKFold
+    from experiments.cliffs import cliff_aware_cleanup as C
+    from experiments.decided_grid import decided_models
+
+    detectors = S.methods_for('outlier_detection_methods', C.known_detectors(), stored)
+    cleanups = S.methods_for('label_handling_methods', C.known_cleanups(False), stored)
+    metric = C.get_domain_metric(data)
+    models = [m for m in decided_models(dataset, 'general') if m != 'knn']
+    factories = C.get_model_factories(models, 'regression', len(data['labels']))
+    results = []
+    for inner, (train, test) in enumerate(GroupKFold(n_splits=int(stored['recovery_inner_folds'])).split(X, y, groups)):
+        xtr, xva = X[train], X[test]
+        ytr, yva = noisy[train], y[test]
+        gtr = groups[train]
+        flags = SE.cliff_ground_truth(reference[np.ix_(train, train)], ytr)
+        dist = distances[np.ix_(train, train)].copy()
+        np.fill_diagonal(dist, np.inf)
+        ks = C.n07.sweep_ks()
+        idx = np.argsort(dist, axis=1)[:, :min(max(ks), len(train)-1)]
+        lists = dict(available=True, idx_train=idx,
+                     dist_train=np.take_along_axis(dist, idx, axis=1))
+        setting = SimpleNamespace(name=coefficient, space='candidate')
+        sim = SimpleNamespace(
+            kept=[(setting, k, scheme) for k in ks
+                  for scheme in C.n44.ss.SWEPT_NEIGHBOUR_SCHEMES],
+            nb={coefficient: lists},
+            with_scheme=lambda s, scheme: dict(lists, scheme=scheme))
+        targets = C.n44.n23.correction_targets_cached(
+            dataset, xtr, ytr, gtr, C.n07.targets_needed(list(C.n07.CLEANUPS)))
+        for model in models:
+            errors = {}
+            u = C._n44_unit(dataset, data, model, 'candidate', fold,
+                            xtr, xva, ytr, yva, gtr, train, test,
+                            metric, factories, C.n42._Errors(), False)
+            sp = C.n44._Space('own', xtr, xva, u)
+            sets = C.cleaned_sets(u, sp, sim, detectors, cleanups, targets,
+                                  errors, model)
+            if not sets:
+                raise ValueError(f'{model} returned no cleanup: {errors}')
+
+            def score(training):
+                value, reason = C._arm(training, dataset, model, factories[model],
+                                       xva, yva, metric[1], metric[0], 'regression', model)
+                if reason:
+                    raise ValueError(reason)
+                return float(value)
+
+            clean = score(dict(X=xtr, y=y[train]))
+            damaged = score(dict(X=xtr, y=ytr))
+            for record, _, _, cleaned in sets:
+                if cleaned is None:
+                    results.append(dict(record, inner_fold=inner, model=model,
+                                        refused=errors or 'No cleaned training set'))
+                    continue
+                restored = C.n25.put_back(cleaned, flags, xtr, ytr)
+                scores = dict(damaged=damaged, cleaned=score(cleaned),
+                              cliff_put_back=score(restored))
+                results.append(dict(
+                    record, model=model, inner_fold=inner, metric=metric[0],
+                    clean=clean, scores=scores,
+                    recovery_percent={key: recovery_percent(clean, damaged, v)
+                                      for key, v in scores.items()}))
+    return results
+
+
 def check_environment(verbose=True):
     """Import everything the run reaches, and say which Python did it.
 
@@ -489,7 +561,22 @@ def run_dataset(dataset_name, *, n_folds, repetitions, conditions, level,
 
     out_dir = Path(output_dir)
     scores_path = out_dir / 'scores.jsonl'
+    stored = S.read()
+    recovery = bool(stored.get('outlier_detection_methods')
+                    and stored.get('label_handling_methods')
+                    and stored.get('recovery_inner_folds'))
+    recovery_settings = {k: stored.get(k) for k in (
+        'recovery_inner_folds', 'outlier_detection_methods', 'label_handling_methods')}
     done = read_done(scores_path)
+    if recovery and scores_path.exists():
+        with scores_path.open() as source:
+            for line in source:
+                try:
+                    prev = json.loads(line)
+                except ValueError:
+                    continue
+                if prev.get('noise_condition') and prev.get('recovery_settings') != recovery_settings:
+                    done.discard(_row_key(prev))
     print(f'\n{"=" * 70}\n{dataset_name}: {len(done)} rows already on disk\n'
           f'{"=" * 70}', flush=True)
 
@@ -507,7 +594,10 @@ def run_dataset(dataset_name, *, n_folds, repetitions, conditions, level,
         config['only_folds'] = list(only_folds)
     folds, n_outer = noise_outer_folds(data, config)
 
-    ecfp_name, tan_ref_full = None, None
+    from experiments.dataset_policy import noise_groups_for
+    noise_groups = noise_groups_for(data)[0] if any(
+        c.startswith('grouped_') for c in conditions) else None
+    counts = {}
     written, refusals = 0, {}
 
     for fold_i, train_idx, val_idx in folds:
@@ -517,23 +607,33 @@ def run_dataset(dataset_name, *, n_folds, repetitions, conditions, level,
         g_train = (None if groups is None
                    else np.asarray(groups)[np.asarray(train_idx)])
         if g_train is None:
-            raise ValueError(
-                f'{dataset_name} has no scaffold groups, and '
-                f'simeval.eval_knn_readacross splits on them.')
-        ecfp_name, tan_ref = tanimoto_similarity_reference(
-            reps, train_idx, dataset_name)
+            refusals[f'fold {fold_i}'] = 'No scaffold groups'
+            continue
+        try:
+            ecfp_name, tan_ref = tanimoto_similarity_reference(
+                reps, train_idx, dataset_name)
+        except (KeyError, ValueError) as exc:
+            refusals[f'fold {fold_i}'] = str(exc)
+            continue
 
         with NT.timed('candidates', fold=int(fold_i)):
             built, refused = candidate_hybrids(
                 data, dataset_name, train_idx=train_idx, fold_i=fold_i,
                 n_folds=n_outer, verbose=verbose)
+        counts[int(fold_i)] = {
+            'hybrids': sum(not p.get('single') for x, p in built.values()),
+            'single': sum(bool(p.get('single')) for x, p in built.values())}
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / f'{dataset_name}__counts.json').write_text(json.dumps(counts))
         for k, v in (refused or {}).items():
             refusals[f'fold {fold_i}: {k}'] = v
             print(f'    no {k}: {v}', flush=True)
         print(f'    {len(built)} candidate hybrids built', flush=True)
 
         for name, (X, prov) in sorted(built.items()):
-            kind, coeffs = coefficients_for(X, dataset_name, name)
+            kind, coeffs = coefficients_for(
+                X, dataset_name, prov['space'] if prov.get('single') else name,
+                stored=stored, n_molecules=len(labels))
             rows = []
             for coeff_name, coeff_fn in sorted(coeffs.items()):
                 base_key = (dataset_name, int(fold_i), name, coeff_name)
@@ -567,7 +667,7 @@ def run_dataset(dataset_name, *, n_folds, repetitions, conditions, level,
                             continue
                         try:
                             y_noisy, mask, eps, nprov = inject(
-                                labels, groups, train_idx, cond, level, r,
+                                labels, noise_groups, train_idx, cond, level, r,
                                 task_type)
                         except Exception as exc:
                             refusals[f'fold {fold_i}: {cond} level {level} '
@@ -575,6 +675,11 @@ def run_dataset(dataset_name, *, n_folds, repetitions, conditions, level,
                                 f'{type(exc).__name__}: {exc}'
                             continue
                         sc, failed = noise_scores(Dm, y_noisy, mask, eps)
+                        if recovery:
+                            sc['recovery_settings'] = recovery_settings
+                            sc['recovery_percent'] = cleanup_recovery(
+                                dataset_name, data, X, Dm, y_train, y_noisy, g_train,
+                                tan_ref, fold_i, coeff_name, stored)
                         # nprov carries its own noise_condition and repetition,
                         # so the row is built by update, not by keyword: the
                         # three resume-key columns are written last and are the
@@ -626,7 +731,7 @@ def main(argv=None):
     ap.add_argument('--noise-conditions', default='outliers,gaussian',
                     help='Adelaide, 2026-11-18: "The noise conditions and '
                          'levels you laid out are fine with me"')
-    ap.add_argument('--noise-level', type=float, default=1.0,
+    ap.add_argument('--noise-level', type=float, action='append',
                     help='a fraction of the standard deviation of the clean '
                          'training labels')
     ap.add_argument('--quiet', action='store_true')
@@ -646,11 +751,13 @@ def main(argv=None):
 
     # Before anything is loaded: every import the run reaches, once.
     print('\nchecking the environment', flush=True)
+    os.environ['KIRBY_SEARCH_BUDGETS'] = '10,25,50,100,250,500,1000'
     environment = check_environment(not a.quiet)
     print('  every import the run reaches is in place', flush=True)
     if a.check_environment_only:
         return 0
 
+    S.values('coefficients')
     out_dir = Path(a.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     total = 0
@@ -658,12 +765,13 @@ def main(argv=None):
         with NT.log_to(NT.timing_path(out_dir, EXP_ID, ds, 'all'),
                        experiment=EXP_ID, dataset=ds, condition='all'):
             with NT.timed('run'):
-                written, _ = run_dataset(
-                    ds, n_folds=a.n_folds, repetitions=a.repetitions,
-                    conditions=conditions, level=a.noise_level,
-                    output_dir=out_dir, only_folds=only,
-                    verbose=not a.quiet, environment=environment)
-        total += written
+                for level in dict.fromkeys(a.noise_level or [1.0]):
+                    written, _ = run_dataset(
+                        ds, n_folds=a.n_folds, repetitions=a.repetitions,
+                        conditions=conditions, level=level,
+                        output_dir=out_dir, only_folds=only,
+                        verbose=not a.quiet, environment=environment)
+                    total += written
     print(f'\n{total} rows written this session to {out_dir / "scores.jsonl"}',
           flush=True)
     return 0

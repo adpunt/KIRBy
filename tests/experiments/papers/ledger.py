@@ -93,6 +93,10 @@ def default_settings(cache_dir, shared_cache):
             },
         },
         'experiments_search': None,
+        'paper3': dict.fromkeys(('cliff_experiments', 'cliff_settings', 'hybrid_roles',
+                                 'metric_folds', 'metric_repetitions', 's05_selection',
+                                 'cutoff_sweep', 'variant_cleanups',
+                                 's05_options', 'importance_exponent', 'weight_convention')),
         'aug_conditions': ['none'],
         'n_outer_folds': 5,
         'cache_dir': str(cache_dir),
@@ -206,7 +210,7 @@ def backfill_settings(root):
     st = json.loads(sp.read_text())
     want = default_settings(st.get('cache_dir') or '', st.get('shared_cache'))
     wrote = []
-    for block in ('searches', 'open'):
+    for block in ('searches', 'open', 'paper3'):
         st.setdefault(block, {})
         for key, value in want[block].items():
             if key not in st[block]:
@@ -309,6 +313,14 @@ class PapersLedger(L_mod.Ledger):
             return f'step {name} is not open in RUN_SETTINGS.json'
         if name in P.EXPERIMENT_STEPS and not st.get('experiments_search'):
             return 'experiments_search is not set in RUN_SETTINGS.json'
+        if row['kind'] != 'dataset':
+            if row['dataset'] in P.MOLECULEACE_CHECKS:
+                for key, step in stage['after']:
+                    if self.stage_of(self.row(key), step)['status'] != 'done':
+                        return f'waiting for {key}'
+            return None
+        if name == P.NOISE_REST_STEP and not st['open'].get('paper3'):
+            return 'paper3 is closed'
         if name != 'reps' and not P.models_recorded(row['dataset']):
             return 'its two models are not recorded (no row in decided_grid.json)'
         if name in P.BACK_OF_QUEUE and self.front_of_queue_left():
@@ -378,10 +390,41 @@ class PapersLedger(L_mod.Ledger):
         chosen = P.STEP_SEARCH.get(stage_name)
         if chosen is None:
             chosen = self.settings(reload=False).get('experiments_search')
+        if row['kind'] != 'dataset':
+            return all(self.searches_ready(self.row(ds), stage_name) for ds in row['datasets'])
         s = self.stage_of(row, f'search_{chosen}') if chosen else None
         if s is None:
             return False
         return all(u['status'] in ('ok', 'skipped') for u in s['units'].values())
+
+    def checkpoint_ready(self):
+        for ds in P.CHECKPOINT:
+            row = self.state['rows'].get(ds)
+            stage = self.stage_of(row, 'paper3') if row else None
+            noise = [u for k, u in stage['units'].items()
+                     if self.unit_exp(k) in P.PAPER3_FULL_GRID_NOISE] if stage else []
+            if not noise or any(u['status'] not in ('ok', 'skipped') for u in noise):
+                return False
+        return True
+
+    def claim(self, job, host, dataset=None, mem_gb=None):
+        st = self.settings()
+        if dataset or not st['open'].get('paper3') or not st.get('experiments_search'):
+            return super().claim(job, host, dataset, mem_gb)
+        ready = self.checkpoint_ready()
+        def priority(name):
+            row = self.row(name)
+            step = self.stage_of(row, 'paper3')
+            work = step['units'] if step else {}
+            noise = [u for k, u in work.items() if self.unit_exp(k) in P.PAPER3_FULL_GRID_NOISE]
+            first = name in P.CHECKPOINT and any(self.unit_runnable(u) for u in noise)
+            completed = sum(u['status'] in ('ok', 'skipped') for u in work.values())
+            return (not first, completed / len(work) if ready and work else 1,
+                    row['priority'], name)
+        for name in sorted(self.state['rows'], key=priority):
+            if self.row_has_work(self.row(name), mem_gb):
+                return super().claim(job, host, name, mem_gb)
+        return None
 
     def open_stages(self, row):
         """Steps a job may work in: reps first; the searches once reps is
@@ -401,6 +444,9 @@ class PapersLedger(L_mod.Ledger):
             if s['name'] in P.STEP_SEARCH and not self.searches_ready(row, s['name']):
                 continue
             out.append(s)
+        if row['dataset'] in P.CHECKPOINT:
+            search = 'search_' + str(self._settings.get('experiments_search'))
+            out.sort(key=lambda s: s['name'] not in ('reps', search, 'paper3'))
         return out
 
     def runnable_units(self, row, stage, mem_gb=None, only_unit=None):
@@ -412,7 +458,11 @@ class PapersLedger(L_mod.Ledger):
         if self.hold_reason(row, stage):
             return []
         units = super().runnable_units(row, stage, mem_gb, only_unit)
-        return [k for k in units if not self.unit_hold_reason(row, stage, k)]
+        units = [k for k in units if not self.unit_hold_reason(row, stage, k)]
+        if stage['name'] == 'paper3' and row['dataset'] in P.CHECKPOINT:
+            first = [k for k in units if self.unit_exp(k) in P.PAPER3_FULL_GRID_NOISE]
+            return first or units
+        return units
 
     def unit_hold_reason(self, row, stage, unit_key):
         """Why this ONE unit may not start now, or None.
@@ -426,21 +476,50 @@ class PapersLedger(L_mod.Ledger):
         with no ledger command, the same way rebuilding decided_grid.json
         releases a dataset.
         """
+        options = self.settings(reload=False).get('paper3', {})
+        if stage['name'] in ('paper3', P.NOISE_REST_STEP):
+            if stage['name'] == P.NOISE_REST_STEP:
+                first = self.stage_of(row, 'paper3')['units'].get(unit_key)
+                if not first or first['status'] not in ('ok', 'skipped'):
+                    return 'waiting for fold 0'
+            if self.unit_exp(unit_key) in P.PAPER3_FULL_GRID_NOISE or unit_key.startswith('n44_'):
+                roles = options.get('hybrid_roles') or {}
+                if not roles.get(row['dataset']) and 'hybrid_bits__similarity' not in roles:
+                    return 'paper3.hybrid_roles is unset for ' + row['dataset']
+            required = {'hybrid_metric_scores': ('metric_folds', 'metric_repetitions'),
+                        's05': ('s05_selection',), 's10': ('importance_exponent', 'weight_convention')}
+            for key in required.get(unit_key, ()):
+                if options.get(key) is None:
+                    return f'paper3.{key} is unset'
+            if unit_key == 's05' and options.get('s05_selection') == 'equal' and not options.get('s05_options'):
+                return 'paper3.s05_options is unset'
+            if unit_key in P.CLIFF_EXPERIMENTS and not self._settings.get('paper3_smoke'):
+                selected = options.get('cliff_experiments') or []
+                if unit_key not in selected and not (unit_key == 'cliff_sets' and 'definition_agreement' in selected):
+                    return 'not selected in paper3.cliff_experiments'
         if P.META_UNIT_RE.match(unit_key):
             return meta_learner_hold(self.settings(reload=False), row['dataset'])
         if P.PRETRAINING_UNIT_RE.match(unit_key):
             return pretraining_hold(self.settings(reload=False))
         # By the unit's own name, not by its category: unit_category reads
         # the first letter for the older suites and raises on 'reps'.
-        try:
-            from experiments.cliffs.settings import unset as cliff_unset
-            from experiments.cliffs.required import REQUIRED_SETTINGS
-        except Exception:
-            return None
+        from experiments.cliffs.settings import read
+        from experiments.cliffs.required import REQUIRED_SETTINGS
         need = REQUIRED_SETTINGS.get(unit_key.split('__', 1)[0], ())
+        if unit_key in ('moleculeace_agreement', 'moleculeace_cliff_model'):
+            need = ('moleculeace_models', 'coefficients')
+        if unit_key == 'hybrid_metric_scores':
+            need = ('coefficients',)
         if not need:
             return None
-        missing = [n for n in cliff_unset() if n in need]
+        cfg = read(options.get('cliff_settings'))
+        if unit_key == 'cliff_aware_cleanup' and cfg.get('five_test_configurations'):
+            if not self._settings.get('paper3_smoke'):
+                return 'five_test_configurations is for checks only'
+            if row['dataset'] not in ('herg_ki', 'qm9', 'logd'):
+                return 'outside the five test configurations'
+            need = ('coefficients',)
+        missing = [n for n in need if cfg.get(n) is None]
         if missing:
             return (f'{", ".join(missing)} has no value in '
                     f'cliffs/CLIFF_SETTINGS.json')
@@ -468,7 +547,47 @@ class PapersLedger(L_mod.Ledger):
                 status, error = 'failed', f'exited 0 but wrote no result file {f}'
             else:
                 try:
-                    d = json.loads(f.read_text())
+                    if f.suffix == '.jsonl':
+                        seen = set()
+                        with f.open() as stream:
+                            for line in stream:
+                                if line.strip():
+                                    score = json.loads(line)
+                                    seen.add((score['dataset'], score['fold']))
+                        settings = self.settings()
+                        n = 1 if settings.get('paper3_smoke') else settings['paper3']['metric_folds']
+                        missing = [(ds, i) for ds in row['datasets'] for i in range(n)
+                                   if (ds, i) not in seen]
+                        if missing:
+                            raise ValueError(f'missing scores for {missing}')
+                        d = {}
+                    else:
+                        d = json.loads(f.read_text())
+                    if unit_key in P.MOLECULEACE_CHECKS:
+                        if d.get('n_targets') != 30 or d.get('targets_that_failed'):
+                            raise ValueError('Expected all 30 MoleculeACE datasets')
+                        for target in d.get('per_target', []):
+                            if target.get('refused'):
+                                raise ValueError(str(target['refused']))
+                            if unit_key == 'moleculeace_cliff_model' and target.get('errors'):
+                                raise ValueError(str(target['errors']))
+                            if unit_key == 'moleculeace_agreement':
+                                folds = target.get('per_fold', [])
+                                if [fold.get('fold') for fold in folds] != [0]:
+                                    raise ValueError('Expected MoleculeACE fold 0')
+                                if folds[0].get('hybrids_refused') or not any(
+                                        r.startswith('hybrid') for r in folds[0].get('representations', [])):
+                                    raise ValueError(f"Missing MoleculeACE hybrid for {target['target']}")
+                    if unit_key == 'opig_moleculeace_cliff_check':
+                        if d.get('n_targets') != 30 or d.get('targets_failed'):
+                            raise ValueError('MoleculeACE needs 30 completed datasets')
+                    if unit_key == 'opig_activity_cliff_qsar':
+                        if not {'d2', 'fxa', 'mpro'}.issubset(d):
+                            raise ValueError('Missing ChEMBL target')
+                    if unit_key == 'cliff_sets' and not d.get('skipped'):
+                        for suffix in ('molecule_flags', 'cliff_pairs'):
+                            if not f.with_name(f'{name}__{suffix}.npz').is_file():
+                                raise ValueError(f'Missing {suffix}')
                     rs = d.get('result_status')
                     if rs == 'skipped' or (rs is None and d.get('skipped')):
                         status, error = 'skipped', d.get('reason') or 'the experiment skipped itself'
@@ -489,6 +608,10 @@ class PapersLedger(L_mod.Ledger):
         self.event(what='finish', row=name, stage=stage_name, unit=unit_key,
                    status=status, seconds=u['seconds'], rc=rc)
         self.close_stage_if_done(name, stage)
+        if stage_name == 'paper3' and not self.state.get('checkpoint') and self.checkpoint_ready():
+            self.state['checkpoint'] = now()
+            self.event(what='paper3_checkpoint')
+            print('Fold 0 is ready for the noise grid cuts.', flush=True)
 
     def scan_disk(self):
         found = {}
@@ -497,7 +620,12 @@ class PapersLedger(L_mod.Ledger):
                 if stage['name'] not in P.RESULT_STEPS:
                     continue
                 for k, u in stage['units'].items():
-                    if u['status'] in ('ok', 'skipped'):
+                    if u['status'] in ('ok', 'skipped', 'running'):
+                        continue
+                    if k in P.COMPARISONS or k in P.CLIFF_EXPERIMENTS:
+                        continue
+                    if self.unit_exp(k) in P.PAPER3_FULL_GRID_NOISE:
+                        # Only a current worker can verify the noise settings and fold selection.
                         continue
                     f = P.result_file(self.root, stage['name'], name, k)
                     if f is None or not f.exists():
@@ -549,10 +677,13 @@ class PapersLedger(L_mod.Ledger):
 
     def extend(self, names):
         added = {}
+        settings = self.settings()
+        names = [n for n in names if not n.startswith(('opig:', 'cross:'))]
         for name in names:
             if name in self.state['rows']:
-                fresh = P.build_row(name)
+                fresh = P.build_row(name, settings=settings)
                 row = self.state['rows'][name]
+                row.update({k: fresh[k] for k in ('domain', 'task_type', 'papers')})
                 n = 0
                 for fs in fresh['stages']:
                     s = self.stage_of(row, fs['name'])
@@ -561,6 +692,10 @@ class PapersLedger(L_mod.Ledger):
                             self._stage_position(row['stages'], fs['name']), fs)
                         n += len(fs['units'])
                         continue
+                    if fs['name'] in ('paper3', P.NOISE_REST_STEP):
+                        for k in list(s['units']):
+                            if k not in fs['units'] and s['units'][k]['status'] != 'running':
+                                row.setdefault('retired', {}).setdefault(fs['name'], {})[k] = s['units'].pop(k)
                     for k, u in fs['units'].items():
                         if k not in s['units']:
                             s['units'][k] = u
@@ -570,10 +705,48 @@ class PapersLedger(L_mod.Ledger):
                 if n:
                     added[name] = f'{n} new unit(s)'
                 continue
-            self.state['rows'][name] = P.build_row(name)
+            self.state['rows'][name] = P.build_row(name, settings=settings)
             added[name] = 'new row'
+        for key, row in P.comparison_rows(self.state['rows']):
+            if key not in self.state['rows']:
+                self.state['rows'][key] = row
+                added[key] = 'new comparison'
         self.event(what='extend', added=added)
         return added
+
+
+def make_smoke(source, root, datasets=None):
+    st = read_settings(source)
+    if root.exists():
+        raise FileExistsError(root)
+    chosen = st['experiments_search']
+    if not chosen:
+        raise ValueError('Set experiments_search in the source run')
+    st.update(cache_dir=str(root / 'cache'), paper3_smoke=True)
+    search = f'search_{chosen}'
+    st['open'] = {k: k in (search, 'paper3') for k in P.GATED_STEPS}
+    names = datasets or P.PAPER3_DATASETS
+    rows = {ds: P.build_row(ds, settings=st) for ds in names}
+    rows.update(P.comparison_rows(names))
+    for row in rows.values():
+        row['stages'] = [s for s in row['stages'] if s['name'] in ('reps', search, 'paper3')]
+        for step in row['stages']:
+            if step['name'] == search:
+                step['units'] = {k: u for k, u in step['units'].items()
+                                 if k == P.SEARCH_UNIT.format(fold=0)}
+    if 'opig:opig_moleculeace_cliff_check' in rows:
+        for exp in P.MOLECULEACE_CHECKS:
+            dependency = ('opig:opig_moleculeace_cliff_check' if exp == 'build_moleculeace'
+                          else 'cross:build_moleculeace')
+            rows['cross:' + exp] = dict(
+                kind='cross', dataset=exp, datasets=[], papers=[3], mem='small',
+                priority=600, claim=None, stages=[P.OP._stage(
+                    'paper3', [exp], after=[[dependency, 'paper3']])])
+    for path in (st['cache_dir'], search_cache(st, chosen)):
+        prepare_cache(path, st.get('shared_cache'))
+    ledger = PapersLedger(root)
+    ledger.init(rows, st, pointer=False)
+    return ledger
 
 
 # ── The document ───────────────────────────────────────────────────────────
@@ -633,6 +806,8 @@ def render_md(state, L=None):
     out = [f"# Papers 2 and 3 ledger: {state['run']}", '',
            f"Root `{state['root']}`. Created {state['created']}. Rewritten after every change. "
            'Runbook: `tests/slurm_scripts/runbook/PAPERS.md`.', '']
+    if state.get('checkpoint'):
+        out += ['Fold 0 is ready for the noise grid cuts.', '']
     if st:
         opened = ', '.join(k for k, v in (st.get('open') or {}).items() if v) or 'none'
         out += [f"Settings (`{SETTINGS_NAME}`): augmentation {', '.join(st.get('aug_conditions') or [])}, "
@@ -704,6 +879,8 @@ def main(argv=None):
     p.add_argument('--no-pointer', action='store_true',
                    help='leave tests/results/CURRENT_PAPERS alone, so a run made '
                         'to try something out does not become the live run')
+    p = sub.add_parser('smoke', help='make a separate Paper 3 fold 0 run')
+    p.add_argument('--source', required=True)
     p = sub.add_parser('extend', help='add datasets, or new units and steps to existing ones; '
                                       'changes no setting and no finished unit')
     p.add_argument('--datasets', nargs='+', default=None)
@@ -726,6 +903,11 @@ def main(argv=None):
     p.add_argument('priority', type=int)
     a = ap.parse_args(argv)
 
+    if a.cmd == 'smoke':
+        if not a.run:
+            sys.exit('smoke requires a new --run directory')
+        make_smoke(resolve_run(a.source), resolve_run(a.run))
+        return
     if a.cmd == 'init':
         if not a.run:
             sys.exit('init needs --run PATH')
@@ -792,6 +974,8 @@ def main(argv=None):
             prepare_cache(search_cache(new, t), new.get('shared_cache'))
         print(f'{n} rows replanned; steps now {", ".join(P.STEPS)}; every step past reps is closed')
     elif a.cmd == 'extend':
+        if L.settings().get('paper3_smoke'):
+            sys.exit('A fold 0 smoke run cannot be extended into a full run')
         if not a.datasets and not a.all:
             sys.exit('extend needs --datasets NAME ... or --all')
         with L.locked():

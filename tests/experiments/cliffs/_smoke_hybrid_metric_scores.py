@@ -113,9 +113,9 @@ check('two noise metrics', len(H.NOISE_EVALS) == 2)
 check('together they are exactly simeval.EVALS',
       sorted(H.ACTIVITY_EVALS + H.NOISE_EVALS) == sorted(SE.EVALS),
       f'{sorted(H.ACTIVITY_EVALS + H.NOISE_EVALS)} vs {sorted(SE.EVALS)}')
-check('cliff_auroc is the one simeval does not call activity-grounded',
-      [k for k, v in SE.EVAL_IS_ACTIVITY_GROUNDED.items() if not v]
-      == ['cliff_auroc'])
+check('only four metrics rank candidates',
+      {k for k, v in SE.EVAL_IS_ACTIVITY_GROUNDED.items() if v}
+      == {'knn_neg_rmse', 'modi', 'violation_neg', 'bedroc'})
 
 
 # ── 4. coefficients by the assembled matrix's kind ────────────────────────
@@ -127,7 +127,8 @@ X_cont = rng.randn(40, 12)
 for X, want_kind, want_table in ((X_bits, 'binary', SE.BIT_COEFFS),
                                  (X_count, 'count', SE.COUNT_COEFFS),
                                  (X_cont, 'continuous', SE.CONT_COEFFS)):
-    kind, coeffs = H.coefficients_for(X, 'smoke', 'x')
+    kind, coeffs = H.coefficients_for(
+        X, 'smoke', 'x', stored={'coefficients': list(want_table)})
     check(f'{want_kind} matrix -> kind {want_kind}', kind == want_kind, kind)
     check(f'{want_kind} matrix -> {sorted(want_table)}',
           sorted(coeffs) == sorted(want_table), str(sorted(coeffs)))

@@ -576,26 +576,26 @@ def test_a_saved_prediction_is_tied_to_its_recipe():
 
 
 def test_paper3_noise_runs_her_grid_not_the_screen(env, monkeypatch):
-    """n43 to n47 in the paper3 step: hetero_seen is a unit wherever the
-    experiment runs it, and each unit is promoted by its own name so it runs
-    five folds and the decided levels. n15, n20 and n36 keep the screen.
+    """n43 to n47 in the paper3 step: each unit is promoted by its own name so
+    it runs five folds and the decided levels, and the cut kinds get no unit.
+    hetero_seen is one of them since 2026-12-16 (Adelaide: "so then don't run
+    it"), where it was a unit of n43 and n44 before.
     PAPER_3_NOISE_EXPERIMENTS.md section 1."""
     from experiments.papers import worker as W
     monkeypatch.delenv('KIRBY_NOISE_PROMOTE', raising=False)
     L = make(env)
     units = list(stage(L, 'logd', 'paper3')['units'])
-    for e in ('n43', 'n44'):
-        assert f'{e}__hetero_seen' in units
     for e in P.PAPER3_FULL_GRID_NOISE:
         assert f'{e}__sparse_dprime_up_p10' not in units
+        assert f'{e}__hetero_seen' not in units
         assert f'{e}__shift_only_p10' in units
-    assert 'n20__hetero_seen' not in units and 'n46' in units
+    assert 'n46' in units
     p = L.root / PL.SETTINGS_NAME
     s = json.loads(p.read_text())
     s['experiments_search'] = 'full'
     p.write_text(json.dumps(s))
     row = L.state['rows']['logd']
-    _, e, _ = W.command_for('logd', row, 'paper3', 'n44__hetero_seen', L.root)
+    _, e, _ = W.command_for('logd', row, 'paper3', 'n44__gaussian', L.root)
     assert e['KIRBY_NOISE_PROMOTE'] == 'n44'
     _, e, _ = W.command_for('logd', row, 'paper3', 'n20__gaussian', L.root)
     assert 'KIRBY_NOISE_PROMOTE' not in e
@@ -612,7 +612,10 @@ def test_noise_grid_pauses_after_fold_0(env, monkeypatch):
     p3 = list(stage(L, 'logd', 'paper3')['units'])
     rest = list(stage(L, 'logd', P.NOISE_REST_STEP)['units'])
     assert rest and set(rest) == {k for k in p3 if k.split('__')[0] in P.PAPER3_FULL_GRID_NOISE}
-    assert 'n20__gaussian' in p3 and 'n20__gaussian' not in rest
+    # Since 2026-12-16 every Paper 3 noise unit is one of the five, so there is
+    # no unpromoted noise unit left to contrast with (n15, n20 and n36 were
+    # deleted from the ledger: PAPER3_EXPERIMENTS).
+    assert {k.split('__')[0] for k in p3 if k.startswith('n')} == set(P.PAPER3_FULL_GRID_NOISE)
     s = json.loads((L.root / PL.SETTINGS_NAME).read_text())
     assert P.NOISE_REST_STEP not in s['open']      # no gate: a queue order
     s['experiments_search'] = 'full'
@@ -635,8 +638,6 @@ def test_noise_grid_pauses_after_fold_0(env, monkeypatch):
     _, e, out = W.command_for('logd', row, P.NOISE_REST_STEP, 'n44__gaussian', L.root)
     assert e['KIRBY_NOISE_ONLY_FOLDS'] == '1,2,3,4' and e['KIRBY_NOISE_PROMOTE'] == 'n44'
     assert out == L.root / 'noise_rest'
-    _, e, _ = W.command_for('logd', row, 'paper3', 'n20__gaussian', L.root)
-    assert 'KIRBY_NOISE_ONLY_FOLDS' not in e
     f = P.result_file(L.root, P.NOISE_REST_STEP, 'logd', 'n44__gaussian')
     assert 'noise_rest' in str(f)
 
@@ -987,3 +988,246 @@ def test_extend_puts_an_added_step_at_its_place_in_the_plan(env):
     assert [s['name'] for s in L2.state['rows']['herg_ki']['stages']] == list(P.STEPS)
     assert list(stage(L2, 'herg_ki', gone[0])['units']) == [f'search_f{i}' for i in range(5)]
     assert stage(L2, 'herg_ki', 'reps')['units']['reps']['status'] == 'ok'
+
+
+def test_paper3_coverage_and_dispatch(env):
+    from experiments.papers.worker import command_for
+    L = make(env, P.PAPER3_DATASETS)
+    assert len(P.PAPER3_DATASETS) == 30
+    set_field(L, experiments_search='pruned')
+    for ds in P.PAPER3_DATASETS:
+        r = L.row(ds)
+        work = stage(L, ds, 'paper3')['units']
+        assert set(P.PAPER3_EXPERIMENTS['similarity']) <= work.keys()
+        assert ('cliff_sets' in work) == (r['domain'] == 'molecular')
+        condition = 'grouped_flip' if r['task_type'] == 'classification' else 'outlier_only_p05'
+        for exp in P.PAPER3_FULL_GRID_NOISE:
+            assert f'{exp}__{condition}' in work
+        argv, _, out = command_for(ds, r, 'paper3', 's09', L.root)
+        assert Path(argv[2]).exists() and out == L.root / 'similarity'
+        assert L.deps_state(r, stage(L, ds, 'paper3'), 's09') == 'waiting'
+    for name, row in P.comparison_rows(P.PAPER3_DATASETS):
+        key = row['dataset']
+        assert L.row(name)['dataset'] == key
+        argv, env_vars, out = command_for(name, row, 'paper3', key, L.root)
+        assert Path(argv[2]).exists() and env_vars['KIRBY_SEARCH_PRUNING'] == 'calibrated'
+        assert out == L.root / 'comparisons'
+        assert P.result_file(L.root, 'paper3', name, key).is_relative_to(out)
+
+
+def test_paper3_checkpoint_and_smoke(env):
+    from experiments.papers.worker import command_for
+    names = (*P.CHECKPOINT, 'herg')
+    L = make(env, names)
+    set_field(L, experiments_search='pruned')
+    set_field(L, paper3={'hybrid_roles': {'hybrid_bits__similarity': 'both',
+                                          'hybrid_counts__svm': 'neighbors',
+                                          'hybrid_counts__dnn': 'configuration'}})
+    smoke = PL.make_smoke(L.root, env / 'smoke', names)
+    assert PL.CURRENT_PAPERS_FILE.read_text().strip() == str(L.root)
+    for ds in names:
+        assert list(stage(smoke, ds, 'search_pruned')['units']) == ['search_f0']
+        assert stage(smoke, ds, P.NOISE_REST_STEP) is None
+        close_step(smoke, ds, 'reps')
+        close_step(smoke, ds, 'search_pruned')
+    smoke.row('herg')['priority'] = -10
+    first = smoke.claim('test', 'host')
+    assert first in P.CHECKPOINT
+    s, keys = smoke.work_stage(smoke.row(first))
+    assert all(k.startswith('n') for k in keys)
+    argv, variables, _ = command_for(first, smoke.row(first), s['name'], keys[0], smoke.root)
+    assert variables['KIRBY_PAPER3_SMOKE'] == '1'
+    assert variables['KIRBY_NOISE_ONLY_FOLDS'] == '0'
+    assert not smoke.checkpoint_ready()
+    for ds in P.CHECKPOINT:
+        for k, u in stage(smoke, ds, 'paper3')['units'].items():
+            if k.startswith('n'):
+                u.update(status='ok')
+    assert smoke.checkpoint_ready()
+    assert smoke.claim('test2', 'host') == 'herg'
+
+
+def test_fold0_review_keeps_settings_and_uses_top_untreated():
+    from experiments.papers.review_fold0 import scores
+    common = dict(dataset='logd', experiment='n44', level=1., noise_condition='gaussian',
+                  metric='rmse', lower_is_better=True, model='svm', fold=0, draw=0,
+                  method='a/b', method_setting='x', similarity_setting='plain',
+                  model_input='hybrid', score_D=2., score_Dprime=1.5)
+    records = [common, dict(common, model='dnn', score_D=1., score_Dprime=1.6),
+               dict(common, method_setting='y', score_Dprime=.9),
+               dict(common, fold=1, score_D=.1)]
+    x, y = scores(records, {'logd': {'svm': {'rmse': .2}}})
+    assert x['untreated'] == 1. and not x['ever_raised_top']
+    assert y['ever_raised_top'] and y['repetitions'][0]['smaller_than_refit']
+
+
+def test_comparison_refuses_incomplete_outputs(env):
+    L = make(env, P.CHECKPOINT)
+    name = 'cross:hybrid_metric_scores'
+    exp = 'hybrid_metric_scores'
+    set_field(L, paper3={'metric_folds': 5})
+    output = P.result_file(L.root, 'paper3', name, exp)
+    output.parent.mkdir()
+    output.write_text('{"dataset":"qm9","fold":0}\n')
+    with L.locked():
+        L.finish_unit(name, 'paper3', exp, 'ok')
+        work = stage(L, name, 'paper3')['units'][exp]
+        assert work['status'] == 'failed' and 'missing scores' in work['error']
+        output.write_text(''.join(json.dumps({'dataset': ds, 'fold': i}) + '\n'
+                                  for ds in P.CHECKPOINT for i in range(5)))
+        L.finish_unit(name, 'paper3', exp, 'ok')
+        assert work['status'] == 'ok'
+
+
+def test_review_ignores_older_work_and_other_folds(env):
+    from experiments.papers.review_fold0 import current_scores
+    L = make(env)
+    with L.locked():
+        L.state['checkpoint'] = PL.now()
+        stage(L, 'logd', 'paper3')['units']['n44__gaussian']['status'] = 'ok'
+    d = L.root / 'noise' / 'n44_detect_and_clean'
+    d.mkdir()
+    (d / 'logd__gaussian.json').write_text('{"result_layout":"x__paper3_20261216"}')
+    old = dict(dataset='logd', fold=0, level=0)
+    (d / 'logd__gaussian__old.rows.jsonl').write_text(json.dumps(old))
+    (d / 'logd__gaussian__stale__paper3_20261216.rows.jsonl').write_text(json.dumps(old))
+    current = dict(old, level=1)
+    (d / 'logd__gaussian__x__paper3_20261216.rows.jsonl').write_text(
+        json.dumps(current) + '\n' + json.dumps(dict(current, fold=1)))
+    assert list(current_scores(L.root)) == [current]
+
+
+def test_requested_cleanup_runs_have_independent_outputs(env, monkeypatch):
+    from experiments.papers.worker import command_for
+    from experiments.noise.n44_detect_and_clean import sweep_output
+    L = make(env)
+    variants = env / 'choices.json'
+    variants.write_text(json.dumps(dict(cliff_definitions='all',
+        results=[dict(method='neighbor_residual/remove', dataset='logd', condition='gaussian')])))
+    set_field(L, experiments_search='pruned', paper3=dict(
+        variant_cleanups=str(variants), cutoff_sweep=dict(
+            fold=3, conditions=['gaussian'], levels=[.5], cleanups=['remove'])))
+    with L.locked():
+        L.extend(DS)
+        assert not L.extend(DS)
+    selected = P.cleanup_requests('logd', L.settings())
+    assert len(selected) == 2
+    for key, (name, cond, digest) in selected.items():
+        assert key in stage(L, 'logd', 'paper3')['units']
+        assert (key in stage(L, 'logd', P.NOISE_REST_STEP)['units']) == (name == 'variant_cleanups')
+        argv, variables, directory = command_for('logd', L.row('logd'), 'paper3', key, L.root)
+        assert argv[-1] == cond and 'n44' in argv
+        assert variables['KIRBY_NOISE_ONLY_FOLDS'] == ('3' if name == 'cutoff_sweep' else '0')
+        with monkeypatch.context() as mp:
+            for var in ('KIRBY_N44_SECOND_RUN', 'KIRBY_N44_CUTOFF_SWEEP'):
+                if var in variables:
+                    mp.setenv(var, variables[var])
+            dest = Path(sweep_output(directory))
+            assert dest.name == digest
+            assert P.result_file(L.root, 'paper3', 'logd', key).parent.parent == dest
+
+
+def test_smoke_report_uses_original_metric(env):
+    from experiments.papers.smoke_report import report
+    L = make(env)
+    set_field(L, experiments_search='pruned')
+    S = PL.make_smoke(L.root, env / 'smoke', DS)
+    d = S.root / 'noise' / 'n44_detect_and_clean'
+    d.mkdir()
+    (d / 'logd__gaussian.json').write_text('{"result_layout":"test","result_status":"ok"}')
+    (d / 'logd__gaussian__test.rows.jsonl').write_text(
+        '{"fold":0,"metric":"rmse","score_D":1.2,"score_Dprime":1.4}')
+    with S.locked():
+        S.finish_unit('logd', 'paper3', 'n44__gaussian', 'ok', seconds=2)
+    result = next(r for r in report(S.root) if r[0] == 'logd' and r[2] == 'n44__gaussian')
+    assert result[3:] == ('ok', 2., 'rmse', 1.2, 1.4)
+
+
+def test_moleculeace_checks_wait_for_files_and_model_pair(env):
+    from experiments.papers.worker import command_for
+    L = make(env)
+    set_field(L, experiments_search='pruned')
+    S = PL.make_smoke(L.root, env / 'smoke')
+    for key in P.MOLECULEACE_CHECKS:
+        name = 'cross:' + key
+        row = S.row(name)
+        step = stage(S, name, 'paper3')
+        assert S.hold_reason(row, step)
+        argv, variables, out = command_for(name, row, 'paper3', key, S.root)
+        assert Path(argv[2]).is_file()
+        assert variables['KIRBY_PAPER3_SMOKE'] == '1'
+        assert Path(variables['KIRBY_MOLECULEACE_REPS']).parent == out
+        if key == 'moleculeace_cliff_model':
+            assert 'moleculeace_models' in S.unit_hold_reason(row, step, key)
+
+
+def test_cliff_selection_keeps_producer_and_smoke_checks_every_script(env):
+    L = make(env)
+    set_field(L, experiments_search='pruned', paper3=dict(
+        cliff_experiments=['definition_agreement', 'error_by_cliff_status']))
+    with L.locked():
+        L.extend(DS)
+    assert set(P.CLIFF_EXPERIMENTS).intersection(stage(L, 'logd', 'paper3')['units']) == {
+        'cliff_sets', 'definition_agreement', 'error_by_cliff_status'}
+    S = PL.make_smoke(L.root, env / 'smoke', DS)
+    assert set(P.CLIFF_EXPERIMENTS) <= stage(S, 'logd', 'paper3')['units'].keys()
+
+
+def test_moleculeace_build_restarts_after_incomplete_file(env, monkeypatch):
+    import numpy as np
+    from experiments.papers import check_moleculeace_files as check
+    monkeypatch.setenv('KIRBY_CACHE_DIR', str(env))
+    from experiments.similarity_metrics import build_moleculeace as builder
+    root = env / 'check'
+    data = root / 'comparisons' / 'csv'
+    data.mkdir(parents=True)
+    reps = root / 'comparisons' / 'reps'
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', str(root))
+    monkeypatch.setenv('MOLECULEACE_DATA', str(data))
+    monkeypatch.setenv('KIRBY_MOLECULEACE_REPS', str(reps))
+    (root / 'RUN_SETTINGS.json').write_text('{"paper3_smoke": true}')
+    for i in range(30):
+        (data / f'CHEMBL{i}.csv').touch()
+    calls = []
+    def build(path):
+        calls.append(Path(path).stem)
+        np.savez(Path(builder.OUT) / f'sim_{calls[-1]}.npz',
+                 y=[1], smiles=['C'], groups=[0], ecfp4=[[1]], tanimoto=[[1.]])
+    monkeypatch.setattr(builder, 'build', build)
+    monkeypatch.setattr(builder, 'OUT', builder.OUT)
+    check.main()
+    assert len(calls) == 30
+    (reps / 'sim_CHEMBL5.npz').write_bytes(b'PK\x03\x04')
+    check.main()
+    assert calls[30:] == ['CHEMBL5']
+    assert json.loads((root / 'comparisons/build_moleculeace.json').read_text())['n_targets'] == 30
+
+
+def test_smoke_detects_refused_moleculeace_hybrids(env):
+    L = make(env)
+    set_field(L, experiments_search='pruned')
+    S = PL.make_smoke(L.root, env / 'smoke')
+    key = 'moleculeace_agreement'
+    name = 'cross:' + key
+    out = P.result_file(S.root, 'paper3', name, key)
+    out.parent.mkdir(exist_ok=True)
+    targets = [dict(target=str(i), per_fold=[dict(fold=0, representations=['hybrid'])])
+               for i in range(30)]
+    targets[-1]['per_fold'][0]['hybrids_refused'] = {'bits': 'no search'}
+    with S.locked():
+        for expected in ('failed', 'ok'):
+            out.write_text(json.dumps(dict(n_targets=30, per_target=targets)))
+            S.finish_unit(name, 'paper3', key, 'ok')
+            assert stage(S, name, 'paper3')['units'][key]['status'] == expected
+            targets[-1]['per_fold'][0]['hybrids_refused'] = {}
+
+
+def test_smoke_structure_index_reads_child_layout(env):
+    from experiments.papers.smoke_report import first_pair
+    index = env / 'logd.json'
+    index.write_text(json.dumps(dict(result_layout='__paper3_20261216',
+                                     conditions_written={'sources': 'logd__sources.json'})))
+    (env / 'logd__sources.json').write_text('{"result_layout":"structure__paper3_20261216"}')
+    (env / 'logd__sources__structure__paper3_20261216.rows.jsonl').write_text(
+        '{"fold":0,"metric":"rmse","score_D":1.2,"score_Dprime":1.4}')
+    assert first_pair(env, index, 'n46') == ('rmse', 1.2, 1.4)

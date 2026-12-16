@@ -118,14 +118,6 @@ written here (Adelaide, 2026-11-18: "remove it"). Detection AUROC of every score
 corrupted subset (noise_helpers.detection_scores) is written into each unit's
 checkpoint, for the grading experiment to read.
 
-THE NOISE UNIT (n38, added 2026-11-02). hetero_seen sizes its noise by
-lightgbm's out-of-fold residual on the clean training labels
-(noise_helpers.oof_residual_sd) rather than by the spread of the labels: each
-molecule gets a noise SD that grows with its heavy-atom count. Levels are 0,
-0.1, 0.3 and 1.0 times the out-of-fold mean squared error
-(noise_helpers.relative_levels). The other kinds sized this way were cut
-(noise_helpers.PAPER3_CUT_CONDITIONS).
-
 NOT YET IN THIS FILE (handoff 3.1, 3.2), each a later commit: the one-lab
 label regime (n17 entities), the not-at-floor control (n30b), the removal cost
 curve (n27, a measurement), n30's lifts under censoring (ST), n35's pair
@@ -152,11 +144,12 @@ from experiments._shared import (
 )
 from experiments.decided_grid import decided_models
 from experiments.dataset_policy import noise_groups_for
+from experiments.noise.noise_helpers import pass_configurations, paper3_layout
+from experiments.noise.similarity_space import RESTRICTED_INPUTS
 from experiments.noise.noise_helpers import (
     sweep_conditions, conditions_for_task, noise_outer_folds, fold_spread,
     fold_configurations, fold_model_inputs, configuration_record,
     decided_levels, inject_condition, dataset_knn_group, level_unit,
-    heavy_atom_counts,
     draws_for, detection_scores, DETECTION_IS_DEFINED,
 )
 from kirby.noise_spec import GROUPED_STRATEGIES
@@ -185,13 +178,14 @@ from experiments.noise.controls import controls_enabled
 
 EXP_ID = 'n44_detect_and_clean'
 RESULT_LAYOUT = 'three_chains_2026-10-30'
+RESULT_LAYOUT += paper3_layout(EXP_ID)
 
 NOISE_DRAWS = (0, 1, 2)
 
 # The model inputs fitted. Adelaide, 2026-12-01: "let's add second hybrid to
 # that list, for everything. Considering those were the results", replacing her
 # 2026-11-04 "base_1 and hybrid only".
-MODEL_INPUTS = ('base_1', 'hybrid', 'hybrid__general2')
+MODEL_INPUTS = ('base_1', 'hybrid', 'hybrid__general2') + RESTRICTED_INPUTS
 # WHICH CLIFF DEFINITIONS THE SECOND RUN PUTS BACK. Every definition the cliff
 # study builds (tests/experiments/cliffs/definitions.py, under
 # CLIFF_SETTINGS.json), named by its key, or "all" of them. Until 2026-11-09
@@ -311,7 +305,7 @@ def second_run_wants(spec, dataset, condition, detector, cleanup):
 HYBRID_INPUT = 'hybrid'
 # Every hybrid input. A hybrid input's detector reads that same hybrid and
 # nothing else; only a base input also gets a detector in the first hybrid.
-HYBRID_INPUTS = ('hybrid', 'hybrid__general2')
+HYBRID_INPUTS = ('hybrid', 'hybrid__general2') + RESTRICTED_INPUTS
 
 # The cleanup settings. One grid for every flag-reading cleanup (n07.FLAG_SHARES,
 # n31, n32, n41 all sweep it); strengths per cleanup from n25.STRENGTHS and the
@@ -831,6 +825,8 @@ def run_unit(u, X_model, X_model_va, spaces, sim, targets_by_space):
     """Every detector x every cleanup for one (fold, level, draw, model,
     model input), in each detector space."""
     cleanups = cleanups_for(u.is_clf, u.takes_weight)
+    if getattr(u, 'cutoff', None):
+        cleanups = [c for c in cleanups if c in u.cutoff['cleanups']]
     is_hyb_input = u.mi.endswith(':' + HYBRID_INPUT)
 
     spec = getattr(u, 'second_run', None)
@@ -1058,19 +1054,11 @@ class _SubUnit:
 # the run
 # ---------------------------------------------------------------------------
 
-# The kind whose level is a share of the model's own out-of-fold error, not of
-# the label spread (see THE NOISE UNIT above). Adelaide, 2026-11-04: "Keep
-# hetero_seen"; the other two were cut.
-MODEL_ERROR_CONDITIONS = ('hetero_seen',)
+MODEL_ERROR_CONDITIONS = ()
 
 
 def default_conditions(data):
-    """Every injected kind this dataset can be given: the decided ones left
-    after the 2026-11-04 cuts, and on a regression set hetero_seen."""
-    conds = without_paper3_cuts(conditions_for_task(data))
-    if data.get('task_type') != 'classification':
-        conds += [c for c in MODEL_ERROR_CONDITIONS if c not in conds]
-    return conds
+    return without_paper3_cuts(conditions_for_task(data))
 
 
 def _condition_levels(data, dataset_name, condition):
@@ -1083,8 +1071,50 @@ def _condition_levels(data, dataset_name, condition):
     return tuple(decided_levels(data, dataset_name, condition))
 
 
+CUTOFF_DATASETS = ('qm9', 'herg_ki', 'caco2', 'logd', 'herg')
+
+
+def cutoff_sweep(data, dataset_name, *, fold, conditions, levels, cleanups):
+    """Validate the cutoff sweep before any search starts."""
+    if dataset_name not in CUTOFF_DATASETS:
+        raise ValueError(f'{dataset_name} is outside the cutoff sweep')
+    if type(fold) is not int or fold not in range(5):
+        raise ValueError('Select one outer fold from 0 to 4')
+    for names, allowed in ((conditions, default_conditions(data)), (cleanups, CLEANUPS)):
+        if not names or isinstance(names, str) or set(names) - set(allowed):
+            raise ValueError(f'Expected a nonempty selection from {list(allowed)}')
+    if not levels or any(float(x) < 0 or not np.isfinite(float(x)) for x in levels):
+        raise ValueError('Select finite nonnegative noise levels')
+    return dict(fold=fold, conditions=list(conditions),
+                levels=list(map(float, levels)), cleanups=list(cleanups))
+
+
+def sweep_output(output_dir):
+    """Keep the standard cleanup run separate from requested variants."""
+    import hashlib
+    if output_dir is None:
+        return None
+    raw = os.environ.get('KIRBY_N44_CUTOFF_SWEEP')
+    spec = second_run_spec()
+    if not raw and spec is None:
+        return output_dir
+    settings = json.dumps([json.loads(raw) if raw else None, spec], sort_keys=True)
+    folder = 'cutoff_sweep' if raw else 'variant_cleanups'
+    return os.path.join(output_dir, folder, hashlib.sha256(settings.encode()).hexdigest())
+
+
 def run(data, config, output_dir, dataset_name, **kwargs):
     """DC across every injected condition this dataset can be given."""
+    raw = os.environ.get('KIRBY_N44_CUTOFF_SWEEP')
+    if raw:
+        choice = cutoff_sweep(data, dataset_name, **json.loads(raw))
+        requested = kwargs.get('noise_condition')
+        if requested and requested not in choice['conditions']:
+            raise ValueError(f'{requested} is outside the cutoff sweep')
+        kwargs['noise_conditions'] = [requested] if requested else choice['conditions']
+        kwargs['cutoff'] = choice
+        config = dict(config, only_folds=[choice['fold']])
+    output_dir = sweep_output(output_dir)
     return sweep_conditions(
         _run_one_condition, EXP_ID, data, config, output_dir, dataset_name,
         default_conditions=default_conditions(data), kwargs=kwargs,
@@ -1108,18 +1138,11 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
     condition = kwargs.get('noise_condition') or default_conditions(data)[0]
     levels = tuple(float(x) for x in _condition_levels(data, dataset_name,
                                                        condition))
+    cutoff = kwargs.get('cutoff')
+    model_inputs = MODEL_INPUTS if cutoff is None else (HYBRID_INPUT,)
+    if cutoff is not None:
+        levels = tuple(cutoff['levels'])
     knn_grp = dataset_knn_group(data, dataset_name)
-    # hetero_seen's noise SD follows each molecule's heavy-atom count, so that
-    # count has to reach the injector; every other kind ignores it. A dataset
-    # with no SMILES has no count, and the kind is skipped with the reason
-    # rather than raising inside every fold (as n38 did).
-    heavy_atoms = None
-    if condition == 'hetero_seen':
-        if data.get('smiles') is None:
-            print(f"  SKIPPED: {dataset_name} loads no SMILES, so there is no "
-                  f"heavy-atom count for hetero_seen to follow.")
-            return {'skipped': 'no_smiles', 'noise_condition': condition}
-        heavy_atoms = heavy_atom_counts(data['smiles'])
     smiles = data.get('smiles')
     has_smiles = smiles is not None and len(smiles) > 0
     n_molecules = len(set(smiles)) if has_smiles else len(labels)
@@ -1134,6 +1157,10 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                     for m in models}
 
     folds, n_folds = noise_outer_folds(data, config)
+    if cutoff is not None:
+        folds = [f for f in folds if f[0] == cutoff['fold']]
+        if len(folds) != 1:
+            raise ValueError('Requested cutoff fold conflicts with KIRBY_NOISE_ONLY_FOLDS')
     settings = n07.sweep_settings(dataset_name, n_molecules, has_smiles)
     ks = n07.sweep_ks()
     schemes = n07.sweep_schemes()
@@ -1190,9 +1217,9 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                    'schemes': list(schemes), 'screen_top': n07.screen_top(),
                    'levels': list(levels), 'draws': list(draws),
                    'n_folds': int(n_folds), 'models': list(models),
-                   'model_inputs': list(MODEL_INPUTS),
+                   'model_inputs': list(model_inputs),
                    'cleanups': sorted(CLEANUPS), 'flag_shares': list(FLAG_SHARES),
-                   'second_run': spec, 'condition': condition,
+                   'second_run': spec, 'condition': condition, 'cutoff': cutoff,
                    'passes': [[float(lv), int(dr)] for lv, dr in passes]}
     units = n07.FoldCheckpoint(output_dir, EXP_ID, dataset_name, file_cond,
                                tag='units', fingerprint=fingerprint)
@@ -1208,15 +1235,18 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
     print(f"  condition {condition}; levels {list(levels)} "
           f"({level_unit(condition, is_clf)}); {len(passes)} (level, draw) "
           f"passes; {n_folds} outer folds; models {models}; inputs "
-          f"{list(MODEL_INPUTS)}; {len(CLEANUPS)} cleanups; rows -> {sink.path}")
+          f"{list(model_inputs)}; {len(CLEANUPS)} cleanups; rows -> {sink.path}")
 
     for fold_i, train_idx, val_idx in folds:
         train_idx = np.asarray(train_idx)
         val_idx = np.asarray(val_idx)
         all_keys = [[int(fold_i), float(lv), int(dr), m, sp]
-                    for lv, dr in passes for m in models for sp in MODEL_INPUTS]
-        frec_old = fold_ckpt.get([int(fold_i)])
-        if frec_old is not None and all(_done(k) for k in all_keys):
+                    for lv, dr in passes for m in models for sp in model_inputs]
+        saved = {f'{lv:g}|{dr}': fold_ckpt.get([int(fold_i), float(lv), int(dr)])
+                 for lv, dr in passes}
+        frec_old = {'n_train': len(train_idx), 'n_val': len(val_idx),
+                    'passes': {k: v for k, v in saved.items() if v is not None}}
+        if all(_done(k) for k in all_keys):
             fold_records[str(fold_i)] = frec_old
             n_units_resumed += len(all_keys)
             print(f"  fold {fold_i}: every unit read back from {units.path}")
@@ -1225,28 +1255,8 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
               f"{len(val_idx)} held-out rows")
         noise_timing.set_context(fold=int(fold_i), level=None, draw=None,
                                  model=None, model_input=None)
-        try:
-            entries = fold_configurations(data, dataset_name, fold_i=fold_i,
-                                          train_idx=train_idx, n_folds=n_folds)
-        except Exception as exc:
-            print(f"    per-fold searches failed: {type(exc).__name__}: {exc}")
-            fold_records[str(fold_i)] = {'error': f'per-fold searches failed: '
-                                                  f'{type(exc).__name__}: {exc}'}
-            continue
-        frec = {'n_train': int(len(train_idx)), 'n_val': int(len(val_idx)),
-                'metric': metric_name, 'lower_is_better': bool(lower_is_better),
-                'selection_scope': 'fold_train_rows', 'models': {}}
-        for m in models:
-            entry = entries.get(m)
-            names = {}
-            if entry is not None:
-                if entry.get('base'):
-                    names['base_1'] = entry['base'][0]
-                if entry.get('hybrids'):
-                    names['hybrid'] = entry['hybrids'][0].get('label')
-            frec['models'][m] = configuration_record(entry, names)
+        frec = frec_old
         fold_records[str(fold_i)] = frec
-        fold_ckpt.put([int(fold_i)], frec)
 
         fold_ctx = cliff_stored = None
         if new_rules:
@@ -1267,9 +1277,9 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
         mc_tr = None if mcounts is None else np.asarray(mcounts)[train_idx]
 
         for level, draw in passes:
-            todo = [(m, sp) for m in models for sp in MODEL_INPUTS
+            todo = [(m, sp) for m in models for sp in model_inputs
                     if not _done([int(fold_i), float(level), int(draw), m, sp])]
-            n_units_resumed += len(models) * len(MODEL_INPUTS) - len(todo)
+            n_units_resumed += len(models) * len(model_inputs) - len(todo)
             if not todo:
                 continue
             noise_timing.set_context(level=float(level), draw=int(draw),
@@ -1277,13 +1287,17 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
             try:
                 y0, cmask, prov = inject_condition(
                     data, dataset_name, condition, level, draw,
-                    train_idx=train_idx, groups=noise_groups,
-                    heavy_atoms=heavy_atoms)
+                    train_idx=train_idx, groups=noise_groups)
                 provenance.setdefault(f'level={level:g}|draw={draw}',
                                       convert_numpy(prov))
             except Exception as exc:
                 errors.add(f'inject|level={level:g}', exc)
                 continue
+            entries, reps = pass_configurations(
+                data, dataset_name, fold_i, train_idx, n_folds, y0)
+            selection = {m: configuration_record(entries.get(m)) for m in models}
+            frec['passes'][f'{level:g}|{draw}'] = selection
+            fold_ckpt.put([int(fold_i), float(level), int(draw)], selection)
             y0 = np.asarray(y0)
             cmask = None if cmask is None else np.asarray(cmask, dtype=bool)
             cliff_train = rand_train = None
@@ -1349,9 +1363,9 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                 noise_timing.set_context(model=m, model_input=None)
                 try:
                     ins, ins_unavail, _names = fold_model_inputs(
-                        data, dataset_name, m, entry, train_idx=train_idx,
+                        dict(data, reps=reps), dataset_name, m, entry, train_idx=train_idx,
                         val_idx=val_idx, y_train=y0, factory=factories[m],
-                        metric=metric, spaces=MODEL_INPUTS)
+                        metric=metric, spaces=model_inputs)
                     with noise_timing.timed('neighbour_spaces'):
                         sp_tr, sp_va, sp_unavail = n07.fold_similarity_spaces(
                             dataset_name, list(settings), model_input_tr=None,
@@ -1397,6 +1411,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                         learner_factories=factories,
                         errors=errors, unavailable=unavailable, counts=counts,
                         fold_similarity=None)
+                    u.cutoff = cutoff
                     u.cmask = cmask
                     u.detection = {}
                     # the detector spaces: the model's own, and the hybrid
@@ -1489,7 +1504,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
         'folds_run': [int(f) for f, _t, _v in folds],
         'models': models, 'models_decided': decided,
         'models_without_sample_weight': [m for m in models if not takes_weight[m]],
-        'model_inputs': list(MODEL_INPUTS),
+        'model_inputs': list(model_inputs), 'cutoff_sweep': cutoff,
         'chains': {'1': 'model on base_1, detector in the same (dspace=own)',
                    '2': 'model on base_1, detector in the first hybrid (dspace=hybrid)',
                    '3': 'model on the first hybrid, detector in the same '

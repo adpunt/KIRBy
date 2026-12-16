@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from collections import defaultdict
 from pathlib import Path
 
@@ -35,14 +36,10 @@ SERVER_PATH = '/data/stat-ecr/scat9264/cliff_tbd2/scores.jsonl'
 #: Taken from the names hybrid_metric_scores writes, not from simeval, so this
 #: script needs no import of the experiment code and runs on a login node.
 ACTIVITY_METRICS = {
-    'knn_rho': 'Spearman rho, higher is better',
     'knn_neg_rmse': 'minus RMSE in label units, higher is better',
     'modi': 'MODI, higher is better',
-    'patterson': 'Patterson index, higher is better',
-    'cliff_auroc': 'AUROC, higher is better',
     'violation_neg': 'minus the violation rate, higher is better',
     'bedroc': 'BEDROC, higher is better',
-    'diag_ecfp_agreement': 'agreement with ECFP4, higher is better',
 }
 
 #: The two numbers that read injected noise. These carry a noise condition, a
@@ -129,7 +126,7 @@ def best_by_coefficient(rows, metric, noise=False):
         if (r.get('noise_condition') is None) is noise:
             continue
         v = r.get(metric)
-        if v is None or not isinstance(v, (int, float)):
+        if not isinstance(v, (int, float)) or not math.isfinite(v):
             continue
         # A noise number that does not exist is written with its own
         # ..._defined flag set false, so it is dropped rather than read as a
@@ -223,7 +220,15 @@ def main():
     if args.coverage_only:
         return 0
     print_metric_tables(rows, ACTIVITY_METRICS, noise=False)
-    print_metric_tables(rows, NOISE_METRICS, noise=True)
+    print('Diagnostics by dataset, fold, representation and coefficient')
+    for r in rows:
+        key = [r.get(k) for k in ('dataset', 'fold', 'hybrid', 'coefficient')]
+        if r.get('noise_condition') is None:
+            print(*key, 'ECFP4 agreement', r.get('diag_ecfp_agreement'),
+                  'cliff AUROC', r.get('cliff_auroc'))
+        for record in r.get('recovery_percent', []):
+            print(*key, r['noise_condition'], r['noise_level'], r['repetition'],
+                  json.dumps(record, sort_keys=True))
     print_refused(path)
     return 0
 

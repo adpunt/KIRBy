@@ -47,7 +47,7 @@ A similarity setting is three choices:
 
 THE KNN RECORD (tests/experiments/framework/KNN_SEARCH_SPACE_RECORD.md,
 Adelaide 2026-10-05) decides what is swept, per dataset group (knn_group):
-  full_knn (5000 molecules or fewer): base_1, base_2, both augmented spaces,
+  full_knn (5000 molecules or fewer): base_1 and its augmentation,
       the four hybrid spaces x manhattan, cosine, minkowski_p0.5; plus
       tanimoto_ecfp4 (only with SMILES) and forest_proximity = 26 settings.
   fast_knn (more than 5000): base_1, base_1_aug_uncapped, the four hybrid
@@ -133,8 +133,27 @@ AUG_SPACES = tuple(f'base_{i}_aug_{st}' for i in (1, 2)
 # the predictive family's 'general2' and 'distance1' slots when the predictive
 # space is called 'hybrid'; n42 already fitted models on 'hybrid__distance1'
 # through fold_similarity_spaces(extra_spaces=...).
+def hybrid_roles(raw):
+    """Read the role of each restricted hybrid for one dataset."""
+    import json
+    roles = json.loads(raw)
+    if not isinstance(roles, dict) or len(roles) != 3 or (
+            'hybrid_bits__similarity' not in roles or
+            sum(k.startswith('hybrid_counts__') for k in roles) != 2):
+        raise ValueError('Specify hybrid_bits__similarity and hybrid_counts__<model> for both models')
+    if not set(roles.values()) <= {'neighbors', 'configuration', 'both'}:
+        raise ValueError('Hybrid roles must be neighbors, configuration or both')
+    return roles
+
+
+_role_input = os.environ.get('KIRBY_NOISE_HYBRID_ROLES')
+RESTRICTED_ROLES = hybrid_roles(_role_input) if _role_input else {}
+RESTRICTED_INPUTS = tuple(k for k, role in RESTRICTED_ROLES.items() if role != 'neighbors')
+RESTRICTED_NEIGHBORS = tuple(k for k, role in RESTRICTED_ROLES.items() if role != 'configuration')
+
+
 HYBRID_SPACES = ('hybrid', 'hybrid__general2', 'hybrid_similarity',
-                 'hybrid__distance1')
+                 'hybrid__distance1') + RESTRICTED_NEIGHBORS
 FEATURE_SPACES = ('base_1', 'base_2') + AUG_SPACES + HYBRID_SPACES
 TANIMOTO_SPACE = 'tanimoto_ecfp4'
 FOREST_SPACE = 'forest_proximity'
@@ -208,8 +227,7 @@ FAST_KNN_DATASETS = frozenset({
     'gb_human_enhancers_cohn'})
 
 GROUP_SPACES = {
-    'full_knn': ('base_1', 'base_2', 'base_1_aug_uncapped',
-                 'base_2_aug_uncapped') + HYBRID_SPACES
+    'full_knn': ('base_1', 'base_1_aug_uncapped') + HYBRID_SPACES
                 + (TANIMOTO_SPACE, FOREST_SPACE),
     'fast_knn': ('base_1', 'base_1_aug_uncapped') + HYBRID_SPACES
                 + (FOREST_SPACE,),

@@ -114,7 +114,7 @@ from experiments._shared import (
 )
 from experiments.decided_grid import decided_models, decided_search, is_decided
 from experiments.similarity.similarity_helpers import (
-    sim_outer_folds, fold_spread_note, knn_axes, scale_fold, knn_lists,
+    experiment_folds, sim_outer_folds, fold_spread_note, knn_axes, scale_fold, knn_lists,
     knn_sweep, fold_similarity_selection, build_fold_entry, entry_record,
 )
 from kirby.hybrid import compute_feature_importance, SVRScaledTarget
@@ -786,6 +786,13 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     print("EXPERIMENT S10: IMPORTANCE WEIGHTS FOR DOWNSTREAM TASKS")
     print("=" * 70)
 
+    if os.getenv('KIRBY_PAPER3') == '1':
+        if os.getenv('KIRBY_S10_WEIGHT_CONVENTION') not in ('mean1', 'sum1', 'raw'):
+            raise ValueError('Set KIRBY_S10_WEIGHT_CONVENTION to mean1, sum1 or raw')
+        from kirby.similarity.preprocessing import importance_exponent_override
+        exponent = importance_exponent_override()
+        if exponent is None or not np.isfinite(exponent):
+            raise ValueError('Set KIRBY_IMPORTANCE_EXPONENT')
     if kwargs.get('budget') is not None:
         print(f"  --budget {kwargs['budget']} is ignored: each hybrid is built "
               f"at the decided budgets of the search it came from")
@@ -867,6 +874,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                      version=CHECKPOINT_VERSION,
                      knn_axes={k: v for k, v in axes.items() if k != 'source'},
                      single_importance=imp_method,
+                     importance_exponent=os.getenv('KIRBY_IMPORTANCE_EXPONENT'),
                      weight_convention=_weight_convention(),
                      gp_normalize_y=_gp_normalize_y(),
                      gp_lengthscale_starts=_gp_lengthscale_starts(),
@@ -875,7 +883,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                      qrasar_screen_top=_qrasar_screen_top()))
 
     t_total = time.time()
-    for fold_i, (train_idx, val_idx) in enumerate(folds):
+    for fold_i, (train_idx, val_idx) in enumerate(experiment_folds(folds)):
         print(f"\n  Fold {fold_i} ({len(train_idx)} training rows, "
               f"{len(val_idx)} held-out rows)")
         results['per_fold'][fold_i] = _run_fold(
@@ -900,16 +908,21 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         'gp_lengthscale_starts': _gp_lengthscale_starts(),
         'gp_normalize_y': _gp_normalize_y(),
         'gp_kernel_largest_prediction_difference': _gp_kernel_equivalence(),
-        'open': ('the power and the rescale of the importance weights are '
-                 'open (handoff 2.10); left as they were'),
         'basis': (
             'Features are scaled with FeatureScaler on the training rows, '
             'then multiplied by the importance raised to importance_exponent '
             'and rescaled by weight_convention (mean1: divided by the mean '
-            'weight; sum1: by the sum).'),
+            'weight, sum1 by the sum, raw without rescaling).'),
     }
 
     print(f"\n  Total elapsed: {time.time() - t_total:.1f}s")
+    if os.getenv('KIRBY_PAPER3') == '1':
+        results['gp_diagnostic'] = _gp_diagnostic(results['per_fold'], dataset_name)
+        results['tasks'].remove('weighted_gp')
+        for widths in results['summary'].values():
+            for block in widths.values():
+                block.pop('weighted_gp', None)
+        print(results['gp_diagnostic'])
     _print_summary(results['summary'], metric_name)
 
     # The saved config says what ran: the decided grid of each search kind,
@@ -940,6 +953,21 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         's10_importance_downstream', dataset_name, data, config, results,
         primary_metric=metric_name, lower_is_better=lower_is_better,
     )
+
+
+def _gp_diagnostic(per_fold, dataset):
+    """Count weighted fits once per actual fit, excluding duplicate summaries."""
+    fits = []
+    for fold in per_fold.values():
+        for space in fold['arms'].values():
+            for width in space['widths'].values():
+                gp = width.get('tasks', {}).get('weighted_gp', {})
+                for result in gp.values():
+                    if isinstance(result, dict) and result.get('importance_weighted_fit'):
+                        fits.append(result['importance_weighted_fit'])
+    return {'dataset': dataset, 'reported': False, 'kernel_model': 'weighted_svr',
+            'weighted_fits': len(fits),
+            'weighted_at_length_scale_bound': sum(f['at_bound'] for f in fits)}
 
 
 def _fold_arms(sel, rec, models, dataset_name):

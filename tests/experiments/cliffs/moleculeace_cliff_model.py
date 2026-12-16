@@ -78,7 +78,7 @@ BASELINE_RULES = ('n01', 'moleculeace')
 #: The classifiers fitted. Both are in the suite's own registry; the point of
 #: two is that a number from one alone cannot be told from a property of that
 #: model.
-MODELS = ('rf', 'lightgbm')
+MODELS = ('rf', 'lightgbm', 'svm')
 
 
 def _scores(y_true, y_prob):
@@ -162,7 +162,13 @@ def run_target(name, reps_wanted=None, verbose=True):
                 'representation': 'ecfp4 at 2048 bits, computed here',
                 **_scores(y_va, np.asarray(mask, dtype=float)[val_idx])})
 
-        for rep_name, X in reps.items():
+        hybrids, refused = MA.hybrids_for(
+            reps, y, groups, name, train_idx, fold_i,
+            S.values('hybrid_feature_kinds'), verbose=verbose)
+        errors.update({f'fold{fold_i}|{key}': why for key, why in refused.items()})
+        for rep_name, X in {**reps, **hybrids}.items():
+            if rep_name.startswith('base_'):
+                continue
             for model in MODELS:
                 try:
                     factory = get_model_factories(
@@ -206,7 +212,15 @@ def run_target(name, reps_wanted=None, verbose=True):
                          f"{rule['matthews_correlation']:.4f}")
             print(line, flush=True)
 
-    return {'target': name, 'n_molecules': int(len(y)),
+    scores = {}
+    for row in rows:
+        if row['arm'] == 'trained_model':
+            scores.setdefault((row['model'], row['representation']), []).append(
+                row['matthews_correlation'])
+    complete = [dict(model=m, representation=r, matthews_correlation=float(np.median(v)))
+                for (m, r), v in scores.items() if len(v) == len(folds)]
+    best = max(complete, key=lambda x: x['matthews_correlation'], default=None)
+    return {'target': name, 'best': best, 'n_molecules': int(len(y)),
             'n_cliff_molecules_moleculeace': int(theirs.sum()),
             'pct_cliff_molecules_moleculeace': (
                 100.0 * float(theirs.sum()) / len(y) if len(y) else 0.0),

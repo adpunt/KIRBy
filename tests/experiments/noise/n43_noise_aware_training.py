@@ -101,9 +101,7 @@ them). Fitting the decided models on searches of their own, run on the damaged
 labels, is the other option; it is not built.
 
 THE LOOPS, outermost first: condition (noise_helpers.sweep_conditions: the
-decided kinds of conditions_for_task left after the 2026-11-04 cuts, plus
-hetero_seen, whose level is a share of the model's own out-of-fold error
-(MODEL_ERROR_CONDITIONS) on a regression set, and whose levels are n40's), fold (noise_outer_folds, all 5:
+noise conditions after the cuts), fold (noise_outer_folds, all 5:
 author 2026-10-30), level (0 first, always run), draw (3 per non-zero level,
 1 under censoring; level 0 once), feature space, method. One unit is one
 (fold, level, draw); each finished unit is written to the .units checkpoint
@@ -149,11 +147,12 @@ from experiments._shared import (
 )
 from experiments.decided_grid import decided_models
 from experiments.dataset_policy import noise_groups_for
+from experiments.noise.noise_helpers import pass_configurations, paper3_layout
+from experiments.noise.similarity_space import RESTRICTED_INPUTS
 from experiments.noise.noise_helpers import (
     sweep_conditions, conditions_for_task, noise_outer_folds, fold_spread,
     PAPER3_CUT_CONDITIONS, without_paper3_cuts, runs_level0,
     fold_model_inputs, configuration_record, decided_levels,
-    heavy_atom_counts,
     inject_condition, level_unit, draws_for, detection_scores,
     dataset_knn_group, CLEAN_BASE_DATASETS,
 )
@@ -172,6 +171,7 @@ from experiments.noise.d_vs_dprime import make_row, _all_scores
 
 EXP_ID = 'n43_noise_aware_training'
 RESULT_LAYOUT = 'na_2026-11-02'
+RESULT_LAYOUT += paper3_layout(EXP_ID)
 
 NOISE_DRAWS = (0, 1, 2)
 
@@ -180,9 +180,9 @@ NOISE_DRAWS = (0, 1, 2)
 # 2026-12-01, "let's add second hybrid to that list, for everything.
 # Considering those were the results". weighted_hybrid is still open
 # (PAPER_3_NOISE_EXPERIMENTS.md section 3).
-FIT_SPACES = tuple(s for s in n09.FIT_SPACES if s != 'base_2')
+FIT_SPACES = tuple(s for s in n09.FIT_SPACES if s != 'base_2') + RESTRICTED_INPUTS
 WEIGHTED_SPACE = n09.WEIGHTED_SPACE
-FEATURE_SPACES = tuple(s for s in n09.ALL_SPACES if s != 'base_2')
+FEATURE_SPACES = tuple(s for s in n09.ALL_SPACES if s != 'base_2') + RESTRICTED_INPUTS
 
 # The lnl methods trained as published here (handoff 4.1, "Runs as" NA; 9.6
 # for multistage_cleaning). n09 trains every one with the network.
@@ -778,22 +778,11 @@ def _n40_neighbours(fsim, host, sim_settings, sim_ks):
 # the run
 # ---------------------------------------------------------------------------
 
-# The kind whose level is a share of the model's own out-of-fold error rather
-# than a share of the label spread: hetero_seen gives each molecule a noise SD
-# that grows with its heavy-atom count. Adelaide, 2026-11-04: "Keep hetero_seen";
-# the other kinds sized this way were cut. Levels come from
-# n40._condition_levels, which reads noise_helpers.relative_levels: 0, 0.1, 0.3
-# and 1.0 times the out-of-fold mean squared error.
-MODEL_ERROR_CONDITIONS = ('hetero_seen',)
+MODEL_ERROR_CONDITIONS = ()
 
 
 def default_conditions(data):
-    """The decided kinds left after the 2026-11-04 cuts; on a regression set
-    hetero_seen (MODEL_ERROR_CONDITIONS) as well."""
-    conds = without_paper3_cuts(conditions_for_task(data))
-    if data.get('task_type') != 'classification':
-        conds += [c for c in MODEL_ERROR_CONDITIONS if c not in conds]
-    return conds
+    return without_paper3_cuts(conditions_for_task(data))
 
 
 def run(data, config, output_dir, dataset_name, **kwargs):
@@ -817,22 +806,8 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
     metric = get_domain_metric(data)
     metric_name, _fn, lower_is_better = metric
     condition = kwargs.get('noise_condition') or default_conditions(data)[0]
-    levels = (tuple(float(x) for x in decided_levels(data, dataset_name, condition))
-              if is_clf else
-              tuple(float(x) for x in n40._condition_levels(data, dataset_name,
-                                                            condition)))
+    levels = tuple(float(x) for x in decided_levels(data, dataset_name, condition))
     classes_ = np.unique(labels) if is_clf else None
-    # hetero_seen's noise SD follows each molecule's heavy-atom count, so that
-    # count has to reach the injector; every other kind ignores it. A dataset
-    # with no SMILES has no count, and the kind is skipped with the reason
-    # rather than raising inside every fold (as n38 did).
-    heavy_atoms = None
-    if condition == 'hetero_seen':
-        if data.get('smiles') is None:
-            print(f"  SKIPPED: {dataset_name} loads no SMILES, so there is no "
-                  f"heavy-atom count for hetero_seen to follow.")
-            return {'skipped': 'no_smiles', 'noise_condition': condition}
-        heavy_atoms = heavy_atom_counts(data['smiles'])
 
     # The models of n33 and n40 (regression only): the dataset's two decided
     # models; n33 leaves knn out. A caller's `models` can only narrow them.
@@ -885,6 +860,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
     fingerprint = {'layout': RESULT_LAYOUT,
                    'input': input_fingerprint(data, config),
                    'levels': list(levels), 'draws': list(draws),
+                   'feature_spaces': list(FEATURE_SPACES),
                    'n_folds': int(n_folds), 'lnl_methods': lnl_methods,
                    'n33_models': n33_models, 'n40_models': n40_models,
                    'swaps': sorted(swaps), 'settings': [s.name for s in sim_settings],
@@ -921,8 +897,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
             try:
                 y0, cmask, prov = inject_condition(
                     data, dataset_name, condition, level, draw,
-                    train_idx=train_idx, groups=noise_groups,
-                    heavy_atoms=heavy_atoms)
+                    train_idx=train_idx, groups=noise_groups)
                 provenance.setdefault(f'level={level:g}|draw={draw}',
                                       convert_numpy(prov))
             except Exception as exc:
@@ -949,8 +924,11 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
             def _factory(fold_i=fold_i):
                 return n09._BaselineDNN(random_state=42 + int(fold_i),
                                         is_clf=is_clf, classes_=classes_)
+            selections, pass_reps = pass_configurations(
+                data, dataset_name, fold_i, train_idx, n_folds, y0,
+                search=bool(n40_models and sim_settings))
             spaces, unav, names = fold_model_inputs(
-                data, dataset_name, LNL_MODEL, entry, train_idx=train_idx,
+                dict(data, reps=pass_reps), dataset_name, LNL_MODEL, entry, train_idx=train_idx,
                 val_idx=val_idx, y_train=y0, factory=_factory, metric=metric,
                 spaces=FIT_SPACES)
             unav = dict(unav)
@@ -981,10 +959,16 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
             if n40_models and sim_settings:
                 try:
                     recipes = dict(entry.get('recipes') or {})
-                    nb_rec, _nb_unav, _nb_src = n09._neighbour_recipes(
-                        data, dataset_name, fold_i=fold_i,
-                        train_idx=train_idx, n_folds=n_folds)
-                    recipes.update(nb_rec)
+                    for name in ('hybrid__distance1', 'hybrid_similarity'):
+                        order = list(selections)
+                        if name == 'hybrid__distance1':
+                            order = ([n09.BASE_RANK_MODEL] if n09.BASE_RANK_MODEL in selections
+                                     else list(decided))
+                        for model in order:
+                            selected = (selections.get(model) or {}).get('recipes') or {}
+                            if name in selected:
+                                recipes[name] = selected[name]
+                                break
                     fsim = n32.fold_similarity(
                         dataset_name, data, reps=data['reps'],
                         train_idx=train_idx, val_idx=val_idx, y_train=y0,
@@ -994,6 +978,11 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                         recipe_for_space_by_model={host: recipes},
                         model_factories=factories, metric=metric,
                         task_type=task_type)
+                    from experiments.noise.similarity_space import RESTRICTED_NEIGHBORS
+                    for sp in RESTRICTED_NEIGHBORS:
+                        if sp in pass_reps:
+                            pair = n07._scale_pair(pass_reps[sp][train_idx], pass_reps[sp][val_idx])
+                            fsim._spaces[(host, sp)] = (*pair, None)
                     for sp in FIT_SPACES:
                         if sp in spaces:
                             fsim._spaces[(host, sp)] = (spaces[sp][0],

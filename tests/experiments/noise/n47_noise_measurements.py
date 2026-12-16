@@ -109,6 +109,8 @@ from experiments._shared import (
 )
 from experiments.decided_grid import decided_models
 from experiments.dataset_policy import noise_groups_for
+from experiments.noise.noise_helpers import pass_configurations, paper3_layout
+from experiments.noise.similarity_space import RESTRICTED_INPUTS
 from experiments.noise.noise_helpers import (
     sweep_conditions, conditions_for_task, noise_outer_folds, fold_spread,
     PAPER3_CUT_CONDITIONS, without_paper3_cuts,
@@ -125,10 +127,11 @@ from experiments.noise.d_vs_dprime import score_d_dprime, rows_for
 
 # Without base_2. Adelaide, 2026-11-04: "okay then the cut to all". Whether
 # hybrid__general2 stays is open (PAPER_3_NOISE_EXPERIMENTS.md section 3).
-CONFIGURATION_SPACES = tuple(s for s in _ALL_SPACES if s != 'base_2')
+CONFIGURATION_SPACES = tuple(s for s in _ALL_SPACES if s != 'base_2') + RESTRICTED_INPUTS
 EXP_ID = 'n47_noise_measurements'
 RUN_ID = 'n47'
 RESULT_LAYOUT = 'n47_2026-11-02'
+RESULT_LAYOUT += paper3_layout(EXP_ID)
 CLEAN_SUFFIX = 'labels_as_delivered'
 
 # c10's noise seed (c10.run noise_seed=42) and n27's (inject_condition's
@@ -1116,16 +1119,15 @@ def run_labels_as_delivered(data, config, output_dir, dataset_name, **kwargs):
             entries = None
             if len(train_idx) <= n37.MAX_PAIR_ROWS or got27 is None:
                 try:
-                    entries = fold_configurations(
-                        data, dataset_name, fold_i=fold_i, train_idx=train_idx,
-                        n_folds=n_folds)
+                    entries, pass_reps = pass_configurations(
+                        data, dataset_name, fold_i, train_idx, n_folds, labels[train_idx])
                 except Exception as exc:
                     why = f'per-fold searches failed: {type(exc).__name__}: {exc}'
                     errors[f'{fkey}|fold_configurations'] = why
                     print(f"      {why}")
             if entries is not None and got37 is None:
                 frec, oof, errs = noise_budget_fold(
-                    data, dataset_name, sink, fold_i=fold_i,
+                    dict(data, reps=pass_reps), dataset_name, sink, fold_i=fold_i,
                     train_idx=train_idx, val_idx=val_idx, entries=entries,
                     models=models, factories=factories, metric=metric,
                     task_type=task_type, est_reps=est_reps,
@@ -1134,7 +1136,7 @@ def run_labels_as_delivered(data, config, output_dir, dataset_name, **kwargs):
                 got37 = {'frec': frec, 'oof': oof, 'errors': errs}
                 units.put(['n37', int(fold_i)], got37)
             if entries is not None and got27 is None:
-                got27 = _n27_fold(data, dataset_name, sink, fold_i=fold_i,
+                got27 = _n27_fold(dict(data, reps=pass_reps), dataset_name, sink, fold_i=fold_i,
                                   train_idx=train_idx, val_idx=val_idx,
                                   entries=entries, models=models,
                                   factories=factories, metric=metric,
@@ -1288,7 +1290,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
     if task_type != 'regression':
         # c10, n16 and n27 are each regression only, by their own guards.
         return {'experiment': EXP_ID, 'noise_condition': condition,
-                'skipped': True, 'reason': 'regression_only',
+                'result_layout': RESULT_LAYOUT, 'skipped': True, 'reason': 'regression_only',
                 'task_type': task_type}
     labels = np.asarray(data['labels'], dtype=float)
     metric = get_domain_metric(data)
@@ -1314,7 +1316,8 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                    'input': input_fingerprint(data, config),
                    'condition': condition, 'levels': list(levels),
                    'draws': list(draws), 'n_folds': int(n_folds),
-                   'models': list(models), 'noise_seed': NOISE_SEED}
+                   'models': list(models), 'noise_seed': NOISE_SEED,
+                   'configuration_spaces': list(CONFIGURATION_SPACES)}
     units = n07.FoldCheckpoint(output_dir, EXP_ID, dataset_name, file_cond,
                                tag='units', fingerprint=fingerprint)
     print(f"  condition {condition}; levels {list(levels)} "
@@ -1354,6 +1357,8 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
             except Exception as exc:
                 errors[f'f{fold_i}|inject|{lv:g}|d{d}'] = f'{type(exc).__name__}: {exc}'
                 continue
+            entries, pass_reps = pass_configurations(
+                data, dataset_name, fold_i, tr, n_folds, y_tr)
             y_tr = np.asarray(y_tr, dtype=float)
             for m in models:
                 key = ['score', int(fold_i), m, float(lv), int(d)]
@@ -1365,7 +1370,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                         continue
                     try:
                         ins, unav, names = fold_model_inputs(
-                            data, dataset_name, m, entry, train_idx=tr,
+                            dict(data, reps=pass_reps), dataset_name, m, entry, train_idx=tr,
                             val_idx=va, y_train=y_tr, factory=factories[m],
                             metric=metric, spaces=CONFIGURATION_SPACES)
                         noise_timing.set_context(fold=int(fold_i), level=float(lv),
@@ -1539,6 +1544,8 @@ def _clean_file_on_disk(output_dir, dataset_name, fingerprint):
         with open(dest) as fh:
             prev = json.load(fh)
     except (ValueError, OSError):
+        return None
+    if paper3_layout(EXP_ID) and prev.get('result_layout') != RESULT_LAYOUT:
         return None
     if experiment_result_is_empty(prev, classify_unmarked=True):
         return None

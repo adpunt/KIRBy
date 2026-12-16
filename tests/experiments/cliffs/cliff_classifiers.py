@@ -21,8 +21,7 @@ for every published detail are in thesis_provenance/LITERATURE_SEARCH_TBD7_2026-
                  pairs each have two substituents and no source read says how to compare two
                  unordered sets of two, so the substituent half here is the average of the two
                  matchings, which keeps the kernel symmetric and independent of the order the
-                 pair was stored in. A Tanimoto kernel has no gamma, so the penalty C is the
-                 only setting, chosen by inner cross-validation as the published work does.
+                 pair was stored in. The support vector machine runs without tuning.
                  This was the strongest method over 100 activity classes (Tamura, Miyao and
                  Bajorath 2023), by small margins over eight others.
 
@@ -70,10 +69,6 @@ PAIR_INPUTS = ('sum_absdiff', 'concat', 'absdiff')
 #: Bajorath compared: a nearest-neighbour classifier, tree ensembles, a kernel method and a
 #: neural network.
 PAIR_VECTOR_MODELS = ('knn', 'rf', 'lightgbm', 'xgboost', 'svm', 'dnn')
-
-#: The penalty the support vector machine's inner cross-validation chooses from. The published
-#: work selects C in inner folds and states no value, so this is a decade either side of 1.
-C_GRID = (0.01, 0.1, 1.0, 10.0, 100.0)
 
 #: Bits in the Morgan fingerprint of a core or a substituent fragment.
 FRAGMENT_BITS = 2048
@@ -181,48 +176,19 @@ def pair_vectors(X, pairs, how, order_key=None):
 # The three fitted classifiers
 # ---------------------------------------------------------------------------
 
-def fit_mmp_kernel_svm(train, test, y_train, n_inner=3, seed=42):
-    """A support vector machine on the matched molecular pair kernel.
-
-    `train` and `test` are each a dict of the four fingerprint blocks for those pairs:
-    `core`, `sub_i`, `sub_j`. C is chosen by inner cross-validation over C_GRID on the
-    training pairs, scored by Matthews correlation, as the published work selects C in inner
-    folds.
-
-    Returns (scores_on_test, chosen_C). `scores_on_test` is the decision function, higher
-    meaning more cliff-like.
-    """
-    from sklearn.model_selection import StratifiedKFold
-    from sklearn.metrics import matthews_corrcoef
+def fit_mmp_kernel_svm(train, test, y_train):
+    """Untuned support vector machine on the matched molecular pair kernel."""
     from sklearn.svm import SVC
 
     y_train = np.asarray(y_train, dtype=int)
     gram = mmp_kernel(train['core'], train['sub_i'], train['sub_j'],
                       train['core'], train['sub_i'], train['sub_j'])
 
-    best_c, best_score = C_GRID[0], -2.0
-    if len(set(y_train.tolist())) > 1 and len(y_train) >= 2 * n_inner:
-        folds = list(StratifiedKFold(n_splits=n_inner, shuffle=True,
-                                     random_state=seed).split(gram, y_train))
-        for c in C_GRID:
-            got = []
-            for inner_train, inner_test in folds:
-                if len(set(y_train[inner_train].tolist())) < 2:
-                    continue
-                model = SVC(C=c, kernel='precomputed',
-                            class_weight='balanced')
-                model.fit(gram[np.ix_(inner_train, inner_train)],
-                          y_train[inner_train])
-                pred = model.predict(gram[np.ix_(inner_test, inner_train)])
-                got.append(matthews_corrcoef(y_train[inner_test], pred))
-            if got and float(np.mean(got)) > best_score:
-                best_score, best_c = float(np.mean(got)), c
-
-    model = SVC(C=best_c, kernel='precomputed', class_weight='balanced')
+    model = SVC(kernel='precomputed', class_weight='balanced')
     model.fit(gram, y_train)
     cross = mmp_kernel(test['core'], test['sub_i'], test['sub_j'],
                        train['core'], train['sub_i'], train['sub_j'])
-    return model.decision_function(cross), best_c
+    return model.decision_function(cross), model.C
 
 
 def fit_pair_vector_model(name, X_train, y_train, X_test, n_samples=None):

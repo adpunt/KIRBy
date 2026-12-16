@@ -89,7 +89,7 @@ def _gap_points(stored):
     return out
 
 
-def _coefficient_points(stored, reps_available, kinds, dataset_name=''):
+def _coefficient_points(stored, reps_available, kinds, dataset_name='', n_molecules=0):
     """Her first and second ways of calling a pair similar.
 
     One entry is (similarity criterion for cliff_sets, record). The cross
@@ -98,7 +98,6 @@ def _coefficient_points(stored, reps_available, kinds, dataset_name=''):
     share of pairs in every case, which is her option 2 and the only form of
     an unbounded coefficient that carries across representations.
     """
-    coefficients = S.values('coefficients', stored)
     reps = S.representations_for(dataset_name, reps_available, stored)
     fixed = S.values('similarity_cutoffs', stored)
     shares = S.values('pair_shares', stored)
@@ -109,8 +108,8 @@ def _coefficient_points(stored, reps_available, kinds, dataset_name=''):
         kind = kinds.get(rep)
         if kind is None:
             continue
-        is_hybrid = rep.startswith('hybrid_')
-        for coef in coefficients:
+        is_hybrid = rep == 'hybrid' or rep.startswith('hybrid_')
+        for coef in S.coefficients_for(stored, n_molecules, rep, kind):
             route = cr.COEFFICIENT_ROUTES[coef]
             if kind not in route['kinds']:
                 continue
@@ -152,7 +151,7 @@ def _moleculeace_points(stored, reps_available):
             'similarity_used_labels': False, 'her_label': 'TBD4',
             'source': 'van Tilborg, Alenicheva & Grisoni 2022, '
                       'J. Chem. Inf. Model. 62:5938'}))
-    hybrids = [r for r in reps_available if r.startswith('hybrid_')]
+    hybrids = [r for r in reps_available if r == 'hybrid' or r.startswith('hybrid_')]
     for rep in hybrids:
         for cut in S.values('hybrid_overlap_cutoffs', stored):
             fn = (lambda ctx, r=rep, c=float(cut):
@@ -183,6 +182,8 @@ def _moleculeace_points(stored, reps_available):
         for pct in S.values('pair_shares', stored):
             fn = (lambda ctx, r=rep, p=float(pct):
                   cr.sim_rep_overlap_top_pairs(ctx, r, 'tanimoto', pct=p))
+            fn.representation = rep
+            fn.coefficient = 'tanimoto'
             fn.label = f'moleculeace_one_score|{rep}|tanimoto|top{float(pct):g}pct'
             out.append((fn, {
                 'similarity_form': 'moleculeace_shape_with_one_overlap_share',
@@ -194,23 +195,18 @@ def _moleculeace_points(stored, reps_available):
 
 
 def _matched_pair_points(ctx):
-    """Her "mmpdb (one named chemical change)", where the loader ships a pair
-    list. Nothing is generated: cliff_rules.mmp_state records that mmpdb is not
-    installed and that the literature's restriction on how much of the
-    molecule may change is a parameter of its generation step, so it cannot be
-    recovered from a shipped list."""
+    """Use the supplied or generated matched pairs."""
     if not ctx.mmp_pairs:
         return []
     fn = cr.sim_mmp
     fn.label = 'matched_molecular_pairs'
     return [(fn, {'similarity_form': 'one_named_chemical_change',
                   'coefficient': None,
-                  'representation': "the loader's matched pair list",
+                  'representation': "matched pairs",
                   'cutoff_is_bounded': None, 'similarity_setting': None,
                   'similarity_used_labels': False,
                   'her_label': 'her mmpdb entry',
-                  'source': 'the loader; mmpdb is not installed, '
-                            'cliff_rules.mmp_state()'})]
+                  'source': 'dataset or mmpdb'})]
 
 
 def expand(ctx, stored=None, kinds=None, scope='per_fold',
@@ -228,8 +224,12 @@ def expand(ctx, stored=None, kinds=None, scope='per_fold',
     reps_available = sorted(ctx.reps)
 
     sims = (_coefficient_points(stored, reps_available, kinds,
-                                dataset_name=ctx.dataset_name or '')
-            + _moleculeace_points(stored, reps_available)
+                                dataset_name=ctx.dataset_name or '',
+                                n_molecules=getattr(ctx, 'dataset_size', ctx.n))
+            + _moleculeace_points(stored, [
+                r for r in S.representations_for(ctx.dataset_name, reps_available, stored)
+                if 'tanimoto' in S.coefficients_for(
+                    stored, getattr(ctx, 'dataset_size', ctx.n), r, kinds.get(r))])
             + _matched_pair_points(ctx))
     gaps = _gap_points(stored)
 
@@ -284,7 +284,7 @@ def _whole_pool_grid(dataset_name, tier='general'):
 def restricted_hybrids(data, dataset_name, *, train_idx, fold_i, n_folds,
                        kinds_wanted=('bits', 'bits+counts'), models=None,
                        objectives=('predictive', 'similarity'),
-                       verbose=True):
+                       verbose=True, condition_suffix=None, fixed_grid=None):
     """{representation name: (matrix over every row, provenance)}.
 
     Her two binary searches, 2026-11-04: "general tier, prediction objective,
@@ -338,7 +338,8 @@ def restricted_hybrids(data, dataset_name, *, train_idx, fold_i, n_folds,
                 f"'predictive' (her prediction objective) and 'similarity'.")
 
     built, refused = {}, {}
-    for kind in kinds_wanted:
+    reused = {}
+    for kind in sorted(kinds_wanted, key=lambda k: k != 'bits'):
       for objective in objectives:
         tag = '' if objective == 'predictive' else '__similarity'
         why = f'{kind}{tag}'
@@ -348,6 +349,13 @@ def restricted_hybrids(data, dataset_name, *, train_idx, fold_i, n_folds,
         except ValueError as exc:
             refused[why] = str(exc)
             continue
+        key = (tuple(inputs), objective)
+        if key in reused:
+            for name, (matrix, record) in reused[key].items():
+                alias = name.replace('hybrid_bits__', 'hybrid_counts__', 1)
+                built[alias] = matrix, dict(record, restriction=kind, reused=name)
+            continue
+        reused[key] = {}
         tr = {k: v[train_idx] for k, v in inputs.items()}
         full = dict(inputs)
         try:
@@ -364,7 +372,8 @@ def restricted_hybrids(data, dataset_name, *, train_idx, fold_i, n_folds,
                 # evaluators -- is the dataset's decided list, and
                 # KIRBY_SEARCH_SPACE and KIRBY_SEARCH_BUDGETS still apply,
                 # because decided_search reads them.
-                fixed_grid=_whole_pool_grid(dataset_name),
+                fixed_grid=fixed_grid or _whole_pool_grid(dataset_name),
+                condition_suffix=condition_suffix,
                 objective=(None if objective == 'predictive' else 'similarity'),
                 verbose=False)
         except Exception as exc:
@@ -443,10 +452,81 @@ def restricted_hybrids(data, dataset_name, *, train_idx, fold_i, n_folds,
                 'kind_expected': expected,
                 'n_features_assembled': int(X_all.shape[1]),
             })
+            reused[key][name] = built[name]
             if verbose:
                 print(f"    {name}: {X_all.shape[1]} features from "
                       f"{len(inputs)} representations, kind {expected}",
                       flush=True)
+    return built, refused
+
+
+def matched_pairs(smiles, labels):
+    """Generate matched pairs once, retaining the original molecule indices."""
+    import subprocess
+    text = ''.join(f'{smi} {i}\n' for i, smi in enumerate(smiles))
+    fragments = subprocess.run(
+        ['mmpdb', 'fragment', '--num-jobs', '1'], input=text,
+        stdout=subprocess.PIPE, check=True, text=True)
+    matches = subprocess.run(
+        ['mmpdb', 'index', '--out', 'csv'], input=fragments.stdout,
+        stdout=subprocess.PIPE, check=True, text=True)
+    pairs = set()
+    for line in matches.stdout.splitlines():
+        _, _, left, right, *_ = line.split('\t')
+        pairs.add(tuple(sorted((int(left), int(right)))))
+    return [(i, j, float(abs(labels[i] - labels[j]))) for i, j in sorted(pairs)]
+
+
+def fold_representations(data, dataset_name, train_idx, fold_i, n_folds,
+                         stored, verbose, condition_suffix=None):
+    from experiments._shared import (build_fold_hybrid, fold_hybrid_scoring_kwargs,
+                                     fold_neighbour_space_recipes, get_domain_metric,
+                                     get_model_factories)
+    from experiments.decided_grid import decided_models
+
+    reps, labels = data['reps'], np.asarray(data['labels']).ravel()
+    groups = data.get('groups')
+    task = data.get('task_type') or 'regression'
+    built, refused = restricted_hybrids(
+        data, dataset_name, train_idx=train_idx, fold_i=fold_i,
+        n_folds=n_folds, kinds_wanted=S.values('hybrid_feature_kinds', stored),
+        condition_suffix=condition_suffix, verbose=verbose)
+    wanted = S.values('representations', stored)
+    if wanted == 'all' or 'base_1' not in wanted:
+        return built, refused
+    models = [m for m in decided_models(dataset_name, 'general') if m != 'knn']
+    entries = fold_neighbour_space_recipes(
+        reps, labels, groups, train_idx=train_idx, fold_i=fold_i,
+        n_outer_folds=n_folds, dataset_name=dataset_name,
+        augmentations=data.get('augmentations'), task_type=task,
+        domain=data.get('domain'), condition_suffix=condition_suffix)
+    for model in models:
+        entry = entries.get(model)
+        if not entry:
+            refused[model] = 'no per-fold search'
+            continue
+        for rank, rep in enumerate(entry['base'][:2], 1):
+            built[f'base_{rank}__{model}'] = reps[rep], {'representation': rep}
+        if model != models[0]:
+            continue
+        _, metric_fn, lower = get_domain_metric(data)
+        for space in ('hybrid', 'hybrid__distance1'):
+            if space not in entry['recipes']:
+                refused[space] = entry['unavailable'][space]
+                continue
+            bp, condition = entry['recipes'][space]
+            downstream = 'knn' if space == 'hybrid__distance1' else model
+            factory = get_model_factories([downstream], task, len(labels))[downstream]
+            kwargs = fold_hybrid_scoring_kwargs(
+                bp, model=factory(), metric_fn=metric_fn, lower_is_better=lower)
+            def subset(values):
+                return {k: np.asarray(v)[train_idx] for k, v in values.items()}
+            aug = data.get('augmentations') if condition != 'none' else None
+            _, full, _ = build_fold_hybrid(
+                subset(reps), reps, labels[train_idx], bp,
+                augmentations_train=subset(aug) if aug else None, augmentations_val=aug,
+                groups=None if groups is None else np.asarray(groups)[train_idx], **kwargs)
+            built[space] = full, {'downstream_model': downstream}
     return built, refused
 
 
@@ -466,11 +546,11 @@ def context_for_fold(data, dataset_name, *, train_idx, fold_i, n_folds,
     labels = np.asarray(data['labels']).ravel()
     reps = {k: np.asarray(v, dtype=np.float64)
             for k, v in (data.get('reps') or {}).items()}
-    kinds_wanted = S.values('hybrid_feature_kinds', stored)
-
-    hybrids, refused = restricted_hybrids(
-        data, dataset_name, train_idx=train_idx, fold_i=fold_i,
-        n_folds=n_folds, kinds_wanted=kinds_wanted, verbose=verbose)
+    hybrids, refused = fold_representations(
+        data, dataset_name, train_idx, fold_i, n_folds, stored, verbose,
+        data.get('condition_suffix'))
+    if data.get('mmp_pairs') is None and data.get('smiles') is not None:
+        data['mmp_pairs'] = matched_pairs(data['smiles'], labels)
     for name, (X, _prov) in hybrids.items():
         reps[name] = X
 
@@ -489,6 +569,9 @@ def context_for_fold(data, dataset_name, *, train_idx, fold_i, n_folds,
         raise ValueError(
             f"definition_scope {scope!r} is not one of {S.DEFINITION_SCOPES}")
 
+    if isinstance(ctx.mmp_pairs, np.ndarray):
+        ctx.mmp_pairs = ctx.mmp_pairs.tolist()
+    ctx.dataset_size = len(labels)
     record = {
         'definition_scope': scope,
         'fold': int(fold_i),

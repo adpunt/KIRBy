@@ -65,6 +65,8 @@ DECISIONS.md. The check is made at every claim, so rebuilding the grid file
 releases the dataset with no ledger command. A NEW_DATASETS.md dataset joins
 the run with `ledger.py extend` once its loader and DATASET_REPS entry exist.
 """
+import hashlib
+import json
 import os
 import re
 import sys
@@ -141,7 +143,7 @@ META_DIR = 'meta_learner'
 # pause, just after fold 0 the queue gets shifted". paper3 runs the five noise-grid
 # experiments on fold 0 only; their other folds are this step's units, which start
 # only when no dataset has any other work a job could start. She cuts on the fold-0
-# results while that queue drains ("maybe when 60% of the results are in for fold 0").
+# results while the queue drains.
 NOISE_REST_STEP = 'paper3_noise_rest'
 NOISE_FIRST_FOLDS = (0,)
 # Steps that start only when no dataset has any other work a job could start
@@ -173,13 +175,20 @@ PAPER3_DATASETS = (
     'qm9', 'qm9_mu', 'qm9_alpha', 'herg_ki', 'herg_ic50', 'caco2', 'logd',
     'adme_rlm', 'adme_hlm', 'adme_mdr1', 'herg',
     'chembl_qsar_d2', 'chembl_qsar_fxa', 'chembl_qsar_mpro',
-    'flab_expression_koenig', 'flab_binding_koenig', 'ddg_combined',
+    'flab_expression_koenig', 'flab_binding_koenig',
+    # The two Adams scans (Adelaide, 2026-12-15: "why would you limit it to
+    # small molecule only? And can you see the list of the datasets? The
+    # outline is closer to the source of truth than the code"). They were in
+    # PAPER2_ONLY until 2026-12-16; PAPER_3_OUTLINE.md's dataset paragraph
+    # names them "added 2026-11-03", so Paper 3 runs on 30 datasets.
+    'flab_expression_adams', 'flab_binding_adams',
+    'ddg_combined',
     'abagym_EGFR', 'abagym_Ang2', 'ginkgo_titer', 'ginkgo_acsins',
     'ginkgo_colloidal', 'ginkgo_hic', 'cdr_flexibility_h3',
     'cdr_flexibility_l3', 'abcov_kd', 'tz_her2_binary', 'tz_her2_multiclass',
 )
 PAPER2_ONLY = (
-    'humanness_therapeutic', 'flab_expression_adams', 'flab_binding_adams',
+    'humanness_therapeutic',
     'nt_H3K27me3', 'nt_H3K4me3', 'nt_H3K9ac', 'nt_H3K9me3',
     'nt_promoter_tata', 'gb_human_enhancers_cohn',
     'buchwald_hartwig', 'bh_doyle_plates',
@@ -197,13 +206,23 @@ PAPER2_EXPERIMENTS = {
     # meta_learner_own_hybrids.py, one unit per outer fold.
     'meta_learner': None,
 }
-# PAPER_3_OUTLINE.md "Experiments to run" (line 311), plus the noise
-# experiments of HANDOFF_NOISE_RESTRUCTURE.md (in git history): n43-n47, n15, n20, n36
-# (noise_helpers.SINGLE_DATASET_EXPERIMENTS). s09 and the two OPIG scripts
-# read several datasets and are not planned yet.
+# PAPER_3_OUTLINE.md, experiments to run.
+#
+# n15, n20 and n36 were here until 2026-12-16 because this list was built from
+# the outline PLUS the noise experiments of HANDOFF_NOISE_RESTRUCTURE.md (in
+# git history), which carried them. The outline asks for nothing any of the
+# three produces: n15 compares a hybrid searched on clean labels against one
+# searched on the damaged labels, n20 asks whether the cleaning has to come
+# before the hybrid search, and n36 asks which molecules a lab should measure a
+# second time. The outline's one bullet in that area, "Repeat measurements on
+# hERG IC_50", is produced by n43, n45, n46 and n47, which build that dataset's
+# replicate groups themselves. Adelaide, 2026-12-16, on seeing that the three
+# came from the handoff and not from her: "okay then delete them from the
+# ledger". They stay in noise_helpers.SINGLE_DATASET_EXPERIMENTS and can still
+# be run by hand; they get no ledger unit.
 PAPER3_EXPERIMENTS = {
-    'similarity': ('s01', 's02', 's05', 's08', 's10'),
-    'noise': None,      # None: every experiment of the noise suite
+    'similarity': ('s01', 's02', 's05', 's08', 's10', 's09'),
+    'noise': ('n43', 'n44', 'n45', 'n46', 'n47'),
     # The activity-cliff study (HANDOFF_AC_STUDY.md (in git history), her outline of
     # 2026-11-04). None: every unit of the category, in dependency order.
     'cliffs': None,
@@ -212,62 +231,58 @@ PAPER3_EXPERIMENTS = {
 # grid, not the one-fold screen: all five folds (Adelaide, 2026-10-30), four
 # levels on datasets of 5,000 molecules or fewer and two on larger ones
 # ("LARGE DATASETS EXCLUDING QM9 RUN LESS"; QM9 loads 5,000 molecules, so the
-# size rule keeps its four), and hetero_seen ("Keep hetero_seen") wherever the
-# experiment runs it. PAPER_3_NOISE_EXPERIMENTS.md section 1. The worker
+# size rule keeps its four). PAPER_3_NOISE_EXPERIMENTS.md section 1. The worker
 # promotes each of these units by its own name (KIRBY_NOISE_PROMOTE); n15, n20
 # and n36 keep the screen, their grids being open.
-PAPER3_FULL_GRID_NOISE = ('n43', 'n44', 'n45', 'n46', 'n47')
-# The noise kinds of that grid: the decided regression kinds left after her
-# 2026-11-04 cuts, plus hetero_seen. A kind an experiment runs by hand that is
-# outside this list (n45's outlier_only_p05) gets no ledger unit.
-PAPER3_KIND_ORDER = ('gaussian', 'outlier_p05', 'grouped_shifted', 'censoring',
-                     'shift_only_p10', 'hetero_seen')
-_NOISE_MODULES = {'n43': 'n43_noise_aware_training', 'n44': 'n44_detect_and_clean',
-                  'n45': 'n45_detector_grading', 'n46': 'n46_structure_specific_fixes',
-                  'n47': 'n47_noise_measurements'}
+PAPER3_FULL_GRID_NOISE = PAPER3_EXPERIMENTS['noise']
+PAPER3_KIND_ORDER = ('gaussian', 'outlier_p05', 'outlier_only_p05', 'grouped_shifted', 'censoring',
+                     'shift_only_p10')
+CHECKPOINT = ('herg_ki', 'caco2', 'qm9', 'logd')
+CLIFF_EXPERIMENTS = ('cliff_sets', 'definition_agreement', 'error_by_cliff_status',
+                     'cliff_aware_cleanup')
+MOLECULEACE_CHECKS = ('build_moleculeace', 'moleculeace_agreement',
+                      'moleculeace_cliff_model', 'cliff_classifier_sweep')
+COMPARISONS = {
+    'opig_activity_cliff_qsar': ('chembl_qsar_d2', 'chembl_qsar_fxa', 'chembl_qsar_mpro'),
+    'opig_moleculeace_cliff_check': (),
+    'hybrid_metric_scores': CHECKPOINT,
+}
+
+
+def comparison_rows(names):
+    for exp, datasets in COMPARISONS.items():
+        if datasets and not set(datasets).issubset(names):
+            continue
+        if not datasets and not set(PAPER3_DATASETS).issubset(names):
+            continue
+        kind = 'opig' if exp.startswith('opig_') else 'cross'
+        yield f'{kind}:{exp}', dict(
+            kind=kind, dataset=exp, datasets=list(datasets), papers=[3],
+            mem='small', priority=500 if kind == 'opig' else 600, claim=None,
+            stages=[OP._stage('paper3', [exp], after=[[ds, 'reps'] for ds in datasets])])
 
 
 def paper3_noise_kinds(exp, task_type):
-    """The kinds one of the five experiments runs as ledger units: its own
-    list (what it runs by hand under KIRBY_NOISE_PROMOTE), kept to her grid.
-    None for a classification dataset: its flip kinds are planned as before."""
     if task_type == 'classification':
-        return None
-    import importlib
-    from experiments.noise import noise_helpers as nh
-    mod = importlib.import_module(f'experiments.noise.{_NOISE_MODULES[exp]}')
-    data = {'task_type': task_type}
-    own = set(nh.without_paper3_cuts(nh.conditions_for_task(data, promoted=True)))
-    own |= set(getattr(mod, 'MODEL_ERROR_CONDITIONS', ()))
-    return [c for c in PAPER3_KIND_ORDER if c in own]
+        from experiments.noise import noise_helpers as nh
+        return list(nh.conditions_for_task({'task_type': task_type}, promoted=True))
+    return list(PAPER3_KIND_ORDER)
 
 
 def _paper3_noise_units(ds, exps):
-    """orchestrate.plan.noise_units, with each of the five experiments' kinds
-    replaced by paper3_noise_kinds. A unit with no kind (n46's remainder) is
-    kept where it was."""
     _, task_type, _ = dataset_info(ds)
-    base = OP.noise_units(ds, experiments=exps)
-    out, done = [], set()
-    for k, e, c in base:
-        if e not in PAPER3_FULL_GRID_NOISE or c is None:
-            out.append(k)
-            continue
-        kinds = paper3_noise_kinds(e, task_type)
-        if kinds is None:
-            out.append(k)
-            continue
-        if e in done:
-            continue
-        done.add(e)
-        out += [f'{e}__{kind}' for kind in kinds]
-    return out
+    keys = []
+    for exp in exps:
+        keys.extend(f'{exp}__{c}' for c in paper3_noise_kinds(exp, task_type))
+        if exp == 'n46':
+            keys.append(exp)
+    return keys
 
 
 # Units in one step that read another unit's result (orchestrate.plan.AFTER).
-AFTER = {'c08': ('c02',), 'c09': ('c02', 'c06')}
+AFTER = {'s09': ('s02', 's05', 's08', 's10'), 'definition_agreement': ('cliff_sets',), 'c08': ('c02',), 'c09': ('c02', 'c06')}
 # Where a unit's result goes: <run>/<category>/<exp dir>/<ds>[__<cond>].json
-CATEGORY_DIR = {'complexity': 'complexity', 'similarity': 'similarity',
+CATEGORY_DIR = {'comparisons': 'comparisons', 'complexity': 'complexity', 'similarity': 'similarity',
                 'noise': 'noise', 'cliffs': 'cliffs', 'meta_learner': META_DIR,
                 'pretraining': PRETRAINING_DIR,
                 'noise_rest': 'noise_rest'}
@@ -281,6 +296,8 @@ _BY_NAME = None
 
 def experiment_category(exp):
     global _BY_NAME
+    if exp in COMPARISONS:
+        return 'comparisons'
     if META_UNIT_RE.match(exp):
         return 'meta_learner'
     if _BY_NAME is None:
@@ -293,6 +310,18 @@ def experiment_category(exp):
 
 
 def dataset_info(ds):
+    """(domain, task_type, n_samples) with the registry populated first.
+
+    kirby.registry starts empty and is filled by the experiment layer, so
+    OP.dataset_info returns its default ('molecular', 'regression', None) for
+    every dataset until something imports dataset_policy. Found 2026-12-16
+    while checking the two Adams scans as Paper 3 datasets: a row built in a
+    fresh process recorded domain 'molecular' for all 14 antibody datasets,
+    and whether a dataset got activity-cliff units depended on the order the
+    plan's functions were called in. Importing dataset_policy registers the
+    table (it calls register_datasets at import).
+    """
+    import experiments.dataset_policy  # noqa: F401  (registers the datasets)
     return OP.dataset_info(ds)
 
 
@@ -332,6 +361,9 @@ def paper_units(paper, ds):
             else:
                 out += [(k, 'noise') for k, _, _ in OP.noise_units(ds, experiments=exps)]
             continue
+        if paper == 3 and category == 'similarity':
+            out.extend((exp, category) for exp in exps)
+            continue
         out += [(e, category) for e in _suite_filter(category, ds, exps)]
     return out
 
@@ -364,7 +396,38 @@ def unit_category(unit_key):
     return experiment_category(unit_key.split('__', 1)[0])
 
 
-def build_row(ds, n_folds=None):
+def cleanup_requests(ds, settings):
+    """Keep the selected cutoff sweep and variant cleanups separate from the standard run."""
+    opts = settings.get('paper3') or {}
+    cutoff = opts.get('cutoff_sweep')
+    variant_path = opts.get('variant_cleanups')
+    if not cutoff and not variant_path:
+        return {}
+    kinds = paper3_noise_kinds('n44', dataset_info(ds)[1])
+    requests = {}
+    if cutoff and ds in ('qm9', 'herg_ki', 'caco2', 'logd', 'herg'):
+        conditions = cutoff['conditions']
+        if not conditions or set(conditions) - set(kinds):
+            raise ValueError(f'Invalid cutoff sweep conditions for {ds}')
+        if settings.get('paper3_smoke') and cutoff['fold'] != 0:
+            conditions = []
+        requests['cutoff_sweep'] = (cutoff, None, conditions)
+    if variant_path:
+        spec = json.loads(Path(variant_path).read_text())
+        conditions = [c for c in kinds if any(r.get('dataset', ds) == ds and
+                      r.get('condition', c) == c for r in spec['results'])]
+        requests['variant_cleanups'] = (None, spec, conditions)
+    planned = {}
+    for label, (cut, variants, conditions) in requests.items():
+        packed = json.dumps([cut, variants], sort_keys=True)
+        digest = hashlib.sha256(packed.encode()).hexdigest()
+        for condition in conditions:
+            key = f'n44_{label}__{condition}__{digest}'
+            planned[key] = (label, condition, digest)
+    return planned
+
+
+def build_row(ds, n_folds=None, settings=None):
     n = int(n_folds or OP.n_outer_folds())
     domain, task_type, n_samples = dataset_info(ds)
     papers = [2] if ds in PAPER2_DATASETS else []
@@ -380,6 +443,20 @@ def build_row(ds, n_folds=None):
     stages.append(OP._stage('paper3', [k for k, _ in paper_units(3, ds)]
                             if 3 in papers else []))
     stages.append(OP._stage(NOISE_REST_STEP, noise_rest_units(ds) if 3 in papers else []))
+    if settings and 3 in papers:
+        selected = (settings.get('paper3') or {}).get('cliff_experiments')
+        if selected is not None and not settings.get('paper3_smoke'):
+            if not isinstance(selected, list) or set(selected).difference(CLIFF_EXPERIMENTS):
+                raise ValueError('Expected a list of named cliff experiments')
+            keep = set(selected)
+            if 'definition_agreement' in keep:
+                keep.add('cliff_sets')
+            for key in set(CLIFF_EXPERIMENTS).difference(keep):
+                stages[-2]['units'].pop(key, None)
+        for key, (label, _, _) in cleanup_requests(ds, settings).items():
+            stages[-2]['units'][key] = OP._unit()
+            if label == 'variant_cleanups':
+                stages[-1]['units'][key] = OP._unit()
     return {'kind': 'dataset', 'dataset': ds, 'domain': domain,
             'task_type': task_type, 'n_samples': n_samples, 'papers': papers,
             'mem': OP.mem_class(ds), 'priority': OP.default_priority(ds),
@@ -391,7 +468,7 @@ def build_rows(datasets=None):
     unknown = [d for d in names if d not in PAPER2_DATASETS]
     if unknown and not datasets:
         raise SystemExit(f'not in either paper: {unknown}')
-    return {d: build_row(d) for d in names}
+    return {**{d: build_row(d) for d in names}, **dict(comparison_rows(names))}
 
 
 # ── Holds ──────────────────────────────────────────────────────────────────
@@ -426,6 +503,20 @@ def result_file(run_root, stage_name, ds, unit_key):
     into the cache, not the run)."""
     if stage_name not in RESULT_STEPS:
         return None
+    if unit_key.startswith(('n44_cutoff_sweep__', 'n44_variant_cleanups__')):
+        label, condition, digest = unit_key[4:].split('__')
+        folder = 'noise_rest' if stage_name == NOISE_REST_STEP else 'noise'
+        return (Path(run_root) / folder / label / digest / 'n44_detect_and_clean'
+                / f'{ds}__{condition}.json')
+    if unit_key in MOLECULEACE_CHECKS:
+        return Path(run_root) / 'comparisons' / (unit_key + '.json')
+    if unit_key in COMPARISONS:
+        base = Path(run_root) / 'comparisons'
+        if unit_key == 'hybrid_metric_scores':
+            return base / unit_key / 'scores.jsonl'
+        return base / f'{unit_key}.json'
+    if unit_key in CLIFF_EXPERIMENTS:
+        return Path(run_root) / 'cliffs' / unit_key / f'{ds}.json'
     if stage_name == PRETRAINING_STEP:
         return Path(run_root) / PRETRAINING_DIR / f'{ds}__{unit_key}.json'
     if META_UNIT_RE.match(unit_key):

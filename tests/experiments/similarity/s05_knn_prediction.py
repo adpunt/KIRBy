@@ -78,7 +78,7 @@ from experiments._shared import (
 )
 from experiments.decided_grid import decided_models, decided_search, is_decided
 from experiments.similarity.similarity_helpers import (
-    sim_outer_folds, fold_spread_note, knn_axes, scale_fold, knn_sweep,
+    experiment_folds, sim_outer_folds, fold_spread_note, knn_axes, scale_fold, knn_sweep,
     best_knn_setting, fold_similarity_selection, build_fold_entry,
     entry_record,
 )
@@ -149,6 +149,14 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     print("EXPERIMENT S05: kNN PREDICTION WITH HYBRID DISTANCE")
     print("=" * 70)
 
+    selection = kwargs.get('selection') or os.getenv('KIRBY_S05_SELECTION')
+    if selection not in (None, 'training', 'equal'):
+        raise ValueError('KIRBY_S05_SELECTION must be training or equal')
+    options = kwargs.get('options') or os.getenv('KIRBY_S05_OPTIONS')
+    if isinstance(options, str):
+        options = [x.strip() for x in options.split(',')]
+    if selection == 'equal' and (not options or len(options) != 2 or len(set(options)) != 2):
+        raise ValueError('KIRBY_S05_OPTIONS must name two different hybrids')
     reps = data['reps']
     labels = np.asarray(data['labels'])
     task_type = data['task_type']
@@ -164,6 +172,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
 
     results = {
         'selection_rule': _SELECTION_RULE,
+        'selection': selection,
+        'options': options,
         'selection_scope': 'fold_train_rows',
         'metric': metric_name,
         'lower_is_better': bool(lower_is_better),
@@ -208,12 +218,12 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     _ck = Checkpoint(
         experiment_sidecar(output_dir, 's05_knn_prediction', dataset_name),
         run_identity('s05_knn_prediction', dataset_name, data, config,
-                     kwargs=kwargs, version=CHECKPOINT_VERSION,
+                     kwargs=kwargs, version=CHECKPOINT_VERSION, selection=selection, options=options,
                      knn_axes={k: v for k, v in axes.items() if k != 'source'},
                      conditions=list(CONDITIONS),
                      single_importance=imp_method))
 
-    for fold_i, (train_idx, val_idx) in enumerate(folds):
+    for fold_i, (train_idx, val_idx) in enumerate(experiment_folds(folds)):
         if _ck.done(fold=fold_i):
             results['per_fold'][fold_i] = _ck.get(fold=fold_i)
             print(f"\n  Fold {fold_i}: read back from the partial file")
@@ -225,7 +235,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             models=models, axes=axes, factories=factories,
             imp_method=imp_method, metric_name=metric_name,
             metric_fn=metric_fn, lower_is_better=lower_is_better,
-            is_clf=is_clf)
+            is_clf=is_clf, selection=selection)
         results['per_fold'][fold_i] = rec
         if not threw:
             _ck.put(rec, fold=fold_i)
@@ -236,7 +246,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
 
 def _run_fold(data, dataset_name, fold_i, n_folds, train_idx, val_idx, *,
               models, axes, factories, imp_method, metric_name, metric_fn,
-              lower_is_better, is_clf):
+              lower_is_better, is_clf, selection=None):
     """One outer fold: select on the training rows, score every arm on the
     held-out rows. Returns (record, threw)."""
     reps = data['reps']
@@ -398,6 +408,12 @@ def _run_fold(data, dataset_name, fold_i, n_folds, train_idx, val_idx, *,
             arm['conditions_unavailable']['importance_weighted'] = why
             print(f"    [warn] {name} importance_weighted not available: "
                   f"{why[:120]}")
+        if selection == 'training':
+            for condition, block in arm['conditions'].items():
+                features = A if condition == 'unweighted' else A * w
+                block['training'] = knn_sweep(
+                    features, y_tr, None, y_tr, axes=axes, metric_name=metric_name,
+                    metric_fn=metric_fn, is_clf=is_clf, scale=False)
         rec['arms'][name] = arm
 
     for name, why in rec['arms_missing'].items():
@@ -581,6 +597,45 @@ def _summarise(results, n_folds, axes, lower_is_better, metric_name):
             'computed': False,
             'reason': 'no hybrid cell or no single-representation cell'}
     results['summary'] = summary
+    if results.get('selection'):
+        results['selected_comparison'] = _selected_comparison(results, lower_is_better)
+
+
+def _selected_comparison(results, lower_is_better):
+    """Score the requested choice alongside the fixed and other-fold readings."""
+    choices = results.get('options')
+    training = results['selection'] == 'training'
+    sign = -1 if lower_is_better else 1
+    out = []
+    for f, rec in results['per_fold'].items():
+        available = {'single': {}, 'hybrid': {}}
+        for name, space in rec['arms'].items():
+            kind = space['kind']
+            if not training and kind == 'hybrid' and name not in choices:
+                continue
+            for cond, block in space['conditions'].items():
+                for row in block['training' if training else 'rows']:
+                    key = _cell_name(name, cond, row)
+                    scores = results['cells'][key]['fold_scores']
+                    values = ([row['score']] if training else
+                              [v for i, v in enumerate(scores) if i != int(f)])
+                    selection_score = _mean_std(values)[0]
+                    if selection_score is not None:
+                        available[kind][key] = (selection_score, scores[int(f)])
+        counts = {kind: len(values) for kind, values in available.items()}
+        record = {'fold': int(f), 'option_counts': counts}
+        out.append(record)
+        if not all(counts.values()) or (not training and counts['single'] != counts['hybrid']):
+            record['unavailable'] = 'No comparable settings'
+            continue
+        for kind, values in available.items():
+            best = max(values, key=lambda k: sign * values[k][0])
+            record[kind] = best
+            record[kind + '_score'] = values[best][1]
+        h, b = record['hybrid_score'], record['single_score']
+        if h is not None and b is not None:
+            record['delta'] = sign * (h - b)
+    return out
 
 
 if __name__ == '__main__':

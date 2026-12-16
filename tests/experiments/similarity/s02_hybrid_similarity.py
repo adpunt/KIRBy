@@ -89,7 +89,7 @@ from experiments._shared import (
 from experiments.similarity.similarity_helpers import (
     similarity_activity_correlation, compute_sali,
     run_antibody_cliff_analysis,
-    sim_outer_folds, fold_spread_note, knn_axes, scale_fold,
+    experiment_folds, sim_outer_folds, fold_spread_note, knn_axes, scale_fold,
     fold_similarity_selection, build_fold_entry, entry_record,
     no_hybrid_reason, SIM_FOLD_SEED,
 )
@@ -120,7 +120,7 @@ _IMPORTANCE_PRESCREEN_WIDTH = 2000
 
 # The result format, in the results and in the sidecar identity: a sidecar
 # written under the unweighted 2026-10-06 design is never read back.
-_RESULT_FORMAT = 'per_fold_selection_weighted_joint_hybrid_importance_2026_10_07'
+_RESULT_FORMAT = 'per_fold_training_correlation'
 
 
 def _train_weights(X_train, y_train, method):
@@ -341,20 +341,29 @@ def _comparisons(singles, hybrids, pairs, *, axes, weight_methods):
     out = {}
     for name, h_arm, s_rep in pairs:
         h = (hybrids.get(h_arm) or {}).get('scores')
-        s = (singles.get(s_rep) or {}).get('scores') if s_rep else None
+        by_correlation = any('training_scores' in v for v in singles.values())
+        if by_correlation:
+            name = name.split(' - ')[0] + ' - highest training correlation'
         rows = []
         for metric in axes['metrics']:
             for hw in ['unweighted'] + list(weight_methods):
                 sw = ('unweighted' if hw == 'unweighted'
                       else _SINGLE_WEIGHT_METHOD)
+                if by_correlation:
+                    valid = [(rep, _rho(v.get('training_scores'), metric, sw))
+                             for rep, v in singles.items()]
+                    s_rep = max((t for t in valid if t[1] is not None),
+                                key=lambda t: t[1], default=(None, None))[0]
+                s = singles.get(s_rep, {}).get('scores')
                 hv, sv = _rho(h, metric, hw), _rho(s, metric, sw)
                 rows.append({
                     'distance': metric, 'hybrid_weighting': hw,
                     'single_weighting': sw, 'hybrid_sac_rho': hv,
+                    'single_rep': s_rep, 'single_features': singles.get(s_rep, {}).get('dim'),
                     'single_sac_rho': sv,
                     'delta': (hv - sv if hv is not None and sv is not None
                               else None)})
-        out[name] = {'hybrid_arm': h_arm, 'single_rep': s_rep, 'rows': rows}
+        out[name] = {'hybrid_arm': h_arm, 'single_rep': None if by_correlation else s_rep, 'rows': rows}
     return out
 
 
@@ -382,37 +391,6 @@ def _model_pairs(sel_models, knn_first, *, distance_arm, similarity_arm,
         pairs.append(('similarity hybrid - knn base rank 1', similarity_arm,
                       knn_first))
     return pairs
-
-
-def _similarity_top(data, dataset_name, *, train_idx, fold_i, n_folds):
-    """(entry, None) or (None, reason): the top hybrid, over every model
-    scored, of this fold's similarity-objective search on its training rows.
-    Same search and arguments as fold_similarity_selection."""
-    from experiments._shared import fold_searches, top_hybrids_across_models
-    from experiments.dataset_policy import similarity_objective_undefined
-    labels = np.asarray(data['labels'])
-    task_type = data.get('task_type', 'auto')
-    why = similarity_objective_undefined(dataset_name, labels, task_type)
-    if why:
-        return None, why
-    try:
-        srch = fold_searches(
-            data['reps'], labels, data.get('groups'), tier='general',
-            objective='similarity', train_idx=train_idx, fold_i=fold_i,
-            n_outer_folds=n_folds, dataset_name=dataset_name,
-            augmentations=data.get('augmentations'), task_type=task_type,
-            seed=SIM_FOLD_SEED).get('none')
-        if srch is None:
-            return None, 'the per-fold similarity search failed'
-        th = top_hybrids_across_models(
-            srch, n=1, context=f'{dataset_name} similarity fold {fold_i}')
-    except Exception as exc:
-        return None, (f'the per-fold similarity search raised '
-                      f'{type(exc).__name__}: {exc}')
-    if not th['selected']:
-        return None, no_hybrid_reason(
-            srch, 'the per-fold similarity search scored no hybrid')
-    return dict(th['selected'][0], aug_condition='none'), None
 
 
 def _budget_selection(data, dataset_name, *, train_idx, fold_i, n_folds,
@@ -514,25 +492,6 @@ def _fold_unit(data, dataset_name, *, fold_i, n_folds, train_idx, test_idx,
     sel = fold_similarity_selection(
         data, dataset_name, train_idx=tr, fold_i=fold_i, n_outer_folds=n_folds,
         neighbour_spaces=True, verbose=False)
-    # similarity_helpers.fold_similarity_selection passes require_full=False
-    # to top_hybrids_across_models, which passes it again to top_hybrids; the
-    # TypeError is caught there and the similarity hybrid comes back None in
-    # every fold. Until that is fixed in the shared file, s02 re-reads the top
-    # hybrid of the same per-fold similarity search (memoised in
-    # _shared.fold_searches, so no new search) and records that it did.
-    sim_why = str((sel.get('unavailable') or {}).get('similarity_hybrid', ''))
-    if sel.get('similarity_hybrid') is None and 'require_full' in sim_why:
-        sel = dict(sel, unavailable=dict(sel.get('unavailable') or {}))
-        sel['unavailable'].pop('similarity_hybrid', None)
-        sim_entry, sim_err = _similarity_top(
-            data, dataset_name, train_idx=tr, fold_i=fold_i, n_folds=n_folds)
-        if sim_entry is not None:
-            sel['similarity_hybrid'] = dict(
-                sim_entry, read_by='s02 (shared selection raised: '
-                                   + sim_why + ')')
-        else:
-            sel['unavailable']['similarity_hybrid'] = sim_err
-
     factories = get_model_factories(list(models) + ['knn'],
                                     task_type=task_type, n_samples=len(tr))
 
@@ -547,6 +506,9 @@ def _fold_unit(data, dataset_name, *, fold_i, n_folds, train_idx, test_idx,
         for r_i, rep in enumerate((ms or {}).get('base') or []):
             sources.setdefault(rep, []).append(
                 f'{m} base rank {r_i + 1} (per-fold general search)')
+    paper3 = os.getenv('KIRBY_PAPER3') == '1'
+    if paper3:
+        sources = {rep: ['training correlation'] for rep in reps}
     singles = {}
     for rep, src in sources.items():
         if rep not in reps:
@@ -562,6 +524,22 @@ def _fold_unit(data, dataset_name, *, fold_i, n_folds, train_idx, test_idx,
             'scores': _score_space(X[tr], X[te], y[te], axes=axes,
                                    n_sample=n_sample, is_clf=is_clf,
                                    weightings=w_single)}
+
+        if paper3:
+            scaled, _ = scale_fold(X[tr])
+            training = []
+            for distance in axes['metrics']:
+                for weighting, weights in [('unweighted', None),
+                                           (_SINGLE_WEIGHT_METHOD, w_single[_SINGLE_WEIGHT_METHOD][0])]:
+                    if isinstance(weights, str):
+                        continue
+                    matrix = _held_out_distance(scaled, distance, weights)
+                    rho, _ = similarity_activity_correlation(
+                        matrix, y[tr], n_sample, is_clf=is_clf)
+                    training.append(dict(distance=distance, weighting=weighting,
+                                         sac_rho=float(rho) if np.isfinite(rho) else None))
+                    del matrix
+            singles[rep]['training_scores'] = training
 
     def _hyb(entry, model):
         return _score_hybrid(
@@ -787,11 +765,11 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                      n_sample=n_sample, models=models,
                      budgets_general=budgets_general,
                      budgets_distance=budgets_distance, knn_axes=axes,
-                     design=_RESULT_FORMAT))
+                     design=_RESULT_FORMAT, paper3=os.getenv("KIRBY_PAPER3")))
 
     folds = list(sim_outer_folds(data, config))
     payloads, fold_errors = {}, {}
-    for f_i, (train_idx, test_idx) in enumerate(folds):
+    for f_i, (train_idx, test_idx) in enumerate(experiment_folds(folds)):
         print(f"\n  -- fold {f_i + 1} of {len(folds)}: {len(train_idx)} "
               f"training, {len(test_idx)} held-out molecules --")
         if _ck.done(fold=f_i):
@@ -821,13 +799,13 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                     print(f"    {name} [{r['distance']}, "
                           f"{r['hybrid_weighting']}]: hybrid "
                           f"{r['hybrid_sac_rho']:.4f}, single "
-                          f"{c['single_rep']} {r['single_sac_rho']:.4f}, "
+                          f"{r['single_rep']} {r['single_sac_rho']:.4f}, "
                           f"delta {r['delta']:+.4f}")
 
     results['n_outer_folds'] = len(folds)
     results['folds'] = [payloads.get(f_i, {'fold': f_i, 'failed':
                                            fold_errors.get(str(f_i))})
-                        for f_i in range(len(folds))]
+                        for f_i in range(len(experiment_folds(folds)))]
     results['fold_errors'] = fold_errors
     results['summary'] = _summarise(payloads, len(folds),
                                     lambda p: p.get('comparisons'))
@@ -848,6 +826,9 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                   f"({r['delta_min']:+.4f} to {r['delta_max']:+.4f}, "
                   f"{r['n_folds_with_delta']} fold(s))"
                   + (f" {r['spread_note']}" if r['spread_note'] else ''))
+
+    if os.getenv('KIRBY_PAPER3') == '1':
+        return results
 
     # Sequence-based cliff sweep (antibody datasets + nucleotide) -- independent
     # of any representation choice and of any selection. Same sweep as s01.

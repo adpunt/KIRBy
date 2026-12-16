@@ -22,6 +22,7 @@ the run's RUN_SETTINGS.json gives (its own cache, the search space, the
 pruning mode, the representations left out), read when the unit starts.
 """
 import argparse
+import json
 import os
 import socket
 import sys
@@ -118,6 +119,69 @@ def command_for(row_name, row, stage_name, unit_key, run_root):
                  '--hidden-sizes',
                  ','.join(str(h) for h in (pt.get('hidden_sizes') or [256, 128, 64])),
                  '--output', str(out)], env, out)
+    if stage_name in ('paper3', P.NOISE_REST_STEP):
+        options = st.get('paper3') or {}
+        for variable in ('KIRBY_N44_SECOND_RUN', 'KIRBY_N44_CUTOFF_SWEEP',
+                         'KIRBY_NOISE_HYBRID_ROLES', 'KIRBY_PAPER3_SMOKE'):
+            env.pop(variable, None)
+        env['KIRBY_PAPER3'] = '1'
+        env['PYTHONPATH'] = os.pathsep.join(filter(None, (
+            str(REPO / 'src/noise_inject'), env.get('PYTHONPATH'))))
+        if unit_key == 'cliff_aware_cleanup':
+            env['KIRBY_NOISE_PROMOTE'] = unit_key
+        if st.get('paper3_smoke'):
+            env.update(KIRBY_PAPER3_SMOKE='1', KIRBY_NOISE_ONLY_FOLDS='0')
+        for key, var in [('cliff_settings', 'KIRBY_CLIFF_SETTINGS'),
+                         ('s05_selection', 'KIRBY_S05_SELECTION'),
+                         ('s05_options', 'KIRBY_S05_OPTIONS'),
+                         ('importance_exponent', 'KIRBY_IMPORTANCE_EXPONENT'),
+                         ('weight_convention', 'KIRBY_S10_WEIGHT_CONVENTION')]:
+            if key in ('importance_exponent', 'weight_convention') and unit_key != 's10':
+                continue
+            value = options.get(key)
+            if isinstance(value, dict):
+                value = value.get(ds)
+            if value is not None:
+                env[var] = ','.join(value) if isinstance(value, list) else str(value)
+        if unit_key.startswith(('n44_cutoff_sweep__', 'n44_variant_cleanups__')):
+            label, condition, _ = P.cleanup_requests(ds, st)[unit_key]
+            if label == 'cutoff_sweep':
+                env['KIRBY_N44_CUTOFF_SWEEP'] = json.dumps(options[label])
+            else:
+                env['KIRBY_N44_SECOND_RUN'] = str(options[label])
+            unit_key = 'n44__' + condition
+        roles = options.get('hybrid_roles') or {}
+        if unit_key.split('__', 1)[0] in P.PAPER3_FULL_GRID_NOISE and roles:
+            env['KIRBY_NOISE_HYBRID_ROLES'] = json.dumps(roles.get(ds, roles))
+        if unit_key in P.MOLECULEACE_CHECKS and st.get('paper3_smoke'):
+            out = run_root / 'comparisons'
+            env['MOLECULEACE_DATA'] = str(out / 'moleculeace_benchmark')
+            env['KIRBY_MOLECULEACE_REPS'] = str(out / 'moleculeace_reps')
+            if unit_key == 'build_moleculeace':
+                return [py, '-u', str(HERE / 'check_moleculeace_files.py')], env, out
+            return ([py, '-u', str(HERE.parent / 'cliffs' / (unit_key + '.py')),
+                     '--output', str(out)], env, out)
+        if unit_key in P.COMPARISONS:
+            out = run_root / 'comparisons'
+            out.mkdir(exist_ok=True, parents=True)
+            if unit_key == 'hybrid_metric_scores':
+                argv = [py, '-u', str(HERE.parent / 'cliffs/hybrid_metric_scores.py'),
+                        '--datasets', ','.join(row['datasets']),
+                        '--n-folds', str(options['metric_folds']),
+                        '--repetitions', str(options['metric_repetitions']),
+                        '--output-dir', str(out / unit_key)]
+                if st.get('paper3_smoke'):
+                    argv += ['--only-folds', '0']
+            else:
+                argv = [py, '-u', str(HERE.parent / (unit_key + '.py')),
+                        '--output', str(out / (unit_key + '.json'))]
+                if unit_key == 'opig_moleculeace_cliff_check':
+                    argv += ['--data-dir', str(out / 'moleculeace_benchmark')]
+            return argv, env, out
+        if unit_key == 's09':
+            out = run_root / 'similarity'
+            return ([py, '-u', str(HERE.parent / 'similarity/s09_cross_dataset_summary.py'),
+                     '--datasets', ds, '--results-dir', str(out), '--output', str(out)], env, out)
     if stage_name in P.EXPERIMENT_STEPS:
         exp = unit_key.split('__', 1)[0]
         cond = unit_key.split('__', 1)[1] if '__' in unit_key else None
@@ -136,6 +200,8 @@ def command_for(row_name, row, stage_name, unit_key, run_root):
             # The noise-grid pause: fold 0 here, the other folds in
             # paper3_noise_rest once she opens it (plan.NOISE_REST_STEP).
             env['KIRBY_NOISE_ONLY_FOLDS'] = ','.join(str(f) for f in P.NOISE_FIRST_FOLDS)
+            if 'KIRBY_N44_CUTOFF_SWEEP' in env:
+                env['KIRBY_NOISE_ONLY_FOLDS'] = str(options['cutoff_sweep']['fold'])
         if stage_name == P.NOISE_REST_STEP:
             env['KIRBY_NOISE_PROMOTE'] = exp
             env['KIRBY_NOISE_ONLY_FOLDS'] = ','.join(
@@ -234,6 +300,11 @@ def main(argv=None):
             break
         n_rows += 1
         print(f'=== took {row_name}', flush=True)
+        # Check priority again after each result while Paper 3 is open.
+        if not a.dataset and L.settings()['open'].get('paper3'):
+            wa.max_units = exp_worker._DONE[0] + 1
+        else:
+            wa.max_units = a.max_units
         exp_worker.work_row(L, row_name, job, host, mem_gb, wa)
         with exp_worker.locked_patiently(L):
             L.release(row_name, job)

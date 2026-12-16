@@ -187,3 +187,23 @@ def test_every_kind_is_listed_once_builds_first_and_a_running_unit_is_preferred(
         ('evaluate', 'cgr__rf__logd', 'running'),
         ('evaluate', 'cgr__svm__herg', 'pending'),
         ('summarise', 'summary', 'pending')]
+
+
+def test_live_limits_and_wait(monkeypatch):
+    sys.path.insert(0, str(SCRIPT.parent))
+    import queue_ledgers as Q
+    monkeypatch.setattr(Q, 'run', lambda cmd: (0, 'long*|up|5-00:00:00\nshort|down|12:00:00'))
+    options = Q.cluster_options('arc')
+    assert ('long', '5-00:00:00') in options
+    assert all(p == 'long' and Q.wall_seconds(t) <= 120 * 3600 for p, t in options)
+
+
+def test_smoke_submission_uses_isolated_run(tmp_path):
+    root = tmp_path / 'smoke'
+    root.mkdir()
+    (root / 'RUN_SETTINGS.json').write_text('{"paper3_smoke":true}')
+    (root / 'ledger.json').write_text('{}')
+    _, calls = fake(tmp_path, 'submit', '1', '--paper3-smoke', str(root), '--timeout', '120')
+    jobs = [c for c in calls if '--test-only' not in c]
+    assert len(jobs) == 1
+    assert jobs[0].endswith(f'papers_worker.sh --run {root} --unit-timeout 120')

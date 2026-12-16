@@ -9,7 +9,7 @@ until the author says the new ones replace them.
 THE DETECTORS. Every detector n44 uses, imported from n44 so the two lists
 cannot drift: n44.REGISTRY_DETECTORS (the registry with its aliases dropped),
 n44.RESIDUAL_DETECTORS (n32's six), n44.N41_DETECTORS (n41's three), n41's
-conformal flags (n44.flag_detectors), and the random control. The neighbour
+and the random control. The neighbour
 detectors (n44.NEIGHBOUR_DETECTORS) are scored under every neighbour setting,
 every neighbour count in n07.sweep_ks() and, for the ones that read it, every
 counting scheme in n07.sweep_schemes(). Grading fits no model, so no setting
@@ -146,6 +146,8 @@ from experiments._shared import (
 )
 from experiments.decided_grid import decided_models
 from experiments.dataset_policy import noise_groups_for
+from experiments.noise.noise_helpers import pass_configurations, paper3_layout
+from experiments.noise.similarity_space import RESTRICTED_INPUTS
 from experiments.noise.noise_helpers import (
     sweep_conditions, decided_conditions, noise_outer_folds, fold_spread,
     fold_configurations, fold_model_inputs, configuration_record,
@@ -178,6 +180,7 @@ from _ground_truth_providers import (  # noqa: E402
 EXP_ID = 'n45_detector_grading'
 RUN_ID = 'n45'
 RESULT_LAYOUT = 'detector_grading_2026-11-02'
+RESULT_LAYOUT += paper3_layout(EXP_ID)
 REAL_NOISE_SUFFIX = 'real_noise'
 REAL_NOISE_IDENTITY = 'n45_real_noise_v1_2026-11-02'
 
@@ -185,15 +188,16 @@ REAL_NOISE_IDENTITY = 'n45_real_noise_v1_2026-11-02'
 NOISE_DRAWS = tuple(n44.NOISE_DRAWS)
 MODEL_INPUTS = tuple(n44.MODEL_INPUTS)
 HYBRID_INPUT = n44.HYBRID_INPUT
-BASE_INPUTS = tuple(m for m in MODEL_INPUTS if m != HYBRID_INPUT)
+BASE_INPUTS = tuple(m for m in MODEL_INPUTS if m.startswith('base_'))
 FLAG_SHARES = tuple(n44.FLAG_SHARES)
 OOF_SPLITS = int(n44.OOF_SPLITS)
 SCORE_DETECTORS = tuple(
     d for d in (n44.REGISTRY_DETECTORS + n44.RESIDUAL_DETECTORS
                 + n44.N41_DETECTORS + n44.CONTROL_DETECTORS)
-    if d not in n44.NEIGHBOUR_DETECTORS)
+    if d not in n44.NEIGHBOUR_DETECTORS and d != 'conformal_rescaled')
 NEIGHBOUR_DETECTORS = tuple(n44.NEIGHBOUR_DETECTORS)
-REGRESSION_ONLY_DETECTORS = tuple(n44.REGRESSION_ONLY_DETECTORS)
+REGRESSION_ONLY_DETECTORS = tuple(d for d in n44.REGRESSION_ONLY_DETECTORS
+                                  if d != 'conformal_rescaled')
 
 # From n31: the set-precision flags.
 PRECISIONS = tuple(float(p) for p in n31.PRECISIONS)
@@ -386,20 +390,6 @@ def all_scores(u, sp, lists_by_setting, *, ks=None, schemes=None,
             continue
         scores[det] = sc
 
-    if want is None or 'conformal_bh' in want:
-        if u.is_clf:
-            reasons['conformal_bh'] = REASON_REGRESSION_ONLY
-        else:
-            got = n44.flag_detectors(sp)
-            for name, fl in got:
-                flags[name] = np.asarray(fl, dtype=bool)
-            if not got:
-                reasons['conformal_bh'] = (
-                    _first_error(u.errors, 'detector=conformal_bh|')
-                    or _first_error(u.errors, 'oof_prediction')
-                    or 'no calibration share left enough molecules '
-                       f'(n41.MIN_CALIBRATION = {n44.n41.MIN_CALIBRATION})')
-
     for det in NEIGHBOUR_DETECTORS:
         if want is not None and det not in want:
             continue
@@ -482,7 +472,7 @@ def ceiling_record(u, sp, y_clean, noise_groups_tr):
             rec['predicted_auroc'] = n31.predicted_auroc_shift(delta, s_m)
             rec['predicted_auroc_formula'] = ('Phi(delta/(sqrt(2) s_m)), '
                                               'signed score')
-        elif u.condition.startswith('outlier_only'):
+        elif u.condition == 'outlier_only_p05':
             sig = float(np.sqrt(np.mean(disp[mask] ** 2))) / label_sd
             rec['realised_rms_injected_error_label_sd_units'] = sig
             rec['rho'] = float(sig / s_m) if s_m > 0 else float('nan')
@@ -635,7 +625,6 @@ def grade_unit(u, X_tr, X_va, lists_by_setting, *, sink, y_clean, y_val,
     else:
         why = REASON_LEVEL_0 if float(u.level) <= 0 else REASON_EVERY_LABEL
         names = [d for d in SCORE_DETECTORS + NEIGHBOUR_DETECTORS
-                 + ('conformal_bh',)
                  if detectors is None or d in detectors]
         rec['not_graded'] = {d: why for d in names}
     rec['ceiling'] = ceiling_record(u, sp, y_clean, noise_groups_tr)
@@ -656,10 +645,13 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     """(a), (d), (e) for every noise kind, then (b) and (c) once."""
     force = bool(kwargs.get('force_rerun', False))
     models_asked = kwargs.get('models')
+    named = kwargs.get('noise_conditions') or [kwargs.get('noise_condition')]
     index = sweep_conditions(
         _run_one_condition, EXP_ID, data, config, output_dir, dataset_name,
         default_conditions=default_conditions(data), kwargs=kwargs,
         groups_needed=GROUPED_STRATEGIES, cut_conditions=PAPER3_CUT_CONDITIONS)
+    if all(c and not runs_level0(data, c) for c in named):
+        return index
     try:
         real = run_real_noise(data, config, output_dir, dataset_name,
                               models=models_asked, force_rerun=force,
@@ -757,36 +749,19 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
         val_idx = np.asarray(val_idx)
         all_keys = [[int(fold_i), float(lv), int(dr), m, mi]
                     for lv, dr in passes for m in models for mi in MODEL_INPUTS]
-        frec_old = fold_ckpt.get([int(fold_i)])
-        if frec_old is not None and all(_done(k) for k in all_keys):
+        saved = {f'{lv:g}|{dr}': fold_ckpt.get([int(fold_i), float(lv), int(dr)])
+                 for lv, dr in passes}
+        frec_old = {'n_train': len(train_idx), 'n_val': len(val_idx),
+                    'passes': {k: v for k, v in saved.items() if v is not None}}
+        if all(_done(k) for k in all_keys):
             fold_records[str(fold_i)] = frec_old
             n_resumed += len(all_keys)
             print(f"  fold {fold_i}: every unit read back from {units.path}")
             continue
         print(f"\n  Fold {fold_i} of {n_folds}: {len(train_idx)} training, "
               f"{len(val_idx)} held-out rows")
-        try:
-            entries = fold_configurations(data, dataset_name, fold_i=fold_i,
-                                          train_idx=train_idx, n_folds=n_folds)
-        except Exception as exc:
-            print(f"    per-fold searches failed: {type(exc).__name__}: {exc}")
-            fold_records[str(fold_i)] = {'error': f'per-fold searches failed: '
-                                                  f'{type(exc).__name__}: {exc}'}
-            continue
-        frec = {'n_train': int(len(train_idx)), 'n_val': int(len(val_idx)),
-                'models': {}}
-        for m in models:
-            entry = entries.get(m)
-            names = {}
-            if entry is not None:
-                for i, mi in enumerate(BASE_INPUTS):
-                    if len(entry.get('base') or []) > i:
-                        names[mi] = entry['base'][i]
-                if entry.get('hybrids'):
-                    names[HYBRID_INPUT] = entry['hybrids'][0].get('label')
-            frec['models'][m] = configuration_record(entry, names)
+        frec = frec_old
         fold_records[str(fold_i)] = frec
-        fold_ckpt.put([int(fold_i)], frec)
 
         y_clean = labels[train_idx]
         y_val = labels[val_idx]
@@ -811,6 +786,11 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
             except Exception as exc:
                 errors.add(f'inject|level={level:g}', exc)
                 continue
+            entries, reps = pass_configurations(
+                data, dataset_name, fold_i, train_idx, n_folds, y0)
+            selection = {m: configuration_record(entries.get(m)) for m in models}
+            frec['passes'][f'{level:g}|{draw}'] = selection
+            fold_ckpt.put([int(fold_i), float(level), int(draw)], selection)
             y0 = np.asarray(y0)
             cmask = None if cmask is None else np.asarray(cmask, dtype=bool)
 
@@ -826,7 +806,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                     continue
                 try:
                     ins, ins_unavail, _names = fold_model_inputs(
-                        data, dataset_name, m, entry, train_idx=train_idx,
+                        dict(data, reps=reps), dataset_name, m, entry, train_idx=train_idx,
                         val_idx=val_idx, y_train=y0, factory=factories[m],
                         metric=metric, spaces=MODEL_INPUTS)
                     sp_tr, sp_va, sp_unavail = n07.fold_similarity_spaces(
@@ -910,7 +890,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
         'model_inputs': list(MODEL_INPUTS),
         'detectors': {'score': list(SCORE_DETECTORS),
                       'neighbour': list(NEIGHBOUR_DETECTORS),
-                      'flag': ['conformal_bh@cal|q'],
+                      'flag': [],
                       'regression_only': list(REGRESSION_ONLY_DETECTORS),
                       'source': 'n44_detect_and_clean, imported'},
         'neighbour_settings': [s.name for s in settings],
@@ -950,7 +930,7 @@ CHANCE_OF = {'detection_auroc': 'chance_auroc',
 
 def detector_base(key):
     """'neighbor_residual|base_1|none|cosine|k=5|scheme=rank' ->
-    'neighbor_residual'; 'conformal_bh@cal=...' -> 'conformal_bh'."""
+    'neighbor_residual'."""
     return key.split('|', 1)[0].split('@', 1)[0]
 
 
@@ -1265,8 +1245,8 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
         meta = {'n_train': int(len(train_idx)), 'n_val': int(len(val_idx)),
                 'configurations': {}, 'unavailable': {}, 'not_scored': {}}
         try:
-            entries = fold_configurations(data, dataset_name, fold_i=fold_i,
-                                          train_idx=train_idx, n_folds=n_folds)
+            entries, pass_reps = pass_configurations(
+                data, dataset_name, fold_i, train_idx, n_folds, labels[train_idx])
         except Exception as exc:
             meta['error'] = f'per-fold searches failed: {type(exc).__name__}: {exc}'
             per_fold[str(fold_i)] = meta
@@ -1283,7 +1263,7 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
             entry = entries.get(m)
             try:
                 ins, unav, names = fold_model_inputs(
-                    data, dataset_name, m, entry, train_idx=train_idx,
+                    dict(data, reps=pass_reps), dataset_name, m, entry, train_idx=train_idx,
                     val_idx=val_idx, y_train=labels[train_idx],
                     factory=factories[m], metric=metric, spaces=MODEL_INPUTS)
             except Exception as exc:
@@ -1297,7 +1277,7 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
                 try:
                     sp_tr, sp_va, nb_unavail = n07.fold_similarity_spaces(
                         dataset_name, list(settings), model_input_tr=None,
-                        model_input_va=None, reps=data['reps'],
+                        model_input_va=None, reps=pass_reps,
                         train_idx=train_idx, val_idx=val_idx,
                         y_train=labels[train_idx],
                         groups_train=(None if sg is None

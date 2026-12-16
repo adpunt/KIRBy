@@ -227,7 +227,7 @@ def noise_draw_seed(condition, draw, base_seed=42):
 
 
 def noise_spec_for(dataset_name, condition, level, base_seed=42,
-                   noise_seed=0, is_clf=False):
+                   noise_seed=0, is_clf=False, params=()):
     """A NoiseSpec whose draw is unique per (condition, level, draw, base seed).
 
     THE FOLD IS DELIBERATELY NOT IN IT. It used to be: the signature carried a
@@ -269,9 +269,7 @@ def noise_spec_for(dataset_name, condition, level, base_seed=42,
                                   DEFAULT_STRATEGY_CLF, NoiseSpec)
     from experiments.dataset_policy import noise_dose_units
 
-    # ALL_CLASSIFICATION_STRATEGIES, not CLASSIFICATION_STRATEGIES: `grouped_flip`
-    # is a classification condition that no run list sweeps, and testing the
-    # swept tuple here would turn a job asked for it into a `uniform` job.
+    # Include grouped_flip so the requested condition stays unchanged.
     if is_clf and condition not in ALL_CLASSIFICATION_STRATEGIES:
         # A flipped class label has no magnitude, so none of the dose-matched
         # conditions has a classification counterpart and the level stops being a
@@ -311,9 +309,19 @@ def noise_spec_for(dataset_name, condition, level, base_seed=42,
     #
     # User decision, 2026-09-12.
     seed = selection_seed
+    # `params` overrides the condition's own parameters, as NoiseSpec takes them:
+    # sorted (name, value) pairs. Empty means the registry defaults, which is what
+    # every caller before f43 passes, so their specs and their cache keys do not
+    # move. f43 sets group_fraction, the share of molecules whose scaffold family
+    # a grouped flip mislabels, which NoiseSpec records as "a stated choice, no
+    # published number exists".
     return NoiseSpec(strategy=condition, target_effective_noise=float(level),
                      noise_seed=seed, selection_seed=selection_seed,
-                     dose_units=noise_dose_units(dataset_name))
+                     dose_units=noise_dose_units(dataset_name),
+                     params=tuple(sorted((str(k), float(v))
+                                         for k, v in dict(params).items()))
+                     if isinstance(params, dict)
+                     else tuple(sorted((str(k), float(v)) for k, v in params)))
 
 
 def inject_train_labels(y_all, spec, *, train_idx, is_clf=False, groups=None,
@@ -1015,14 +1023,15 @@ def conditions_for_task(data, detection_is_the_headline=False, promoted=None):
     merely also records detection does NOT need this: detection_scores already
     returns None where it is undefined.
     """
-    from kirby.noise_spec import CLASSIFICATION_STRATEGIES
+    from kirby.noise_spec import ALL_CLASSIFICATION_STRATEGIES
     if data.get('task_type') == 'classification':
-        return list(CLASSIFICATION_STRATEGIES)
+        return list(ALL_CLASSIFICATION_STRATEGIES)
     # The six decided kinds (DECIDED_REGRESSION_CONDITIONS, f37, Adelaide
     # 2026-10-05). Three of them are outside the NoiseInject registry; inject
     # every one through inject_condition. SWEEP_ORDER above is the old
     # fourteen, kept for the record.
     ordered = list(DECIDED_REGRESSION_CONDITIONS)
+    ordered.append('outlier_only_p05')
     # The screen leaves out SCREEN_DROPPED_CONDITIONS; a promoted run (the
     # argument when the caller knows, else KIRBY_NOISE_PROMOTE) sweeps all six.
     if not (promoted if promoted is not None else promoted_run()):
@@ -1030,6 +1039,18 @@ def conditions_for_task(data, detection_is_the_headline=False, promoted=None):
     if detection_is_the_headline:
         return [c for c in ordered if c in DETECTION_IS_DEFINED]
     return ordered
+
+
+def paper3_layout(exp_id):
+    """Keep Paper 3 noise files from earlier code out of the current run."""
+    if (os.environ.get('KIRBY_PAPER3') == '1' and
+            exp_id.split('_', 1)[0] in {'n43', 'n44', 'n45', 'n46', 'n47'}):
+        return '__paper3_20261216'
+    return ''
+
+
+def previous_noise_layout(exp_id, result):
+    return not str(result.get('result_layout') or '').endswith(paper3_layout(exp_id))
 
 
 def sweep_conditions(run_one, exp_id, data, config, output_dir,
@@ -1138,7 +1159,8 @@ def sweep_conditions(run_one, exp_id, data, config, output_dir,
                     prev = json.load(fh)
                 # A caller whose data carries no labels gets fingerprint {}
                 # (input_fingerprint): nothing to compare, so the file stands.
-                why = ('records no measurement'
+                why = ('previous noise layout' if previous_noise_layout(exp_id, prev)
+                       else 'records no measurement'
                        if experiment_result_is_empty(prev,
                                                      classify_unmarked=True)
                        else None if not fingerprint
@@ -1176,7 +1198,8 @@ def sweep_conditions(run_one, exp_id, data, config, output_dir,
     # sweep of fourteen finished conditions was being filed as
     # result_status='empty', has_computed_results=False. A completed run read
     # as a failed one. These counts are the computed quantity.
-    return {'swept_conditions': conditions,
+    return {**({'result_layout': paper3_layout(exp_id)} if paper3_layout(exp_id) else {}),
+            'swept_conditions': conditions,
             'conditions_written': done,
             'conditions_run_this_time': ran,
             'conditions_skipped_and_why': skipped,
@@ -1849,7 +1872,12 @@ def run_all(dataset_name: str, output_dir: str,
 
     # ── Run experiments ──
     results = {}
+    root_output_dir = output_dir
     for exp_id in experiments:
+        output_dir = root_output_dir
+        if exp_id == 'n44':
+            from experiments.noise.n44_detect_and_clean import sweep_output
+            output_dir = sweep_output(root_output_dir)
         # Resume: skip an experiment whose output JSON already exists AND holds
         # a measurement. Lets a walled/restarted job advance instead of
         # re-running finished experiments. force_rerun=True recomputes always.
@@ -1881,8 +1909,8 @@ def run_all(dataset_name: str, output_dir: str,
             try:
                 with open(_out_json) as _f:
                     _prev = json.load(_f)
-                _prev_empty = experiment_result_is_empty(
-                    _prev, classify_unmarked=True)
+                _prev_empty = (previous_noise_layout(exp_id, _prev) or
+                               experiment_result_is_empty(_prev, classify_unmarked=True))
                 _why = 'records no measurement'
             except (ValueError, OSError) as _e:
                 _prev_empty = True
@@ -1995,7 +2023,7 @@ def run_all(dataset_name: str, output_dir: str,
                 _exp_kwargs['force_rerun'] = bool(force_rerun)
             _exp_config = one_fold_screen_config(config, exp_id, data=data,
                                                  dataset_name=dataset_name)
-            exp_result = mod.run(data, _exp_config, output_dir, dataset_name,
+            exp_result = mod.run(data, _exp_config, root_output_dir, dataset_name,
                                  **_exp_kwargs)
             results[exp_id] = exp_result
 
@@ -2116,10 +2144,16 @@ DECIDED_CENSORING_LEVELS = {'full_knn': (0.0, 0.10, 0.25, 0.40),
 SCREEN_LEVELS = (0.0, 1.0)
 SCREEN_CENSORING_LEVELS = (0.0, 0.25)
 SCREEN_DROPPED_CONDITIONS = ('sparse_dprime_up_p10',)
-# Cut from n43, n44, n45, n46 and n47. Adelaide, 2026-11-04: "Keep hetero_seen",
-# "Yes cut the noise from all". The lists above stay as they are because
-# experiments outside those five read them. PAPER_3_NOISE_EXPERIMENTS.md section 1.
-PAPER3_CUT_CONDITIONS = ('dense_oofmse', 'hetero_hidden', 'sparse_dprime_up_p10')
+# Cut from n43, n44, n45, n46 and n47. Adelaide, 2026-11-04: "Yes cut the noise
+# from all". The lists above stay as they are because experiments outside those
+# five read them. PAPER_3_NOISE_EXPERIMENTS.md section 1.
+#
+# hetero_seen joined them 2026-12-16. Adelaide: "so then don't run it". The
+# "Keep hetero_seen" line in PAPER_3_NOISE_EXPERIMENTS.md sits in a column
+# headed "Her words" and is not hers: "I didn't write anything, that was an
+# internal note from you" (2026-12-16). It had never run on any dataset.
+PAPER3_CUT_CONDITIONS = ('dense_oofmse', 'hetero_hidden',
+                         'sparse_dprime_up_p10', 'hetero_seen')
 PAPER3_CUT_REASON = ('cut from this experiment by Adelaide, 2026-11-04 '
                      '(PAPER_3_NOISE_EXPERIMENTS.md section 1)')
 
@@ -2190,9 +2224,9 @@ def dataset_knn_group(data, dataset_name):
 
 def decided_conditions(data):
     """The damage kinds this dataset is swept over."""
-    from kirby.noise_spec import CLASSIFICATION_STRATEGIES
+    from kirby.noise_spec import ALL_CLASSIFICATION_STRATEGIES
     if data.get('task_type') == 'classification':
-        return list(CLASSIFICATION_STRATEGIES)
+        return list(ALL_CLASSIFICATION_STRATEGIES)
     return conditions_for_task(data)
 
 
@@ -2203,7 +2237,8 @@ def decided_levels(data, dataset_name, condition):
         if not promoted_run():                  # the screen
             return SCREEN_CLASSIFICATION_LEVELS
         return tuple(CLASSIFICATION_NOISE_LEVELS)
-    g = dataset_knn_group(data, dataset_name)
+    g = ('full_knn' if dataset_name in CLEAN_BASE_DATASETS
+         else dataset_knn_group(data, dataset_name))
     if not promoted_run():                      # the screen: two levels everywhere
         return SCREEN_CENSORING_LEVELS if condition == 'censoring' else SCREEN_LEVELS
     if condition == 'censoring':
@@ -2228,7 +2263,8 @@ _RESID_SD_CACHE = {}
 
 @noise_timing.timed_call('inject')
 def inject_condition(data, dataset_name, condition, level, draw, *,
-                     train_idx, groups=None, base_seed=42, heavy_atoms=None):
+                     train_idx, groups=None, base_seed=42, heavy_atoms=None,
+                     params=()):
     """ONE call for every kept kind of damage: (y_noisy_train, corrupted mask
     over the training rows, provenance). Routes to inject_train_labels (the
     registry kinds and the classification flips), inject_shift_train_labels
@@ -2276,7 +2312,7 @@ def inject_condition(data, dataset_name, condition, level, draw, *,
         groups = noise_groups_for(data)[0]
     spec = noise_spec_for(dataset_name, condition, float(level),
                           base_seed=base_seed, noise_seed=int(draw),
-                          is_clf=is_clf)
+                          is_clf=is_clf, params=params)
     y, m, p = inject_train_labels(y_all, spec, train_idx=tr, is_clf=is_clf,
                                   groups=groups, dataset_name=dataset_name)
     return y, m, dict(prov_base, **(p or {}))
@@ -2464,6 +2500,48 @@ CONFIGURATION_SPACES = ('base_1', 'base_2', 'hybrid', 'hybrid__general2')
 # ⛔ OPEN (handoff 2.12): which labels the per-fold searches see. They see the
 # clean training labels (label_noise=None), as the whole-dataset precompute
 # did. n15 and n20 search on damaged labels on purpose and pass their own.
+
+
+def pass_configurations(data, dataset_name, fold_i, train_idx, n_folds,
+                        y_train, suffix=None, *, search=True):
+    """Search on the labels used for fitting, with a separate cache per label set."""
+    import hashlib
+    import numpy as np
+    from experiments.noise import similarity_space as ss
+    tr = np.asarray(train_idx)
+    y = np.asarray(y_train)
+    labels = np.asarray(data['labels'])
+    clean = np.array_equal(labels[tr], y)
+    if not clean:
+        labels = labels.astype(np.result_type(y.dtype, labels.dtype), copy=True)
+        labels[tr] = y
+        key = hashlib.sha256(tr.tobytes() + labels[tr].tobytes()).hexdigest()
+        suffix = f'{suffix or ""}_noise_{key}'
+    entries = None
+    if search:
+        entries = fold_configurations(
+            data, dataset_name, fold_i=fold_i, train_idx=tr, n_folds=n_folds,
+            train_labels=None if clean else labels, condition_suffix=suffix)
+    reps = data['reps']
+    if ss.RESTRICTED_ROLES:
+        from experiments.cliffs.definitions import restricted_hybrids
+        from experiments.decided_grid import decided_models
+        models = decided_models(dataset_name, 'general')
+        expected = {'hybrid_counts__' + m for m in models}
+        if expected != set(ss.RESTRICTED_ROLES) - {'hybrid_bits__similarity'}:
+            raise ValueError(f'{dataset_name} requires roles for {sorted(expected)}')
+        reps = dict(reps)
+        for kind, objective in (('bits', 'similarity'), ('bits+counts', 'predictive')):
+            built, refused = restricted_hybrids(
+                dict(data, labels=labels), dataset_name, train_idx=tr,
+                fold_i=fold_i, n_folds=n_folds, kinds_wanted=(kind,),
+                models=models, objectives=(objective,), condition_suffix=suffix,
+                verbose=False)
+            for name, (matrix, _) in built.items():
+                reps[name] = matrix
+            if refused:
+                print(f'{dataset_name} fold {fold_i}: {refused}')
+    return entries, reps
 
 
 @noise_timing.timed_call('search')

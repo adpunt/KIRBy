@@ -117,7 +117,7 @@ OUTLIER_ONLY_STRATEGIES = ('outlier_only_p01', 'outlier_only_p05',
 
 # These two need one integer scaffold-group id per molecule. Build it with
 # `assign_noise_groups` below, NOT with the fold-geometry grouping.
-GROUPED_STRATEGIES = ('grouped_wider', 'grouped_shifted')
+GROUPED_REGRESSION_STRATEGIES = ('grouped_wider', 'grouped_shifted')
 
 # Censoring's level is the fraction of labels clipped, not a dose.
 CENSORING_STRATEGIES = ('censoring',)
@@ -127,12 +127,39 @@ UNGROUPED_STRATEGIES = (SHAPE_STRATEGIES + OUTLIER_STRATEGIES
                         + OUTLIER_ONLY_STRATEGIES)
 
 # The thirteen that are dose-matched. Censoring is not one of them.
-DOSE_MATCHED_STRATEGIES = UNGROUPED_STRATEGIES + GROUPED_STRATEGIES
+DOSE_MATCHED_STRATEGIES = UNGROUPED_STRATEGIES + GROUPED_REGRESSION_STRATEGIES
 
 REGRESSION_STRATEGIES = DOSE_MATCHED_STRATEGIES + CENSORING_STRATEGIES
 
 CLASSIFICATION_STRATEGIES = ('uniform', 'class_imbalance', 'binary_asymmetric',
                              'instance_noise', 'class_dependent', 'confusion_directed')
+
+# BUILT 2026-12-16, AND IN NO RUN LIST. The author asked for it that day --
+# "grouped flip probably should be built" -- as the classification parallel of
+# the regression condition `grouped_shifted`, where each scaffold family's
+# labels are pushed in one direction; the six flip models above had no
+# counterpart to it. What it models, her words the same day: "one source or
+# scaffold family mislabels in one direction". The mechanism is in
+# `noiseInject.core.NoiseInjectorClassification._grouped_flip`.
+#
+# It is deliberately NOT in CLASSIFICATION_STRATEGIES, which is the tuple the run
+# lists copy (experiments.noise.noise_helpers.conditions_for_task and
+# decided_conditions, slurm_scripts.queue_noise_conditions), and appending it
+# there would have put one grouped_flip unit in every classification dataset's
+# ledger plan with nobody deciding that. The author has not said it runs.
+# A job can still be given it by name: run_dataset's --noise-condition reads
+# ALL_CLASSIFICATION_STRATEGIES below.
+GROUPED_CLASSIFICATION_STRATEGIES = ('grouped_flip',)
+
+# Every name the classification injector accepts. This is what validates a
+# strategy name; CLASSIFICATION_STRATEGIES is what gets swept.
+ALL_CLASSIFICATION_STRATEGIES = (CLASSIFICATION_STRATEGIES
+                                 + GROUPED_CLASSIFICATION_STRATEGIES)
+
+# Everything that needs one integer group id per molecule, regression and
+# classification together. `NoiseSpec.needs_groups` reads this.
+GROUPED_STRATEGIES = (GROUPED_REGRESSION_STRATEGIES
+                      + GROUPED_CLASSIFICATION_STRATEGIES)
 
 DOSE_UNITS = ('spread', 'label')
 
@@ -204,11 +231,11 @@ class NoiseSpec:
     selection_seed: Optional[int] = None
 
     def __post_init__(self):
-        if self.strategy not in REGRESSION_STRATEGIES + CLASSIFICATION_STRATEGIES:
+        if self.strategy not in REGRESSION_STRATEGIES + ALL_CLASSIFICATION_STRATEGIES:
             raise ValueError(
                 f"Unknown noise strategy {self.strategy!r}. "
                 f"Regression: {REGRESSION_STRATEGIES}. "
-                f"Classification: {CLASSIFICATION_STRATEGIES}.")
+                f"Classification: {ALL_CLASSIFICATION_STRATEGIES}.")
         if self.dose_units not in DOSE_UNITS:
             raise ValueError(
                 f"dose_units must be one of {DOSE_UNITS}; got {self.dose_units!r}.")
@@ -229,7 +256,7 @@ class NoiseSpec:
     # -- what kind of condition this is -------------------------------------
     @property
     def is_classification(self) -> bool:
-        return self.strategy in CLASSIFICATION_STRATEGIES
+        return self.strategy in ALL_CLASSIFICATION_STRATEGIES
 
     @property
     def is_censoring(self) -> bool:
@@ -341,7 +368,44 @@ def assign_noise_groups(smiles_list):
 # LEVEL -> DOSE
 # ---------------------------------------------------------------------------
 
-def calibrate(labels: np.ndarray, spec: NoiseSpec, is_clf: bool) -> float:
+def _grouped_flip_kwargs(spec: NoiseSpec) -> Dict[str, Any]:
+    """`selection_state` for the classification injector, when it takes one.
+
+    `import noiseInject` resolves to whatever copy is installed, which is not
+    necessarily KIRBy's `src/noise_inject`: on this workstation on 2026-12-16
+    `pip show noiseInject` reported /Users/apunt/repos/NoiseInject, a second
+    clone of the same repository. `selection_state` and `grouped_flip` were added
+    on 2026-12-16, so a copy from before that has neither. The six flip models
+    never needed the argument and keep working without it; a grouped flip cannot,
+    and says which copy is loaded rather than failing on a keyword.
+    """
+    import inspect
+    from noiseInject import NoiseInjectorClassification
+    takes = inspect.signature(NoiseInjectorClassification.__init__).parameters
+    if 'selection_state' in takes:
+        return {'selection_state': (None if spec.selection_seed is None
+                                    else int(spec.selection_seed))}
+    if spec.needs_groups:
+        import noiseInject
+        raise ImportError(
+            f"{spec.strategy!r} needs the NoiseInjectorClassification of "
+            f"2026-12-16 or later, which takes `selection_state` and groups. The "
+            f"copy loaded here is {noiseInject.__file__}. KIRBy's own copy is "
+            f"src/noise_inject; `pip install --no-deps -e src/noise_inject` "
+            f"points the import at it.")
+    return {}
+
+
+def _classification_injector(spec: NoiseSpec):
+    """A fresh classification injector for this spec."""
+    from noiseInject import NoiseInjectorClassification
+    return NoiseInjectorClassification(strategy=spec.strategy,
+                                       random_state=int(spec.noise_seed),
+                                       **_grouped_flip_kwargs(spec))
+
+
+def calibrate(labels: np.ndarray, spec: NoiseSpec, is_clf: bool,
+              groups: Optional[np.ndarray] = None) -> float:
     """Resolve a spec's level into the magnitude the injector takes.
 
     Resolved ONCE on the full label column, so every fold and every experiment shares
@@ -355,15 +419,40 @@ def calibrate(labels: np.ndarray, spec: NoiseSpec, is_clf: bool) -> float:
     form. Exact and deterministic, where the old binary search was neither.
 
     Classification still calibrates, because a flip rate is not a closed form.
+
+    `groups` is for `grouped_flip` and must be the SAME array the injection call
+    is given as its reference, so the two choose the same groups.
     """
     _require_noiseinject()
     y = np.asarray(labels).ravel()
     level = float(spec.target_effective_noise)
     if is_clf:
         from noiseInject import calibrate_flip_probability
+        g = None if groups is None else np.asarray(groups).ravel()
+        extra = _grouped_flip_kwargs(spec)
+        if spec.needs_groups:
+            # The flip-rate search stops when it is within 0.01 of the target and
+            # otherwise returns its last midpoint, so a target the condition
+            # cannot reach comes back as a number that quietly delivers less.
+            # grouped_flip leaves every label outside the chosen groups alone, so
+            # its ceiling is well under 1: at group_fraction 0.2 on a balanced
+            # binary set, about 0.10.
+            inj = _classification_injector(spec)
+            ceiling = inj.reachable_flip_rate(y, groups=g, **spec.param_dict)
+            if level > ceiling:
+                raise ValueError(
+                    f"{spec.strategy!r} can flip at most {ceiling:.4f} of these "
+                    f"{len(y)} labels, and the level asks for {level:.4f}. The "
+                    f"share of labels the chosen groups cover (group_fraction, "
+                    f"{spec.param_dict.get('group_fraction', 0.2)}) and the share "
+                    f"of them that are not already the group's target class set "
+                    f"that ceiling. Either lower the level or raise "
+                    f"group_fraction; both are the author's to choose.")
+            extra['groups'] = g
         return float(calibrate_flip_probability(
             y, target_flip_rate=level,
-            strategy=spec.strategy, random_state=int(spec.noise_seed)))
+            strategy=spec.strategy, random_state=int(spec.noise_seed),
+            **extra, **spec.param_dict))
     if spec.is_censoring:
         # Not a dose. The level IS the fraction of labels clipped at the assay limit.
         return level
@@ -424,12 +513,18 @@ def make_noisy_labels_verbose(labels: np.ndarray, spec: NoiseSpec,
 def make_noisy_labels(labels: np.ndarray, spec: Optional[NoiseSpec],
                       is_clf: bool, magnitude: Optional[float] = None,
                       groups: Optional[np.ndarray] = None,
-                      reference: Optional[np.ndarray] = None) -> np.ndarray:
+                      reference: Optional[np.ndarray] = None,
+                      reference_groups: Optional[np.ndarray] = None) -> np.ndarray:
     """The ONE deterministic noisy realisation of a label column.
 
     Returns a copy of `labels` with noise applied to EVERY row. Callers take the
     training subset of this; validation rows are simply never read, which keeps
     evaluation labels clean while the realisation stays fold-independent.
+
+    `reference_groups` is the group assignment the SELECTION is made on, used by
+    `grouped_flip` only. The flip rate is calibrated on the training rows and
+    applied to the whole column, so both calls must choose the same groups: pass
+    the training rows' groups here, and to `calibrate`'s `groups`.
 
     A FRESH injector is constructed here on purpose — see the module docstring.
     """
@@ -438,12 +533,21 @@ def make_noisy_labels(labels: np.ndarray, spec: Optional[NoiseSpec],
         return y.copy()
     _require_noiseinject()
     if is_clf:
+        g = None if groups is None else np.asarray(groups).ravel()
+        g_ref = (None if reference_groups is None
+                 else np.asarray(reference_groups).ravel())
         if magnitude is None:
-            magnitude = calibrate(y, spec, is_clf=True)
-        from noiseInject import NoiseInjectorClassification
-        inj = NoiseInjectorClassification(strategy=spec.strategy,
-                                          random_state=int(spec.noise_seed))
-        return np.asarray(inj.inject(y, magnitude))
+            magnitude = calibrate(y, spec, is_clf=True,
+                                  groups=(g if g_ref is None else g_ref))
+        inj = _classification_injector(spec)
+        kw = dict(spec.param_dict)
+        if spec.needs_groups:
+            # `groups` only for the conditions that take it: the six flip models
+            # forward **strategy_params to a method that has no such parameter.
+            kw['groups'] = g
+            if g_ref is not None:
+                kw['reference_groups'] = g_ref
+        return np.asarray(inj.inject(y, magnitude, **kw))
     return np.asarray(make_noisy_labels_verbose(
         y, spec, magnitude=magnitude, groups=groups, reference=reference).y_noisy)
 
@@ -615,8 +719,10 @@ def make_noisy_train_labels(y_all: np.ndarray, spec: NoiseSpec, train_idx: np.nd
     """`inject_training_rows` for a NoiseSpec. Returns (y_noisy_train, result).
 
     `result` is None for classification, which has no InjectionResult. There the
-    flip rate is calibrated on the TRAINING labels only, then applied to the
-    whole column with the same seed and sliced, for the same reason as above.
+    labels are flipped ONCE over the whole column, before the folds are made, and
+    this returns the training rows of that one flipped column. The flip rate is
+    calibrated on the whole column too -- see the comment on the call below for
+    what that does and does not let across from the held-out molecules.
     """
     y_all = np.asarray(y_all).ravel()
     tr = np.asarray(train_idx, dtype=int).ravel()
@@ -631,8 +737,43 @@ def make_noisy_train_labels(y_all: np.ndarray, spec: NoiseSpec, train_idx: np.nd
         # data's own label noise is present either way.
         if float(spec.target_effective_noise) == 0.0:
             return y_all[tr].copy(), None
-        magnitude = calibrate(y_all[tr], spec, is_clf=True)
-        y_noisy = make_noisy_labels(y_all, spec, is_clf=True, magnitude=magnitude)
+        if spec.needs_groups and groups is None:
+            raise ValueError(
+                f"{spec.strategy!r} needs one scaffold-group id per molecule. Build "
+                f"it with kirby.noise_spec.assign_noise_groups(smiles).")
+        g_all = None if groups is None else np.asarray(groups).ravel()
+        # ADELAIDE, 2026-12-16: "can you not pre-flip the labels?" The labels are
+        # flipped ONCE, over the whole column, before the folds are made, and each
+        # fold takes its training rows out of that one flipped column. The flip
+        # rate was calibrated again inside every fold, on that fold's own training
+        # labels, and each fold's class balance differs, so each fold got a
+        # different rate and a molecule flipped in one fold and not another.
+        #
+        # Measured 2026-12-16 on 395 molecules in 40 scaffold families and five
+        # scaffold-aware folds, molecule-and-fold pairs out of 1,580 whose label
+        # moved in one training fold and not another: grouped_flip 24 with each
+        # fold calibrating and 0 over the whole column, binary_asymmetric 3 and 0,
+        # the other five 0 either way. The class balance was 0.5291 over the whole
+        # column against 0.5158 to 0.5506 across the five folds.
+        #
+        # Her words on whether the held-out labels leak into training this way:
+        # "Is that data leakage? I assume not if you're flipping by class
+        # anyways." What crosses is the class balance, one number, and it sets the
+        # flip rate; no held-out label's own value reaches the training rows, and
+        # the labels scored on stay clean. Regression is the opposite case, which
+        # is why TrainingNoise stops whole-column quantities there: the censoring
+        # limit is a quantile of the label column, so one held-out molecule's
+        # value can set the threshold that clips training labels. A flip rate has
+        # no equivalent. The families a grouped flip targets come from the SMILES,
+        # not the labels, so choosing them over the whole column uses no label
+        # information at all.
+        #
+        # No `reference_groups`: the selection and the calibration are both made
+        # over the whole column now, and they must be made on the same molecules
+        # or the rate calibrated is not the rate delivered.
+        magnitude = calibrate(y_all, spec, is_clf=True, groups=g_all)
+        y_noisy = make_noisy_labels(y_all, spec, is_clf=True, magnitude=magnitude,
+                                    groups=g_all)
         return np.asarray(y_noisy)[tr], None
     if spec.needs_groups and groups is None:
         raise ValueError(
@@ -699,9 +840,33 @@ class TrainingNoise:
             # Level 0 = labels as delivered; see make_noisy_train_labels.
             if float(spec_v.target_effective_noise) == 0.0:
                 return y_rows.copy()
-            magnitude = calibrate(y_tr, spec_v, is_clf=True)
-            return np.asarray(make_noisy_labels(y_rows, spec_v, is_clf=True,
-                                                magnitude=magnitude))
+            if spec_v.needs_groups and self.groups is None:
+                raise ValueError(
+                    f"{spec_v.strategy!r} needs one scaffold-group id per molecule. "
+                    f"Build it with kirby.noise_spec.assign_noise_groups(smiles).")
+            # The flip rate comes from the whole label column, the same number
+            # the training labels were flipped at now that they are flipped once
+            # before the folds are made. Taking it from this fold's training rows
+            # instead gave the held-out labels a different rate from the training
+            # labels of the very same fold.
+            magnitude = calibrate(self.labels, spec_v, is_clf=True,
+                                  groups=self.groups)
+            # The families are chosen among the HELD-OUT molecules. No `reference_groups`,
+            # so this matches the regression branch below, which hands
+            # `inject_verbose` the held-out rows' own groups.
+            #
+            # Passing the training molecules' groups as the selection reference
+            # instead made this raise on every group-aware split. A scaffold-aware
+            # fold puts a whole family on one side, so the training families and
+            # the held-out families share no family at all: the selection chose
+            # training families, no held-out molecule sat in one of them, and
+            # `_grouped_flip` raised because it had nothing it could flip.
+            # Measured 2026-12-16 on a 400-molecule, 50-family fixture with ten
+            # families held out: 0 families on both sides, grouped_flip raised,
+            # and grouped_shifted moved 80 of 80 held-out labels on the same split.
+            return np.asarray(make_noisy_labels(
+                y_rows, spec_v, is_clf=True, magnitude=magnitude,
+                groups=(None if self.groups is None else self.groups[rows])))
         inj = _build_injector(spec_v)
         g_rows = None if self.groups is None else self.groups[rows]
         if spec_v.is_censoring:

@@ -83,6 +83,7 @@ from experiments._shared import (
 
 # Reuse dataset rep configs — single source of truth
 from experiments.complexity.complexity_helpers import DATASET_REPS
+from experiments.noise.noise_helpers import REP_LIST_FROM
 
 
 # =============================================================================
@@ -126,6 +127,13 @@ SIM_FOLD_SEED = 42
 # uses them.
 SIMILARITY_BASE_REP_COUNT = 2
 SIMILARITY_BASE_REP_MODEL = 'knn'
+
+
+def experiment_folds(folds):
+    """Limit a Paper 3 smoke test to fold 0 of the original split."""
+    if os.getenv('KIRBY_PAPER3_SMOKE') == '1':
+        return folds[:1]
+    return folds
 
 
 def sim_outer_folds(data, config, seed=SIM_FOLD_SEED):
@@ -430,7 +438,7 @@ def fold_similarity_selection(data, dataset_name, *, train_idx, fold_i,
                     'the per-fold similarity search failed')
             else:
                 th = top_hybrids_across_models(
-                    srch, n=1, require_full=False,
+                    srch, n=1,
                     context=f'{dataset_name} similarity fold {fold_i}')
                 if th['selected']:
                     out['similarity_hybrid'] = dict(th['selected'][0],
@@ -1819,8 +1827,10 @@ def run_all(dataset_name: str, output_dir: str,
         experiments = list(SINGLE_DATASET_EXPERIMENTS)
 
     # Resolve rep list
+    source = (REP_LIST_FROM.get(dataset_name, dataset_name)
+              if os.getenv('KIRBY_PAPER3') == '1' else dataset_name)
     if rep_names is None:
-        ds_reps = DATASET_REPS.get(dataset_name)
+        ds_reps = DATASET_REPS.get(source)
         if ds_reps is None:
             raise ValueError(
                 f"No rep list for '{dataset_name}'. Pass rep_names explicitly "
@@ -1857,7 +1867,7 @@ def run_all(dataset_name: str, output_dir: str,
     data['reps'] = reps_data
 
     # ── Load augmentation reps ──
-    aug_rep_names = DATASET_REPS.get(dataset_name, {}).get('augmentation', [])
+    aug_rep_names = DATASET_REPS.get(source, {}).get('augmentation', [])
     _aug_audit = {'pool': 'augmentation', 'kept': {}, 'dropped': {}}
     if aug_rep_names:
         # A name the base screen dropped is no longer in reps_data, so it lands
@@ -1948,6 +1958,17 @@ def run_all(dataset_name: str, output_dir: str,
         # at the default, an unmarked empty file still reads as finished.
         # A file that will not parse is recomputed for the same reason: no
         # measurement can be read out of it.
+        paper3_settings = None
+        if os.getenv('KIRBY_PAPER3') == '1':
+            paper3_settings = {key: os.getenv(key) for key in (
+                'KIRBY_PAPER3_SMOKE', 'KIRBY_IMPORTANCE_EXPONENT',
+                'KIRBY_SEARCH_SPACE', 'KIRBY_SEARCH_PRUNING', 'KIRBY_SEARCH_BUDGETS')}
+            if exp_id == 's05':
+                for key in ('KIRBY_S05_SELECTION', 'KIRBY_S05_OPTIONS'):
+                    paper3_settings[key] = os.getenv(key)
+            if exp_id == 's10':
+                paper3_settings['KIRBY_S10_WEIGHT_CONVENTION'] = os.getenv(
+                    'KIRBY_S10_WEIGHT_CONVENTION')
         _out_json = os.path.join(
             output_dir, _experiment_full_name(exp_id), f"{dataset_name}.json")
         if not force_rerun and os.path.exists(_out_json):
@@ -1957,6 +1978,9 @@ def run_all(dataset_name: str, output_dir: str,
                 _prev_empty = experiment_result_is_empty(
                     _prev, classify_unmarked=True)
                 _why = 'records no measurement'
+                if _prev.get('paper3_settings') != paper3_settings:
+                    _prev_empty = True
+                    _why = 'Paper 3 settings changed'
             except (ValueError, OSError) as _e:
                 _prev_empty = True
                 _why = f'could not be read ({_e})'
@@ -2050,6 +2074,8 @@ def run_all(dataset_name: str, output_dir: str,
 
         try:
             exp_result = mod.run(data, config, output_dir, dataset_name, **kwargs)
+            if paper3_settings is not None:
+                exp_result['paper3_settings'] = paper3_settings
             results[exp_id] = exp_result
 
             # Save per-experiment JSON

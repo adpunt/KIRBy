@@ -98,6 +98,7 @@ def held_out_cliff_flag(ctx_full, train_idx, val_idx, similar_full, gap_cut,
     y = ctx_full.labels
     block = np.asarray(similar_full)[np.ix_(val_idx, train_idx)]
 
+    block = block & ~ctx_full.same_molecule[np.ix_(val_idx, train_idx)]
     if rule == 'same_as_training':
         gaps = np.abs(y[val_idx][:, None] - y[train_idx][None, :])
         if ctx_full.is_clf:
@@ -377,7 +378,10 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         'seconds': round(time.time() - t_all, 1),
         'settings': S.record(stored),
     }
+    with jsonl.open() as source:
+        sample = next((json.loads(line) for line in source if line.strip()), None)
     result = {
+        'first_measurement': sample,
         'meta': meta, 'errors': errors,
         'what_one_row_is': (
             "one definition, one downstream model, one feature space and one "

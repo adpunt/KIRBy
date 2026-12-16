@@ -46,6 +46,8 @@ for _p in (REPO / 'src', TESTS, TESTS / 'experiments'):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+from experiments.noise.noise_helpers import REP_LIST_FROM
+
 #: In dependency order. cliff_sets writes the per-molecule flags the two
 #: after it read, so it runs first.
 SINGLE_DATASET_EXPERIMENTS = [
@@ -87,7 +89,6 @@ def rep_names_for(dataset_name):
     return.
     """
     from experiments.complexity.complexity_helpers import DATASET_REPS
-    from experiments.noise.noise_helpers import REP_LIST_FROM
     source = REP_LIST_FROM.get(dataset_name, dataset_name)
     entry = DATASET_REPS.get(source)
     if entry is None:
@@ -125,6 +126,10 @@ def _already_done(output_dir, exp_id, dataset_name, fingerprint, force_rerun):
     except (ValueError, OSError) as exc:
         print(f'  RERUN {exp_id}: {path} could not be read ({exc})')
         return None
+    if exp_id == 'cliff_sets':
+        from experiments.cliffs.cliff_sets import mask_file, pair_file
+        if not all(fn(output_dir, dataset_name).exists() for fn in (mask_file, pair_file)):
+            return None
     if experiment_result_is_empty(prev, classify_unmarked=True):
         print(f'  RERUN {exp_id}: {path} records no measurement')
         return None

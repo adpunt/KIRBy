@@ -103,8 +103,8 @@ check(any(d.startswith('oracle@precision') for d in dets), 'oracle-precision fla
 check(all(r['method_setting'].startswith('dspace=own|') for r in rows
           if r['method'].split('/')[1].startswith('oracle@')),
       'oracle-precision rows in one detector space only (own)')
-check(any(d.startswith('conformal_bh') for d in dets) or counts.get('n41_no_flags'),
-      'conformal flag rows present (or none flagged, counted)')
+check(not any(d.startswith('conformal_bh') for d in dets),
+      'conformal_bh is absent')
 check(all(any(r['method_setting'].startswith(f'dspace={sp}|') for r in rows)
           for sp in ('own', 'hybrid')), 'rows in both detector spaces')
 scored = [r for r in rows if r['score_Dprime'] is not None and np.isfinite(r['score_Dprime'])]
@@ -149,16 +149,17 @@ _reg = {'task_type': 'regression', 'labels': list(range(100)), 'reps': {},
         'smiles': [str(i) for i in range(100)]}
 os.environ['KIRBY_NOISE_PROMOTE'] = 'n44'
 check(dc.default_conditions(_reg) == ['gaussian', 'outlier_p05', 'grouped_shifted',
-                                      'censoring', 'shift_only_p10', 'hetero_seen'],
+                                      'censoring', 'shift_only_p10', 'outlier_only_p05'],
       'noise kinds after the cuts')
 check('sparse_dprime_up_p10' in nh.DECIDED_REGRESSION_CONDITIONS,
       'sparse_dprime_up_p10 still readable by other experiments')
 _called = []
 _idx = nh.sweep_conditions(lambda *a, **k: _called.append(k), 'x', _reg, {}, _tmp, 'smoke',
                            default_conditions=[], kwargs={'noise_conditions':
-                           ['dense_oofmse', 'hetero_hidden', 'sparse_dprime_up_p10']},
+                           ['dense_oofmse', 'hetero_hidden', 'sparse_dprime_up_p10',
+                            'hetero_seen']},
                            cut_conditions=nh.PAPER3_CUT_CONDITIONS)
-check(not _called and len(_idx['conditions_skipped_and_why']) == 3,
+check(not _called and len(_idx['conditions_skipped_and_why']) == 4,
       'a job naming a cut kind runs nothing and records why')
 check(not any('__random_twin' in m or '__shuffled_twin' in m for m in methods),
       'first run: no twins')

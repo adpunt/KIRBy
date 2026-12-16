@@ -170,59 +170,18 @@ def hybrids_for(reps, labels, groups, name, train_idx, fold_i, kinds_wanted,
     The same door the per-dataset units use, through _shared.fold_searches on
     this target's own representations and scaffold groups.
     """
-    from experiments._shared import (build_fold_hybrid, fold_searches,
-                                     get_best_for_downstream,
-                                     get_model_factories)
-    from kirby.find_best_hybrid import BUILTIN_METRICS
-
-    metric_fn, _ = BUILTIN_METRICS['rmse']
-    built, refused = {}, {}
-    for kind in kinds_wanted:
-        try:
-            inputs, expected = binary_hybrid_inputs(reps, kind, where=name)
-        except ValueError as exc:
-            refused[kind] = str(exc)
-            continue
-        tr = {k: v[train_idx] for k, v in inputs.items()}
-        try:
-            searches = fold_searches(
-                inputs, labels, groups, train_idx=train_idx, fold_i=int(fold_i),
-                n_outer_folds=N_FOLDS, dataset_name=f'moleculeace_{name}',
-                task_type='regression', metric='rmse',
-                cache_namespace=f'cliff_{kind.replace("+", "_")}',
-                verbose=False)
-        except Exception as exc:
-            refused[kind] = f'the search failed: {type(exc).__name__}: {exc}'
-            continue
-        search = searches.get('none') or next(
-            (s for s in searches.values() if s is not None), None)
-        if search is None:
-            refused[kind] = 'the search returned nothing'
-            continue
-        for model in ('rf', 'svm'):
-            best = get_best_for_downstream(search, model)
-            bp = (best or {}).get('blueprint')
-            if bp is None:
-                refused[f'{kind}/{model}'] = 'no winning recipe for this model'
-                continue
-            try:
-                factory = get_model_factories([model], 'regression',
-                                              len(labels)).get(model)
-                _X_tr, X_all, _info = build_fold_hybrid(
-                    tr, dict(inputs), labels[train_idx], bp,
-                    groups=np.asarray(groups)[train_idx],
-                    model=(factory() if factory else None),
-                    metric_fn=metric_fn)
-                X_all = np.asarray(X_all, dtype=np.float64)
-                require_kind(X_all, expected, where=f'{name} {kind}')
-            except Exception as exc:
-                refused[f'{kind}/{model}'] = f'{type(exc).__name__}: {exc}'
-                continue
-            built[f'{HYBRID_REP_NAME[kind]}__{model}'] = X_all
-            if verbose:
-                print(f'      {HYBRID_REP_NAME[kind]}__{model}: '
-                      f'{X_all.shape[1]} features', flush=True)
-    return built, refused
+    from experiments.decided_grid import moleculeace_models
+    stored = S.read()
+    models = stored.get('moleculeace_models')
+    if not models:
+        raise S.Unset('Specify moleculeace_models in the cliff settings')
+    data = dict(reps=reps, labels=labels, groups=groups, task_type='regression',
+                domain='molecular')
+    with moleculeace_models(models):
+        built, refused = D.fold_representations(
+            data, f'moleculeace_{name}', train_idx, fold_i, N_FOLDS,
+            dict(stored, hybrid_feature_kinds=list(kinds_wanted)), verbose)
+    return {k: v[0] for k, v in built.items()}, refused
 
 
 #: Every setting that changes which definitions `D.expand` produces, read off
@@ -275,10 +234,15 @@ def run_identity(stored, scopes, with_reps):
         'scopes': list(scopes),
         'with_reps': bool(with_reps),
         'settings': out,
+        'coefficient_rules': stored.get('coefficient_rules'),
+        'moleculeace_models': stored.get('moleculeace_models'),
+        'search_space': os.environ.get('KIRBY_SEARCH_SPACE'),
+        'search_pruning': os.environ.get('KIRBY_SEARCH_PRUNING'),
+        'only_fold_0': os.environ.get('KIRBY_PAPER3_SMOKE') == '1',
     }
 
 
-def score_target(name, stored, with_reps=True, scopes=('whole_dataset',),
+def score_target(name, stored, with_reps=True, scopes=('per_fold',),
                  verbose=True):
     """Every definition this target can run, scored against its own flag."""
     smiles, y, theirs = read_target(name)
@@ -303,6 +267,7 @@ def score_target(name, stored, with_reps=True, scopes=('whole_dataset',),
                                     dataset_name=f'moleculeace_{name}')
             ctx = (whole if scope == 'whole_dataset'
                    else cr.subset_context(whole, train_idx))
+            ctx.dataset_size = len(y)
             flag_here = theirs if scope == 'whole_dataset' else theirs[train_idx]
             defs = D.expand(ctx, stored=stored, scope=scope)
             got, errs, cost = D.masks(ctx, defs)
@@ -383,7 +348,8 @@ def scaffold_folds(reps, y, groups):
     folds = nested_cv_outer_folds(reps, np.asarray(y), np.asarray(groups),
                                   N_FOLDS, 42, 'regression')
     return [(i, np.asarray(tr), np.asarray(va))
-            for i, (tr, va) in enumerate(folds)]
+            for i, (tr, va) in enumerate(folds)
+            if i == 0 or os.environ.get('KIRBY_PAPER3_SMOKE') != '1']
 
 
 def pool(results):
@@ -467,7 +433,7 @@ def main(argv=None):
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--targets', default=None,
                     help='comma-separated target names; default is all 30')
-    ap.add_argument('--scopes', default='whole_dataset',
+    ap.add_argument('--scopes', default='per_fold',
                     help="comma-separated: whole_dataset, per_fold. A "
                          "per-fold run needs the npz files "
                          "build_moleculeace.py writes.")
@@ -532,6 +498,11 @@ def main(argv=None):
             except json.JSONDecodeError:
                 continue
             if rec.get('_identity') == identity:
+                if identity['with_reps'] and (not rec.get('per_fold') or any(
+                        f.get('hybrids_refused') or not any(
+                            r.startswith('hybrid') for r in f.get('representations', []))
+                        for f in rec['per_fold'])):
+                    continue
                 done[rec['target']] = rec
             else:
                 stale += 1

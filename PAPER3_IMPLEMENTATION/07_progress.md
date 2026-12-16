@@ -1,0 +1,272 @@
+# 07. Progress
+
+The implementing chat's own record. Updated after each finished piece of code, so a summary of the
+chat loses nothing. One line per item of `06_brief_for_the_implementing_chat.md`.
+
+Status words: not started / in progress / done. Done means the code was run and checked against the
+brief, not only written.
+
+
+## Section A, Before any Paper 3 work can start
+
+| item | what it is | status | files changed | notes |
+|---|---|---|---|---|
+| A1 | The search settings | done | papers/worker.py | Verified pruned and the required search input. Search count open. |
+| A2 | How jobs reach the queue | in progress | queue_ledgers.py, test_queue_ledgers.py | Live partition limits and start estimates. Local simulation passed. Server limits unverified. |
+| A3 | The crash check | in progress | see_every_kind.py | Manual paper3 command uses worker commands. Server check pending. |
+| A4 | Thirty datasets, not twenty-eight | done | papers/plan.py | Checked both Adams scans among 30 datasets. |
+
+## Section B, The noise grid changes
+
+| item | what it is | status | files changed | notes |
+|---|---|---|---|---|
+| B1 | The outlier-only condition | done | plan.py, noise_helpers.py, n45 | Ledger coverage and condition checks passed. |
+| B2 | The three noise experiments the outline does not name | done | plan.py, test_papers_ledger.py | Only n43 to n47 planned. |
+| B3 | The cut that stays cut | in progress | n44, n45, smoke tests | Removed grading. Local n44 check time boxed. |
+| B4 | `weighted_hybrid` stays | done | n43 | weighted_hybrid retained. |
+| B5 | Her three unreachable hybrids | in progress | similarity_space.py, n07, noise_helpers.py | KIRBY_NOISE_HYBRID_ROLES. Roles open. |
+| B6 | The classification grid | in progress | plan.py, noise_helpers.py | Classification checks include grouped_flip. |
+| B7 | `hetero_seen` is cut, and the code still carries it in prose and in a branch | done | n43, n44 | Removed branches and checked cut list. |
+| B8 | `base_2` as a space where neighbours are found | done | similarity_space.py | Decision 11 in 02 applies. |
+| B9 | The conformal flag arm: cut in one file, still graded in another | in progress | n45 | Detector list checked locally. |
+| B10 | `grouped_flip` is built and is in no run list | in progress | noise_spec.py, noise_helpers.py | Local grouped_flip check passed. No paper score depends on grouped_flip yet. |
+| B11 | The cutoff sweep's portion of the grid | in progress | n44 | KIRBY_N44_CUTOFF_SWEEP requires fold, conditions, levels and cleanups. |
+| B12 | What is already built, and gets verified not rewritten | in progress | n43 to n47 | Current Paper 3 results use a separate suffix. Condition and resume tests passed. n43 to n45 reached local limits. |
+
+## Section C, The queue and the fold-0 checkpoint
+
+| item | what it is | status | files changed | notes |
+|---|---|---|---|---|
+| C1 | Representative datasets run fold 0 first | in progress | papers/ledger.py, worker.py | Four datasets first, then least progress. Synthetic checkpoint test passed. |
+| C2 | What the review at that checkpoint reads, and what it produces | in progress | papers/review_fold0.py | Only current fold 0. Checks compare top untreated score per repetition and keep settings separate. |
+
+## Section D, The activity cliff work
+
+| item | what it is | status | files changed | notes |
+|---|---|---|---|---|
+| D1 | The cliff settings file, as she closed it | in progress | CLIFF_SETTINGS.json, definitions.py, cliff_classifier_sweep.py | TBD2 representations set. Both training scopes wired. Combined fits unverified. |
+| D2 | The support vector machine on MoleculeACE's flags | in progress | moleculeace_cliff_model.py | Untuned SVM added. |
+| D3 | The 30 targets, and the hybrid that never built on any of them | in progress | decided_grid.py, moleculeace_agreement.py | The 4 December reading behind 25, 35 and 45 percent had no hybrid on any of the 30 datasets. Model pair is a required input. |
+| D4 | A potency difference of exactly 2.000 | done | chembl_qsar.py | Synthetic pair at 2.000 changed from one cliff pair to zero. |
+| D5 | mmpdb, and which published work Paper 3 compares against | in progress | definition_agreement.py | mmpdb test produced a pair. Full pair lists unverified. |
+| D6 | The producer crashes on its own argument | in progress | cliff_sets.py | Five-fold split with fold selection. |
+| D7 | M and L are named inputs with no default | in progress | cliff_aware_cleanup.py | M and L open. |
+| D8 | The coefficient lists | in progress | settings.py, hybrid_metric_scores.py | Old list applied five coefficients without the size rule and overlap on eligible 0/1 and count features. New list required. |
+| D9 | The binary search, and the duplicate on QM9 and LogD | in progress | definitions.py | Synthetic search count verified. Dataset searches pending. |
+| D10 | The row goal 2 needs | in progress | hybrid_metric_scores.py | Single representations added. |
+| D11 | S04's question, whose script has never run | in progress | error_by_cliff_status.py | Synthetic fold 0 read 20 held-out molecules under 12 definitions. |
+| D12 | What is already built, and gets verified not rewritten | in progress | cliff_sets.py | Earlier 13-coefficient check gave 7980 definitions on herg_ki, 8232 on caco2 and 7728 on logd. Current count depends on coefficients. |
+
+## Section E, The outline's nine experiments
+
+| item | what it is | status | files changed | notes |
+|---|---|---|---|---|
+| E1 | The four with no ledger entry | in progress | papers/plan.py, ledger.py, worker.py | Dispatch tests cover all nine experiments. Server checks pending. |
+| E2 | s01 | done | s01 | Synthetic check passed. |
+| E3 | s02 | done | s02 | Training correlation and pairings checked on synthetic data. |
+| E4 | s05 | in progress | s05 | Both settings checked on synthetic data. Selection open. |
+| E5 | s08 | done | s08 | Same budgets on both sides, union of existing lists. Supersedes 6 October. Exact ties labelled. |
+| E5b | The bug that costs every experiment its similarity hybrid | done | _shared.py, s02 | Duplicate argument error did not reproduce. Removed workaround and checked similarity hybrid. |
+| E6 | s09 | done | s09 | Synthetic pairing and optional inputs checked. |
+| E7 | s10 | in progress | s10 | Real fits on synthetic features. Weight settings open. refs.bib contains q-RASAR. |
+| E8 | The hybrid comparison across the metrics | in progress | hybrid_metric_scores.py, simeval.py | Local metric checks passed. Recovery with M and L unverified. |
+| E9 | The metrics against each other | in progress | hybrid_metric_scores.py | No analysis before results. |
+| E10 | Two counts in the outline she has already settled | done | n43, n46 | Nine methods and five under clipping retained. |
+| E11 | One dataset the outline asks for and the code cannot build a hybrid for | in progress | noise_helpers.py, cliffs_helpers.py, similarity_helpers.py | herg_ic50 uses herg_ki representations. Models svm and dnn resolved. |
+
+## Section G, Smoke tests and the one message
+
+| item | what it is | status | files changed | notes |
+|---|---|---|---|---|
+| G1 | Local smoke tests | in progress | test_papers_ledger.py, test_queue_ledgers.py, test_paper3_similarity.py | 58 baseline tests passed. 72 after changes in 56.52 seconds, including the current layout and n46 index checks. Eight similarity checks passed. No replan or unrelated meta-learner fit. |
+| G2 | Server smoke tests | in progress | papers/ledger.py, worker.py | Separate smoke run with fold 0 of five checked locally. Live pointer unchanged. No server submission. |
+| G3 | The one message | in progress | 07_progress.md | Questions sent. No answers recorded. |
+
+## Section F, the cliff work the outline does not name
+
+| item | what it is | status | files changed | notes |
+|---|---|---|---|---|
+| F | which two of the four the outline means | in progress | papers/ledger.py | Selection through paper3.cliff_experiments. Choice open. |
+
+## Reading, step 1 of the workflow
+
+Read in full by this chat on 2026-12-16: `CLAUDE.md`, `VOCABULARY.md`, `00_her_documentation.md`
+(her outline verbatim included), `01_her_prompts_verbatim.md`, `02_her_decisions.md`,
+`04_gaps_and_open_settings.md`, `06_brief_for_the_implementing_chat.md`,
+`HANDOFF_PAPER3_LEDGER_2026-12-15.md`, `NOISE_GRID_CUT_WALKTHROUGH.md`,
+`PAPER_3_NOISE_EXPERIMENTS.md` sections 1 to 18, `AC_GRID_TEST_PLAN.md` Part 1 and Part 2.
+
+## Facts the code needs, found while reading
+
+<!-- One line each, by file name. Never line numbers. -->
+
+### `tests/experiments/orchestrate/plan.py`, the priority mechanism C1 ports
+
+`default_priority(ds)`: lower runs first. A dataset on `SMALL_FIRST` gets 10 plus its place on
+that list, 16 entries. One on `LARGE_LAST` gets 300 plus its place, 14 entries. Everything else
+gets 100 plus its molecule count divided by 100, and 150 when the registry has no count. Those
+two lists are the thesis ledger's own datasets and are not ported; the mechanism is.
+
+Other fixed priorities in the same file, for scale: the herg_ic50 row 250, an OPIG row 500, a
+cross-dataset row 600.
+
+`Ledger.claim` sorts rows by priority then by name, ascending, and makes two passes: first the
+rows no live job holds, then rows a live job holds that still have work.
+
+### `tests/experiments/orchestrate/plan.py`, the cross-dataset rows E1 copies
+
+`build_cross_rows` makes one row per experiment that reads several datasets, keyed `cross:<name>`.
+The row carries `kind` `cross`, `dataset` set to the experiment's own name, `datasets` set to the
+list it reads, `priority` 600, and exactly one stage named `cross` holding one unit, the
+experiment's name. The wait on per-dataset work is the stage's `after` list: one `(dataset, step)`
+pair per dataset it reads.
+
+`opig_table` parses the `OPIG_JOBS` block of `tests/slurm_scripts/submit_everything.sh` as text,
+giving name, memory class, command and dataset list; `build_opig_rows` makes one `opig:<name>` row
+each, priority 500, one stage named `opig`, with `after` pairs on the complexity step.
+
+How the ledger knows a cross row is ready: `Ledger.runnable_units` calls `after_satisfied(stage)`,
+which is every `(dataset, step)` pair's step being done, absent or empty. `deps_state` is only
+consulted on a row whose kind is `dataset`, so a cross row's unit dependencies are always
+satisfied.
+
+`runner.command_for` sends a cross row to `runbook/cross_one.sh` with the row's dataset list as
+arguments, and an opig row to `runbook/opig_one.sh`.
+
+### What the experiments ledger has to gain for C1 and E1
+
+The claim, lock, retry and heartbeat code is inherited: `papers/ledger.py` subclasses
+`orchestrate/ledger.py`, and `papers/plan.py` already imports `orchestrate/plan.py` and calls its
+`default_priority` and `mem_class`. So the gap is narrower than it looks.
+
+- Every `after` list in `papers/plan.py` is empty today, so the inherited `after_satisfied` and
+  `stage_done` are there and inert. Cross-dataset waits need only be written into the plan.
+- `papers/plan.build_rows` makes rows of one kind, `dataset`. The `cross` and `opig` kinds, and
+  `build_cross_rows`, `opig_table` and the `opig:`/`cross:` branch of `mem_class`, have no
+  counterpart there.
+- `papers/ledger.finish_unit` overrides the parent and does its own result-file check, so it has
+  no branch for a row that is not a dataset.
+- The papers command line offers no priority command beyond `set-priority` on one row by hand, and
+  nothing favours the least-progressed dataset.
+- `papers/plan.py` reads no environment variable at all; the fold restriction is set by the worker.
+
+## Where the brief and 02 disagree, and what wins
+
+**B8, `base_2` as a space where neighbours are found. The brief calls it open; 02 records it
+decided, and 02 wins.** The brief's section B8 says to build `base_2` as a named input covering
+both values and to put it in the one message of section G. Item 11 of `02_her_decisions.md`,
+dated 2026-12-16, records her sentence "cut it", and her next message that day "11 - cut it
+properly, it should be best base and ecfp4". `01_her_prompts_verbatim.md` carries the same
+sentence: "On the smaller datasets the second base representation is still a place neighbors are
+looked up - cut it". She retracted only the "best base and ecfp4" half of it the same day: "that
+was something I said when I thought you were talking aobut something else ... ignore it". The
+brief's own rule is that the later dated line in 02 wins. So `base_2` and `base_2_aug_uncapped`
+come out of `similarity_space.GROUP_SPACES['full_knn']`, `GROUP_SPACES['fast_knn']` already has
+neither, and this is not a question for the one message of section G.
+
+### A2, what the Oxford ARC documentation publishes about the three partitions
+
+Read on the web 2026-12-16. The ARC user guide gives `short` a 1-hour default and a 12-hour
+maximum, `medium` a 12-hour default and a 48-hour maximum, and `long` a 24-hour default and no
+published maximum, on both clusters. The newer ARC/HTC environment page repeats only that `long`
+defaults to one day and that a longer `--time` has to be set explicitly. The htc cluster also has
+a `legacy` partition whose limits are not published.
+
+So today's three shapes in `queue_ledgers.py` are exactly the two documented maxima and a `long`
+left at its default: `short` 11:59:00 is just inside short's 12 hours, and `medium,long` 47:59:00
+is just inside medium's 48. Nothing in the documentation caps `long`, which is the shape her
+sentence "48 hours is not necessary either ... Don't limit yourself here" is about. The real
+ceiling is a per-cluster Slurm setting, so it is read off the clusters with a read-only command
+she runs on each login node, not off the guide.
+
+### D5, mmpdb is installed on the laptop
+
+Installed 2026-12-16, version 2.1, and its command line runs. It was not installed before, on her
+laptop or the server, which `04_gaps_and_open_settings.md` records.
+
+The version matters and is a decision taken here. mmpdb 3.1.6, the current release, requires
+rdkit 2025.3 or newer and would have upgraded the installed rdkit from 2022.09.5 to 2025.9.3.
+rdkit is what builds every fingerprint representation in her pipeline, so that upgrade could
+change a score and is not a package decision to take alone. mmpdb 2.1 installs with no dependency
+change of any kind and works with the installed rdkit, so that is the version in place. If the
+pair lists it builds turn out to need a 3.x feature, that is a question for her, because of the
+rdkit upgrade behind it.
+
+### A1 is already built, and here is the measurement that shows it
+
+Checked by running the papers ledger in a throwaway run under
+`/Volumes/seagate/paper3_impl_2026-12-16/a1/`, not by reading the code alone.
+
+`ledger.default_settings` writes `experiments_search: None`. While it has no value, a `paper3`
+unit cannot build a command at all: `worker.command_for` raises "experiments_search is not set in
+RUN_SETTINGS.json", and `ledger.hold_reason` holds the step. So the search the noise experiments
+run is already a named input with no default, which is what A1 asks for. No code change.
+
+With `experiments_search` set to `pruned`, the `paper3` unit `n44__gaussian` on logd runs with
+`KIRBY_SEARCH_SPACE=full`, `KIRBY_SEARCH_PRUNING=calibrated`, `KIRBY_NOISE_PROMOTE=n44`,
+`KIRBY_NOISE_ONLY_FOLDS=0`, in the cache folder `cache_pruned`. Those two variables reach the
+search inside the noise experiment through `fold_configurations` to `_shared.
+fold_neighbour_space_recipes` to `decided_grid.decided_search`, which reads `search_space_mode()`.
+
+What the two settings mean for the size of one search on logd, counted from `decided_search`:
+
+one row is one search setting on logd
+
+| setting | budgets it searches | importance methods it searches |
+|---|---|---|
+| `experiments_search: pruned` | 8 | 3 |
+| neither variable set (today's fallback) | 3 | 1 |
+
+The eight budgets are 10, 25, 50, 100, 250, 500, 1000 and 2000 features; the three are 500, 1000
+and 2000. So the fallback her sentence "well this was a quick patch for the thesis NOT the papers"
+is about searches 3 of the 8 budgets and 1 of the 3 importance methods.
+
+Her count for the searches inside the noise experiments stays open and is in section G's message.
+
+### Two other Claude sessions are working in this same repo, measured 2026-12-16 05:21
+
+Found from the process list, not from a document. One session has
+`python3 tests/experiments/cliffs/cliff_sets.py caco2 --folds 0 --output /Volumes/seagate/kirby_f42`
+running, 2 hours 47 minutes in at the time of the check, under a script that exports
+`KIRBY_CLIFF_SETTINGS=tests/experiments/framework/f42_cliff_coefficient_candidates.json` and
+`KIRBY_NOISE_N_FOLDS=5` and walks herg_ki, caco2 and logd. A second session is editing
+`src/kirby/find_best_hybrid.py`, whose last write was 05:18:25.
+
+Two consequences for this work, both measured. `src/kirby/find_best_hybrid.py` was mid-write when
+the baseline imported it at 05:18:16, which is why `_smoke_n43.py` failed with
+`SyntaxError: unterminated string literal` and why one of the papers ledger tests failed in the
+same minute; the file parses now, and both have to be re-run before the baseline is real. And
+section D changes `tests/experiments/cliffs/cliff_sets.py`, which is the file that live run is
+executing.
+
+## Decisions taken here that cannot change a score
+
+<!-- One line each: what was chosen and why. -->
+
+- mmpdb pinned to 2.1 rather than 3.1.6, because 3.1.6 would upgrade rdkit and 2.1 changes no
+  other package. Recorded above in full, since the reason touches scores even though the choice
+  taken does not.
+- The baseline and smoke driver gets its time box from a watchdog that kills the child, because
+  macOS ships no `timeout` command. `scratchpad/paper3_impl/baseline_smokes.sh`.
+
+## Her answers
+
+<!-- One line each: the date, her sentence, and what it closed. -->
+
+## What failed, and what was done about it
+
+<!-- One line each. -->
+
+
+## 16 December implementation checks
+
+- A and C. The original ledger and queue checks passed on rerun after the syntax error cleared. The new checks cover the four representative datasets, keeping the same five-fold split, later noise folds waiting, current fold 0 scores, n44 result paths, cross-dataset dependencies and a separate smoke run. The smoke run leaves the live pointer alone. Live ARC and HTC limits and queue estimates still need the login node output.
+- B. The separate condition checks and grouped_flip checks passed. The plan has 24 regression datasets and six classification datasets. No result used grouped_flip to make a decision. Numeric corrections that do not apply to classification record why they are skipped. n46 finished in 80.8 seconds and n47 in 24.8 seconds. n43 reached the 150-second limit after writing 100 score pairs. n44 reached 120 seconds during fits. n45 reached 150 seconds and then 180 seconds grading detectors. These are local crash checks only.
+- D. Synthetic checks covered 1,188 definitions, fold 0 of five, binary search reuse, the five test configurations, and the error split over 20 held-out molecules under 12 definitions. The combined cleanup and error check reached 120 seconds during cleanup. mmpdb produced a test pair. The dataset pair lists, classifier fits across targets, and recovery with M and L still need checking. Record the new definition count after the coefficients are supplied and before fitting per definition.
+- D3. The stored all-30 reading contains no hybrid. There were 15 explicit search refusals and 15 representation files on disk. The separate smoke run checks the 30 input files and rebuilds missing or incomplete files. The synthetic restart test rebuilt only the damaged file. A refused hybrid must not resume as a completed target.
+- E. Eight similarity checks passed with nine Gaussian process warnings. The support vector regressor and Gaussian process ran on synthetic data. Some checks supplied synthetic search outputs. The hybrid metric checks passed locally. The Gaussian process count on a paper dataset still needs the server. herg_ic50 inherits the herg_ki representation list. The full repeat-measurement fits have not been verified.
+- F. Formal selection comes from paper3.cliff_experiments. definition_agreement includes its required cliff_sets producer. All four scripts are included in the separate smoke plan.
+- G1. Compared work names with the saved plan across 39 datasets. No differences in Paper 2, pretraining or searches. Paper 3 adds s09 on 30 datasets, five outlier_only_p05 entries on each regression dataset and five grouped_flip entries on each classification dataset, including the later folds, and three comparisons across datasets. Equality of untouched scores has not been verified.
+- G2. No server jobs submitted. Awaiting the server checks. One local import put a transient Matplotlib cache under /tmp. Subsequent checks set MPLCONFIGDIR on Seagate.
+- G3. Sent the search count, three hybrid roles and two cliff experiments together with the correction about the December reading. B8 and E11 needed no new decision.
+- A2 and G2, 16 December. Adelaide's server check showed short 12 hours, medium 48 hours and long 30 days on both clusters. ARC estimated the earliest start on short. The 8 CPU, 64G request used the memory equivalent of 9 cores. The server printed three estimates per cluster. Replaying those limits locally produced 20 requests per cluster including 30 days. Check which code is on the server before submitting. No jobs released.

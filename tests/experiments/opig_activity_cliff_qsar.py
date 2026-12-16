@@ -778,6 +778,8 @@ def evaluate_target(target, rep_names, n_folds, checkpoint):
         raise ValueError(
             f"{target}: asked for {n_folds} scaffold folds, the splitter gave "
             f"{len(splits)} ({n_groups} scaffolds)")
+    if os.environ.get('KIRBY_PAPER3_SMOKE') == '1':
+        splits = splits[:1]
     n_outer = len(splits)
     single_split = (n_outer == 1)
 

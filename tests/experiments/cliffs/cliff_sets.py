@@ -183,7 +183,7 @@ def mask_key(fold, definition_key):
 
 def folds_of(data, config):
     from experiments.noise.noise_helpers import noise_outer_folds
-    return noise_outer_folds(data, config)
+    return noise_outer_folds(data, {'n_splits': 5, **config})
 
 
 # Adelaide, 2026-11-16: "keep track of timing". The whole run is one 'run'

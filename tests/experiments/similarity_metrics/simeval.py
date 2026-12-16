@@ -449,22 +449,10 @@ def diag_ecfp_agreement(D, tanimoto_ref, seed=0, n_pairs=20000):
 # the user's major use case (compass Deliverable 3).
 EVALS = ['knn_rho', 'knn_neg_rmse', 'modi', 'patterson', 'cliff_auroc',
          'violation_neg', 'bedroc', 'noise_detect_auroc', 'noise_recovery']
-# Which scorers take their TARGET from measured activity alone. cliff_auroc is
-# the one that does not: run_battery builds its target with cliff_ground_truth,
-# which reads ECFP4 Tanimoto to decide which molecules are cliffs. The metric
-# under test is still judged on activity disagreement in its own space, but the
-# rows it is judged on were chosen by ECFP4, so it is not activity-grounded.
-EVAL_IS_ACTIVITY_GROUNDED = {
-    'knn_rho': True,
-    'knn_neg_rmse': True,
-    'modi': True,
-    'patterson': True,
-    'cliff_auroc': False,      # target = ECFP4 Tanimoto >= 0.55 AND a big |dy|
-    'violation_neg': True,
-    'bedroc': True,
-    'noise_detect_auroc': True,
-    'noise_recovery': True,
-}
+RANKING_METRICS = ('knn_neg_rmse', 'modi', 'violation_neg', 'bedroc')
+DIAGNOSTICS = ('diag_ecfp_agreement', 'cliff_auroc', 'recovery_percent')
+EVAL_IS_ACTIVITY_GROUNDED = {name: name in RANKING_METRICS
+                             for name in (*EVALS, *DIAGNOSTICS)}
 
 
 def run_battery(D, y, groups, tanimoto_ref, seed=0, noise=None):

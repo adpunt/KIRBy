@@ -151,7 +151,7 @@ SETTINGS = {
         'her_label': 'TBD1',
         'what': 'the coefficients that decide which pairs are similar',
         'candidates': tuple(sorted(cr.COEFFICIENT_ROUTES)),
-        'covers_the_question': True,
+        'covers_the_question': False,
     },
     'representations': {
         'her_label': 'TBD2',
@@ -440,6 +440,11 @@ def representations_for(dataset_name, reps_loaded, stored=None):
     got = values('representations', stored)
     if got == ALL:
         return have
+    if 'base_1' in got or 'base_2' in got:
+        return [r for r in have if r in got or
+                any(r.startswith(key + '__') and
+                    not r.endswith('__similarity')
+                    for key in ('base_1', 'base_2', 'hybrid_counts') if key in got)]
     missing = [r for r in got if r not in have]
     if missing:
         raise ValueError(
@@ -448,6 +453,18 @@ def representations_for(dataset_name, reps_loaded, stored=None):
             f"DATASET_REPS does not hold them, or the restricted hybrid was "
             f"not built (cliffs/binary_hybrid.py says why).")
     return got
+
+
+def coefficients_for(stored, n_molecules, representation, kind):
+    """Optional limits in coefficient_rules apply to the whole dataset."""
+    for name in values('coefficients', stored):
+        rule = (stored.get('coefficient_rules') or {}).get(name, {})
+        if n_molecules > rule.get('max_molecules', float('inf')):
+            continue
+        if 'representations' in rule and representation not in rule['representations']:
+            continue
+        if kind in cr.COEFFICIENT_ROUTES[name]['kinds']:
+            yield name
 
 
 def methods_for(name, known, stored=None):
@@ -477,7 +494,7 @@ def record(stored=None):
     stored = read() if stored is None else stored
     return {
         'settings_file': str(path()),
-        'stored': {name: stored.get(name) for name in SETTINGS},
+        'stored': {name: stored.get(name) for name in (*SETTINGS, 'coefficient_rules', 'moleculeace_models')},
         'unset': unset(stored),
         'her_labels': {name: SETTINGS[name]['her_label'] for name in SETTINGS},
     }

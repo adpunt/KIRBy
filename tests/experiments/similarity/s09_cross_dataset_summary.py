@@ -2,7 +2,7 @@
 """S09: Cross-Dataset Summary.
 
 Paper: Similarity
-Dependencies: s02, s04, s05, s06, s08 (reads their JSON outputs; fits nothing).
+Dependencies include s02, s05 and s08. Inputs s04 and s06 are optional.
 
 What it computes (rewritten 2026-10-05, HANDOFF_EXPERIMENT_ALIGNMENT.md Part 2,
 chat 4; group (A) of section 2.3: an aggregator, its own selection kept).
@@ -11,9 +11,7 @@ For each dataset and each input, s09 takes "one hybrid minus one
 representation" per held-out fold, in the input's own quantity:
   s02  Spearman between pair distance and pair activity difference over
        held-out pairs (SAC), per distance: each hybrid minus the
-       representation s02 pairs it with (a decided model's hybrid against that
-       model's rank-1 base representation; knn's distance hybrid and the
-       similarity hybrid against knn's rank-1 single representation). Once
+       representation selected by s02 for each distance and weighting, once
        at the budget each hybrid's own per-fold search chose, and once at
        each decided budget (s02 folds[i]['by_budget']).
   s04  the dataset's metric of predicting each held-out molecule from its
@@ -108,16 +106,12 @@ _S08 = 's08_optimal_dimension'
 # each dataset lacked when nothing at all was read.
 METRIC_FIELDS = [
     ('SAC_delta', 'sac_delta', _S02),
-    ('cliff_delta', 'cliff_delta', _S04),
     ('kNN_delta', 'knn_delta', _S05),
-    ('AD_corr_delta', 'ad_corr_delta', _S06),
     ('s08_delta', 's08_delta', _S08),
 ]
 HELDOUT_METRIC_FIELDS = [
-    ('cliff_delta_heldout', 'cliff_delta_heldout', _S04),
     ('kNN_delta_heldout', 'knn_delta_heldout', _S05),
     ('kNN_delta_fixed_ref', 'knn_delta_fixed_ref', _S05),
-    ('AD_corr_delta_heldout', 'ad_corr_delta_heldout', _S06),
     ('SAC_delta_heldout_s08', 'sac_delta_heldout_s08', _S08),
 ]
 
@@ -323,7 +317,7 @@ def _read_s02(r):
                     acc['hyb'][pos] = row.get('hybrid_sac_rho')
                     acc['sing'][pos] = row.get('single_sac_rho')
                     acc['rec'][pos] = h_rec
-                    acc['rep'][pos] = c.get('single_rep')
+                    acc['rep'][pos] = row.get('single_rep', c.get('single_rep'))
         return by_key
 
     def _emit(by_key, budget, where):
@@ -549,6 +543,9 @@ def _read_s05(r):
             delta=float(ph['delta_vs_best_rep']),
             source='s05 summary.posthoc_max')
 
+    if r.get('selected_comparison'):
+        extras['selected_comparison'] = {'selection': r['selection'],
+                                         'per_fold': r['selected_comparison']}
     k_entry = (r.get('fold_reselection_result') or {}).get('knn')
     e, why = _heldout_entry(k_entry)
     if e is None:
@@ -802,14 +799,13 @@ def _read_s08(r):
             'knn_distance_hybrid_best_budget_features': knn_b,
             'knn_best_setting': opt.get('best_knn_setting'),
             'ratio_knn_over_model': (float(knn_b) / float(mb)
-                                     if knn_b and mb else None)}
+                                     if isinstance(knn_b, int) and isinstance(mb, int) else None)}
     extras['optimal_budgets'] = {
         'selection': _ARM_OPTIMISTIC, 'by_model': by_model,
         'sac_best_budget_by_distance': opt.get('distance_family_sac'),
         'note': ("the distance budget with the best fold-mean kNN prediction "
                  "(over every distance, neighbour count and counting scheme) "
-                 "and each decided model's best general budget; the two "
-                 "budget grids differ (budget_grids in s08)"),
+                 "and each model's best general budget"),
         'budget_grids': r.get('budget_grids'),
         'source': 's08 optimal'}
 
@@ -1300,6 +1296,8 @@ if __name__ == '__main__':
     for ds in args.datasets:
         ds_results = {}
         for exp_id in EXPERIMENT_IDS:
+            if exp_id in (_S04, _S06) and os.getenv('KIRBY_PAPER3') == '1':
+                continue
             for dir_name in accepted_names(exp_id):
                 r = load_experiment_results(args.results_dir, dir_name, ds)
                 if r:
@@ -1307,6 +1305,8 @@ if __name__ == '__main__':
                     print(f"  Loaded {dir_name}/{ds}.json")
                     break
             else:
+                if exp_id in (_S04, _S06):
+                    continue
                 print(f"  Missing {exp_id}/{ds}.json "
                       f"(also tried {', '.join(accepted_names(exp_id)[1:])})")
         if ds_results:
@@ -1323,6 +1323,7 @@ if __name__ == '__main__':
         # Nothing aggregated: write no result file, fail the job.
         print("\nNo result file written.")
         sys.exit(1)
+    dataset = args.datasets[0] if len(args.datasets) == 1 else None
     write_table_csv(results['table'], os.path.join(
-        args.output, 's09_cross_dataset_summary', 'table.csv'))
-    save_experiment_results(results, args.output, 's09_cross_dataset_summary')
+        args.output, 's09_cross_dataset_summary', (dataset or 'table') + '.csv'))
+    save_experiment_results(results, args.output, 's09_cross_dataset_summary', dataset)

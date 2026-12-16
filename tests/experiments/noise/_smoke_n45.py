@@ -127,7 +127,7 @@ print(f'  {len(rec["detection"])} score grades, {len(rec["flag_detection"])} '
 check(all(v is not None for v in lists.values()),
       f'neighbour lists built for both settings ({list(lists)})')
 expected = [d for d in dg.SCORE_DETECTORS + dg.NEIGHBOUR_DETECTORS
-            + ('conformal_bh',) if subset is None or d in subset]
+            if subset is None or d in subset]
 missing = []
 for d in expected:
     has_grade = any(dg.detector_base(k) == d for k in

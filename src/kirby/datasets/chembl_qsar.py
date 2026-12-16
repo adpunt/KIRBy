@@ -261,11 +261,11 @@ def load_chembl_qsar(
             if i is not None and j is not None:
                 delta = abs(labels[i] - labels[j])
                 mmp_pairs.append((i, j, float(delta)))
-                if delta >= ac_threshold:
+                if delta > ac_threshold:
                     n_acs += 1
 
         print(f"  {len(mmp_pairs)} MMP pairs, {n_acs} activity cliffs "
-              f"(|delta pActivity| >= {ac_threshold})")
+              f"(|delta pActivity| > {ac_threshold})")
     except Exception as e:
         print(f"  MMP loading failed: {e}")
 

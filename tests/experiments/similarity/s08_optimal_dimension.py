@@ -10,9 +10,7 @@ best follow activity is the same number at which a model best predicts it. The
 budget sweep IS the question, so every budget of the dataset's decided grid is
 swept, on both sides.
 
-DECIDED 2026-10-06 (Adelaide delegated): budgets unchanged. Prediction sweeps
-the decided general budgets, distance the decided distance budgets, so the two
-optima can only coincide at a budget in both grids.
+Paper 3 compares the general search and kNN search over the same budgets.
 
 PER-FOLD REWRITE (2026-10-05, HANDOFF_EXPERIMENT_ALIGNMENT.md Part 2, chat 4).
 Every hybrid is chosen per outer fold from searches on that fold's TRAINING
@@ -99,9 +97,9 @@ from experiments._shared import (
     get_domain_metric, get_model_factories, fold_reselection,
     fold_standard_selection, fold_searches, top_hybrids_across_models,
 )
-from experiments.decided_grid import decided_search, decided_models, is_decided
+from experiments.decided_grid import decided_search, decided_models, is_decided, s08_budgets
 from experiments.similarity.similarity_helpers import (
-    sim_outer_folds, fold_spread_note, knn_axes, scale_fold, knn_lists,
+    experiment_folds, sim_outer_folds, fold_spread_note, knn_axes, scale_fold, knn_lists,
     knn_from_lists, score_prediction, fold_similarity_selection,
     build_fold_entry, entry_record, sac_pair_sample, SIM_FOLD_SEED,
 )
@@ -416,9 +414,18 @@ def _run_fold(data, dataset_name, *, fold_i, n_folds, train_idx, val_idx,
                   dataset_name=dataset_name,
                   augmentations=data.get('augmentations'),
                   task_type=task_type, seed=SIM_FOLD_SEED)
+    def at_budget(*args, **kwargs):
+        tier = 'general_distance' if kwargs.get('distance') else 'general'
+        if gen_budgets == dist_budgets and gen_budgets != sorted(
+                decided_search(dataset_name, tier)['budgets']):
+            suffix = 's08_' + '_'.join(map(str, gen_budgets))
+            with s08_budgets(gen_budgets):
+                return fold_standard_selection(*args, condition_suffix=suffix, **kwargs)
+        return fold_standard_selection(*args, **kwargs)
+
     for b in gen_budgets if live_models else []:
         try:
-            sel_b = fold_standard_selection(
+            sel_b = at_budget(
                 reps, labels, data.get('groups'), models=live_models,
                 budget=b, **common)
         except Exception as e:
@@ -480,7 +487,7 @@ def _run_fold(data, dataset_name, *, fold_i, n_folds, train_idx, val_idx,
             try:
                 # n_hybrids=1: the top hybrid only, so there is no second one
                 # to compare features with.
-                sd = fold_standard_selection(
+                sd = at_budget(
                     reps, labels, data.get('groups'), distance=True,
                     models=['knn'], n_hybrids=1, budget=b,
                     distinct_features=False, **common)
@@ -523,7 +530,7 @@ def _run_fold(data, dataset_name, *, fold_i, n_folds, train_idx, val_idx,
         for b in sim_budgets if srch is not None else []:
             try:
                 th = top_hybrids_across_models(
-                    srch, n=1, budget=b, require_full=False,
+                    srch, n=1, budget=b,
                     context=f'{dataset_name} similarity fold {fold_i} b{b}')
                 if not th['selected']:
                     rec['similarity_family'][str(b)] = {
@@ -589,9 +596,9 @@ def _best_budget(by_budget, lower_is_better):
                      if not _finite(d.get('mean')))
     if not scored:
         return None, None, dropped
-    pick = (min if lower_is_better else max)(scored, key=lambda t: (
-        t[1], t[0]) if lower_is_better else (t[1], -t[0]))
-    return pick[0], pick[1], dropped
+    value = (min if lower_is_better else max)(v for _, v in scored)
+    winners = sorted(b for b, score in scored if score == value)
+    return winners[0] if len(winners) == 1 else winners, value, dropped
 
 
 def _family_cells(fold, family):
@@ -717,8 +724,11 @@ def _summarise(results, folds, *, models, axes, lower_is_better, gen_budgets,
                 for s in d['knn'] if _finite(d['knn'][s]['mean'])]
     best_knn = ((min if lower_is_better else max)(_knn_all, key=lambda t: t[2])
                 if _knn_all else None)
-    opt['best_knn_budget'] = best_knn[0] if best_knn else None
-    opt['best_knn_setting'] = best_knn[1] if best_knn else None
+    tied = [(b, setting) for b, setting, v in _knn_all if v == best_knn[2]]
+    winners = sorted({b for b, _ in tied})
+    opt['best_knn_options'] = tied
+    opt['best_knn_budget'] = winners[0] if len(winners) == 1 else winners or None
+    opt['best_knn_setting'] = best_knn[1] if len(tied) == 1 else None
     opt['best_knn_note'] = (
         "the distance budget and kNN setting with the best fold mean over "
         "every (budget, distance, neighbour count, counting scheme); picked on "
@@ -740,11 +750,13 @@ def _summarise(results, folds, *, models, axes, lower_is_better, gen_budgets,
         for metric in axes['metrics']:
             for key in ('sac_weighted', 'sac_unweighted'):
                 dm = opt['distance_family_sac'].get(metric, {}).get(key, {})
-                trust = (pm['budget'] is not None
-                         and dm.get('budget') is not None
+                trust = (isinstance(pm['budget'], int)
+                         and isinstance(dm.get('budget'), int)
                          and pm['n_scored_budgets'] >= MIN_SCORED_WIDTHS
                          and dm.get('n_scored_budgets', 0) >= MIN_SCORED_WIDTHS)
                 cmp_.setdefault(m, {}).setdefault(metric, {})[key] = {
+                    'prediction_tied': isinstance(pm['budget'], list),
+                    'distance_tied': isinstance(dm.get('budget'), list),
                     'prediction_budget': pm['budget'],
                     'distance_budget': dm.get('budget'),
                     'optima_differ': (None if not trust
@@ -758,9 +770,7 @@ def _summarise(results, folds, *, models, axes, lower_is_better, gen_budgets,
     results['budget_grids'] = {
         'general': list(gen_budgets), 'distance': list(dist_budgets),
         'both': sorted(set(gen_budgets) & set(dist_budgets)),
-        'note': ('the prediction side sweeps the decided general budgets and '
-                 'the distance side the decided distance budgets; the two '
-                 'optima can only coincide at a budget in both')}
+        'same_budgets': gen_budgets == dist_budgets}
 
     # ── Same features, two quantities: per decided model, at each general
     # budget, its rank-1 hybrid's held-out score against the held-out SAC of
@@ -793,12 +803,16 @@ def _summarise(results, folds, *, models, axes, lower_is_better, gen_budgets,
                 b_sc = (min if lower_is_better else max)(
                     pts, key=lambda t: t[2])
                 b_sac = max(pts, key=lambda t: t[1])
-                entry['score_optimum_budget'] = b_sc[0]
-                entry['sac_optimum_budget'] = b_sac[0]
-                entry['sac_loss_at_score_optimum'] = b_sac[1] - b_sc[1]
+                best_prediction = [b for b, _, score in pts if score == b_sc[2]]
+                best_distance = [b for b, score, _ in pts if score == b_sac[1]]
+                entry['score_optimum_budget'] = (
+                    best_prediction[0] if len(best_prediction) == 1 else best_prediction)
+                entry['sac_optimum_budget'] = (
+                    best_distance[0] if len(best_distance) == 1 else best_distance)
+                entry['sac_loss_at_score_optimum'] = (
+                    b_sac[1] - b_sc[1] if len(best_prediction) == 1 else None)
                 entry['score_loss_at_sac_optimum'] = (
-                    b_sac[2] - b_sc[2] if lower_is_better
-                    else b_sc[2] - b_sac[2])
+                    abs(b_sac[2] - b_sc[2]) if len(best_distance) == 1 else None)
                 entry['trustworthy'] = len(pts) >= MIN_SCORED_WIDTHS
             pareto.setdefault(m, {})[metric] = entry
     results['pareto_same_features'] = pareto
@@ -868,10 +882,6 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     task_type = data['task_type']
     is_clf = task_type == 'classification'
     n_sample = int(kwargs.get('n_sample', 5000))
-    if kwargs.get('budgets') is not None:
-        print("  --budgets ignored: s08 sweeps the dataset's decided general "
-              "and distance budgets (decided_grid).")
-
     # The dataset's two decided models; knn only through the distance search.
     models = [m for m in decided_models(dataset_name, 'general') if m != 'knn']
     factories = get_model_factories(models, task_type=task_type,
@@ -882,6 +892,15 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     dist_budgets = (sorted(int(b) for b in decided_search(
         dataset_name, 'general_distance')['budgets'])
         if is_decided(dataset_name, 'general_distance') else [])
+    requested = kwargs.get('budgets')
+    if isinstance(requested, str):
+        requested = requested.split(',')
+    if requested is not None or os.getenv('KIRBY_PAPER3') == '1':
+        shared = sorted(set(map(int, requested)) if requested is not None
+                        else set(gen_budgets) | set(dist_budgets))
+        if not shared or min(shared) <= 0:
+            raise ValueError('s08 requires positive feature budgets')
+        gen_budgets = dist_budgets = shared
     # knn's factory is used only to rebuild knn's distance-search recipe the
     # way the search scored it; no kNN number in the result comes from it.
     knn_factory = get_model_factories(['knn'], task_type=task_type,
@@ -918,7 +937,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                      general_budgets=gen_budgets, distance_budgets=dist_budgets,
                      knn_axes=axes, unit_version=UNIT_VERSION))
 
-    for fold_i, (tr, va) in enumerate(folds):
+    for fold_i, (tr, va) in enumerate(experiment_folds(folds)):
         print(f"\n  Fold {fold_i + 1}/{n_folds}: {len(tr)} training, "
               f"{len(va)} held-out")
         if _ck.done(fold=fold_i):
@@ -959,7 +978,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                lower_is_better=lower_is_better, gen_budgets=gen_budgets,
                dist_budgets=dist_budgets)
 
-    print("\n  Optimal budgets (best fold mean; None = no budget scored):")
+    print("\n  Optimal budgets (best fold mean, lists indicate ties, None means no score):")
     for m in models:
         print(f"    {m}: {results['optimal']['prediction'][m]['budget']}")
     for metric, d in results['optimal']['distance_family_sac'].items():
@@ -972,8 +991,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
 if __name__ == '__main__':
     parser = create_experiment_parser('S08: Optimal Dimension for Similarity vs Prediction',
                                      has_delta=True, has_augment=True)
-    # create_experiment_parser already defines --budgets (comma-separated). It
-    # is ignored: the budgets are the dataset's decided ones.
+    # create_experiment_parser defines --budgets.
+    # Both searches use the supplied budgets.
     parser.add_argument('--n-sample', type=int, default=5000,
                         help='Number of held-out pairs sampled for SAC (default: 5000)')
     args = parser.parse_args()

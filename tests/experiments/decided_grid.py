@@ -30,6 +30,8 @@ decided_grid.json is then only a record of what the thesis runs used.
 """
 import json
 import os
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
 
@@ -291,6 +293,35 @@ def drop_excluded_reps(rep_names, dataset_name=None, which='general'):
     return kept
 
 
+_moleculeace_models = ContextVar('moleculeace_models', default=None)
+_s08_budgets = ContextVar('s08_budgets', default=None)
+
+
+@contextmanager
+def moleculeace_models(models):
+    """Use the explicit model pair only for MoleculeACE searches."""
+    if (not isinstance(models, (tuple, list)) or len(set(models)) != 2
+            or len(models) != 2 or not all(isinstance(m, str) and m for m in models)):
+        raise ValueError('MoleculeACE requires two different model names')
+    if search_space_mode() == 'decided':
+        raise ValueError('MoleculeACE requires an explicit search space')
+    token = _moleculeace_models.set(tuple(models))
+    try:
+        yield
+    finally:
+        _moleculeace_models.reset(token)
+
+
+@contextmanager
+def s08_budgets(budgets):
+    """Supply the same budgets to the general search and the kNN search."""
+    token = _s08_budgets.set(tuple(budgets))
+    try:
+        yield
+    finally:
+        _s08_budgets.reset(token)
+
+
 def decided_search(dataset_name, tier='general') -> dict:
     """The decided grid for one dataset and one search, as a fresh dict.
 
@@ -300,6 +331,8 @@ def decided_search(dataset_name, tier='general') -> dict:
     """
     kind = search_kind(tier)
     entry = _table().get(ROW_ALIASES.get(dataset_name, dataset_name))
+    if str(dataset_name).startswith('moleculeace_') and _moleculeace_models.get():
+        entry = {'general': {'models': list(_moleculeace_models.get())}}
     if entry is None:
         raise UndecidedSearch(
             f'{dataset_name!r} has no row in DECISIONS.md (Step 1). Its two '
@@ -363,6 +396,8 @@ def apply_decided_grid(kwargs, dataset_name, verbose=True):
     With every axis named it only labels the search; it changes no list.
     """
     grid = decided_search(dataset_name, kwargs.get('tier'))
+    if _s08_budgets.get():
+        grid['budgets'] = list(_s08_budgets.get())
     for axis in AXES:
         want = grid[axis]
         have = kwargs.get(axis)

@@ -21,12 +21,8 @@ THE COMPARISON SETS, in two kinds.
   MoleculeACE's published any-of-three rule. These are the ones her sentence
   says she is already producing and wants highlighted.
 
-  A cliff flag from outside this repository, read from a file. This is where
-  GraphCliff's, SemiMol's and the 2025 foundation-model comparison's
-  per-molecule predictions go. NONE OF THE THREE IS ON DISK: no file for any
-  of them exists, so every row against them is absent rather than estimated,
-  and the result records which were looked for and not found. The format one
-  file must have is in `read_external_flags`.
+  External flags may be supplied separately. Dablander et al. 2023 and
+  Cuccarese 2026 classify pairs.
 
 WHAT A ROW DOES NOT SAY. Which of the two sets is right. A standard cutoff is
 one published rule, not a reading of nature, and MoleculeACE's own paper's
@@ -73,10 +69,8 @@ EXTERNAL_DIR = Path(os.environ.get(
     'KIRBY_EXTERNAL_CLIFF_FLAGS',
     '/Volumes/seagate/external_cliff_flags'))
 
-#: The three published cliff-prediction models her outline names, by the file
-#: stem each one's flags would arrive under. Looked for every run; recorded as
-#: missing when absent, never approximated.
-EXTERNAL_SOURCES = ('graphcliff', 'semimol', 'foundation_model_2025')
+EXTERNAL_SOURCES = ()
+
 
 #: How many rows the json carries per comparison set, best agreement first.
 #: Every row is in the jsonl beside it.

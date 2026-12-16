@@ -146,6 +146,8 @@ from experiments._shared import (
 )
 from experiments.decided_grid import decided_models
 from experiments.dataset_policy import noise_groups_for
+from experiments.noise.noise_helpers import pass_configurations, paper3_layout
+from experiments.noise.similarity_space import RESTRICTED_INPUTS
 from experiments.noise.noise_helpers import (
     sweep_conditions, decided_conditions, noise_outer_folds,
     fold_configurations, fold_model_inputs, configuration_record,
@@ -178,12 +180,13 @@ from experiments.noise.noise_helpers import (
 
 EXP_ID = 'n46_structure_specific_fixes'
 RESULT_LAYOUT = 'structure_fixes_2026-11-02'
+RESULT_LAYOUT += paper3_layout(EXP_ID)
 
 NOISE_DRAWS = (0, 1, 2)
 # base_2 cut (Adelaide, 2026-11-04: "okay then the cut to all"); the second
 # hybrid added 2026-12-01 (Adelaide: "let's add second hybrid to that list, for
 # everything. Considering those were the results").
-MODEL_INPUTS = ('base_1', 'hybrid', 'hybrid__general2')
+MODEL_INPUTS = ('base_1', 'hybrid', 'hybrid__general2') + RESTRICTED_INPUTS
 
 # The passes swept after the decided kinds. Each injects its own structure or
 # reads one the loader carries.
@@ -1075,11 +1078,13 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                f"a numeric label (a limit, an offset, a label difference, a "
                f"source mean, a measurement spread)")
         return {'experiment': EXP_ID, 'result_layout': RESULT_LAYOUT,
+                'skipped': True, 'reason': why, 'noise_condition': kwargs.get('noise_condition'),
                 'not_applicable': {f: {why: 1} for f in (
                     'censoring', 'real_censoring', 'grouped', 'close_pairs',
                     'sources', 'repeats_n19', 'repeats_n26', 'repeats_n29')}}
-    default = (without_paper3_cuts(decided_conditions(data))
-               + list(STRUCTURE_PASSES))
+    default = list(STRUCTURE_PASSES)
+    if os.environ.get('KIRBY_PAPER3') != '1' or kwargs.get('noise_condition'):
+        default = without_paper3_cuts(decided_conditions(data)) + default
     return sweep_conditions(
         _run_one_condition, EXP_ID, data, config, output_dir, dataset_name,
         default_conditions=default, kwargs=kwargs,
@@ -1170,14 +1175,7 @@ def _run_injected(data, config, output_dir, dataset_name, condition, **kwargs):
         if all(ck.done(k) for k in keys):
             ck.n_resumed += len(keys)
             continue
-        try:
-            entries = fold_configurations(work, dataset_name, fold_i=fold_i,
-                                          train_idx=tr, n_folds=n_folds,
-                                          condition_suffix=suffix)
-        except Exception as exc:
-            fold_records[str(fold_i)] = {'error': f'{type(exc).__name__}: {exc}'}
-            continue
-        fold_records[str(fold_i)] = _fold_record(entries)
+        fold_records[str(fold_i)] = {}
         y_clean, y_val = labels[tr], labels[va]
         g_tr = None if groups is None else np.asarray(groups)[tr]
         ng_tr = None if noise_groups is None else np.asarray(noise_groups)[tr]
@@ -1197,6 +1195,9 @@ def _run_injected(data, config, output_dir, dataset_name, condition, **kwargs):
             except Exception as exc:
                 ck.errors.add(f'inject|level={level:g}', exc)
                 continue
+            entries, pass_reps = pass_configurations(
+                work, dataset_name, fold_i, tr, n_folds, y0, suffix)
+            fold_records[str(fold_i)][f'{level:g}|{draw}'] = _fold_record(entries)
             y0 = np.asarray(y0, dtype=float)
             for m in models:
                 mis = [mi for mm, mi in todo if mm == m]
@@ -1209,12 +1210,12 @@ def _run_injected(data, config, output_dir, dataset_name, condition, **kwargs):
                     continue
                 try:
                     ins, unav, _n = fold_model_inputs(
-                        work, dataset_name, m, entry, train_idx=tr, val_idx=va,
+                        dict(work, reps=pass_reps), dataset_name, m, entry, train_idx=tr, val_idx=va,
                         y_train=y0, factory=factories[m], metric=metric,
                         spaces=MODEL_INPUTS)
                     sp_tr, sp_va, sp_unavail = n07.fold_similarity_spaces(
                         dataset_name, list(settings), model_input_tr=None,
-                        model_input_va=None, reps=work['reps'], train_idx=tr,
+                        model_input_va=None, reps=pass_reps, train_idx=tr,
                         val_idx=va, y_train=y0, groups_train=g_tr,
                         base_reps=entry.get('base') or [],
                         recipes=entry.get('recipes') or {},
@@ -1342,18 +1343,20 @@ def _run_sources(data, config, output_dir, dataset_name, **kwargs):
         try:
             entries = _selection_entries(work, dataset_name, fold_i, tr, n_folds,
                                          models, suffix)
+            _, clean_reps = pass_configurations(
+                work, dataset_name, fold_i, tr, n_folds, np.asarray(work['labels'])[tr],
+                suffix, search=False)
         except Exception as exc:
             fold_records[str(fold_i)] = {'error': f'{type(exc).__name__}: {exc}'}
             continue
         fold_records[str(fold_i)] = _fold_record(entries)
         y_cl, y_va = y_ent[tr], y_ent[va]
         g_tr = None if groups is None else np.asarray(groups)[tr]
-        # n39's hybrid_labels='clean': built once per fold from the clean
-        # training labels and shared by every pass and arm
+        # The measurements as delivered supply the reference for each fold.
         cfgs = []
         for m in models:
             ins, unav, _n = fold_model_inputs(
-                work, dataset_name, m, entries.get(m), train_idx=tr, val_idx=va,
+                dict(work, reps=clean_reps), dataset_name, m, entries.get(m), train_idx=tr, val_idx=va,
                 y_train=y_cl, factory=factories[m], metric=metric,
                 spaces=MODEL_INPUTS)
             for mi in MODEL_INPUTS:
@@ -1387,7 +1390,7 @@ def _run_sources(data, config, output_dir, dataset_name, **kwargs):
             real_block.append(convert_numpy(fr))
             ck.units.put(['real', int(fold_i)], convert_numpy(fr))
         for cd, level, rho, tf, draw in passes:
-            todo = [(m, mi, X_tr, X_va) for m, mi, X_tr, X_va in cfgs
+            todo = [(m, mi) for m in models for mi in MODEL_INPUTS
                     if not ck.done([int(fold_i), cd, level, rho, tf, draw, m, mi])]
             if not todo:
                 continue
@@ -1399,7 +1402,20 @@ def _run_sources(data, config, output_dir, dataset_name, **kwargs):
             est['record'].update({'sigma_e': sigma_e, 'tau': tau, 'rho_true': rho,
                                   'true_within_variance': (1.0 - rho) * sigma_e ** 2})
             ckey = n39.cond_key(cd, rho, tf)
-            for m, mi, X_tr, X_va in todo:
+            per_pass, pass_reps = pass_configurations(
+                work, dataset_name, fold_i, tr, n_folds, y_mean[tr], suffix)
+            inputs = {}
+            for m, mi in todo:
+                if m not in inputs:
+                    inputs[m], unav, _ = fold_model_inputs(
+                        dict(work, reps=pass_reps), dataset_name, m, per_pass.get(m),
+                        train_idx=tr, val_idx=va, y_train=y_mean[tr],
+                        factory=factories[m], metric=metric, spaces=MODEL_INPUTS)
+                    for sp, reason in unav.items():
+                        ck.unavailable[f'fold{fold_i}|{ckey}|{level}|{draw}|{m}:{sp}'] = reason
+                if mi not in inputs[m]:
+                    continue
+                X_tr, X_va = inputs[m][mi]
                 t0 = time.time()
                 u = ck.unit(ds=dataset_name, metric=metric, task_type='regression',
                             condition=f'{SOURCES_PASS}|{ckey}', level=level,
@@ -1505,6 +1521,9 @@ def _run_repeats(data, config, output_dir, dataset_name, **kwargs):
         try:
             entries = _selection_entries(work, dataset_name, fold_i, tr, n_folds,
                                          models, suffix)
+            _, clean_reps = pass_configurations(
+                work, dataset_name, fold_i, tr, n_folds, np.asarray(work['labels'])[tr],
+                suffix, search=False)
         except Exception as exc:
             fold_records[str(fold_i)] = {'error': f'{type(exc).__name__}: {exc}'}
             continue
@@ -1523,6 +1542,8 @@ def _run_repeats(data, config, output_dir, dataset_name, **kwargs):
                 continue
             for build in n19.LABEL_BUILDS:
                 y_all, n_behind = n19.training_labels(ent, stats, build)
+                per_build, build_reps = pass_configurations(
+                    work, dataset_name, fold_i, tr, n_folds, y_all[tr], suffix)
                 lo_all, hi_all = n19.interval_bounds(ent, stats, build, y_all)
                 var_own, _nf, _fl = n19.label_variance(stats, n_behind)
                 var_cal, noise_fit, _nt = n19.calibrated_variance(stats, n_behind)
@@ -1542,7 +1563,7 @@ def _run_repeats(data, config, output_dir, dataset_name, **kwargs):
                         ck.n_resumed += len(keys)
                         continue
                     ins, unav, _n = fold_model_inputs(
-                        work, dataset_name, m, entries.get(m), train_idx=tr,
+                        dict(work, reps=build_reps), dataset_name, m, per_build.get(m), train_idx=tr,
                         val_idx=va_g, y_train=y_all[tr], factory=factories[m],
                         metric=metric, spaces=MODEL_INPUTS)
                     for mi in MODEL_INPUTS:
@@ -1574,7 +1595,7 @@ def _run_repeats(data, config, output_dir, dataset_name, **kwargs):
             labels, rec_mol, rec_doc, y_mean, tr, va, ent_groups, n_mol))
         for m in models:
             ins, unav, _n = fold_model_inputs(
-                work, dataset_name, m, entries.get(m), train_idx=tr, val_idx=va,
+                dict(work, reps=clean_reps), dataset_name, m, entries.get(m), train_idx=tr, val_idx=va,
                 y_train=y_mean[tr], factory=factories[m], metric=metric,
                 spaces=MODEL_INPUTS)
             for mi in MODEL_INPUTS:
@@ -1694,8 +1715,8 @@ def _run_real_censoring(data, config, output_dir, dataset_name, **kwargs):
     for fold_i, tr, va in folds:
         tr, va = np.asarray(tr), np.asarray(va)
         try:
-            entries = fold_configurations(data, dataset_name, fold_i=fold_i,
-                                          train_idx=tr, n_folds=n_folds)
+            entries, pass_reps = pass_configurations(
+                data, dataset_name, fold_i, tr, n_folds, labels[tr])
         except Exception as exc:
             fold_records[str(fold_i)] = {'error': f'{type(exc).__name__}: {exc}'}
             continue
@@ -1703,7 +1724,7 @@ def _run_real_censoring(data, config, output_dir, dataset_name, **kwargs):
         g_tr = None if groups is None else np.asarray(groups)[tr]
         for m in models:
             ins, unav, _n = fold_model_inputs(
-                data, dataset_name, m, entries.get(m), train_idx=tr, val_idx=va,
+                dict(data, reps=pass_reps), dataset_name, m, entries.get(m), train_idx=tr, val_idx=va,
                 y_train=labels[tr], factory=factories[m], metric=metric,
                 spaces=MODEL_INPUTS)
             for mi in MODEL_INPUTS:

@@ -28,11 +28,8 @@ the same held-out molecules in the dataset's own metric:
                      instead, which is the control: it differs from D'' in
                      which molecules were spared and not in how many
 
-⛔ NO NOISE IS INJECTED. Her sentence is "Take dataset D", so D is the
-dataset's own labels. There is no clean reference to score against and none is
-reported: the comparison is between the three training sets, not against a
-truth. This is what separates this experiment from the noise suite's own
-D-against-D', which injects a known corruption and can score the clean labels.
+Each pass builds its definitions and fits on the same training labels.
+Level zero uses the labels as delivered.
 
 THE CROSS-CHECK IS ON EVERY ROW. Her "cross-check with the list of outliers":
 how many of M's outliers are cliff molecules, how many are not, and how many
@@ -58,7 +55,7 @@ and every cleanup with n44's own settings (n44.cleanup_settings,
 n44.apply_cleanup), paired as n44 pairs them (n44._pairs_with). Until then it
 read detectors from ESTIMATOR_REGISTRY and cleanups from n25, which left out
 16 of n44's cleanups and 10 of its detectors. n44's oracle flags are not
-accepted: they need injected noise, and this experiment injects none.
+accepted.
 
 ONE CLEANED TRAINING SET, MANY DEFINITIONS. D' reads no cliff definition, so it
 is built once per M, L setting, neighbour setting, model and model input, and
@@ -343,6 +340,48 @@ def cross_check(outlier_flags, cliff_flags):
     }
 
 
+def five_test_configurations(dataset, condition, model, space, record, *,
+                             prediction_cleanup, shrink_cleanup):
+    """The five tests from AC_GRID_TEST_PLAN. Keep each matching setting."""
+    if space != 'hybrid__general2':
+        return False
+    detector = record['outlier_detection_method']
+    cleanup = record['label_handling_method']
+    setting = record['label_handling_setting']
+    if dataset == 'herg_ki' and model == 'dnn':
+        return (condition == 'outlier_p05' and detector == 'activity_cliff_aware'
+                and cleanup == 'remove' and setting == 'flag_share=0.05')
+    if (dataset, model) in (('herg_ki', 'svm'), ('qm9', 'dnn')):
+        if condition == 'gaussian':
+            return (detector == 'activity_cliff_aware'
+                    and cleanup == prediction_cleanup)
+    if dataset == 'logd' and model == 'dnn':
+        return (condition == 'outlier_p05' and detector == 'neighbor_residual'
+                and cleanup == 'oof_smooth')
+    return (dataset == 'qm9' and model == 'dnn' and condition == 'outlier_p05'
+            and detector == 'none' and setting == 'flag_share=0.1'
+            and cleanup == shrink_cleanup)
+
+
+def training_passes(data, dataset_name, train_idx, *, conditions):
+    from experiments.noise import noise_helpers as nh
+    yield data, 'labels_as_given', 0., 0
+    for condition in conditions:
+        if condition in nh.PAPER3_CUT_CONDITIONS:
+            continue
+        for level in nh.decided_levels(data, dataset_name, condition):
+            if level == 0:
+                continue
+            for repetition in nh.draws_for(condition, n44.NOISE_DRAWS):
+                y, _, _ = nh.inject_condition(
+                    data, dataset_name, condition, level, repetition, train_idx=train_idx)
+                labels = np.array(data['labels'], dtype=np.result_type(y, data['labels']), copy=True)
+                labels[train_idx] = y
+                changed = dict(data, labels=labels,
+                               condition_suffix=f'cliff_{condition}_{level}_{repetition}')
+                yield changed, condition, level, repetition
+
+
 # Time recording, 2026-11-16. Adelaide: "keep track of timing. They'll be
 # tests in the future".
 @noise_timing.logged_run(EXP_ID)
@@ -361,6 +400,24 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     metric_name, metric_fn, lower_is_better = get_domain_metric(data)
     groups = data.get('groups')
 
+    test_only = bool(stored.get('five_test_configurations'))
+    if test_only:
+        test_methods = stored['five_test_configurations']
+        if not isinstance(test_methods, dict):
+            raise ValueError('Specify prediction_cleanup and shrink_cleanup')
+        prediction = test_methods.get('prediction_cleanup')
+        shrink = test_methods.get('shrink_cleanup')
+        if prediction not in ('move_confidence', 'oof_smooth'):
+            raise ValueError('Specify prediction_cleanup as move_confidence or oof_smooth')
+        if shrink not in ('shrink_flagged_one_weight', 'shrink_flagged_per_row'):
+            raise ValueError('Specify shrink_cleanup as shrink_flagged_one_weight or shrink_flagged_per_row')
+        if dataset_name not in ('herg_ki', 'logd', 'qm9'):
+            raise ValueError('The five tests cover herg_ki, logd and qm9')
+        stored = dict(stored,
+                      outlier_detection_methods=['activity_cliff_aware', 'neighbor_residual'],
+                      label_handling_methods=list(dict.fromkeys(
+                          ['remove', prediction, 'oof_smooth', shrink])),
+                      cliff_aware_cleanup_model_inputs=['hybrid__general2'])
     # ── the settings that have to be hers ────────────────────────────────
     try:
         detectors = S.methods_for('outlier_detection_methods',
@@ -401,24 +458,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     factories = get_model_factories(models, task_type, len(labels))
     models = [m for m in models if m in factories]
 
-    # ── how big the grid is, before anything is fitted ───────────────────
-    # The definitions are counted on a context that needs no search: the
-    # settings decide how many there are, and the count is reported whether
-    # the run starts or not. L's own settings are in it (n44.cleanup_settings),
-    # and so are the neighbour settings n44's screen keeps, at most
-    # n07.screen_top() per unit.
-    n_defs = _count_definitions(data, stored, scopes)
     n_sets, how = cleaned_set_count(detectors, cleanups, is_clf,
                                     n_models=len(models))
-    per_unit = len(models) * len(SPACES) * len(folds)
-    n_fits = per_unit * (1 + n_sets * (1 + 2 * n_defs))
-    print(f'  {per_unit} units ({len(models)} model(s) x {len(SPACES)} model '
-          f'input(s) x {len(folds)} fold(s)); per unit 1 fit on D, '
-          f'{n_sets} cleaned training sets ({how}), and for each of '
-          f'{n_defs} definitions a cliff put-back and a random put-back of '
-          f'every cleaned set: {n_fits:,} model fits at most', flush=True)
-    print(f'  one fit, measured: {FIT_COST_MEASURED}', flush=True)
-
     jsonl = Path(output_dir) / EXP_ID / f'{dataset_name}__rows.jsonl'
     jsonl.parent.mkdir(parents=True, exist_ok=True)
     if jsonl.exists():
@@ -434,9 +475,23 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                    if want_nb else [])
     unit_errors = n42._Errors()
 
+    from experiments.noise import noise_helpers as nh
+    original = data
+    if original.get('mmp_pairs') is None and has_smiles:
+        original['mmp_pairs'] = D.matched_pairs(smiles, labels)
+    conditions = (nh.conditions_for_task(data, promoted=True)
+                  if nh.promoted_run() else ())
+    if test_only:
+        if not nh.promoted_run():
+            raise ValueError('The five tests need KIRBY_NOISE_PROMOTE=cliff_aware_cleanup')
+        conditions = ['outlier_p05', 'gaussian'] if dataset_name != 'logd' else ['outlier_p05']
     fold_laps = noise_timing.Laps('fold')
     with open(jsonl, 'a') as sink:
         for fold_i, train_idx, val_idx in folds:
+          for data, condition, level, repetition in training_passes(
+                  original, dataset_name, train_idx, conditions=conditions):
+            labels = np.asarray(data['labels']).ravel()
+            stamp = dict(condition=condition, level=level, repetition=repetition)
             fold_laps.lap(fold=int(fold_i))
             t0 = time.time()
             y_tr, y_va = labels[train_idx], labels[val_idx]
@@ -446,7 +501,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                   f'{len(val_idx)} held-out molecules', flush=True)
 
             entries = fold_configurations(data, dataset_name, fold_i=fold_i,
-                                          train_idx=train_idx, n_folds=n_folds)
+                                          train_idx=train_idx, n_folds=n_folds,
+                                          condition_suffix=data.get('condition_suffix'))
             smi_tr = ([smiles[i] for i in train_idx] if has_smiles else None)
             smi_va = ([smiles[i] for i in val_idx] if has_smiles else None)
 
@@ -494,6 +550,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                                   X_tr, X_va, y_tr, y_va, g_tr, train_idx,
                                   val_idx, metric, factories, unit_errors,
                                   is_clf)
+                    u.condition, u.level, u.draw = condition, level, repetition
+                    u.y_clean = np.asarray(original['labels'])[train_idx]
                     sp = n44._Space('own', X_tr, X_va, u)
                     sim = None
                     if want_nb and sp_tr is not None:
@@ -523,6 +581,13 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                         errors[f'{where}|D'] = why
                     sets = cleaned_sets(u, sp, sim, detectors, cleanups,
                                         targets, errors, where)
+                    if test_only:
+                        tests = conditions if not level else [condition]
+                        sets = [item for item in sets if any(
+                            five_test_configurations(dataset_name, c, model, space, item[0],
+                                                     prediction_cleanup=prediction,
+                                                     shrink_cleanup=shrink)
+                            for c in tests)]
                     units[(model, space)] = (X_tr, X_va, factory,
                                              (what or {}).get(space), sD, sets)
                 noise_timing.set_context(model=None, model_input=None)
@@ -536,6 +601,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                           'every molecule, so a held-out label reached it',
                           flush=True)
                 defs = D.expand(ctx, stored=stored, scope=scope)
+                print(f'{dataset_name} fold {fold_i} {stamp} {len(defs)} definitions', flush=True)
+
                 got, errs, _cost = D.masks(ctx, defs)
                 for key, why in errs.items():
                     errors[f'{scope}|{fold_i}|{key}'] = why
@@ -555,11 +622,14 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                                 factory, metric_fn, metric_name,
                                 lower_is_better, task_type, sc, fl, cleaned,
                                 cliff_train, sD, errors)
+                            row.update(stamp)
+                            row['unchanged_by_cliff_put_back'] = (
+                                row['n_cliff_molecules_the_cleanup_would_have_touched'] == 0)
                             sink.write(json.dumps(row, default=float) + '\n')
                             n_rows += 1
                 sink.flush()
                 fold_records.append({
-                    'fold': int(fold_i), 'definition_scope': scope,
+                    **stamp, 'fold': int(fold_i), 'definition_scope': scope,
                     'n_definitions': len(defs),
                     'n_definitions_that_did_not_run': len(errs),
                     'model_inputs_fitted': sorted(f'{m}|{s}' for m, s in units),
@@ -583,19 +653,23 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         'outlier_detection_methods': list(detectors),
         'label_handling_methods': list(cleanups),
         'outlier_shares': [float(s) for s in shares],
-        'n_model_fits_at_most': int(n_fits),
+        'n_model_fits_at_most': sum(
+            len(models) * len(SPACES) * (1 + n_sets * (1 + 2 * r['n_definitions']))
+            for r in fold_records),
         'how_the_fit_count_is_made': how,
         'n_outer_folds': int(n_folds),
         'definition_scopes_run': list(scopes),
-        'no_noise_was_injected': (
-            'her sentence is "Take dataset D", so D is the dataset\'s own '
-            'labels. There is no clean reference and none is reported.'),
+        'noise_conditions': list(conditions),
+        'five_test_configurations': stored.get('five_test_configurations'),
         'per_fold': fold_records,
         'n_rows': n_rows, 'rows_file': str(jsonl),
         'seconds': round(time.time() - t_all, 1),
         'settings': S.record(stored),
     }
+    with jsonl.open() as source:
+        sample = next((json.loads(line) for line in source if line.strip()), None)
     result = {
+        'first_measurement': sample,
         'meta': meta, 'errors': errors,
         'what_one_row_is': (
             'one AC definition, one outlier detector, one cleanup and its '
@@ -707,8 +781,6 @@ def cleaned_set_count(detectors, cleanups, is_clf, n_models=2):
     for det in detectors:
         if det in n44.NEIGHBOUR_DETECTORS:
             variants[det] = ('score', top)
-        elif det == 'conformal_bh':
-            variants[det] = ('flag', len(n44.CONFORMAL_FLAG_SETTINGS))
         elif det == n44.TWO_LEARNER_DETECTOR:
             variants[det] = ('flag', len(n44.n32.ITLM_ALPHAS) if n_models > 1 else 0)
         else:

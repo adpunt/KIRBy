@@ -46,7 +46,7 @@ from experiments.similarity.similarity_helpers import (
     run_antibody_cliff_analysis,
     _pairwise_delta, _sample_offdiag_pairs,
     sac_pair_sample, permuted_delta_ranks, sac_permutation_p,
-    sim_outer_folds, fold_spread_note, knn_axes, scale_fold,
+    experiment_folds, sim_outer_folds, fold_spread_note, knn_axes, scale_fold,
 )
 
 
@@ -94,7 +94,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
 
     task_type = data['task_type']
     is_classification = task_type == 'classification'
-    if is_classification:
+    paper3 = os.getenv("KIRBY_PAPER3") == "1"
+    if is_classification and not paper3:
         print("  NOTE: classification labels — SAC uses |delta_y| on 0/1, "
               "violation rate still well-defined")
 
@@ -127,7 +128,9 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         results['dataset_metric_lower_is_better'] = bool(_dm[2])
     except Exception:
         results['dataset_metric'] = None
-    results['result_version'] = S01_RESULT_VERSION
+    if paper3:
+        del results['other_scores_direction']
+    results['result_version'] = S01_RESULT_VERSION + ('_correlation' if paper3 else '')
     # s01 fits no model and picks nothing (handoff 2.3, group A): every
     # representation is scored. The only thing fitted is the feature scaler,
     # and it is fitted on each fold's training rows.
@@ -168,12 +171,12 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     _ck = Checkpoint(
         experiment_sidecar(output_dir, 's01_similarity_baseline', dataset_name),
         run_identity('s01_similarity_baseline', dataset_name, data, config,
-                     kwargs=kwargs, version=S01_RESULT_VERSION,
+                     kwargs=kwargs, version=results['result_version'],
                      n_outer_folds=n_folds, knn_axes=axes,
                      reps=sorted(reps)))
 
     fold_records = []
-    for fold_i, (tr, va) in enumerate(folds):
+    for fold_i, (tr, va) in enumerate(experiment_folds(folds)):
         tr = np.asarray(tr)
         va = np.asarray(va)
         _t_fold = time.time()
@@ -203,7 +206,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                                           is_clf=is_classification)
         # The activity difference a neighbour counts as "very different",
         # from training-row pairs only (None on classification).
-        viol_ref = _violation_reference(y_tr, is_classification,
+        viol_ref = None if paper3 else _violation_reference(y_tr, is_classification,
                                         scalable=len(tr) > S01_MAX_DENSE_N)
         fold_rec['sac_sampling'] = {
             'n_pairs': int(len(pairs[0])),
@@ -214,7 +217,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                      'sac_permutation_null_sd is the spread of that Spearman '
                      'over these shuffles of the held-out activity'),
         }
-        fold_rec['violation_threshold_median_delta_y'] = viol_ref
+        if not paper3:
+            fold_rec['violation_threshold_median_delta_y'] = viol_ref
 
         for rep_name, X in reps.items():
             if _ck.done(fold=fold_i, rep=rep_name):
@@ -231,6 +235,13 @@ def run(data, config, output_dir, dataset_name, **kwargs):
 
     results['folds'] = fold_records
     results['by_rep'] = _summarise(fold_records, reps, axes)
+
+    if paper3:
+        for rep, scores in results['by_rep'].items():
+            for distance, score in scores.items():
+                print(rep, distance, 'Spearman', score['sac_rho_mean'],
+                      'spread across folds', score['sac_rho_fold_sd'])
+        return results
 
     # Summary table: one row per representation and distance. SAC is the mean
     # over folds; the violation rate is at the smallest decided neighbour
@@ -502,13 +513,6 @@ def _score_rep_fold(rep_name, X, tr, va, y_tr, y_va, axes, *, pairs,
         _perm_p_unused, perm_rhos = sac_permutation_p(
             pair_dists, perm_ranks, sac_rho)
 
-        idx, dist, sali = _neighbours_and_sali(
-            X_va, X_tr, y_va, y_tr, metric, axes['k_max'], is_classification)
-        viol = _violation_rates(idx, dist, y_va, y_tr, viol_ref, axes,
-                                is_classification)
-        for r in viol:
-            r['distance'] = metric
-
         rec['by_distance'][metric] = {
             'distance': metric,
             'sac_rho': sac_rho,
@@ -517,6 +521,17 @@ def _score_rep_fold(rep_name, X, tr, va, y_tr, y_va, axes, *, pairs,
                                        if len(perm_rhos) else float('nan'),
             'sac_permutation_null_max_abs': float(np.max(np.abs(perm_rhos)))
                                             if len(perm_rhos) else float('nan'),
+        }
+        if os.getenv('KIRBY_PAPER3') == '1':
+            continue
+        idx, dist, sali = _neighbours_and_sali(
+            X_va, X_tr, y_va, y_tr, metric, axes['k_max'], is_classification)
+        viol = _violation_rates(idx, dist, y_va, y_tr, viol_ref, axes,
+                                is_classification)
+        for r in viol:
+            r['distance'] = metric
+
+        rec['by_distance'][metric].update({
             # One row per (neighbour count, counting scheme); each row names
             # its distance, k and scheme.
             'violation_rate': viol,
@@ -533,7 +548,7 @@ def _score_rep_fold(rep_name, X, tr, va, y_tr, y_va, axes, *, pairs,
                 sali['n_zero_distance_not_identical'],
             'sali_n_heldout_with_no_defined_pair':
                 sali['n_heldout_with_no_defined_pair'],
-        }
+        })
         v0 = viol[0]['violation_rate'] if viol else None
         print(f"      {metric:<15} SAC rho={_fmt(sac_rho)}, violation_rate "
               f"(k={viol[0]['k'] if viol else '-'}, "
@@ -560,6 +575,8 @@ def _summarise(fold_records, reps, axes):
                     continue
                 dim = r.get('dim', dim)
                 sac.append(m['sac_rho'])
+                if 'sali_mean' not in m:
+                    continue
                 sali.append(m['sali_mean'])
                 for v in m['violation_rate']:
                     viol.setdefault(f"k{v['k']}_{v['scheme']}", []).append(
@@ -581,6 +598,10 @@ def _summarise(fold_records, reps, axes):
                 'sac_rho_per_fold': sac,
                 'sac_rho_mean': _mean(sac),
                 'sac_rho_fold_sd': _sd(sac),
+            }
+            if os.getenv('KIRBY_PAPER3') == '1':
+                continue
+            by_metric[metric].update({
                 'violation_rate_per_fold': viol,
                 'violation_rate_mean': {key: _mean(v)
                                         for key, v in viol.items()},
@@ -589,7 +610,7 @@ def _summarise(fold_records, reps, axes):
                 'sali_mean_per_fold': sali,
                 'sali_mean_mean': _mean(sali),
                 'sali_mean_fold_sd': _sd(sali),
-            }
+            })
         out[rep_name] = by_metric
     return out
 

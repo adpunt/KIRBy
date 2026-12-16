@@ -59,9 +59,11 @@ CATEGORIES = {
 from kirby.similarity.distance_config import (
     DISTANCE_METRICS, DEFAULT_DISTANCE_METRIC, set_distance_metric,
 )
-from kirby.noise_spec import REGRESSION_STRATEGIES, CLASSIFICATION_STRATEGIES
+from kirby.noise_spec import REGRESSION_STRATEGIES, ALL_CLASSIFICATION_STRATEGIES
 
-NOISE_CONDITIONS = list(REGRESSION_STRATEGIES) + list(CLASSIFICATION_STRATEGIES)
+# ALL_CLASSIFICATION_STRATEGIES: `grouped_flip` is in no run list, so naming it
+# here is the only way a job can be given it.
+NOISE_CONDITIONS = list(REGRESSION_STRATEGIES) + list(ALL_CLASSIFICATION_STRATEGIES)
 # Two of the six decided kinds (noise_helpers.DECIDED_REGRESSION_CONDITIONS,
 # Adelaide 2026-10-05) sit outside the NoiseInject registry and are injected by
 # noise_helpers.inject_condition. Named here so a job can be given them.

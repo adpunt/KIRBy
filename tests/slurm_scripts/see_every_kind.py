@@ -254,9 +254,49 @@ def cmd_paper2(a):
     run_all(a, run, jobs, 'seen_paper2.jsonl')
 
 
+def cmd_paper3(a):
+    from experiments.papers import plan as P, worker
+    from experiments.papers.ledger import PapersLedger, read_settings
+    run = pointer('CURRENT_PAPERS')
+    st = read_settings(run)
+    if not st.get('experiments_search'):
+        sys.exit('Set experiments_search in RUN_SETTINGS.json')
+    if a.dataset not in P.PAPER3_DATASETS:
+        sys.exit('Select a Paper 3 dataset with --dataset')
+    out = run / 'see_paper3' / st['experiments_search']
+    out.mkdir(exist_ok=True, parents=True)
+    st['paper3_smoke'] = True
+    (out / 'RUN_SETTINGS.json').write_text(json.dumps(st))
+    ledger = PapersLedger(out)
+    row = P.build_row(a.dataset)
+    stage = ledger.stage_of(row, 'paper3')
+    jobs = []
+    for key in stage['units']:
+        kind = f'{a.dataset} paper3 {key} {st["experiments_search"]}'
+
+        def go(key=key):
+            why = ledger.unit_hold_reason(row, stage, key)
+            if why:
+                return 'WAITING', why
+            for dep in P.unit_deps('paper3', key):
+                if not P.result_file(out, 'paper3', a.dataset, dep).exists():
+                    return 'WAITING', dep
+            cmd, env, _ = worker.command_for(a.dataset, row, 'paper3', key, out)
+            log = out / 'logs' / f'{a.dataset}__{key}.log'
+            rc, seconds = run_boxed(cmd, env, log, a.box * 60)
+            if rc is None:
+                return 'RUNNING', f'stopped after {seconds:.1f} seconds'
+            result = P.result_file(out, 'paper3', a.dataset, key)
+            if rc or not result.exists():
+                return 'FAILED', f'{log} {last_lines(log)}'
+            return 'FINISHED', f'{seconds:.1f} seconds'
+        jobs.append((kind, go))
+    run_all(a, out, jobs, 'seen_paper3.jsonl')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('what', choices=('screen', 'searches', 'paper2', 'pretraining'))
+    ap.add_argument('what', choices=('screen', 'searches', 'paper2', 'paper3', 'pretraining'))
     ap.add_argument('--dataset', default='humanness_therapeutic')
     ap.add_argument('--search', default='fast', choices=('pruned', 'fast', 'full', 'reps_excluded'))
     ap.add_argument('--box', type=float, default=10, help='minutes per unit')
@@ -266,7 +306,7 @@ def main():
     a = ap.parse_args()
     if not os.environ.get('SLURM_JOB_ID'):
         sys.exit('see_every_kind runs real units: start an srun first (this shell has no Slurm job)')
-    {'screen': cmd_screen, 'searches': cmd_searches, 'paper2': cmd_paper2,
+    {'screen': cmd_screen, 'searches': cmd_searches, 'paper2': cmd_paper2, 'paper3': cmd_paper3,
      'pretraining': cmd_pretraining}[a.what](a)
 
 

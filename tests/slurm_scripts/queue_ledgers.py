@@ -12,16 +12,12 @@ only, so it runs on the login node before setup.sh. No job names a dataset, and 
 job runs ledgers_worker.sh.
 
 QUEUE TIME. `sbatch --test-only` asks each cluster when a job of this shape would start,
-and submits nothing. It is asked for arc and htc, for medium,long at two walls and short
-at its limit. On each cluster the job takes the earliest start. A wall under 47:59:00 is
-taken only when it starts more than PREFER_LONG_H hours sooner, because a job killed at
-its wall counts as an attempt on the unit it was running, and a unit gets 4 such attempts
-(MAX_ATTEMPTS_STALE in orchestrate/ledger.py). The jobs are split evenly between arc and
-htc: this is the scheduler's estimate, not a promise.
+and submits nothing. Each cluster supplies its partition limits. Of the requests
+starting within PREFER_LONG_H hours of the earliest, prefer the longest.
 
-MEMORY. 8 CPUs and 64G. arc has 8 GB per core, so 64G sets aside no cores beyond the 8
-asked for. 128G on 8 CPUs sets aside 16 cores' worth on arc, and waits longer for it. No
-dataset in either ledger is in the memory class that needs 128G (plan.BIG_RE).
+MEMORY. Each job requests 8 CPUs and 64G. On 16 December 2026 the ARC
+capacity check reported a memory footprint of 9 cores for this request.
+Use where_to_submit.sh --fits 8 64G to check the current footprint.
 
 Never passes --account.
 """
@@ -59,14 +55,49 @@ def shape(cluster, partition, wall):
             f'--cpus-per-task={CPUS}', f'--mem={MEM}'] + EXCLUDE[cluster]
 
 
+def wall_seconds(value):
+    days, _, time = value.rpartition('-')
+    hours, minutes, seconds = map(int, time.split(':'))
+    return ((int(days or 0) * 24 + hours) * 60 + minutes) * 60 + seconds
+
+
+def cluster_options(cluster):
+    try:
+        rc, report = run(['sinfo', f'--clusters={cluster}', '-h', '-o', '%P|%a|%l'])
+    except FileNotFoundError:
+        return OPTIONS
+    if rc:
+        return OPTIONS
+    options = {}
+    for line in report.splitlines():
+        fields = line.strip().split('|')
+        if len(fields) != 3 or fields[1] != 'up':
+            continue
+        part, limit = fields[0].rstrip('*'), fields[2]
+        if part not in ('short', 'medium', 'long', 'legacy'):
+            continue
+        try:
+            maximum = wall_seconds(limit)
+        except ValueError:
+            if limit.lower() not in ('infinite', 'unlimited'):
+                continue
+            maximum = None
+        for hours in (1, 6, 12, 24, 48, 72, 96, 120, 168):
+            if maximum is None or hours * 3600 <= maximum:
+                options[part, f'{hours - 1:02}:59:00'] = None
+        if maximum:
+            options[part, limit] = None
+    return tuple(options)
+
+
 def probe():
     """[{cluster, partition, wall, start (datetime or None), said}] for every option."""
     out = []
     for cluster in CLUSTERS:
-        for partition, wall in OPTIONS:
-            _, said = run(['sbatch', '--test-only'] + shape(cluster, partition, wall)
+        for partition, wall in cluster_options(cluster):
+            rc, said = run(['sbatch', '--test-only'] + shape(cluster, partition, wall)
                           + ['--wrap=hostname'])
-            m = START_RE.search(said)
+            m = START_RE.search(said) if not rc else None
             out.append({'cluster': cluster, 'partition': partition, 'wall': wall,
                         'start': datetime.fromisoformat(m.group(1)) if m else None, 'said': said})
     return out
@@ -81,10 +112,10 @@ def choose(options):
         if not known:
             continue
         best = min(known, key=lambda o: o['start'])
-        full = next((o for o in known if o['wall'] == FULL_WALL), None)
-        if full and (full['start'] - best['start']).total_seconds() <= PREFER_LONG_H * 3600:
-            best = full
-        chosen[cluster] = best
+        close = [o for o in known if (o['start'] - best['start']).total_seconds()
+                 <= PREFER_LONG_H * 3600]
+        chosen[cluster] = max(sorted(close, key=lambda o: o['start']),
+                              key=lambda o: wall_seconds(o['wall']))
     return chosen
 
 
@@ -160,6 +191,13 @@ def cmd_check(_a):
 
 
 def cmd_submit(a):
+    smoke = getattr(a, 'paper3_smoke', None)
+    if smoke:
+        smoke = Path(smoke).resolve()
+        if not json.loads((smoke / 'RUN_SETTINGS.json').read_text()).get('paper3_smoke'):
+            sys.exit('Expected a separate Paper 3 smoke run')
+        if not (smoke / 'ledger.json').exists():
+            sys.exit('Missing smoke ledger')
     if a.long:
         # Units longer than short's 12 hours need these, whichever starts first.
         print('--long: medium,long at 47:59:00 on both clusters.')
@@ -167,19 +205,22 @@ def cmd_submit(a):
     else:
         chosen = choose(probe())
     if not chosen:
-        # Without an estimate, the shape the guide has always used.
-        print('No cluster gave an estimate: submitting medium,long at 47:59:00 on both.')
-        chosen = {c: {'partition': 'medium,long', 'wall': FULL_WALL} for c in CLUSTERS}
-    (REPO / 'logs/ledger_workers').mkdir(parents=True, exist_ok=True)
+        sys.exit('No verified start time on either cluster. Nothing submitted.')
+    log_dir = smoke / 'logs' if smoke else REPO / 'logs/ledger_workers'
+    if not a.dry_run:
+        log_dir.mkdir(parents=True, exist_ok=True)
     stagger = 0
     for cluster, n in split(a.n, list(chosen)).items():
         o = chosen[cluster]
         print(f"{n} jobs on {cluster}: {o['partition']}, {o['wall']}, {CPUS} CPUs, {MEM}")
         for _ in range(n):
             cmd = (['sbatch', '--parsable'] + shape(cluster, o['partition'], o['wall'])
-                   + ['--job-name=kl', '--output=logs/ledger_workers/kl_%j.out',
+                   + ['--job-name=kl', f'--output={log_dir}/kl_%j.out',
                       f'--export=ALL,KW_SLEEP={stagger}',
                       str(REPO / 'tests/slurm_scripts/ledgers_worker.sh')])
+            if smoke:
+                cmd[-1:] = [str(REPO / 'tests/slurm_scripts/papers_worker.sh'),
+                            '--run', str(smoke), '--unit-timeout', str(a.timeout)]
             stagger += 10
             if a.dry_run:
                 print(' '.join(cmd))
@@ -319,6 +360,8 @@ def main(argv=None):
     p.add_argument('n', type=int)
     p.add_argument('--long', action='store_true', help='47:59:00 on medium,long, with no estimate asked')
     p.add_argument('--dry-run', action='store_true')
+    p.add_argument('--paper3-smoke', type=Path)
+    p.add_argument('--timeout', type=int, help='seconds per Paper 3 smoke check')
     p.set_defaults(fn=cmd_submit)
     p = sub.add_parser('release')
     p.add_argument('n', help='how many, or all')
@@ -327,6 +370,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.cmd == 'release' and a.n != 'all' and not a.n.isdigit():
         sys.exit('release takes a number or all')
+    if getattr(a, 'paper3_smoke', None) and (not a.timeout or a.timeout < 1 or a.long):
+        sys.exit('Paper 3 smoke checks require --timeout in seconds and live start estimates')
     a.fn(a)
 
 

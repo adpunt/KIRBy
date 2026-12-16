@@ -326,6 +326,42 @@ def run_target(name, data_dir, rep_dir, axes, reps_wanted=None, verbose=True):
             'seconds': round(time.time() - started, 1)}
 
 
+def run_pooled(names, data_dir, rep_dir, axes, reps_wanted, verbose):
+    """Fit on pairs from all targets. No pair crosses a target boundary."""
+    datasets = [_load_target(n, data_dir, rep_dir) for n in names]
+    for dataset in datasets:
+        if 'refused' in dataset:
+            raise ValueError(dataset['refused'])
+    reps = reps_wanted or sorted(set.union(*(set(d['reps']) for d in datasets)))
+    combined = {'smiles': [s for d in datasets for s in d['smiles']],
+                'reps': {key: np.concatenate([d['reps'][key] for d in datasets])
+                         for key in reps}}
+    for key in ('y', 'theirs'):
+        combined[key] = np.concatenate([d[key] for d in datasets])
+    order = _canonical_order(combined['smiles'])
+    from rdkit.Chem.Scaffolds.MurckoScaffold import MurckoScaffoldSmiles as scaffold
+    folds = MA.scaffold_folds(combined['reps'], combined['y'], np.asarray([scaffold(s) for s in order]))
+    parts = []
+    offset = 0
+    for d in datasets:
+        part = CP.build_pairs(d['smiles'], d['y'])
+        part['i'] += offset
+        part['j'] += offset
+        parts.append(part)
+        offset += len(d['smiles'])
+    pairs = {k: np.concatenate([p[k] for p in parts])
+             for k in ('i', 'j', 'delta', 'core', 'sub_i', 'sub_j')}
+    blocks = (_fragment_blocks(pairs)
+              if 'mmp_kernel' in axes['pair_classifier_kinds'] else None)
+    rows, errors = [], {}
+    for i, train, test in folds:
+        got, bad = _rows_for_fold('pooled', i, train, test, combined, pairs,
+                                  blocks, axes, reps, order, verbose)
+        rows.extend(got)
+        errors.update(bad)
+    return {'target': 'pooled', 'targets': names, 'rows': rows, 'errors': errors}
+
+
 def summarise(results):
     """One record per classifier and held-out group, with its per-target spread.
 
@@ -341,7 +377,7 @@ def summarise(results):
             key = (row['classifier_kind'], row['model'],
                    row['representation'], row['pair_input'],
                    row['potency_cutoff_log_units'], row['label_rule'],
-                   row['held_out_group'])
+                   row['held_out_group'], row['pair_training_scope'])
             per_target.setdefault(key, {}).setdefault(
                 row['target'], []).append(row['matthews_correlation'])
 
@@ -352,7 +388,7 @@ def summarise(results):
             'classifier_kind': key[0], 'model': key[1],
             'representation': key[2], 'pair_input': key[3],
             'potency_cutoff_log_units': key[4], 'label_rule': key[5],
-            'held_out_group': key[6],
+            'held_out_group': key[6], 'pair_training_scope': key[7],
             'n_targets_scored': len(medians),
             'matthews_lowest_target': medians[0],
             'matthews_median_target': float(np.median(medians)),
@@ -412,6 +448,7 @@ def main(argv=None):
     # Resume. A target already written to the partial file by an earlier session is read back
     # and not re-run, so a sweep that does not fit one four-hour session continues in the
     # next. Delete the partial file to start over.
+    identity = dict(axes=axes, targets=names, representations=reps_wanted)
     done = {}
     if partial.exists():
         for line in partial.read_text().splitlines():
@@ -421,14 +458,19 @@ def main(argv=None):
                 got = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if got.get('rows') or got.get('refused'):
+            if got.get('_identity') == identity and got.get('rows'):
                 done[got.get('target')] = got
         if done:
             print(f'  resuming: {len(done)} target(s) already in '
                   f'{partial}', flush=True)
 
     started, results = time.time(), []
-    for position, name in enumerate(names, start=1):
+    tasks = []
+    if 'per_target' in axes['pair_training_scope']:
+        tasks.extend(names)
+    if 'pooled' in axes['pair_training_scope']:
+        tasks.append('pooled')
+    for position, name in enumerate(tasks, start=1):
         if name in done:
             results.append(done[name])
             print(f'  [{position}/{len(names)}] {name}: already done',
@@ -436,11 +478,18 @@ def main(argv=None):
             continue
         print(f'  [{position}/{len(names)}] {name}', flush=True)
         try:
-            got = run_target(name, data_dir, rep_dir, axes, reps_wanted,
-                             verbose=not a.quiet)
+            if name == 'pooled':
+                got = run_pooled(names, data_dir, rep_dir, axes, reps_wanted, not a.quiet)
+            else:
+                got = run_target(name, data_dir, rep_dir, axes, reps_wanted,
+                                 verbose=not a.quiet)
         except Exception as exc:
             got = {'target': name,
                    'refused': f'{type(exc).__name__}: {exc}', 'rows': []}
+        got['_identity'] = identity
+        got['pair_training_scope'] = 'pooled' if name == 'pooled' else 'per_target'
+        for row in got['rows']:
+            row['pair_training_scope'] = got['pair_training_scope']
         results.append(got)
         with partial.open('a') as handle:
             handle.write(json.dumps(got) + '\n')
@@ -457,7 +506,7 @@ def main(argv=None):
         'leakage_note': ('only the neither_seen group has no molecule shared '
                          'between a training pair and a held-out pair'),
         'axes': axes,
-        'n_targets': len(results),
+        'n_targets': len(names),
         'seconds': round(time.time() - started, 1),
         'per_target': results,
         'summary': summarise(results),
