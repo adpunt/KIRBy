@@ -8,10 +8,14 @@ name, whether any of the left-out representations is in it.
 
     python tests/experiments/papers/show_fold_blueprint.py caco2 --fold 0 --run <run>
 
-It reads the stored search and nothing else: no search is started, no feature is
-built, nothing is written. The settings and the cache are the run's own, the same
-ones the unit ran with (ledger.settings_env), so the search it reads is the search
-the unit stored.
+By default it reads the stored search and nothing else. A search that is not
+stored yet is refused rather than run here, because find_best_hybrid runs a
+search of at most KIRBY_COLD_SEARCH_MAX_CONFIGS configurations (default 500)
+on the spot rather than refusing it, and this script is meant to read a result,
+not to produce one. --run-the-search-if-missing lifts that.
+
+The settings and the cache are the run's own, the same ones the unit runs with
+(ledger.settings_env), so the search it reads is the search the unit stored.
 """
 import argparse
 import json
@@ -38,6 +42,11 @@ def main(argv=None):
     ap.add_argument('--fold', type=int, required=True)
     ap.add_argument('--run', default=None)
     ap.add_argument('--search', default=P.REPS_EXCLUDED_SEARCH, choices=P.SEARCHES)
+    ap.add_argument('--run-the-search-if-missing', dest='run_search',
+                    action='store_true',
+                    help='run the search here when the fold has none stored, '
+                         'instead of refusing. It is the same work the ledger '
+                         "unit does, and it writes into the run's own store.")
     ap.add_argument('--model', default=None,
                     help='one of the models recorded for this dataset in '
                          'decided_grid.json; every one of them if left out')
@@ -48,7 +57,13 @@ def main(argv=None):
         sys.exit('no papers run: pass --run or set KIRBY_PAPERS_RUN')
     st = read_settings(root)
     os.environ.update(settings_env(st, a.search))
-    os.environ.setdefault('KIRBY_NO_COLD_SEARCH', '1')
+    os.environ['KIRBY_NO_COLD_SEARCH'] = '1'
+    if not a.run_search:
+        # find_best_hybrid runs a search of at most this many configurations
+        # here rather than refusing it (find_best_hybrid.py:896-911). Zero
+        # leaves nothing small enough, so a fold with no stored search is
+        # refused and this script reads only what is already there.
+        os.environ['KIRBY_COLD_SEARCH_MAX_CONFIGS'] = '0'
     left_out = [x for x in (os.environ.get('KIRBY_SEARCH_REPS_EXCLUDE') or '').split(',') if x]
 
     import numpy as np
