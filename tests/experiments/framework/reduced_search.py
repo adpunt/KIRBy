@@ -29,6 +29,19 @@ def separation(groups):
     return counts
 
 
+def against_single(best, after, base, direction):
+    """A tie with the best single view loses a previously strict improvement."""
+    if base is None:
+        return 'unknown'
+    if not math.isfinite(base):
+        raise ValueError('single view score must be finite')
+    if direction * (best - base) <= 0:
+        return 'no original advantage'
+    if after is None or direction * (after - base) <= 0:
+        return 'advantage lost'
+    return 'advantage retained'
+
+
 def compare(source, full, grid, models, baselines, cutoffs, *, evidence=None):
     if full:
         if len(source.scores[0].folds) != len(full.scores[0].folds):
@@ -64,6 +77,7 @@ def compare(source, full, grid, models, baselines, cutoffs, *, evidence=None):
             deleted = {k: [v for v in grid[k] if v not in vs] for k, vs in lists.items()}
             unknown = {k: [v for v in grid[k] if v not in vs] for k, vs in observed.items()}
             for model in scope:
+                base = baselines.get(model)
                 comparisons = []
                 total = kept = lost = 0
                 seconds = saved = per_fold = 0.
@@ -92,6 +106,7 @@ def compare(source, full, grid, models, baselines, cutoffs, *, evidence=None):
                                         if direction * s.mean == best_source}
                     winners = {s.values for s in configs if s.mean == best}
                     comparisons.append(dict(budget=budget, best=best, reduced=after,
+                                            against_single=against_single(best, after, base, direction),
                                             winner_already_best=bool(winners & observed_configs),
                                             winners_lost=[s.values for s in configs
                                                           if s.mean == best and not s.inside(lists)],
@@ -102,19 +117,29 @@ def compare(source, full, grid, models, baselines, cutoffs, *, evidence=None):
                 best = max((c['best'] for c in comparisons), key=lambda x: direction*x)
                 after = max((c['reduced'] for c in comparisons if c['reduced'] is not None),
                             key=lambda x: direction*x, default=None)
-                base = baselines.get(model)
+                worst = max(comparisons, key=lambda c: (
+                    c['reduced'] is None, c['drop'] or 0.))
                 gain = direction*(best-base) if base is not None else None
                 comparable = full is not None and source is not full
                 missing_budgets = sorted(set(grid['budgets']) - {c['budget'] for c in comparisons})
                 already_won = all(c['winner_already_best'] for c in comparisons)
                 status = ('no independent comparison' if not comparable else
-                          'lost' if lost else
+                          'no survivor' if after is None else
+                          'best score changed' if best != after else
+                          'budget scores changed' if lost else
                           'incomplete comparison' if missing_budgets else
                           'trivial' if kept == total or already_won else 'preserved')
                 result = dict(scope='both' if len(scope) > 1 else 'one', model=model,
                            cutoff=cutoff, metric=source.metric, best=best, reduced=after,
                            drop=direction*(best-after) if after is not None else None,
-                           single=base, gain_kept_percent=(
+                           single=base, against_single=against_single(best, after, base, direction),
+                           worst_budget=worst['budget'] if lost else None,
+                           budget_best=worst['best'] if lost else None,
+                           budget_reduced=worst['reduced'] if lost else None,
+                           worst_drop=worst['drop'],
+                           budgets_losing_advantage=(sum(c['against_single'] == 'advantage lost'
+                                                        for c in comparisons) if base is not None else None),
+                           gain_kept_percent=(
                                100*direction*(after-base)/gain
                                if gain and gain > 0 and after is not None and full else None),
                            configurations_left=kept, configurations_scored=total,
@@ -213,36 +238,22 @@ def main():
           'Scores are fold means. Without full, best refers to the supplied search.')
     writer = csv.writer(sys.stdout, delimiter='\t', lineterminator='\n')
     fields = ('scope', 'model', 'cutoff', 'metric', 'best', 'reduced', 'drop',
-              'single', 'gain_kept_percent', 'configurations_left', 'configurations_scored',
+              'single', 'against_single', 'gain_kept_percent', 'worst_budget', 'budget_best',
+              'budget_reduced', 'worst_drop', 'budgets_losing_advantage',
+              'configurations_left', 'configurations_scored',
               'nominal_left', 'nominal_total', 'lost', 'compute_percent', 'status')
     writer.writerow(['dataset', 'fold', 'source', 'coverage', *fields, 'details'])
-    summary = defaultdict(lambda: defaultdict(list))
     for rec, models, source, full in loaded:
         candidates = sorted(set(args.cutoffs or choices[source.metric]))
         for result in compare(source, full, grid, models, rec.get('single', {}), candidates,
                               evidence=evidence[rec['dataset'], source.metric]):
-            scope = 'both' if result['scope'] == 'both' else result['model']
-            key = scope, source.metric
             coverage = rec.get('coverage', 'full' if full else 'source only')
             if coverage == 'partial':
                 result['status'] = 'partial ' + result['status']
-            else:
-                summary[key][result['cutoff']].append(result['status'])
             writer.writerow([rec['dataset'], rec['fold'], rec['source'], coverage,
                              *(result.pop(k) for k in fields), json.dumps(result, allow_nan=False)])
-    for (scope, metric), sweep in summary.items():
-        passing = []
-        for cutoff, states in sweep.items():
-            status = ('winner lost' if 'lost' in states else
-                      'incomplete comparison' if any('comparison' in s for s in states) else
-                      'never tested' if 'preserved' not in states else 'all tested winners preserved')
-            if status == 'all tested winners preserved':
-                passing.append(cutoff)
-            print(f'{scope} {metric} cutoff {cutoff}: {status}', file=sys.stderr)
-        if all('lost' in states for states in sweep.values()):
-            print(f'{scope} {metric} lost a winner at every cutoff', file=sys.stderr)
-        if passing:
-            print(f'{scope} {metric} largest passing cutoff {max(passing)}', file=sys.stderr)
+    print('Score losses are reported in the dataset metric. No acceptable loss is assumed. '
+          'Missing single view scores are marked unknown.', file=sys.stderr)
 
 
 if __name__ == '__main__':

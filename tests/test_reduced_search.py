@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE), str(HERE.parent / 'src')]
+sys.path[:0] = [str(HERE), str(HERE / 'experiments'), str(HERE.parent / 'src')]
 from experiments import reduced_search as rs
 from experiments.framework import reduced_search as replay
 from kirby.result_cache import ResultCache
@@ -55,7 +55,7 @@ def test_replay(tmp_path, grid, monkeypatch, capsys):
     single = dict.fromkeys(models, 1.5)
     results = list(replay.compare(source, full, grid, models, single, None))
     tight = results[0]
-    assert tight['status'] == 'lost' and tight['lost'] == len(grid['budgets'])
+    assert tight['status'] == 'best score changed' and tight['lost'] == len(grid['budgets'])
     assert (tight['best'], tight['reduced'], tight['drop']) == (.5, 1., .5)
     assert tight['gain_kept_percent'] == tight['compute_percent'] == 50
     assert tight['seconds_saved_per_inner_fold'] == 3 * len(grid['budgets'])
@@ -70,7 +70,9 @@ def test_replay(tmp_path, grid, monkeypatch, capsys):
     monkeypatch.setattr(sys, 'argv', ['replay', str(data)])
     replay.main()
     report = capsys.readouterr()
-    assert 'winner lost' in report.err and 'never tested' in report.err
+    assert 'advantage retained' in report.out and 'No acceptable loss' in report.err
+    assert tight['against_single'] == 'advantage retained'
+    assert tight['worst_drop'] == .5 and tight['budgets_losing_advantage'] == 0
     assert 'treeshap' in report.out
 
 
@@ -182,3 +184,29 @@ def test_hand_cuts_preserve_coverage_label(grid):
     assert not complete and len(subset.scores) == 1
     across, complete = replay_hand_cuts(reference, grid, grid)
     assert not complete and across.scores == scores
+
+
+@pytest.mark.parametrize('direction', [-1, 1])
+def test_loss_of_single_view_advantage(direction):
+    best = .5 + direction * .001
+    check = replay.against_single
+    assert check(best, .5, .5, direction) == 'advantage lost'
+    assert check(best, None, .5, direction) == 'advantage lost'
+    assert check(best, .5 + direction * .0001, .5, direction) == 'advantage retained'
+    assert check(.5, .5, .5, direction) == 'no original advantage'
+    assert check(best, .5, None, direction) == 'unknown'
+
+
+def test_budget_loss_can_leave_overall_advantage_intact(grid):
+    def score(b, name, value):
+        return rs.Score('svm', b, (name, 'power_2', 'svm', None), value, (value,), 1.)
+    source = rs.Search({'metric': 'rmse'}, [score(10, 'deeplift', .5),
+                                           score(25, 'deeplift', .4),
+                                           score(25, 'treeshap', .6)], 0)
+    full = rs.Search(source.identity, source.scores + [score(10, 'treeshap', .45)], 0)
+    result = next(replay.compare(source, full, dict(grid, budgets=[10, 25]), ['svm'],
+                                 {'svm': .48}, [0]))
+    assert result['drop'] == 0 and result['worst_drop'] == pytest.approx(.05)
+    assert result['against_single'] == 'advantage retained'
+    assert result['budgets_losing_advantage'] == 1
+    assert result['worst_budget'] == 10

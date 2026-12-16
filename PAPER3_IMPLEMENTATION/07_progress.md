@@ -289,3 +289,4 @@ Adelaide specified “no added noise, no weird training, nothing else going on, 
 - On server commit 56693826 all 13 selected Paper 3 ledger tests passed in 5.49 seconds. The selection excluded 49 other tests. No live experiment ran in this check.
 
 - 16 December 2026. Replayed the recorded hand cuts on 31 earlier searches of the whole dataset. Nine datasets covered the full search grid for both models. The tables in `/Volumes/seagate/paper3_impl_2026-12-16/` are `reduced_search_hand_cuts.tsv` and `reduced_search_all_budgets.tsv`. The second table keeps all eight budgets. Both tables mark partial results. No fits. The ledger and replay checks passed locally, 81 tests passed and two deselected. Server checks pending.
+- ARC pruned ledger snapshot. herg_ki all five folds ok. caco2 folds 0 to 2 ok, 3 running and 4 pending. qm9 and logd each have fold 0 running and folds 1 to 4 pending. File sizes alone do not verify scores. No running database inspected.
