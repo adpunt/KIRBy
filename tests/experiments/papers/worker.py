@@ -40,7 +40,8 @@ from experiments import worker as exp_worker                  # noqa: E402
 from experiments.orchestrate import ledger as L_mod, runner   # noqa: E402
 from experiments.papers import plan as P                      # noqa: E402
 from experiments.papers.ledger import (PapersLedger, resolve_run,   # noqa: E402
-                                       read_settings, settings_env)
+                                       read_settings, settings_env, reduction_request,
+                                       uses_reduced_search)
 
 
 def command_for(row_name, row, stage_name, unit_key, run_root):
@@ -62,7 +63,15 @@ def command_for(row_name, row, stage_name, unit_key, run_root):
         search = st.get('experiments_search')
         if not search:
             raise ValueError('experiments_search is not set in RUN_SETTINGS.json')
+    for name in ('KIRBY_REDUCED_SEARCH', 'KIRBY_STANDARD_PRUNED',
+                 'KIRBY_SEARCH_REPS_EXCLUDE', 'KIRBY_SEARCH_BUDGETS'):
+        env.pop(name, None)
     env.update(settings_env(st, search))
+    if stage_name == 'search_pruned':
+        env.update(KIRBY_STANDARD_PRUNED='1', KIRBY_TUNE='0')
+    if uses_reduced_search(stage_name, unit_key):
+        env.update(KIRBY_REDUCED_SEARCH=json.dumps(reduction_request(st, row)),
+                   KIRBY_SEARCH_PRUNING='none', KIRBY_TUNE='0')
     py = sys.executable
     ds = row['dataset']
     if stage_name == 'reps':

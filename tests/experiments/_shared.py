@@ -1548,6 +1548,14 @@ def search_on_fold(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
             dict(tier=tier, budgets=budgets, models=models,
                  internal_evaluators=internal_evaluators), dataset_name)
 
+    if os.environ.get('KIRBY_REDUCED_SEARCH'):
+        from experiments.reduced_search import reduce_fold
+        request = json.loads(os.environ['KIRBY_REDUCED_SEARCH'])
+        reduce_fold(_grid_kw, dataset_name, fold_i, n_outer_folds, seed, request)
+        # Keep later searches out of the standard search's result database.
+        cache_namespace = 'reduced_' + (cache_namespace or nested_cv_cache_namespace(
+            fold_i, n_outer_folds, seed))
+
     # Augmentation conditions are Step 8's: 'none' everywhere, plus 'uncapped'
     # on the distance search of ginkgo_colloidal and ginkgo_hic. 'capped' is
     # cut on every dataset.
@@ -1661,7 +1669,7 @@ def fold_searches(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
     budgets or selections ask for it.
     """
     memo_key = (
-        dataset_name, tier, cache_namespace,
+        os.environ.get("KIRBY_REDUCED_SEARCH"), dataset_name, tier, cache_namespace,
         int(fold_i), int(n_outer_folds), int(seed),
         tuple(budgets) if budgets is not None else None,
         tuple(internal_evaluators) if internal_evaluators is not None else None,

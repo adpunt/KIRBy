@@ -592,7 +592,7 @@ def test_paper3_noise_runs_her_grid_not_the_screen(env, monkeypatch):
     assert 'n46' in units
     p = L.root / PL.SETTINGS_NAME
     s = json.loads(p.read_text())
-    s['experiments_search'] = 'full'
+    s.update(experiments_search='pruned', reduced_search_scope='fold', reduced_search_cutoff=0.1)
     p.write_text(json.dumps(s))
     row = L.state['rows']['logd']
     _, e, _ = W.command_for('logd', row, 'paper3', 'n44__gaussian', L.root)
@@ -618,7 +618,7 @@ def test_noise_grid_pauses_after_fold_0(env, monkeypatch):
     assert {k.split('__')[0] for k in p3 if k.startswith('n')} == set(P.PAPER3_FULL_GRID_NOISE)
     s = json.loads((L.root / PL.SETTINGS_NAME).read_text())
     assert P.NOISE_REST_STEP not in s['open']      # no gate: a queue order
-    s['experiments_search'] = 'full'
+    s.update(experiments_search='pruned', reduced_search_scope='fold', reduced_search_cutoff=0.1)
     s['open'].update({k: True for k in s['open']})
     (L.root / PL.SETTINGS_NAME).write_text(json.dumps(s))
     L.settings()
@@ -994,7 +994,7 @@ def test_paper3_coverage_and_dispatch(env):
     from experiments.papers.worker import command_for
     L = make(env, P.PAPER3_DATASETS)
     assert len(P.PAPER3_DATASETS) == 30
-    set_field(L, experiments_search='pruned')
+    set_field(L, reduced_search_scope='fold', reduced_search_cutoff=0.1, experiments_search='pruned')
     for ds in P.PAPER3_DATASETS:
         r = L.row(ds)
         work = stage(L, ds, 'paper3')['units']
@@ -1010,7 +1010,9 @@ def test_paper3_coverage_and_dispatch(env):
         key = row['dataset']
         assert L.row(name)['dataset'] == key
         argv, env_vars, out = command_for(name, row, 'paper3', key, L.root)
-        assert Path(argv[2]).exists() and env_vars['KIRBY_SEARCH_PRUNING'] == 'calibrated'
+        assert Path(argv[2]).exists()
+        assert env_vars['KIRBY_SEARCH_PRUNING'] == (
+            'none' if key == 'hybrid_metric_scores' else 'calibrated')
         assert out == L.root / 'comparisons'
         assert P.result_file(L.root, 'paper3', name, key).is_relative_to(out)
 
@@ -1019,7 +1021,7 @@ def test_paper3_checkpoint_and_smoke(env):
     from experiments.papers.worker import command_for
     names = (*P.CHECKPOINT, 'herg')
     L = make(env, names)
-    set_field(L, experiments_search='pruned')
+    set_field(L, reduced_search_scope='fold', reduced_search_cutoff=0.1, experiments_search='pruned')
     set_field(L, paper3={'hybrid_roles': {'hybrid_bits__similarity': 'both',
                                           'hybrid_counts__svm': 'neighbors',
                                           'hybrid_counts__dnn': 'configuration'}})
@@ -1104,7 +1106,7 @@ def test_requested_cleanup_runs_have_independent_outputs(env, monkeypatch):
     variants = env / 'choices.json'
     variants.write_text(json.dumps(dict(cliff_definitions='all',
         results=[dict(method='neighbor_residual/remove', dataset='logd', condition='gaussian')])))
-    set_field(L, experiments_search='pruned', paper3=dict(
+    set_field(L, reduced_search_scope='fold', reduced_search_cutoff=0.1, experiments_search='pruned', paper3=dict(
         variant_cleanups=str(variants), cutoff_sweep=dict(
             fold=3, conditions=['gaussian'], levels=[.5], cleanups=['remove'])))
     with L.locked():
@@ -1231,3 +1233,31 @@ def test_smoke_structure_index_reads_child_layout(env):
     (env / 'logd__sources__structure__paper3_20261216.rows.jsonl').write_text(
         '{"fold":0,"metric":"rmse","score_D":1.2,"score_Dprime":1.4}')
     assert first_pair(env, index, 'n46') == ('rmse', 1.2, 1.4)
+
+
+def test_reduced_waits_for_clean_pruned_folds(env, monkeypatch):
+    from experiments.papers.worker import command_for
+    L = make(env)
+    roles = {'hybrid_bits__similarity': 'both'}
+    set_field(L, experiments_search='pruned', paper3={'hybrid_roles': roles})
+    L.settings()
+    row = L.row('logd')
+    key = 'n44__gaussian'
+    def reason():
+        return L.unit_hold_reason(row, stage(L, 'logd', 'paper3'), key)
+    assert 'cutoff' in reason()
+    set_field(L, reduced_search_cutoff=0, reduced_search_scope='fold')
+    L.settings()
+    close_step(L, 'logd', 'search_full')
+    assert 'waiting' in reason()
+    close_step(L, 'logd', 'search_pruned')
+    assert reason() is None
+    stage(L, 'logd', 'search_pruned')['units']['search_f2']['status'] = 'skipped'
+    assert 'waiting' in reason()
+    monkeypatch.setenv('KIRBY_REDUCED_SEARCH', 'stale')
+    _, clean, _ = command_for('logd', row, 'search_pruned', 'search_f0', L.root)
+    assert 'KIRBY_REDUCED_SEARCH' not in clean
+    assert clean['KIRBY_SEARCH_PRUNING'] == 'calibrated'
+    _, reduced, _ = command_for('logd', row, 'paper3', key, L.root)
+    assert json.loads(reduced['KIRBY_REDUCED_SEARCH'])['cache'] == clean['KIRBY_CACHE_DIR']
+    assert reduced['KIRBY_SEARCH_PRUNING'] == 'none'

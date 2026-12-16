@@ -1106,7 +1106,8 @@ running.
 On `chembl_qsar_d2`, 6,333 molecules, all 35,484 pairs arrive. The loader prints
 460 cliffs and the definition of an AC here counts 456. Four pairs have a potency difference of
 exactly 2.000: `cliff_rules._far` is a strict `gap > cutoff` and the loader's
-count is at or above. Which of the two Paper 3 uses is hers.
+count is at or above. Closed 2026-12-16, her "in": a difference of exactly the gap counts, so 460
+(last section of this file).
 
 ---
 
@@ -1762,7 +1763,7 @@ One line is one setting. None has a value until she writes it.
   because the stored Tanimoto matrix grows with the square of the molecule count. It is not blocked by decided_grid.json; that claim was wrong.
 - TBD7. `train_cliff_model_on_moleculeace` is empty, so `moleculeace_cliff_model` does not run.
 - mmpdb. Not installed, so it runs only on the three targets that ship their own pairs. And
-  whether a gap of exactly 2.000 counts: 460 cliffs or 456.
+  whether a gap of exactly 2.000 counts: closed 2026-12-16, it does, so 460 cliffs.
 
 Not a decision, work for the next chat: a `cliff_sets` fold is estimated, not measured, at
 about 8 hours on hERG and 3.3 on LogD and QM9, scaled from 15.8 minutes at 1,412 molecules by
@@ -2838,3 +2839,38 @@ No chemistry-specific benchmark of label-noise cleaning turned up; the label-qua
 benchmarks found are image and tabular (AQuA, https://arxiv.org/pdf/2306.09467v2;
 CleanPatrick, https://arxiv.org/html/2505.11034v2). That absence is consistent with what
 `SIMILARITY_STUDY_HANDOFF.md` section 3 already records as the open gap.
+
+---
+
+## Moved from `PAPER_3_OUTLINE.md`, 2026-12-16
+
+Each section below is the text as it stood in the outline on 2026-12-16 (commit 078cb438),
+copied word for word. Where the outline kept a shorter version, the full text is here.
+
+### One thread for the cliff work, and the two rules of 2026-10-06
+
+  Everything in the repository that touches activity cliffs is handled in one thread, s04 and
+  s12 included (Adelaide, 2026-11-02).
+  Two rules fixed on 2026-10-06 and not reopened. Two measurements of the same molecule are never a
+  cliff pair. And in s04 the cliff set is built per outer fold from that fold's training
+  molecules only, with a held-out molecule counting as a cliff when at least two training
+  molecules similar to it differ in label by more than the gap, so no held-out label is read;
+  s12 shares the same two calls.
+
+### A potency difference of exactly the gap is a cliff pair
+
+**A pair whose potencies differ by exactly the gap is a cliff pair (Adelaide, 2026-12-16: "in").**
+Dablander et al. 2023, the paper the matched-pair definition here comes from, calls a pair an
+activity cliff when the two potencies differ by at least a factor of 100, and a factor of 100 is 2
+log units, so a pair sitting exactly on the gap is in. The wider cliff literature uses "at least
+two orders of magnitude" as well. The code tested a strict "more than the gap"
+(`cliff_rules._far`), so the dopamine D2 set's own loader counted 460 cliffs where the definition
+counted 456, four pairs apart. **Every cliff count written down before 2026-12-16 used the strict
+test and may be low, the counts in the two notes below included.**
+
+### This repository's own run on the 30 MoleculeACE targets
+
+This repo's own run of 2026-11-27 covers all 30 MoleculeACE targets and is per molecule, not
+per pair: median Matthews correlation 0.4464 for random forest on `ecfp4_count` against 0.3107
+for ECFP4 Tanimoto 0.55 with the gap at twice the median absolute deviation. The numbers and
+how they were aggregated are in `AC_GRID_TEST_PLAN.md`, section TBD7.

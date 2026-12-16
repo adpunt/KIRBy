@@ -182,7 +182,7 @@ waits on this checkpoint.
 - `hybrid__general2`, the second hybrid, is decided for all five (Adelaide, 2026-12-01:
   "let's add second hybrid to that list, for everything. Considering those were the results").
   So is the cut of the second base representation, `base_2`, and the noise condition cuts
-  (section 1). Still open: whether n43 keeps `weighted_hybrid`.
+  (section 1). Whether n43 keeps `weighted_hybrid` was closed 2026-12-16: it does (section 21).
 - Which results get the variant cleanups run. She chooses after seeing the standard cleanup run's scores.
 - What to do with `gp_smooth`, which goes to the review.
 - Every regression dataset's count is in `AC_GRID_TEST_PLAN.md` section N5 (recounted 2026-11-07).
@@ -558,7 +558,7 @@ grid, the open list and the prompts for the next chats. Sections 4, 5 and 11 her
 
 - Noise condition cuts in n43 to n47: `noise_helpers.PAPER3_CUT_CONDITIONS`.
 - The second base representation (`base_2`) cut from the configurations in all five. The spaces where neighbors are found on the larger noise grid still read it
-  (`similarity_space.GROUP_SPACES`). Adelaide has not said whether the cut covers those.
+  (`similarity_space.GROUP_SPACES`). Closed 2026-12-16: the cut covers those too, her "cut it" (section 21).
 - Time recording: `noise_timing.py`, one log per experiment, dataset and noise condition.
 - n44 standard cleanup run: no put-back, no shuffled cleanup results and no shuffled detector scores. Variant cleanups run: `KIRBY_N44_SECOND_RUN`.
 - Level 0 once in n43, n44 and n45, and `reliability_weight` once per neighbor setting. Adelaide,
@@ -917,3 +917,76 @@ against `remove`; `downweight` 3 against `top_share_downweight`; classification 
 molecule in it (lines 587-589; flags of known content check, line 632). `prox_smooth` is listed as
 reading a score (line 393). n43 `knn_mean` finds neighbors without the feature space. Section 6's
 known repeats still stand.
+
+---
+
+## 21. Moved from `PAPER_3_OUTLINE.md`, 2026-12-16
+
+Each section below is the text as it stood in the outline on 2026-12-16 (commit 078cb438),
+copied word for word. Where the outline kept a shorter version, the full text is here.
+
+### The six noise conditions and the seven flip rules
+
+- The six noise conditions and the seven flip rules, with the unit of each level.
+  (Note 2026-12-16: the six regression conditions are now gaussian, outliers on a 5 per cent
+  share, outliers on that share alone, the grouped shift, censoring at a reporting limit, and
+  the shift applied to a 10 per cent share -- `PAPER3_KIND_ORDER` in
+  `tests/experiments/papers/plan.py`. The sparse d-prime condition is out and the outlier-only
+  condition is in, Adelaide's "okay then test it only with that condition, whats the problem?",
+  because the formula predicting a detector's score from the size of the injected noise assumes
+  the molecules outside the damaged share kept their labels and that is the only condition where
+  it is true. The flip rules are seven, not five: the grouped flip was built 2026-12-16 as the
+  classification parallel of the grouped shift, so classification now runs uniform, class
+  imbalance, binary asymmetric, instance noise, class dependent, confusion directed and the
+  grouped flip.)
+
+### Noise-robust training: renamed and cut methods
+
+- Noise-robust training (changing the model instead of the labels), and the nine methods for learning with noisy labels.
+  (Note 2026-10-29: the method called uncertainty curriculum is renamed self-paced learning.
+  Two variants that use the network's uncertainty were tried on one fold each of three
+  datasets and dropped 2026-10-30. Note 2026-10-30: contrast-to-divide is renamed Jo-SRC
+  weighting, Jo-SRC's noisy-sample test used as a weight; Jo-SRC as published was built and
+  cut, both regression forms of its clean test losing to the plain DNN under noise on one fold
+  of hERG Ki and logD. Note 2026-10-31: repeating find-and-delete (the trimmed refit) is cut
+  from the detector-by-cleanup experiment; it raised the top score no more often than
+  deleting the same number at random.)
+
+### Clipped labels: where her list 2 is kept, winsorising, the interval model
+
+Short and self-contained. The record is in the data, so no detector is needed. Five
+methods were tried under clipping and nothing else, which the paper states as that. They are
+list 2 of section `#s6` of `~/Documents/ch7_noise_methods_audit.html`: constant lift,
+truncated-normal mean, censored EM, own lift, and delete clipped. Winsorising is not one of
+them; it is in list 1, having raised the top score under other kinds of damaged label as well,
+and `n46` runs it under clipping alongside these five. The XGBoost accelerated-failure-time
+interval model she took off list 2.
+
+### Needs work: the noise grid decisions and the state of the code
+
+- Noise grid decisions of 2026-11-04 (noise conditions cut, the first base representation and the hybrid only, checks after
+  results) are in `PAPER_3_NOISE_EXPERIMENTS.md`. Checked in the code 2026-11-17: the three
+  cut noise conditions are `noise_helpers.PAPER3_CUT_CONDITIONS` (commit 031f4535), and
+  `noise_helpers.level0_owner` with the
+  variant cleanups run under `KIRBY_N44_SECOND_RUN` are in commit b497ba42. The ledger units that run
+  the full noise grid, `PAPER3_FULL_GRID_NOISE` in `tests/experiments/papers/plan.py`, are
+  uncommitted edits, as is the time recording in the two cliff experiments.
+  (Note 2026-12-16: n15, n20 and n36 are deleted from the experiments ledger, Adelaide's "okay
+  then delete them from the ledger", because her standing rule of the same day is "many
+  experiments were cut - if they're not mentioned in the outline DO NOT run them" and none of the
+  three is named here. They stay in `noise_helpers.SINGLE_DATASET_EXPERIMENTS` and can be run by
+  hand. The "Repeat measurements on hERG IC50" bullet under effect by dataset still has a
+  producer without n36: n43, n45, n46 and n47 each build that dataset's replicate groups and n45
+  loads its measurements.)
+  The inputs changed on 2026-12-01 (Adelaide: "let's add second hybrid to that list, for
+  everything. Considering those were the results"): `MODEL_INPUTS` is now
+  `('base_1', 'hybrid', 'hybrid__general2')` in n44, n45 and n46, n43 and n47 already carried
+  the second hybrid, and the cut of the second base representation stands. Any n43 to n47
+  result or checkpoint written before that date has a different input list in its
+  fingerprint, so it does not resume.
+  Open per `PAPER_3_NOISE_EXPERIMENTS.md`: the grid review.
+  Two of the three that stood here are closed, both 2026-12-16. n43 keeps `weighted_hybrid`, her
+  "yes it should be tested", so it stays one of the five feature spaces the nine noise-aware
+  training methods are fitted on. And the cut of the second base representation does cover the
+  spaces where neighbors are found, her "cut it", so `base_2` and `base_2_aug_uncapped` leave
+  `similarity_space.GROUP_SPACES['full_knn']`.

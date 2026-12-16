@@ -61,6 +61,51 @@ untreated score, and no script removes anything. Already recorded as item 16 in
 `OPEN_ITEMS_BEFORE_IMPLEMENTATION_2026-12-15.md`; repeated here because it constrains the review
 code.
 
+### A6. The published cliff models: six dropped, two kept, mmpdb installed
+
+Settled by her on 2026-12-15. Nothing here is open.
+
+**What she was shown.** Eight papers, one line each, on what each one predicts and what it ships:
+GraphCliff, SemiMol, CheMeleon (the "2025 foundation-model paper"), MaskMol, MTPNet, ACtriplet,
+Dablander 2023 and Cuccarese 2026.
+
+**The finding that decided it.** Six of the eight predict potency and are graded against
+MoleculeACE's own cliff flag. They never decide what counts as a cliff, so not one of them produces
+a per-molecule cliff flag to compare her definitions against. Only Dablander 2023 and Cuccarese 2026
+classify whether a PAIR of molecules is a cliff, and both need a list of molecule pairs differing by
+one small chemical change.
+
+**Her words, 2026-12-15**, when told that building those pair lists needs mmpdb and mmpdb is not
+installed: "the tool that builds it isn't installed. - shouldn't install it? / I fail to see how
+this is a blocking issue", and then, when told the next chat would measure its cost first: "the next
+chat? that's just implementation".
+
+**The decision, in full.**
+
+- GraphCliff, SemiMol, CheMeleon, MaskMol, MTPNet and ACtriplet are **dropped**. They predict
+  potency, not cliffs.
+- Dablander 2023 and Cuccarese 2026 are the **published comparison points**. Both publish code.
+- **Install mmpdb** and build the matched-pair lists for her small-molecule datasets. The repo has
+  pairs for three ChEMBL targets only today, because mmpdb is not installed.
+- Two things follow from that install, and both are wanted: mmpdb becomes a real cliff definition on
+  every small-molecule dataset instead of three, and the two kept papers become usable.
+
+**This is implementation, not a question.** Do not measure the cost first and report back; install
+it, build the lists, run it. Her sentence above says so.
+
+**⛔ The code names the dropped six and must change.** `definition_agreement.py` names
+`('graphcliff', 'semimol', 'foundation_model_2025')` and reads a per-molecule flag from
+`/Volumes/seagate/external_cliff_flags/<source>__<dataset>.json`, matched by SMILES and never by
+molecule order. Checked 2026-12-16: that folder does not exist and no flag file exists for any of
+the three. Those three names are now dropped, so that list is wrong on two counts -- it names
+methods she has cut, and it expects a per-molecule flag that none of them produces. Replace the
+three names with the two she kept, and change what is read: Dablander and Cuccarese label a pair,
+not a molecule, so the comparison reads pair labels and the per-molecule flag path does not apply
+to them. How a pair label is compared against her own per-molecule definitions is a code question,
+and the answer is not to collapse one into the other silently -- if it cannot be done without a
+choice that changes a number, say so and stop.
+
+
 ---
 
 ## B. She cannot answer without numbers. Build it so the number can be produced; decide nothing.
@@ -187,22 +232,10 @@ counted 456, so the same dataset reported two different numbers. After the chang
 used the strict test and may be low. `AC_GRID_TEST_PLAN.md:1106` recorded this as "Open, and not
 decided"; that section is now closed.
 
-### C4. The three published models' cliff flags
+### C4. CLOSED — see A6
 
-`definition_agreement.py:78` names `('graphcliff', 'semimol', 'foundation_model_2025')` and reads a
-per-molecule flag from `/Volumes/seagate/external_cliff_flags/<source>__<dataset>.json`, matched by
-SMILES, never by molecule order. A molecule the dataset has and the file does not is left out and
-counted, not treated as a non-cliff.
-
-Her reply 2026-12-16: "again, I could have sworn we discussed this".
-
-What it is blocked on is files, not a setting. No flag file exists for any of the three; checked
-2026-12-16, the folder `/Volumes/seagate/external_cliff_flags` does not exist. Obtaining those three
-models' per-molecule predictions on her datasets is not a run of her code and no part of this repo
-does it.
-
-**The code is already correct and needs no change. The comparison records "missing" and writes no
-row until a file appears. Which datasets, if any, is hers.**
+The comparison against published cliff models was settled on 2026-12-15, before this file existed.
+It is not open and it is not blocked. Section A6 holds the decision and the work.
 
 ### C5. Which distance measures decide whether two molecules are a cliff pair
 
@@ -378,66 +411,23 @@ pruning. Pruned searches full's own space and deletes as it goes, so it cannot c
 table's compute column is the right measure: the summed fit time of every configuration the fold
 evaluated, as a percentage of full's.
 
-### E2. The per-dataset reduced search, which the noise and cliff searches use
+### E2. MOVED to its own brief
 
-Her words, 2026-12-16: "based on a set of input hybrid searches (I'll input the search results across
-budgets for the top two models) / Run some kind of pruning step (inspired by the pruning I already
-have) ... / Create a custom fast search for that dataset for these additional searches", and
-"I need a way to define this clearly that is okay for publication / I did this manually with my
-thesis / But I want to be able to look at the results like pruning and say hey, these things dont
-need to be searched, let's not search them for this dataset bc it's a waste of time".
+The per-dataset reduced search, and the framework experiment that sets its cutoff, are now in
+`HANDOFF_BUILD_THE_REDUCED_SEARCH.md` at the repository root.
 
-**Why it is needed, with the count.** Across the five noise experiments a regression dataset carries
-226 damaged-label versions -- 49 + 49 + 40 + 44 + 44 from
-`scratchpad/paper3_grid_counts/paper3_counts.csv` -- and 369 for herg. The rule is that each pass
-searches on that pass's own damaged labels, so that is 226 searches per fold. At `herg_ki`'s measured
-rate a pruned search is not affordable 226 times over.
+It was moved out on 2026-12-16 because of her sentence that day: "it's blocking every single
+experiment right now". Every noise pass and every cliff pass searches in that reduced space, so
+none of them can start until the cutoff exists. It is the gate in front of this whole file, not
+one item inside it.
 
-**What it reads.** That dataset's own finished search: every configuration scored, both decided
-models, every budget. Nothing is refitted. The configurations are already in the result database with
-their fold scores and their seconds.
-
-**What it does.** Per axis separately -- importance method, allocation method, internal evaluator,
-representation count -- drop the values that never reach within a cutoff of the best score at any
-budget. What survives is that dataset's reduced space, and the noise and cliff searches run in it.
-
-**Where the cutoff comes from: a framework experiment, not a guess.** It follows
-`tests/experiments/framework/F33_PRUNING_PROCEDURE.md`, the procedure by which her existing pruning
-schedule was established, with one difference: F33's step 1 is the only step that costs compute, and
-the finished full search IS step 1. Steps 2 to 5 replay stored results and refit nothing. So the
-cutoff sweep is free.
-
-What each step becomes here:
-
-- **Step 2, what an unpruned search returns.** Per model and budget, the winning configuration on
-  the mean of its fold scores. These are what any cutoff has to keep reachable.
-- **Step 3, the sweep.** For each candidate cutoff, delete the axis values that cutoff deletes,
-  re-rank the stored configurations inside what survives, and report per dataset: which values it
-  deletes by name, how many of the step-2 winners are no longer reachable, and for each one lost the
-  winner's fold mean and the best survivor's fold mean in that dataset's own metric with the
-  difference. Never a mean across datasets.
-- **Step 4, per model.** The same sweep applied to one model at a time, because a per-model setting
-  needs per-model evidence. Mark a cell trivial when the model's unpruned best already sat inside the
-  surviving space -- that cell proves nothing.
-- **Step 5, read the answer off the sweep.** The largest cutoff that passes on every non-trivial
-  dataset, ordered by what it saves. "Fails at every value" and "never had a chance to fail" print
-  the same and mean the opposite.
-
-**The two numbers that decide it** are the two the Paper 2 table already uses: the drop against
-full's best, and the share of full's gain over the best single representation that the reduced space
-keeps.
-
-**The open setting this narrows, and its candidate values.** The setting is the cutoff. Its
-candidates are whatever the sweep covers; F33's own shipped values are N of the best 3 and a
-threshold of 0.15 at 255 groups, and its swept ranges are N in 1 to 4 and the threshold in 0.05 to
-0.50. No value is chosen here. The experiment ends in a table whose rows are candidate cutoffs and
-whose column is the drop, and she picks.
-
-**Rules carried over from F33 and not optional.** Every dataset with a complete representation pool
-goes in; cutting one needs a stated reason -- degenerate, broken or undefined. Never a mean across
-datasets. Always print the raw pair of scores in the dataset's own metric before any percentage.
-Count how many groups the ranking fold can actually separate, because a fold whose scores are nearly
-all tied ranks by list order and that looks identical to a rule being unsafe.
+**What this file still needs to say about it.** The noise and cliff searches do not run in the
+full space, the fast space, or the pruned space. They run in a per-dataset reduced space whose
+four axis lists come from that dataset's own finished search. Pass those lists explicitly to
+`find_best_hybrid` -- it already takes `importance_methods=`, `allocation_methods=`,
+`internal_evaluators=` and `rep_counts=` and only falls back to a constant when the caller passes
+`None` (`find_best_hybrid.py:10539-10583`). Until the cutoff is chosen there are no lists to pass,
+so do not write a default and do not fall back to `fast`.
 
 ### E3. What the paper says
 
@@ -481,3 +471,25 @@ raises instead of being worked around."
 **The related open item this touches.** The same record leaves one question open and it is hers:
 "OPEN, not decided: whether a base representation should ever be passed raw." A5 answers it for
 the binary hybrid only. Whether `base_1` is ever handed to a distance unstandardised is still open.
+
+---
+
+## F. The outlines are being restructured while you work
+
+`PAPER_3_OUTLINE.md` and `PAPER_2_OUTLINE.md` are being returned to the form they had before
+2026-11-17, when commit `a929a144` deleted 30 handoff documents and folded their content into the
+outlines. Paper 3's outline went from 3,793 words to 7,123, and its two companion documents --
+`PAPER_OUTLINE_NOTES.md` for provenance and `PAPER_EXPERIMENT_TABLES.md` for the per-experiment
+inventory -- were deleted with the rest. The brief is `HANDOFF_RESTORE_THE_OUTLINES.md`.
+
+**What this means for the implementation.** Content moves between the outlines and those documents
+without its meaning changing.
+
+- **Cite the finding, never the line number.** A line reference into either outline written before
+  the restructure is stale. If this implementation needs something an outline says, the sentence is
+  copied into THIS file instead of pointed at.
+- **The outline stays the source of truth for what runs.** Her standing rule, 2026-12-16: "many
+  experiments were cut - if they're not mentioned in the outline DO NOT run them". The restructure
+  does not change that list. If it appears to add or remove an experiment, report it as a fault.
+- The decisions in sections A to E of this file do not move. They are recorded here, not in an
+  outline.

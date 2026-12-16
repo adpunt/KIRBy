@@ -180,6 +180,11 @@ def main(argv=None):
         unavail = e.get('unavailable') or {}
         if unavail:
             print(f"  {m}: unavailable {unavail}")
+    if os.environ.get('KIRBY_STANDARD_PRUNED'):
+        from experiments.reduced_search import pruned_gaps
+        if failed or not out or a.n_sequences is not None or a.seed != 42:
+            sys.exit(f'{a.dataset}: standard pruned search incomplete, failed {failed}')
+        pruned_gaps(os.environ['KIRBY_CACHE_DIR'], a.dataset, n, a.fold)
     if failed and len(failed) == len(out):
         sys.exit(1)
 

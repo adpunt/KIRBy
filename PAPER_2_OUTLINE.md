@@ -1,6 +1,7 @@
 No scores in this file. Results are still being added, so any number written here goes
 stale; name the finding and the example dataset, and read the number from the json when
-the text is written.
+the text is written. Sources are in `PAPER_OUTLINE_NOTES.md`, the per-experiment
+inventory in `PAPER_EXPERIMENT_TABLES.md`, both beside this file.
 Every term follows `VOCABULARY.md`. This paper is the general one, so it says "view" where
 the thesis says "representation"; the method stays the "adaptive hybrid representation".
 
@@ -15,8 +16,8 @@ meaning can be read back, not the claim.
 
 ## Takeaways
 
-Held open until the experiment inventory below is filled in. What survives from the
-thesis chapter is:
+Held open until the experiment inventory in `PAPER_EXPERIMENT_TABLES.md` is filled in. What
+survives from the thesis chapter is:
 
 - Choosing the features per dataset and model beats the best single feature set.
   Every small-molecule dataset, both models, every fold of the regression sets.
@@ -73,93 +74,35 @@ drawing features from several views or not.
 - **One sentence beside the internal evaluator.** The evaluator that scores each single
   view during the search was checked against the downstream model itself, a
   near relative, a far one, a wider DNN and the internal evaluators in the dataset's search grid, each setting
-  running its own per-fold search. On small molecules the settings sit within 0.005 of
-  each other; on antibodies they differ by up to 0.08 Spearman in no fixed direction,
+  running its own per-fold search. On small molecules the settings sit close to
+  each other; on antibodies they differ more, in no fixed direction,
   less than the spread across folds. So the search uses the cheaper evaluator. Table in the
-  supplement, as the thesis has it in `app:add:evaluator`. Caveat beside it: each
+  supplement. Caveat beside it: each
   setting picks its own budget, so two things differ at once. Source c23.
 - **One or two sentences beside the allocation method.** The per-fold searches already
   score every configuration, so each fold's picked allocation method and the best score
   each allocation method reached are read from them. Per dataset and downstream model, in
   the dataset's own metric, per fold with the spread across folds. This is what justifies searching
-  the five allocation methods rather than fixing one. Decided 2026-11-01, in place of c31
-  and c32. Source: the per-fold searches, namespace `ocv<n>f<i>s42`.
-- **What justifies the search space the runs use.** Each dataset was searched four ways on
+  the five allocation methods rather than fixing one. Source: the per-fold searches.
+- **What justifies the search space the runs use.** One table, one row per dataset, and one
+  paragraph. Each dataset was searched four ways on
   the same folds: the complete space with no pruning (full), the complete space with the
   calibrated pruning schedule (pruned), the engine's reduced lists (fast), and a space reduced
   for that dataset alone off its own completed search. Fast holds one
   importance method of the three and two representation counts of the four; pruned holds all
-  of them and deletes losing values after the search's own inner folds 0 and 1. Measured on
-  fold 0, 15 datasets, 2 downstream models and 8 budgets each. ⛔ PROVISIONAL NUMBERS. Every
-  value below was read on 2026-12-15 out of the papers run while it was still going
-  (`run_2026_11_03`), from fold 0 only and from the 15 datasets that had finished all three
-  searches by then. It is here to show the shape of the comparison, not as the paper's table.
-  The paper's table is rebuilt from the finished run over all five folds and every dataset,
-  and no number below is quoted until that happens. Compute is the summed fit time
-  of every configuration the fold evaluated, as a percentage of full's. The drop is the mean
-  shortfall against full's best score at the same model and budget, as a percentage of full's
-  mean best score on that dataset, so a positive number is worse than full in every metric.
-  One row is one dataset.
-
-  **The per-dataset reduced search, added 2026-12-16.** Her words: "based on a set of input
-  hybrid searches (I'll input the search results across budgets for the top two models) / Run some
-  kind of pruning step (inspired by the pruning I already have) ... / Create a custom fast search
-  for that dataset for these additional searches", and "I did this manually with my thesis / But I
-  want to be able to look at the results like pruning and say hey, these things dont need to be
-  searched, let's not search them for this dataset bc it's a waste of time".
-  It reads that dataset's own finished search -- every configuration scored, both downstream
-  models, every budget -- and refits nothing. Per axis separately, it drops the values that never
-  reach within a cutoff of the best score at any budget, and what survives is that dataset's
-  reduced space. The cutoff comes from a sweep following
-  `tests/experiments/framework/F33_PRUNING_PROCEDURE.md`, whose first step is the only one that
-  costs compute and is already paid for by the finished search; the rest replay stored results.
-  The cutoff is not chosen yet, so the table's three reduced-search columns -- its compute as a
-  percentage of full's, its drop, and its keeps -- are empty.
-  Why it exists: a Paper 3 regression dataset carries 226 damaged-label passes across the five
-  noise experiments and each pass searches on its own damaged labels, so the complete space would
-  run 226 times per fold.
+  of them and deletes losing values after the search's own inner folds 0 and 1.
+  Columns: the best single view, full's best score, and for pruned, fast and reduced the
+  compute as a percentage of full's, the drop against full's best score, and the share of
+  full's gain over the best single view that the search keeps.
+  The sentence the table supports: pruned returns full's own winning blueprint in nearly every
+  case for roughly two thirds of full's compute, and fast returns a different one in almost
+  every case. ⛔ Provisional: read from fold 0 of a run still going. The paper's table is rebuilt
+  from the finished run over all five folds and every dataset, and no number is quoted until
+  then. The provisional table is in `PAPER_OUTLINE_NOTES.md`.
   **What the paper says about when each search ran (Adelaide, 2026-12-16).** Full and pruned ran
   once per dataset, as this comparison. Every search after it -- the noise conditions and the
-  cliff work -- ran in the reduced space.
-
-  **⛔ A caveat for whoever rebuilds this table.** The compute column is the summed fit time of
-  every configuration the fold evaluated. It is not the papers ledger's hours. The ledger records
-  `seconds` as wall clock around the whole unit (`papers/ledger.py:541`), which includes loading
-  data and building representations, and the four searches share one cache by symlink
-  (`prepare_cache`, same file), with representations absent from `FRESH_CACHE_ENTRIES`, so
-  whichever search ran first on a dataset paid to build them. A wall-clock table built from the
-  ledger on 2026-12-16 appeared to show pruned costing twice full on CDR3 flexibility, 1.95 h
-  against 0.95 h per fold, which is that representation build. Pruned searches full's own space
-  and deletes as it goes, so it cannot cost more than full.
-
-  | dataset | metric | best single representation | full best | full compute, h | fast compute | fast drop | fast keeps | pruned compute | pruned drop | pruned keeps | reduced compute | reduced drop | reduced keeps |
-  |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-  | abagym_Ang2 | spearman | 0.6282 saprot | 0.7496 | 4.89 | 4% | 12.2% | 31% | 70% | 0.0% | 100% | | | |
-  | abagym_EGFR | spearman | 0.3866 mutation_features | 0.3810 | 3.61 | 7% | 8.6% | full loses to the rep | 60% | 0.6% | full loses to the rep | | | |
-  | abcov_kd | spearman | 0.3839 abroberta | 0.5252 | 1.11 | 11% | 9.2% | 81% | 68% | 0.0% | 100% | | | |
-  | adme_hlm | rmse | 0.4719 pdv | 0.4368 | 17.06 | 5% | 0.8% | 100% | 75% | 0.0% | 100% | | | |
-  | cdr_flexibility_h3 | auc | 0.6825 esm2_concat | 0.7325 | 1.49 | 9% | 9.1% | below the rep | 72% | 0.0% | 100% | | | |
-  | cdr_flexibility_l3 | auc | 0.8064 ablang2 | 0.8601 | 1.06 | 14% | 2.7% | 69% | 54% | 0.0% | 100% | | | |
-  | chembl_qsar_fxa | rmse | 0.9016 ecfp4 | 0.9066 | 14.43 | not comparable | 2.4% | full loses to the rep | not comparable | 0.0% | full loses to the rep | | | |
-  | chembl_qsar_mpro | rmse | 0.6352 mhg_gnn | 0.6069 | 10.12 | 11% | 1.0% | 93% | 98% | 0.0% | 93% | | | |
-  | ddg_combined | spearman | 0.3139 esm2_wt_delta | 0.4434 | 1.41 | 7% | 26.5% | 62% | 78% | 0.2% | 100% | | | |
-  | ginkgo_acsins | spearman | 0.5076 igt5 | 0.5809 | 1.41 | 6% | 2.3% | 100% | 52% | 0.1% | 100% | | | |
-  | ginkgo_colloidal | spearman | 0.4658 prot_t5 | 0.4682 | 0.83 | 6% | 11.6% | below the rep | 63% | 0.7% | below the rep | | | |
-  | ginkgo_hic | spearman | 0.5550 esm2_concat | 0.6066 | 1.11 | 5% | 8.1% | 39% | 59% | 0.0% | 100% | | | |
-  | ginkgo_titer | spearman | 0.3154 igt5 | 0.4159 | 1.18 | 8% | 15.7% | 47% | 59% | 0.5% | 100% | | | |
-  | herg_ki | rmse | 0.5918 mhg_gnn | 0.5614 | 9.17 | 4% | 2.0% | 101% | 78% | 0.0% | 100% | | | |
-  | humanness_therapeutic | auc | 0.9693 antiberty_cdr | 0.9781 | 3.01 | 8% | 0.2% | 81% | 66% | 0.0% | 100% | | | |
-
-  The sentence the table supports: pruned returns full's own winning configuration -- the same
-  importance method, allocation method, internal evaluator and representation count -- in 222
-  of the 240 dataset, model and budget cells, for roughly two thirds of full's compute, and
-  where it differs the shortfall never exceeds 0.7 per cent. Fast returns a different
-  configuration in almost every cell, because its single importance method is lightgbm_gain
-  and full's winner is deeplift or treeshap in most cells, and its shortfall reaches 26.5 per
-  cent on ddg_combined. Of the 18 cells where pruned and full differ, 14 are at budget 500 or
-  above, which is past the schedule's tail drop at budget 100. chembl_qsar_fxa's compute is
-  marked not comparable because full's fold-0 distance search stored 1,080 configurations of
-  1,800 and ran no similarity search, so the two searches summed different work. "Keeps" is each search's gain over the best single representation as a share of full's gain over it, so 100 per cent means the search bought the whole benefit the complete space found and a figure below zero means the search's best hybrid scored worse than one representation used alone. Separate from the search setting, on four of the 30 dataset and downstream-model pairs even the complete space does not pay on fold 0: abagym_EGFR with SVM, 0.3810 against the single representation's 0.3866 spearman; chembl_qsar_fxa with SVM, 0.9066 against 0.9016 RMSE; ginkgo_colloidal with SVM, ahead by 0.0024 spearman; and ginkgo_hic with the DNN, where fast falls below the single representation. That belongs in the results, not here.
+  cliff work -- ran in the reduced space. The cutoff that sets the reduced space is not chosen
+  yet, so its three columns are empty.
 - The three levels of splitting, every split keeping groups whole.
 - How the budget is split, and that it is a maximum rather than a target.
 - What is not specific to molecules: no SMILES, fingerprint or scaffold anywhere in the
@@ -180,16 +123,12 @@ drawing features from several views or not.
   EGFR and angiopoietin-2 binding, the Ginkgo expression titer, AC-SINS, SMAC colloidal
   stability and HIC retention sets, antibody humanness, CDR3 flexibility, anti-coronavirus
   binding, two trastuzumab--HER2 tasks and the Adams expression and binding scans.
-  The Adams scans are in (Adelaide, 2026-11-03); their searches run on ordinary compute
-  nodes, never htc-g011, which restarted the thesis-run searches about every four hours.
+  The Adams scans are in (Adelaide, 2026-11-03).
   **The two Adams scans use random folds (Adelaide, 2026-11-03), the only random split in
-  either paper.** They are 5,000 variants of one antibody, 4-4-20, carrying 1 to 3
-  mutations each among 20 heavy-chain positions, so no grouping holds a mutation out:
-  grouping on the set of mutated positions gives 267 groups on expression and 263 on
-  binding, and in all five folds every held-out mutation also appears in a training
-  variant. Joining any two variants that share a mutated position gives one group of 4,945
-  of the 5,000. \citet{Chungyoun2024}, the benchmark these two files come from, splits
-  them at random, and the Methods section says so and gives these counts.
+  either paper.** They are variants of one antibody, 4-4-20, carrying 1 to 3
+  mutations each among 20 heavy-chain positions, so no grouping holds a mutation out.
+  \citet{Chungyoun2024}, the benchmark these two files come from, splits
+  them at random, and the Methods section says so and gives the counts.
   Nanobody thermostability, CHO polyreactivity and the AbAgym VEGF scan are out.
   Two of these follow the group's own handling, and the Methods section cites the source:
   CDR3 flexibility is two datasets, one per loop, the two test sets \citet{Spoendlin2025}
@@ -197,23 +136,12 @@ drawing features from several views or not.
   from the parent sequence, as \citet{Chinery2024} report them.
   The trastuzumab--HER2 folds group the CDRH3 loops at 80 percent identity
   (single linkage, so every near-identical loop stays on one side), after
-  \citet{Chinery2024}'s clonotype split: they report their main result on a random
-  70:15:15 split and, beside it, a split by clonotype, clustered by V and J gene and by
-  70 percent identity across the CDRH3. Every variant here carries trastuzumab's V and J
-  genes, so only the CDRH3 rule applies, and a random split is not used anywhere in this
-  work except the two Adams scans (below). The one deviation is the threshold, and the Methods section states it with the
-  reason: at 70 percent (at most 3 of the 10 loop positions differing) the groups merge
-  into one group holding 3,950 of the 5,000 variants, and the five folds then hold out 1,
-  242, 266, 278 and 4,213 variants. At 80 percent the largest group holds 284 variants,
-  there are 3,039 groups, and the folds hold out 740 to 1,354 variants with the binding
-  share between 0.29 and 0.39. It is also the threshold the CDR3 flexibility sets use.
-  Grouping instead on the number of changed residues, which the folds did until
-  2026-11-02, held out 13 to 3,035 variants per fold with the binding share running from
-  0.92 at three changes to 0.16 at ten. \citet{Chinery2024} report the same imbalance in
-  the full library and treat the number of changes as a shortcut a model can take,
-  reporting precision per count on the random split's test set rather than splitting on
-  it. Scores are still reported per number of changes under this grouping.
-  Nucleotides (Adelaide, cut from 21 to 6 on 2026-07-18, recorded in DATASET_STATUS.md):
+  \citet{Chinery2024}'s clonotype split. The one deviation is the threshold, 70 percent in
+  theirs, and the Methods section states it with the reason: at 70 percent most of the
+  variants merge into one group and the folds come out very uneven. 80 percent is also the
+  threshold the CDR3 flexibility sets use. Scores are still reported per number of changes
+  under this grouping.
+  Nucleotides (six, Adelaide, 2026-07-18):
   four Nucleotide Transformer Revised histone-mark tasks (H3K27me3, H3K4me3, H3K9ac,
   H3K9me3), the TATA promoter task, and the Genomic Benchmarks human enhancers (Cohn).
   Reactions: Buchwald--Hartwig yield,
@@ -323,19 +251,16 @@ drawing features from several views or not.
 - **TENTATIVE (Adelaide, 2026-11-02): a short subsection, the features a generator's
   predictor sees.** In only if it works. A molecule generator keeps a property predictor
   in its loop, and convention hands that predictor one fingerprint. The generator is
-  REINVENT 4 \citep{Loeffler2024}, pinned at one commit, its published reinforcement
-  learning configuration copied in unedited and called through its own ExternalProcess
-  scoring plugin, so no line of it differs between the four predictor feature sets and only the
+  REINVENT 4 \citep{Loeffler2024}, run the same way every time, so only the
   predictor's features change. Four such feature sets, same model class (LightGBM), same molecules, same generator settings:
   ecfp4 at full width as the control, the blueprint the search picks, a random Gaussian
   matrix of the same width as that blueprint, and the single view that scores
-  best alone. The predictor is fitted on hERG $K_i$ (1,412 molecules) and steered to
+  best alone. The predictor is fitted on hERG $K_i$ and steered to
   maximise predicted pKi. The molecules that come out are judged by a separate model
-  fitted on the hERG blocking set (7,772 molecules), with the 166 molecules the two sets
+  fitted on the hERG blocking set, with the molecules the two sets
   share removed first, so the model that steers is never the model that judges. The
-  blueprint is credited over the random matrix of the same width or not at all. REINVENT's
-  own three published scoring components stay in all four; each adds one predictor
-  beside them. Source opig_generator_scoring_swap, built 2026-09-28, not yet run.
+  blueprint is credited over the random matrix of the same width or not at all.
+  Source opig_generator_scoring_swap, not yet run.
 - **TODO (Adelaide, 2026-11-02): a short subsection, handing a published feature
   selector the hybrid's features.** MODNet \citep{DeBreuck2021} ranks features before it
   trains, using two scores that are both normalised mutual information: how much a
@@ -346,19 +271,10 @@ drawing features from several views or not.
   information. And when MODNet is handed a hybrid's features instead of its own, how does
   its error compare under the same measure. Run on the Matbench v0.1 tasks on Matbench's
   own five folds, with MODNet's network, its settings search and all features ranked held
-  the same as the published run (b04). MODNet's own rule of dropping a feature whose
-  mutual information with itself is below 0.2 is swept on and off, and its published
-  setting -- mutual information with the pair scores read from the file computed on
-  Materials Project -- is run as the reference. Recorded per task, fold, input, measure
-  and setting: test-fold MAE, how many features were ranked, and the 100 top-ranked
-  feature names, so two measures can be compared by what they pick.
-  The hybrids are c02's, built into feature files per fold by
-  opig_modnet_hybrid_features.py: MODNet 0.1.12 needs numpy 1.19 and runs in its own
-  environment, so the features pass between the two as files, and the train and test
-  indexes are checked against Matbench's folds. It reads c02's cached search rather than
-  searching again, so c02 must have run on these tasks first. Server only.
-  Source opig_modnet_feature_scores and opig_modnet_hybrid_features, both built
-  2026-11-01, not yet run.
+  the same as the published run, and its published setting run as the reference. MODNet's own
+  rule of dropping a feature whose mutual information with itself is below 0.2 is swept on
+  and off. The hybrids are c02's.
+  Source opig_modnet_feature_scores and opig_modnet_hybrid_features, not yet run.
 - **TODO (Adelaide, 2026-11-02): a few sentences, the antibody twin of the fingerprint
   case study.** Two views are built from the mutation rather than the sequence:
   the difference between a variant and the wildtype, as 5 features and as 1,140. The
@@ -367,13 +283,7 @@ drawing features from several views or not.
   the two. Scoring them alone, against those ten, is the supporting number. Run on
   the three of its four datasets that this paper keeps: flab_expression_koenig and the
   two Adams scans. flab_binding_koenig is conditional on its runs finishing, so it is
-  added only if they do. Per outer fold, one search on that fold's training samples over the twelve
-  views on the dataset's search grid, then per decided model the 2 best single
-  views and the 2 best hybrids, each fitted on the training samples and scored on
-  the held-out samples, plus each mutation-difference view alone with its rank
-  among every view the search scored. The per-view feature count has
-  been recorded since 2026-10-05, which is what makes the kept question answerable; it
-  was dropped on 2026-09-11 when it was not. Source opig_scaffold_hybrid, not yet run.
+  added only if they do. Source opig_scaffold_hybrid, not yet run.
 - **TODO (Adelaide, 2026-11-02): a small point, smaller than the thesis gives it, with
   the figure.** Some views give two different molecules the identical row of
   numbers, which forces any model to predict the same value for both. Joining all of a
@@ -382,27 +292,15 @@ drawing features from several views or not.
   same molecule entered twice (the same full InChIKey), a failed featurisation writing
   zeros, two molecules differing only in stereochemistry (the same first InChIKey block),
   or two different structures. Only the last two are a property of the view.
-  On hERG $K_i$, ECFP4, atom pairs, PDV, Mordred and SMI-TED give the same 56 molecules
-  identical rows, so joining any of those five leaves all 56 merged; the graph-kernel
-  features merge 105 of 1,412, of which 49 are not stereoisomers; ChemBERT, GROVER,
-  MHG-GNN, MoLFormer and GraphMVP merge none. Joining all of a dataset's views
-  leaves no molecule merged. The error floor this sets is small -- at most 0.134 p$K_i$ on
-  hERG $K_i$ against a label standard deviation of 0.915.
-  **Every number in this bullet is from the thesis run and reruns.** Two faults apply to
-  all of them: the DNN scores predate the clip of predictions to the training-label
-  range, and a hybrid is built below its stated budget wherever importance reaches zero,
-  so a budget label is not a width.
+  On hERG $K_i$ five fingerprint, descriptor and embedding views give the same molecules
+  identical rows, so joining those five leaves them merged, the graph-kernel features merge
+  more, and five learned views merge none. Joining all of a dataset's views
+  leaves no molecule merged. The error floor this sets is small.
+  These findings are from the thesis run, which reruns.
   **Figure:** the two hERG $K_i$ stereoisomers with identical ECFP4 vectors, from the
-  thesis (`figures_code_input/herg_ki_ecfp4_stereo_pair.pdf`, thesis.tex:1049). They
-  differ at the carbon bearing the amide nitrogen and are 1.14 p$K_i$ apart, so an ECFP4
-  model can at best predict their mean and leave each one 0.57 p$K_i$ out. The panel
-  below shows the 55 of 2,048 ECFP4 bits set in both.
-  Two faults. Three datasets have hybrids that leave
-  more molecules merged than all views side by side, and on one of those, 35 of
-  35 hybrids do. And one field name holds two different quantities between the
-  view rows and the hybrid rows, so those two columns cannot be compared as
-  they stand. Source opig_shared_vectors_census: ten datasets complete, one errored, one
-  partial, everything alphabetically after binding free energy never reached.
+  thesis. They differ at the carbon bearing the amide nitrogen, so an ECFP4
+  model can at best predict their mean. The panel below shows the ECFP4 bits set in both.
+  Source opig_shared_vectors_census.
 - **TODO (Adelaide, 2026-11-02): the follow-on, why the score goes up.** The bullet above
   counts how many molecules a view gives one identical row. This one adds other
   views' features to the one doing the merging and measures two numbers on the
@@ -410,29 +308,17 @@ drawing features from several views or not.
   matrix built for that fold. The features of the merging view stay; the
   partners' features are added beside them, so if a partner tells two molecules apart
   they no longer share a row.
-  On hERG $K_i$ (1,412 molecules, 5 folds, two models) the view being fixed is
-  the graph kernel, which merges 105 of the 1,412 and scores 0.6109 RMSE with the support
-  vector regressor. Two sets of partners were added, picked so that one of them cannot
-  work. ecfp4 with mhg_gnn: mhg_gnn merges no molecule, so it can separate them, and the
-  result is 0.5715 RMSE with 0 molecules still merged, lower on all 5 folds. ecfp4 with
-  pdv: both ignore stereochemistry, so they cannot separate 56 of the merged pairs, and
-  the result is 0.5755 RMSE with 56 still merged, lower on 5 of 5 folds.
+  On hERG $K_i$ the view being fixed is the graph kernel. Two sets of partners were added,
+  picked so that one of them cannot work: ecfp4 with mhg_gnn, which can separate the merged
+  molecules, and ecfp4 with pdv, which both ignore stereochemistry and cannot.
   Both sets lower the error by about the same amount, and only one of them fixed the
-  merging. On one fold the hybrid kept 244 of the graph kernel's 276 features and the
-  count stayed at 105, so what changed came from the partners' features and not from
-  dropping the graph kernel's own.
-  Caveat to state: the count of merged molecules is over all 1,412, while the error is
-  over the 282 held out, so the two numbers are measured on different molecules.
-  **Every number in this bullet is from the thesis run and reruns.** Two faults apply to
-  all of them: the DNN scores predate the clip of predictions to the training-label
-  range, and a hybrid is built below its stated budget wherever importance reaches zero,
-  so a budget label is not a width.
+  merging, so what changed came from the partners' features.
+  Caveat to state: the count of merged molecules is over all the molecules, while the error is
+  over the held-out ones, so the two numbers are measured on different molecules.
+  This finding is from the thesis run, which reruns.
   Runs on Caco-2 and LogD as well as hERG $K_i$ (Adelaide, 2026-11-02), each with the
-  same shape of pair: one that cannot separate the stereoisomers and one that can. On
-  Caco-2 the view being fixed is the graph kernel, merging 203 of 2,158, and on
-  LogD it is topological torsions, merging 675 of 5,028.
-  Source opig_shared_vectors_remedy: hERG $K_i$ has 16 rows from the thesis run; Caco-2
-  and LogD have not run.
+  same shape of pair: one that cannot separate the stereoisomers and one that can.
+  Source opig_shared_vectors_remedy.
 - **TENTATIVE (Adelaide, 2026-11-02): a few sentences, ranking variants without training
   anything.** In only if there is something to say. c02 already runs the two
   trastuzumab--HER2 tasks like any other dataset. The one thing this adds is a ranking
@@ -445,9 +331,7 @@ drawing features from several views or not.
   the same held-out variants, since it uses no labels at all. \citet{Chinery2024} asked a
   different question -- which generator designs more binders -- so their numbers are
   context and not a baseline.
-  Source opig_trastuzumab_enrichment, never run: its partial file holds a header line and
-  no rows. Its datasets were cut on 2026-10-08 and are back in both papers' dataset lists
-  as of 2026-11-01.
+  Source opig_trastuzumab_enrichment, never run.
 - **How much label information the kept features hold, against the same number of
   features chosen another way.** One unit is one fold, one downstream model and one
   view the hybrid drew features from. The features the hybrid kept are compared
@@ -461,8 +345,6 @@ drawing features from several views or not.
   feature set, and two of these totals cannot be added. A difference between two of them is
   still fair, because both are sums over the same number of components from the same
   view on the same samples.
-  The file measures the same thing on the training samples, which are the samples the selection
-  was fitted on. The training-sample half is dropped (Adelaide, 2026-11-02).
   Source s03.
 - **TODO (Adelaide, 2026-11-05): a meta-learner over models that each have their own
   hybrid (stacking; Wolpert 1992). No name yet.** Per outer fold: five
@@ -479,49 +361,39 @@ drawing features from several views or not.
   and "On a per-dataset basis determine based on results and runtime if this is worth
   it". She decides after seeing c02's results.
   The outer held-out fold is left out of everything until the final score, and it is the
-  meta-learner's test set. On the remaining folds, the inner hybrid search finds each
-  model's best blueprint. That blueprint is run once on all the remaining folds, which gives one
-  fixed feature set per model. Every fit of that model then uses those fixed features:
-  on inner folds, for the predictions the meta-learner trains on, and on all the remaining
-  folds, for the predictions on the outer held-out fold (Adelaide, 2026-11-05).
-  The blueprint, the fixed features and the top-5 pick have seen the labels of the inner
-  held-out folds whose predictions the meta-learner trains on, and the Methods section
-  says so.
-  Minimum 500 samples for a dataset to qualify (Adelaide, 2026-11-05).
-  Inner folds: 5 (Adelaide, 2026-11-05).
-  Net sizes: (64, 32) and (512, 256, 128) beside the shipped DNN (Adelaide, 2026-11-05).
+  meta-learner's test set. The blueprint, the fixed features and the top-5 pick have seen the
+  labels of the inner held-out folds whose predictions the meta-learner trains on, and the
+  Methods section says so.
   Compared with (Adelaide, 2026-11-06): the best single model's hybrid, the plain average of
   the 5 predictions, c11's ensemble, and the best model and base view pair.
   The meta-learner that counts has the best cross-validated score on the training folds;
-  all are reported (Adelaide, 2026-11-06). The test set is the outer held-out fold. Datasets
-  are chosen from c02's results and the recorded search hours (Adelaide, 2026-11-06).
-  Source meta_learner_own_hybrids (tests/experiments/papers/), built 2026-11-05, not yet run.
+  all are reported (Adelaide, 2026-11-06).
+  Source meta_learner_own_hybrids, not yet run.
 
 **Results**
 
-Headings state the finding. To be written from the inventory below.
+Headings state the finding. To be written from the inventory in `PAPER_EXPERIMENT_TABLES.md`.
 
 - **Table, one row per dataset and downstream model, blocks by metric.** The hybrid
   against the best single view, and against the single view that
   turned out best on the held-out samples. Both picked and scored the same way, per fold.
-  This is the thesis's `tab:hybrid_vs_best_single`, which gives means over five folds;
+  The thesis table gives means over five folds;
   show per-fold scores here, because the thesis carries the fold detail in prose and a
   paper has no room for that. Source c02.
 - **One short paragraph, in the text, against published scores on the three ChEMBL
   targets (Adelaide, 2026-11-04).** These three are the only datasets here with a
   published score on the same molecules and labels, so the hybrid's mean absolute error
   is given beside its RMSE for these three only, in the text, and compared with
-  \citet{Dablander2023}, whose Figures 4, 5 and 6 report mean absolute error across nine
-  view and model combinations: dopamine D2 0.46 to 0.57 pK$_i$, factor Xa 0.58
-  to 0.72 pK$_i$, SARS-CoV-2 main protease 0.42 to 0.55 pIC$_{50}$. Both numbers come
+  \citet{Dablander2023}, who report mean absolute error across nine
+  view and model combinations. Both numbers come
   from the same predictions, so this costs no extra run. Two sentences of caveat beside
   it: their folds are their own, not these, and mean absolute error is below RMSE on the
   same predictions, so the two columns of our own table are not a like-for-like pair.
   Every other dataset in the paper keeps RMSE alone.
 - **A negative, named: antibody humanness (Adelaide, 2026-11-01).** One view
-  already solves the task, so the hybrid has nothing to add. In the thesis, best single
-  against hybrid, mean over five folds: random forest 0.9659 against 0.9614 AUROC,
-  XGBoost 0.9511 against 0.9555; germline identity alone gives 0.968. Say it as the case
+  already solves the task, so the hybrid has nothing to add. In the thesis the hybrid is
+  behind the best single view with the random forest and ahead with XGBoost, by little both
+  times, and germline identity alone does as well. Say it as the case
   where the search has no headroom, not as a failure of the search. Not in Paper 3.
 - **Table, one row per dataset and downstream model, blocks by metric.** The hybrid
   against principal components of all views joined, at the hybrid's own budget
@@ -530,8 +402,8 @@ Headings state the finding. To be written from the inventory below.
 - **Table, one row per regression dataset, blocks by metric.** Prediction from the 10
   nearest neighbors in all inputs joined: unweighted, then weighted by each importance
   method, in the dataset's own metric. The importance the search uses to rank features
-  also works as a distance weighting. The thesis table shows 13 datasets; 20 have
-  results. One sentence of prose beside it: the same weights permuted across the features
+  also works as a distance weighting. One sentence of prose beside it: the same weights
+  permuted across the features
   are the control, so the gain is charged to which feature carries which weight and not
   to the rescaling. Three permutations per fold, stored per permutation. No figure.
   Source c04.
@@ -547,13 +419,11 @@ Headings state the finding. To be written from the inventory below.
   heavily on their augmentation features, so this is a missing piece, not a side point.
   If adding the augmentation features works, that is a headline result on the datasets where it
   does, and it moves up into the Takeaways (Adelaide, 2026-10-31).
-  The 10-06 run tested the augmentation features on SMAC colloidal stability and HIC retention
-  only, and there features from the decoy donors were admitted and features picked at random from the other views did as well as
-  chosen ones, so nothing from that run is reported. Source c21.
+  Nothing from the 10-06 run is reported. Source c21.
 - **One figure, the panel grid, plus one sentence beside it.** Each model's best hybrid
   scored on the held-out samples at every budget, with the per-fold picks underneath and the
-  recursive-elimination and random-feature comparators on the same axes. This is the
-  thesis's `fig:best_number_of_features` and its antibody twin. The sentence: the
+  recursive-elimination and random-feature comparators on the same axes, as in the thesis.
+  The sentence: the
   held-out score barely moves across the whole budget range on most datasets, Caco-2 and
   LogD being the clearest. Source c09 for the curves, c02 for the per-fold picks, c17 for
   the comparators.
@@ -565,8 +435,7 @@ Headings state the finding. To be written from the inventory below.
   downstream model and budget, while on the antibodies recursive elimination is ahead
   more often than not and on CHO polyreactivity it is ahead everywhere, and on the
   Buchwald--Hartwig reactions it is ahead at nearly every budget. mRMR beats the hybrid
-  wherever its feature cap lets it run, which is antibodies only. In the thesis this is
-  `tab:method:feature_reduction` with mRMR in an additional file; here the comparison is
+  wherever its feature cap lets it run, which is antibodies only. The comparison is
   one table and the curves are already in the figure above, so it needs no figure of its
   own. Source c17.
 - **One figure, held-out score against the number of views, one panel per
@@ -590,8 +459,7 @@ Headings state the finding. To be written from the inventory below.
   predictions, each picking its members and its combining rule on the fold's training samples
   only. The ensemble is ahead on most antibody datasets, the two sides are close on small
   molecules, and the hybrid still beats the best single view on nearly every
-  row — so this is the ensemble winning, not the single views. Same shape as the
-  thesis's `tab:method:ensembles`. Source c11.
+  row — so this is the ensemble winning, not the single views. Source c11.
 - **One short paragraph beside that table, no table of its own.** What each one costs to
   deploy and to retrain. The hybrid deploys one model instead of several and stores far
   fewer bytes per sample. It does not escape the featurisers: on nearly every dataset and
@@ -606,8 +474,7 @@ Headings state the finding. To be written from the inventory below.
   from it and the fall in score when they are shuffled. The sentence: on the
   small-molecule ADME sets the hybrid's score rests on five or six views,
   none carrying more than about a third of the fall; on the antibody sets it rests on
-  two or three. The thesis has this table as Additional file
-  `app:add:hindsight_shuffle`. Source c22.
+  two or three. Source c22.
 - **One or two sentences, or a short table if there is room.** Choosing the features
   narrows the 90% prediction interval, not only the error. Split-conformal intervals at
   the hybrid's searched budget against the best single view, width given as a
@@ -631,10 +498,7 @@ Headings state the finding. To be written from the inventory below.
   does not replace the model's own regularization. In the thesis this is nowhere. Source
   c16.
 - **TODO: shape and finding once c24 has run with the five scores per fold pair
-  (Adelaide, 2026-10-31).** The 10-06 run had only the three-fold search against the
-  fold's own blueprint, which differ in training molecules and not in whose blueprint was
-  applied, so nothing from it is a transfer result. In the thesis the fold-to-fold
-  version is nowhere; the dataset-to-dataset version is opig_blueprint_transfer. Source
+  (Adelaide, 2026-10-31).** Nothing from the 10-06 run is a transfer result. Source
   c24.
   <!-- TODO: tentatively expand this using c05's results. Decide together what c05 adds
        before writing it. -->
@@ -644,7 +508,7 @@ Headings state the finding. To be written from the inventory below.
   score is lower, which is overfitting. TODO after the c33 rerun: whether the selected
   features beat random features on the held-out set, and which datasets fall on each side.
   The word for it is "overfitting", never "over-promised" (Adelaide, 2026-10-31).
-  In the thesis this is the overfitting section (`sec:method:results_overfit`). Source c33.
+  Source c33.
 - Whether the budget a dataset picks tracks measurable properties of that dataset:
   effective rank and participation ratio of its joined views, how linear and
   how locally smooth its labels are. One Spearman per descriptor and per model over the
@@ -661,8 +525,7 @@ Headings state the finding. To be written from the inventory below.
   view with both models; with the SVM it matches the target's own hybrid,
   with the DNN it closes about half the gap; re-picking the features on the target or
   keeping the source's makes little difference. The paragraph says which pairs carry
-  and which do not, by domain, and whether a QM9 property carries into an assay. The
-  pairs are `tests/experiments/blueprint_transfer_pairs.txt`. Source
+  and which do not, by domain, and whether a QM9 property carries into an assay. Source
   opig_blueprint_transfer.
 - **TODO (Adelaide, 2026-11-01): case study, does a new fingerprint carry useful signal?
   A short subsection; the finding below is what is expected, not yet measured.**
@@ -759,92 +622,30 @@ If it does not beat them, nothing is added here.
 
 ## Experiments she dismissed
 
-Do not bring one of these back unless she asks.
-
-- c13, skipped by her on 2026-10-09. Her words on what the experiment should be, date not
-  recorded: "Forward compatibility was supposed to showcase what happens when a super
-  powerful new representation/model comes out. Specificially new models who's embeddings can
-  be used as representations." and "It should be able to run this experiment for recently
-  published new embeddings. With the embedded features and without."
-- c14, not used in the thesis (2026-10-09).
-- c20, never in the run list, "not important" (Adelaide, 2026-10-31).
-- c31 and c32, dropped 2026-11-01. c18 covers drawing from several views against
-  the best single one, and the allocation methods are read from the per-fold searches.
-- c43, deleted 2026-11-01. Its measurement of the condensed-graph features a hybrid picks,
-  scored alone, is in opig_cgr_comparison.
-- Five OPIG experiments cut from both papers (Adelaide, 2026-11-02). opig_ginkgo_developability:
-  c02 runs the Ginkgo sets on the competition's own folds. opig_graphinity_ddg: binding free
-  energy is in c02's dataset list. opig_humanness: c02 covers antibody humanness.
-  opig_kingsmith_component_splits. opig_scaffold_similarity: nothing is scored on held-out
-  samples, and its two mutation-difference views reach this paper through
-  opig_scaffold_hybrid.
+Do not bring one of these back unless she asks. The list, with her words, is in
+`PAPER_EXPERIMENT_TABLES.md`.
 
 ## Needs work
 
 <!-- Add to this list. One line each. -->
 <!-- Run status does not belong here: everything re-runs except c15. -->
 
-
 - c18 — rerun from scratch on all the datasets (Adelaide, 2026-10-30). The code now
   fills the budget from the best n views, their features ranked against each other, at n = 1, 2, 3, 5 and all views, and records how many
   views the searched hybrid used, so the stored files were written under
   the old design and are not read back.
 
-- c16 — the sweep values for the four families added on 2026-10-31 (LightGBM depth,
-  XGBoost depth, DNN dropout, GP length scale at multiples of the square root of the
-  number of features) were set by Claude, not by her, and have not run.
+- c16 — its sweep values for four model families were set by Claude, not by her, and have not
+  run.
 
-- `tests/analysis/paper2_results.py` is not written. One function per Results bullet,
-  each reading that bullet's result files and printing the table or saving the figure the
-  bullet describes. It takes the results folder as an argument and prints MISSING for a
-  number the files do not hold. The script prints; she writes the findings. Nothing from it
-  is written into this outline.
-
-- Open: whether a bootstrap goes beside those numbers. 1,000 resamples of molecule groups
+- Open: whether a bootstrap goes beside the Results numbers. 1,000 resamples of molecule groups
   is the form she is open to. She has not decided, so ask before adding one.
 
-- c03 has no unit in the papers ledger. `tests/experiments/papers/plan.py:96-97` says c03
-  and the OPIG scripts read several datasets and are not planned yet.
+- c03 — has never run. Open, and hers: which datasets go in, in how many groups, and how many
+  datasets a Spearman across datasets needs before it means anything.
 
-- c03's dataset groups are hers to choose, and that is planned together before anything
-  launches. Four questions are open and are not answered alone: one set of all available
-  datasets or several groups run separately, for example one per domain and one mixed;
-  whether a group needs a minimum number of datasets before its correlation is reported;
-  whether antibodies are grouped with small molecules or kept apart, given the antibody
-  datasets are much smaller; and whether the two reaction datasets go in at all.
-
-- c03 has never run, and its docstring records alignment decisions of 2026-09-12,
-  2026-10-05 and 2026-10-06, all before the 2026-10-26 and 2026-10-29 code changes. Nothing
-  has exercised those paths.
-
-- Open: how many datasets a Spearman across datasets needs before it means anything. The
-  number of datasets is that correlation's sample size, and nothing in the file states a
-  minimum. Its own docstring says no p-values.
-
-- The generator experiment's random null (`arm == 'D'` in the code) is described two ways. The Methods bullet above calls it a random
-  Gaussian matrix of the same width as the blueprint. The code
-  (`tests/experiments/opig_generator_scoring_swap.py:294-306`) and
-  `tests/experiments/opig_generator_scoring/README.md:51` build it as the same number of
-  features as the blueprint, drawn at random from the views the blueprint drew from. So the two
-  disagree on what is drawn at random: the numbers in the matrix, or which features are
-  taken. The code's comment offers a random Gaussian projection of the joined
-  views as the other option, and calls it a different null.
-
-- Arm A of the generator experiment is dropped (Adelaide, 2026-09-28,
-  `tests/experiments/opig_generator_scoring/README.md:46`): REINVENT's published scoring
-  function predicts no measured property, so steering by it would differ from the ecfp4 control
-  in two ways at once. This outline does not say so.
-
-## Experiment inventory
-
-One bullet per experiment: what it found, whether it reached the thesis, and whether it
-should go to the paper. Being filled in from the result files now.
-
-Only four complexity experiments are cited anywhere in `thesis.tex`: c04, c06, c09 and
-c23. Coverage is thinner than the folder listing suggests — the run ledger counts
-(dataset, condition) units, and for several experiments most units are pending.
-
-<!-- TODO: fill this list, then decide the takeaways from it. -->
+- The generator experiment's random matrix is described two ways, here and in the code: the
+  numbers in the matrix are drawn at random, or which features are taken.
 
 ## Open questions
 

@@ -230,6 +230,32 @@ def search_cache(settings, search):
     return f"{settings['cache_dir']}_{search}"
 
 
+def uses_reduced_search(stage, key):
+    if stage not in ('paper3', P.NOISE_REST_STEP):
+        return False
+    return (key.split('__', 1)[0] in P.PAPER3_FULL_GRID_NOISE
+            or key.startswith('n44_') or key in P.CLIFF_EXPERIMENTS
+            or key == 'hybrid_metric_scores')
+
+
+def reduction_request(settings, row):
+    from experiments.reduced_search import validate_cutoff
+    if settings.get('experiments_search') != 'pruned':
+        raise ValueError('reduced search requires experiments_search=pruned')
+    cfg = settings['searches']['pruned']
+    if (cfg.get('space') != 'full' or cfg.get('pruning') != 'calibrated'
+            or cfg.get(P.REPS_EXCLUDED_KEY)):
+        raise ValueError('reduced search requires the standard pruned search')
+    cutoff = validate_cutoff(settings.get('reduced_search_cutoff'))
+    scope = settings.get('reduced_search_scope')
+    if scope not in ('fold', 'dataset'):
+        raise ValueError('reduced_search_scope must be fold or dataset')
+    n = settings['n_outer_folds']
+    return dict(cache=search_cache(settings, 'pruned'), cutoff=cutoff, scope=scope,
+                n=n, folds=[0] if settings.get('paper3_smoke') else list(range(n)),
+                datasets=row.get('datasets') or [row['dataset']])
+
+
 def settings_env(settings, search=None):
     """The environment a unit runs with. search names one of the searches in
     plan.SEARCHES; None is the reps step, which only needs the shared files.
@@ -497,6 +523,16 @@ class PapersLedger(L_mod.Ledger):
                 selected = options.get('cliff_experiments') or []
                 if unit_key not in selected and not (unit_key == 'cliff_sets' and 'definition_agreement' in selected):
                     return 'not selected in paper3.cliff_experiments'
+        if uses_reduced_search(stage['name'], unit_key):
+            try:
+                request = reduction_request(self._settings, row)
+            except ValueError as exc:
+                return str(exc)
+            for ds in request['datasets']:
+                step = self.stage_of(self.row(ds), 'search_pruned')
+                if not step or any(step['units'].get(P.SEARCH_UNIT.format(fold=i), {}).get(
+                        'status') != 'ok' for i in request['folds']):
+                    return f'waiting for all standard pruned searches on {ds}'
         if P.META_UNIT_RE.match(unit_key):
             return meta_learner_hold(self.settings(reload=False), row['dataset'])
         if P.PRETRAINING_UNIT_RE.match(unit_key):

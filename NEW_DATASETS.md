@@ -1915,3 +1915,18 @@ Nothing in this section is needed for the baselines above.
   a c11 option for grouped folds by recording.
 - The hybrid experiment files.
 
+---
+
+## Moved from `PAPER_3_OUTLINE.md`, 2026-12-16
+
+Each section below is the text as it stood in the outline on 2026-12-16 (commit 078cb438),
+copied word for word. Where the outline kept a shorter version, the full text is here.
+
+### Datasets outside drug discovery are out of the cliff work
+
+  The other datasets in `NEW_DATASETS.md` are out of the cliff work too (Adelaide,
+  2026-11-04). Kepler and DroneRF have nothing outside their own features to measure
+  similarity with. ProteinGym has sequence edit distance as a reference and the same
+  objection as the antibody sets. Of Matbench's six targets, the measured band gap over
+  4,604 compounds is the one that could test whether a cliff definition travels outside drug
+  discovery, and it was not taken up.
