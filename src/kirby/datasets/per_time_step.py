@@ -58,9 +58,9 @@ Five things this data raises, each recorded where it is settled:
    none of those cuts applies to KIRBy.
 2. The option panel's label, by its own dates, ends 3 to 5 days before the next
    month's feature date, so no option label reaches into a test month, while
-   the brief's "one label horizon before each test fold" drops one month. The
-   two readings cannot both be followed, so `load_option_panel` takes
-   `label_horizon_periods` with no default.
+   the brief's "one label horizon before each test fold" would drop one month.
+   Adelaide chose 0 on 2026-12-16, so the ten option entries carry
+   `label_horizon=0` and the walk-forward gap drops no month.
 3. Qlib z-scores or rank-normalises its training labels per day, and MASTER
    drops the 2.5% largest and smallest labels per day and z-scores them, in both
    sources during training only. The label files hold raw labels, and this
@@ -150,9 +150,7 @@ class PerTimeStepEntry:
     n_steps               N, how many time steps one sample's input holds
     window_rule           which of the three window rules fills the gaps
     label_horizon         the label horizon in periods, which is what the
-                          walk-forward gap drops. None means no document
-                          settles it and the loader takes it as an argument
-                          with no default.
+                          walk-forward gap drops.
     label_horizon_source  where that number comes from
     period_unit           what one period is
     class_codes           the label values of a classification task, in the
@@ -271,12 +269,13 @@ def _build_entries() -> Dict[str, PerTimeStepEntry]:
             'option_panel', task,
             folder='option_panel', view=None, source_task=task,
             task_axis_index=j, label_file='y.npy', task_type='regression',
-            n_steps=12, window_rule=CALENDAR_FFILL_BFILL, label_horizon=None,
+            n_steps=12, window_rule=CALENDAR_FFILL_BFILL, label_horizon=0,
             label_horizon_source=(
-                'not settled: by the dates in time_end.npy the label ends '
-                'before the next month, which drops nothing, and the brief '
-                'also says one label horizon before each test fold, which '
-                'drops one month'),
+                'Adelaide, 2026-12-16, asked which gap the option panel '
+                'takes and told: "0 go". By the dates in time_end.npy the '
+                'label at month t ends 3 to 5 days before month t+1 begins, '
+                'so no training label reaches into a test month and the '
+                'walk-forward gap drops no month'),
             period_unit='month', class_codes=None))
     return {e.name: e for e in entries}
 
@@ -675,8 +674,8 @@ def load_per_time_step(name: str, *, mmap: bool = False,
         a full window of N time steps.
     check_task : check the entry's task against the source's meta.json.
 
-    The option panel's ten entries also need `label_horizon_periods`, which has
-    no default; see `load_option_panel`.
+    The option panel's ten entries run at the gap Adelaide set on 2026-12-16,
+    0 months; `load_option_panel` takes another number if one is wanted.
     """
     entry = _get_entry(name)
     if entry.panel == 'option_panel':
@@ -695,7 +694,7 @@ def load_per_time_step(name: str, *, mmap: bool = False,
                   check_task=check_task)
 
 
-def load_option_panel(task: str, *, label_horizon_periods: int,
+def load_option_panel(task: str, *, label_horizon_periods: Optional[int] = None,
                       mmap: bool = False, batch_bytes: Optional[int] = None,
                       cache_panel: bool = True,
                       drop_without_full_window: bool = True,
@@ -703,26 +702,22 @@ def load_option_panel(task: str, *, label_horizon_periods: int,
     """One of the option panel's ten targets.
 
     `label_horizon_periods` is the number of months the walk-forward gap drops
-    before each test fold, and it has no default, so this loader cannot run
-    until Adelaide sets it. Two readings of the brief give two numbers and no
-    later line settles them:
-
-    - 0 months. The label at month t runs from `time.npy[t]` to
-      `time_end.npy[t]`, and `time_end[t]` was measured to be 3 to 5 days
-      before `time[t + 1]` in every month, so no training label reaches into
-      the test months. This is the brief's "drop the training samples whose
-      label reaches into the test period".
-    - 1 month. This is the brief's "one label horizon before each test fold",
-      and it is the same code every other per-time-step dataset runs.
+    before each test fold. Adelaide set it to 0 on 2026-12-16, so this argument
+    now defaults to the entry's 0 and is only there to run the panel at another
+    number. The label at month t runs from `time.npy[t]` to `time_end.npy[t]`,
+    and `time_end[t]` was measured to be 3 to 5 days before `time[t + 1]` in
+    every month, so no training label reaches into a test month.
 
     The other twelve entries take their horizon from the source's own label
-    definition and need no argument.
+    definition.
     """
     key = task if task in PER_TIME_STEP_ENTRIES else f'option_panel__{task}'
     entry = _get_entry(key)
     if entry.panel != 'option_panel':
         raise ValueError(f'{entry.name} is not an option panel task')
-    return _build(entry, label_horizon_periods, mmap=mmap,
+    horizon = (entry.label_horizon if label_horizon_periods is None
+               else int(label_horizon_periods))
+    return _build(entry, horizon, mmap=mmap,
                   batch_bytes=batch_bytes, cache_panel=cache_panel,
                   drop_without_full_window=drop_without_full_window,
                   check_task=check_task)

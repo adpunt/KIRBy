@@ -5017,10 +5017,11 @@ def load_data(dataset_name: str, rep_preset: str = 'fast',
     - Backfills `data['domain']` from registry when missing.
 
     loader_kwargs: arguments for ONE dataset's own loader, for a setting that
-    has no default. Three entries need it and no other dataset reads it:
-    ucr_crop and robo6 take `groups` (their groups are her per-dataset intake),
-    and the option panel's ten tasks take `label_horizon_periods`. Default None
-    passes nothing, so every other dataset loads exactly as before.
+    has no default. ucr_crop and robo6 take `groups` (their groups are her
+    per-dataset intake), and the option panel's ten tasks take
+    `label_horizon_periods`, which now defaults to the 0 Adelaide chose on
+    2026-12-16. Default None passes nothing, so every other dataset loads
+    exactly as before.
     """
     data = _load_data_impl(
         dataset_name, rep_preset=rep_preset, delta=delta, augment=augment,
@@ -5767,8 +5768,9 @@ def _load_data_impl(dataset_name: str, rep_preset: str = 'fast',
         # periods the label reaches over, which is what that splitter drops
         # from the end of each training block.
         #
-        # The option panel's ten entries need label_horizon_periods, which has
-        # no default; it arrives through loader_kwargs.
+        # The option panel's ten entries run at the gap Adelaide chose on
+        # 2026-12-16, 0 months, carried on the entry itself; another number
+        # can still arrive through loader_kwargs as label_horizon_periods.
         from kirby.datasets.per_time_step import load_per_time_step
         _base, _tab = _st_base_name(dataset_name)
         _entry = _PER_TIME_STEP_ENTRY_BY_DATASET[_base]
