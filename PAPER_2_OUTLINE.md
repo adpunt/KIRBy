@@ -366,6 +366,7 @@ drawing features from several views or not.
   Methods section says so.
   Minimum 500 samples for a dataset to qualify (Adelaide, 2026-11-05).
   Inner folds: 5 (Adelaide, 2026-11-05).
+  Net sizes: (64, 32) and (512, 256, 128) beside the shipped DNN (Adelaide, 2026-11-05).
   Compared with (Adelaide, 2026-11-06): the best single model's hybrid, the plain average of
   the 5 predictions, c11's ensemble, and the best model and base view pair.
   The meta-learner that counts has the best cross-validated score on the training folds;

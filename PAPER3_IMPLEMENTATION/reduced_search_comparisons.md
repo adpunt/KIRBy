@@ -1,6 +1,8 @@
 # Which settings can a dataset omit from repeated hybrid searches?
 
-**Current step 6.** Compare automatic rules using saved scores. No cutoff selected.
+**No universal cutoff established.** The separate rank thresholds preserved all
+186 recorded noisy wins. When chosen without each family, they saved fit time on
+one of nine complete datasets. No setting has been selected.
 
 | Step | Work | Completion check | Status |
 |---|---|---|---|
@@ -9,8 +11,8 @@
 | 3 | Inspect failures | For each rule, locate the largest loss for each dataset and model. Identify the setting responsible. Distinguish losing a budget winner from losing the best score across budgets. | First comparison complete |
 | 4 | Test protection of the best hybrid | Compare each rule with and without retaining all settings used by each model's best clean hybrid. Check whether any hybrid still beats the best single view. | First comparison complete |
 | 5 | Test transfer | Withhold each fold's scores in turn. Repeat pruning and selection without those scores. Measure the loss on the withheld scores. | First comparison complete |
-| 6 | Revise and repeat | Change the rule in response to measured failures. Compare against earlier rules using the same scores, budgets and models. | Testing separate cutoffs for each list and leaving related datasets out together |
-| 7 | Present the tradeoff | Report score pairs, retained advantage over the best single view, and fit time saved by cutoff. Flag unknown comparisons. | Pending 6 |
+| 6 | Revise and repeat | Change the rule in response to measured failures. Compare against earlier rules using the same scores, budgets and models. | Completed on 31 datasets in 15 groups |
+| 7 | Present the tradeoff | Report score pairs, retained advantage over the best single view, and fit time saved by cutoff. Flag unknown comparisons. | Reported below |
 
 ## What counts as evidence
 
@@ -142,3 +144,55 @@ tied median only a tied winner qualifies on that budget. The rank alternative
 uses place alone. Across the five loss limits, the common rank rule saved 0.543
 hours when each family was excluded and still lost the known AUC advantage
 above. The common scaled gap rule saved zero hours on the excluded families.
+
+### Comparison across all available datasets
+
+Each dataset appears once per comparison, using calibrated pruning where possible
+and otherwise the partial hand search. The 62 model scores and 310 withheld scores
+give 372 comparisons. Only eight of the 62 and 40 of the 310 have matched single
+view scores. Of those, 42 were wins. The 186 noisy wins include 38 with a sole
+winning hybrid. The first four rows use the stated fixed rule. The last two
+repeat threshold selection with the evaluated family excluded.
+
+| Rule | Full fit hours saved out of 34.82 | Complete datasets saving time | Best scores changed out of 372 | Changes without matched base | Known wins lost out of 42 | Noisy wins missed out of 186 | Sole noisy winners missed out of 38 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Top 1 at 1 | 6.504 | 7 | 37 | 32 | 2 | 4 | 3 |
+| Top 4 at 6 | 30.200 | 9 | 148 | 114 | 4 | 63 | 17 |
+| Top 5 at 2 | 4.290 | 3 | 16 | 15 | 0 | 2 | 2 |
+| Top 9 at 3 | 1.906 | 2 | 15 | 15 | 0 | 0 | 0 |
+| Common rank, family excluded | 0.543 | 1 | 3 | 0 | 1 | 0 | 0 |
+| Separate ranks, family excluded | 0.593 | 1 | 1 | 1 | 0 | 0 | 0 |
+
+Protecting a setting whenever a model observed it on fewer than K budgets
+changed none of these totals. Separate ranks with the family excluded changed
+nine individual budget scores, including eight on withheld folds. None lost a
+known advantage. The top 4 rule lost 43 known advantages at individual budgets.
+
+### Reproduction and limits
+
+Run from the repository root with the earlier saved searches on Seagate.
+The optional cache contains extracted scores only. Use a fresh output path
+to preserve earlier comparisons.
+
+```sh
+python3 -B tests/experiments/framework/reduction_families.py \
+  /Volumes/seagate/slim_precompute \
+  /Volumes/seagate/kirby_cache/baselines \
+  /Volumes/seagate/kirby_results_2026-10-10b/noise/n15_clean_vs_noisy_hybrid \
+  --cache /Volumes/seagate/paper3_impl_2026-12-16/family_scores \
+  > /Volumes/seagate/paper3_impl_2026-12-16/families_repeat.jsonl
+```
+
+The 12,000 records in families.jsonl contain the lists, scores, base comparisons,
+changed budgets and timing for each comparison. Each rule pair gives budget count
+then threshold. A zero pair leaves the list intact. The order is importance,
+allocation, internal evaluator and representation count.
+
+The main remaining uncertainty is how often a good hybrid survives a change in
+training labels across datasets. To assess this directly requires matched
+standard pruned searches across all folds and budgets, and scored alternatives
+under the changed training conditions with their corresponding bases. A full
+clean comparison on herg_ki alone cannot answer that question. The paired
+score exporter and compare_reduction_rules.py --export support the clean
+comparison when additional matched searches become available. No cutoff from
+this analysis has been applied to experiments.
