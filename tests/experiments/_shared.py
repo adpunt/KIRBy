@@ -10408,6 +10408,8 @@ def save_experiment_results(results: dict, output_dir: str, experiment_id: str,
     filepath = out / filename
 
     output = convert_numpy(results)
+    if isinstance(output, dict) and dataset and os.environ.get('KIRBY_PAPERS_RUN'):
+        output.setdefault('prediction_task', dataset)
     if 'meta' not in output:
         output = {'timestamp': datetime.datetime.now().isoformat(), **output}
     else:

@@ -85,7 +85,9 @@ MI_N_PERMUTATIONS = 3
 # file written before cannot be read back into this format. Bumped 2026-10-06:
 # the per-budget hybrids are dropped, so a hybrid's 'slots' no longer carry
 # budget<b>_top<k> entries.
-S03_FORMAT = 's03_per_fold_2026_10_06'
+PAPER2 = bool(os.environ.get('KIRBY_PAPER2_TASK'))
+SIDES = ('held_out',) if PAPER2 else ('train', 'held_out')
+S03_FORMAT = 's03_held_out_2026_12_16' if PAPER2 else 's03_per_fold_2026_10_06'
 
 
 def _label_entropy_nats(y):
@@ -171,6 +173,8 @@ def _both_sides(X, tr, va, y, *, is_clf, seed, reduce=True):
     out = {}
     for side, (Xe, ye) in (('train', (None, None)),
                            ('held_out', (X[va], y[va]))):
+        if side not in SIDES:
+            continue
         try:
             v, nc, nr = _summed_component_mi(
                 X[tr], y[tr], Xe, ye, is_clf=is_clf, seed=seed, reduce=reduce)
@@ -191,7 +195,7 @@ def _rep_full_stats(X, tr, va, y, *, is_clf):
     return {
         'n_features': int(X.shape[1]),
         'summed_component_mi_full': full,
-        'effective_rank_full_train': float(compute_effective_rank(X[tr])),
+        **({} if PAPER2 else {'effective_rank_full_train': float(compute_effective_rank(X[tr]))}),
     }
 
 
@@ -224,22 +228,26 @@ def _analyse_hybrid(reps, rep_names, labels, tr, va, fi, full_stats, *,
         X_sel = X[:, sel]
         s_sel = _both_sides(X_sel, tr, va, labels, is_clf=is_clf, seed=42)
         rr['summed_component_mi_selected'] = s_sel
-        rr['effective_rank_selected_train'] = float(
-            compute_effective_rank(X_sel[tr]))
+        if not PAPER2:
+            rr['effective_rank_selected_train'] = float(
+                compute_effective_rank(X_sel[tr]))
 
         rng = np.random.RandomState(_seed_for(unit_seed, rep_name))
         rand_idx = rng.choice(n_features, n_sel, replace=False)
         X_rand = X[:, rand_idx]
         s_rand = _both_sides(X_rand, tr, va, labels, is_clf=is_clf, seed=42)
         rr['summed_component_mi_random'] = s_rand
-        rr['effective_rank_random_train'] = float(
-            compute_effective_rank(X_rand[tr]))
+        if not PAPER2:
+            rr['effective_rank_random_train'] = float(
+                compute_effective_rank(X_rand[tr]))
 
         # PCA of the whole representation to the same number of components
         # (capped at the estimate's own component cap, so the estimate does
         # not reduce it again), fitted on the training rows.
         ksg_cap = max(1, min(MI_MAX_COMPONENTS,
                              min(n_train, MI_MAX_ROWS or n_train) // 5))
+        if PAPER2:
+            ksg_cap = s_sel.get('n_components_held_out', 0)
         n_pca = int(min(n_sel, n_train - 1, ksg_cap))
         try:
             sc = FeatureScaler().fit(np.asarray(X[tr], dtype=np.float64))
@@ -259,15 +267,16 @@ def _analyse_hybrid(reps, rep_names, labels, tr, va, fi, full_stats, *,
             # reduce it further.
             s_pca = _both_sides(X_pca, tr, va, labels, is_clf=is_clf, seed=42,
                                 reduce=False)
-            rr['effective_rank_pca_train'] = float(
-                compute_effective_rank(X_pca[tr]))
+            if not PAPER2:
+                rr['effective_rank_pca_train'] = float(
+                    compute_effective_rank(X_pca[tr]))
         except Exception as e:
             s_pca = {'error': f'{type(e).__name__}: {e}'}
         rr['summed_component_mi_pca'] = s_pca
         rr['n_pca_components'] = n_pca
 
         full = full_stats[rep_name]['summed_component_mi_full']
-        for side in ('train', 'held_out'):
+        for side in SIDES:
             a, b = s_sel.get(side), s_rand.get(side)
             ok = (a is not None and b is not None
                   and np.isfinite(a) and np.isfinite(b))
@@ -275,6 +284,10 @@ def _analyse_hybrid(reps, rep_names, labels, tr, va, fi, full_stats, *,
             # nats, same number of components on both sides.
             rr[f'summed_component_mi_selected_minus_random_{side}'] = (
                 float(a - b) if ok else float('nan'))
+            pca = s_pca.get(side)
+            rr[f'summed_component_mi_selected_minus_pca_{side}'] = (
+                float(a - pca) if a is not None and pca is not None
+                and np.isfinite(a) and np.isfinite(pca) else float('nan'))
             # Secondary: nats per component, kept over whole representation.
             # NaN when the whole-representation value is 0 or not finite.
             d_full = (full.get(side) / full.get(f'n_components_{side}')
@@ -286,9 +299,7 @@ def _analyse_hybrid(reps, rep_names, labels, tr, va, fi, full_stats, *,
                 if np.isfinite(d_full) and d_full > 0 and np.isfinite(d_sel)
                 else float('nan'))
         rr['unit'] = 'nats (summed one-component estimates)'
-        print(f"      kept - random: train "
-              f"{rr['summed_component_mi_selected_minus_random_train']:.4f}, "
-              f"held-out "
+        print(f"      kept - random, held-out "
               f"{rr['summed_component_mi_selected_minus_random_held_out']:.4f}"
               f" nats")
         per_rep[rep_name] = rr
@@ -337,7 +348,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
 
     grid = decided_search(dataset_name, 'general')
     models = [m for m in grid['models'] if m != 'knn']
-    gini_methods = list(grid['importance_methods'])
+    gini_methods = [] if PAPER2 else list(grid['importance_methods'])
 
     # Models and importance methods come from the decided grid
     # (DECISIONS.md). run_all still hands s03 'downstream_models' (rf,
@@ -408,7 +419,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                     'selection_scope': 'fold_train_rows',
                     'models': {}, 'unavailable': {}}
         if is_clf:
-            fold_out['label_entropy_nats_train'] = _label_entropy_nats(labels[tr])
+            if not PAPER2:
+                fold_out['label_entropy_nats_train'] = _label_entropy_nats(labels[tr])
             fold_out['label_entropy_nats_held_out'] = _label_entropy_nats(labels[va])
 
         # The fold's standard selection: per decided model, 2 base
@@ -483,6 +495,9 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                 m_out['hybrids'].append(rec)
             fold_out['models'][m] = m_out
 
+        if PAPER2:
+            results['folds'].append(fold_out)
+            continue
         # Gini coefficient of each decided importance method's scores per
         # representation, on this fold's training rows.
         if _ck.done(fold=fold_i, unit='gini'):
@@ -526,7 +541,7 @@ def _summarise(results, models, rep_names):
                 for slot in h.get('slots') or []:
                     for r in rep_names:
                         rr = (h.get('per_rep') or {}).get(r) or {}
-                        for side in ('train', 'held_out'):
+                        for side in SIDES:
                             v = rr.get(
                                 f'summed_component_mi_selected_minus_random_{side}')
                             if v is None:

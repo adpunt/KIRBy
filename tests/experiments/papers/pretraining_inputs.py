@@ -1,0 +1,160 @@
+"""Check pretraining inputs before a claim and before accepting a result."""
+from functools import lru_cache
+import hashlib
+import json
+import math
+from pathlib import Path
+
+COUNTS = {'chembl': 2_084_472, 'chembl_zinc15': 11_000_000}
+CORPUS = {'chembl_activity': 'chembl', 'hidden_features': 'chembl',
+          'rdkit_descriptors': 'chembl_zinc15',
+          'rdkit_functional_groups': 'chembl_zinc15'}
+FRACTIONS = [0.15, 0.30, 0.60]
+SIZES = [256, 128, 64]
+
+
+def defaults():
+    return dict(molecule_lists=dict.fromkeys(COUNTS),
+                losses=dict.fromkeys(k for k in CORPUS if k != 'hidden_features'),
+                standardize_features=None, further_training=None)
+
+
+def digest(path):
+    with Path(path).open('rb') as f:
+        h = hashlib.sha256()
+        for block in iter(lambda: f.read(1024 * 1024), b''):
+            h.update(block)
+        return h.hexdigest()
+
+
+def exclusions(path):
+    """Check the union against all eleven per-task lists before building."""
+    from experiments.papers.plan import PRETRAINING_DATASETS
+    path = Path(path)
+    record = json.loads((path.parent / 'eleven_datasets.record.json').read_text())
+    tasks = record['datasets']
+    if set(tasks) != set(PRETRAINING_DATASETS):
+        raise ValueError('Expected exclusions for all eleven prediction tasks')
+    union = set()
+    for task, counts in tasks.items():
+        keys = set((path.parent / (task + '.inchikeys.txt')).read_text().splitlines())
+        if (not keys or '' in keys or len(keys) != counts['unique_inchikeys']
+                or counts['smiles_rdkit_could_not_read'] != 0
+                or counts['inchikeys'] != counts['molecules_loaded']):
+            raise ValueError(f'Incomplete exclusion keys for {task}')
+        union.update(keys)
+    if (set(path.read_text().splitlines()) != union
+            or record['unique_inchikeys_across_all'] != len(union)):
+        raise ValueError('Exclusion list differs from the eleven prediction tasks')
+    return union
+
+
+def options(pt, objective):
+    if (pt.get('model') != 'dnn' or pt.get('hidden_sizes') != SIZES
+            or pt.get('fractions_hidden') != FRACTIONS):
+        raise ValueError('Check DNN sizes and all three fractions hidden')
+    scaled = pt.get('standardize_features')
+    if type(scaled) is not bool:
+        raise ValueError('pretraining.standardize_features needs true or false')
+    training = pt.get('further_training')
+    if not isinstance(training, dict) or set(training) != {'learning_rate', 'batch_size', 'patience'}:
+        raise ValueError('pretraining.further_training needs learning_rate, batch_size and patience')
+    for name, value in training.items():
+        if (type(value) not in (float, int) or not math.isfinite(value) or value <= 0
+                or (name != 'learning_rate' and type(value) is not int)):
+            raise ValueError(f'Invalid pretraining.further_training.{name}')
+    loss = 'hidden_entries_only'
+    if objective != 'hidden_features':
+        loss = pt['losses'].get(objective)
+        if loss != 'mean_squared_error' and not (
+                objective == 'rdkit_functional_groups' and loss == 'binary_cross_entropy'):
+            raise ValueError(f'Check pretraining.losses.{objective}')
+    return dict(loss=loss, standardize_features=scaled, further_training=training)
+
+
+def molecule_path(pt, objective):
+    code = CORPUS[objective]
+    path = (pt.get('molecule_lists') or {}).get(code)
+    if not isinstance(path, str) or not path.strip():
+        raise ValueError(f'pretraining.molecule_lists.{code} is missing')
+    return Path(path)
+
+
+@lru_cache(maxsize=64)
+def _digest(path, signature):
+    return digest(path)
+
+
+def checked_digest(path):
+    stat = path.stat()
+    return _digest(path, (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns,
+                          stat.st_ctime_ns))
+
+
+def manifest(path, objective):
+    from experiments.papers.plan import PRETRAINING_DATASETS
+    code = CORPUS[objective]
+    record = json.loads(Path(str(path) + '.build.json').read_text())
+    if (record['corpus'] != code or record['molecules_in_fixed_list'] != COUNTS[code]
+            or sorted(record['excluded_tasks']) != sorted(PRETRAINING_DATASETS)
+            or record['inchikeys_in_exclusion_list'] <= 0 or not record['source']
+            or record['molecules_in_downloaded_file'] != COUNTS[code]
+            + record['molecules_removed_by_exclusion'] + record['molecules_rdkit_could_not_read']):
+        raise ValueError(f'Check {code} molecule count and exclusions')
+    if checked_digest(Path(record['exclusion_list'])) != record['exclusion_sha256']:
+        raise ValueError('Exclusion list changed after the build')
+    if checked_digest(path) != record['molecules_sha256']:
+        raise ValueError('Molecule list changed after the build')
+    if objective == 'chembl_activity':
+        if not record.get('activity_sha256') or checked_digest(
+                Path(str(path) + '.pActivity')) != record['activity_sha256']:
+            raise ValueError('Missing or changed ChEMBL pActivity values')
+    return record
+
+
+def hold(pt, objective):
+    try:
+        path = molecule_path(pt, objective)
+        options(pt, objective)
+        manifest(path, objective)
+    except (OSError, TypeError, KeyError, ValueError, AttributeError) as exc:
+        return f'Pretraining held for {objective}: {exc}'
+    return None
+
+
+def arguments(pt, objective):
+    return ['--pretraining-molecules', str(molecule_path(pt, objective)),
+            '--training-options', json.dumps(options(pt, objective), sort_keys=True)]
+
+
+def validate_result(d, pt, dataset, objective, fold, n_folds):
+    """Do not count a different prediction task, fold or input as complete."""
+    try:
+        path = molecule_path(pt, objective)
+        expected = dict(dataset=dataset, objective=objective, fold=int(fold),
+                        n_outer_folds=n_folds, model='dnn', hidden_sizes=SIZES,
+                        fractions_hidden=FRACTIONS, result_status='ok',
+                        input_manifest=manifest(path, objective),
+                        training_options=options(pt, objective),
+                        n_pretraining_molecules=COUNTS[CORPUS[objective]])
+        for key, value in expected.items():
+            if d[key] != value:
+                raise ValueError(f'Pretraining {key} differs for {dataset}, fold {fold}')
+        if checked_digest(Path(d['feature_choice'])) != d['feature_choice_sha256']:
+            raise ValueError('Stored features changed')
+        for fraction in FRACTIONS:
+            entry = d['per_fraction'][f'{fraction:g}']
+            if (entry['fraction_hidden'] != fraction
+                    or checked_digest(Path(entry['checkpoint'])) != entry['checkpoint_sha256']):
+                raise ValueError('Pretraining checkpoint changed')
+            scores = [entry['trained_further']]
+            before = entry['no_further_training']
+            if objective == 'chembl_activity':
+                scores.append(before)
+            elif before['scored'] is not False or not before['reason']:
+                raise ValueError('Check the reason for no score before further training')
+            if any(s['scored'] is not True or not math.isfinite(s['heldout_score'])
+                   for s in scores):
+                raise ValueError('Missing or invalid pretraining score')
+    except (TypeError, OSError, KeyError, AttributeError) as exc:
+        raise ValueError(f'Incomplete pretraining result: {exc}') from exc

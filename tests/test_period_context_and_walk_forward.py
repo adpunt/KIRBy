@@ -186,3 +186,84 @@ def test_importance_failed_is_picklable_and_named():
 
 if __name__ == '__main__':
     raise SystemExit(pytest.main([__file__, '-q']))
+
+
+# ── the inner split of a short training block ────────────────────────────────
+#
+# Adelaide, 2026-12-16: FI-2010 holds 10 trading days, so outer fold 0 trains
+# on 5 and her five inner folds need 6. Refusing there would drop that outer
+# fold, and her standing rule is that a fold is never cut, so the INNER split
+# uses as many folds as the block allows and the OUTER split keeps its refusal.
+
+def _n_periods(n_periods, per_period=20):
+    return np.repeat(np.arange(n_periods), per_period)
+
+
+def test_the_outer_split_still_refuses_a_dataset_with_too_few_n_periods():
+    groups = _n_periods(5)
+    splitter = WalkForwardGroupSplit(gap=0, dataset_name='fi2010')
+    assert splitter.shrink_to_fit is False
+    with pytest.raises(ValueError, match='need at least 6 periods'):
+        list(splitter.split(np.zeros(len(groups)), np.zeros(len(groups)),
+                            groups))
+
+
+def test_the_inner_split_uses_as_many_folds_as_the_block_allows():
+    groups = _n_periods(5)
+    splitter = WalkForwardGroupSplit(gap=0, dataset_name='fi2010',
+                                     shrink_to_fit=True)
+    folds = list(splitter.split(np.zeros(len(groups)), np.zeros(len(groups)),
+                                groups))
+    assert len(folds) == 4
+    assert splitter.n_splits_used == 4
+    assert splitter.get_n_splits(groups=groups) == 4
+    # One test period per fold, in order, and every training block before it.
+    for fold, (train_idx, test_idx) in enumerate(folds):
+        assert sorted(np.unique(groups[test_idx])) == [fold + 1]
+        assert np.unique(groups[train_idx]).max() < np.unique(
+            groups[test_idx]).min()
+
+
+def test_shrinking_changes_nothing_when_the_periods_are_enough():
+    groups = _n_periods(10)
+    plain = WalkForwardGroupSplit(gap=0, dataset_name='fi2010')
+    shrunk = WalkForwardGroupSplit(gap=0, dataset_name='fi2010',
+                                   shrink_to_fit=True)
+    a = list(plain.split(np.zeros(len(groups)), np.zeros(len(groups)), groups))
+    b = list(shrunk.split(np.zeros(len(groups)), np.zeros(len(groups)), groups))
+    assert len(a) == len(b) == 5
+    assert shrunk.n_splits_used == 5
+    for (tr_a, te_a), (tr_b, te_b) in zip(a, b):
+        assert np.array_equal(tr_a, tr_b)
+        assert np.array_equal(te_a, te_b)
+
+
+def test_shrinking_cannot_go_below_two_folds():
+    groups = _n_periods(2)
+    splitter = WalkForwardGroupSplit(gap=0, dataset_name='fi2010',
+                                     shrink_to_fit=True)
+    with pytest.raises(ValueError, match='cannot go below 2 folds'):
+        list(splitter.split(np.zeros(len(groups)), np.zeros(len(groups)),
+                            groups))
+
+
+def test_a_shrinking_splitter_has_its_own_fold_cache_name():
+    plain = WalkForwardGroupSplit(gap=1, dataset_name='corporate_bonds')
+    shrunk = WalkForwardGroupSplit(gap=1, dataset_name='corporate_bonds',
+                                   shrink_to_fit=True)
+    assert plain.cv_splitter_id == 'walkforward5_gap1'
+    assert shrunk.cv_splitter_id == 'walkforward5_gap1_fit'
+
+
+def test_only_the_inner_split_of_the_search_shrinks():
+    from kirby.find_best_hybrid import (INPUT_KIND_PER_TIME_STEP,
+                                        _make_cv_splitter)
+    groups = _n_periods(10)
+    outer, use_groups = _make_cv_splitter(
+        groups, 5, 42, input_kind=INPUT_KIND_PER_TIME_STEP, label_horizon=0)
+    assert use_groups is True
+    assert outer.shrink_to_fit is False
+    inner, _ = _make_cv_splitter(
+        groups, 5, 42, input_kind=INPUT_KIND_PER_TIME_STEP, label_horizon=0,
+        shrink_to_fit=True)
+    assert inner.shrink_to_fit is True

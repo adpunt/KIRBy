@@ -4,9 +4,11 @@ Each line holds one outer fold. Only scores and search settings leave the run.
 Reading matched single view scores requires the run's trusted baseline pickles.
 """
 import argparse
+import errno
 import gzip
 import json
 import os
+import shutil
 from pathlib import Path
 import sys
 from tempfile import NamedTemporaryFile
@@ -95,7 +97,7 @@ def _scores(search):
 
 
 def export(root, output):
-    """Publish only a finished, nonempty file and never replace a previous export."""
+    """Finish compression before publication and never replace a previous export."""
     if output.exists():
         raise FileExistsError(output)
     total = 0
@@ -112,7 +114,21 @@ def export(root, output):
         if not total:
             raise ValueError('no completed pairs of pruned and full searches')
         tmp.flush()
-        os.link(tmp.name, output)
+        try:
+            os.link(tmp.name, output)
+        except OSError as exc:
+            if exc.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP):
+                raise
+            # Removable drives may lack hard links. Exclusive creation still
+            # prevents overwriting another export racing with this one.
+            tmp.seek(0)
+            with output.open('xb') as target:
+                try:
+                    shutil.copyfileobj(tmp, target)
+                    target.flush()
+                except BaseException:
+                    output.unlink()
+                    raise
     print(total, 'datasets written to', output, file=sys.stderr)
 
 

@@ -80,6 +80,7 @@ for p in (REPO / 'src', TESTS, TESTS / 'experiments'):
         sys.path.insert(0, str(p))
 
 from experiments.orchestrate import plan as OP   # noqa: E402
+from experiments.papers import paper2 as P2  # noqa: E402
 
 # The fourth search leaves three representations out of the candidate list.
 # Its name here is what it does; Adelaide has not named it.
@@ -120,7 +121,8 @@ PRETRAINING_UNIT_RE = re.compile(r'^([a-z_]+)__f(\d+)$')
 PRETRAINING_DIR = 'pretraining'
 # The settings of the pretraining step that have no value from her. A unit is
 # held, not failed, while one of them is null (ledger.pretraining_hold).
-PRETRAINING_SETTINGS_UNDECIDED = ('molecule_list',)
+PRETRAINING_SETTINGS_UNDECIDED = ('molecule_lists', 'losses', 'standardize_features',
+                                  'further_training')
 # What the network is trained to predict while it is pretrained. One unit per
 # outer fold per objective, so all four run (Adelaide, 2026-12-16: all four
 # parallels run; the GraphMVP one is dropped, so there is no fifth).
@@ -197,8 +199,7 @@ PAPER2_DATASETS = PAPER3_DATASETS + PAPER2_ONLY
 
 # ── Experiments per paper, from the run lists ─────────────────────────────
 # PAPER_2_OUTLINE.md "Experiments to run" (line 588). Only those that run on
-# one dataset at a time are units of a dataset row. c03 and the OPIG scripts
-# read several datasets and are not planned yet.
+# one prediction task at a time, including comparisons with independent results.
 PAPER2_EXPERIMENTS = {
     'complexity': ('c01', 'c02', 'c04', 'c06', 'c08', 'c09', 'c11', 'c16',
                    'c17', 'c18', 'c19', 'c21', 'c22', 'c23', 'c24', 'c33'),
@@ -264,17 +265,22 @@ def comparison_rows(names):
 
 def paper3_noise_kinds(exp, task_type):
     if task_type == 'classification':
+        # Both experiments require numeric label differences.
+        if exp in ('n46', 'n47'):
+            return []
         from experiments.noise import noise_helpers as nh
         return list(nh.conditions_for_task({'task_type': task_type}, promoted=True))
     return list(PAPER3_KIND_ORDER)
 
 
 def _paper3_noise_units(ds, exps):
-    _, task_type, _ = dataset_info(ds)
+    domain, task_type, _ = dataset_info(ds)
     keys = []
     for exp in exps:
-        keys.extend(f'{exp}__{c}' for c in paper3_noise_kinds(exp, task_type))
-        if exp == 'n46':
+        # noise_groups_for needs SMILES. Antibody sequences have no scaffolds.
+        keys.extend(f'{exp}__{c}' for c in paper3_noise_kinds(exp, task_type)
+                    if domain != 'antibody' or c not in ('grouped_shifted', 'grouped_flip'))
+        if exp == 'n46' and task_type == 'regression':
             keys.append(exp)
     return keys
 
@@ -296,7 +302,7 @@ _BY_NAME = None
 
 def experiment_category(exp):
     global _BY_NAME
-    if exp in COMPARISONS:
+    if exp in COMPARISONS or exp in P2.SCRIPTS:
         return 'comparisons'
     if META_UNIT_RE.match(exp):
         return 'meta_learner'
@@ -334,15 +340,16 @@ def _suite_filter(category, ds, exps):
     return [e for e in allowed if e in exps]
 
 
-def paper_units(paper, ds):
+def paper_units(paper, ds, n_folds=None):
     """[(unit_key, category)] for one paper on one dataset, in run order."""
     table = PAPER2_EXPERIMENTS if paper == 2 else PAPER3_EXPERIMENTS
-    domain, _, _ = dataset_info(ds)
+    domain, task, _ = dataset_info(ds)
     out = []
     for category, exps in table.items():
         if category == 'meta_learner':
+            out += [(name, 'comparisons') for name in P2.scripts_for(ds, domain)]
             out += [(META_UNIT.format(fold=i), category)
-                    for i in range(int(OP.n_outer_folds()))]
+                    for i in range(int(n_folds or OP.n_outer_folds()))]
             continue
         if category == 'similarity' and domain == 'nucleotide':
             continue
@@ -364,7 +371,8 @@ def paper_units(paper, ds):
         if paper == 3 and category == 'similarity':
             out.extend((exp, category) for exp in exps)
             continue
-        out += [(e, category) for e in _suite_filter(category, ds, exps)]
+        out += [(e, category) for e in _suite_filter(category, ds, exps)
+                if not (paper == 2 and e == 'c04' and task == 'classification')]
     return out
 
 
@@ -428,15 +436,20 @@ def cleanup_requests(ds, settings):
 
 
 def build_row(ds, n_folds=None, settings=None):
-    n = int(n_folds or OP.n_outer_folds())
+    """Each name is a prediction task, including each property of the same dataset."""
+    if ds not in PAPER2_DATASETS:
+        raise ValueError(f'Prediction task outside the Papers run list: {ds}')
+    n = int(n_folds or (settings or {}).get('n_outer_folds') or OP.n_outer_folds())
     domain, task_type, n_samples = dataset_info(ds)
     papers = [2] if ds in PAPER2_DATASETS else []
     if ds in PAPER3_DATASETS:
         papers.append(3)
     stages = [OP._stage('reps', ['reps'])]
-    stages += [OP._stage(st, [SEARCH_UNIT.format(fold=i) for i in range(n)])
-               for st in SEARCH_STEPS]
-    stages.append(OP._stage('paper2', [k for k, _ in paper_units(2, ds)]
+    for st in SEARCH_STEPS:
+        applicable = st != f'search_{REPS_EXCLUDED_SEARCH}' or ds in PRETRAINING_DATASETS
+        stages.append(OP._stage(st, [SEARCH_UNIT.format(fold=i) for i in range(n)]
+                                if applicable else []))
+    stages.append(OP._stage('paper2', [k for k, _ in paper_units(2, ds, n)]
                             if 2 in papers else []))
     # One unit per outer fold per objective, on her eleven datasets only.
     stages.append(OP._stage(PRETRAINING_STEP, pretraining_units(ds, n)))
@@ -464,10 +477,12 @@ def build_row(ds, n_folds=None, settings=None):
 
 
 def build_rows(datasets=None):
-    names = list(datasets) if datasets else list(PAPER2_DATASETS)
+    names = list(PAPER2_DATASETS if datasets is None else datasets)
     unknown = [d for d in names if d not in PAPER2_DATASETS]
-    if unknown and not datasets:
+    if unknown:
         raise SystemExit(f'not in either paper: {unknown}')
+    if not names or len(names) != len(set(names)):
+        raise ValueError('Expected a nonempty list of distinct prediction tasks')
     return {**{d: build_row(d) for d in names}, **dict(comparison_rows(names))}
 
 
@@ -508,6 +523,8 @@ def result_file(run_root, stage_name, ds, unit_key):
         folder = 'noise_rest' if stage_name == NOISE_REST_STEP else 'noise'
         return (Path(run_root) / folder / label / digest / 'n44_detect_and_clean'
                 / f'{ds}__{condition}.json')
+    if stage_name == 'paper2' and unit_key in P2.SCRIPTS:
+        return P2.result_file(run_root, ds, unit_key)
     if unit_key in MOLECULEACE_CHECKS:
         return Path(run_root) / 'comparisons' / (unit_key + '.json')
     if unit_key in COMPARISONS:

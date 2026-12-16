@@ -508,6 +508,12 @@ def run(a):
                 search_space=os.environ.get('KIRBY_SEARCH_SPACE'),
                 search_pruning=os.environ.get('KIRBY_SEARCH_PRUNING'))
 
+    requested = json.loads(os.environ.get('KIRBY_PAPER2_META_LEARNERS', 'null'))
+    if not isinstance(requested, list) or not requested or set(requested).difference(META_LEARNERS):
+        raise ValueError('Name the approved meta-learners in paper2.meta_learners')
+    learners = {name: META_LEARNERS[name] for name in requested}
+    learners['equal_weights'] = META_LEARNERS['equal_weights']
+    base['learners_requested'] = requested
     data, _rep_names = load_noise_data(ds)
     suffix = None
     if ds in MOLECULE_MEAN_SEARCH_DATASETS:
@@ -539,13 +545,29 @@ def run(a):
     print(f'{ds} fold {fold}: {len(tr)} training rows, {len(te)} held out, metric '
           f'{metric_name}, candidates {a.candidates}', flush=True)
 
-    # Steps 1 and 2: every candidate searched, the top 5 taken on training rows.
+    if a.inner_folds != 5 or a.min_rows != 500:
+        raise ValueError('Expected 5 inner folds and a minimum of 500 samples')
+    if groups is None or len(np.unique(groups[tr])) < a.inner_folds:
+        write_result(out_file, dict(base, result_status='skipped',
+                                    reason='Fewer than 5 training groups for 5 inner folds'))
+        return
+    # Run all candidate searches before choosing the five models.
     factories = get_model_factories(a.candidates, task_type=task_type, n_samples=len(tr))
     unavailable = {m: 'no factory: above its row limit, or an unknown name'
                    for m in a.candidates if m not in factories}
     recorded = [m for m in decided_models(ds, 'general') if m != 'knn']
+    if unavailable:
+        write_result(out_file, dict(base, result_status='skipped',
+                                    candidates_unavailable=unavailable,
+                                    reason=f'Cannot search all candidates: {unavailable}'))
+        return
     searches = search_candidates(data, labels, tr, fold, n_outer, ds, list(factories),
                                  recorded, base_suffix=suffix)
+    missing = {m: r.get('why_none') for m, r in searches.items()
+               if r['entry'] is None or not np.isfinite(r['score'])
+               or r.get('base_rep') is None or not np.isfinite(r['base_score'])}
+    if missing:
+        raise RuntimeError(f'Incomplete candidate searches for {ds} fold {fold}: {missing}')
     chosen = top_models(searches)
     print(f'{ds} fold {fold}: top models {chosen}', flush=True)
 
@@ -556,10 +578,10 @@ def run(a):
     base.update(metric=metric_name, lower_is_better=bool(lower), n_rows=len(labels),
                 n_train=len(tr), n_heldout=len(te), candidates_unavailable=unavailable,
                 candidate_searches=candidates_out, top_models=chosen)
-    if len(chosen) < 2:
+    if len(chosen) != TOP_N_MODELS:
         write_result(out_file, dict(base, result_status='skipped',
                                     reason=f'{len(chosen)} candidate(s) have a recipe; '
-                                           f'a meta-learner needs at least 2',
+                                           f'a meta-learner needs exactly {TOP_N_MODELS} models',
                                     seconds=time.time() - t_start,
                                     timestamp=time.strftime('%Y-%m-%dT%H:%M:%S')))
         return
@@ -570,7 +592,12 @@ def run(a):
     inner = [(np.asarray(i), np.asarray(j)) for i, j in
              cv_split(inner_groups, a.inner_folds, sample_X, labels[tr], mode='full',
                       task_type=task_type)]
-    ck = Path(a.output) / f'{ds}__{unit}.predictions'
+    import hashlib
+    stable = {k: v for k, v in base.items() if k != 'candidate_searches'}
+    identity = hashlib.sha256(json.dumps(stable, sort_keys=True, default=float).encode())
+    for values in (labels, tr, te, *(part for split in inner for part in split)):
+        identity.update(np.asarray(values).tobytes())
+    ck = Path(a.output) / f'{ds}__{unit}.predictions' / identity.hexdigest()
     ck.mkdir(parents=True, exist_ok=True)
 
     train_pred, test_pred, per_model = {}, {}, {}
@@ -583,6 +610,9 @@ def run(a):
         t_build = time.time()
         X_fixed_tr, X_fixed_te = fixed_feature_set(
             reps, labels, groups, tr, te, bp, fac, metric_fn=metric_fn, lower_is_better=lower)
+        features = hashlib.sha256(np.ascontiguousarray(X_fixed_tr).view(np.uint8))
+        features.update(np.ascontiguousarray(X_fixed_te).view(np.uint8))
+        tag += '__' + features.hexdigest()
         build_s = time.time() - t_build
         y_tr = labels[tr]
         secs = 0.0
@@ -615,7 +645,7 @@ def run(a):
     if bad.any():
         raise RuntimeError(f'{int(bad.sum())} training rows have no prediction from a model')
     meta = score_meta_learners(X_tr, labels[tr], X_te, labels[te], inner, metric_fn=metric_fn,
-                               classes=classes, needs_proba=needs_proba)
+                               classes=classes, needs_proba=needs_proba, learners=learners)
     pair = best_base_pair(searches, lower)
     if pair is not None:
         rep = pair['representation']
@@ -624,7 +654,12 @@ def run(a):
             lambda: fit_predict_fixed(reps[rep][tr], labels[tr], reps[rep][te],
                                       factories[pair['model']], classes))
         pair['heldout_score'] = float(metric_fn(labels[te], to_metric_space(pred, classes, needs_proba)))
-    counts = meta_learner_that_counts(meta, lower)
+    failed = {name: r.get('error') for name, r in meta.items()
+              if r.get('error') or not all(r.get(k) is not None and np.isfinite(r[k])
+                                           for k in ('train_rows_cv_score', 'heldout_score'))}
+    if failed or pair is None:
+        raise RuntimeError(f'Missing comparison for {ds} fold {fold}: {failed}, base={pair}')
+    counts = meta_learner_that_counts({k: meta[k] for k in requested}, lower)
     comparison = {
         'meta_learner_that_counts': {'name': counts, **meta[counts]} if counts else None,
         'best_model_hybrid': {'model': chosen[0], **per_model[chosen[0]]},

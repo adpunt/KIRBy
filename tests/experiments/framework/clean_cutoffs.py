@@ -14,6 +14,26 @@ def sizes(lists, grid):
             for m in grid['models']}
 
 
+def restore_unseen(lists,grid,evidence):
+    return {k+'s':[v for v in grid[k+'s'] if v in lists[k+'s'] or not evidence[0][k,v]]
+            for k in FIELDS}
+
+
+def conditional_space(searches,grid,depth):
+    """Try successively smaller expansions until each model benefits."""
+    evidence = setting_evidence(searches,grid)
+    exact = minimum_space(searches,grid)
+    if restore_unseen(exact,grid,evidence)==exact:
+        return exact
+    counts = {m:sum(s.model==m for search in searches for s in search.scores)
+              for m in grid['models']}
+    for n in range(depth,0,-1):
+        expanded = restore_unseen(minimum_space(searches,grid,n),grid,evidence)
+        if all(len(searches)*size<counts[m] for m,size in sizes(expanded,grid).items()):
+            return expanded
+    return exact
+
+
 def ranked(search, model):
     """One entry per distinct setting combination, scored at its best budget."""
     rows = sorted((s for s in search.scores if s.model==model),
@@ -99,9 +119,9 @@ def candidates(searches,grid,bases):
     for depth in (1,2,3,4,5,8,10):
         lists = minimum_space(searches,grid,depth)
         yield f'best {depth}',lists
-        yield f'best {depth} plus unseen',{
-            k+'s':[v for v in grid[k+'s'] if v in lists[k+'s'] or not evidence[0][k,v]]
-            for k in FIELDS}
+        yield f'best {depth} plus unseen',restore_unseen(lists,grid,evidence)
+    for depth in (1,2,3,4,5):
+        yield f'conditional {depth}',conditional_space(searches,grid,depth)
     for pct in (99,95,90,75,50):
         limits = [margin_limits(s,grid,b,pct/100) for s,b in zip(searches,bases)]
         yield f'keep {pct}% gain',minimum_space(searches,grid,allowed=limits)

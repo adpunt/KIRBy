@@ -111,6 +111,7 @@ __all__ = [
     'PREPROCESSING_RULES',
     'QLIB_LABEL_CS_RANK_NORM',
     'QLIB_LABEL_CS_ZSCORE',
+    'QLIB_LABEL_TRANSFORM_DEFAULT',
     'QLIB_LABEL_TRANSFORMS',
     'LabelRule',
     'PerFoldLabelTransform',
@@ -1731,29 +1732,27 @@ def _qlib_label_rule(transform: str) -> LabelRule:
             'RAW (no processors)").'))
 
 
+# Adelaide, 2026-12-16: told that Qlib's own benchmark z-scores the training
+# labels of its tree models and rank-normalises those of its networks, that her
+# Qlib entry runs LightGBM and LSTM so Qlib's own rule would fit the two models
+# to different labels and make their scores incomparable, and that the z-score
+# is Alpha158's own default and is also what MASTER does, she said: "I'd take
+# the z-score - fine do this, implement it now". One value for both models.
+QLIB_LABEL_TRANSFORM_DEFAULT = QLIB_LABEL_CS_ZSCORE
+
+
 def label_rule_for(dataset: str, *, qlib_label_transform: Optional[str] = None
                    ) -> LabelRule:
     """The training-label rule of one dataset entry, panel or dataset.
 
-    `qlib_label_transform` is Qlib's only, and it has NO DEFAULT: Qlib's own
-    benchmark runs both of its transforms, so nothing in the source picks one.
+    `qlib_label_transform` is Qlib's only. None takes
+    `QLIB_LABEL_TRANSFORM_DEFAULT`, Adelaide's choice of 2026-12-16, and
+    `QLIB_LABEL_CS_RANK_NORM` is still accepted.
     """
     key = _rule_key(dataset)
     if key == 'qlib_csi300_alpha158':
-        if qlib_label_transform is None:
-            raise ValueError(
-                f'{dataset!r} needs qlib_label_transform, and there is no '
-                f'default. Qlib transforms its TRAINING labels per day and its '
-                f'own benchmark does it two ways: '
-                f'{QLIB_LABEL_CS_ZSCORE!r} is CSZScoreNorm, Alpha158\'s own '
-                f'default (contrib/data/handler.py:37-40), which the LightGBM, '
-                f'XGBoost, CatBoost, DoubleEnsemble, TFT and MLP yamls run; '
-                f'{QLIB_LABEL_CS_RANK_NORM!r} is CSRankNorm, which the LSTM, '
-                f'GRU, ALSTM, GATs, Localformer, TCN, Transformer, TRA, Linear '
-                f'and TabNet yamls run. Which one Qlib takes here is not '
-                f'written in her documents and is not settled by the source, '
-                f'so it is an argument with no default.')
-        return _qlib_label_rule(qlib_label_transform)
+        return _qlib_label_rule(
+            qlib_label_transform or QLIB_LABEL_TRANSFORM_DEFAULT)
     if qlib_label_transform is not None:
         raise ValueError(
             f'qlib_label_transform is Qlib\'s only, and {dataset!r} is not '

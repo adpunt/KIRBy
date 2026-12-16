@@ -1238,14 +1238,17 @@ def print_headline(dataset_name, choice, rows, models_common):
                   f'{"—" if built is None else f"{built:8.1f}"}')
 
 
-def write_output(path, rows, per_dataset, per_fold):
+def write_output(path, rows, per_dataset, per_fold, *, complete=False):
     """Write the whole result file now (after every fold and every sweep
     point, dirty-run bug 12). Written to a temporary name and moved, so a job
     killed mid-write leaves the previous complete file."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + '.tmp'
     with open(tmp, 'w') as f:
-        json.dump(convert_numpy({'result_layout': RESULT_LAYOUT,
+        stamp = {}
+        if complete and os.environ.get('KIRBY_PAPER2_TASK'):
+            stamp = dict(result_status='ok', prediction_task=os.environ['KIRBY_PAPER2_TASK'])
+        json.dump(convert_numpy({**stamp, 'result_layout': RESULT_LAYOUT,
                                  'rows': rows, 'per_dataset': per_dataset,
                                  'per_fold': per_fold}), f, indent=1)
     os.replace(tmp, path)
@@ -1488,11 +1491,11 @@ def main():
                 rows.append(r)
         return rows + bd_rows
 
-    def _flush():
+    def _flush(complete=False):
         if args.count_only:
             return
         write_output(out_path, _all_rows(), all_meta,
-                     [r for recs in c_records.values() for r in recs])
+                     [r for recs in c_records.values() for r in recs], complete=complete)
 
     def _partner_sets_for(ds):
         """The pairs for one dataset: --partner-sets, else the dataset's
@@ -1888,7 +1891,7 @@ def main():
 
     if args.count_only:
         return
-    _flush()
+    _flush(complete=not _failed)
     print(f'\nwrote {out_path}')
     exit_if_failed(_failed, 'unit')
 

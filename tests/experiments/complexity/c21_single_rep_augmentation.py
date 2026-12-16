@@ -467,6 +467,10 @@ def _decided_strategies(dataset_name, requested):
     without added features runs that comparison only where DECISIONS.md Step 8
     keeps augmentation -- the distance search of ginkgo_colloidal and
     ginkgo_hic, condition 'uncapped'. Returns (kept, reason or None)."""
+    if os.environ.get('KIRBY_PAPER2_TASK') == dataset_name:
+        if not os.environ.get('KIRBY_C21_STRATEGIES'):
+            raise ValueError('Paper 2 needs explicit c21 admission methods')
+        return list(requested), None
     allowed = []
     if is_decided(dataset_name, 'general_distance'):
         allowed = [c for c in decided_aug_conditions(dataset_name,

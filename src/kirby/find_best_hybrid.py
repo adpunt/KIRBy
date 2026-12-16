@@ -5157,7 +5157,8 @@ def _compute_tail_prunes(
 def _make_cv_splitter(groups: Optional[np.ndarray], n_folds: int, seed: int,
                       cv_splitter=None, task_type: Optional[str] = None,
                       input_kind: str = INPUT_KIND_VECTOR,
-                      label_horizon: Optional[int] = None):
+                      label_horizon: Optional[int] = None,
+                      shrink_to_fit: bool = False):
     """Return (splitter, use_groups).
 
     Group-aware always. For classification the full-fold case uses
@@ -5215,8 +5216,17 @@ def _make_cv_splitter(groups: Optional[np.ndarray], n_folds: int, seed: int,
                 "periods is a real value for a dataset whose label is known "
                 "within its own period and a silent 0 for every other dataset "
                 "is a leak.")
+        # shrink_to_fit=True is passed by the INNER split of one outer fold's
+        # training block, and never by the outer split of the whole dataset.
+        # FI-2010 holds 10 trading days, so outer fold 0 trains on 5 and her
+        # five inner folds need 6; refusing there would drop that outer fold,
+        # and her standing rule is that a fold is never cut. The outer split
+        # keeps the refusal: a dataset with too few periods for five folds is a
+        # fault. Adelaide, 2026-12-16, on the two readings: her own rule
+        # settles it.
         return WalkForwardGroupSplit(n_splits=n_folds,
-                                     gap=int(label_horizon)), True
+                                     gap=int(label_horizon),
+                                     shrink_to_fit=shrink_to_fit), True
     if cv_splitter is not None:
         return cv_splitter, False
     _is_clf = (task_type == 'classification')
@@ -5325,7 +5335,8 @@ def _precompute_fold_reps(
     splitter, use_groups = _make_cv_splitter(groups, n_folds, seed,
                                              cv_splitter=cv_splitter, task_type=task_type,
                                              input_kind=input_kind,
-                                             label_horizon=label_horizon)
+                                             label_horizon=label_horizon,
+                                             shrink_to_fit=True)
     precomputed_folds = _load_or_compute_folds(
         dataset_name=dataset_name, splitter=splitter, use_groups=use_groups,
         labels=labels, groups=groups, n_folds=n_folds, seed=seed,
@@ -5803,7 +5814,8 @@ def _evaluate_single(
     splitter, use_groups = _make_cv_splitter(groups, n_folds, seed,
                                              cv_splitter=cv_splitter, task_type=task_type,
                                              input_kind=input_kind,
-                                             label_horizon=label_horizon)
+                                             label_horizon=label_horizon,
+                                             shrink_to_fit=True)
     split_args = (X, y, groups) if use_groups else (X, y)
     # For per-time-step input `groups` holds each sample's period, which the
     # daily rank correlation needs; None for every other kind, which opens no
@@ -6129,6 +6141,7 @@ def _evaluate_hybrid_config(
         splitter, use_groups = _make_cv_splitter(groups, n_folds, seed,
                                                  cv_splitter=cv_splitter,
                                                  task_type=task_type,
+                                                 shrink_to_fit=True,
                                                  input_kind=input_kind,
                                                  label_horizon=label_horizon)
         sample_X = next(iter(base_reps.values()))
@@ -7162,6 +7175,7 @@ def _evaluate_baselines(
                 _spl, _use_g = _make_cv_splitter(groups, n_folds, seed,
                                                  cv_splitter=cv_splitter,
                                                  task_type=task_type,
+                                                 shrink_to_fit=True,
                                                  input_kind=input_kind,
                                                  label_horizon=label_horizon)
                 _sargs = (X, labels, groups) if _use_g else (X, labels)
@@ -7880,6 +7894,7 @@ def _run_search(
         _splitter, _use_groups = _make_cv_splitter(groups, search_folds, seed,
                                                    cv_splitter=cv_splitter,
                                                    task_type=task_type,
+                                                   shrink_to_fit=True,
                                                    input_kind=input_kind,
                                                    label_horizon=label_horizon)
         _sample_X = next(iter(base_reps.values()))

@@ -69,24 +69,10 @@ TWO ARGUMENTS ARE REQUIRED AND HAVE NO DEFAULT.
       pretrained. Four values, listed in OBJECTIVES below. GraphMVP is dropped,
       so there is no fifth.
 
-SETTINGS WITH NO VALUE FROM HER, recorded in every result file this writes
-under 'settings_with_no_value_from_her' and named here so nothing reads as
-decided:
-
-  - the loss for the three objectives that are not the hiding one. Mean squared
-    error is used, which is the one loss already in the repository's pretraining
-    (`pretrain_chembl_dnn.py:142`, `nn.MSELoss`). For the functional-group
-    target, whose values are all 0 or 1, a cross-entropy term is the other
-    candidate and she has written no value.
-  - the training settings of the FURTHER training on her dataset. She wrote one
-    set of training settings, the pretraining ones above, and they are used for
-    both. `PretrainedDNNRegressor`'s own defaults (learning rate 1e-4, batch
-    256, early stopping at 20) are a different set nobody chose for this.
-  - whether the features are standardised before they are hidden. They are,
-    with `kirby.scaling.FeatureScaler` fitted on the pretraining training part
-    only, so a hidden slot holds exactly 0 on the scale the network sees and
-    her dataset's features reach the carried weights on the scale those weights
-    were trained on.
+The ledger supplies --training-options with the loss, feature scaling and
+further training settings. A missing setting holds the objective.
+The measured activity objective also requires a .pActivity file written in
+the same order as the molecule list. Both files are checked before training.
 
 WHAT THE NO-FURTHER-TRAINING SCORE CAN AND CANNOT COVER. The carried output
 layer predicts what the network was pretrained to predict. For
@@ -99,6 +85,7 @@ label at all. That scenario is then recorded as not scored, with both widths
 named, rather than being turned into a number by a rule nobody wrote.
 """
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -113,6 +100,7 @@ for p in (REPO / 'src', TESTS, TESTS / 'experiments'):
         sys.path.insert(0, str(p))
 
 import numpy as np   # noqa: E402
+from experiments.papers import pretraining_inputs as inputs
 
 SEED = 42
 TIER = 'general'
@@ -174,74 +162,39 @@ CHEMBERTA_LIMITATION = (
     'than on the objective, and this run cannot tell those two apart. Every '
     'figure caption, table and section reporting this number has to say so.')
 
-SETTINGS_WITH_NO_VALUE_FROM_HER = {
-    'loss_for_the_objectives_that_are_not_hiding': (
-        'mean squared error is used, the one loss already in '
-        'pretrain_chembl_dnn.py:142. For the functional-group target, whose '
-        'values are all 0 or 1, a cross-entropy term is the other candidate.'),
-    'training_settings_of_the_further_training': (
-        'the pretraining settings above are used for both, because she wrote '
-        'one set. PretrainedDNNRegressor defaults to learning rate 1e-4, batch '
-        '256 and early stopping at 20, which is a different set.'),
-    'standardising_the_features_before_they_are_hidden': (
-        'the features are standardised with kirby.scaling.FeatureScaler fitted '
-        'on the pretraining training part only, so a hidden slot holds exactly '
-        '0 on the scale the network sees.'),
-}
+def load_inputs(a):
+    path = Path(a.pretraining_molecules)
+    opts = a.training_options
+    if not isinstance(opts, dict):
+        raise ValueError('Training settings are missing')
+    supplied = dict(model=a.model_name, fractions_hidden=a.fractions_hidden,
+                    hidden_sizes=a.hidden_sizes, losses={a.objective: opts.get('loss')},
+                    standardize_features=opts.get('standardize_features'),
+                    further_training=opts.get('further_training'))
+    if inputs.options(supplied, a.objective) != opts:
+        raise ValueError('Unexpected pretraining settings')
+    record = inputs.manifest(path, a.objective)
+    with path.open() as fh:
+        smiles = [line.rstrip('\r\n') for line in fh]
+    if len(smiles) != record['molecules_in_fixed_list'] or not all(smiles):
+        raise ValueError('Check the pretraining molecule count')
+    activity = None
+    if a.objective == 'chembl_activity':
+        with Path(str(path) + '.pActivity').open() as fh:
+            activity = np.fromiter((float(line) for line in fh), dtype=np.float64)
+        if len(activity) != len(smiles) or not np.isfinite(activity).all():
+            raise ValueError('Expected one finite pActivity per molecule')
+    if inputs.manifest(path, a.objective) != record:
+        raise ValueError('Pretraining files changed while reading')
+    return record, smiles, activity
 
 
-# ── The pretraining molecules ──────────────────────────────────────────────
-
-def read_pretraining_molecules(path):
-    """The SMILES of the molecule file, in the file's own order.
-
-    `kirby.datasets.pretrain_corpora.read_molecule_list` does the reading, so
-    this unit and the script that wrote the file agree on what the file is.
-    Nothing is sorted or deduplicated: a representation is cached under a hash
-    of the joined list, so a reordering rebuilds every representation.
-    """
-    from kirby.datasets.pretrain_corpora import read_molecule_list
-    return read_molecule_list(path)
-
-
-def read_activity_field(path, field='pActivity'):
-    """The measured activity of each molecule in the file, or None.
-
-    Only the `chembl_activity` objective needs one. The molecule list written by
-    scripts/build_pretraining_molecule_list.py holds SMILES and nothing else, so
-    this returns None for it and the caller stops with that said. A .csv or .tsv
-    whose header names `pActivity` (the field name of
-    `pretrain_corpora.CHEMBL_SCHEMA`) is read, one value per molecule, in the
-    file's order; a line whose value is not a number makes the whole file
-    unusable and raises, rather than dropping a molecule and misaligning the
-    rest.
-    """
-    p = Path(path)
-    sep = '\t' if p.suffix.lower() in ('.tsv', '.tab') else ','
-    with p.open() as fh:
-        header = fh.readline().strip()
-        names = [c.strip().strip('"') for c in header.split(sep)]
-        if field not in names:
-            return None
-        column = names.index(field)
-        out = []
-        for i, line in enumerate(fh, start=2):
-            line = line.strip()
-            if not line or line.startswith('#'):
-                continue
-            cells = line.split(sep)
-            if len(cells) <= column:
-                raise ValueError(
-                    f'{p} line {i} has {len(cells)} fields, so it carries no '
-                    f'{field!r}. Every molecule needs one, or the activities '
-                    f'and the molecules no longer line up.')
-            try:
-                out.append(float(cells[column].strip().strip('"')))
-            except ValueError:
-                raise ValueError(
-                    f'{p} line {i}: {cells[column]!r} in field {field!r} is not '
-                    f'a number.')
-    return np.asarray(out, dtype=np.float64)
+def check_checkpoint(ckpt, identity, fraction, pairs):
+    if (ckpt.get('identity') != identity or ckpt.get('fraction_hidden') != fraction
+            or ckpt.get('feature_choice') != pairs or not ckpt.get('state_dict')
+            or any(ckpt.get(k) != identity[k] for k in
+                   ('input_width', 'output_width', 'objective', 'hidden_sizes'))):
+        raise ValueError('Pretraining checkpoint differs from the current fold or inputs')
 
 
 # ── The network ────────────────────────────────────────────────────────────
@@ -256,7 +209,9 @@ def build_network(input_width, output_width, hidden_sizes):
     feature. Everything else -- Linear, ReLU, Dropout per hidden size, a Linear
     output -- is the same, with the same dropout of 0.2.
     """
+    import torch
     import torch.nn as nn
+    torch.manual_seed(SEED)
     layers = []
     prev = int(input_width)
     for h in hidden_sizes:
@@ -457,7 +412,7 @@ def write_result(path, result):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(f'.json.tmp.{os.getpid()}')
-    tmp.write_text(json.dumps(result, indent=1, default=float) + '\n')
+    tmp.write_text(json.dumps(result, indent=1, allow_nan=False, default=float) + '\n')
     os.replace(tmp, path)
 
 
@@ -469,7 +424,7 @@ def on_the_pretraining_scale(X, scaler):
     by `batch_input` at a fraction of 0.0, so the doubled matrix is never held
     for every molecule at once.
     """
-    values = scaler.transform(np.asarray(X, dtype=np.float64))
+    values = scaler.transform(np.asarray(X, dtype=np.float64)) if scaler is not None else X
     return np.nan_to_num(values, nan=0.0, posinf=0.0, neginf=0.0)
 
 
@@ -512,7 +467,7 @@ def run(a):
                                    'plateau_patience': PLATEAU_PATIENCE,
                                    'plateau_factor': PLATEAU_FACTOR,
                                    'from': 'src/kirby/models/pretrain_chembl_dnn.py'},
-                settings_with_no_value_from_her=SETTINGS_WITH_NO_VALUE_FROM_HER,
+                training_options=a.training_options,
                 search=P.REPS_EXCLUDED_SEARCH,
                 search_space=os.environ.get('KIRBY_SEARCH_SPACE'),
                 search_pruning=os.environ.get('KIRBY_SEARCH_PRUNING'),
@@ -532,6 +487,13 @@ def run(a):
                     f'SMILES, and the blueprint of a {domain} dataset takes '
                     f'features of {domain} representations, which cannot be '
                     f'built for them.')
+
+    if ds not in P.PRETRAINING_DATASETS or not 0 <= fold < n_outer:
+        raise ValueError('Unknown pretraining prediction task or fold')
+    if set((base['representations_left_out'] or '').split(',')) != set(P.REPS_EXCLUDED_REPS):
+        raise ValueError('Expected the pretraining search exclusions')
+    record, smiles, activity = load_inputs(a)
+    base['input_manifest'] = record
 
     # ── This fold's molecules, and its blueprint from the fourth search ────
     os.environ.setdefault('KIRBY_NO_COLD_SEARCH', '1')
@@ -617,8 +579,22 @@ def run(a):
         train_reps, blueprint, labels=labels[train_idx], augmentations=train_augs,
         groups=train_groups, model=model_instance, metric_fn=rebuild_metric,
         lower_is_better=None, is_clf=False)
-    choice_path = write_feature_choice(
-        Path(a.output) / f'{ds}__{unit}.feature_choice.npz',
+    pairs = feature_pairs(feature_info)
+    if {name for name, _ in pairs}.intersection(P.REPS_EXCLUDED_REPS):
+        raise ValueError('Blueprint uses an excluded view')
+    identity = {k: base[k] for k in ('dataset', 'fold', 'n_outer_folds', 'objective',
+                                     'seed', 'hidden_sizes', 'training_options',
+                                     'input_manifest', 'training_settings')}
+    identity.update(input_width=2 * len(pairs),
+                    fold_sha256=hashlib.sha256(train_idx.tobytes()).hexdigest(),
+                    blueprint=json.loads(json.dumps(blueprint.to_dict(), default=str)),
+                    pairs=pairs)
+    key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+    nets_dir = nets_dir / key
+    choice_path = nets_dir / 'feature_choice.npz'
+    tmp_choice = choice_path.with_suffix(f'.{os.getpid()}.npz')
+    write_feature_choice(
+        tmp_choice,
         feature_info=feature_info, matrix_width=int(X_train_her.shape[1]),
         dataset=ds, fold=fold, n_outer_folds=n_outer, seed=SEED,
         search_namespace=nested_cv_cache_namespace(fold, n_outer, SEED),
@@ -628,8 +604,17 @@ def run(a):
         n_train_molecules=int(len(train_idx)), condition_suffix=suffix,
         extra={'step': P.PRETRAINING_STEP, 'objective': a.objective})
     width = int(X_train_her.shape[1])
-    pairs = feature_pairs(feature_info)
-    base.update(n_features=width, feature_choice=str(choice_path))
+    if choice_path.exists():
+        from kirby.stored_feature_choice import read_feature_choice
+        existing, metadata = read_feature_choice(choice_path)
+        if (feature_pairs(existing) != pairs or metadata['dataset'] != ds
+                or metadata['fold'] != fold or metadata['blueprint'] != identity['blueprint']):
+            raise ValueError('Saved selection differs from the current blueprint')
+        tmp_choice.unlink()
+    else:
+        os.replace(tmp_choice, choice_path)
+    base.update(n_features=width, feature_choice=str(choice_path),
+                feature_choice_sha256=inputs.digest(choice_path))
     print(f'{ds} fold {fold}: the blueprint takes {width} features; the stored '
           f'choice is {choice_path}', flush=True)
 
@@ -649,7 +634,6 @@ def run(a):
                     f'are built per fold from the dataset\'s own molecules and '
                     f'have no build for another set of molecules')
 
-    smiles = read_pretraining_molecules(a.pretraining_molecules)
     print(f'{ds} fold {fold}: {len(smiles)} pretraining molecules read from '
           f'{a.pretraining_molecules}; building {needed}', flush=True)
     t_build = time.time()
@@ -678,24 +662,17 @@ def run(a):
         return stop(f'{len(X_pre_raw)} pretraining molecules cannot be split '
                     f'into a training part and a holdout for early stopping')
 
-    scaler = FeatureScaler().fit(np.asarray(X_pre_raw, dtype=np.float64)[pre_train_rows])
-    X_pre = np.nan_to_num(
-        scaler.transform(np.asarray(X_pre_raw, dtype=np.float64)),
-        nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
+    scaler = None
+    if a.training_options['standardize_features']:
+        scaler = FeatureScaler().fit(np.asarray(X_pre_raw[pre_train_rows], dtype=np.float64))
+    X_pre = np.empty(X_pre_raw.shape, dtype=np.float32)
+    for start in range(0, len(X_pre), BATCH_SIZE):
+        section = slice(start, start + BATCH_SIZE)
+        X_pre[section] = on_the_pretraining_scale(X_pre_raw[section], scaler)
     del X_pre_raw
 
     target, target_record = None, {}
     if a.objective == 'chembl_activity':
-        activity = read_activity_field(a.pretraining_molecules)
-        if activity is None:
-            return stop(
-                f'the {a.objective} objective needs a measured activity for each '
-                f'pretraining molecule, and {a.pretraining_molecules} holds '
-                f'SMILES only. A file with a pActivity field, the field name of '
-                f'pretrain_corpora.CHEMBL_SCHEMA, carries one.')
-        if len(activity) != len(X_pre):
-            return stop(f'{len(activity)} activities against {len(X_pre)} '
-                        f'pretraining molecules in {a.pretraining_molecules}')
         y_mean = float(activity[pre_train_rows].mean())
         y_spread = float(activity[pre_train_rows].std())
         y_spread = y_spread if y_spread > 1e-8 else 1.0
@@ -752,13 +729,15 @@ def run(a):
     import torch
     from kirby.feature_hiding import hide_features, network_input
     nets_dir.mkdir(parents=True, exist_ok=True)
+    identity.update(output_width=out_width, target=target_record)
     per_fraction = {}
     for fraction in a.fractions_hidden:
         key = f'{fraction:g}'
         ckpt_path = nets_dir / f'fraction_{key}.pt'
         print(f'{ds} fold {fold}: fraction {key} of features hidden', flush=True)
         if ckpt_path.exists():
-            ckpt = torch.load(ckpt_path, map_location='cpu', weights_only=False)
+            ckpt = torch.load(ckpt_path, map_location='cpu', weights_only=True)
+            check_checkpoint(ckpt, identity, fraction, pairs)
             print(f'  read the pretrained network back from {ckpt_path}', flush=True)
         else:
             # The input is twice the blueprint's budget wide: the feature
@@ -767,11 +746,13 @@ def run(a):
             # held for every molecule at once.
             net = build_network(2 * int(X_pre.shape[1]), out_width,
                                 a.hidden_sizes)
-            trained = train_network(net, a.objective, X_pre, target,
+            loss = a.training_options['loss']
+            objective = MEAN_SQUARED_ERROR if loss == MEAN_SQUARED_ERROR else a.objective
+            trained = train_network(net, objective, X_pre, target,
                                     pre_train_rows, pre_holdout_rows,
                                     fraction_hidden=fraction,
                                     label=f'fraction {key} ')
-            ckpt = {'state_dict': trained['state_dict'],
+            ckpt = {'state_dict': trained['state_dict'], 'identity': identity,
                     'input_width': 2 * int(X_pre.shape[1]),
                     'output_width': out_width,
                     'hidden_sizes': list(a.hidden_sizes),
@@ -781,8 +762,8 @@ def run(a):
                     'epochs_run': trained['epochs_run'],
                     'seconds': trained['seconds'],
                     'history': trained['history'],
-                    'feat_mean': np.asarray(scaler.mean_).tolist(),
-                    'feat_scale': np.asarray(scaler.scale_).tolist(),
+                    'feat_mean': scaler.mean_.tolist() if scaler is not None else [0.] * width,
+                    'feat_scale': scaler.scale_.tolist() if scaler is not None else [1.] * width,
                     # Which features these weights were trained on, as
                     # (representation name, feature index) pairs in the feature
                     # order of the matrix, under the key
@@ -797,7 +778,10 @@ def run(a):
             if a.objective == 'chembl_activity':
                 ckpt['y_mean'] = target_record['mean']
                 ckpt['y_spread'] = target_record['spread']
-            torch.save(ckpt, ckpt_path)
+            check_checkpoint(ckpt, identity, fraction, pairs)
+            tmp = ckpt_path.with_suffix(f'.{os.getpid()}.part')
+            torch.save(ckpt, tmp)
+            os.replace(tmp, ckpt_path)
             print(f'  pretrained in {trained["seconds"]} s over '
                   f'{trained["epochs_run"]} epochs, best holdout loss '
                   f'{trained["best_holdout_loss"]:.5f}; saved {ckpt_path}',
@@ -805,6 +789,7 @@ def run(a):
 
         record = {'fraction_hidden': float(fraction),
                   'checkpoint': str(ckpt_path),
+                  'checkpoint_sha256': inputs.digest(ckpt_path),
                   'pretraining_epochs_run': ckpt['epochs_run'],
                   'pretraining_best_holdout_loss': ckpt['best_holdout_loss'],
                   'pretraining_seconds': ckpt['seconds']}
@@ -853,7 +838,7 @@ def run(a):
         trained = train_network(
             net, MEAN_SQUARED_ERROR, X_train_her_scaled, y_fit,
             inner_train, inner_holdout, fraction_hidden=0.0,
-            label=f'fraction {key} further ')
+            label=f'fraction {key} further ', **a.training_options['further_training'])
         pred = predict_in_batches(net, X_held_her_scaled).reshape(-1)
         pred = pred * y_spread + y_mean
         record['trained_further'] = {
@@ -925,6 +910,7 @@ def build_parser():
     ap.add_argument('--pretraining-molecules', required=True,
                     help='the file of molecules the network pretrains on, one '
                          'SMILES per line, in the file\'s own order; no default')
+    ap.add_argument('--training-options', type=json.loads)
     ap.add_argument('--output', required=True,
                     help='the folder the result file, the stored feature choice '
                          'and the pretrained networks go in')

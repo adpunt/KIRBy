@@ -19,18 +19,23 @@ Run:
       --molecules <downloaded file> --smiles-field <name or position> \
       --sep <separator> --has-header <true|false> \
       --exclude <inchikey file> --out <list path> --source <short name> \
-      --processes <n>
+      --processes <n> --corpus <chembl|chembl_zinc15> [--activity-field pActivity]
 """
 from __future__ import annotations
 
 import argparse
+import csv
+import math
 import json
 import multiprocessing as mp
 import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'tests'), str(ROOT / 'src')]
+from experiments.papers import pretraining_inputs as inputs
+from experiments.papers.plan import PRETRAINING_DATASETS
 
 
 def _keys(smiles_chunk):
@@ -40,26 +45,39 @@ def _keys(smiles_chunk):
     return list(keys)
 
 
-def _read_smiles(path: Path, field, sep: str, has_header: bool):
-    """The SMILES of the downloaded file, in the file's own order."""
-    out = []
-    with path.open() as fh:
-        for i, raw in enumerate(fh):
-            line = raw.rstrip('\n').rstrip('\r')
-            if not line.strip():
+def read_source(path, field, sep, header, activity):
+    """Keep SMILES and activity in the same order through exclusions."""
+    smiles, labels = [], []
+    with path.open(newline='') as stream:
+        records = csv.reader(stream, delimiter=sep) if sep else ([line.strip()] for line in stream)
+        names = [x.strip().lower() for x in next(records)] if header else []
+        def position(key):
+            if str(key).isdigit():
+                return int(key)
+            if names.count(key.lower()) != 1:
+                raise ValueError(f'Missing or ambiguous source field {key}')
+            return names.index(key.lower())
+        i = position(field)
+        j = position(activity) if activity else None
+        for fields in records:
+            if not fields:
                 continue
-            parts = [line] if sep == '' else line.split(sep)
-            if i == 0 and has_header:
-                names = [x.strip().strip('"').lower() for x in parts]
-                field = field if isinstance(field, int) else names.index(
-                    str(field).strip().lower())
-                continue
-            out.append(parts[int(field)].strip().strip('"'))
-    return out, field
+            smi = fields[i].strip()
+            if not smi or any(c in smi for c in '\n\r'):
+                raise ValueError('Missing or multiline SMILES')
+            smiles.append(smi)
+            if j is not None:
+                value = float(fields[j])
+                if not math.isfinite(value):
+                    raise ValueError('A pActivity value is not finite')
+                labels.append(value)
+    return smiles, labels
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
+    ap.add_argument('--corpus', required=True, choices=sorted(inputs.COUNTS))
+    ap.add_argument('--activity-field', help='Source field containing measured pActivity')
     ap.add_argument('--molecules', required=True)
     ap.add_argument('--smiles-field', required=True)
     ap.add_argument('--sep', required=True)
@@ -72,17 +90,22 @@ def main() -> int:
 
     from kirby.datasets.molecule_download import write_molecule_list
 
-    field = args.smiles_field
-    field = int(field) if field.lstrip('-').isdigit() else field
+    if args.activity_field and args.corpus != 'chembl':
+        ap.error('Measured activities belong to the ChEMBL list')
+    excluded = inputs.exclusions(args.exclude)
+    exclusion_hash = inputs.digest(args.exclude)
+    out = Path(args.out)
+    for suffix in ('', '.build.json', '.record.json', '.pActivity'):
+        if Path(str(out) + suffix).exists():
+            raise FileExistsError(str(out) + suffix)
     sep = {'tab': '\t', 'comma': ',', 'space': ' ', 'none': ''}.get(
         args.sep.lower(), args.sep)
 
     path = Path(args.molecules)
-    smiles, field = _read_smiles(path, field, sep, args.has_header == 'true')
+    smiles, labels = read_source(path, args.smiles_field, sep,
+                                 args.has_header == 'true', args.activity_field)
     print(f'[list] {len(smiles)} molecules read from {path}', flush=True)
 
-    excluded = {line.strip() for line in Path(args.exclude).read_text().splitlines()
-                if line.strip()}
     print(f'[list] {len(excluded)} InChIKeys in the exclusion list', flush=True)
 
     size = 5000
@@ -99,7 +122,10 @@ def main() -> int:
                       f'{rate:.0f} per second', flush=True)
 
     kept, unreadable, removed = [], 0, 0
-    for smi, key in zip(smiles, keys):
+    activities = []
+    if len(smiles) != len(keys):
+        raise ValueError('Missing exclusion checks')
+    for index, (smi, key) in enumerate(zip(smiles, keys)):
         if not key:
             unreadable += 1
             continue
@@ -107,17 +133,34 @@ def main() -> int:
             removed += 1
             continue
         kept.append(smi)
+        if labels:
+            activities.append(labels[index])
 
     print(f'[list] {unreadable} molecules RDKit could not read', flush=True)
     print(f'[list] {removed} molecules removed by the exclusion list', flush=True)
     print(f'[list] {len(kept)} molecules left', flush=True)
 
-    out = Path(args.out)
+    if len(kept) != inputs.COUNTS[args.corpus]:
+        raise ValueError(f'{len(kept)} molecules after exclusions, expected '
+                         f'{inputs.COUNTS[args.corpus]}. No list written.')
+    if inputs.digest(args.exclude) != exclusion_hash:
+        raise ValueError('Exclusions changed during the build')
     write_molecule_list(kept, out, source=args.source)
+    activity_path = Path(str(out) + '.pActivity')
+    if activities:
+        with activity_path.open('x') as fh:
+            fh.writelines(f'{value}\n' for value in activities)
     (out.parent / (out.name + '.build.json')).write_text(json.dumps({
-        'downloaded_file': str(path),
+        'corpus': args.corpus,
+        'source': args.source,
+        'excluded_tasks': sorted(PRETRAINING_DATASETS),
+        'molecules_sha256': inputs.digest(out),
+        'activity_field': args.activity_field,
+        'activity_sha256': inputs.digest(activity_path) if activities else None,
+        'exclusion_sha256': exclusion_hash,
+        'downloaded_file': str(path.resolve()),
         'molecules_in_downloaded_file': len(smiles),
-        'exclusion_list': str(args.exclude),
+        'exclusion_list': str(Path(args.exclude).resolve()),
         'inchikeys_in_exclusion_list': len(excluded),
         'molecules_rdkit_could_not_read': unreadable,
         'molecules_removed_by_exclusion': removed,

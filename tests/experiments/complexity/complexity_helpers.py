@@ -730,6 +730,13 @@ DATASET_REPS = {
 DATASET_REPS['cdr_flexibility_h3'] = DATASET_REPS['cdr_flexibility']
 DATASET_REPS['cdr_flexibility_l3'] = DATASET_REPS['cdr_flexibility']
 
+# Only the view names are shared. The Paper 2 worker loads the IC50 labels
+# and uses the IC50 task name for the search and every saved comparison.
+if os.environ.get('KIRBY_PAPER2_TASK') == 'herg_ic50':
+    DATASET_REPS['herg_ic50'] = {
+        key: list(DATASET_REPS['herg_ki'].get(key, ()))
+        for key in ('general', 'augmentation')}
+
 # QM9 properties other than the gap (Adelaide, 2026-10-30, for the blueprint
 # transfer): the same 10,000 molecules and the same pruned pool as 'qm9', with
 # another label. Fine-tuned representations depend on the label and are not
@@ -1173,6 +1180,16 @@ def run_all(dataset_name: str, output_dir: str,
                     _prev = json.load(_f)
                 _stale = fingerprint_mismatch(
                     _prev.get('input_fingerprint'), _fingerprint)
+                if not _stale and os.environ.get('KIRBY_PAPER2_TASK'):
+                    from experiments.papers.paper2 import validate
+                    try:
+                        validate(_prev, dataset_name, exp_id, {
+                            'n_outer_folds': config['n_splits'],
+                            'paper2': {'c16_sweeps': json.loads(os.environ.get('KIRBY_C16_SWEEPS', '{}')),
+                                       'c21_admission': {dataset_name: os.environ.get(
+                                           'KIRBY_C21_STRATEGIES', '').split(',')}}})
+                    except (ValueError, TypeError, KeyError, IndexError) as exc:
+                        _stale = f'Paper 2 result incomplete ({exc})'
             except (ValueError, OSError) as _e:
                 _stale = f'could not be read ({_e})'
             # A file written before the per-fold alignment (handoff 2.4 step 11,
@@ -1252,6 +1269,8 @@ def run_all(dataset_name: str, output_dir: str,
                 exp_result['_rep_dims'] = rep_dim_summary(data.get('reps'))
             if isinstance(exp_result, dict):
                 exp_result['complexity_alignment'] = COMPLEXITY_ALIGNMENT
+                if os.environ.get('KIRBY_PAPER2_TASK'):
+                    exp_result.setdefault('dataset', dataset_name)
 
             # Save per-experiment JSON
             exp_full_name = _experiment_full_name(exp_id)

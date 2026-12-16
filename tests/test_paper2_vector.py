@@ -1,0 +1,129 @@
+"""Checks for separate prediction tasks in the Papers ledger. No fits."""
+import json
+from pathlib import Path
+import sys
+
+import numpy as np
+import pytest
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent / 'src'))
+from experiments.papers import paper2 as P2, plan, meta_learner_summary
+
+
+def c02(ds):
+    return dict(dataset=ds, models=['svm'], metric_name='rmse',
+                result_status='ok',
+                per_fold=[dict(fold=k, standard_selection={
+                    'svm': dict(base=[dict(heldout_score=1.0)],
+                                hybrids=[dict(heldout_score=0.8)])}) for k in range(5)])
+
+
+def test_c02_metrics():
+    labels, predictions = np.array([0, 0, 1, 0]), np.array([0, 1, 1, 1])
+    metric = lambda y, pred: np.mean(y == pred)
+    for name in P2.CHEMBL:
+        assert P2.task_metrics(name, labels, predictions, metric, None)['mae'] == .5
+    for name in P2.TZ:
+        numbers = P2.task_metrics(name, labels, predictions, metric, np.array([1, 2, 1, 2]))
+        assert numbers['by_mutation_count']['1']['heldout_score'] == 1
+        assert numbers['by_mutation_count']['2']['heldout_score'] == 0
+    assert P2.task_metrics('logd', labels, predictions, metric, None) == {}
+
+
+def test_mismatched_task_and_fold():
+    data = c02('qm9_mu')
+    P2.validate(data, 'qm9_mu', 'c02', {})
+    with pytest.raises(ValueError):
+        P2.validate(data, 'qm9_alpha', 'c02', {})
+    data['per_fold'][4]['fold'] = 2
+    with pytest.raises(ValueError):
+        P2.validate(data, 'qm9_mu', 'c02', {})
+
+
+def test_meta_needs_all_candidates_and_five_models():
+    cfg = dict(paper2=dict(meta_learners=['ridge_a1']), meta_learner=dict(candidate_models=['svm', 'rf', 'gp', 'dnn', 'xgboost', 'lightgbm'],
+                                  net_sizes=[]))
+    models = cfg['meta_learner']['candidate_models']
+    data = dict(dataset='logd', fold=0, top_models=models[:5], n_outer_folds=5,
+                inner_folds=5, learners_requested=['ridge_a1'], candidates=models, candidate_searches=dict.fromkeys(models),
+                comparison={'meta_learner_that_counts': {'name': 'ridge_a1'}})
+    P2.validate(data, 'logd', 'meta_f0', cfg)
+    with pytest.raises(ValueError):
+        P2.validate(data, 'logd', 'meta_f1', cfg)
+    with pytest.raises(ValueError):
+        P2.validate(dict(data, top_models=models[:4]), 'logd', 'meta_f0', cfg)
+    with pytest.raises(ValueError):
+        P2.validate(dict(data, candidate_searches={}), 'logd', 'meta_f0', cfg)
+
+
+def test_held_comparisons():
+    row = {'dataset': 'flab_binding_koenig'}
+    stage = {'units': {'c02': {'status': 'failed'}}}
+    for key in (P2.SCAFFOLD, P2.CENSUS, 'c21'):
+        assert P2.hold({}, row, stage, key)
+    stage['units']['c02']['status'] = 'ok'
+    assert P2.hold({}, row, stage, P2.SCAFFOLD) is None
+    ds = 'flab_binding_adams'
+    assert P2.hold({'meta_learner': {'datasets': [ds]}}, {'dataset': ds}, stage, 'meta_f1')
+
+
+def test_per_task_scripts():
+    remedy = {'herg_ki', 'caco2', 'logd'}
+    names = [ds for ds in plan.PAPER2_DATASETS if P2.REMEDY in P2.scripts_for(ds, 'molecular')]
+    assert set(names) == remedy
+    folders = set()
+    for ds in names:
+        cmd, env, folder = P2.command('python', Path('comparison'), ds, P2.REMEDY, {}, {})
+        assert cmd[cmd.index('--datasets') + 1] == env['KIRBY_PAPER2_TASK'] == ds
+        assert plan.result_file('comparison', 'paper2', ds, P2.REMEDY).parent == folder
+        folders.add(folder)
+    assert len(folders) == 3
+
+
+def test_c02_hours(tmp_path):
+    (tmp_path / 'RUN_SETTINGS.json').write_text(json.dumps(
+        dict(n_outer_folds=5, experiments_search='pruned')))
+    steps = [dict(name='paper2', units={'c02': dict(status='ok', seconds=1800)}),
+             dict(name='search_pruned', units={f'f{k}': dict(status='ok', seconds=720)
+                                              for k in range(5)})]
+    (tmp_path / 'ledger.json').write_text(json.dumps(dict(rows={'logd': dict(stages=steps)})))
+    path = tmp_path / 'complexity' / 'c02_complexity_matching_grid'
+    path.mkdir(parents=True)
+    (path / 'logd.json').write_text(json.dumps(c02('logd')))
+    item, = meta_learner_summary.c02_table(tmp_path)
+    assert item['c02_hours'] == 0.5 and item['search_hours'] == 1
+    assert item['hybrid'] == [.8] * 5
+
+
+def test_comparison_restart_rejects_partial_or_duplicate_fold():
+    rows = [dict(dataset='logd', arm=name, fold=k)
+            for name in ('C1', 'C2') for k in range(5)]
+    doc = dict(prediction_task='logd', per_dataset=[dict(dataset='logd')], per_fold=rows)
+    with pytest.raises(ValueError):
+        P2.validate(doc, 'logd', P2.REMEDY, {})
+    doc['result_status'] = 'ok'
+    P2.validate(doc, 'logd', P2.REMEDY, {})
+    rows[-1]['fold'] = 1
+    with pytest.raises(ValueError):
+        P2.validate(doc, 'logd', P2.REMEDY, {})
+
+
+def test_classification_excluded_from_c04(monkeypatch):
+    monkeypatch.setattr(plan, 'dataset_info', lambda ds: ('molecular', 'classification', None))
+    monkeypatch.setattr(plan, '_suite_filter', lambda category, ds, exps: list(exps))
+    planned = dict(plan.paper_units(2, 'herg', n_folds=5))
+    assert 'c04' not in planned and 'c02' in planned
+    assert P2.hold({}, dict(dataset='herg', task_type='classification'), {}, 'c04')
+
+
+def test_explicit_method_settings():
+    ds = 'logd'
+    settings = dict(meta_learner=dict(datasets=[ds]), paper2=P2.defaults())
+    assert P2.hold(settings, dict(dataset=ds), {}, 'meta_f0')
+    settings['paper2']['meta_learners'] = ['ridge_a1']
+    assert P2.hold(settings, dict(dataset=ds), {}, 'meta_f0') is None
+    env = {}
+    P2.command('python', Path('results'), ds, 'meta_f0', settings, env)
+    assert json.loads(env['KIRBY_PAPER2_META_LEARNERS']) == ['ridge_a1']

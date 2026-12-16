@@ -1393,6 +1393,8 @@ def main():
                   f"{f.get('search')} {f.get('downstream_model')}: "
                   f"{str(f.get('error'))[:200]}", flush=True)
     jpath = os.path.join(args.output_dir, 'opig_shared_vectors_census.json')
+    if not _failed and not all_failures and os.environ.get('KIRBY_PAPER2_TASK'):
+        payload.update(result_status='ok', prediction_task=os.environ['KIRBY_PAPER2_TASK'])
     with open(jpath, 'w') as f:
         json.dump(convert_numpy(payload), f, indent=1)
     print(f'\nwrote {jpath}')

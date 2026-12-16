@@ -594,10 +594,27 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     budgets = sorted(set([b for b in searched_budgets if b <= total_dim]
                          + [capped_full]))
 
+    paper2 = bool(os.environ.get('KIRBY_PAPER2_TASK'))
+    if paper2:
+        budgets = sorted(set(searched_budgets))
     decided = list(decided_models(dataset_name, 'general'))
     all_families = _get_regularization_families(task_type=task_type)
     families = {f: v for f, v in all_families.items()
                 if _FAMILY_MODEL[f] in decided}
+    if paper2:
+        import json
+        sweeps = json.loads(os.environ['KIRBY_C16_SWEEPS'])
+        for family, variants in list(families.items()):
+            model = _FAMILY_MODEL[family]
+            if model in ('rf', 'svm'):
+                continue
+            param = variants[0][0]
+            if not sweeps.get(model):
+                raise ValueError(f'Missing c16 sweep for {model}')
+            families[family] = [
+                (param, v, _gp_factory(task_type, v) if family == 'GP'
+                 else _search_model_factory(model, task_type, param, v))
+                for v in sweeps[model]]
     without_family = [m for m in decided
                       if m not in _FAMILY_MODEL.values()]
     families_not_run = {
@@ -648,7 +665,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                            dataset_name),
         run_identity('c16_feature_selection_as_regularization', dataset_name,
                      data, config, result_identity=C16_RESULT_IDENTITY,
-                     families=sorted(families), budgets=budgets))
+                     families={f: [v for _, v, _ in variants]
+                               for f, variants in families.items()}, budgets=budgets))
 
     folds = nested_cv_outer_folds(reps, labels, groups, n_folds, SEED,
                                   task_type)
@@ -676,6 +694,13 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         else:
             ck.put(convert_numpy(rec), fold=int(k))
     results['per_fold'] = convert_numpy(per_fold)
+    if paper2:
+        results.pop('capped_full')
+        results.pop('capped_full_recipe_budget_relaxed')
+        results['paper2_sweeps'] = sweeps
+        if any(_fold_failed(rec) for rec in per_fold):
+            results['result_status'] = 'partial'
+        return results
 
     # Honest leave-one-fold-out re-score inputs (per arm = per "model").
     #   hybrid arm    = the simple-hybrid budget sweep at DEFAULT regularization

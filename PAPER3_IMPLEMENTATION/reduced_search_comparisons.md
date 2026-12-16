@@ -1,5 +1,8 @@
 # Which settings can a dataset omit from repeated hybrid searches?
 
+**Superseded.** Use [the same-data cutoff comparison](clean_cutoffs.md) for
+the decision. The exploratory work below used a different objective.
+
 **No universal cutoff established.** The separate rank thresholds preserved all
 186 recorded noisy wins. When chosen without each family, they saved fit time on
 one of nine complete datasets. No setting has been selected.

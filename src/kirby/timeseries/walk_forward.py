@@ -57,6 +57,15 @@ class WalkForwardGroupSplit:
         the dataset's label horizon in periods. It has no default: the horizon
         comes from the dataset's loader. 0 drops nothing.
     dataset_name : named in an error message only.
+    shrink_to_fit : what to do when the periods given are fewer than
+        `n_splits + 1`. False, the default, raises, which is what the outer
+        split of a whole dataset does: a dataset with too few periods for her
+        five folds is a fault, not something to work around. True uses as many
+        folds as the periods allow, `n_periods - 1`, down to 2, and records the
+        number it used in `n_splits_used`. The inner split of one outer fold's
+        training block passes True, because that block's length follows from
+        the outer split and the alternative is not running that outer fold at
+        all. Adelaide's standing rule is that a fold is never cut.
 
     The interface is scikit-learn's: `split(X, y=None, groups=None)` yields
     `(train_idx, test_idx)` and `get_n_splits` gives the fold count. `X` is read
@@ -65,7 +74,8 @@ class WalkForwardGroupSplit:
     """
 
     def __init__(self, n_splits: int = DEFAULT_N_WALK_FORWARD_FOLDS, *,
-                 gap: int, dataset_name: Optional[str] = None):
+                 gap: int, dataset_name: Optional[str] = None,
+                 shrink_to_fit: bool = False):
         if int(n_splits) < 2:
             raise ValueError(f'n_splits must be 2 or more, not {n_splits}')
         if int(gap) < 0:
@@ -73,10 +83,15 @@ class WalkForwardGroupSplit:
         self.n_splits = int(n_splits)
         self.gap = int(gap)
         self.dataset_name = dataset_name
+        self.shrink_to_fit = bool(shrink_to_fit)
+        # The fold count the last `split` actually used, which is `n_splits`
+        # unless `shrink_to_fit` cut it.
+        self.n_splits_used: Optional[int] = None
 
     def __repr__(self) -> str:
         return (f'WalkForwardGroupSplit(n_splits={self.n_splits}, '
-                f'gap={self.gap}, dataset_name={self.dataset_name!r})')
+                f'gap={self.gap}, dataset_name={self.dataset_name!r}, '
+                f'shrink_to_fit={self.shrink_to_fit})')
 
     @property
     def cv_splitter_id(self) -> str:
@@ -85,10 +100,19 @@ class WalkForwardGroupSplit:
         The gap is in it, because the gap changes which training samples a fold
         holds.
         """
-        return f'walkforward{self.n_splits}_gap{self.gap}'
+        suffix = '_fit' if self.shrink_to_fit else ''
+        return f'walkforward{self.n_splits}_gap{self.gap}{suffix}'
 
     def get_n_splits(self, X=None, y=None, groups=None) -> int:
-        return self.n_splits
+        """The fold count, which `shrink_to_fit` can cut below `n_splits`.
+
+        With `groups`, the number this splitter would actually yield; without
+        them, `n_splits`, because the periods are not known.
+        """
+        if groups is None or not self.shrink_to_fit:
+            return self.n_splits
+        periods, _ = ordered_periods(groups)
+        return max(2, min(self.n_splits, int(periods.shape[0]) - 1))
 
     def split(self, X=None, y=None, groups=None
               ) -> Iterator[Tuple[np.ndarray, np.ndarray]]:
@@ -107,19 +131,31 @@ class WalkForwardGroupSplit:
                 raise ValueError(
                     f'{n_x} samples in X and {n_samples} periods in groups')
         n_periods = int(periods.shape[0])
-        if n_periods < self.n_splits + 1:
-            raise ValueError(
-                f'{_named(self.dataset_name)} has {n_periods} ordered '
-                f'periods, and {self.n_splits} walk-forward folds need at '
-                f'least {self.n_splits + 1} periods (one test period per fold '
-                f'and one training period before the first test period). '
-                f'Nothing here picks a smaller fold count.')
+        n_splits = self.n_splits
+        if n_periods < n_splits + 1:
+            if not self.shrink_to_fit:
+                raise ValueError(
+                    f'{_named(self.dataset_name)} has {n_periods} ordered '
+                    f'periods, and {n_splits} walk-forward folds need at '
+                    f'least {n_splits + 1} periods (one test period per fold '
+                    f'and one training period before the first test period). '
+                    f'Nothing here picks a smaller fold count; pass '
+                    f'shrink_to_fit=True to use as many as fit, which is what '
+                    f"one outer fold's inner split does.")
+            n_splits = n_periods - 1
+            if n_splits < 2:
+                raise ValueError(
+                    f'{_named(self.dataset_name)} has {n_periods} ordered '
+                    f'periods, and even 2 walk-forward folds need 3 (two test '
+                    f'periods and one training period before the first). '
+                    f'shrink_to_fit cannot go below 2 folds.')
+        self.n_splits_used = n_splits
         if n_periods <= self.gap + 1:
             raise ValueError(
                 f'{_named(self.dataset_name)} has {n_periods} ordered periods '
                 f'and a label-horizon gap of {self.gap} periods, which leaves '
                 f'no training period before a test period.')
-        splitter = TimeSeriesSplit(n_splits=self.n_splits)
+        splitter = TimeSeriesSplit(n_splits=n_splits)
         order = np.argsort(position, kind='stable')
         starts = np.searchsorted(position[order], np.arange(n_periods), 'left')
         stops = np.searchsorted(position[order], np.arange(n_periods), 'right')

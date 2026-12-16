@@ -886,6 +886,14 @@ def _run_one_dataset(ds, args, override, config, t0, ck):
             from experiments._shared import convert_numpy
             ck.put(convert_numpy(fold_rec), **ck_key)
 
+    # Recreate the final result even when all folds came from the checkpoint.
+    if os.environ.get('KIRBY_PAPER2_TASK') == ds:
+        block['prediction_task'] = ds
+        block['result_status'] = ('failed' if any(
+            fold['search_failures'] for fold in block['per_fold']) else 'ok')
+        with open(out_path + '.tmp', 'w') as stream:
+            json.dump(block, stream, indent=1, default=_json_default)
+        os.replace(out_path + '.tmp', out_path)
     return block
 
 

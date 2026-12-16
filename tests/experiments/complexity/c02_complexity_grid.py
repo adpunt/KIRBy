@@ -58,7 +58,7 @@ SEED = 42
 # The result identity. 2026-10-05: per-fold searches and the standard
 # selection replaced the whole-dataset searches, so a partial file written
 # under any other format is moved aside, never read back.
-RESULT_FORMAT = 'per_fold_standard_selection_2026_10_05'
+RESULT_FORMAT = 'per_fold_task_metrics_2026_12_16'
 
 # Fields of a hybrid configuration written for every hybrid (2026-10-05).
 HYBRID_FIELDS = ('label', 'allocation_method', 'importance_method', 'budget',
@@ -110,7 +110,7 @@ def _plain(obj):
     return convert_numpy(obj)
 
 
-def _fit_score(X_tr, X_va, y_tr, y_va, factory, metric_fn):
+def _fit_score(X_tr, X_va, y_tr, y_va, factory, metric_fn, *, report=None):
     """Fit one model on a fold's training rows, score it on its held-out rows.
 
     Features: NaN -> 0 (as the PCA baseline always did), scaled with
@@ -127,7 +127,10 @@ def _fit_score(X_tr, X_va, y_tr, y_va, factory, metric_fn):
     X_va = np.clip(X_va, X_tr.min(axis=0), X_tr.max(axis=0))
     m = factory()
     m.fit(X_tr, y_tr)
-    return float(metric_fn(y_va, _predict_for_metric(m, X_va, metric_fn)))
+    predictions = _predict_for_metric(m, X_va, metric_fn)
+    if report is not None:
+        report(y_va, predictions)
+    return float(metric_fn(y_va, predictions))
 
 
 def _over_folds(values):
@@ -156,7 +159,7 @@ def _hybrid_row(e):
 
 
 def _build_and_score(e, tr_reps, va_reps, y_tr, y_va, g_tr, augs, tr, va,
-                     factory, metric_fn, lower_is_better):
+                     factory, metric_fn, lower_is_better, report=None):
     """Rebuild one hybrid from its per-fold recipe and score it held out."""
     bp = e['blueprint']
     cond = e.get('aug_condition') or 'none'
@@ -177,7 +180,7 @@ def _build_and_score(e, tr_reps, va_reps, y_tr, y_va, g_tr, augs, tr, va,
     features_by_rep = {r: int(len(info['selected_indices']))
                        for r, info in fi.items()
                        if isinstance(info, dict) and 'selected_indices' in info}
-    score = _fit_score(X_tr, X_va, y_tr, y_va, factory, metric_fn)
+    score = _fit_score(X_tr, X_va, y_tr, y_va, factory, metric_fn, report=report)
     return score, int(np.asarray(X_tr).shape[1]), features_by_rep
 
 
@@ -193,7 +196,7 @@ def _config_key(r):
 def _run_fold(k, tr, va, *, reps, labels, groups, augs, dataset_name,
               n_outer, models, factories, budgets, general_names, metric_name,
               metric_fn, lower_is_better, task_type, X_concat, aug_tiers,
-              dist_factories):
+              dist_factories, mutations=None):
     """Everything c02 measures on one outer fold, as plain data."""
     ns = nested_cv_cache_namespace(k, n_outer, SEED)
     sel = fold_standard_selection(
@@ -267,6 +270,11 @@ def _run_fold(k, tr, va, *, reps, labels, groups, augs, dataset_name,
     g_tr = None if groups is None else np.asarray(groups)[tr]
     tr_reps = {r: np.asarray(X)[tr] for r, X in reps.items()}
     va_reps = {r: np.asarray(X)[va] for r, X in reps.items()}
+    from experiments.papers.paper2 import task_metrics
+
+    def report(y, pred):
+        row.update(task_metrics(dataset_name, y, pred, metric_fn, mutations))
+
     sel_out = {}
     for m, s in sel.items():
         if s is None:
@@ -284,7 +292,7 @@ def _run_fold(k, tr, va, *, reps, labels, groups, augs, dataset_name,
                 try:
                     row['heldout_score'] = _fit_score(
                         tr_reps[e['rep']], va_reps[e['rep']], y_tr, y_va,
-                        factory, metric_fn)
+                        factory, metric_fn, report=report)
                 except Exception as ex:
                     row['error'] = f'{type(ex).__name__}: {ex}'
             base_rows.append(row)
@@ -300,7 +308,7 @@ def _run_fold(k, tr, va, *, reps, labels, groups, augs, dataset_name,
                     (row['heldout_score'], row['n_features_built'],
                      row['features_by_rep']) = _build_and_score(
                         e, tr_reps, va_reps, y_tr, y_va, g_tr, augs, tr, va,
-                        factory, metric_fn, lower_is_better)
+                        factory, metric_fn, lower_is_better, report=report)
                 except Exception as ex:
                     row['error'] = f'{type(ex).__name__}: {ex}'
             hyb_rows.append(row)
@@ -426,6 +434,12 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         Checkpoint, experiment_sidecar, run_identity)
 
     metric_name, metric_fn, lower_is_better = get_domain_metric(data)
+    from experiments.papers.paper2 import TZ
+    mutations = None
+    if dataset_name in TZ:
+        mutations = np.asarray(data.get('edit_distances'))
+        if mutations.shape != (len(data['labels']),):
+            raise ValueError(f'{dataset_name} needs a mutation count per sample')
     task_type = data['task_type']
     reps = data['reps']
     labels = np.asarray(data['labels'])
@@ -510,8 +524,13 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                 general_names=general_names, metric_name=metric_name,
                 metric_fn=metric_fn, lower_is_better=lower_is_better,
                 task_type=task_type, X_concat=X_concat, aug_tiers=aug_tiers,
-                dist_factories=dist_factories)
-            if 'error_search' not in rec:
+                dist_factories=dist_factories,
+                mutations=mutations[va] if mutations is not None else None)
+            if ('error_search' not in rec and not rec['search_failed_models']
+                    and all(block and block['base'] and block['hybrids']
+                            and all(entry.get('heldout_score') is not None for entry in
+                                    block['base'] + block['hybrids'])
+                            for block in rec['standard_selection'].values())):
                 ck.put(rec, fold=k)
         per_fold.append(rec)
 

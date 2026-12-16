@@ -1,5 +1,6 @@
 """Clean same-data comparison. Each output row is one model across all budgets."""
 import argparse
+import ast
 import csv
 import gzip
 import json
@@ -80,14 +81,20 @@ def historical(directory,baseline,cache,grid):
 
 
 def rows(ds,grid,origin,complete,data):
+    from kirby.find_best_hybrid import _matched_evaluator_name
     searches = [src for _,src,_,_ in data]
+    if any(_matched_evaluator_name(m)!=m for m in grid['models']):
+        raise ValueError('unsupported evaluator mapping')
+    if any(len(ast.literal_eval(s.identity['rep_pool']))<=max(v for v in grid['rep_counts']
+           if v is not None) for s in searches):
+        raise ValueError('representation counts overlap for this pool')
     expected = {(m,b) for m in grid['models'] for b in grid['budgets']}
     if any({s.group for s in src.scores}!=expected for src in searches):
         raise ValueError(f'{ds} missing model or budget')
     cache = {}
     for rule,lists in candidates(searches,grid,[b for _,_,_,b in data]):
-        if rule=='best 1':
-            verify_winners(data,grid,lists)
+        if rule in ('best 1','conditional 3'):
+            verify_winners(data,grid,lists,minimum=rule=='best 1')
         planned = sizes(lists,grid)
         for fold,src,ref,bases in data:
             for m in grid['models']:
@@ -101,12 +108,12 @@ def rows(ds,grid,origin,complete,data):
                            **row,lists=json.dumps(lists,separators=(',',':')))
 
 
-def verify_winners(data,grid,lists):
+def verify_winners(data,grid,lists,minimum=True):
     """Independent enumeration and score check for the proposed exact rule."""
     from experiments.framework.clean_reduction_audit import audit, minimum_planned
     planned = sizes(lists,grid)
     for _,src,ref,bases in data:
-        if len(data)==1 and minimum_planned(src,grid)!=sum(planned.values()):
+        if minimum and len(data)==1 and minimum_planned(src,grid)!=sum(planned.values()):
             raise ValueError('smaller winner-preserving space found')
         for table in (src,ref):
             independent = audit(table,lists,grid,bases)

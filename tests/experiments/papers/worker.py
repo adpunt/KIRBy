@@ -39,6 +39,7 @@ for p in (REPO / 'src', TESTS, TESTS / 'experiments'):
 from experiments import worker as exp_worker                  # noqa: E402
 from experiments.orchestrate import ledger as L_mod, runner   # noqa: E402
 from experiments.papers import plan as P                      # noqa: E402
+from experiments.papers import paper2, pretraining_inputs     # noqa: E402
 from experiments.papers.ledger import (PapersLedger, resolve_run,   # noqa: E402
                                        read_settings, settings_env, reduction_request,
                                        uses_reduced_search)
@@ -51,6 +52,11 @@ def command_for(row_name, row, stage_name, unit_key, run_root):
     env.pop('KIRBY_RUN', None)          # never the old experiments' ledger
     env['KIRBY_PAPERS_RUN'] = str(run_root)
     st = read_settings(run_root)
+    if row['kind'] == 'dataset' and (row['dataset'] != row_name or row_name not in P.PAPER2_DATASETS):
+        raise ValueError(f'Unexpected prediction task {row_name}')
+    if stage_name in (P.PRETRAINING_STEP, f'search_{P.REPS_EXCLUDED_SEARCH}') and (
+            row_name not in P.PRETRAINING_DATASETS):
+        raise ValueError(f'{row_name} is outside the pretraining prediction tasks')
     search = None
     if stage_name in P.SEARCH_STEPS:
         search = stage_name[len('search_'):]
@@ -63,11 +69,15 @@ def command_for(row_name, row, stage_name, unit_key, run_root):
         search = st.get('experiments_search')
         if not search:
             raise ValueError('experiments_search is not set in RUN_SETTINGS.json')
-    env.pop('KIRBY_REDUCED_SEARCH', None)
-    env.pop('KIRBY_STANDARD_PRUNED', None)
-    if stage_name == 'search_pruned' or uses_reduced_search(stage_name, unit_key):
-        env.pop('KIRBY_SEARCH_REPS_EXCLUDE', None)
-        env.pop('KIRBY_SEARCH_BUDGETS', None)
+    # Interactive sessions can still have settings from a different search.
+    for variable in ('KIRBY_REDUCED_SEARCH', 'KIRBY_STANDARD_PRUNED',
+                     'KIRBY_SEARCH_REPS_EXCLUDE', 'KIRBY_SEARCH_BUDGETS',
+                     'KIRBY_PAPER2_TASK', 'KIRBY_C16_SWEEPS', 'KIRBY_C21_STRATEGIES',
+                     'KIRBY_PAPER3', 'KIRBY_PAPER3_SMOKE', 'KIRBY_CLIFF_SETTINGS',
+                     'KIRBY_S05_SELECTION', 'KIRBY_S05_OPTIONS', 'KIRBY_IMPORTANCE_EXPONENT',
+                     'KIRBY_S10_WEIGHT_CONVENTION', 'KIRBY_N44_SECOND_RUN',
+                     'KIRBY_N44_CUTOFF_SWEEP', 'KIRBY_NOISE_HYBRID_ROLES'):
+        env.pop(variable, None)
     env.update(settings_env(st, search))
     if stage_name == 'search_pruned':
         env.update(KIRBY_STANDARD_PRUNED='1', KIRBY_TUNE='0')
@@ -90,8 +100,14 @@ def command_for(row_name, row, stage_name, unit_key, run_root):
     if stage_name in P.SEARCH_STEPS:
         m = P.SEARCH_UNIT_RE.match(unit_key)
         n = st.get('n_outer_folds') or 5
+        if not m or int(m[1]) >= n:
+            raise ValueError(f'Invalid search fold {unit_key!r} for {ds}')
         return ([py, '-u', str(TESTS / 'experiments' / 'orchestrate' / 'search_unit.py'),
                  ds, '--fold', m.group(1), '--n-folds', str(n)], env, None)
+    if stage_name == 'paper2':
+        cmd = paper2.command(py, run_root, ds, unit_key, st, env)
+        if cmd is not None:
+            return cmd
     if stage_name == 'paper2' and P.META_UNIT_RE.match(unit_key):
         m = st.get('meta_learner') or {}
         fold = P.META_UNIT_RE.match(unit_key).group(1)
@@ -109,10 +125,6 @@ def command_for(row_name, row, stage_name, unit_key, run_root):
             raise ValueError(f'{unit_key!r} is not a unit of the '
                              f'{P.PRETRAINING_STEP} step')
         pt = st.get('pretraining') or {}
-        for key in P.PRETRAINING_SETTINGS_UNDECIDED:
-            if pt.get(key) in (None, ''):
-                raise ValueError(f'pretraining.{key} has no value in '
-                                 'RUN_SETTINGS.json: write one, then run this unit')
         # The objective comes from the unit's own name, not from the settings
         # file: there is one unit per outer fold per objective, so all four run.
         objective, fold = m.group(1), m.group(2)
@@ -124,17 +136,14 @@ def command_for(row_name, row, stage_name, unit_key, run_root):
                  '--fold', fold,
                  '--n-folds', str(st.get('n_outer_folds') or 5),
                  '--objective', objective,
-                 '--pretraining-molecules', str(pt['molecule_list']),
+                 *pretraining_inputs.arguments(pt, objective),
                  '--fractions-hidden',
                  ','.join(str(f) for f in pt['fractions_hidden']),
                  '--hidden-sizes',
-                 ','.join(str(h) for h in (pt.get('hidden_sizes') or [256, 128, 64])),
+                 ','.join(str(h) for h in pt['hidden_sizes']),
                  '--output', str(out)], env, out)
     if stage_name in ('paper3', P.NOISE_REST_STEP):
         options = st.get('paper3') or {}
-        for variable in ('KIRBY_N44_SECOND_RUN', 'KIRBY_N44_CUTOFF_SWEEP',
-                         'KIRBY_NOISE_HYBRID_ROLES', 'KIRBY_PAPER3_SMOKE'):
-            env.pop(variable, None)
         env['KIRBY_PAPER3'] = '1'
         env['PYTHONPATH'] = os.pathsep.join(filter(None, (
             str(REPO / 'src/noise_inject'), env.get('PYTHONPATH'))))

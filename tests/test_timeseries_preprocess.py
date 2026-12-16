@@ -43,6 +43,7 @@ from kirby.timeseries.preprocess import (
     PREPROCESSING_RULES,
     QLIB_LABEL_CS_RANK_NORM,
     QLIB_LABEL_CS_ZSCORE,
+    QLIB_LABEL_TRANSFORM_DEFAULT,
     QLIB_LABEL_TRANSFORMS,
     PerFoldLabelTransform,
     PerFoldPreprocessing,
@@ -764,14 +765,19 @@ def test_a_held_out_block_has_no_way_through_the_transform():
                               'transforms_anything']
 
 
-def test_qlib_refuses_to_pick_between_its_two_label_transforms():
-    with pytest.raises(ValueError, match='no default'):
-        label_rule_for('qlib_csi300_alpha158')
-    with pytest.raises(ValueError, match='no default') as raised:
-        label_transform_for('qlib_csi300_alpha158__label')
-    message = str(raised.value)
-    assert QLIB_LABEL_CS_ZSCORE in message
-    assert QLIB_LABEL_CS_RANK_NORM in message
+def test_qlib_takes_the_zscore_she_chose_and_still_accepts_the_rank():
+    # Adelaide, 2026-12-16: "I'd take the z-score - fine do this, implement it
+    # now". Her Qlib entry runs LightGBM and LSTM, and Qlib's own rule would
+    # give the tree the z-score and the network the rank, so the two models
+    # would be fitted to different labels; one value goes to both.
+    assert QLIB_LABEL_TRANSFORM_DEFAULT == QLIB_LABEL_CS_ZSCORE
+    assert label_rule_for('qlib_csi300_alpha158').transform \
+        == QLIB_LABEL_CS_ZSCORE
+    assert label_transform_for('qlib_csi300_alpha158__label').rule.transform \
+        == QLIB_LABEL_CS_ZSCORE
+    assert label_rule_for('qlib_csi300_alpha158',
+                          qlib_label_transform=QLIB_LABEL_CS_RANK_NORM
+                          ).transform == QLIB_LABEL_CS_RANK_NORM
     with pytest.raises(ValueError, match='cs_zscore_per_day'):
         label_rule_for('qlib_csi300_alpha158', qlib_label_transform='zscore')
     for name in QLIB_LABEL_TRANSFORMS:

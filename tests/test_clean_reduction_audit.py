@@ -93,3 +93,12 @@ def test_gain_floor_missing_base_and_tie(metric,sign):
     assert out['gain_pct']==pytest.approx(95)
     assert out['advantage']=='advantage retained'
     assert result(src,src,'rf',sign*.21,smaller,2)['advantage']=='advantage lost'
+
+
+def test_expansion_must_be_smaller_for_each_model():
+    from experiments.framework.clean_cutoffs import conditional_space, minimum_space
+    grid = dict(GRID, rep_counts=[None], importance_methods=['treeshap','deeplift','other'])
+    scores = [row(m,b,imp,'rf', .1 if imp=='deeplift' else .2)
+              for m in grid['models'] for b in grid['budgets'] for imp in ('treeshap','deeplift')]
+    src = search(scores)
+    assert conditional_space([src],grid,3) == minimum_space([src],grid)

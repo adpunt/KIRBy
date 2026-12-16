@@ -48,6 +48,7 @@ for p in (REPO / 'src', TESTS, TESTS / 'experiments'):
 
 from experiments.orchestrate import ledger as L_mod   # noqa: E402
 from experiments.papers import plan as P              # noqa: E402
+from experiments.papers import paper2, pretraining_inputs  # noqa: E402
 
 CURRENT_PAPERS_FILE = TESTS / 'results' / 'CURRENT_PAPERS'
 SETTINGS_NAME = 'RUN_SETTINGS.json'
@@ -93,6 +94,7 @@ def default_settings(cache_dir, shared_cache):
             },
         },
         'experiments_search': None,
+        'paper2': paper2.defaults(),
         'paper3': dict.fromkeys(('cliff_experiments', 'cliff_settings', 'hybrid_roles',
                                  'metric_folds', 'metric_repetitions', 's05_selection',
                                  'cutoff_sweep', 'variant_cleanups',
@@ -121,24 +123,8 @@ def default_settings(cache_dir, shared_cache):
         # 128 and 64, and both carried-weight scenarios run (the pretrained
         # network with no further training, and the same network trained
         # further on her dataset).
-        #
-        # Two keys are null because she has written no value for either, and a
-        # unit is held by its own name while one of them is null
-        # (pretraining_hold, plan.PRETRAINING_SETTINGS_UNDECIDED):
-        #   objective      what the network is trained to predict while it is
-        #                  pretrained. The four values the script accepts are
-        #                  chembl_activity, rdkit_descriptors,
-        #                  rdkit_functional_groups and hidden_features.
-        #   molecule_list  the file holding the pretraining molecules, one
-        #                  SMILES per line, written by
-        #                  scripts/build_pretraining_molecule_list.py. Which
-        #                  molecules those are is hers to name, and the counts
-        #                  her table gives come from releases this code does not
-        #                  download.
-        # The objective is not here: it is in each unit's own name, one unit per
-        # outer fold per objective, so all four run (Adelaide, 2026-12-16).
         'pretraining': {
-            'molecule_list': None,
+            **pretraining_inputs.defaults(),
             'fractions_hidden': [0.15, 0.30, 0.60],
             'model': 'dnn',
             'hidden_sizes': [256, 128, 64],
@@ -160,21 +146,12 @@ def meta_learner_hold(settings, dataset):
     return None
 
 
-def pretraining_hold(settings):
-    """Why a unit of the pretraining step may not start at all, or None.
-
-    One setting in the run's own file has no value from Adelaide: which file
-    holds the pretraining molecules. A unit cannot run at a value nobody has
-    written, so it is HELD by its own name rather than failed, and writing the
-    value releases it at the next claim with no ledger command. What the network
-    is trained to predict is not held: it is in the unit's own name, one unit per
-    outer fold per objective."""
-    pt = settings.get('pretraining') or {}
-    for key in P.PRETRAINING_SETTINGS_UNDECIDED:
-        if pt.get(key) in (None, ''):
-            return f'pretraining.{key} is not set in {SETTINGS_NAME}'
-    if not pt.get('fractions_hidden'):
-        return f'pretraining.fractions_hidden is empty in {SETTINGS_NAME}'
+def excluded_search_hold(settings):
+    cfg = settings.get('searches', {}).get(P.REPS_EXCLUDED_SEARCH) or {}
+    if (cfg.get('space') != 'full' or 'pruning' not in cfg
+            or cfg['pruning'] is not None
+            or set(cfg.get(P.REPS_EXCLUDED_KEY) or ()) != set(P.REPS_EXCLUDED_REPS)):
+        return 'pretraining requires the full search without pruning and the three specified exclusions'
     return None
 
 
@@ -210,18 +187,20 @@ def backfill_settings(root):
     st = json.loads(sp.read_text())
     want = default_settings(st.get('cache_dir') or '', st.get('shared_cache'))
     wrote = []
-    for block in ('searches', 'open', 'paper3'):
+    for block in ('searches', 'open', 'paper2', 'paper3', 'pretraining'):
         st.setdefault(block, {})
         for key, value in want[block].items():
             if key not in st[block]:
                 st[block][key] = value
                 wrote.append(f'{block}.{key}')
-    for key in ('pretraining', 'meta_learner'):
+    for key in ('meta_learner',):
         if key not in st:
             st[key] = want[key]
             wrote.append(key)
     if wrote:
-        sp.write_text(json.dumps(st, indent=1) + '\n')
+        temp = sp.with_suffix(f'.json.tmp.{os.getpid()}')
+        temp.write_text(json.dumps(st, indent=1) + '\n')
+        os.replace(temp, sp)
     return wrote
 
 
@@ -268,6 +247,10 @@ def settings_env(settings, search=None):
             if cfg.get(key) is None:
                 raise ValueError(f'searches.{search}.{key} has no value in '
                                  f'{SETTINGS_NAME}: write one, then run this unit')
+        if search == P.REPS_EXCLUDED_SEARCH:
+            why = excluded_search_hold(settings)
+            if why:
+                raise ValueError(why)
         env.update(KIRBY_CACHE_DIR=search_cache(settings, search),
                    KIRBY_SEARCH_SPACE=cfg['space'],
                    KIRBY_SEARCH_PRUNING=cfg.get('pruning') or 'none')
@@ -327,6 +310,11 @@ class PapersLedger(L_mod.Ledger):
         """Why this step of this dataset may not start now, or None."""
         st = self.settings(reload=False)
         name = stage['name']
+        if row['kind'] == 'dataset' and row['dataset'] not in P.PAPER2_DATASETS:
+            return 'prediction task outside the Papers run list'
+        if name in (P.PRETRAINING_STEP, f'search_{P.REPS_EXCLUDED_SEARCH}') and (
+                row['dataset'] not in P.PRETRAINING_DATASETS):
+            return 'outside the pretraining prediction tasks'
         if row['dataset'] in (st.get('future_work') or []):
             return 'moved to future work (RUN_SETTINGS.json)'
         reps = self.stage_of(row, 'reps')
@@ -334,8 +322,17 @@ class PapersLedger(L_mod.Ledger):
             return 'its representation files failed to build (see Failed units)'
         if name in P.GATED_STEPS and not (st.get('open') or {}).get(name):
             return f'step {name} is not open in RUN_SETTINGS.json'
+        if name in (P.PRETRAINING_STEP, f'search_{P.REPS_EXCLUDED_SEARCH}'):
+            why = excluded_search_hold(st)
+            if why:
+                return why
         if name in P.EXPERIMENT_STEPS and not st.get('experiments_search'):
             return 'experiments_search is not set in RUN_SETTINGS.json'
+        if name in P.EXPERIMENT_STEPS and st['experiments_search'] not in (
+                'pruned', 'fast', 'full'):
+            return 'experiments_search must name pruned, fast or full'
+        if any(ds in (st.get('future_work') or []) for ds in row.get('datasets', ())):
+            return 'a required prediction task is in future_work'
         if row['kind'] != 'dataset':
             if row['dataset'] in P.MOLECULEACE_CHECKS:
                 for key, step in stage['after']:
@@ -345,7 +342,7 @@ class PapersLedger(L_mod.Ledger):
         if name == P.NOISE_REST_STEP and not st['open'].get('paper3'):
             return 'paper3 is closed'
         if name != 'reps' and not P.models_recorded(row['dataset']):
-            return 'its two models are not recorded (no row in decided_grid.json)'
+            return 'models not recorded in decided_grid.json'
         if name in P.BACK_OF_QUEUE and self.front_of_queue_left():
             return ('back of the queue: other work is still queued '
                     '(noise grid folds 1-4, the search with representations '
@@ -418,34 +415,53 @@ class PapersLedger(L_mod.Ledger):
         s = self.stage_of(row, f'search_{chosen}') if chosen else None
         if s is None:
             return False
-        return all(u['status'] in ('ok', 'skipped') for u in s['units'].values())
+        st = self.settings(reload=False)
+        folds = [0] if st.get('paper3_smoke') else range(st['n_outer_folds'])
+        return all(s['units'].get(P.SEARCH_UNIT.format(fold=i), {}).get('status') == 'ok'
+                   for i in folds)
 
     def checkpoint_ready(self):
         for ds in P.CHECKPOINT:
             row = self.state['rows'].get(ds)
             stage = self.stage_of(row, 'paper3') if row else None
-            noise = [u for k, u in stage['units'].items()
-                     if self.unit_exp(k) in P.PAPER3_FULL_GRID_NOISE] if stage else []
-            if not noise or any(u['status'] not in ('ok', 'skipped') for u in noise):
+            if not stage:
                 return False
+            for key in P._paper3_noise_units(ds, P.PAPER3_FULL_GRID_NOISE):
+                unit = stage['units'].get(key, {})
+                if unit.get('status') != 'ok' or not unit.get('verified_fold0'):
+                    return False
         return True
 
-    def claim(self, job, host, dataset=None, mem_gb=None):
+    def claim(self, job, host, dataset=None, mem_gb=None, stage_name=None, only_unit=None):
         st = self.settings()
-        if dataset or not st['open'].get('paper3') or not st.get('experiments_search'):
+        # Once a job has exhausted all attempts, a dead worker must no longer
+        # appear to be fitting forever. Keep the original attempt count.
+        for name, row in self.state['rows'].items():
+            for step in row['stages']:
+                for key, work in step['units'].items():
+                    if (work['status'] == 'running' and work['attempts'] >= L_mod.MAX_ATTEMPTS_STALE
+                            and not L_mod.job_alive(work.get('job'), work.get('heartbeat'))):
+                        self.finish_unit(name, step['name'], key, 'failed',
+                                         error='worker ended before completion, attempts exhausted')
+        if dataset:
+            if not self.work_stage(self.row(dataset), mem_gb, stage_name, only_unit)[1]:
+                return None
             return super().claim(job, host, dataset, mem_gb)
-        ready = self.checkpoint_ready()
+        paper3 = st['open'].get('paper3') and st.get('experiments_search')
+        if not paper3 and not stage_name and not only_unit:
+            return super().claim(job, host, dataset, mem_gb)
+        ready = paper3 and self.checkpoint_ready()
         def priority(name):
             row = self.row(name)
             step = self.stage_of(row, 'paper3')
             work = step['units'] if step else {}
             noise = [u for k, u in work.items() if self.unit_exp(k) in P.PAPER3_FULL_GRID_NOISE]
-            first = name in P.CHECKPOINT and any(self.unit_runnable(u) for u in noise)
-            completed = sum(u['status'] in ('ok', 'skipped') for u in work.values())
+            first = paper3 and name in P.CHECKPOINT and any(self.unit_runnable(u) for u in noise)
+            completed = sum(u['status'] == 'ok' for u in work.values())
             return (not first, completed / len(work) if ready and work else 1,
                     row['priority'], name)
         for name in sorted(self.state['rows'], key=priority):
-            if self.row_has_work(self.row(name), mem_gb):
+            if self.work_stage(self.row(name), mem_gb, stage_name, only_unit)[1]:
                 return super().claim(job, host, name, mem_gb)
         return None
 
@@ -478,9 +494,18 @@ class PapersLedger(L_mod.Ledger):
         command line, only from RUN_SETTINGS.json. One unit can be held on its
         own too (unit_hold_reason)."""
         self.settings()
-        if self.hold_reason(row, stage):
+        if stage['status'] in CLOSED or self.hold_reason(row, stage):
             return []
-        units = super().runnable_units(row, stage, mem_gb, only_unit)
+        # A worker naming a step bypasses open_stages. A worker naming a unit
+        # must still meet the same prerequisites and memory requirement.
+        reps = self.stage_of(row, 'reps')
+        if stage['name'] != 'reps' and reps and reps['status'] != 'done':
+            return []
+        if stage['name'] in P.STEP_SEARCH and not self.searches_ready(row, stage['name']):
+            return []
+        units = super().runnable_units(row, stage, mem_gb)
+        if only_unit:
+            units = [only_unit] if only_unit in units else []
         units = [k for k in units if not self.unit_hold_reason(row, stage, k)]
         if stage['name'] == 'paper3' and row['dataset'] in P.CHECKPOINT:
             first = [k for k in units if self.unit_exp(k) in P.PAPER3_FULL_GRID_NOISE]
@@ -503,14 +528,28 @@ class PapersLedger(L_mod.Ledger):
         if stage['name'] in ('paper3', P.NOISE_REST_STEP):
             if stage['name'] == P.NOISE_REST_STEP:
                 first = self.stage_of(row, 'paper3')['units'].get(unit_key)
-                if not first or first['status'] not in ('ok', 'skipped'):
+                if not first or first['status'] != 'ok':
                     return 'waiting for fold 0'
+                if not self.checkpoint_ready():
+                    return 'waiting for fold 0 on the representative prediction tasks'
+            if unit_key.startswith('n44_variant_cleanups__'):
+                key = 'n44__' + unit_key.split('__')[1]
+                if stage['units'].get(key, {}).get('status') != 'ok':
+                    return f'waiting for the standard cleanup run on {key}'
             required = {'hybrid_metric_scores': ('metric_folds', 'metric_repetitions'),
                         's05': ('s05_selection',), 's10': ('importance_exponent', 'weight_convention')}
             for key in required.get(unit_key, ()):
-                if options.get(key) is None:
+                value = options.get(key)
+                if isinstance(value, dict):
+                    value = value.get(row['dataset'])
+                if value is None:
                     return f'paper3.{key} is unset'
-            if unit_key == 's05' and options.get('s05_selection') == 'equal' and not options.get('s05_options'):
+            selection, choices = options.get('s05_selection'), options.get('s05_options')
+            if isinstance(selection, dict):
+                selection = selection.get(row['dataset'])
+            if isinstance(choices, dict):
+                choices = choices.get(row['dataset'])
+            if unit_key == 's05' and selection == 'equal' and not choices:
                 return 'paper3.s05_options is unset'
             if unit_key in P.CLIFF_EXPERIMENTS and not self._settings.get('paper3_smoke'):
                 selected = options.get('cliff_experiments') or []
@@ -526,10 +565,17 @@ class PapersLedger(L_mod.Ledger):
                 if not step or any(step['units'].get(P.SEARCH_UNIT.format(fold=i), {}).get(
                         'status') != 'ok' for i in request['folds']):
                     return f'waiting for all standard pruned searches on {ds}'
+        if stage['name'] == 'paper2':
+            why = paper2.hold(self._settings, row, stage, unit_key)
+            if why:
+                return why
         if P.META_UNIT_RE.match(unit_key):
             return meta_learner_hold(self.settings(reload=False), row['dataset'])
-        if P.PRETRAINING_UNIT_RE.match(unit_key):
-            return pretraining_hold(self.settings(reload=False))
+        if stage['name'] == P.PRETRAINING_STEP:
+            m = P.PRETRAINING_UNIT_RE.fullmatch(unit_key)
+            if not m or m[1] not in P.PRETRAINING_OBJECTIVES:
+                return 'earlier pretraining unit, use extend --all'
+            return pretraining_inputs.hold(self._settings.get('pretraining') or {}, m[1])
         # By the unit's own name, not by its category: unit_category reads
         # the first letter for the older suites and raises on 'reps'.
         from experiments.cliffs.settings import read
@@ -557,15 +603,46 @@ class PapersLedger(L_mod.Ledger):
     def deps_state(self, row, stage, unit_key):
         state = 'ok'
         for d in P.unit_deps(stage['name'], unit_key):
-            for k, u in stage['units'].items():
-                if k != d and self.unit_exp(k) != d:
+            matches = [u for k, u in stage['units'].items() if k == d or self.unit_exp(k) == d]
+            if not matches:
+                return 'waiting'
+            for u in matches:
+                if u['status'] == 'ok':
                     continue
-                if u['status'] in ('ok', 'skipped'):
-                    continue
-                if u['status'] == 'failed' and not self.unit_runnable(u):
+                if u['status'] == 'skipped' or (u['status'] == 'failed' and not self.unit_runnable(u)):
                     return 'blocked'
                 state = 'waiting'
         return state
+
+    def validate_result(self, path, name, step, key, data):
+        """Apply the same prediction task and fold checks at finish and on restart."""
+        if not isinstance(data, dict):
+            raise ValueError('Expected a result object')
+        settings = self.settings(reload=False)
+        if 'prediction_task' in data and data['prediction_task'] != name:
+            raise ValueError(f'Expected prediction task {name}')
+        if step == 'paper2':
+            paper2.validate(data, name, key, settings)
+        elif step == P.PRETRAINING_STEP:
+            m = P.PRETRAINING_UNIT_RE.fullmatch(key)
+            if not m or m[1] not in P.PRETRAINING_OBJECTIVES:
+                raise ValueError(f'Unknown pretraining unit {key}')
+            pretraining_inputs.validate_result(
+                data, settings['pretraining'], name, m[1], int(m[2]), settings['n_outer_folds'])
+        elif self.unit_exp(key) in P.PAPER3_FULL_GRID_NOISE:
+            from experiments.papers.check_noise import validate_result
+            folds = (P.NOISE_FIRST_FOLDS if step == 'paper3'
+                     else P.noise_rest_folds(settings['n_outer_folds']))
+            validate_result(path, name, key, folds, data)
+        elif key in P.PAPER3_EXPERIMENTS['similarity'] or key in P.CLIFF_EXPERIMENTS:
+            identity = data.get('prediction_task') or data.get('dataset') or (
+                data.get('meta') or {}).get('dataset')
+            if key == 's09' and name in (data.get('per_dataset') or {}):
+                identity = identity or name
+            if identity != name:
+                raise ValueError(f'Expected prediction task {name}')
+            if (data.get('meta') or {}).get('refused') or data.get('refused'):
+                raise ValueError('Experiment refused the prediction task')
 
     def finish_unit(self, name, stage_name, unit_key, status, seconds=None,
                     rc=None, error=None, log=None):
@@ -592,6 +669,7 @@ class PapersLedger(L_mod.Ledger):
                         d = {}
                     else:
                         d = json.loads(f.read_text())
+                        self.validate_result(f, name, stage_name, unit_key, d)
                     if unit_key in P.MOLECULEACE_CHECKS:
                         if d.get('n_targets') != 30 or d.get('targets_that_failed'):
                             raise ValueError('Expected all 30 MoleculeACE datasets')
@@ -630,6 +708,8 @@ class PapersLedger(L_mod.Ledger):
         if status != 'ok' and self.experiment_skipped(unit_key):
             status, error = 'skipped', f'experiment skipped: {self.experiment_skipped(unit_key)}'
         u.update(status=status, ended=now(), rc=rc, error=error)
+        if stage_name == 'paper3' and self.unit_exp(unit_key) in P.PAPER3_FULL_GRID_NOISE:
+            u['verified_fold0'] = status == 'ok'
         if seconds is not None:
             u['seconds'] = round(float(seconds), 1)
         if log:
@@ -637,12 +717,14 @@ class PapersLedger(L_mod.Ledger):
         self.event(what='finish', row=name, stage=stage_name, unit=unit_key,
                    status=status, seconds=u['seconds'], rc=rc)
         self.close_stage_if_done(name, stage)
-        if stage_name == 'paper3' and not self.state.get('checkpoint') and self.checkpoint_ready():
+        if (stage_name == 'paper3' and name in P.CHECKPOINT and not self.state.get('checkpoint')
+                and not self.settings(reload=False).get('paper3_smoke') and self.checkpoint_ready()):
             self.state['checkpoint'] = now()
             self.event(what='paper3_checkpoint')
             print('Fold 0 is ready for the noise grid cuts.', flush=True)
 
     def scan_disk(self):
+        self.settings()
         found = {}
         for name, row in self.state['rows'].items():
             for stage in row['stages']:
@@ -651,9 +733,9 @@ class PapersLedger(L_mod.Ledger):
                 for k, u in stage['units'].items():
                     if u['status'] in ('ok', 'skipped', 'running'):
                         continue
-                    if k in P.COMPARISONS or k in P.CLIFF_EXPERIMENTS:
+                    if k in P.COMPARISONS or k in P.CLIFF_EXPERIMENTS or k in P.MOLECULEACE_CHECKS:
                         continue
-                    if self.unit_exp(k) in P.PAPER3_FULL_GRID_NOISE:
+                    if self.unit_exp(k) in P.PAPER3_FULL_GRID_NOISE or k.startswith('n44_'):
                         # Only a current worker can verify the noise settings and fold selection.
                         continue
                     f = P.result_file(self.root, stage['name'], name, k)
@@ -661,6 +743,7 @@ class PapersLedger(L_mod.Ledger):
                         continue
                     try:
                         d = json.loads(f.read_text())
+                        self.validate_result(f, name, stage['name'], k, d)
                     except Exception:
                         continue
                     st = d.get('result_status')

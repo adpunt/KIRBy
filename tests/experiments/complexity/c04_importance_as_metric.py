@@ -738,6 +738,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
 
     # The dataset's decided importance methods (decided_config, set by run_all
     # and by get_config when the run names its dataset).
+    paper2 = bool(os.environ.get('KIRBY_PAPER2_TASK'))
     importance_methods = config['importance_methods']
     # 2026-10-05: the outer fold count comes from config['n_splits'] only
     # (2.4 step 14); 1 means one held-out split.
@@ -837,7 +838,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         try:
             knn_result, sim_result = _evaluate_knn_and_sim(
                 X_concat, labels, folds, imp_by_fold, method,
-                ds_metric_fn=_ds_fn, **_task_kw)
+                ds_metric_fn=_ds_fn, k_values=[] if paper2 else None, **_task_kw)
 
             k10 = knn_result.get(10, knn_result.get(5, {}))
             results['methods'][method] = {
@@ -856,6 +857,13 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                   f"({elapsed:.1f}s)")
         except Exception as e:
             print(f"FAILED: {e}")
+
+    if paper2:
+        if set(results['methods']) != set(importance_methods):
+            raise ValueError('c04 did not score all importance methods')
+        results['per_fold'] = _per_fold_records(results, folds)
+        results['paper2_joined_views'] = True
+        return results
 
     # Cross-test: selection by method A, weighting by method B
     method_names = [m for m in importance_methods if m in results['methods']]

@@ -1,0 +1,128 @@
+"""Small files only. No dataset loads, representations or fits."""
+from pathlib import Path
+import json
+import sys
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / 'tests'), str(ROOT / 'src'), str(ROOT)]
+from experiments.papers import plan, pretraining, pretraining_inputs as inp
+from scripts.build_pretraining_molecule_list import read_source
+
+
+@pytest.fixture
+def pt(tmp_path, monkeypatch):
+    # Synthetic file sizes exercise the count check independently of production.
+    monkeypatch.setattr(inp, 'COUNTS', {'chembl': 2, 'chembl_zinc15': 3})
+    settings = dict(inp.defaults(), model='dnn', fractions_hidden=inp.FRACTIONS,
+                    hidden_sizes=inp.SIZES, standardize_features=True,
+                    further_training=dict(learning_rate=0.001, batch_size=1024, patience=30))
+    settings['losses'] = dict.fromkeys(settings['losses'], 'mean_squared_error')
+    keys = tmp_path / 'excluded'
+    keys.write_text('excluded\n')
+    for code, n in inp.COUNTS.items():
+        path = tmp_path / code
+        settings['molecule_lists'][code] = str(path)
+        path.write_text('CC\nCO\n' + ('C\n' if n == 3 else ''))
+        activity = Path(str(path) + '.pActivity')
+        if n == 2:
+            activity.write_text('0.5\n1\n')
+        record = dict(corpus=code, source='test', excluded_tasks=list(plan.PRETRAINING_DATASETS),
+                      molecules_in_fixed_list=n, molecules_in_downloaded_file=n+1,
+                      molecules_removed_by_exclusion=1, molecules_rdkit_could_not_read=0,
+                      exclusion_list=str(keys), inchikeys_in_exclusion_list=1,
+                      exclusion_sha256=inp.digest(keys), molecules_sha256=inp.digest(path),
+                      activity_sha256=inp.digest(activity) if n == 2 else None)
+        Path(str(path) + '.build.json').write_text(json.dumps(record))
+    return settings
+
+
+def test_exclusions_check_all_tasks_and_union(tmp_path):
+    tasks = {}
+    for name in plan.PRETRAINING_DATASETS:
+        tasks[name] = dict(unique_inchikeys=1, smiles_rdkit_could_not_read=0,
+                           inchikeys=1, molecules_loaded=1)
+        (tmp_path / (name + '.inchikeys.txt')).write_text(name)
+    path = tmp_path / 'keys'
+    path.write_text('\n'.join(tasks))
+    record = tmp_path / 'eleven_datasets.record.json'
+    record.write_text(json.dumps(dict(datasets=tasks, unique_inchikeys_across_all=len(tasks))))
+    assert inp.exclusions(path) == set(tasks)
+    path.write_text('wrong')
+    with pytest.raises(ValueError):
+        inp.exclusions(path)
+    del tasks['qm9']
+    record.write_text(json.dumps(dict(datasets=tasks)))
+    with pytest.raises(ValueError):
+        inp.exclusions(path)
+
+
+def test_labels_in_source_order(tmp_path):
+    path = tmp_path / 'source.csv'
+    path.write_text('note,pActivity,SMILES\n"with,comma",2.1,C\nz,1.1,CC\n')
+    assert read_source(path, 'smiles', ',', True, 'pActivity') == (['C', 'CC'], [2.1, 1.1])
+    path.write_text('pActivity,smiles\nNaN,CC\n')
+    with pytest.raises(ValueError):
+        read_source(path, 'smiles', ',', True, 'pActivity')
+
+
+@pytest.mark.parametrize('objective', plan.PRETRAINING_OBJECTIVES)
+def test_worker_arguments_and_both_counts(pt, objective):
+    assert inp.hold(pt, objective) is None
+    args = pretraining.build_parser().parse_args(
+        ['logd', '--fold', '0', '--objective', objective, '--output', 'unused',
+         *inp.arguments(pt, objective)])
+    record, smiles, labels = pretraining.load_inputs(args)
+    assert len(smiles) == inp.COUNTS[inp.CORPUS[objective]]
+    if objective == 'chembl_activity':
+        assert labels.tolist() == [0.5, 1.0]
+    else:
+        assert labels is None
+    Path(args.pretraining_molecules).write_text('changed')
+    assert 'changed' in inp.hold(pt, objective)
+
+
+def test_no_legacy_fallback_and_missing_values(pt):
+    assert inp.hold({'molecule_list': 'legacy'}, 'hidden_features')
+    for key in ('further_training', 'standardize_features'):
+        assert inp.hold(dict(pt, **{key: None}), 'hidden_features')
+    activity = Path(pt['molecule_lists']['chembl'] + '.pActivity')
+    activity.write_text('1\n0.5\n')
+    assert inp.hold(pt, 'chembl_activity')
+    assert not inp.hold(pt, 'hidden_features')
+
+
+def test_restart_compares_features_and_fold():
+    pairs = [('a', 0)]
+    identity = dict(input_width=2, output_width=1, objective='chembl_activity',
+                    hidden_sizes=inp.SIZES, fold=2)
+    ckpt = dict(identity, identity=identity, state_dict={'a': 1},
+                fraction_hidden=0.15, feature_choice=pairs)
+    pretraining.check_checkpoint(ckpt, identity, 0.15, pairs)
+    with pytest.raises(ValueError):
+        pretraining.check_checkpoint(ckpt, dict(identity, fold=3), 0.15, pairs)
+    with pytest.raises(ValueError):
+        pretraining.check_checkpoint(ckpt, identity, 0.15, [('a', 1)])
+
+
+def test_result_task_fold_and_files(pt, tmp_path):
+    obj = 'chembl_activity'
+    saved = tmp_path / 'saved'
+    saved.write_text('test')
+    score = dict(scored=True, heldout_score=0.5)
+    result = dict(dataset='logd', objective=obj, fold=1, n_outer_folds=5, model='dnn',
+                  hidden_sizes=inp.SIZES, fractions_hidden=inp.FRACTIONS, result_status='ok',
+                  input_manifest=inp.manifest(inp.molecule_path(pt, obj), obj),
+                  training_options=inp.options(pt, obj), n_pretraining_molecules=2,
+                  feature_choice=str(saved), feature_choice_sha256=inp.digest(saved),
+                  per_fraction={str(f): dict(checkpoint=str(saved), checkpoint_sha256=inp.digest(saved),
+                                            fraction_hidden=f, no_further_training=score,
+                                            trained_further=score) for f in inp.FRACTIONS})
+    inp.validate_result(result, pt, 'logd', obj, 1, 5)
+    for task, fold in [('qm9', 1), ('logd', 2)]:
+        with pytest.raises(ValueError):
+            inp.validate_result(result, pt, task, obj, fold, 5)
+    saved.write_text('changed')
+    with pytest.raises(ValueError):
+        inp.validate_result(result, pt, 'logd', obj, 1, 5)
