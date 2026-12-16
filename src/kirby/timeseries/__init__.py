@@ -20,19 +20,33 @@ What is here:
   samples. `find_best_hybrid` calls it at each fold for both kinds of input, in
   place of `kirby.scaling.FeatureScaler` and the median fill inside
   `_impute_nan`, which take a 2-D matrix only.
+- `label_transform_for` and `PerFoldLabelTransform`: the transform Qlib and
+  MASTER apply to their own TRAINING labels, per day, in their own code. It has
+  no method that touches a held-out label.
 
 Features sit on the last axis of a view, so a view's width is `shape[-1]` and
 selecting features is `view[..., idx]`.
 """
 from .preprocess import (
+    LABEL_RULES,
+    LABEL_UNCHANGED,
+    MASTER_LABEL_DROP_EXTREME_THEN_CS_ZSCORE,
     MISSING_AS_IS,
     MISSING_FILLED,
     MODELS_READING_MISSING_VALUES,
     PREPROCESSING_RULES,
+    QLIB_LABEL_CS_RANK_NORM,
+    QLIB_LABEL_CS_ZSCORE,
+    QLIB_LABEL_TRANSFORMS,
+    LabelRule,
+    PerFoldLabelTransform,
     PerFoldPreprocessing,
     PreprocessingRule,
+    TrainingLabels,
     TransformedWindowedView,
     clear_stepped_panels,
+    label_rule_for,
+    label_transform_for,
     missing_policy_for_model,
     preprocessing_for,
     rule_for,
@@ -66,20 +80,31 @@ __all__ = [
     'CALENDAR_FFILL_BFILL',
     'DEFAULT_BATCH_BYTES',
     'DEFAULT_N_WALK_FORWARD_FOLDS',
+    'LABEL_RULES',
+    'LABEL_UNCHANGED',
+    'MASTER_LABEL_DROP_EXTREME_THEN_CS_ZSCORE',
     'MATERIALISE_WARN_BYTES',
     'MISSING_AS_IS',
     'MISSING_FILLED',
     'MODELS_READING_MISSING_VALUES',
     'PREPROCESSING_RULES',
     'PRESENT',
+    'QLIB_LABEL_CS_RANK_NORM',
+    'QLIB_LABEL_CS_ZSCORE',
+    'QLIB_LABEL_TRANSFORMS',
+    'LabelRule',
+    'PerFoldLabelTransform',
     'PerFoldPreprocessing',
     'PreprocessingRule',
     'SESSION_PRESENT',
+    'TrainingLabels',
     'TransformedWindowedView',
     'WINDOW_RULE_NAMES',
     'WalkForwardGroupSplit',
     'WindowedView',
     'clear_stepped_panels',
+    'label_rule_for',
+    'label_transform_for',
     'missing_policy_for_model',
     'ordered_periods',
     'preprocessing_for',

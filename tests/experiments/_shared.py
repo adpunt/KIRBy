@@ -1146,6 +1146,16 @@ def search_input_kwargs(data=None, *, dataset_name=None,
     f41's size check at the job's own memory
     (`dataset_policy.transformation_settings`). A vector row and an S or T row
     get neither key, so their call is unchanged.
+
+    With `data`, `transformation_settings` also carries `meta`, the dict the
+    per-time-step loader returns under
+    `kirby.datasets.per_time_step.LAGGED_AND_CALENDAR_INPUTS`: the panel's
+    labelled cells, the entity and time step of every sample, the panel's own
+    time axis and the delay of f41's label rule. Two rows of her per-time-step
+    table are computed from those rather than from the windows -- the lagged
+    targets and the calendar variables -- so without `data` the call still
+    works and those two rows are recorded as not built, with a reason naming
+    this function. The other six rows are unaffected either way.
     """
     if input_kind is None:
         if data is not None and data.get('input_kind') is not None:
@@ -1171,7 +1181,8 @@ def search_input_kwargs(data=None, *, dataset_name=None,
                                     transformation_settings)
         if tabular_transformation(_name):
             out['tabular_transformation'] = True
-            out['transformation_settings'] = transformation_settings(_name)
+            out['transformation_settings'] = transformation_settings(
+                _name, data=data)
     return out
 
 

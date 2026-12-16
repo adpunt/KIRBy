@@ -1857,15 +1857,22 @@ def tabular_transformation_views(view, *, input_kind: str,
     The two per-time-step rows that read a label or a date -- the lagged
     targets and the calendar variables -- need the panel's own labelled times
     and time axis, so they are built only when `meta` carries them. `meta` is
-    the dataset loader's own, and the keys read are 'panel', 'n_lags',
-    'n_entities', 'labelled_entity', 'labelled_time_step', 'labelled_value',
-    'query_entity', 'query_time_step', 'label_horizon', 'rank', 'time_begin',
-    'time_end' for the lagged targets, and 'time_of_time_step' with
-    'time_step' for the calendar variables.
+    the dict the per-time-step loader returns under
+    `kirby.datasets.per_time_step.LAGGED_AND_CALENDAR_INPUTS`, which
+    `tests/experiments/dataset_policy.transformation_settings` puts into
+    `transformation_settings['meta']` when it is given the loaded dataset. The
+    keys read are 'panel', 'n_lags', 'n_entities', 'labelled_entity',
+    'labelled_time_step', 'labelled_value', 'query_entity', 'query_time_step',
+    'label_horizon', 'rank', 'time_begin', 'time_end' for the lagged targets,
+    and 'time_of_time_step' with 'time_step' for the calendar variables. The
+    entity and time step arrays are in the order the whole dataset's samples
+    sit in, and `train_idx` and `val_idx` index that same order.
 
     A view that cannot be built at all -- the calendar variables of FI-2010,
-    which she gives none -- is appended to `failures` as (name, reason) and
-    left out, so the run goes on with the other views.
+    which she gives none, and of LOBench, whose time axis holds no date -- is
+    appended to `failures` as (name, reason) and left out, so the run goes on
+    with the other views. An empty `meta` is a reason of its own, and the
+    message says which caller did not carry the two rows' inputs.
 
     `transformations` is None for every row of her table for that kind of
     input, or a list of row names. Any row can be named, the per-time-step
@@ -1930,7 +1937,6 @@ def tabular_transformation_views(view, *, input_kind: str,
             transformations=_window_rows, n_jobs=n_jobs, task_type=task_type,
             prepare=prepare, feature_names=feature_names, verbose=verbose))
 
-    _panel = meta.get('panel') or meta.get('dataset') or ''
     _builders = {LAGGED_TARGET_VIEW_NAME: _build_lagged_target_view,
                  CALENDAR_VIEW_NAME: _build_calendar_view}
     for _name in _label_and_date_rows:
@@ -1941,24 +1947,44 @@ def tabular_transformation_views(view, *, input_kind: str,
             if failures is not None:
                 failures.append((_name, f'{type(exc).__name__}: {exc}'))
             continue
-        if built is not None:
-            out[built.name] = built
-        elif failures is not None:
-            failures.append(
-                (_name, f'{_name}: the loader of {_panel or "this panel"} '
-                        f'recorded none of what this view is computed from, '
-                        f'so it was not built'))
+        out[built.name] = built
     return out
+
+
+def _no_meta_reason(name: str, holds: str) -> str:
+    """Why a row is absent when no loaded dataset reached the search."""
+    return (
+        f'{name}: {holds} did not reach the search, so this row of her table '
+        f'was not built. The loader returns them in its result dict under '
+        f'"lagged_and_calendar_inputs" and '
+        f'tests/experiments/dataset_policy.transformation_settings passes that '
+        f'dict on as `meta`, but only when it is given the loaded dataset: '
+        f'called with a dataset name alone it has nothing to read them from.')
 
 
 def _build_lagged_target_view(meta, max_feature_matrix_gb):
     """Her lagged-target view, when the loader recorded what it reads."""
-    from .timeseries.transform_lagged import lagged_target_view
+    from .timeseries.transform_base import TransformationNotAvailable
+    from .timeseries.transform_lagged import (LAGGED_TARGET_VIEW_NAME,
+                                              lagged_target_view)
     needed = ('panel', 'n_lags', 'n_entities', 'labelled_entity',
               'labelled_time_step', 'labelled_value', 'query_entity',
               'query_time_step')
-    if any(meta.get(k) is None for k in needed):
-        return None
+    if not meta:
+        raise TransformationNotAvailable(
+            _no_meta_reason(LAGGED_TARGET_VIEW_NAME,
+                            'the panel\'s labelled cells and the entity and '
+                            'time step of every sample'),
+            view_name=LAGGED_TARGET_VIEW_NAME, kind=LAGGED_TARGET_VIEW_NAME,
+            reason='no_meta', n_features=0, gigabytes=0.0)
+    _missing = [k for k in needed if meta.get(k) is None]
+    if _missing:
+        raise TransformationNotAvailable(
+            f'{LAGGED_TARGET_VIEW_NAME}: the loader of '
+            f'{meta.get("panel") or "this panel"} recorded no '
+            f'{", ".join(_missing)}, so this row of her table was not built',
+            view_name=LAGGED_TARGET_VIEW_NAME, kind=LAGGED_TARGET_VIEW_NAME,
+            reason='incomplete_meta', n_features=0, gigabytes=0.0)
     return lagged_target_view(
         panel=meta['panel'], n_lags=int(meta['n_lags']),
         n_entities=int(meta['n_entities']),
@@ -1974,9 +2000,24 @@ def _build_lagged_target_view(meta, max_feature_matrix_gb):
 
 def _build_calendar_view(meta, max_feature_matrix_gb):
     """Her calendar view, when the panel has a date axis and she gives it one."""
-    from .timeseries.transform_calendar import calendar_view
-    if meta.get('panel') is None or meta.get('time_step') is None:
-        return None
+    from .timeseries.transform_base import TransformationNotAvailable
+    from .timeseries.transform_calendar import (CALENDAR_VIEW_NAME,
+                                                calendar_view)
+    if not meta:
+        raise TransformationNotAvailable(
+            _no_meta_reason(CALENDAR_VIEW_NAME,
+                            'the panel\'s own time axis and the time step of '
+                            'every sample'),
+            view_name=CALENDAR_VIEW_NAME, kind=CALENDAR_VIEW_NAME,
+            reason='no_meta', n_features=0, gigabytes=0.0)
+    _missing = [k for k in ('panel', 'time_step') if meta.get(k) is None]
+    if _missing:
+        raise TransformationNotAvailable(
+            f'{CALENDAR_VIEW_NAME}: the loader of '
+            f'{meta.get("panel") or "this panel"} recorded no '
+            f'{", ".join(_missing)}, so this row of her table was not built',
+            view_name=CALENDAR_VIEW_NAME, kind=CALENDAR_VIEW_NAME,
+            reason='incomplete_meta', n_features=0, gigabytes=0.0)
     return calendar_view(
         panel=meta['panel'], time_of_time_step=meta.get('time_of_time_step'),
         time_step=meta['time_step'],

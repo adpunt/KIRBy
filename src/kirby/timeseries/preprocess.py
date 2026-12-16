@@ -78,6 +78,14 @@ ONE SETTING IS NOT DECIDED: LOBENCH
 See `LOBENCH_SOURCE_SCALING` below. `preprocessing_for('lobench')` refuses to
 build an object until the argument is given a value, so LOBench cannot run under
 either reading by accident.
+
+THE TRAINING LABELS OF QLIB AND MASTER, in the last section of this file.
+Both sources transform their training labels per day in their own code, and
+neither label file holds a transformed label. `label_transform_for(<dataset>)`
+gives the object; `training_labels(labels, periods, train_idx)` is the only
+entry point it has, so a held-out block's labels cannot pass through it. Which
+of Qlib's two transforms it takes is an argument with no default, because
+Qlib's own benchmark runs both.
 """
 import hashlib
 import warnings
@@ -89,18 +97,35 @@ import numpy as np
 from .windowed_view import WindowedView
 
 __all__ = [
+    'LABEL_RULES',
+    'LABEL_TRANSFORM_NAMES',
+    'LABEL_UNCHANGED',
     'LOBENCH_KEEP_SOURCE_SCALING',
     'LOBENCH_SOURCE_SCALING',
     'LOBENCH_UNDO_AND_REFIT_PER_FOLD',
+    'MASTER_DROP_EXTREME_SHARE',
+    'MASTER_LABEL_DROP_EXTREME_THEN_CS_ZSCORE',
     'MISSING_AS_IS',
     'MISSING_FILLED',
     'MODELS_READING_MISSING_VALUES',
     'PREPROCESSING_RULES',
+    'QLIB_LABEL_CS_RANK_NORM',
+    'QLIB_LABEL_CS_ZSCORE',
+    'QLIB_LABEL_TRANSFORMS',
+    'LabelRule',
+    'PerFoldLabelTransform',
     'PerFoldPreprocessing',
     'PreprocessingRule',
+    'TrainingLabels',
     'TransformedWindowedView',
     'clear_stepped_panels',
+    'cs_rank_norm_per_day',
+    'cs_zscore_per_day',
     'gs25_rank_to_normal_score',
+    'label_rule_for',
+    'label_transform_for',
+    'master_drop_extreme_per_day',
+    'master_drop_extreme_then_cs_zscore_per_day',
     'missing_policy_for_model',
     'preprocessing_for',
     'rule_for',
@@ -1377,3 +1402,499 @@ class TransformedWindowedView(WindowedView):
                 f'dataset={self._prep.dataset!r}, '
                 f'scaling={self._prep.rule.scaling!r}, '
                 f'missing={self._missing!r})')
+
+
+# ── the training-label transform each source applies, ported from its code ────
+#
+# TWO OF THE SIX PANELS TRANSFORM THEIR TRAINING LABELS IN THEIR OWN CODE, and
+# the label files under grid_t_data hold raw labels. Both transforms are per
+# day, over the cross-section of stocks of that day, and both run during
+# training only: the held-out labels are left on the source's own scale,
+# because that is the scale the metric is computed on.
+#
+# QLIB. Its benchmark configuration files apply one of TWO label transforms,
+# and which one depends on the model family, not on the dataset:
+#
+#   examples/benchmarks/LightGBM/workflow_config_lightgbm_Alpha158.yaml and the
+#   XGBoost, CatBoost, DoubleEnsemble and TFT ones name no learn_processors, so
+#   Alpha158 takes its own defaults, qlib/contrib/data/handler.py:37-40:
+#       _DEFAULT_LEARN_PROCESSORS = [
+#           {"class": "DropnaLabel"},
+#           {"class": "CSZScoreNorm", "kwargs": {"fields_group": "label"}},
+#       ]
+#
+#   LSTM_workflow_config_lstm_Alpha158.yaml:27-31, and the GRU, ALSTM, GATs,
+#   Localformer, TCN, Transformer, TRA, Linear and TabNet ones:
+#       learn_processors:
+#           - class: DropnaLabel
+#           - class: CSRankNorm
+#             kwargs:
+#                 fields_group: label
+#
+#   MLP_workflow_config_mlp_Alpha158.yaml:22-34 goes back to CSZScoreNorm.
+#
+# So Qlib's own code and configuration do not pick one: 6 of its 15 Alpha158
+# yamls z-score the training labels per day and 9 rank-normalise them, and
+# KIRBy's model list does not divide the way Qlib's yamls do. Adelaide has not
+# written a value. `QLIB_LABEL_TRANSFORMS` holds both and
+# `label_rule_for('qlib_csi300_alpha158')` refuses to build a rule until the
+# argument is given a value, as `rule_for` does for LOBench.
+#
+# MASTER. One transform, in MASTER's own training loop, base_model.py:110-112:
+#       mask, label = drop_extreme(label)
+#       feature = feature[mask, :, :]
+#       label = zscore(label) # CSZscoreNorm
+# `drop_extreme` is base_model.py:19-26 and `zscore` base_model.py:16-17. One
+# batch is one day (`DailyBatchSamplerRandom`, base_model.py:32-40), and
+# base_model.py's own `predict` (lines 186-199) hands the label to `calc_ic`
+# untouched, which is where "training only" comes from.
+
+# The two Qlib transforms, and the one MASTER transform.
+QLIB_LABEL_CS_ZSCORE = 'cs_zscore_per_day'
+QLIB_LABEL_CS_RANK_NORM = 'cs_rank_norm_per_day'
+QLIB_LABEL_TRANSFORMS = (QLIB_LABEL_CS_ZSCORE, QLIB_LABEL_CS_RANK_NORM)
+MASTER_LABEL_DROP_EXTREME_THEN_CS_ZSCORE = 'drop_extreme_then_cs_zscore_per_day'
+# What every other panel and every per-series dataset does to its labels.
+LABEL_UNCHANGED = 'unchanged'
+
+LABEL_TRANSFORM_NAMES = (LABEL_UNCHANGED, QLIB_LABEL_CS_ZSCORE,
+                         QLIB_LABEL_CS_RANK_NORM,
+                         MASTER_LABEL_DROP_EXTREME_THEN_CS_ZSCORE)
+
+# The share of a day's labels `drop_extreme` takes off each end, MASTER's
+# base_model.py:22, verbatim: `percent_2_5 = int(0.025*N)`.
+MASTER_DROP_EXTREME_SHARE = 0.025
+
+
+def _period_blocks(periods, index):
+    """The positions of `index`, grouped by the period each one carries.
+
+    `periods` is one period per SAMPLE, the array the walk-forward splitter is
+    given as `groups` (`walk_forward.WalkForwardGroupSplit.split`), so the day
+    a label is normalised within is the day the splitter splits on and not a
+    second notion of a day. Yields (period value, positions into `index`).
+    """
+    group = np.asarray(periods)[index]
+    if group.shape[0] == 0:
+        return
+    order = np.argsort(group, kind='stable')
+    sorted_group = group[order]
+    starts = np.flatnonzero(np.concatenate(
+        ([True], sorted_group[1:] != sorted_group[:-1])))
+    stops = np.concatenate((starts[1:], [sorted_group.shape[0]]))
+    for start, stop in zip(starts, stops):
+        yield sorted_group[start], order[start:stop]
+
+
+def cs_zscore_per_day(labels, periods) -> np.ndarray:
+    """Qlib's `CSZScoreNorm(fields_group='label')`, one day at a time.
+
+    Ported from pyqlib 0.9.7 `qlib/data/dataset/processor.py:300-323`:
+
+        df[cols] = df[cols].groupby("datetime", group_keys=False).apply(
+            self.zscore_func)
+
+    whose `zscore_func` is `qlib/utils/data.py:34-35`, verbatim:
+
+        def zscore(x: Union[pd.Series, pd.DataFrame]):
+            return (x - x.mean()).div(x.std())
+
+    pandas' `mean` and `std` skip a NaN and its `std` divides by n-1, so the
+    mean and the SD here are over the finite labels of that day with ddof=1, a
+    NaN label stays NaN, and a day whose labels are all one value comes back
+    0/0, which is NaN, as it does in pandas.
+    """
+    out = np.asarray(labels, dtype=np.float64).copy()
+    index = np.arange(out.shape[0])
+    for _, rows in _period_blocks(periods, index):
+        values = out[rows]
+        finite = np.isfinite(values)
+        if not finite.any():
+            continue
+        kept = values[finite]
+        mean = kept.mean()
+        sd = kept.std(ddof=1) if kept.size > 1 else np.nan
+        with np.errstate(invalid='ignore', divide='ignore'):
+            out[rows] = (values - mean) / sd
+    return out
+
+
+def cs_rank_norm_per_day(labels, periods) -> np.ndarray:
+    """Qlib's `CSRankNorm(fields_group='label')`, one day at a time.
+
+    Ported from pyqlib 0.9.7 `qlib/data/dataset/processor.py:352-360`,
+    verbatim:
+
+        cols = get_group_columns(df, self.fields_group)
+        t = df[cols].groupby("datetime", group_keys=False).rank(pct=True)
+        t -= 0.5
+        t *= 3.46  # NOTE: towards unit std
+        df[cols] = t
+
+    `rank(pct=True)` gives each label its average rank among that day's finite
+    labels divided by how many finite labels the day has, ties sharing the
+    average rank, and leaves a NaN as NaN. The 0.5 and the 3.46 are the
+    source's own constants, its comment calling 3.46 "towards unit std".
+    """
+    from scipy.stats import rankdata
+
+    out = np.asarray(labels, dtype=np.float64).copy()
+    index = np.arange(out.shape[0])
+    for _, rows in _period_blocks(periods, index):
+        values = out[rows]
+        finite = np.isfinite(values)
+        if not finite.any():
+            continue
+        ranks = rankdata(values[finite], method='average')
+        out[rows] = np.nan
+        out[rows[finite]] = ranks / float(finite.sum())
+    out -= 0.5
+    out *= 3.46
+    return out
+
+
+def master_drop_extreme_per_day(labels, periods) -> np.ndarray:
+    """MASTER's `drop_extreme`, one day at a time: which labels survive.
+
+    Ported from MASTER's `base_model.py:19-26`, verbatim:
+
+        def drop_extreme(x):
+            sorted_tensor, indices = x.sort()
+            N = x.shape[0]
+            percent_2_5 = int(0.025*N)
+            # Exclude top 2.5% and bottom 2.5% values
+            filtered_indices = indices[percent_2_5:-percent_2_5]
+            mask = torch.zeros_like(x, device=x.device, dtype=torch.bool)
+            mask[filtered_indices] = True
+            return mask, x[mask]
+
+    `x` is one batch, and one batch is one day
+    (`DailyBatchSamplerRandom`, base_model.py:32-40), so N is how many stocks
+    that day holds.
+
+    HOW CLOSE THE PORT IS TO THE SOURCE, measured 2026-12-16 by running the
+    source's own six lines under torch against this function on 50 days of 40
+    to 400 labels, ties and NaNs included: the same number of labels is kept
+    every time, and the same multiset of finite labels. The POSITIONS can
+    differ, in two places and only there, because `torch.sort` is called
+    without `stable=True`, so the source's own choice among equal elements is
+    not reproducible by anything: where the cut falls between two labels of the
+    same value, the source and this port drop a different one of the two, and
+    `torch.sort` and `np.argsort` order the NaNs of the dropped top end
+    differently. Both drop the same values, and a surviving NaN label is
+    counted in no statistic (MASTER's own loss masks it, base_model.py:86).
+
+    TWO THINGS THE SOURCE'S OWN SLICE DOES, kept here because they are what the
+    published code does:
+      - a day of fewer than 40 labels has `int(0.025*N) == 0`, and
+        `indices[0:-0]` is the EMPTY slice, so every label of that day is
+        dropped. Checked against the source on a day of 4 labels: it keeps 0 of
+        the 4, and so does this. MASTER never meets it, because one CSI300 day
+        holds about 300 stocks, and `PerFoldLabelTransform.training_labels`
+        counts the days it empties.
+      - a NaN label sits in the dropped top end as far as the count of NaNs
+        reaches, and any NaN past that survives the drop, which is why the
+        z-score that follows skips a NaN.
+    """
+    labels = np.asarray(labels, dtype=np.float64)
+    mask = np.zeros(labels.shape[0], dtype=bool)
+    index = np.arange(labels.shape[0])
+    for _, rows in _period_blocks(periods, index):
+        values = labels[rows]
+        n = int(values.shape[0])
+        cut = int(MASTER_DROP_EXTREME_SHARE * n)
+        order = np.argsort(values, kind='stable')
+        keep = order[cut:-cut] if cut else order[0:0]
+        mask[rows[keep]] = True
+    return mask
+
+
+def master_drop_extreme_then_cs_zscore_per_day(labels, periods):
+    """MASTER's two label lines, `base_model.py:110-112`, verbatim:
+
+        mask, label = drop_extreme(label)
+        feature = feature[mask, :, :]
+        label = zscore(label) # CSZscoreNorm
+
+    So the day's 2.5% largest and 2.5% smallest labels are dropped, the samples
+    carrying them go with them (`feature = feature[mask, :, :]`), and the
+    z-score is over the labels that survived, within that same day. `zscore` is
+    `base_model.py:16-17`, `(x - x.mean()).div(x.std())`, the same two lines as
+    Qlib's, over a pandas Series, so ddof=1 and NaN-skipping again.
+
+    Returns `(mask, transformed)`: the surviving positions, and the z-scored
+    labels at those positions.
+    """
+    labels = np.asarray(labels, dtype=np.float64)
+    mask = master_drop_extreme_per_day(labels, periods)
+    kept = np.flatnonzero(mask)
+    transformed = cs_zscore_per_day(labels[kept], np.asarray(periods)[kept])
+    return mask, transformed
+
+
+# ── one label rule per dataset ───────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class LabelRule:
+    """What one dataset's source does to its TRAINING labels.
+
+    name        the panel or per-series dataset the rule belongs to
+    transform   one of `LABEL_TRANSFORM_NAMES`
+    source      the source's own code, quoted, and where it was read
+    """
+
+    name: str
+    transform: str
+    source: str
+
+    @property
+    def drops_samples(self) -> bool:
+        """Whether the transform takes training samples away with the labels."""
+        return self.transform == MASTER_LABEL_DROP_EXTREME_THEN_CS_ZSCORE
+
+
+_LABEL_UNCHANGED_SOURCE = (
+    'no label transform in the source: the stored labels go to the model as '
+    'they are.')
+
+# One rule per panel and per per-series dataset, keyed as PREPROCESSING_RULES
+# is. Qlib is not here: its rule needs the argument that picks between its two
+# transforms, so `label_rule_for` builds it, as it builds LOBench's.
+LABEL_RULES: Dict[str, LabelRule] = {
+    'lsst': LabelRule('lsst', LABEL_UNCHANGED, _LABEL_UNCHANGED_SOURCE),
+    'ucr_crop': LabelRule('ucr_crop', LABEL_UNCHANGED,
+                          _LABEL_UNCHANGED_SOURCE),
+    'beans_bats': LabelRule('beans_bats', LABEL_UNCHANGED,
+                            _LABEL_UNCHANGED_SOURCE),
+    'robo6': LabelRule('robo6', LABEL_UNCHANGED, _LABEL_UNCHANGED_SOURCE),
+    'speck': LabelRule('speck', LABEL_UNCHANGED, _LABEL_UNCHANGED_SOURCE),
+    'fi2010': LabelRule('fi2010', LABEL_UNCHANGED, _LABEL_UNCHANGED_SOURCE),
+    'lobench': LabelRule('lobench', LABEL_UNCHANGED, _LABEL_UNCHANGED_SOURCE),
+    'corporate_bonds': LabelRule('corporate_bonds', LABEL_UNCHANGED,
+                                 _LABEL_UNCHANGED_SOURCE),
+    'option_panel': LabelRule('option_panel', LABEL_UNCHANGED,
+                              _LABEL_UNCHANGED_SOURCE),
+    'master_last_day': LabelRule(
+        'master_last_day', MASTER_LABEL_DROP_EXTREME_THEN_CS_ZSCORE,
+        source=(
+            'MASTER base_model.py:110-112, inside train_epoch, verbatim: '
+            '"mask, label = drop_extreme(label)" / '
+            '"feature = feature[mask, :, :]" / '
+            '"label = zscore(label) # CSZscoreNorm". drop_extreme is '
+            'base_model.py:19-26 ("percent_2_5 = int(0.025*N)", '
+            '"filtered_indices = indices[percent_2_5:-percent_2_5]") and '
+            'zscore is base_model.py:16-17 ("(x - x.mean()).div(x.std())"). '
+            'One batch is one day (DailyBatchSamplerRandom, '
+            'base_model.py:32-40). base_model.py predict (lines 186-199) hands '
+            'the label to calc_ic untouched, so the transform is training '
+            'only. grid_t_data/master/last_day/meta.json '
+            'label_preprocessing_in_MASTER_code says the same and adds "y.npy '
+            'holds raw labels".')),
+}
+
+
+def _qlib_label_rule(transform: str) -> LabelRule:
+    """Qlib's label rule under one of its two transforms."""
+    if transform not in QLIB_LABEL_TRANSFORMS:
+        raise ValueError(
+            'qlib_csi300_alpha158 needs qlib_label_transform='
+            f'{QLIB_LABEL_CS_ZSCORE!r} or {QLIB_LABEL_CS_RANK_NORM!r}, not '
+            f'{transform!r}.')
+    if transform == QLIB_LABEL_CS_ZSCORE:
+        quote = (
+            'CSZScoreNorm(fields_group="label"), which pyqlib 0.9.7 '
+            'contrib/data/handler.py:37-40 gives Alpha158 as its own default '
+            'and which the LightGBM, XGBoost, CatBoost, DoubleEnsemble, TFT '
+            'and MLP Alpha158 yamls therefore run. The code is '
+            'qlib/data/dataset/processor.py:300-323, grouping by "datetime" '
+            'and applying qlib/utils/data.py:34-35, "(x - x.mean()).div('
+            'x.std())".')
+    else:
+        quote = (
+            'CSRankNorm(fields_group="label"), named in the learn_processors '
+            'of the LSTM, GRU, ALSTM, GATs, Localformer, TCN, Transformer, '
+            'TRA, Linear and TabNet Alpha158 yamls (for example '
+            'LSTM_workflow_config_lstm_Alpha158.yaml:27-31). The code is '
+            'qlib/data/dataset/processor.py:352-360: '
+            '"t = df[cols].groupby(\'datetime\', group_keys=False).rank('
+            'pct=True)" / "t -= 0.5" / "t *= 3.46".')
+    return LabelRule(
+        name='qlib_csi300_alpha158', transform=transform,
+        source=(
+            quote + ' Both transforms are in the published benchmark and the '
+            'source picks between them by model family, not by dataset: 6 of '
+            'the 15 Alpha158 yamls z-score and 9 rank-normalise. '
+            'grid_t_data/qlib_csi300_alpha158/meta.json '
+            'processors_by_source records the same split, and '
+            'build.py stores the label raw ("Features and label are stored '
+            'RAW (no processors)").'))
+
+
+def label_rule_for(dataset: str, *, qlib_label_transform: Optional[str] = None
+                   ) -> LabelRule:
+    """The training-label rule of one dataset entry, panel or dataset.
+
+    `qlib_label_transform` is Qlib's only, and it has NO DEFAULT: Qlib's own
+    benchmark runs both of its transforms, so nothing in the source picks one.
+    """
+    key = _rule_key(dataset)
+    if key == 'qlib_csi300_alpha158':
+        if qlib_label_transform is None:
+            raise ValueError(
+                f'{dataset!r} needs qlib_label_transform, and there is no '
+                f'default. Qlib transforms its TRAINING labels per day and its '
+                f'own benchmark does it two ways: '
+                f'{QLIB_LABEL_CS_ZSCORE!r} is CSZScoreNorm, Alpha158\'s own '
+                f'default (contrib/data/handler.py:37-40), which the LightGBM, '
+                f'XGBoost, CatBoost, DoubleEnsemble, TFT and MLP yamls run; '
+                f'{QLIB_LABEL_CS_RANK_NORM!r} is CSRankNorm, which the LSTM, '
+                f'GRU, ALSTM, GATs, Localformer, TCN, Transformer, TRA, Linear '
+                f'and TabNet yamls run. Which one Qlib takes here is not '
+                f'written in her documents and is not settled by the source, '
+                f'so it is an argument with no default.')
+        return _qlib_label_rule(qlib_label_transform)
+    if qlib_label_transform is not None:
+        raise ValueError(
+            f'qlib_label_transform is Qlib\'s only, and {dataset!r} is not '
+            f'Qlib')
+    return LABEL_RULES[key]
+
+
+def label_transform_for(dataset: str, *,
+                        qlib_label_transform: Optional[str] = None
+                        ) -> 'PerFoldLabelTransform':
+    """The training-label transform of one dataset entry, ready for a fold."""
+    return PerFoldLabelTransform(
+        label_rule_for(dataset, qlib_label_transform=qlib_label_transform),
+        dataset=str(dataset))
+
+
+@dataclass(frozen=True)
+class TrainingLabels:
+    """One fold's TRAINING labels after the source's own transform.
+
+    index       the positions, in the dataset's own sample numbering, of the
+                training samples that survive. MASTER's drop takes samples
+                away, so this can be shorter than the `train_idx` it was given,
+                and the caller indexes its training view with it.
+    labels      one transformed label per position in `index`, in that order.
+    n_given     how many training samples the fold handed in.
+    n_days      how many distinct periods those training samples cover.
+    n_days_emptied  how many of those days came back with no surviving sample.
+    transform   the rule's transform name.
+    """
+
+    index: np.ndarray
+    labels: np.ndarray
+    n_given: int
+    n_days: int
+    n_days_emptied: int
+    transform: str
+
+    @property
+    def n_dropped(self) -> int:
+        return int(self.n_given - self.index.shape[0])
+
+
+class PerFoldLabelTransform:
+    """One dataset's training-label rule, applied to one fold.
+
+    THERE IS NO METHOD HERE THAT TRANSFORMS A HELD-OUT LABEL. `training_labels`
+    is the only entry point, it takes the fold's training positions, and it
+    gives back the training positions that survive and their transformed
+    labels. A held-out block's labels are never passed through this object at
+    all, which is what keeps the metric on the source's own scale: both sources
+    do the same -- MASTER's `predict` (base_model.py:186-199) hands the label
+    to `calc_ic` untouched, and Qlib's label processors sit in
+    `learn_processors`, the list `DataHandlerLP` applies to the LEARNING copy
+    of the data only, not to the inference copy the prediction is scored on.
+    """
+
+    def __init__(self, rule: LabelRule, *, dataset: Optional[str] = None):
+        self.rule = rule
+        self.dataset = dataset or rule.name
+
+    def __repr__(self) -> str:
+        return (f'PerFoldLabelTransform(dataset={self.dataset!r}, '
+                f'transform={self.rule.transform!r})')
+
+    @property
+    def transforms_anything(self) -> bool:
+        return self.rule.transform != LABEL_UNCHANGED
+
+    def training_labels(self, labels, periods=None, train_idx=None
+                        ) -> TrainingLabels:
+        """The transformed TRAINING labels of one fold, and which samples keep.
+
+        Arguments
+        ---------
+        labels : the dataset's stored label of every sample, as the loader
+            returns it.
+        periods : the period of every sample -- the SAME array the walk-forward
+            splitter is given as `groups`. Both transforms are per day, and
+            this is where the day comes from, so a rule that transforms
+            anything refuses to run without it.
+        train_idx : the positions of this fold's training samples. None means
+            every sample, which is what a run with no held-out samples asks
+            for.
+        """
+        y = np.asarray(labels)
+        if y.ndim != 1:
+            raise ValueError(
+                f'{self.dataset}: training_labels takes one label per sample, '
+                f'not shape {y.shape}')
+        index = (np.arange(y.shape[0], dtype=np.int64) if train_idx is None
+                 else np.asarray(train_idx, dtype=np.int64))
+        if not self.transforms_anything:
+            return TrainingLabels(index=index, labels=y[index].copy(),
+                                  n_given=int(index.shape[0]),
+                                  n_days=0, n_days_emptied=0,
+                                  transform=self.rule.transform)
+        if periods is None:
+            raise ValueError(
+                f'{self.dataset}: its source transforms the training labels '
+                f'per day ({self.rule.transform}), so the period of every '
+                f'sample is needed -- the same array the walk-forward splitter '
+                f'is given as groups')
+        periods = np.asarray(periods)
+        if periods.shape[0] != y.shape[0]:
+            raise ValueError(
+                f'{self.dataset}: {y.shape[0]} labels and '
+                f'{periods.shape[0]} periods')
+        train_periods = periods[index]
+        n_days = int(np.unique(train_periods).shape[0])
+        train_y = y[index].astype(np.float64)
+        if self.rule.transform == QLIB_LABEL_CS_ZSCORE:
+            out, keep = cs_zscore_per_day(train_y, train_periods), None
+        elif self.rule.transform == QLIB_LABEL_CS_RANK_NORM:
+            out, keep = cs_rank_norm_per_day(train_y, train_periods), None
+        elif self.rule.transform == MASTER_LABEL_DROP_EXTREME_THEN_CS_ZSCORE:
+            keep, out = master_drop_extreme_then_cs_zscore_per_day(
+                train_y, train_periods)
+        else:                                 # pragma: no cover - guarded
+            raise RuntimeError(
+                f'{self.dataset}: no label transform named '
+                f'{self.rule.transform!r}')
+        if keep is None:
+            kept_index = index
+            emptied = 0
+        else:
+            kept_index = index[keep]
+            emptied = n_days - int(np.unique(periods[kept_index]).shape[0])
+        return TrainingLabels(index=kept_index,
+                              labels=np.asarray(out, dtype=np.float64),
+                              n_given=int(index.shape[0]), n_days=n_days,
+                              n_days_emptied=int(emptied),
+                              transform=self.rule.transform)
+
+    def record(self) -> dict:
+        """What this rule is, in one dict, for the run's record."""
+        return {
+            'dataset': self.dataset,
+            'rule': self.rule.name,
+            'label_transform': self.rule.transform,
+            'drops_training_samples': self.rule.drops_samples,
+            'held_out_labels_transformed': False,
+            'source': self.rule.source,
+        }

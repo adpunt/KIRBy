@@ -31,7 +31,8 @@ included, and so has the activity-gap side. This is recorded in
 **What the code should do.** `definition_scope` in
 `tests/experiments/cliffs/CLIFF_SETTINGS.json` is `["per_fold"]` and stays that way. The
 `whole_dataset` value stays in `_candidates` and stays runnable, because her thesis runs used it and
-rows carry `similarity_used_labels` and `definition_scope` so the two can be told apart. No Paper 3
+rows carry `similarity_used_labels` and `scope` -- that spelling, not `definition_scope`, which is
+the setting's name -- so the two can be told apart. No Paper 3
 unit runs `whole_dataset`.
 
 **Checked 2026-12-16:** the setting file already holds `["per_fold"]`. Confirm no Paper 3 unit
@@ -41,12 +42,14 @@ overrides it.
 
 Her words: "include it, all 30".
 
-**What the code should do.** `moleculeace_agreement.py` runs every one of the 30 targets. 15 of the
-30 have a `sim_<target>.npz` under `/Volumes/seagate/moleculeace_reps/`; the other 15 are built by
-`tests/experiments/similarity_metrics/build_moleculeace.py` from the 30 CSVs at
-`/Volumes/seagate/moleculeace_benchmark/`. Those 15 hold 22,901 molecules in all, about 25 minutes
-scaled by molecule count from 40.25 seconds at 615 molecules, and more on the largest targets
-because the stored Tanimoto matrix grows with the square of the molecule count.
+**What the code should do.** `moleculeace_agreement.py` runs every one of the 30 targets.
+
+**Re-checked 2026-12-16: all 30 `sim_<target>.npz` files now exist** under
+`/Volumes/seagate/moleculeace_reps/`. Only 15 did earlier that day;
+`tests/experiments/similarity_metrics/build_moleculeace.py` was run over the 30 CSVs at
+`/Volumes/seagate/moleculeace_benchmark/` and built all 30 with no failures, in about 35 minutes.
+The targets run 615 to 3,657 molecules, 48,714 in all. No target is now refused for a missing
+representation file.
 
 **If the code runs 15 targets, that is the fault to fix.** It is not blocked by
 `decided_grid.json`; an earlier claim that it was is wrong.
@@ -93,17 +96,23 @@ chat? that's just implementation".
 **This is implementation, not a question.** Do not measure the cost first and report back; install
 it, build the lists, run it. Her sentence above says so.
 
-**⛔ The code names the dropped six and must change.** `definition_agreement.py` names
-`('graphcliff', 'semimol', 'foundation_model_2025')` and reads a per-molecule flag from
+**⛔ CORRECTION, 2026-12-16. An earlier version of this entry said the code still names the three
+dropped models. It does not.** `definition_agreement.EXTERNAL_SOURCES` is `()`, emptied by the
+implementation commit `ab60be32`; it held `('graphcliff', 'semimol', 'foundation_model_2025')` when
+the cliffs category was first written in `4a5f49f9`. Those three names now survive only as an
+example inside a docstring. **Nothing has to be removed.**
+
+**What does still have to change** is what the comparison reads. `definition_agreement.py` reads a
+per-molecule flag from
 `/Volumes/seagate/external_cliff_flags/<source>__<dataset>.json`, matched by SMILES and never by
-molecule order. Checked 2026-12-16: that folder does not exist and no flag file exists for any of
-the three. Those three names are now dropped, so that list is wrong on two counts -- it names
-methods she has cut, and it expects a per-molecule flag that none of them produces. Replace the
-three names with the two she kept, and change what is read: Dablander and Cuccarese label a pair,
+molecule order. Checked 2026-12-16: that folder does not exist, so no flag file exists for
+any source. The format it expects is a per-molecule flag, and neither of the two she kept produces
+one: Dablander and Cuccarese label a pair,
 not a molecule, so the comparison reads pair labels and the per-molecule flag path does not apply
 to them. How a pair label is compared against her own per-molecule definitions is a code question,
 and the answer is not to collapse one into the other silently -- if it cannot be done without a
-choice that changes a number, say so and stop.
+choice that changes a number, say so and stop. Put Dablander 2023 and Cuccarese 2026 into
+`EXTERNAL_SOURCES`, which is empty today.
 
 
 ### A7. The 30 MoleculeACE targets are searched with svm and rf
@@ -182,8 +191,9 @@ registry models and both training scopes.
 
 1. How many of the 30 targets were refused. `_load_target` refuses a target with no
    `sim_<target>.npz`, with a message naming `build_moleculeace.py`, and the sweep carries on.
-   `/Volumes/seagate/moleculeace_reps` held 15 of the 30 on 2026-12-16, so up to 15 refusals are
-   expected. Report the number and the names, do not rebuild anything.
+   **Re-checked 2026-12-16: all 30 files now exist, so no refusal is expected.** The sweep was
+   started earlier that day, when only 15 did, so its own run may still show up to 15 refusals.
+   Report the number and the names; nothing needs rebuilding.
 2. Whether it finished inside the 11:59:00 wall clock. Its rows are appended to
    `cliff_classifier_sweep.partial.jsonl` in the output directory as they are produced, and
    `cliff_run_progress.py` reads that file, so a session that was cut off can be resumed rather than
@@ -214,7 +224,8 @@ narrow it further, and do not treat it as decided.
 ### C1. Which representations the cliff work uses
 
 `representations` in `CLIFF_SETTINGS.json` currently holds seven: `base_1`, `base_2`, `ecfp4`,
-`hybrid_bits__similarity`, `hybrid_counts`, `hybrid__distance1`, `hybrid`. Her TBD2 set is two base
+`hybrid_bits`, `hybrid_counts`, `hybrid__distance1`, `hybrid`. (It read `hybrid_bits__similarity`
+until 2026-12-16; see the name check in A5.) Her TBD2 set is two base
 representations, ecfp4 and five hybrids, and `PAPER_3_OUTLINE.md:202` calls them "the eight
 hybrids", of which three are not hybrids. Whether the cliff list is that set is not recorded.
 
@@ -328,16 +339,17 @@ Tanimoto and Dice as its distances, built the same way `tanimoto_ecfp4` is rathe
 so it belongs on the count hybrid only.
 
 **So the role of the restricted hybrids in the noise grid is `neighbors`.** That is what
-`KIRBY_NOISE_HYBRID_ROLES` (`tests/experiments/noise/similarity_space.py:151`) is for, and it was
-empty, which is why all three were skipped. Whether they are ALSO model inputs is C7 below and is
+`KIRBY_NOISE_HYBRID_ROLES` (read at `tests/experiments/noise/similarity_space.py:149`) is for, and
+it was empty, which is why all three were skipped. Whether they are ALSO model inputs is C7 below and is
 still open.
 
 **Check the names.** `binary_hybrid.HYBRID_REP_NAME` gives `hybrid_bits` and `hybrid_counts`.
 `CLIFF_SETTINGS.json` listed `hybrid_bits__similarity`, a name nothing produces; corrected to
 `hybrid_bits` on 2026-12-16 and `cliffs/_smoke_definitions.py` passes, 1,188 definitions. The noise
-side still spells it `hybrid_bits__similarity` in `similarity_space.hybrid_roles`,
-`noise_helpers.py:2581` and `papers/ledger.py:487`. Those three have to agree with the cliff
-side on one spelling.
+side still spells it `hybrid_bits__similarity`. Re-checked 2026-12-16, five files hold that
+spelling: `noise/similarity_space.py` (lines 141 and 143), `noise/noise_helpers.py:2581`,
+`papers/ledger.py:510`, `noise/_smoke_paper3_conditions.py:58` and `tests/test_papers_ledger.py`
+(lines 1025 and 1241). All of them have to agree with the cliff side on one spelling.
 
 ### C7. Three of her TBD2 hybrids the noise code cannot reach
 
@@ -391,8 +403,10 @@ parallel of the grouped regression condition.
 Two things about `grouped_flip` the implementation has to carry:
 
 1. It lives in `github.com/adpunt/noise_inject.git`, which `setup.sh:373` clones into
-   `src/noise_inject` and pulls on every setup. **It has not been pushed.** Until it is, the server
-   has no `grouped_flip`.
+   `src/noise_inject` and pulls on every setup. **Pushed 2026-12-16 as commit `a484e3c`**, "Grouped
+   label flip for classification, and the version bump". An earlier version of this entry said it
+   had not been pushed; re-checked, the branch is level with `origin/main`. The server gets
+   `grouped_flip` on its next `. setup.sh`.
 2. Classification labels are now flipped ONCE over the whole label column, before the folds are
    made, and the flip rate is calibrated on the whole column too. Her approval, 2026-12-16: "can you
    not pre-flip the labels? Is that data leakage? I assume not if you're flipping by class anyways",

@@ -64,8 +64,11 @@ Five things this data raises, each recorded where it is settled:
 3. Qlib z-scores or rank-normalises its training labels per day, and MASTER
    drops the 2.5% largest and smallest labels per day and z-scores them, in both
    sources during training only. The label files hold raw labels, and this
-   module returns them as stored. No label transform happens here or anywhere
-   else in KIRBy today.
+   module returns them as stored. The transform itself is
+   `kirby.timeseries.preprocess.label_transform_for`, applied to a fold's
+   training labels and to nothing else; which of Qlib's two transforms it takes
+   is an argument there with no default, because Qlib's own benchmark runs
+   both.
 4. LOBench's stored X was already scaled by the source with statistics of days
    1 to 7. Undoing or refitting it is a preprocessing question, not a loader
    question; `meta['normalization_training_only']` holds the statistics per
@@ -89,10 +92,12 @@ from kirby.timeseries import (
     SESSION_PRESENT,
     WindowedView,
     present_cells,
+    present_index,
 )
 
 __all__ = [
     'INPUT_KIND',
+    'LAGGED_AND_CALENDAR_INPUTS',
     'PER_TIME_STEP_ENTRIES',
     'PER_TIME_STEP_PANELS',
     'PER_TIME_STEP_VIEW_NAME',
@@ -111,6 +116,13 @@ INPUT_KIND = 'per_time_step'
 # The name of the one raw view each entry carries, spelled as
 # `kirby.datasets.per_series` spells its own.
 PER_TIME_STEP_VIEW_NAME = 'raw'
+
+# The key of the result dict holding what the lagged-targets row and the
+# calendar-variables row of her per-time-step transformation table are computed
+# from. `find_best_hybrid.tabular_transformation_views` reads this dict as its
+# `meta` argument, and `dataset_policy.transformation_settings` is what puts it
+# there. Nothing else in the result dict changes shape because of it.
+LAGGED_AND_CALENDAR_INPUTS = 'lagged_and_calendar_inputs'
 
 # Where the panels sit. f41 reads the same two names, so one environment
 # variable moves both (`/data/stat-ecr/scat9264/grid_data` on the server).
@@ -152,6 +164,17 @@ class PerTimeStepEntry:
     label_horizon         the label horizon in periods, which is what the
                           walk-forward gap drops.
     label_horizon_source  where that number comes from
+    lag_rule_horizon      the delay of f41's label rule for this task, counted
+                          in that rule's own coordinate, or None where f41's
+                          stored number already names this task's delay. This
+                          is NOT `label_horizon`: the two differ on three
+                          panels. LOBench's gap is 0 trading days and its rule
+                          counts 5 present states; FI-2010's gap is 0 trading
+                          days and its rule counts 1, 2, 3, 5 or 10 snapshots;
+                          the option panel's gap is 0 months and its rule
+                          counts no delay at all, reading the label's own end
+                          date instead, so its value here is None and
+                          `transform_lagged.label_rule_for` refuses a number.
     period_unit           what one period is
     class_codes           the label values of a classification task, in the
                           source's own coding, or None for a regression task
@@ -172,6 +195,7 @@ class PerTimeStepEntry:
     label_horizon_source: str
     period_unit: str
     class_codes: Optional[Tuple[int, ...]]
+    lag_rule_horizon: Optional[int] = None
 
 
 def _entry(panel, task, **kw) -> PerTimeStepEntry:
@@ -225,7 +249,11 @@ def _build_entries() -> Dict[str, PerTimeStepEntry]:
             label_horizon_source=(
                 f'{horizon_snapshots} snapshot(s) of the same stock, which is '
                 'less than one trading day'),
-            period_unit='trading day', class_codes=(1, 2, 3)))
+            period_unit='trading day', class_codes=(1, 2, 3),
+            # f41's label rule for FI-2010 counts the delay in present states of
+            # the same stock stream, and the number is this task's own
+            # horizon_samples from the source's meta.json 'tasks'.
+            lag_rule_horizon=horizon_snapshots))
     entries.append(_entry(
         'lobench', 'trend_h5_th0_0003',
         folder='lobench', view=None, source_task='trend_h5_th0.0003',
@@ -255,7 +283,11 @@ def _build_entries() -> Dict[str, PerTimeStepEntry]:
             label_horizon_source=(
                 f'Ref($close, -{h})/Ref($close, -1) - 1 reads the close of '
                 f'day t+{h}'),
-            period_unit='trading day', class_codes=None))
+            period_unit='trading day', class_codes=None,
+            # f41 wrote MASTER's rule for its own 5-day label alone; the brief
+            # makes 2, 5, 7 and 10 days four entries, so each entry carries its
+            # own delay in trading days.
+            lag_rule_horizon=h))
     entries.append(_entry(
         'corporate_bonds', 'nextretexcwins',
         folder='corporate_bonds', view=None, source_task='nextretexcwins',
@@ -327,6 +359,15 @@ class PerTimeStepData:
                     walk-forward gap drops
     input_kind      'per_time_step', recorded at load time
     window_rule     which of the three window rules filled the gaps
+    lagged_and_calendar_inputs
+                    what her lagged-targets row and her calendar-variables row
+                    are computed from, which neither the windows nor the labels
+                    carry: every labelled cell of the panel, the entity and
+                    time step of every sample, the panel's own time axis, the
+                    delay of f41's label rule, and -- where the rule counts
+                    present states -- the rank of every cell. Built by
+                    `_lagged_and_calendar_inputs`, keyed in the result dict as
+                    `LAGGED_AND_CALENDAR_INPUTS`.
     """
 
     name: str
@@ -346,6 +387,7 @@ class PerTimeStepData:
     input_kind: str = INPUT_KIND
     n_dropped_without_full_window: int = 0
     label_horizon_source: str = ''
+    lagged_and_calendar_inputs: Dict[str, object] = field(default_factory=dict)
 
     @property
     def n_samples(self) -> int:
@@ -366,6 +408,11 @@ class PerTimeStepData:
         `dataset_name` are spelled as `kirby.datasets.per_series` spells them,
         so one caller reads both kinds of input. `reps` holds the one raw view
         the brief wires first; extra views are added later.
+
+        One key is read by nothing else: `lagged_and_calendar_inputs` holds
+        what her lagged-targets row and her calendar-variables row are computed
+        from, and `dataset_policy.transformation_settings` hands it to
+        `find_best_hybrid.tabular_transformation_views` as its `meta`.
         """
         return {
             'reps': {PER_TIME_STEP_VIEW_NAME: self.view},
@@ -387,6 +434,7 @@ class PerTimeStepData:
             'feature_names': list(self.feature_names),
             'class_codes': self.class_codes,
             'n_dropped_without_full_window': self.n_dropped_without_full_window,
+            LAGGED_AND_CALENDAR_INPUTS: dict(self.lagged_and_calendar_inputs),
         }
 
     def __repr__(self) -> str:
@@ -491,6 +539,14 @@ def _read_panel(entry: PerTimeStepEntry, mmap: bool) -> _Panel:
         # calendar steps and a period are the same unit.
         period_of_time_step = np.arange(panel.shape[1], dtype=np.int64)
         extra['time'] = _load_npy(arrays / 'time.npy')
+    if entry.panel == 'option_panel':
+        # The end date of the label of every month. f41's label rule for this
+        # panel counts no fixed delay: a label becomes known at the first month
+        # whose feature date is at or after the label's own end date, which is
+        # what `transform_lagged.known_time_of_labels` reads under the 'dates'
+        # coordinate. meta.json: "time.npy = time_beg (feature date),
+        # time_end.npy = end of the return period".
+        extra['time_end'] = _load_npy(folder / 'time_end.npy')
     present = present_cells(panel)
     return _Panel(
         name=entry.panel, folder=folder, panel=panel, present=present,
@@ -607,6 +663,82 @@ def _coded_labels(values: np.ndarray, entry: PerTimeStepEntry) -> np.ndarray:
     return coded
 
 
+def _lagged_and_calendar_inputs(entry: PerTimeStepEntry, panel: _Panel, *,
+                                labelled_entity: np.ndarray,
+                                labelled_time_step: np.ndarray,
+                                labelled_value: np.ndarray,
+                                query_entity: np.ndarray,
+                                query_time_step: np.ndarray) -> Dict[str, object]:
+    """What her lagged-targets row and her calendar-variables row are read from.
+
+    Every value here is a measurement of the stored panel or of the entry, not a
+    choice. Per key:
+
+    panel, n_lags, n_entities
+        the entry's panel name, the entry's N (brief section 3: "The same N
+        sets the 'last N time steps' transformations and the number of lagged
+        targets"), and X.npy's first axis.
+    labelled_entity, labelled_time_step, labelled_value
+        EVERY labelled cell of the panel, before the samples without a full
+        window are dropped. `transform_lagged.lagged_target_matrix`: "a label
+        of a sample that was dropped for want of a full window was still known,
+        so it still counts". The values carry the source's own class codes,
+        the same coding the labels of this entry carry.
+    query_entity, query_time_step, time_step
+        the entity and the time step of each sample, in the order the samples
+        sit in. `time_step` is the same array under the name the calendar view
+        reads.
+    label_horizon
+        the delay of f41's label rule in that rule's own coordinate
+        (`PerTimeStepEntry.lag_rule_horizon`), None where f41's stored number
+        already names it. This is NOT the walk-forward gap.
+    rank
+        how many present states of an entity come before each time step, from
+        `kirby.timeseries.present_index`, and only for the two panels whose
+        rule counts present states (FI-2010, LOBench). None elsewhere, where
+        the rule counts time steps of the panel or dates.
+    time_begin, time_end
+        the option panel only: the feature date of every month (time.npy) and
+        the end date of every month's label (time_end.npy), which is the only
+        panel whose rule reads dates.
+    time_of_time_step
+        the panel's own time axis, one date per time step, which is the
+        calendar view's whole input. None for FI-2010 and LOBench, whose stored
+        time axis holds no date -- and `transform_calendar.calendar_view`
+        refuses both panels on her own list before it looks at this key.
+    """
+    from kirby.timeseries.transform_lagged import (COORDINATE_DATES,
+                                                   COORDINATE_RANK,
+                                                   LABEL_RULES)
+    coordinate = LABEL_RULES[entry.panel][0] if entry.panel in LABEL_RULES \
+        else None
+    out: Dict[str, object] = {
+        'panel': entry.panel,
+        'n_lags': int(entry.n_steps),
+        'n_entities': int(panel.panel.shape[0]),
+        'labelled_entity': labelled_entity,
+        'labelled_time_step': labelled_time_step,
+        'labelled_value': labelled_value,
+        'query_entity': query_entity,
+        'query_time_step': query_time_step,
+        'time_step': query_time_step,
+        'label_horizon': entry.lag_rule_horizon,
+        'rank': None,
+        'time_begin': None,
+        'time_end': None,
+        'time_of_time_step': panel.extra.get('time'),
+    }
+    if coordinate == COORDINATE_RANK:
+        # Only FI-2010 (5 entities) and LOBench (50) count the delay in present
+        # states, and `present_index` loops over entities, so this costs 5 and
+        # 50 passes over one row of the present array.
+        out['rank'] = present_index(panel.present)[2]
+    if coordinate == COORDINATE_DATES:
+        out['time_begin'] = panel.extra.get('time')
+        out['time_end'] = panel.extra.get('time_end')
+    return out
+
+
 def _build(entry: PerTimeStepEntry, label_horizon: int, *, mmap: bool,
            batch_bytes: Optional[int], cache_panel: bool,
            drop_without_full_window: bool, check_task: bool
@@ -620,6 +752,12 @@ def _build(entry: PerTimeStepEntry, label_horizon: int, *, mmap: bool,
         _check_task(entry, panel)
     entity, time_step, values = _samples(_label_array(entry, panel),
                                          panel.present)
+    # Every labelled cell of the panel, kept before the drop below: a label of
+    # a sample that has no full window was still known at its own time, so the
+    # lagged targets of later samples still read it.
+    labelled_entity = entity
+    labelled_time_step = time_step
+    labelled_value = _coded_labels(values, entry)
     kwargs = {}
     if batch_bytes is not None:
         kwargs['batch_bytes'] = int(batch_bytes)
@@ -649,7 +787,13 @@ def _build(entry: PerTimeStepEntry, label_horizon: int, *, mmap: bool,
         feature_names=list(panel.feature_names),
         class_codes=entry.class_codes,
         n_dropped_without_full_window=dropped,
-        label_horizon_source=entry.label_horizon_source)
+        label_horizon_source=entry.label_horizon_source,
+        lagged_and_calendar_inputs=_lagged_and_calendar_inputs(
+            entry, panel,
+            labelled_entity=labelled_entity,
+            labelled_time_step=labelled_time_step,
+            labelled_value=labelled_value,
+            query_entity=entity, query_time_step=time_step))
 
 
 # ───────────────────────────── the loaders ─────────────────────────────

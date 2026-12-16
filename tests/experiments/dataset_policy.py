@@ -633,13 +633,25 @@ def job_memory_gb():
     return None
 
 
-def transformation_settings(dataset_name, *, job_memory=None):
+def transformation_settings(dataset_name, *, job_memory=None, data=None):
     """What `find_best_hybrid`'s `transformation_settings` takes for this row.
 
     None for a row without the flag, so a vector row and an S or T row are
     never touched.
 
-    The one setting here is `max_feature_matrix_gb`, f41's size check. Its
+    `data` is the loaded dataset (`load_data`'s result, or a per-time-step
+    loader's `as_dict()`). Two rows of her per-time-step transformation table,
+    the lagged targets and the calendar variables, are computed from the
+    panel's labelled cells and its own time axis rather than from the windows,
+    and the loader returns those under
+    `kirby.datasets.per_time_step.LAGGED_AND_CALENDAR_INPUTS`. Given `data`
+    this function hands that dict on as `meta`, which is what
+    `find_best_hybrid.tabular_transformation_views` reads. Without `data`
+    there is no `meta` key, and those two rows are recorded as not built with
+    a reason naming this call -- the other six rows of her table are
+    untouched, because they are computed from the windows alone.
+
+    The other setting here is `max_feature_matrix_gb`, f41's size check. Its
     number is the job's own memory, from
     `kirby.timeseries.transform_base.size_limit_for_job_memory`: the check
     counts the matrix as float64 while the stored view is float32, so a view
@@ -666,7 +678,13 @@ def transformation_settings(dataset_name, *, job_memory=None):
             f'SLURM_MEM_PER_NODE and no SLURM_MEM_PER_CPU with '
             f'SLURM_CPUS_ON_NODE), so set {JOB_MEMORY_ENV} to the gigabytes '
             f'this run may use.')
-    return {'max_feature_matrix_gb': size_limit_for_job_memory(memory)}
+    out = {'max_feature_matrix_gb': size_limit_for_job_memory(memory)}
+    if data is not None:
+        from kirby.datasets.per_time_step import LAGGED_AND_CALENDAR_INPUTS
+        inputs = data.get(LAGGED_AND_CALENDAR_INPUTS)
+        if inputs:
+            out['meta'] = inputs
+    return out
 
 
 register_datasets(DATASET_REGISTRY_DATA)

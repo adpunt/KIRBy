@@ -13,7 +13,11 @@ What each test checks, in the order the brief's section 4 asks for them:
   than a few MB at once;
 - the three remaining rules: Qlib's training-median fill, the corporate bonds'
   within-month median fill, MASTER's "already scaled by the source";
-- LOBench cannot be built until Adelaide picks one of the two readings.
+- LOBench cannot be built until Adelaide picks one of the two readings;
+- the training-label transforms of Qlib and MASTER: each reproduces its own
+  source's lines, the day is the period the walk-forward splitter is given, a
+  held-out block's labels have no way through, and Qlib refuses to pick between
+  its two transforms.
 
 Nothing here reads a dataset from disk, except the one test that compares the
 option panel's transform against the source's own load.py, which is skipped
@@ -28,16 +32,27 @@ import pytest
 
 from kirby.timeseries import WindowedView
 from kirby.timeseries.preprocess import (
+    LABEL_UNCHANGED,
     LOBENCH_KEEP_SOURCE_SCALING,
     LOBENCH_SOURCE_SCALING_DEFAULT,
     LOBENCH_UNDO_AND_REFIT_PER_FOLD,
+    MASTER_DROP_EXTREME_SHARE,
     MISSING_AS_IS,
     SCALING_PER_FOLD_MEAN_SD,
     MISSING_FILLED,
     PREPROCESSING_RULES,
+    QLIB_LABEL_CS_RANK_NORM,
+    QLIB_LABEL_CS_ZSCORE,
+    QLIB_LABEL_TRANSFORMS,
+    PerFoldLabelTransform,
     PerFoldPreprocessing,
     TransformedWindowedView,
+    cs_rank_norm_per_day,
+    cs_zscore_per_day,
     gs25_rank_to_normal_score,
+    label_rule_for,
+    label_transform_for,
+    master_drop_extreme_per_day,
     missing_policy_for_model,
     preprocessing_for,
     rule_for,
@@ -610,3 +625,190 @@ def test_fitting_without_train_idx_reads_every_sample():
         view, np.arange(view.n_samples))
     assert np.allclose(whole.mean_, every.mean_)
     assert np.allclose(whole.scale_, every.scale_)
+
+
+# ── the training-label transforms of Qlib and MASTER ──────────────────────────
+
+
+def _days(n_days, per_day, seed, nan_share=0.0, dtype=np.float64):
+    """Labels and the period of each sample: `per_day` stocks on `n_days` days."""
+    rng = np.random.default_rng(seed)
+    periods = np.repeat(np.arange(n_days), per_day)
+    labels = rng.normal(0.001, 0.03, periods.size).astype(dtype)
+    if nan_share:
+        labels[rng.random(labels.size) < nan_share] = np.nan
+    return labels, periods
+
+
+def test_qlib_day_zscore_is_the_sources_own_two_lines():
+    # qlib/utils/data.py:34-35, "(x - x.mean()).div(x.std())", grouped by
+    # datetime (processor.py:322). pandas skips a NaN and divides by n-1.
+    labels, periods = _days(6, 90, seed=30, nan_share=0.04)
+    out = cs_zscore_per_day(labels, periods)
+    for day in np.unique(periods):
+        rows = periods == day
+        kept = labels[rows][np.isfinite(labels[rows])]
+        expected = (labels[rows] - kept.mean()) / kept.std(ddof=1)
+        assert np.allclose(out[rows], expected, equal_nan=True)
+    # Each day's finite labels come out centred, with spread 1 at ddof=1.
+    for day in np.unique(periods):
+        finite = out[(periods == day) & np.isfinite(out)]
+        assert abs(float(finite.mean())) < 1e-12
+        assert abs(float(finite.std(ddof=1)) - 1.0) < 1e-12
+
+
+def test_qlib_day_rank_norm_is_the_sources_own_three_lines():
+    # processor.py:355-358: rank(pct=True), minus 0.5, times 3.46.
+    labels, periods = _days(5, 60, seed=31, nan_share=0.05)
+    labels[periods == 2] = np.round(labels[periods == 2], 2)   # ties
+    out = cs_rank_norm_per_day(labels, periods)
+    from scipy.stats import rankdata
+    for day in np.unique(periods):
+        rows = np.flatnonzero(periods == day)
+        finite = np.isfinite(labels[rows])
+        pct = rankdata(labels[rows][finite]) / finite.sum()
+        assert np.allclose(out[rows[finite]], (pct - 0.5) * 3.46)
+        assert np.all(np.isnan(out[rows[~finite]]))
+    # Ties share one value, which is what rank(pct=True) with the default
+    # 'average' method does.
+    rows = np.flatnonzero(periods == 2)
+    for value in np.unique(labels[rows][np.isfinite(labels[rows])]):
+        same = rows[labels[rows] == value]
+        assert len(np.unique(out[same])) == 1
+
+
+def test_master_drops_the_2_5_percent_at_each_end_of_a_day():
+    # base_model.py:22, "percent_2_5 = int(0.025*N)", and :24,
+    # "filtered_indices = indices[percent_2_5:-percent_2_5]".
+    labels, periods = _days(4, 200, seed=32)
+    mask = master_drop_extreme_per_day(labels, periods)
+    cut = int(MASTER_DROP_EXTREME_SHARE * 200)
+    assert cut == 5
+    for day in np.unique(periods):
+        rows = np.flatnonzero(periods == day)
+        assert int(mask[rows].sum()) == 200 - 2 * cut
+        order = np.argsort(labels[rows])
+        assert not mask[rows[order[:cut]]].any()      # the 5 smallest
+        assert not mask[rows[order[-cut:]]].any()     # the 5 largest
+        assert mask[rows[order[cut:-cut]]].all()
+
+
+def test_a_master_day_under_40_labels_empties_as_the_source_empties_it():
+    # int(0.025*N) is 0 below 40 labels, and indices[0:-0] is the empty slice,
+    # so the source's own code drops every label of such a day.
+    labels, periods = _days(3, 12, seed=33)
+    mask = master_drop_extreme_per_day(labels, periods)
+    assert not mask.any()
+    out = PerFoldLabelTransform(label_rule_for('master_last_day')
+                               ).training_labels(labels, periods)
+    assert out.index.shape[0] == 0
+    assert out.n_days == 3 and out.n_days_emptied == 3
+
+
+def test_master_zscores_the_labels_that_survived_the_drop():
+    # base_model.py:110-112: drop_extreme, then zscore, both inside one day.
+    labels, periods = _days(5, 120, seed=34)
+    out = PerFoldLabelTransform(label_rule_for('master_last_day')
+                                ).training_labels(labels, periods)
+    cut = int(MASTER_DROP_EXTREME_SHARE * 120)
+    assert out.n_dropped == 5 * 2 * cut
+    for day in np.unique(periods):
+        kept = np.flatnonzero(periods[out.index] == day)
+        raw = labels[out.index[kept]]
+        assert np.allclose(out.labels[kept],
+                           (raw - raw.mean()) / raw.std(ddof=1))
+
+
+def test_the_day_is_the_period_the_splitter_is_given():
+    # The transform groups by the same array WalkForwardGroupSplit takes as
+    # groups, so one fold's training labels are normalised within the days that
+    # fold trains on, and the statistics of a day read that fold's training
+    # samples of that day only.
+    from kirby.timeseries import WalkForwardGroupSplit
+    labels, periods = _days(12, 50, seed=35)
+    folds = WalkForwardGroupSplit(n_splits=5, gap=1).split_list(
+        np.zeros(labels.shape[0]), groups=periods)
+    transform = label_transform_for('qlib_csi300_alpha158',
+                                    qlib_label_transform=QLIB_LABEL_CS_ZSCORE)
+    for train_idx, _ in folds:
+        out = transform.training_labels(labels, periods, train_idx)
+        assert np.array_equal(out.index, train_idx)
+        for day in np.unique(periods[train_idx]):
+            rows = np.flatnonzero(periods[train_idx] == day)
+            raw = labels[train_idx[rows]]
+            assert np.allclose(out.labels[rows],
+                               (raw - raw.mean()) / raw.std(ddof=1))
+
+
+def test_a_held_out_block_has_no_way_through_the_transform():
+    # There is no method that transforms a held-out label: training_labels is
+    # the only entry point, it is given the training positions, and it never
+    # writes into the label array it was handed.
+    from kirby.timeseries import WalkForwardGroupSplit
+    labels, periods = _days(12, 40, seed=36)
+    stored = labels.copy()
+    train_idx, test_idx = next(iter(WalkForwardGroupSplit(
+        n_splits=5, gap=0).split(np.zeros(labels.shape[0]), groups=periods)))
+    for transform in (label_transform_for('master_last_day'),
+                      label_transform_for(
+                          'qlib_csi300_alpha158',
+                          qlib_label_transform=QLIB_LABEL_CS_RANK_NORM)):
+        out = transform.training_labels(labels, periods, train_idx)
+        assert np.array_equal(labels, stored, equal_nan=True)
+        assert np.all(np.isin(out.index, train_idx))
+        assert not np.any(np.isin(out.index, test_idx))
+        assert transform.record()['held_out_labels_transformed'] is False
+    public = [name for name in dir(PerFoldLabelTransform)
+              if not name.startswith('_')]
+    assert sorted(public) == ['record', 'training_labels',
+                              'transforms_anything']
+
+
+def test_qlib_refuses_to_pick_between_its_two_label_transforms():
+    with pytest.raises(ValueError, match='no default'):
+        label_rule_for('qlib_csi300_alpha158')
+    with pytest.raises(ValueError, match='no default') as raised:
+        label_transform_for('qlib_csi300_alpha158__label')
+    message = str(raised.value)
+    assert QLIB_LABEL_CS_ZSCORE in message
+    assert QLIB_LABEL_CS_RANK_NORM in message
+    with pytest.raises(ValueError, match='cs_zscore_per_day'):
+        label_rule_for('qlib_csi300_alpha158', qlib_label_transform='zscore')
+    for name in QLIB_LABEL_TRANSFORMS:
+        rule = label_rule_for('qlib_csi300_alpha158',
+                              qlib_label_transform=name)
+        assert rule.transform == name
+        assert not rule.drops_samples
+    with pytest.raises(ValueError, match='Qlib\'s only'):
+        label_rule_for('master_last_day',
+                       qlib_label_transform=QLIB_LABEL_CS_ZSCORE)
+
+
+def test_every_other_dataset_hands_its_labels_back_as_stored():
+    labels, periods = _days(6, 30, seed=37, nan_share=0.1)
+    for dataset in ('lsst', 'ucr_crop', 'beans_bats', 'robo6', 'speck',
+                    'fi2010_k10', 'lobench', 'corporate_bonds',
+                    'option_panel__ret_daily'):
+        transform = label_transform_for(dataset)
+        assert transform.rule.transform == LABEL_UNCHANGED
+        assert not transform.transforms_anything
+        out = transform.training_labels(labels, periods, np.arange(60))
+        assert np.array_equal(out.labels, labels[:60], equal_nan=True)
+        assert np.array_equal(out.index, np.arange(60))
+        # A dataset with no label transform needs no periods at all.
+        assert np.array_equal(
+            transform.training_labels(labels).labels, labels, equal_nan=True)
+
+
+def test_a_transformed_dataset_refuses_to_run_without_the_periods():
+    labels, _ = _days(6, 50, seed=38)
+    for transform in (label_transform_for('master_last_day'),
+                      label_transform_for(
+                          'qlib_csi300_alpha158',
+                          qlib_label_transform=QLIB_LABEL_CS_ZSCORE)):
+        with pytest.raises(ValueError, match='period of every sample'):
+            transform.training_labels(labels)
+        with pytest.raises(ValueError, match='labels and'):
+            transform.training_labels(labels, np.zeros(3))
+        with pytest.raises(ValueError, match='one label per sample'):
+            transform.training_labels(labels.reshape(6, 50), np.zeros(300))
