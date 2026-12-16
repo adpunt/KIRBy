@@ -1726,8 +1726,8 @@ def grid_preprocessing_factory(dataset_name: Optional[str], **settings):
     `kirby.timeseries.preprocess`, so a fresh object is cheap.
 
     `settings` reaches `preprocessing_for`: `meta`, `entities`, and LOBench's
-    `lobench_source_scaling`, which has no default (Adelaide has not chosen
-    between leaving the source's scaling and refitting it per fold).
+    `lobench_source_scaling`, which defaults to Adelaide's choice of
+    2026-12-16, undoing the source's scaling and refitting it per fold.
     """
     from .timeseries.preprocess import preprocessing_for
 
@@ -10172,9 +10172,9 @@ def _find_best_hybrid_inner(
     epochs: Optional[int] = None,
     # What `kirby.timeseries.preprocess.preprocessing_for` needs beyond the
     # dataset's name: the source's `meta`, its `entities`, and LOBench's
-    # `lobench_source_scaling`, which has no default because Adelaide has not
-    # chosen between leaving the source's own scaling and refitting it per
-    # fold. Empty for every other dataset and for every vector run.
+    # `lobench_source_scaling`, which defaults to Adelaide's choice of
+    # 2026-12-16, undoing the source's own scaling and refitting it per fold.
+    # Empty for every other dataset and for every vector run.
     preprocessing_settings: Optional[Dict[str, Any]] = None,
     # What her transformation table is built with when tabular_transformation
     # is on: 'max_feature_matrix_gb' (f41's size check, None for no limit),

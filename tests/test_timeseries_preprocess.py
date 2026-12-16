@@ -29,8 +29,10 @@ import pytest
 from kirby.timeseries import WindowedView
 from kirby.timeseries.preprocess import (
     LOBENCH_KEEP_SOURCE_SCALING,
+    LOBENCH_SOURCE_SCALING_DEFAULT,
     LOBENCH_UNDO_AND_REFIT_PER_FOLD,
     MISSING_AS_IS,
+    SCALING_PER_FOLD_MEAN_SD,
     MISSING_FILLED,
     PREPROCESSING_RULES,
     PerFoldPreprocessing,
@@ -388,13 +390,20 @@ def _lobench_bits(seed=15):
     return panel, meta
 
 
-def test_lobench_refuses_to_run_until_the_reading_is_chosen():
+def test_lobench_takes_her_choice_by_default_and_refuses_an_unknown_one():
+    # Adelaide, 2026-12-16: undo the source's scaling and refit it per fold.
+    assert rule_for('lobench').undo_source_scaling is True
+    assert rule_for('lobench').scaling == SCALING_PER_FOLD_MEAN_SD
+    assert preprocessing_for('lobench').rule.undo_source_scaling is True
+    assert (rule_for('lobench',
+                     lobench_source_scaling=LOBENCH_KEEP_SOURCE_SCALING)
+            .undo_source_scaling is False)
     with pytest.raises(ValueError, match='lobench_source_scaling'):
-        preprocessing_for('lobench')
-    with pytest.raises(ValueError, match='lobench_source_scaling'):
-        rule_for('lobench')
-    with pytest.raises(ValueError):
         preprocessing_for('lobench', lobench_source_scaling='per_fold')
+    with pytest.raises(ValueError, match='LOBench only'):
+        rule_for('corporate_bonds',
+                 lobench_source_scaling=LOBENCH_KEEP_SOURCE_SCALING)
+    assert LOBENCH_SOURCE_SCALING_DEFAULT == LOBENCH_UNDO_AND_REFIT_PER_FOLD
 
 
 def test_lobench_keeping_the_sources_scaling_changes_nothing():

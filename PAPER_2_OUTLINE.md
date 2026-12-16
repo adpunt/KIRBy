@@ -84,9 +84,10 @@ drawing features from several views or not.
   the dataset's own metric, per fold with the spread across folds. This is what justifies searching
   the five allocation methods rather than fixing one. Decided 2026-11-01, in place of c31
   and c32. Source: the per-fold searches, namespace `ocv<n>f<i>s42`.
-- **What justifies the search space the runs use.** Each dataset was searched three ways on
+- **What justifies the search space the runs use.** Each dataset was searched four ways on
   the same folds: the complete space with no pruning (full), the complete space with the
-  calibrated pruning schedule (pruned), and the engine's reduced lists (fast). Fast holds one
+  calibrated pruning schedule (pruned), the engine's reduced lists (fast), and a space reduced
+  for that dataset alone off its own completed search. Fast holds one
   importance method of the three and two representation counts of the four; pruned holds all
   of them and deletes losing values after the search's own inner folds 0 and 1. Measured on
   fold 0, 15 datasets, 2 downstream models and 8 budgets each. ⛔ PROVISIONAL NUMBERS. Every
@@ -100,23 +101,54 @@ drawing features from several views or not.
   mean best score on that dataset, so a positive number is worse than full in every metric.
   One row is one dataset.
 
-  | dataset | metric | best single representation | full best | full compute, h | fast compute | fast drop | fast keeps | pruned compute | pruned drop | pruned keeps |
-  |---|---|---|---|---|---|---|---|---|---|---|
-  | abagym_Ang2 | spearman | 0.6282 saprot | 0.7496 | 4.89 | 4% | 12.2% | 31% | 70% | 0.0% | 100% |
-  | abagym_EGFR | spearman | 0.3866 mutation_features | 0.3810 | 3.61 | 7% | 8.6% | full loses to the rep | 60% | 0.6% | full loses to the rep |
-  | abcov_kd | spearman | 0.3839 abroberta | 0.5252 | 1.11 | 11% | 9.2% | 81% | 68% | 0.0% | 100% |
-  | adme_hlm | rmse | 0.4719 pdv | 0.4368 | 17.06 | 5% | 0.8% | 100% | 75% | 0.0% | 100% |
-  | cdr_flexibility_h3 | auc | 0.6825 esm2_concat | 0.7325 | 1.49 | 9% | 9.1% | below the rep | 72% | 0.0% | 100% |
-  | cdr_flexibility_l3 | auc | 0.8064 ablang2 | 0.8601 | 1.06 | 14% | 2.7% | 69% | 54% | 0.0% | 100% |
-  | chembl_qsar_fxa | rmse | 0.9016 ecfp4 | 0.9066 | 14.43 | not comparable | 2.4% | full loses to the rep | not comparable | 0.0% | full loses to the rep |
-  | chembl_qsar_mpro | rmse | 0.6352 mhg_gnn | 0.6069 | 10.12 | 11% | 1.0% | 93% | 98% | 0.0% | 93% |
-  | ddg_combined | spearman | 0.3139 esm2_wt_delta | 0.4434 | 1.41 | 7% | 26.5% | 62% | 78% | 0.2% | 100% |
-  | ginkgo_acsins | spearman | 0.5076 igt5 | 0.5809 | 1.41 | 6% | 2.3% | 100% | 52% | 0.1% | 100% |
-  | ginkgo_colloidal | spearman | 0.4658 prot_t5 | 0.4682 | 0.83 | 6% | 11.6% | below the rep | 63% | 0.7% | below the rep |
-  | ginkgo_hic | spearman | 0.5550 esm2_concat | 0.6066 | 1.11 | 5% | 8.1% | 39% | 59% | 0.0% | 100% |
-  | ginkgo_titer | spearman | 0.3154 igt5 | 0.4159 | 1.18 | 8% | 15.7% | 47% | 59% | 0.5% | 100% |
-  | herg_ki | rmse | 0.5918 mhg_gnn | 0.5614 | 9.17 | 4% | 2.0% | 101% | 78% | 0.0% | 100% |
-  | humanness_therapeutic | auc | 0.9693 antiberty_cdr | 0.9781 | 3.01 | 8% | 0.2% | 81% | 66% | 0.0% | 100% |
+  **The per-dataset reduced search, added 2026-12-16.** Her words: "based on a set of input
+  hybrid searches (I'll input the search results across budgets for the top two models) / Run some
+  kind of pruning step (inspired by the pruning I already have) ... / Create a custom fast search
+  for that dataset for these additional searches", and "I did this manually with my thesis / But I
+  want to be able to look at the results like pruning and say hey, these things dont need to be
+  searched, let's not search them for this dataset bc it's a waste of time".
+  It reads that dataset's own finished search -- every configuration scored, both downstream
+  models, every budget -- and refits nothing. Per axis separately, it drops the values that never
+  reach within a cutoff of the best score at any budget, and what survives is that dataset's
+  reduced space. The cutoff comes from a sweep following
+  `tests/experiments/framework/F33_PRUNING_PROCEDURE.md`, whose first step is the only one that
+  costs compute and is already paid for by the finished search; the rest replay stored results.
+  The cutoff is not chosen yet, so the table's three reduced-search columns -- its compute as a
+  percentage of full's, its drop, and its keeps -- are empty.
+  Why it exists: a Paper 3 regression dataset carries 226 damaged-label passes across the five
+  noise experiments and each pass searches on its own damaged labels, so the complete space would
+  run 226 times per fold.
+  **What the paper says about when each search ran (Adelaide, 2026-12-16).** Full and pruned ran
+  once per dataset, as this comparison. Every search after it -- the noise conditions and the
+  cliff work -- ran in the reduced space.
+
+  **⛔ A caveat for whoever rebuilds this table.** The compute column is the summed fit time of
+  every configuration the fold evaluated. It is not the papers ledger's hours. The ledger records
+  `seconds` as wall clock around the whole unit (`papers/ledger.py:541`), which includes loading
+  data and building representations, and the four searches share one cache by symlink
+  (`prepare_cache`, same file), with representations absent from `FRESH_CACHE_ENTRIES`, so
+  whichever search ran first on a dataset paid to build them. A wall-clock table built from the
+  ledger on 2026-12-16 appeared to show pruned costing twice full on CDR3 flexibility, 1.95 h
+  against 0.95 h per fold, which is that representation build. Pruned searches full's own space
+  and deletes as it goes, so it cannot cost more than full.
+
+  | dataset | metric | best single representation | full best | full compute, h | fast compute | fast drop | fast keeps | pruned compute | pruned drop | pruned keeps | reduced compute | reduced drop | reduced keeps |
+  |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+  | abagym_Ang2 | spearman | 0.6282 saprot | 0.7496 | 4.89 | 4% | 12.2% | 31% | 70% | 0.0% | 100% | | | |
+  | abagym_EGFR | spearman | 0.3866 mutation_features | 0.3810 | 3.61 | 7% | 8.6% | full loses to the rep | 60% | 0.6% | full loses to the rep | | | |
+  | abcov_kd | spearman | 0.3839 abroberta | 0.5252 | 1.11 | 11% | 9.2% | 81% | 68% | 0.0% | 100% | | | |
+  | adme_hlm | rmse | 0.4719 pdv | 0.4368 | 17.06 | 5% | 0.8% | 100% | 75% | 0.0% | 100% | | | |
+  | cdr_flexibility_h3 | auc | 0.6825 esm2_concat | 0.7325 | 1.49 | 9% | 9.1% | below the rep | 72% | 0.0% | 100% | | | |
+  | cdr_flexibility_l3 | auc | 0.8064 ablang2 | 0.8601 | 1.06 | 14% | 2.7% | 69% | 54% | 0.0% | 100% | | | |
+  | chembl_qsar_fxa | rmse | 0.9016 ecfp4 | 0.9066 | 14.43 | not comparable | 2.4% | full loses to the rep | not comparable | 0.0% | full loses to the rep | | | |
+  | chembl_qsar_mpro | rmse | 0.6352 mhg_gnn | 0.6069 | 10.12 | 11% | 1.0% | 93% | 98% | 0.0% | 93% | | | |
+  | ddg_combined | spearman | 0.3139 esm2_wt_delta | 0.4434 | 1.41 | 7% | 26.5% | 62% | 78% | 0.2% | 100% | | | |
+  | ginkgo_acsins | spearman | 0.5076 igt5 | 0.5809 | 1.41 | 6% | 2.3% | 100% | 52% | 0.1% | 100% | | | |
+  | ginkgo_colloidal | spearman | 0.4658 prot_t5 | 0.4682 | 0.83 | 6% | 11.6% | below the rep | 63% | 0.7% | below the rep | | | |
+  | ginkgo_hic | spearman | 0.5550 esm2_concat | 0.6066 | 1.11 | 5% | 8.1% | 39% | 59% | 0.0% | 100% | | | |
+  | ginkgo_titer | spearman | 0.3154 igt5 | 0.4159 | 1.18 | 8% | 15.7% | 47% | 59% | 0.5% | 100% | | | |
+  | herg_ki | rmse | 0.5918 mhg_gnn | 0.5614 | 9.17 | 4% | 2.0% | 101% | 78% | 0.0% | 100% | | | |
+  | humanness_therapeutic | auc | 0.9693 antiberty_cdr | 0.9781 | 3.01 | 8% | 0.2% | 81% | 66% | 0.0% | 100% | | | |
 
   The sentence the table supports: pruned returns full's own winning configuration -- the same
   importance method, allocation method, internal evaluator and representation count -- in 222

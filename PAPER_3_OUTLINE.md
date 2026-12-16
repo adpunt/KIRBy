@@ -34,7 +34,18 @@ the held-out score, and does either answer change with the feature space.
 
 **Methods**
 
-- The six noise conditions and the five flip rules, with the unit of each level.
+- The six noise conditions and the seven flip rules, with the unit of each level.
+  (Note 2026-12-16: the six regression conditions are now gaussian, outliers on a 5 per cent
+  share, outliers on that share alone, the grouped shift, censoring at a reporting limit, and
+  the shift applied to a 10 per cent share -- `PAPER3_KIND_ORDER` in
+  `tests/experiments/papers/plan.py`. The sparse d-prime condition is out and the outlier-only
+  condition is in, Adelaide's "okay then test it only with that condition, whats the problem?",
+  because the formula predicting a detector's score from the size of the injected noise assumes
+  the molecules outside the damaged share kept their labels and that is the only condition where
+  it is true. The flip rules are seven, not five: the grouped flip was built 2026-12-16 as the
+  classification parallel of the grouped shift, so classification now runs uniform, class
+  imbalance, binary asymmetric, instance noise, class dependent, confusion directed and the
+  grouped flip.)
 - The detectors: what each reads and what it scores.
 - The mitigation methods, by what selects the molecules and what is done to them.
 - Noise-robust training (changing the model instead of the labels), and the nine methods for learning with noisy labels.
@@ -214,6 +225,13 @@ the held-out score, and does either answer change with the feature space.
   neighbor count (5, 10 or 20), and neighbor weighting (by 1/rank or by 1 over
   the distance squared). Every feature space is scored at every setting, on the features as
   they are and with every feature multiplied by its importance.
+  **Added 2026-12-16, Adelaide's "yea that should 100% be added":** Tanimoto and Dice join that
+  distance list on the searched spaces whose features are 0 or 1, and Tanimoto, Dice and Soergel
+  on those whose features are counts. Before this, Tanimoto reached one fixed ECFP4 bit space and
+  Dice reached nothing, because an ordinary searched hybrid mixes fingerprints with embeddings and
+  comes out continuous, where those coefficients are undefined. The same search handed only a
+  dataset's 0/1 representations returns a 0/1 hybrid, which is what makes those coefficients
+  defined on a hybrid at all.
   The result is read two ways and they do not agree: at one setting fixed in advance
   (Manhattan, 5 neighbors, 1/rank, features as they are), and with each fold given the
   setting that scored best on the other folds' held-out molecules. Report both.
@@ -272,6 +290,20 @@ the held-out score, and does either answer change with the feature space.
   expression titer and antibody humanness; it hurt the support vector regressor on 10 of 13
   datasets.
   Source s10.
+- **Which search every hybrid in this paper came from (Adelaide, 2026-12-16).** Paper 2's
+  search-setting section is where the three searches are compared and that table is not repeated
+  here. What this paper states: the complete space with no pruning and the complete space with the
+  calibrated pruning schedule ran once per dataset as that comparison, her "yea I need pruned"
+  settling which of the two the runs read. Every search after it -- one per damaged-label pass of
+  the noise work, and the cliff work's own -- ran in a reduced space derived from that dataset's
+  own completed search, because a regression dataset carries 226 damaged-label passes across the
+  five noise experiments and searching each one in the complete space is not affordable. The
+  reduction keeps, per axis, the values that reach within a cutoff of the best score at any
+  budget, and the cutoff comes from a sweep over stored results that refits nothing, following
+  `tests/experiments/framework/F33_PRUNING_PROCEDURE.md`. The reduced search is reported in
+  Paper 2's table with the same two numbers as the others: its shortfall against the complete
+  space's best, and the share of the complete space's gain over the best single representation
+  that it keeps. The cutoff is not chosen yet.
 - Where the code does not compute the published method of the name it carries.
 
 **Results**
@@ -432,17 +464,26 @@ re-run once the noise mitigation method they read is settled)
   `noise_helpers.level0_owner` with the
   variant cleanups run under `KIRBY_N44_SECOND_RUN` are in commit b497ba42. The ledger units that run
   the full noise grid, `PAPER3_FULL_GRID_NOISE` in `tests/experiments/papers/plan.py`, are
-  uncommitted edits, as is the time recording in n15, n20, n36 and the two cliff experiments.
+  uncommitted edits, as is the time recording in the two cliff experiments.
+  (Note 2026-12-16: n15, n20 and n36 are deleted from the experiments ledger, Adelaide's "okay
+  then delete them from the ledger", because her standing rule of the same day is "many
+  experiments were cut - if they're not mentioned in the outline DO NOT run them" and none of the
+  three is named here. They stay in `noise_helpers.SINGLE_DATASET_EXPERIMENTS` and can be run by
+  hand. The "Repeat measurements on hERG IC50" bullet under effect by dataset still has a
+  producer without n36: n43, n45, n46 and n47 each build that dataset's replicate groups and n45
+  loads its measurements.)
   The inputs changed on 2026-12-01 (Adelaide: "let's add second hybrid to that list, for
   everything. Considering those were the results"): `MODEL_INPUTS` is now
   `('base_1', 'hybrid', 'hybrid__general2')` in n44, n45 and n46, n43 and n47 already carried
   the second hybrid, and the cut of the second base representation stands. Any n43 to n47
   result or checkpoint written before that date has a different input list in its
   fingerprint, so it does not resume.
-  Open per `PAPER_3_NOISE_EXPERIMENTS.md`: the grid review, whether n43 keeps
-  `weighted_hybrid`, and whether the
-  second-base cut also covers the spaces, which still include `base_2`
-  (`similarity_space.GROUP_SPACES`).
+  Open per `PAPER_3_NOISE_EXPERIMENTS.md`: the grid review.
+  Two of the three that stood here are closed, both 2026-12-16. n43 keeps `weighted_hybrid`, her
+  "yes it should be tested", so it stays one of the five feature spaces the nine noise-aware
+  training methods are fitted on. And the cut of the second base representation does cover the
+  spaces where neighbors are found, her "cut it", so `base_2` and `base_2_aug_uncapped` leave
+  `similarity_space.GROUP_SPACES['full_knn']`.
 - s09 — has never run; no folder exists. It fits nothing and assembles the per-fold
   hybrid-minus-representation tables from s02, s04, s05, s06 and s08, which is the shape
   every similarity table in this outline takes. Two changes needed: s04 and s06 are not in this paper, so those inputs become optional rather than required, and it pairs each
@@ -499,6 +540,15 @@ re-run once the noise mitigation method they read is settled)
      for an established method, because there is no established method. -->
 
 ## Open questions
+
+**A pair whose potencies differ by exactly the gap is a cliff pair (Adelaide, 2026-12-16: "in").**
+Dablander et al. 2023, the paper the matched-pair definition here comes from, calls a pair an
+activity cliff when the two potencies differ by at least a factor of 100, and a factor of 100 is 2
+log units, so a pair sitting exactly on the gap is in. The wider cliff literature uses "at least
+two orders of magnitude" as well. The code tested a strict "more than the gap"
+(`cliff_rules._far`), so the dopamine D2 set's own loader counted 460 cliffs where the definition
+counted 456, four pairs apart. **Every cliff count written down before 2026-12-16 used the strict
+test and may be low, the counts in the two notes below included.**
 
 <!-- TODO: the published similarity cutoff finds almost nothing on this paper's datasets,
      and the paper has to say so. Measured 2026-11-02 by the threshold sweep in

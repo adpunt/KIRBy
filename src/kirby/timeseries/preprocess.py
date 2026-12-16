@@ -157,7 +157,7 @@ def missing_policy_for_model(model_name: Optional[str]) -> str:
     return MISSING_FILLED
 
 
-# ── LOBench: the one setting that is not decided ──────────────────────────────
+# ── LOBench: undo the source's scaling and refit per fold ─────────────────────
 
 # LOBench's stored X was already scaled by its source, with one price mean and
 # SD and one volume mean and SD per asset, computed on days 1 to 7
@@ -165,8 +165,9 @@ def missing_policy_for_model(model_name: Optional[str]) -> str:
 # per asset with training-only statistics ...", statistics under
 # meta.json normalization_training_only). KIRBy's walk-forward outer folds 0
 # and 1 test on days 6 and 7, so those test days sit inside the statistics that
-# scaled the data. Brief section 4 names the option panel, RoBo6 and MASTER as
-# the exceptions and says nothing about LOBench, so neither reading is decided:
+# scaled the data. Adelaide, 2026-12-16, told the two readings below and asked
+# which LOBench takes: "yes" to undoing the source's scaling and redoing it per
+# fold. `LOBENCH_SOURCE_SCALING_DEFAULT` is that choice:
 #
 #   'keep_source_scaling'       leave the released values as they are, which is
 #                               what "MASTER's released files are already scaled
@@ -177,14 +178,16 @@ def missing_policy_for_model(model_name: Optional[str]) -> str:
 #                               what "from the training data of each fold only"
 #                               asks for.
 #
-# Both are written. `preprocessing_for('lobench')` has no default for the
-# argument, so a LOBench run stops until Adelaide picks one.
+# Both are written. `preprocessing_for('lobench')` takes the chosen one by
+# default and still accepts the other.
 LOBENCH_KEEP_SOURCE_SCALING = 'keep_source_scaling'
 LOBENCH_UNDO_AND_REFIT_PER_FOLD = 'undo_and_refit_per_fold'
 LOBENCH_SOURCE_SCALING = (LOBENCH_KEEP_SOURCE_SCALING,
                           LOBENCH_UNDO_AND_REFIT_PER_FOLD)
 
-_REQUIRED = object()
+# Adelaide, 2026-12-16: "yes" to undoing the source's scaling and redoing it on
+# each fold's training days only.
+LOBENCH_SOURCE_SCALING_DEFAULT = LOBENCH_UNDO_AND_REFIT_PER_FOLD
 
 # The panel a source's own step built, keyed by (the raw panel's identity, the
 # dataset and the rule). Two sources have such a step -- the option panel's
@@ -228,15 +231,15 @@ _PER_TIME_STEP = 'per_time_step'
 
 
 def _lobench_rule(source_scaling: str) -> PreprocessingRule:
-    """LOBench's rule under one of the two readings. No default on purpose."""
+    """LOBench's rule under one of the two readings.
+
+    `LOBENCH_SOURCE_SCALING_DEFAULT` is the one Adelaide chose on 2026-12-16.
+    """
     if source_scaling not in LOBENCH_SOURCE_SCALING:
         raise ValueError(
             'lobench needs lobench_source_scaling='
             f'{LOBENCH_KEEP_SOURCE_SCALING!r} or '
-            f'{LOBENCH_UNDO_AND_REFIT_PER_FOLD!r}, not {source_scaling!r}. '
-            'Adelaide has not chosen between them: the released X was scaled '
-            'by the source with statistics of days 1 to 7, and walk-forward '
-            'outer folds 0 and 1 test on days 6 and 7.')
+            f'{LOBENCH_UNDO_AND_REFIT_PER_FOLD!r}, not {source_scaling!r}.')
     undo = source_scaling == LOBENCH_UNDO_AND_REFIT_PER_FOLD
     return PreprocessingRule(
         name='lobench', input_kind=_PER_TIME_STEP,
@@ -404,30 +407,28 @@ def _rule_key(dataset: str) -> str:
         'fi2010)')
 
 
-def rule_for(dataset: str, *, lobench_source_scaling=_REQUIRED
+def rule_for(dataset: str, *, lobench_source_scaling: Optional[str] = None
              ) -> PreprocessingRule:
     """The rule of one dataset entry, panel or per-series dataset."""
     key = _rule_key(dataset)
     if key == 'lobench':
-        if lobench_source_scaling is _REQUIRED:
+        chosen = lobench_source_scaling or LOBENCH_SOURCE_SCALING_DEFAULT
+        if chosen not in LOBENCH_SOURCE_SCALING:
             raise ValueError(
-                'lobench needs lobench_source_scaling, which has no default: '
-                f'{LOBENCH_KEEP_SOURCE_SCALING!r} leaves the source\'s own '
-                'scaling (statistics of days 1 to 7) as it is, and '
-                f'{LOBENCH_UNDO_AND_REFIT_PER_FOLD!r} undoes it from '
-                'meta.json and fits one mean and SD per feature on each '
-                'fold\'s training samples. Walk-forward outer folds 0 and 1 '
-                'test on days 6 and 7, which sit inside the source\'s '
-                'statistics, and brief section 4 names only the option panel, '
-                'RoBo6 and MASTER as the exceptions, so Adelaide has not '
-                'chosen between them.')
-        return _lobench_rule(lobench_source_scaling)
+                f'lobench_source_scaling must be one of '
+                f'{", ".join(map(repr, LOBENCH_SOURCE_SCALING))}, '
+                f'not {lobench_source_scaling!r}')
+        return _lobench_rule(chosen)
+    if lobench_source_scaling is not None:
+        raise ValueError(
+            f'lobench_source_scaling is LOBench only, and {dataset!r} is not '
+            f'LOBench')
     return PREPROCESSING_RULES[key]
 
 
 def preprocessing_for(dataset: str, *, meta: Optional[dict] = None,
                       entities: Optional[Sequence[str]] = None,
-                      lobench_source_scaling=_REQUIRED
+                      lobench_source_scaling: Optional[str] = None
                       ) -> 'PerFoldPreprocessing':
     """The preprocessing object of one dataset entry, before it is fitted.
 
@@ -440,8 +441,8 @@ def preprocessing_for(dataset: str, *, meta: Optional[dict] = None,
         `meta['normalization_training_only']` and `meta['entities']`.
     entities : the entity name of each entity index, where meta does not carry
         them in panel order.
-    lobench_source_scaling : LOBench only, and no default. See
-        `LOBENCH_SOURCE_SCALING`.
+    lobench_source_scaling : LOBench only. None takes
+        `LOBENCH_SOURCE_SCALING_DEFAULT`, Adelaide's choice of 2026-12-16.
     """
     rule = rule_for(dataset, lobench_source_scaling=lobench_source_scaling)
     return PerFoldPreprocessing(rule, dataset=str(dataset), meta=meta,

@@ -306,25 +306,10 @@ The Oxford ARC user guide gives the long partition a default limit of one day an
 `--time` must be set explicitly, but publishes no maximum for `short`, `medium` or `long`, so the
 ceiling has to be read off the clusters themselves. **Not read off yet.**
 
-### C10. Which search setting runs inside each noise experiment
+### C10. MOVED — see section E below
 
-Her decision on the outer searches, 2026-12-16: "yea I need pruned". So `experiments_search` is
-`pruned`.
-
-Her question 2026-12-16: "Do I choose how many searches run inside each noise experiment? That's a
-number I asked you to find isn't it?"
-
-The count is not hers and is not a choice: 16 searches per configuration per fold is what the grid
-produces. What is open is which setting those inner searches run. Pruned is roughly 280 hours per
-dataset; fast is roughly 29.
-
-On the two settings, measured on fold 0 of the papers run, 15 datasets: pruned returns full's own
-winning configuration in 222 of 240 dataset, model and budget cells, costs 52 to 98 per cent of
-full's compute, and keeps the whole gain over the best single representation in 26 of 30 dataset and
-model pairs. Fast costs 4 to 14 per cent of full's compute, carries one importance method of three,
-and on three of 30 pairs its best hybrid scores below one representation used alone.
-
-**Build it so the inner search setting is a named input with no default. Do not pick one.**
+Closed 2026-12-16. The search setting the noise experiments run is no longer an open choice between
+pruned and fast: a per-dataset reduced space replaces it. Section E holds the decision and the work.
 
 ---
 
@@ -358,3 +343,141 @@ it can move is roughly half the share of molecules the chosen families cover. Me
 molecules in 60 families -- family share 0.2 reaches at most 0.097 of labels, 0.5 reaches 0.244, 0.9
 reaches 0.439. Her choice of family share, 2026-12-16, asked whether to test several or whether half
 was enough: **"okay then half"**, so 0.5.
+
+---
+
+## E. NEW WORK, decided 2026-12-16: the per-dataset reduced search
+
+This replaces the entry at C10 above. It is the largest thing in this file and nothing in the code
+does it yet.
+
+### E1. Full stops being a production search
+
+Her words, 2026-12-16, asked whether full should run at all or only as the comparison:
+**"Okay great let's do that then"**, to keeping full to the comparison table and running pruned as
+the main search.
+
+**What this changes.** `experiments_search` is `pruned` (her "yea I need pruned", 2026-12-16) and
+stays so. Full runs on the datasets the Paper 2 comparison table needs and nowhere else. The table
+already has 15 datasets on fold 0, 13 of them with all five folds finished, which is enough to
+publish the claim.
+
+**The claim the table supports, from `PAPER_2_OUTLINE.md:121`:** pruned returns full's own winning
+configuration -- the same importance method, allocation method, internal evaluator and
+representation count -- in 222 of the 240 dataset, model and budget cells, for roughly two thirds of
+full's compute, and where it differs the shortfall never exceeds 0.7 per cent.
+
+**A warning about hours.** The papers ledger records `seconds` as wall clock around the whole unit
+(`papers/ledger.py:541`), which includes loading data and building representations, not search
+compute. The three searches share one cache by symlink (`prepare_cache`, `papers/ledger.py:259`) and
+representations are not in `FRESH_CACHE_ENTRIES` at line 61, so whichever search ran first on a
+dataset paid to build them. A per-fold wall-clock table built from the ledger therefore cannot
+compare the three searches, and on 2026-12-16 one such table appeared to show pruned costing more
+than full on `cdr_flexibility_h3`, 1.95 h against 0.95 h. That is the representation build, not
+pruning. Pruned searches full's own space and deletes as it goes, so it cannot cost more. The Paper 2
+table's compute column is the right measure: the summed fit time of every configuration the fold
+evaluated, as a percentage of full's.
+
+### E2. The per-dataset reduced search, which the noise and cliff searches use
+
+Her words, 2026-12-16: "based on a set of input hybrid searches (I'll input the search results across
+budgets for the top two models) / Run some kind of pruning step (inspired by the pruning I already
+have) ... / Create a custom fast search for that dataset for these additional searches", and
+"I need a way to define this clearly that is okay for publication / I did this manually with my
+thesis / But I want to be able to look at the results like pruning and say hey, these things dont
+need to be searched, let's not search them for this dataset bc it's a waste of time".
+
+**Why it is needed, with the count.** Across the five noise experiments a regression dataset carries
+226 damaged-label versions -- 49 + 49 + 40 + 44 + 44 from
+`scratchpad/paper3_grid_counts/paper3_counts.csv` -- and 369 for herg. The rule is that each pass
+searches on that pass's own damaged labels, so that is 226 searches per fold. At `herg_ki`'s measured
+rate a pruned search is not affordable 226 times over.
+
+**What it reads.** That dataset's own finished search: every configuration scored, both decided
+models, every budget. Nothing is refitted. The configurations are already in the result database with
+their fold scores and their seconds.
+
+**What it does.** Per axis separately -- importance method, allocation method, internal evaluator,
+representation count -- drop the values that never reach within a cutoff of the best score at any
+budget. What survives is that dataset's reduced space, and the noise and cliff searches run in it.
+
+**Where the cutoff comes from: a framework experiment, not a guess.** It follows
+`tests/experiments/framework/F33_PRUNING_PROCEDURE.md`, the procedure by which her existing pruning
+schedule was established, with one difference: F33's step 1 is the only step that costs compute, and
+the finished full search IS step 1. Steps 2 to 5 replay stored results and refit nothing. So the
+cutoff sweep is free.
+
+What each step becomes here:
+
+- **Step 2, what an unpruned search returns.** Per model and budget, the winning configuration on
+  the mean of its fold scores. These are what any cutoff has to keep reachable.
+- **Step 3, the sweep.** For each candidate cutoff, delete the axis values that cutoff deletes,
+  re-rank the stored configurations inside what survives, and report per dataset: which values it
+  deletes by name, how many of the step-2 winners are no longer reachable, and for each one lost the
+  winner's fold mean and the best survivor's fold mean in that dataset's own metric with the
+  difference. Never a mean across datasets.
+- **Step 4, per model.** The same sweep applied to one model at a time, because a per-model setting
+  needs per-model evidence. Mark a cell trivial when the model's unpruned best already sat inside the
+  surviving space -- that cell proves nothing.
+- **Step 5, read the answer off the sweep.** The largest cutoff that passes on every non-trivial
+  dataset, ordered by what it saves. "Fails at every value" and "never had a chance to fail" print
+  the same and mean the opposite.
+
+**The two numbers that decide it** are the two the Paper 2 table already uses: the drop against
+full's best, and the share of full's gain over the best single representation that the reduced space
+keeps.
+
+**The open setting this narrows, and its candidate values.** The setting is the cutoff. Its
+candidates are whatever the sweep covers; F33's own shipped values are N of the best 3 and a
+threshold of 0.15 at 255 groups, and its swept ranges are N in 1 to 4 and the threshold in 0.05 to
+0.50. No value is chosen here. The experiment ends in a table whose rows are candidate cutoffs and
+whose column is the drop, and she picks.
+
+**Rules carried over from F33 and not optional.** Every dataset with a complete representation pool
+goes in; cutting one needs a stated reason -- degenerate, broken or undefined. Never a mean across
+datasets. Always print the raw pair of scores in the dataset's own metric before any percentage.
+Count how many groups the ranking fold can actually separate, because a fold whose scores are nearly
+all tied ranks by list order and that looks identical to a rule being unsafe.
+
+### E3. What the paper says
+
+One paragraph, pointing back at the Paper 2 search-setting table. Full and pruned ran once per
+dataset as the comparison. Every search after that -- the noise conditions and the cliff work --
+ran in a per-dataset reduced space derived from that dataset's own full search, with the reduction
+rule fixed by the cutoff experiment and reported with the same two numbers as the other searches.
+
+The table in `PAPER_2_OUTLINE.md:103` gains columns for the reduced search beside fast's and
+pruned's: its compute as a percentage of full's, its drop, and its keeps.
+
+---
+
+## A5 addendum, found 2026-12-16: the binary hybrid must not be z-scored
+
+A defect that would make A5 silently meaningless, recorded in
+`tests/experiments/framework/KNN_SEARCH_SPACE_RECORD.md` under "Not reached by this decision":
+
+> The noise suite cannot reach these by adding dice or tanimoto to its feature-space distances,
+> because it z-scores every matrix first (`n07_remediation.py:1629-1631`, and
+> `similarity_space.py:662-667` requires it). A z-scored bit is a signed number, so there is no set
+> to intersect.
+
+So a binary hybrid handed to the noise grid through the ordinary feature-space route arrives
+z-scored, every 0 and 1 becomes a signed number, and Tanimoto computed on it is not Tanimoto. It
+would not raise; it would return a number.
+
+**What this means for the work.** The binary hybrid's neighbour lists are built on the raw 0/1
+matrix, the way `tanimoto_ecfp4` already is -- `similarity_space.py` keeps that space outside
+`feature_distance` for exactly this reason, and `neighbour_lists` has its own Tanimoto branch.
+A new space must take that branch, never the z-scored one. `kirby.scaling.FeatureScaler` leaves a
+0/1 feature alone when the hybrid is assembled (`cliffs/binary_hybrid.py` relies on this), but the
+noise suite's own standardising step is separate and comes after.
+
+**The check that proves it is right.** On the assembled matrix, assert every value is 0 or 1 before
+any distance is taken, the way `binary_hybrid.require_kind` does, and raise rather than work
+around it. The cliff side already does this: "the kind is read from the ASSEMBLED matrix, never
+assumed from the inputs, and a hybrid built from binary inputs that does not come back binary
+raises instead of being worked around."
+
+**The related open item this touches.** The same record leaves one question open and it is hers:
+"OPEN, not decided: whether a base representation should ever be passed raw." A5 answers it for
+the binary hybrid only. Whether `base_1` is ever handed to a distance unstandardised is still open.
