@@ -396,6 +396,51 @@ def test_extend_all_adds_the_units_to_an_older_run_and_keeps_settings(env):
     assert L2.settings()['open']['search_full'] is True
 
 
+def test_extend_writes_the_blocks_an_older_settings_file_has_no_entry_for(env):
+    # A run started before the fourth search and the pretraining step existed:
+    # its settings file has neither block, and extend adds the units of both.
+    # Without the blocks a unit of the fourth search reaches settings_env and
+    # fails on a missing key instead of being held by its own name.
+    L = make(env)
+    sp = L.root / PL.SETTINGS_NAME
+    st = json.loads(sp.read_text())
+    del st['searches'][P.REPS_EXCLUDED_SEARCH]
+    del st['open'][f'search_{P.REPS_EXCLUDED_SEARCH}']
+    del st['open'][P.PRETRAINING_STEP]
+    del st['pretraining']
+    sp.write_text(json.dumps(st, indent=1) + '\n')
+
+    PL.main(['--run', str(L.root), 'extend', '--all'])
+
+    back = json.loads(sp.read_text())
+    assert back['searches'][P.REPS_EXCLUDED_SEARCH][P.REPS_EXCLUDED_KEY] == list(
+        P.REPS_EXCLUDED_REPS)
+    assert back['open'][f'search_{P.REPS_EXCLUDED_SEARCH}'] is False
+    assert back['open'][P.PRETRAINING_STEP] is False
+    # The one setting that waits on her is still waiting.
+    for key in P.PRETRAINING_SETTINGS_UNDECIDED:
+        assert back['pretraining'][key] is None
+    # The fourth search's units can now build an environment.
+    PL.settings_env(back, P.REPS_EXCLUDED_SEARCH)
+
+
+def test_extend_never_changes_a_value_the_settings_file_already_holds(env):
+    L = make(env)
+    sp = L.root / PL.SETTINGS_NAME
+    st = json.loads(sp.read_text())
+    st['pretraining']['molecule_list'] = '/data/somewhere/her_list.smi'
+    st['open'][P.PRETRAINING_STEP] = True
+    st['searches'][P.REPS_EXCLUDED_SEARCH]['space'] = 'fast'
+    sp.write_text(json.dumps(st, indent=1) + '\n')
+
+    PL.main(['--run', str(L.root), 'extend', '--all'])
+
+    back = json.loads(sp.read_text())
+    assert back['pretraining']['molecule_list'] == '/data/somewhere/her_list.smi'
+    assert back['open'][P.PRETRAINING_STEP] is True
+    assert back['searches'][P.REPS_EXCLUDED_SEARCH]['space'] == 'fast'
+
+
 def _meta_data(task, seed=0, n=120):
     rng = np.random.default_rng(seed)
     if task == 'regression':

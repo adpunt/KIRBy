@@ -188,6 +188,39 @@ def read_settings(root):
     return json.loads((Path(root) / SETTINGS_NAME).read_text())
 
 
+def backfill_settings(root):
+    """Add to an older run's settings file the blocks a newer plan.py needs.
+
+    `extend` adds a step's units to a run that was started before that step
+    existed. The settings file is not rewritten by extend, so a run started
+    before the fourth search has no `searches.reps_excluded` block and no
+    `pretraining` block, and the fourth search's units would reach
+    `settings_env` and fail on a missing key instead of being held by a name.
+
+    Only keys the file does not have are written, and only inside the three
+    blocks that hold one entry per step or per search. A value already in the
+    file is never changed, because the values are Adelaide's. Returns the list
+    of keys written, written as they appear in the file.
+    """
+    sp = Path(root) / SETTINGS_NAME
+    st = json.loads(sp.read_text())
+    want = default_settings(st.get('cache_dir') or '', st.get('shared_cache'))
+    wrote = []
+    for block in ('searches', 'open'):
+        st.setdefault(block, {})
+        for key, value in want[block].items():
+            if key not in st[block]:
+                st[block][key] = value
+                wrote.append(f'{block}.{key}')
+    for key in ('pretraining', 'meta_learner'):
+        if key not in st:
+            st[key] = want[key]
+            wrote.append(key)
+    if wrote:
+        sp.write_text(json.dumps(st, indent=1) + '\n')
+    return wrote
+
+
 def search_cache(settings, search):
     """Each search's own cache: <cache_dir>_<search>."""
     return f"{settings['cache_dir']}_{search}"
@@ -759,6 +792,10 @@ def main(argv=None):
         with L.locked():
             names = a.datasets or list(L.state['rows'])
             print(f'added: {L.extend(names) or "nothing"}')
+        wrote = backfill_settings(root)
+        print(f'{SETTINGS_NAME}: ' + (f'added {", ".join(wrote)} (every value '
+              'the new blocks need from you is null)' if wrote
+              else 'already holds every block this plan needs'))
         (root / P.META_DIR).mkdir(exist_ok=True)
     elif a.cmd == 'reset':
         with L.locked():
