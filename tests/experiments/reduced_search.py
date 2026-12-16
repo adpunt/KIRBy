@@ -206,3 +206,60 @@ def reduce_search(kwargs, dataset, request):
 def _report(dataset, folds, cutoff, lists):
     print(f'{dataset} reduced search from clean pruned outer folds {folds}, '
           f'cutoff {cutoff}, {lists}', flush=True)
+
+
+def setting_evidence(searches, grid):
+    """Per value, the closest score and highest place at each distinct budget.
+
+    Each model competes separately. An outer fold can qualify a budget, but
+    seeing the same budget on several folds cannot increase its count.
+    """
+    from bisect import bisect_left
+    values = {(k, v): {} for k in FIELDS for v in grid[k + 's']}
+    protected = set()
+    for search in searches:
+        direction = search.direction
+        groups = search.groups(grid['models'])
+        best = {m: max(direction*s.mean for (model, _), group in groups.items()
+                       if model == m for s in group) for m in grid['models']}
+        for (model, budget), group in groups.items():
+            ordered = sorted(-direction*s.mean for s in group)
+            for s in group:
+                score = direction*s.mean
+                gap = -ordered[0] - score
+                relative = gap / abs(ordered[0]) if ordered[0] else (math.inf if gap else 0.)
+                rank = bisect_left(ordered, -score) + 1
+                members = list(zip(FIELDS, s.values))
+                if s.values[2] == model:
+                    members.append(('internal_evaluator', 'match'))
+                for key in members:
+                    if key not in values:
+                        continue
+                    if score == best[model]:
+                        protected.add(key)
+                    by_budget = values[key].setdefault(model, {})
+                    prev = by_budget.get(budget)
+                    if prev is None or gap < prev[0] or relative < prev[1] or rank < prev[2]:
+                        by_budget[budget] = ((gap, relative, rank) if prev is None else
+                                             (min(prev[0], gap), min(prev[1], relative),
+                                              min(prev[2], rank)))
+    return values, protected
+
+
+def entry_cutoffs(evidence, criterion, budgets, protect):
+    """First cutoff at which each value qualifies on enough budgets for either model."""
+    position = ('absolute', 'relative', 'rank').index(criterion)
+    values, protected = evidence
+    entry = {}
+    for key, models in values.items():
+        if not models or (protect and key in protected):
+            entry[key] = 0.
+            continue
+        entry[key] = min((sorted(x[position] for x in scores.values())[budgets - 1]
+                          for scores in models.values() if len(scores) >= budgets),
+                         default=math.inf)
+    return entry
+
+
+def lists_at(grid, entry, cutoff):
+    return {k + 's': [v for v in grid[k + 's'] if entry[k, v] <= cutoff] for k in FIELDS}

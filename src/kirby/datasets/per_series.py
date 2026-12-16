@@ -324,10 +324,12 @@ def load_lsst(data_dir: Optional[str] = None) -> dict:
 def load_ucr_crop(groups=None, data_dir: Optional[str] = None) -> dict:
     """UCR Crop: (24 000, 46, 1), univariate, so the feature axis has size 1.
 
-    Groups are set in this dataset's own intake, so `groups` has no default:
-    Crop is wired and registered, and is not run until the groups are given.
-    The archive files carry no pixel coordinate, so nothing geographic can be
-    built from what is on disk.
+    `groups` defaults to one group per pixel series, which is what LSST and
+    Speck in this file already build. The archive files carry no pixel
+    coordinate, no field and no tile (one row is a label and 46 time steps, and
+    nothing else), so there is nothing on disk that puts two rows in the same
+    group, and a singleton group per row is the whole of the grouping the data
+    supports. Passing `groups` replaces it.
     """
     import pandas as pd
     base = _root(data_dir) / 'ucr_crop' / 'raw' / 'Crop'
@@ -347,7 +349,8 @@ def load_ucr_crop(groups=None, data_dir: Optional[str] = None) -> dict:
     # nothing to transpose.
     view = np.ascontiguousarray(a[:, 1:, None].astype(np.float32))
     labels, names = class_codes(a[:, 0].astype(np.int64))
-    g = _check_groups(groups, view.shape[0], 'ucr_crop')
+    g = (np.arange(view.shape[0], dtype=np.int64) if groups is None
+         else _check_groups(groups, view.shape[0], 'ucr_crop'))
     return _result(
         'ucr_crop', view, labels, g, names, 'agriculture',
         'UCR Time Series Classification Archive 2018, Crop; published '
@@ -397,9 +400,8 @@ def robo6_id_groups(data_dir: Optional[str] = None) -> np.ndarray:
     5,393 distinct values over 7,080 samples. Measured 2026-12-16: no id
     carries two labels, none carries two rotation periods, and none appears in
     both the published train and test split, so this column already reproduces
-    the authors' own separation. It is the value that can be passed as
-    `groups`; it is not a default, because RoBo6's groups are set in that
-    dataset's own intake.
+    the authors' own separation. `load_robo6` reads it when no `groups` is
+    given.
     """
     import pandas as pd
     p = _root(data_dir) / 'robo6' / 'arrays' / 'meta.csv'
@@ -417,9 +419,11 @@ def load_robo6(groups=None, data_dir: Optional[str] = None) -> dict:
     the source's own scaling is recorded in ROBO6_SOURCE_SCALING and not
     applied, because the per-fold training rule replaces it.
 
-    Groups are set in this dataset's own intake, so `groups` has no default:
-    RoBo6 is wired and registered, and is not run until the groups are given.
-    `robo6_id_groups` returns the candidate column.
+    `groups` defaults to `robo6_id_groups`, the `id` column of meta.csv: 5,393
+    distinct rocket bodies over 7,080 curves, measured 2026-12-16 to carry one
+    label and one rotation period each and never to appear in both the
+    published train and test split, so that column already reproduces the
+    authors' own separation. Passing `groups` replaces it.
     """
     import pandas as pd
     base = _root(data_dir) / 'robo6' / 'arrays'
@@ -453,7 +457,8 @@ def load_robo6(groups=None, data_dir: Optional[str] = None) -> dict:
     # ⛔ No nan_to_num. RoBo6 has 0 NaN, f41's loader calls it anyway, and on
     # this data it would only hide a load fault.
     labels, names = class_codes(meta['label'].to_numpy())
-    g = _check_groups(groups, n, 'robo6')
+    g = (meta['id'].to_numpy() if groups is None
+         else _check_groups(groups, n, 'robo6'))
     return _result(
         'robo6', view, labels, g, names, 'astronomy',
         'RoBo6, Kyselica et al. 2024, arXiv 2412.00544; arrays built by the '

@@ -106,23 +106,53 @@ and the answer is not to collapse one into the other silently -- if it cannot be
 choice that changes a number, say so and stop.
 
 
+### A7. The 30 MoleculeACE targets are searched with svm and rf
+
+Settled by her on 2026-12-16 after the comparison was run. `moleculeace_models` in
+`CLIFF_SETTINGS.json` was null and the code refused to start without two names: every dataset of
+hers has two downstream models recorded in `tests/experiments/decided_grid.json`, chosen from that
+dataset's own search, and the 30 MoleculeACE targets never had such a search.
+
+**Her words on how to settle it**, 2026-12-16: "Neither you nor I can answer this question, that
+requires testing. Local should be fine. dnn, svm, rf, and lightgbm for each of the 30, see which are
+the best two, but also track timing. if SVM has a 0.0001 gain and takes 20x as long, don't pick it",
+and "But it is essential that I kkonw which models work for each".
+
+**What was run.** `tests/experiments/cliffs/moleculeace_model_choice.py`, locally, on all 30
+targets: each of the four models fitted on ecfp4 over her scaffold-grouped folds, seed 42, with a
+score per fold and the seconds one fit took. It searches nothing -- a hybrid search would change the
+features per model and the comparison would stop being of models.
+
+Lowest rmse on its own target: svm on 21 of 30 and second on 7, rf best on 4 and second on 17,
+lightgbm 4 and 6, dnn 1 and 0. Median seconds for one fit, summed over the 30: lightgbm 5.9, rf 8.1,
+svm 31.8, dnn 34.2. Her rule against paying a large multiple of the time for no score does not bite
+at these costs.
+
+**Her answer:** "okay then svm and rf". Written into `CLIFF_SETTINGS.json` with the numbers beside
+it.
+
+**She asked first whether the pair has to be the same for all 30.** It does as the code stands: the
+setting holds one list and `decided_grid` applies it to anything named `moleculeace_*`. Per target
+would also mean choosing each target's two models from the same test-fold scores that are then
+reported, which her own datasets do not do -- theirs come from a search on training folds. If per
+target is ever wanted it is a different run, on training folds, and a code change.
+
 ---
 
 ## B. She cannot answer without numbers. Build it so the number can be produced; decide nothing.
 
-### B1. SVM on cliffs
+### B1. SVM on cliffs — NOT AN OPEN ITEM. An earlier reading of this file was wrong.
 
 Her words, 2026-12-16: "If it takes forever, no. If it has terrible cliff results, no. But I can't
 answer that question without seeing numbers."
 
-`tests/experiments/cliffs/moleculeace_cliff_model.py` fits random forest and LightGBM. SVM is a
-candidate and is not in the list.
+**Corrected 2026-12-16 by opening the file.** `tests/experiments/cliffs/moleculeace_cliff_model.py`
+fits `('rf', 'lightgbm', 'svm')`. SVM is already there. The earlier entry here said it was absent;
+that came from the comment directly above the list, which still says "Both are in the suite's own
+registry" and "the point of two", written before SVM was added and never updated.
 
-**What the code should do.** SVM is wired as a runnable option and is NOT added to the default run.
-What she needs before she decides: SVM's fit time on one target, and its cliff score beside random
-forest's and LightGBM's on the same target. No timing and no score for SVM exists today.
-
-**Do not add SVM to the standing run list. Do not drop it either.**
+**What the code should do.** Nothing about SVM. The comment above the model list is stale and may be
+corrected to say three.
 
 ### B2. The pair-classifier sweep, started 2026-12-16 and handed to you mid-run
 
@@ -380,6 +410,8 @@ was enough: **"okay then half"**, so 0.5.
 ---
 
 ## E. NEW WORK, decided 2026-12-16: the per-dataset reduced search
+
+⛔ **E2 IS THE GATE IN FRONT OF THIS WHOLE FILE.** Her words, 2026-12-16: "it's blocking every single experiment right now". Every noise pass and every cliff pass searches in the per-dataset reduced space, and that space needs one number nobody has chosen. Build the experiment in `HANDOFF_BUILD_THE_REDUCED_SEARCH.md` first; the rest of this file waits on the cutoff she reads off its table.
 
 This replaces the entry at C10 above. It is the largest thing in this file and nothing in the code
 does it yet.
