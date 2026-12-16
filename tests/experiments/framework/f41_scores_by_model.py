@@ -39,8 +39,19 @@ def lines(sub):
     return files, list(last.values())
 
 
-def first_metric(scores):
+MAIN = {'grid_per_series_scores': ('accuracy',),
+        # the score the T script prints: balanced accuracy, or Spearman for regression (RMSE comes first there)
+        'grid_per_time_step_scores': ('balanced_accuracy', 'spearman_rho')}
+
+
+def first_metric(scores, sub='grid_per_series_scores'):
     if not isinstance(scores, dict):
+        return None, None
+    for k in MAIN[sub]:
+        v = scores.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            return k, float(v)
+    if sub == 'grid_per_time_step_scores':   # Spearman undefined (constant predictions): no score, never RMSE
         return None, None
     for k, v in scores.items():
         if isinstance(v, (int, float)) and not isinstance(v, bool):
@@ -61,10 +72,10 @@ def main():
               f'{"best":>7} {"median":>7}  best settings')
         for (ds, task, m), g in sorted(groups.items()):
             ok = [d for d in g if d.get('status') == 'ok']
-            sc = [(first_metric(d.get('scores'))[1], d) for d in ok]
+            sc = [(first_metric(d.get('scores'), sub)[1], d) for d in ok]
             sc = [(s, d) for s, d in sc if s is not None]
             if sc:
-                name = first_metric(sc[0][1].get('scores'))[0]
+                name = first_metric(sc[0][1].get('scores'), sub)[0]
                 best_s, best_d = max(sc, key=lambda x: x[0])
                 med = statistics.median(s for s, _ in sc)
                 vals = json.dumps(best_d.get('values') or {}, sort_keys=True)[:120]

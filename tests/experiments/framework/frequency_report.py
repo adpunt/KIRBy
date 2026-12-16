@@ -25,6 +25,8 @@ def proposals():
                                           [(2,.20),(2,.20),(3,.10),(1,.10)]]
     for x in (1,2):
         yield f'weighted top {x}','inverse',[counts(x,1)]*4
+    for field in range(4):
+        yield f'weighted widen {field}','inverse',[counts(2 if i==field else 1,1) for i in range(4)]
     yield 'weighted count','inverse',[counts(x,1) for x in (1,2,1,2)]
     yield 'weighted strict','inverse',[counts(1,1),counts(2,1),counts(1,1),counts(2,9/7)]
     for threshold in (1,1.125):
