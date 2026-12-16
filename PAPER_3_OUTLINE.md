@@ -37,7 +37,7 @@ the held-out score, and does either answer change with the feature space.
 - The six noise conditions and the five flip rules, with the unit of each level.
 - The detectors: what each reads and what it scores.
 - The mitigation methods, by what selects the molecules and what is done to them.
-- Noise-robust training (changing the model instead of the labels), and the twelve methods for learning with noisy labels.
+- Noise-robust training (changing the model instead of the labels), and the nine methods for learning with noisy labels.
   (Note 2026-10-29: the method called uncertainty curriculum is renamed self-paced learning.
   Two variants that use the network's uncertainty were tried on one fold each of three
   datasets and dropped 2026-10-30. Note 2026-10-30: contrast-to-divide is renamed Jo-SRC
@@ -380,7 +380,12 @@ combinations.
 **Labels clipped at an assay reporting limit**
 
 Short and self-contained. The record is in the data, so no detector is needed. Five
-methods were tried under clipping and nothing else, which the paper states as that.
+methods were tried under clipping and nothing else, which the paper states as that. They are
+list 2 of section `#s6` of `~/Documents/ch7_noise_methods_audit.html`: constant lift,
+truncated-normal mean, censored EM, own lift, and delete clipped. Winsorising is not one of
+them; it is in list 1, having raised the top score under other kinds of damaged label as well,
+and `n46` runs it under clipping alongside these five. The XGBoost accelerated-failure-time
+interval model she took off list 2.
 
 **Labels pooled from different papers: anti-coronavirus binding (Adelaide, 2026-11-01)**
 

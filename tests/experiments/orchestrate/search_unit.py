@@ -72,9 +72,16 @@ def random_row_draw(data, n, seed):
         idx = rng.choice(total, size=n, replace=False)
     idx = np.sort(idx)
     out = dict(data)
-    out['reps'] = {k: np.asarray(v)[idx] for k, v in data['reps'].items()}
+    # v[idx], not np.asarray(v)[idx], for a view that is not an ndarray: a lazy
+    # per-time-step view (kirby.timeseries.WindowedView) gathers every window
+    # under np.asarray -- 21.15 GiB on FI-2010 -- while indexing it returns
+    # another view of the chosen samples and gathers nothing.
+    def _rows(v):
+        return v[idx] if hasattr(v, 'shape') else np.asarray(v)[idx]
+
+    out['reps'] = {k: _rows(v) for k, v in data['reps'].items()}
     if data.get('augmentations'):
-        out['augmentations'] = {k: np.asarray(v)[idx]
+        out['augmentations'] = {k: _rows(v)
                                 for k, v in data['augmentations'].items()}
     for k, v in data.items():
         if k in ('reps', 'augmentations'):
@@ -132,17 +139,38 @@ def main(argv=None):
               f"{len(data['labels'])} rows, class shares kept; searches filed "
               f"under {suffix!r}")
     labels = np.asarray(data['labels'])
+    # The kind of input and the label horizon, as the loader recorded them (06
+    # line 72: "The input kind is recorded at load time. Walk-forward folds and
+    # the label-horizon gap follow the recorded kind, not the shape after
+    # windowing."). Both are KEYWORD arguments to nested_cv_outer_folds: it has
+    # 59 call sites that pass its six parameters positionally. Without them a
+    # per-series or per-time-step dataset reached the search as 'vector' and
+    # raised at check_input_kind, so no walk-forward fold was ever built here.
+    input_kind = data.get('input_kind') or 'vector'
+    label_horizon = int(data.get('label_horizon') or 0)
     folds = nested_cv_outer_folds(data['reps'], labels, data.get('groups'),
-                                  n, a.seed, data.get('task_type') or 'regression')
+                                  n, a.seed, data.get('task_type') or 'regression',
+                                  input_kind=input_kind,
+                                  label_horizon=label_horizon)
     tr, va = folds[a.fold]
+    _period_unit = data.get('period_unit')
     print(f"\n{a.dataset}: per-fold searches, fold {a.fold} of {n} "
           f"(train {len(tr)}, held out {len(va)}, {len(rep_names)} representations)")
+    if input_kind == 'per_time_step':
+        _unit = _period_unit or 'period'
+        _n_periods = int(np.unique(np.asarray(data['groups'])).shape[0])
+        print(f"  input kind {input_kind}: walk-forward folds over "
+              f"{_n_periods} {_unit}s, label horizon {label_horizon} {_unit}s")
+    else:
+        print(f"  input kind {input_kind}: group-aware folds, no "
+              f"label-horizon gap")
     out = fold_neighbour_space_recipes(
         data['reps'], labels, data.get('groups'),
         train_idx=np.asarray(tr), fold_i=a.fold, n_outer_folds=n,
         dataset_name=a.dataset, augmentations=data.get('augmentations'),
         task_type=data.get('task_type') or 'auto', seed=a.seed, verbose=True,
-        condition_suffix=suffix)
+        condition_suffix=suffix,
+        input_kind=input_kind, label_horizon=label_horizon)
     failed = [m for m, e in out.items() if e is None]
     print(f"\n{a.dataset} fold {a.fold}: searches stored in "
           f"{time.time() - t0:.0f}s; models {sorted(out)}; failed {failed}")

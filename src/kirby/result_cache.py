@@ -102,6 +102,27 @@ IDENTITY_COLS: Tuple[str, ...] = (
     # fine-tuned embeddings and left every stored score reachable. A run with no
     # such builder writes '', which is every ordinary run.
     'rep_factories_id',
+    # WHICH KIND OF INPUT the search ran on, as one of five values:
+    #   'V'     vector, (samples, features)
+    #   'S'     per-series, one label for each whole time series
+    #   'S->V'  per-series put through the transformation into vectors
+    #   'T'     per-time-step, one label at every time step
+    #   'T->V'  per-time-step put through the transformation into vectors
+    # Her answer of 2026-12-14 to the 30-item list: "A field in the result
+    # store for the input kind (V, S, S->V, T, T->V): yes". Her shorthand, not
+    # the code's `input_kind` values -- the five fold the transformation flag
+    # in, which the three code values do not. find_best_hybrid builds the token
+    # (`result_input_kind_token`).
+    #
+    # A KEY column, not data. A hybrid of per-series input and a hybrid of the
+    # same samples transformed into vectors are different answers to the same
+    # recipe, and the four non-vector modes must each keep their own rows. A
+    # vector run writes 'V' and every other column of its row is byte-identical
+    # to what it was before this column existed. Added 2026-12-16, which widens
+    # the primary key: every result_db/*.db written before that date has to be
+    # deleted (there is no migration -- see the module note, and her standing
+    # rule that a cache wipe is never a reason to avoid a change).
+    'input_kind',
 )
 
 # A result's CONFIG — the full recipe that defines ONE row within a search.

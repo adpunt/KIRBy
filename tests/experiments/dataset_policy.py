@@ -510,6 +510,93 @@ DATASET_REGISTRY_DATA = {
 }
 
 
+# =============================================================================
+# THE SAME 29 ENTRIES AGAIN, WITH THE TRANSFORMATION INTO VECTORS ON
+# =============================================================================
+#
+# Her flag, 00 line 632: "Add a flag for tabular transformation (S-> tabular or
+# T -> tabular)". In the code it is find_best_hybrid's `tabular_transformation`
+# argument. Brief section 11: "The flag (S->V, T->V) is part of the row's
+# settings, so S, S->V, T and T->V each have their own ledger rows or units."
+#
+# WHY A SECOND NAME AND NOT A SECOND UNIT. In the experiments ledger a row's key
+# is the dataset name and nothing else (orchestrate/plan.build_dataset_row takes
+# only a name; the key in state['rows'] is that name), and a search unit's key is
+# `search_f{fold}` with no room for a mode (orchestrate/plan.py SEARCH_UNIT). The
+# command a search unit runs is `search_unit.py DATASET --fold N`, whose only
+# other arguments are --n-folds, --seed and --n-sequences. So the one place a
+# mode can ride into the ledger without changing the row and unit grammar is the
+# dataset name. One name per (dataset entry, mode): 'lsst' is per-series with the
+# flag off, 'lsst_tabular' is the same samples with the flag on.
+#
+# The four modes of brief section 11 are then: every per-series entry under its
+# own name (S) and under its _tabular name (S->V), and every per-time-step entry
+# under its own name (T) and under its _tabular name (T->V).
+#
+# input_kind STAYS per_series or per_time_step on a _tabular entry. The loader
+# returns the same (samples, time steps, features) view either way, and
+# find_best_hybrid turns it into one vector view per transformation itself
+# (find_best_hybrid.py:10204 reads `tabular_transformation and input_kind !=
+# INPUT_KIND_VECTOR`). registry.crosscheck_input_kind compares the loader's value
+# with this field, so writing 'vector' here would make every _tabular load raise.
+#
+# The metric, the task type, the labels, the folds and the sample count are the
+# base entry's: the flag changes the views the search is given, not the question.
+TABULAR_TRANSFORMATION_SUFFIX = '_tabular'
+
+# The 29 dataset entries of brief section 9, read off the table above rather than
+# written out again. One entry per task (FI-2010 5, the option panel 10, MASTER 4
+# horizons, Speck 3 round counts).
+PER_SERIES_DATASET_NAMES = tuple(
+    n for n, i in DATASET_REGISTRY_DATA.items() if i.input_kind == 'per_series')
+PER_TIME_STEP_DATASET_NAMES = tuple(
+    n for n, i in DATASET_REGISTRY_DATA.items()
+    if i.input_kind == 'per_time_step')
+ST_DATASET_NAMES = PER_SERIES_DATASET_NAMES + PER_TIME_STEP_DATASET_NAMES
+
+DATASET_REGISTRY_DATA.update({
+    _n + TABULAR_TRANSFORMATION_SUFFIX: DatasetInfo(
+        _n + TABULAR_TRANSFORMATION_SUFFIX, _i.task_type, _i.metric,
+        _i.lower_is_better, _i.domain, input_kind=_i.input_kind,
+        n_samples=_i.n_samples,
+        notes=(f'{_n} with the transformation into vectors on: the same '
+               f'samples, labels, groups and folds, and one vector view per '
+               f'transformation of her table instead of the raw view. '
+               f'Downstream models, internal evaluators and importance methods '
+               f'are the vector defaults (00 line 89). Base entry: {_i.notes}'))
+    for _n, _i in list(DATASET_REGISTRY_DATA.items())
+    if _n in ST_DATASET_NAMES})
+
+# Every row name of every mode, base first. 58 names: 29 entries x 2 modes.
+TABULAR_TRANSFORMATION_DATASET_NAMES = tuple(
+    _n + TABULAR_TRANSFORMATION_SUFFIX for _n in ST_DATASET_NAMES)
+ST_ROW_NAMES = ST_DATASET_NAMES + TABULAR_TRANSFORMATION_DATASET_NAMES
+
+
+def base_dataset_name(dataset_name):
+    """The dataset entry a row name belongs to, with the mode suffix removed.
+
+    'lsst_tabular' -> 'lsst'; every other name comes back unchanged, including
+    every vector dataset. The suffix is only stripped when what is left is one
+    of the 29 entries, so a molecular name that happened to end in '_tabular'
+    would not be rewritten.
+    """
+    if (dataset_name
+            and dataset_name.endswith(TABULAR_TRANSFORMATION_SUFFIX)
+            and dataset_name[:-len(TABULAR_TRANSFORMATION_SUFFIX)]
+            in ST_DATASET_NAMES):
+        return dataset_name[:-len(TABULAR_TRANSFORMATION_SUFFIX)]
+    return dataset_name
+
+
+def tabular_transformation(dataset_name) -> bool:
+    """True when this row name carries the flag, i.e. it is an S->V or T->V row.
+
+    This is the value to pass as find_best_hybrid's `tabular_transformation`.
+    """
+    return base_dataset_name(dataset_name) != dataset_name
+
+
 register_datasets(DATASET_REGISTRY_DATA)
 
 
@@ -842,6 +929,188 @@ SIMILARITY_UNDEFINED_OTHER = {
 # caller that has not loaded anything yet -- the submit script -- has to use.
 SIMILARITY_OBJECTIVE_SKIP_DATASETS = frozenset(MULTICLASS_DATASETS) | frozenset(
     SIMILARITY_UNDEFINED_OTHER)
+
+# The per-series and per-time-step classification entries with more than two
+# classes, counted off each loader and recorded in that entry's registry note
+# above: LSST 14 light-curve classes, UCR Crop 24, BEANS bats 10 emitters,
+# RoBo6 6, FI-2010 3 (up, stationary, down), LOBench 3. Speck is two classes and
+# is NOT here. The same count holds with the transformation into vectors on, so
+# both row names of each entry are listed: the flag changes the views, not the
+# labels.
+#
+# These are in the same position as tcga_brca_pam50 and tz_her2_multiclass
+# above: activity_readacross scores classification by AUROC, AUROC is defined
+# for two classes, so every view comes back unscored on every fold and
+# allocate_weighted_global raises an error that names three causes, none of
+# which is the real one. UNDEFINED, not cut for compute.
+MULTICLASS_DATASETS.update({
+    _n + _suffix: _k
+    for _n, _k in (('lsst', 14), ('ucr_crop', 24), ('beans_bats', 10),
+                   ('robo6', 6), ('fi2010_k10', 3), ('fi2010_k20', 3),
+                   ('fi2010_k30', 3), ('fi2010_k50', 3), ('fi2010_k100', 3),
+                   ('lobench', 3))
+    for _suffix in ('', TABULAR_TRANSFORMATION_SUFFIX)})
+SIMILARITY_OBJECTIVE_SKIP_DATASETS = frozenset(MULTICLASS_DATASETS) | frozenset(
+    SIMILARITY_UNDEFINED_OTHER)
+
+
+# =============================================================================
+# WHICH LEDGER EXPERIMENTS CANNOT RUN ON PER-SERIES AND PER-TIME-STEP INPUT
+# =============================================================================
+#
+# Brief section 11: "For each ledger experiment, record whether it runs on S and
+# T input. An experiment that cannot run on S or T input is skipped for those
+# rows the way the existing dataset skip lists work, and the reason is written
+# in the report. Nothing is cut for compute."
+#
+# "Cannot run" means the experiment's own definition does not apply. Three
+# things make that true here, and nothing else does:
+#
+#   (1) THE QUANTITY IS UNDEFINED ON A VIEW WITH A TIME AXIS. With the flag off
+#       a view is (samples, time steps, features) and there is one raw view per
+#       dataset (brief section 8). A distance between two samples, a per-feature
+#       column statistic and an intrinsic dimension all need one value per
+#       feature per sample, and this view holds one value per feature per time
+#       step per sample. With the flag on every view is 2-D again, so these
+#       experiments run unchanged.
+#   (2) IT READS SOMETHING ONLY MOLECULES OR REPEAT MEASUREMENTS HAVE: SMILES,
+#       scaffolds, ECFP4 Tanimoto, curator flags, databases, or two
+#       measurements of one sample. No per-series or per-time-step source has
+#       any of those, in either mode.
+#   (3) IT HAS NO LIST TO RUN. c21 needs DATASET_REPS[ds]['augmentation'] and
+#       c13 needs forward_compat_reps.py's candidate views; both are written per
+#       domain and neither has a block for finance, astronomy, agriculture,
+#       bioacoustics or cryptography. c06 runs only the model families whose
+#       model is one of the dataset's two decided models, and its families are
+#       RF, kNN, DNN, XGBoost, SVM, GP, Lasso and Logit, none of which is QUANT,
+#       FCN, LSTM or the per-time-step LightGBM.
+#
+# NOT A SKIP, AND DELIBERATELY NOT LISTED: the experiments that run and whose
+# number is empty until she adds the extra views (brief section 8 puts them
+# last). c11 is an ensemble of one model per view, which is one model when there
+# is one view; c18 asks how the budget spreads over views; c22 counts features
+# per view; c09 reads c02 and c06. Each runs, so each stays planned; what it
+# produces is not worth reading until the extra views exist. That is a reason not
+# to read a number, never a reason to cut a unit.
+#
+# EVIDENCE LEVEL. Each verdict below was taken from that module's own docstring
+# and a grep of that module for smiles, scaffold, rdkit, tanimoto, ecfp4,
+# replicate and curator, read 2026-12-16. Experiment BODIES were not read in
+# full, except c06's family table (c06_within_family_gradient.py:120-131) and
+# forward_compat_reps.py's per-domain blocks, which were opened.
+#
+# HOW IT IS READ. Two halves, as the nucleotide sets have two:
+#   - orchestrate/plan.category_experiments drops these ids from the planned
+#     unit list, so the units are never created;
+#   - _shared.should_skip_experiment returns the {'skipped': True, 'reason': ...}
+#     marker that run_all writes as the result file, so a skip is a present,
+#     readable result and not a missing one. THAT HALF IS NOT WIRED YET: today
+#     should_skip_experiment reads data['domain'] and len(data['labels']) only.
+#
+# One entry is one experiment id and the sentence printed for it.
+_UNDEFINED_ON_A_TIME_AXIS = {
+    'c01': ('c01 profiles each view by its intrinsic dimension, its effective '
+            'rank and the mutual information of each feature with the label, '
+            'and each of those is computed on a matrix of one value per '
+            'feature per sample'),
+    'c04': ('c04 uses the importance scores as weights in a distance between '
+            'two samples, and that distance needs one value per feature per '
+            'sample'),
+    'c15': ('c15 measures distance concentration, kernel degeneration, hubness '
+            'and the interpolation threshold, and every one of them is a '
+            'distance between two samples'),
+    'c17': ('c17 compares the hybrid with PCA, mRMR and recursive elimination, '
+            'each of which takes a matrix of one value per feature per sample'),
+    's01': ('s01 builds the sample-by-sample similarity matrix the whole '
+            'similarity suite rests on, and a distance between two samples '
+            'with a time axis is undefined until something flattens it'),
+    's02': 's02 is the similarity baseline on a hybrid, so it needs s01s matrix',
+    's03': ('s03 measures how the signal concentrates in the space the '
+            'features define, measured by distances between samples'),
+    's05': ("s05 predicts each sample's label from its five nearest "
+            'neighbours, and the neighbours are found by a distance between '
+            'two samples'),
+    's06': ('s06 decides whether a held-out sample is inside the applicability '
+            'domain by its distance to the training samples'),
+    's08': ('s08 looks for the dimension at which the distances between '
+            'samples carry the most label information'),
+    's10': ('s10 scores the importance methods by the neighbours they put '
+            'together, which is a distance between two samples'),
+    's13': ('s13 clusters the samples and retrieves neighbours of each, both '
+            'by a distance between two samples'),
+    'n44': ('n44 pairs every detector with every cleanup, and several of its '
+            "detectors score a label by its sample's neighbours in the space "
+            'the features define'),
+}
+
+_NEEDS_MOLECULES_OR_REPEATS = {
+    'c07': ("c07 partitions the samples by scaffold frequency and molecular "
+            "complexity, both read from the dataset's SMILES"),
+    's04': ('s04 is the activity-cliff experiment: it needs pairs of molecules '
+            'and their ECFP4 Tanimoto similarity'),
+    's11': ('s11 runs Bayesian optimisation over a chemical space'),
+    's12': ('s12 compares activity cliffs across chemical domains'),
+    'n45': ('n45 grades each detector against curator flags and public '
+            'databases, which exist for ChEMBL-type endpoints only'),
+    'n46': ('n46 runs the fixes that need censoring, sources or two '
+            'measurements of one sample, and no per-series or per-time-step '
+            'source has repeat measurements'),
+    'n36': ('n36 ranks samples for a second measurement, and no per-series or '
+            'per-time-step source has a second measurement to give'),
+}
+
+_NO_LIST_TO_RUN = {
+    'c21': ("c21 adds DATASET_REPS[ds]['augmentation'] to one base view, and "
+            'every per-series and per-time-step entry has the one raw view and '
+            'no augmentation views'),
+    'c13': ('c13 needs the published candidate views of forward_compat_reps.py, '
+            'which has one block per molecular, antibody, protein, nucleotide, '
+            'reaction, omics and pathology domain and none for these subjects'),
+    'c06': ('c06 runs the capacity variants of the model families whose model '
+            "is one of the dataset's two decided models, and its families are "
+            'RF, kNN, DNN, XGBoost, SVM, GP, Lasso and Logit, none of which is '
+            'QUANT, FCN, LSTM or the per-time-step LightGBM'),
+}
+
+# The flag OFF: all three reasons apply.
+PER_SERIES_SKIP_EXPERIMENTS = {**_UNDEFINED_ON_A_TIME_AXIS,
+                               **_NEEDS_MOLECULES_OR_REPEATS,
+                               **_NO_LIST_TO_RUN}
+PER_TIME_STEP_SKIP_EXPERIMENTS = dict(PER_SERIES_SKIP_EXPERIMENTS)
+
+# The flag ON (S->V, T->V): every view is 2-D and the models are the vector
+# defaults, so reason (1) is gone and c06's families are back. What is left is
+# the data the source does not have, and the two per-domain lists nobody has
+# written a block in for.
+TABULAR_TRANSFORMATION_SKIP_EXPERIMENTS = {
+    **_NEEDS_MOLECULES_OR_REPEATS,
+    'c21': _NO_LIST_TO_RUN['c21'],
+    'c13': _NO_LIST_TO_RUN['c13'],
+}
+
+
+def experiment_skip_reason(exp_id, dataset_name=None, input_kind=None):
+    """Why this ledger experiment cannot run on this row, as a sentence, or None.
+
+    Ask with the row name: the kind of input and the mode are read from the
+    registry entry and the name's mode suffix, the same two sources the ledger
+    row reads. `input_kind` is there for a caller that has the loaded data and
+    not the name.
+
+    None for every vector dataset, so a vector row is never touched.
+    """
+    from kirby.registry import DATASET_REGISTRY
+    exp = str(exp_id).lower()
+    if input_kind is None:
+        info = DATASET_REGISTRY.get(dataset_name)
+        input_kind = getattr(info, 'input_kind', 'vector') if info else 'vector'
+    if input_kind not in ('per_series', 'per_time_step'):
+        return None
+    if dataset_name is not None and tabular_transformation(dataset_name):
+        return TABULAR_TRANSFORMATION_SKIP_EXPERIMENTS.get(exp)
+    table = (PER_SERIES_SKIP_EXPERIMENTS if input_kind == 'per_series'
+             else PER_TIME_STEP_SKIP_EXPERIMENTS)
+    return table.get(exp)
 
 
 # =============================================================================

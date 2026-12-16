@@ -3,10 +3,29 @@
 Paste everything inside the fence below.
 
 ```text
-You are wiring per-series (S, sequence classification) and per-time-step (T, sequence labelling) input into KIRBy.
+This is software engineering for a machine learning methods paper on time series data. KIRBy is a Python library that chooses which features of a dataset a model should use.
+The datasets are public time series benchmarks: stock and bond prices, telescope light curves, satellite image series, audio recordings, and one simulated cryptography benchmark.
 
-Your scope: implement, smoke-test and fix bugs. Every setting is already decided, and each decision is listed below.
-Do not ask her about anything this brief decides. If a genuinely new setting comes up during implementation, propose it to her with candidates and a recommendation, then continue with everything else.
+You are wiring per-series (S) and per-time-step (T) time series input into KIRBy. S has one label for each whole time series. T has one label at every time step.
+
+Your scope: implement, smoke-test and fix bugs. You design nothing.
+
+The design should be finished, with room for what only shows up while building. She spent weeks making these decisions so that this stage needs no back and forth. Her words: "come to me if absolutely necessary but I truly spent WEEKS deciding this".
+Her words on what she does not want: "I just don't want to get stuck in an endless cycle of starting x number of chats and having a bunch of random useless "open issues" thrown at me".
+- Implement each decision exactly as written. Do not reopen it or ask her to confirm it because you would have chosen differently.
+- If something looks undecided, assume you have missed the decision. Search this brief, then 02, 00, 01, 03 and 04, before concluding that it is missing.
+- If two documents disagree, the later dated line in 02 wins. That is not a question for her.
+- Decide yourself anything that cannot change a score: code structure, names inside the code, package versions, tests, debugging, how a bug is fixed. Write it in 07_progress.md and move on.
+- Come to her when building shows a real problem that changes a score and that you cannot settle from those files. There are three kinds: a setting that is in none of them; a decision that cannot work as written, shown by an error or a number; two decisions that cannot both be followed and have no later dated line.
+- Then send one short message: what the problem is in plain words, what it affects, the candidate fixes, and one recommendation. Never choose silently. Her answer goes into 07_progress.md with the date, so it is never asked twice.
+- Never send her a list of open issues, possible concerns, or things to consider later. A problem you can fix gets fixed. One that changes nothing goes in 07_progress.md, and she does not need to hear about it.
+- While waiting for her answer, continue with everything that does not depend on it. If there are several such questions, send them together.
+- She has left these for later on purpose. They are not gaps and not questions. Build them as described in the section named, and do not ask about them:
+  - the final default models, and the fast and full tiers (section 6 has the placeholder pair);
+  - the final 3 importance methods (section 7 runs every listed method);
+  - epochs per dataset (section 6: the table value, as a named input);
+  - the groups for UCR Crop and RoBo6 (section 2: wired and registered, not run);
+  - extra views (section 8: the single view first).
 After you finish, she runs the experiments in the experiments ledger. You do not run or design those experiments.
 She approved editing src/kirby for this work, including bug fixes.
 
@@ -17,6 +36,26 @@ Read these first, in full:
 - S_AND_T_IMPLEMENTATION/02_her_decisions.md: every decision with her quote. Where 02 and 00 differ, the later dated line in 02 wins.
 - S_AND_T_IMPLEMENTATION/03_repo_state.md: what exists in the code, with file:line references; section 14 the 2 December importance scripts; section 15 missing values per source; section 16 windows per source.
 Never edit 00 or 01. The file 04 lists the gaps that the decisions below close; use it for file:line detail only.
+
+## One chat, start to finish, no back and forth
+
+Her words: "I tried to do all the work upfront for this reason, so I could get to this stage and have it be seamless. So you can implement things correctly, exactly the way I wanted, and there's no more back and forth".
+Her words on the size of the work: "I expect lots and lots of READING. Then obviously writing code. Then smoke tests and debugging."
+- Do all of it in this chat: the reading, then the code one section of this brief at a time, then the smoke tests and debugging (sections 10 and 11). Do not shorten any part.
+- Do not stop between sections, and do not ask her whether to continue. The first time you need her is to run the server smoke test lines in section 11.
+- This is a massive workflow, in her words, run from this one chat. Use the Workflow tool and agents for it. Her words, 2026-12-15: "I do want agents - that's the whole point. I don't need separate chats interacting with you to do it". This chat directs the work, keeps the decisions, and is the only one that talks to her.
+- Order of the workflow:
+  1. Reading. This chat reads 00, 01, 02 and this brief in full itself. Agents read the code in parallel, one area each: the search and hybrid code, the f41 scripts, the 2 December importance scripts, the dataset loaders and sources, the ledger. Each returns file:line facts, which go into 07_progress.md.
+  2. Before any code changes, save the results of vector runs, so the identical-results check in section 10 has something to compare with.
+  3. Code, in this order: input kind, loaders and folds (sections 1 to 3, 9); preprocessing (4); models and metrics (6); the transformation flag (5); importance methods (7); the single view (8); the ledger (11).
+  4. After each part, an agent that did not write it compares the code with the decisions for that part in this brief and 02. Fix every mismatch before the next part.
+  5. Smoke tests and debugging (10), then the server smoke test lines (11).
+- Agents that edit the same file never run at the same time. One heavy local job at a time still applies to agents.
+- Every agent is given the exact decision text for its part, copied from this brief, and told to choose no setting itself. Agents check code, never wording.
+- When this chat gets long, its earlier part is summarized automatically and the work continues. That is not a reason to stop or to ask for a new chat.
+- A summary loses detail, so keep S_AND_T_IMPLEMENTATION/07_progress.md for yourself. It lists every section of this brief as not started, in progress or done, the files changed, the file:line facts the code needs, what failed, and the next step. Update it after each finished piece of code.
+- After a summary, re-read this brief, 07_progress.md, and the parts of 00, 01, 02 and 03 for the section you are on, before writing more code. Never implement a decision from memory of it.
+- Done means the code was run and checked against this brief, not only written. Never say the work is finished while any section in 07_progress.md is not done.
 
 ## The hybrid process, unchanged
 
@@ -50,7 +89,7 @@ For S and T a view is (samples, time steps, features). A feature is one measurem
 - T folds: 5 walk-forward folds, scikit-learn TimeSeriesSplit(n_splits=5) over the ordered periods. A period is the unit the source splits on: trading day for FI-2010, LOBench, Qlib and MASTER; month for bonds and options. The splitter takes each sample's period as its groups (her "kirby should just expect groups"). It is chosen by the input kind, never per dataset.
 - T: drop the training samples whose label reaches into the test period (one label horizon before each test fold). This applies at every walk-forward boundary, inner splits included.
 - T: the splits inside training (inner folds, internal holdout, DNN early stopping) are walk-forward too.
-- S folds: KIRBy's group-aware folds, unchanged. LSST has one group per curve and BEANS bats joins calls at most 60 s apart (both approved, 02 "Splitting into folds"). Speck: one group per sample, because each pair has its own key (b11_speck_published.py:7-8). Crop and RoBo6: groups are her per-dataset intake (00 line 660); their loaders take groups as an input with no default, and both are wired and registered but not run. The split code is never changed per dataset.
+- S folds: KIRBy's group-aware folds, unchanged. LSST has one group per curve and BEANS bats (audio recordings) joins recordings at most 60 s apart (both approved, 02 "Splitting into folds"). Speck: one group per sample, because each pair has its own key (b11_speck_published.py:7-8). Crop and RoBo6: groups are her per-dataset intake (00 line 660); their loaders take groups as an input with no default, and both are wired and registered but not run. The split code is never changed per dataset.
 - The published train/test splits used by f41 never reach KIRBy's folds.
 
 ## 3. Look-back window N per T dataset
@@ -117,8 +156,8 @@ The same N sets the "last N time steps" transformations and the number of lagged
 - Her words: "Do the necessary preprocesing, try to replicate the source's process to the best of your ability, while using MY default models and my splitting and everything. But the data loader and the basic preprocessing steps should be the same." (01 lines 33-34)
 - Wire every dataset in her 00 lists (00 lines 112-125): S = LSST, Speck at 5, 6 and 7 rounds, BEANS bats, RoBo6, UCR Crop; T = FI-2010 (5 tasks), Qlib CSI300 Alpha158, corporate bonds (the 81 features selected in meta.json), option panel (10 tasks), LOBench, MASTER. Her f41 cuts of 2026-12-09 do not apply to KIRBy. Add each to ALL_FOLDS_DATASETS in tests/experiments/_shared.py.
 - Her words: "I will individually go through each dataset in a separate chat and add necessary details, so right now just focus on the basic wiring" (00 line 660).
-- BEANS bats S grid: the source's own preprocessing before its summary statistics: torchaudio MFCC, 20 coefficients x 500 frames at 250 kHz, n_fft 0.05 s, hop 0.01 s (tests/experiments/benchmarks/beans_bats_published.py mfcc_stats, lines 194-212). So the grid is (samples, 500 time steps, 20 features).
-- Speck: Gohr's sizes, 10^7 training and 10^6 test pairs per round count, pooled into one dataset for KIRBy's folds (her "gohr's sizes are good", F41_SERVER_RUN.md:24). Use f41_per_series_model_scores.py load_speck (lines 285-296).
+- BEANS bats S grid (audio classification; the input is a spectrogram-style grid): the source's own preprocessing before its summary statistics: torchaudio MFCC, 20 coefficients x 500 frames at 250 kHz, n_fft 0.05 s, hop 0.01 s (tests/experiments/benchmarks/beans_bats_published.py mfcc_stats, lines 194-212). So the grid is (samples, 500 time steps, 20 features).
+- Speck (the public simulated benchmark of Gohr 2019, two-class classification): Gohr's sizes, 10^7 training and 10^6 test pairs per round count, pooled into one dataset for KIRBy's folds (her "gohr's sizes are good", F41_SERVER_RUN.md:24). Use f41_per_series_model_scores.py load_speck (lines 285-296).
 - Dataset sources: no Paper 2 sources document exists, and PAPER_2_OUTLINE.md names none of these datasets. Her words allow "paper 2 outline where applicable. Or separate paper 2 sources/documentation". Write a separate sources file next to the outline. Her words: "DO NOT make me go on a mad goose chase to find these again".
 
 ## 10. Smoke tests
@@ -136,9 +175,9 @@ Her goal: run the S and T datasets in the experiments ledger, and smoke-test the
 - The ledger's rows come from complexity_helpers.DATASET_REPS (tests/experiments/orchestrate/plan.py dataset_roster). Each row's per-fold searches are search_f{fold} units (orchestrate/search_unit.py), which load data through noise_helpers.load_noise_data and split with nested_cv_outer_folds.
 - Every S and T dataset entry becomes a ledger row. Its loader, its kind of input and its folds (walk-forward for T) go through those same paths, so search_unit.py runs on it unchanged from the command line.
 - The flag (S→V, T→V) is part of the row's settings, so S, S→V, T and T→V each have their own ledger rows or units.
-- For each ledger experiment, record whether it runs on S and T input. An experiment that cannot run on S or T input is skipped for those rows the way the nucleotide skip sets in _shared work, and the reason is written in the report. Nothing is cut for compute.
+- For each ledger experiment, record whether it runs on S and T input. An experiment that cannot run on S or T input is skipped for those rows the way the existing dataset skip lists work (tests/experiments/dataset_policy.py), and the reason is written in the report. Nothing is cut for compute.
 - Her words, 2026-12-14: "more datasets will be wired into the ledger as well, that's part of it. But they stay at the first layer because I still have to determine default settings." So every S and T dataset entry gets a ledger row, but only the first stage is runnable until she sets the defaults.
-- Server smoke run: a separate ledger run root (tests/results/st_smoke_<date>), every S and T dataset entry, each of the four modes, outer fold 0 only, normal settings, time-boxed. It runs through the same worker and ledger path the real runs use.
+- Server smoke run: a separate ledger run root (tests/results/st_smoke_<date>), every S and T dataset entry except UCR Crop and RoBo6 (not run until she gives their groups, section 2), each of the four modes, outer fold 0 only, normal settings, time-boxed. It runs through the same worker and ledger path the real runs use.
 - Give her the sbatch line(s), each verified against partitions, queues and limits. She runs them. Never ssh or scp.
 - After the smoke run, read every result: each must have finished, and each score must be in the normal range of what is published for that dataset. Fix every failure and give her the re-run line. Report a table: one line per dataset entry and mode, with status, seconds and score next to the published range.
 - Only then is she ready to queue the real experiments.
@@ -148,14 +187,14 @@ Her goal: run the S and T datasets in the experiments ledger, and smoke-test the
 - Never cut a dataset, model, method or budget to save compute.
 - Do not add methods, models, datasets or experiments she did not name.
 - f41 is a framework experiment. Never call f41 "grid". Do not edit the f41 scripts.
-- In writing say per-series and per-time-step, or sequence classification and sequence labelling. In Paper 2 say view, never representation.
+- In writing say per-series and per-time-step, or the task names in the per-series and per-time-step section of VOCABULARY.md. In Paper 2 say view, never representation.
 - Use only words from VOCABULARY.md.
 - Temporary files go under /Volumes/seagate, never /tmp or the boot disk.
 - One heavy local job at a time.
 - Never ssh or scp to the server. She runs every server command. Verify every submit line against partitions, queues and limits before giving it to her. Her words: "Ccan you make it a rule going forward to verify evert single script submission with parititon queues and logic". No placeholders like JOBID in commands.
 - Server Python is /data/stat-cadd/scat9264/py311-kirby/bin/python with PYTHONPATH /data/stat-cadd/scat9264/grid_pkgs. Set NUMBA_DISABLE_CUDA=1 before importing tsfresh. Count cores with os.sched_getaffinity.
 - Work expected to take more than 8 hours is split into several jobs.
-- Never mention patient data. Never open those loaders or results.
+- The datasets excluded by the last section of CLAUDE.md stay excluded: never mention them, and never open their loaders or results.
 - Commit when she says commit: git add -A, then commit.
 
 ## Her complaints, so they are not repeated

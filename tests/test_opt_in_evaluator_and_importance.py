@@ -47,9 +47,15 @@ def test_ridge_evaluator_regression_and_classification():
     score = _evaluate_allocation(X[:800], X[800:], y[:800], y[800:], internal_evaluator='ridge')
     assert 0 < score <= 1
     labels = (X[:, 0] > 0).astype(int)
+    # is_clf=True is the flag. Until 2026-12-16 _evaluate_allocation read the
+    # labels and guessed classification from them; the guess is gone, the
+    # default is regression and the caller says so (her "remove the task-type
+    # guess. default should be regression but add a flag for classification").
+    # Without it this call fits a RidgeRegressor on 0/1 labels and the assert
+    # reads an r2 of 0.6132253833923211 where it means an accuracy.
     score, graded = _evaluate_allocation(
         X[:800], X[800:], labels[:800], labels[800:], internal_evaluator='ridge',
-        return_predictions=True, graded_predictions_for_clf=True)
+        return_predictions=True, graded_predictions_for_clf=True, is_clf=True)
     assert score > 0.9 and len(graded) == len(labels) - 800
 
 

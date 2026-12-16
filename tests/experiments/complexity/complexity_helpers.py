@@ -749,6 +749,46 @@ for _t in _CHEMBL_QSAR_TARGETS:
         k: (list(v) if isinstance(v, list) else v)
         for k, v in DATASET_REPS['chembl_qsar'].items()}
 
+# ── Per-series and per-time-step entries: one raw view each ────────────────
+#
+# Brief section 8, her words: "I want you to wire in the single view first, and
+# trust that I'll go in and add the others later, but you can leave the extra
+# views as a last step or something". So each entry's pool is the one-name list
+# the loaders already return, PER_SERIES_VIEW_NAME / PER_TIME_STEP_VIEW_NAME,
+# which are both 'raw'. noise_helpers.load_noise_data passes
+# DATASET_REPS[ds]['general'] as rep_names and raises without an entry here, so
+# this is what lets a search unit load one of these datasets at all.
+#
+# NO 'similarity' and NO 'augmentation' key. An augmentation list would ask the
+# loader for views it does not return, and the similarity recipes are molecular.
+#
+# Both row names of each entry get the same pool. With the transformation into
+# vectors on, find_best_hybrid replaces this one raw view with one vector view
+# per transformation of her table (find_best_hybrid.tabular_transformation_views),
+# so the pool named here is still the input it starts from.
+#
+# ⛔ THESE NAMES ARE NOT IN orchestrate/plan.dataset_roster(). dataset_roster is
+# sorted(DATASET_REPS) minus two tuples, and build_cross_rows makes cross:c03
+# wait for the complexity stage of every roster dataset. Adding 58 names to the
+# roster would make c03 and s09 wait for 58 rows that are registered and not
+# queued (Adelaide, 2026-12-16: "these new datasets should not be run in the
+# experimental ledger quite yet"). plan.ST_ROW_NAMES is subtracted there, and
+# plan.build_rows admits one only when it is named on the command line.
+from experiments.dataset_policy import (
+    PER_SERIES_DATASET_NAMES as _PER_SERIES_NAMES,
+    PER_TIME_STEP_DATASET_NAMES as _PER_TIME_STEP_NAMES,
+    TABULAR_TRANSFORMATION_SUFFIX as _TABULAR_SUFFIX,
+)
+from kirby.datasets.per_series import PER_SERIES_VIEW_NAME as _PER_SERIES_VIEW
+from kirby.datasets.per_time_step import (
+    PER_TIME_STEP_VIEW_NAME as _PER_TIME_STEP_VIEW)
+for _names, _view in ((_PER_SERIES_NAMES, _PER_SERIES_VIEW),
+                      (_PER_TIME_STEP_NAMES, _PER_TIME_STEP_VIEW)):
+    for _ds in _names:
+        assert _ds not in DATASET_REPS, _ds
+        DATASET_REPS[_ds] = {'general': [_view]}
+        DATASET_REPS[_ds + _TABULAR_SUFFIX] = {'general': [_view]}
+
 # NB (2026-08-24): the 'top' tier is fully retired — there is ONE 10-rep pool
 # per dataset (`general`). The old `top_tier` lists and the whole `top`/`top_distance`
 # cache lineage were removed; `capped` augmentation now rides on `general`. Do not

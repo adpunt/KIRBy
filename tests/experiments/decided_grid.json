@@ -548,6 +548,147 @@
     "speed": "full"
    }
   },
+  "beans_bats": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@fcn_placeholder",
+     "ts_saliency_abs@fcn_dec02",
+     "ts_saliency_signed@fcn_placeholder",
+     "ts_saliency_signed@fcn_dec02",
+     "ts_input_x_gradient@fcn_placeholder",
+     "ts_input_x_gradient@fcn_dec02",
+     "ts_smoothgrad@fcn_placeholder",
+     "ts_smoothgrad@fcn_dec02",
+     "ts_smoothgrad_sq@fcn_placeholder",
+     "ts_smoothgrad_sq@fcn_dec02",
+     "ts_vargrad@fcn_placeholder",
+     "ts_vargrad@fcn_dec02",
+     "ts_integrated_gradients_zeros@fcn_placeholder",
+     "ts_integrated_gradients_zeros@fcn_dec02",
+     "ts_integrated_gradients_train_mean@fcn_placeholder",
+     "ts_integrated_gradients_train_mean@fcn_dec02",
+     "ts_integrated_gradients_uniform01@fcn_placeholder",
+     "ts_integrated_gradients_uniform01@fcn_dec02",
+     "ts_integrated_gradients_real_series@fcn_placeholder",
+     "ts_integrated_gradients_real_series@fcn_dec02",
+     "ts_gradientshap_5@fcn_placeholder",
+     "ts_gradientshap_5@fcn_dec02",
+     "ts_gradientshap_50@fcn_placeholder",
+     "ts_gradientshap_50@fcn_dec02",
+     "ts_deeplift_zeros@fcn_placeholder",
+     "ts_deeplift_zeros@fcn_dec02",
+     "ts_deeplift_train_mean@fcn_placeholder",
+     "ts_deeplift_train_mean@fcn_dec02",
+     "ts_deeplift_uniform01@fcn_placeholder",
+     "ts_deeplift_uniform01@fcn_dec02",
+     "ts_deeplift_real_series@fcn_placeholder",
+     "ts_deeplift_real_series@fcn_dec02",
+     "ts_deepliftshap@fcn_placeholder",
+     "ts_deepliftshap@fcn_dec02",
+     "ts_guided_backprop@fcn_placeholder",
+     "ts_guided_backprop@fcn_dec02",
+     "ts_deconvolution@fcn_placeholder",
+     "ts_deconvolution@fcn_dec02",
+     "ts_lrp_epsilon@fcn_placeholder",
+     "ts_lrp_epsilon@fcn_dec02",
+     "ts_lrp_gamma@fcn_placeholder",
+     "ts_lrp_gamma@fcn_dec02",
+     "ts_timing_3@fcn_placeholder",
+     "ts_timing_3@fcn_dec02",
+     "ts_timing_50@fcn_placeholder",
+     "ts_timing_50@fcn_dec02",
+     "ts_gradcam_xcm@xcm",
+     "ts_gradcam_mtex_cnn@mtex_cnn",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "quant",
+     "fcn"
+    ],
+    "models": [
+     "quant",
+     "fcn"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "beans_bats_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
   "bh_doyle_plates": {
    "general": {
     "allocation_methods": [
@@ -1322,6 +1463,141 @@
     "speed": "full"
    }
   },
+  "corporate_bonds": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@lstm_placeholder",
+     "ts_saliency_abs@causal_fcn_dec02",
+     "ts_saliency_signed@lstm_placeholder",
+     "ts_saliency_signed@causal_fcn_dec02",
+     "ts_input_x_gradient@lstm_placeholder",
+     "ts_input_x_gradient@causal_fcn_dec02",
+     "ts_smoothgrad@lstm_placeholder",
+     "ts_smoothgrad@causal_fcn_dec02",
+     "ts_smoothgrad_sq@lstm_placeholder",
+     "ts_smoothgrad_sq@causal_fcn_dec02",
+     "ts_vargrad@lstm_placeholder",
+     "ts_vargrad@causal_fcn_dec02",
+     "ts_integrated_gradients_zeros@lstm_placeholder",
+     "ts_integrated_gradients_zeros@causal_fcn_dec02",
+     "ts_integrated_gradients_train_mean@lstm_placeholder",
+     "ts_integrated_gradients_train_mean@causal_fcn_dec02",
+     "ts_integrated_gradients_uniform01@lstm_placeholder",
+     "ts_integrated_gradients_uniform01@causal_fcn_dec02",
+     "ts_integrated_gradients_real_series@lstm_placeholder",
+     "ts_integrated_gradients_real_series@causal_fcn_dec02",
+     "ts_gradientshap_5@lstm_placeholder",
+     "ts_gradientshap_5@causal_fcn_dec02",
+     "ts_gradientshap_50@lstm_placeholder",
+     "ts_gradientshap_50@causal_fcn_dec02",
+     "ts_deeplift_zeros@lstm_placeholder",
+     "ts_deeplift_zeros@causal_fcn_dec02",
+     "ts_deeplift_train_mean@lstm_placeholder",
+     "ts_deeplift_train_mean@causal_fcn_dec02",
+     "ts_deeplift_uniform01@lstm_placeholder",
+     "ts_deeplift_uniform01@causal_fcn_dec02",
+     "ts_deeplift_real_series@lstm_placeholder",
+     "ts_deeplift_real_series@causal_fcn_dec02",
+     "ts_deepliftshap@lstm_placeholder",
+     "ts_deepliftshap@causal_fcn_dec02",
+     "ts_guided_backprop@lstm_placeholder",
+     "ts_guided_backprop@causal_fcn_dec02",
+     "ts_deconvolution@lstm_placeholder",
+     "ts_deconvolution@causal_fcn_dec02",
+     "ts_timing_3@lstm_placeholder",
+     "ts_timing_3@causal_fcn_dec02",
+     "ts_timing_50@lstm_placeholder",
+     "ts_timing_50@causal_fcn_dec02",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "models": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "corporate_bonds_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
   "ddg_combined": {
    "general": {
     "allocation_methods": [
@@ -1387,6 +1663,681 @@
      "knn"
     ],
     "rep_counts": [
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "fi2010_k10": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@lstm_placeholder",
+     "ts_saliency_abs@causal_fcn_dec02",
+     "ts_saliency_signed@lstm_placeholder",
+     "ts_saliency_signed@causal_fcn_dec02",
+     "ts_input_x_gradient@lstm_placeholder",
+     "ts_input_x_gradient@causal_fcn_dec02",
+     "ts_smoothgrad@lstm_placeholder",
+     "ts_smoothgrad@causal_fcn_dec02",
+     "ts_smoothgrad_sq@lstm_placeholder",
+     "ts_smoothgrad_sq@causal_fcn_dec02",
+     "ts_vargrad@lstm_placeholder",
+     "ts_vargrad@causal_fcn_dec02",
+     "ts_integrated_gradients_zeros@lstm_placeholder",
+     "ts_integrated_gradients_zeros@causal_fcn_dec02",
+     "ts_integrated_gradients_train_mean@lstm_placeholder",
+     "ts_integrated_gradients_train_mean@causal_fcn_dec02",
+     "ts_integrated_gradients_uniform01@lstm_placeholder",
+     "ts_integrated_gradients_uniform01@causal_fcn_dec02",
+     "ts_integrated_gradients_real_series@lstm_placeholder",
+     "ts_integrated_gradients_real_series@causal_fcn_dec02",
+     "ts_gradientshap_5@lstm_placeholder",
+     "ts_gradientshap_5@causal_fcn_dec02",
+     "ts_gradientshap_50@lstm_placeholder",
+     "ts_gradientshap_50@causal_fcn_dec02",
+     "ts_deeplift_zeros@lstm_placeholder",
+     "ts_deeplift_zeros@causal_fcn_dec02",
+     "ts_deeplift_train_mean@lstm_placeholder",
+     "ts_deeplift_train_mean@causal_fcn_dec02",
+     "ts_deeplift_uniform01@lstm_placeholder",
+     "ts_deeplift_uniform01@causal_fcn_dec02",
+     "ts_deeplift_real_series@lstm_placeholder",
+     "ts_deeplift_real_series@causal_fcn_dec02",
+     "ts_deepliftshap@lstm_placeholder",
+     "ts_deepliftshap@causal_fcn_dec02",
+     "ts_guided_backprop@lstm_placeholder",
+     "ts_guided_backprop@causal_fcn_dec02",
+     "ts_deconvolution@lstm_placeholder",
+     "ts_deconvolution@causal_fcn_dec02",
+     "ts_timing_3@lstm_placeholder",
+     "ts_timing_3@causal_fcn_dec02",
+     "ts_timing_50@lstm_placeholder",
+     "ts_timing_50@causal_fcn_dec02",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "models": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "fi2010_k100": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@lstm_placeholder",
+     "ts_saliency_abs@causal_fcn_dec02",
+     "ts_saliency_signed@lstm_placeholder",
+     "ts_saliency_signed@causal_fcn_dec02",
+     "ts_input_x_gradient@lstm_placeholder",
+     "ts_input_x_gradient@causal_fcn_dec02",
+     "ts_smoothgrad@lstm_placeholder",
+     "ts_smoothgrad@causal_fcn_dec02",
+     "ts_smoothgrad_sq@lstm_placeholder",
+     "ts_smoothgrad_sq@causal_fcn_dec02",
+     "ts_vargrad@lstm_placeholder",
+     "ts_vargrad@causal_fcn_dec02",
+     "ts_integrated_gradients_zeros@lstm_placeholder",
+     "ts_integrated_gradients_zeros@causal_fcn_dec02",
+     "ts_integrated_gradients_train_mean@lstm_placeholder",
+     "ts_integrated_gradients_train_mean@causal_fcn_dec02",
+     "ts_integrated_gradients_uniform01@lstm_placeholder",
+     "ts_integrated_gradients_uniform01@causal_fcn_dec02",
+     "ts_integrated_gradients_real_series@lstm_placeholder",
+     "ts_integrated_gradients_real_series@causal_fcn_dec02",
+     "ts_gradientshap_5@lstm_placeholder",
+     "ts_gradientshap_5@causal_fcn_dec02",
+     "ts_gradientshap_50@lstm_placeholder",
+     "ts_gradientshap_50@causal_fcn_dec02",
+     "ts_deeplift_zeros@lstm_placeholder",
+     "ts_deeplift_zeros@causal_fcn_dec02",
+     "ts_deeplift_train_mean@lstm_placeholder",
+     "ts_deeplift_train_mean@causal_fcn_dec02",
+     "ts_deeplift_uniform01@lstm_placeholder",
+     "ts_deeplift_uniform01@causal_fcn_dec02",
+     "ts_deeplift_real_series@lstm_placeholder",
+     "ts_deeplift_real_series@causal_fcn_dec02",
+     "ts_deepliftshap@lstm_placeholder",
+     "ts_deepliftshap@causal_fcn_dec02",
+     "ts_guided_backprop@lstm_placeholder",
+     "ts_guided_backprop@causal_fcn_dec02",
+     "ts_deconvolution@lstm_placeholder",
+     "ts_deconvolution@causal_fcn_dec02",
+     "ts_timing_3@lstm_placeholder",
+     "ts_timing_3@causal_fcn_dec02",
+     "ts_timing_50@lstm_placeholder",
+     "ts_timing_50@causal_fcn_dec02",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "models": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "fi2010_k100_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "fi2010_k10_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "fi2010_k20": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@lstm_placeholder",
+     "ts_saliency_abs@causal_fcn_dec02",
+     "ts_saliency_signed@lstm_placeholder",
+     "ts_saliency_signed@causal_fcn_dec02",
+     "ts_input_x_gradient@lstm_placeholder",
+     "ts_input_x_gradient@causal_fcn_dec02",
+     "ts_smoothgrad@lstm_placeholder",
+     "ts_smoothgrad@causal_fcn_dec02",
+     "ts_smoothgrad_sq@lstm_placeholder",
+     "ts_smoothgrad_sq@causal_fcn_dec02",
+     "ts_vargrad@lstm_placeholder",
+     "ts_vargrad@causal_fcn_dec02",
+     "ts_integrated_gradients_zeros@lstm_placeholder",
+     "ts_integrated_gradients_zeros@causal_fcn_dec02",
+     "ts_integrated_gradients_train_mean@lstm_placeholder",
+     "ts_integrated_gradients_train_mean@causal_fcn_dec02",
+     "ts_integrated_gradients_uniform01@lstm_placeholder",
+     "ts_integrated_gradients_uniform01@causal_fcn_dec02",
+     "ts_integrated_gradients_real_series@lstm_placeholder",
+     "ts_integrated_gradients_real_series@causal_fcn_dec02",
+     "ts_gradientshap_5@lstm_placeholder",
+     "ts_gradientshap_5@causal_fcn_dec02",
+     "ts_gradientshap_50@lstm_placeholder",
+     "ts_gradientshap_50@causal_fcn_dec02",
+     "ts_deeplift_zeros@lstm_placeholder",
+     "ts_deeplift_zeros@causal_fcn_dec02",
+     "ts_deeplift_train_mean@lstm_placeholder",
+     "ts_deeplift_train_mean@causal_fcn_dec02",
+     "ts_deeplift_uniform01@lstm_placeholder",
+     "ts_deeplift_uniform01@causal_fcn_dec02",
+     "ts_deeplift_real_series@lstm_placeholder",
+     "ts_deeplift_real_series@causal_fcn_dec02",
+     "ts_deepliftshap@lstm_placeholder",
+     "ts_deepliftshap@causal_fcn_dec02",
+     "ts_guided_backprop@lstm_placeholder",
+     "ts_guided_backprop@causal_fcn_dec02",
+     "ts_deconvolution@lstm_placeholder",
+     "ts_deconvolution@causal_fcn_dec02",
+     "ts_timing_3@lstm_placeholder",
+     "ts_timing_3@causal_fcn_dec02",
+     "ts_timing_50@lstm_placeholder",
+     "ts_timing_50@causal_fcn_dec02",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "models": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "fi2010_k20_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "fi2010_k30": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@lstm_placeholder",
+     "ts_saliency_abs@causal_fcn_dec02",
+     "ts_saliency_signed@lstm_placeholder",
+     "ts_saliency_signed@causal_fcn_dec02",
+     "ts_input_x_gradient@lstm_placeholder",
+     "ts_input_x_gradient@causal_fcn_dec02",
+     "ts_smoothgrad@lstm_placeholder",
+     "ts_smoothgrad@causal_fcn_dec02",
+     "ts_smoothgrad_sq@lstm_placeholder",
+     "ts_smoothgrad_sq@causal_fcn_dec02",
+     "ts_vargrad@lstm_placeholder",
+     "ts_vargrad@causal_fcn_dec02",
+     "ts_integrated_gradients_zeros@lstm_placeholder",
+     "ts_integrated_gradients_zeros@causal_fcn_dec02",
+     "ts_integrated_gradients_train_mean@lstm_placeholder",
+     "ts_integrated_gradients_train_mean@causal_fcn_dec02",
+     "ts_integrated_gradients_uniform01@lstm_placeholder",
+     "ts_integrated_gradients_uniform01@causal_fcn_dec02",
+     "ts_integrated_gradients_real_series@lstm_placeholder",
+     "ts_integrated_gradients_real_series@causal_fcn_dec02",
+     "ts_gradientshap_5@lstm_placeholder",
+     "ts_gradientshap_5@causal_fcn_dec02",
+     "ts_gradientshap_50@lstm_placeholder",
+     "ts_gradientshap_50@causal_fcn_dec02",
+     "ts_deeplift_zeros@lstm_placeholder",
+     "ts_deeplift_zeros@causal_fcn_dec02",
+     "ts_deeplift_train_mean@lstm_placeholder",
+     "ts_deeplift_train_mean@causal_fcn_dec02",
+     "ts_deeplift_uniform01@lstm_placeholder",
+     "ts_deeplift_uniform01@causal_fcn_dec02",
+     "ts_deeplift_real_series@lstm_placeholder",
+     "ts_deeplift_real_series@causal_fcn_dec02",
+     "ts_deepliftshap@lstm_placeholder",
+     "ts_deepliftshap@causal_fcn_dec02",
+     "ts_guided_backprop@lstm_placeholder",
+     "ts_guided_backprop@causal_fcn_dec02",
+     "ts_deconvolution@lstm_placeholder",
+     "ts_deconvolution@causal_fcn_dec02",
+     "ts_timing_3@lstm_placeholder",
+     "ts_timing_3@causal_fcn_dec02",
+     "ts_timing_50@lstm_placeholder",
+     "ts_timing_50@causal_fcn_dec02",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "models": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "fi2010_k30_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "fi2010_k50": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@lstm_placeholder",
+     "ts_saliency_abs@causal_fcn_dec02",
+     "ts_saliency_signed@lstm_placeholder",
+     "ts_saliency_signed@causal_fcn_dec02",
+     "ts_input_x_gradient@lstm_placeholder",
+     "ts_input_x_gradient@causal_fcn_dec02",
+     "ts_smoothgrad@lstm_placeholder",
+     "ts_smoothgrad@causal_fcn_dec02",
+     "ts_smoothgrad_sq@lstm_placeholder",
+     "ts_smoothgrad_sq@causal_fcn_dec02",
+     "ts_vargrad@lstm_placeholder",
+     "ts_vargrad@causal_fcn_dec02",
+     "ts_integrated_gradients_zeros@lstm_placeholder",
+     "ts_integrated_gradients_zeros@causal_fcn_dec02",
+     "ts_integrated_gradients_train_mean@lstm_placeholder",
+     "ts_integrated_gradients_train_mean@causal_fcn_dec02",
+     "ts_integrated_gradients_uniform01@lstm_placeholder",
+     "ts_integrated_gradients_uniform01@causal_fcn_dec02",
+     "ts_integrated_gradients_real_series@lstm_placeholder",
+     "ts_integrated_gradients_real_series@causal_fcn_dec02",
+     "ts_gradientshap_5@lstm_placeholder",
+     "ts_gradientshap_5@causal_fcn_dec02",
+     "ts_gradientshap_50@lstm_placeholder",
+     "ts_gradientshap_50@causal_fcn_dec02",
+     "ts_deeplift_zeros@lstm_placeholder",
+     "ts_deeplift_zeros@causal_fcn_dec02",
+     "ts_deeplift_train_mean@lstm_placeholder",
+     "ts_deeplift_train_mean@causal_fcn_dec02",
+     "ts_deeplift_uniform01@lstm_placeholder",
+     "ts_deeplift_uniform01@causal_fcn_dec02",
+     "ts_deeplift_real_series@lstm_placeholder",
+     "ts_deeplift_real_series@causal_fcn_dec02",
+     "ts_deepliftshap@lstm_placeholder",
+     "ts_deepliftshap@causal_fcn_dec02",
+     "ts_guided_backprop@lstm_placeholder",
+     "ts_guided_backprop@causal_fcn_dec02",
+     "ts_deconvolution@lstm_placeholder",
+     "ts_deconvolution@causal_fcn_dec02",
+     "ts_timing_3@lstm_placeholder",
+     "ts_timing_3@causal_fcn_dec02",
+     "ts_timing_50@lstm_placeholder",
+     "ts_timing_50@causal_fcn_dec02",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "models": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "fi2010_k50_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
      5,
      null
     ],
@@ -2719,6 +3670,141 @@
     "speed": "full"
    }
   },
+  "lobench": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@lstm_placeholder",
+     "ts_saliency_abs@causal_fcn_dec02",
+     "ts_saliency_signed@lstm_placeholder",
+     "ts_saliency_signed@causal_fcn_dec02",
+     "ts_input_x_gradient@lstm_placeholder",
+     "ts_input_x_gradient@causal_fcn_dec02",
+     "ts_smoothgrad@lstm_placeholder",
+     "ts_smoothgrad@causal_fcn_dec02",
+     "ts_smoothgrad_sq@lstm_placeholder",
+     "ts_smoothgrad_sq@causal_fcn_dec02",
+     "ts_vargrad@lstm_placeholder",
+     "ts_vargrad@causal_fcn_dec02",
+     "ts_integrated_gradients_zeros@lstm_placeholder",
+     "ts_integrated_gradients_zeros@causal_fcn_dec02",
+     "ts_integrated_gradients_train_mean@lstm_placeholder",
+     "ts_integrated_gradients_train_mean@causal_fcn_dec02",
+     "ts_integrated_gradients_uniform01@lstm_placeholder",
+     "ts_integrated_gradients_uniform01@causal_fcn_dec02",
+     "ts_integrated_gradients_real_series@lstm_placeholder",
+     "ts_integrated_gradients_real_series@causal_fcn_dec02",
+     "ts_gradientshap_5@lstm_placeholder",
+     "ts_gradientshap_5@causal_fcn_dec02",
+     "ts_gradientshap_50@lstm_placeholder",
+     "ts_gradientshap_50@causal_fcn_dec02",
+     "ts_deeplift_zeros@lstm_placeholder",
+     "ts_deeplift_zeros@causal_fcn_dec02",
+     "ts_deeplift_train_mean@lstm_placeholder",
+     "ts_deeplift_train_mean@causal_fcn_dec02",
+     "ts_deeplift_uniform01@lstm_placeholder",
+     "ts_deeplift_uniform01@causal_fcn_dec02",
+     "ts_deeplift_real_series@lstm_placeholder",
+     "ts_deeplift_real_series@causal_fcn_dec02",
+     "ts_deepliftshap@lstm_placeholder",
+     "ts_deepliftshap@causal_fcn_dec02",
+     "ts_guided_backprop@lstm_placeholder",
+     "ts_guided_backprop@causal_fcn_dec02",
+     "ts_deconvolution@lstm_placeholder",
+     "ts_deconvolution@causal_fcn_dec02",
+     "ts_timing_3@lstm_placeholder",
+     "ts_timing_3@causal_fcn_dec02",
+     "ts_timing_50@lstm_placeholder",
+     "ts_timing_50@causal_fcn_dec02",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "models": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "lobench_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
   "logd": {
    "general": {
     "allocation_methods": [
@@ -2783,6 +3869,687 @@
     ],
     "rep_counts": [
      3,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "lsst": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@fcn_placeholder",
+     "ts_saliency_abs@fcn_dec02",
+     "ts_saliency_signed@fcn_placeholder",
+     "ts_saliency_signed@fcn_dec02",
+     "ts_input_x_gradient@fcn_placeholder",
+     "ts_input_x_gradient@fcn_dec02",
+     "ts_smoothgrad@fcn_placeholder",
+     "ts_smoothgrad@fcn_dec02",
+     "ts_smoothgrad_sq@fcn_placeholder",
+     "ts_smoothgrad_sq@fcn_dec02",
+     "ts_vargrad@fcn_placeholder",
+     "ts_vargrad@fcn_dec02",
+     "ts_integrated_gradients_zeros@fcn_placeholder",
+     "ts_integrated_gradients_zeros@fcn_dec02",
+     "ts_integrated_gradients_train_mean@fcn_placeholder",
+     "ts_integrated_gradients_train_mean@fcn_dec02",
+     "ts_integrated_gradients_uniform01@fcn_placeholder",
+     "ts_integrated_gradients_uniform01@fcn_dec02",
+     "ts_integrated_gradients_real_series@fcn_placeholder",
+     "ts_integrated_gradients_real_series@fcn_dec02",
+     "ts_gradientshap_5@fcn_placeholder",
+     "ts_gradientshap_5@fcn_dec02",
+     "ts_gradientshap_50@fcn_placeholder",
+     "ts_gradientshap_50@fcn_dec02",
+     "ts_deeplift_zeros@fcn_placeholder",
+     "ts_deeplift_zeros@fcn_dec02",
+     "ts_deeplift_train_mean@fcn_placeholder",
+     "ts_deeplift_train_mean@fcn_dec02",
+     "ts_deeplift_uniform01@fcn_placeholder",
+     "ts_deeplift_uniform01@fcn_dec02",
+     "ts_deeplift_real_series@fcn_placeholder",
+     "ts_deeplift_real_series@fcn_dec02",
+     "ts_deepliftshap@fcn_placeholder",
+     "ts_deepliftshap@fcn_dec02",
+     "ts_guided_backprop@fcn_placeholder",
+     "ts_guided_backprop@fcn_dec02",
+     "ts_deconvolution@fcn_placeholder",
+     "ts_deconvolution@fcn_dec02",
+     "ts_lrp_epsilon@fcn_placeholder",
+     "ts_lrp_epsilon@fcn_dec02",
+     "ts_lrp_gamma@fcn_placeholder",
+     "ts_lrp_gamma@fcn_dec02",
+     "ts_timing_3@fcn_placeholder",
+     "ts_timing_3@fcn_dec02",
+     "ts_timing_50@fcn_placeholder",
+     "ts_timing_50@fcn_dec02",
+     "ts_gradcam_xcm@xcm",
+     "ts_gradcam_mtex_cnn@mtex_cnn",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "quant",
+     "fcn"
+    ],
+    "models": [
+     "quant",
+     "fcn"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "lsst_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "master_last_day_h10": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@lstm_placeholder",
+     "ts_saliency_abs@causal_fcn_dec02",
+     "ts_saliency_signed@lstm_placeholder",
+     "ts_saliency_signed@causal_fcn_dec02",
+     "ts_input_x_gradient@lstm_placeholder",
+     "ts_input_x_gradient@causal_fcn_dec02",
+     "ts_smoothgrad@lstm_placeholder",
+     "ts_smoothgrad@causal_fcn_dec02",
+     "ts_smoothgrad_sq@lstm_placeholder",
+     "ts_smoothgrad_sq@causal_fcn_dec02",
+     "ts_vargrad@lstm_placeholder",
+     "ts_vargrad@causal_fcn_dec02",
+     "ts_integrated_gradients_zeros@lstm_placeholder",
+     "ts_integrated_gradients_zeros@causal_fcn_dec02",
+     "ts_integrated_gradients_train_mean@lstm_placeholder",
+     "ts_integrated_gradients_train_mean@causal_fcn_dec02",
+     "ts_integrated_gradients_uniform01@lstm_placeholder",
+     "ts_integrated_gradients_uniform01@causal_fcn_dec02",
+     "ts_integrated_gradients_real_series@lstm_placeholder",
+     "ts_integrated_gradients_real_series@causal_fcn_dec02",
+     "ts_gradientshap_5@lstm_placeholder",
+     "ts_gradientshap_5@causal_fcn_dec02",
+     "ts_gradientshap_50@lstm_placeholder",
+     "ts_gradientshap_50@causal_fcn_dec02",
+     "ts_deeplift_zeros@lstm_placeholder",
+     "ts_deeplift_zeros@causal_fcn_dec02",
+     "ts_deeplift_train_mean@lstm_placeholder",
+     "ts_deeplift_train_mean@causal_fcn_dec02",
+     "ts_deeplift_uniform01@lstm_placeholder",
+     "ts_deeplift_uniform01@causal_fcn_dec02",
+     "ts_deeplift_real_series@lstm_placeholder",
+     "ts_deeplift_real_series@causal_fcn_dec02",
+     "ts_deepliftshap@lstm_placeholder",
+     "ts_deepliftshap@causal_fcn_dec02",
+     "ts_guided_backprop@lstm_placeholder",
+     "ts_guided_backprop@causal_fcn_dec02",
+     "ts_deconvolution@lstm_placeholder",
+     "ts_deconvolution@causal_fcn_dec02",
+     "ts_timing_3@lstm_placeholder",
+     "ts_timing_3@causal_fcn_dec02",
+     "ts_timing_50@lstm_placeholder",
+     "ts_timing_50@causal_fcn_dec02",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "models": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "master_last_day_h10_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "master_last_day_h2": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@lstm_placeholder",
+     "ts_saliency_abs@causal_fcn_dec02",
+     "ts_saliency_signed@lstm_placeholder",
+     "ts_saliency_signed@causal_fcn_dec02",
+     "ts_input_x_gradient@lstm_placeholder",
+     "ts_input_x_gradient@causal_fcn_dec02",
+     "ts_smoothgrad@lstm_placeholder",
+     "ts_smoothgrad@causal_fcn_dec02",
+     "ts_smoothgrad_sq@lstm_placeholder",
+     "ts_smoothgrad_sq@causal_fcn_dec02",
+     "ts_vargrad@lstm_placeholder",
+     "ts_vargrad@causal_fcn_dec02",
+     "ts_integrated_gradients_zeros@lstm_placeholder",
+     "ts_integrated_gradients_zeros@causal_fcn_dec02",
+     "ts_integrated_gradients_train_mean@lstm_placeholder",
+     "ts_integrated_gradients_train_mean@causal_fcn_dec02",
+     "ts_integrated_gradients_uniform01@lstm_placeholder",
+     "ts_integrated_gradients_uniform01@causal_fcn_dec02",
+     "ts_integrated_gradients_real_series@lstm_placeholder",
+     "ts_integrated_gradients_real_series@causal_fcn_dec02",
+     "ts_gradientshap_5@lstm_placeholder",
+     "ts_gradientshap_5@causal_fcn_dec02",
+     "ts_gradientshap_50@lstm_placeholder",
+     "ts_gradientshap_50@causal_fcn_dec02",
+     "ts_deeplift_zeros@lstm_placeholder",
+     "ts_deeplift_zeros@causal_fcn_dec02",
+     "ts_deeplift_train_mean@lstm_placeholder",
+     "ts_deeplift_train_mean@causal_fcn_dec02",
+     "ts_deeplift_uniform01@lstm_placeholder",
+     "ts_deeplift_uniform01@causal_fcn_dec02",
+     "ts_deeplift_real_series@lstm_placeholder",
+     "ts_deeplift_real_series@causal_fcn_dec02",
+     "ts_deepliftshap@lstm_placeholder",
+     "ts_deepliftshap@causal_fcn_dec02",
+     "ts_guided_backprop@lstm_placeholder",
+     "ts_guided_backprop@causal_fcn_dec02",
+     "ts_deconvolution@lstm_placeholder",
+     "ts_deconvolution@causal_fcn_dec02",
+     "ts_timing_3@lstm_placeholder",
+     "ts_timing_3@causal_fcn_dec02",
+     "ts_timing_50@lstm_placeholder",
+     "ts_timing_50@causal_fcn_dec02",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "models": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "master_last_day_h2_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "master_last_day_h5": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@lstm_placeholder",
+     "ts_saliency_abs@causal_fcn_dec02",
+     "ts_saliency_signed@lstm_placeholder",
+     "ts_saliency_signed@causal_fcn_dec02",
+     "ts_input_x_gradient@lstm_placeholder",
+     "ts_input_x_gradient@causal_fcn_dec02",
+     "ts_smoothgrad@lstm_placeholder",
+     "ts_smoothgrad@causal_fcn_dec02",
+     "ts_smoothgrad_sq@lstm_placeholder",
+     "ts_smoothgrad_sq@causal_fcn_dec02",
+     "ts_vargrad@lstm_placeholder",
+     "ts_vargrad@causal_fcn_dec02",
+     "ts_integrated_gradients_zeros@lstm_placeholder",
+     "ts_integrated_gradients_zeros@causal_fcn_dec02",
+     "ts_integrated_gradients_train_mean@lstm_placeholder",
+     "ts_integrated_gradients_train_mean@causal_fcn_dec02",
+     "ts_integrated_gradients_uniform01@lstm_placeholder",
+     "ts_integrated_gradients_uniform01@causal_fcn_dec02",
+     "ts_integrated_gradients_real_series@lstm_placeholder",
+     "ts_integrated_gradients_real_series@causal_fcn_dec02",
+     "ts_gradientshap_5@lstm_placeholder",
+     "ts_gradientshap_5@causal_fcn_dec02",
+     "ts_gradientshap_50@lstm_placeholder",
+     "ts_gradientshap_50@causal_fcn_dec02",
+     "ts_deeplift_zeros@lstm_placeholder",
+     "ts_deeplift_zeros@causal_fcn_dec02",
+     "ts_deeplift_train_mean@lstm_placeholder",
+     "ts_deeplift_train_mean@causal_fcn_dec02",
+     "ts_deeplift_uniform01@lstm_placeholder",
+     "ts_deeplift_uniform01@causal_fcn_dec02",
+     "ts_deeplift_real_series@lstm_placeholder",
+     "ts_deeplift_real_series@causal_fcn_dec02",
+     "ts_deepliftshap@lstm_placeholder",
+     "ts_deepliftshap@causal_fcn_dec02",
+     "ts_guided_backprop@lstm_placeholder",
+     "ts_guided_backprop@causal_fcn_dec02",
+     "ts_deconvolution@lstm_placeholder",
+     "ts_deconvolution@causal_fcn_dec02",
+     "ts_timing_3@lstm_placeholder",
+     "ts_timing_3@causal_fcn_dec02",
+     "ts_timing_50@lstm_placeholder",
+     "ts_timing_50@causal_fcn_dec02",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "models": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "master_last_day_h5_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "master_last_day_h7": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@lstm_placeholder",
+     "ts_saliency_abs@causal_fcn_dec02",
+     "ts_saliency_signed@lstm_placeholder",
+     "ts_saliency_signed@causal_fcn_dec02",
+     "ts_input_x_gradient@lstm_placeholder",
+     "ts_input_x_gradient@causal_fcn_dec02",
+     "ts_smoothgrad@lstm_placeholder",
+     "ts_smoothgrad@causal_fcn_dec02",
+     "ts_smoothgrad_sq@lstm_placeholder",
+     "ts_smoothgrad_sq@causal_fcn_dec02",
+     "ts_vargrad@lstm_placeholder",
+     "ts_vargrad@causal_fcn_dec02",
+     "ts_integrated_gradients_zeros@lstm_placeholder",
+     "ts_integrated_gradients_zeros@causal_fcn_dec02",
+     "ts_integrated_gradients_train_mean@lstm_placeholder",
+     "ts_integrated_gradients_train_mean@causal_fcn_dec02",
+     "ts_integrated_gradients_uniform01@lstm_placeholder",
+     "ts_integrated_gradients_uniform01@causal_fcn_dec02",
+     "ts_integrated_gradients_real_series@lstm_placeholder",
+     "ts_integrated_gradients_real_series@causal_fcn_dec02",
+     "ts_gradientshap_5@lstm_placeholder",
+     "ts_gradientshap_5@causal_fcn_dec02",
+     "ts_gradientshap_50@lstm_placeholder",
+     "ts_gradientshap_50@causal_fcn_dec02",
+     "ts_deeplift_zeros@lstm_placeholder",
+     "ts_deeplift_zeros@causal_fcn_dec02",
+     "ts_deeplift_train_mean@lstm_placeholder",
+     "ts_deeplift_train_mean@causal_fcn_dec02",
+     "ts_deeplift_uniform01@lstm_placeholder",
+     "ts_deeplift_uniform01@causal_fcn_dec02",
+     "ts_deeplift_real_series@lstm_placeholder",
+     "ts_deeplift_real_series@causal_fcn_dec02",
+     "ts_deepliftshap@lstm_placeholder",
+     "ts_deepliftshap@causal_fcn_dec02",
+     "ts_guided_backprop@lstm_placeholder",
+     "ts_guided_backprop@causal_fcn_dec02",
+     "ts_deconvolution@lstm_placeholder",
+     "ts_deconvolution@causal_fcn_dec02",
+     "ts_timing_3@lstm_placeholder",
+     "ts_timing_3@causal_fcn_dec02",
+     "ts_timing_50@lstm_placeholder",
+     "ts_timing_50@causal_fcn_dec02",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "models": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "master_last_day_h7_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
      null
     ],
     "speed": "full"
@@ -3183,6 +4950,1491 @@
    }
   },
   "nuswide_object": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "option_panel_ret": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@lstm_placeholder",
+     "ts_saliency_abs@causal_fcn_dec02",
+     "ts_saliency_signed@lstm_placeholder",
+     "ts_saliency_signed@causal_fcn_dec02",
+     "ts_input_x_gradient@lstm_placeholder",
+     "ts_input_x_gradient@causal_fcn_dec02",
+     "ts_smoothgrad@lstm_placeholder",
+     "ts_smoothgrad@causal_fcn_dec02",
+     "ts_smoothgrad_sq@lstm_placeholder",
+     "ts_smoothgrad_sq@causal_fcn_dec02",
+     "ts_vargrad@lstm_placeholder",
+     "ts_vargrad@causal_fcn_dec02",
+     "ts_integrated_gradients_zeros@lstm_placeholder",
+     "ts_integrated_gradients_zeros@causal_fcn_dec02",
+     "ts_integrated_gradients_train_mean@lstm_placeholder",
+     "ts_integrated_gradients_train_mean@causal_fcn_dec02",
+     "ts_integrated_gradients_uniform01@lstm_placeholder",
+     "ts_integrated_gradients_uniform01@causal_fcn_dec02",
+     "ts_integrated_gradients_real_series@lstm_placeholder",
+     "ts_integrated_gradients_real_series@causal_fcn_dec02",
+     "ts_gradientshap_5@lstm_placeholder",
+     "ts_gradientshap_5@causal_fcn_dec02",
+     "ts_gradientshap_50@lstm_placeholder",
+     "ts_gradientshap_50@causal_fcn_dec02",
+     "ts_deeplift_zeros@lstm_placeholder",
+     "ts_deeplift_zeros@causal_fcn_dec02",
+     "ts_deeplift_train_mean@lstm_placeholder",
+     "ts_deeplift_train_mean@causal_fcn_dec02",
+     "ts_deeplift_uniform01@lstm_placeholder",
+     "ts_deeplift_uniform01@causal_fcn_dec02",
+     "ts_deeplift_real_series@lstm_placeholder",
+     "ts_deeplift_real_series@causal_fcn_dec02",
+     "ts_deepliftshap@lstm_placeholder",
+     "ts_deepliftshap@causal_fcn_dec02",
+     "ts_guided_backprop@lstm_placeholder",
+     "ts_guided_backprop@causal_fcn_dec02",
+     "ts_deconvolution@lstm_placeholder",
+     "ts_deconvolution@causal_fcn_dec02",
+     "ts_timing_3@lstm_placeholder",
+     "ts_timing_3@causal_fcn_dec02",
+     "ts_timing_50@lstm_placeholder",
+     "ts_timing_50@causal_fcn_dec02",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "models": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "option_panel_ret_daily": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@lstm_placeholder",
+     "ts_saliency_abs@causal_fcn_dec02",
+     "ts_saliency_signed@lstm_placeholder",
+     "ts_saliency_signed@causal_fcn_dec02",
+     "ts_input_x_gradient@lstm_placeholder",
+     "ts_input_x_gradient@causal_fcn_dec02",
+     "ts_smoothgrad@lstm_placeholder",
+     "ts_smoothgrad@causal_fcn_dec02",
+     "ts_smoothgrad_sq@lstm_placeholder",
+     "ts_smoothgrad_sq@causal_fcn_dec02",
+     "ts_vargrad@lstm_placeholder",
+     "ts_vargrad@causal_fcn_dec02",
+     "ts_integrated_gradients_zeros@lstm_placeholder",
+     "ts_integrated_gradients_zeros@causal_fcn_dec02",
+     "ts_integrated_gradients_train_mean@lstm_placeholder",
+     "ts_integrated_gradients_train_mean@causal_fcn_dec02",
+     "ts_integrated_gradients_uniform01@lstm_placeholder",
+     "ts_integrated_gradients_uniform01@causal_fcn_dec02",
+     "ts_integrated_gradients_real_series@lstm_placeholder",
+     "ts_integrated_gradients_real_series@causal_fcn_dec02",
+     "ts_gradientshap_5@lstm_placeholder",
+     "ts_gradientshap_5@causal_fcn_dec02",
+     "ts_gradientshap_50@lstm_placeholder",
+     "ts_gradientshap_50@causal_fcn_dec02",
+     "ts_deeplift_zeros@lstm_placeholder",
+     "ts_deeplift_zeros@causal_fcn_dec02",
+     "ts_deeplift_train_mean@lstm_placeholder",
+     "ts_deeplift_train_mean@causal_fcn_dec02",
+     "ts_deeplift_uniform01@lstm_placeholder",
+     "ts_deeplift_uniform01@causal_fcn_dec02",
+     "ts_deeplift_real_series@lstm_placeholder",
+     "ts_deeplift_real_series@causal_fcn_dec02",
+     "ts_deepliftshap@lstm_placeholder",
+     "ts_deepliftshap@causal_fcn_dec02",
+     "ts_guided_backprop@lstm_placeholder",
+     "ts_guided_backprop@causal_fcn_dec02",
+     "ts_deconvolution@lstm_placeholder",
+     "ts_deconvolution@causal_fcn_dec02",
+     "ts_timing_3@lstm_placeholder",
+     "ts_timing_3@causal_fcn_dec02",
+     "ts_timing_50@lstm_placeholder",
+     "ts_timing_50@causal_fcn_dec02",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "models": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "option_panel_ret_daily_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "option_panel_ret_long_60": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@lstm_placeholder",
+     "ts_saliency_abs@causal_fcn_dec02",
+     "ts_saliency_signed@lstm_placeholder",
+     "ts_saliency_signed@causal_fcn_dec02",
+     "ts_input_x_gradient@lstm_placeholder",
+     "ts_input_x_gradient@causal_fcn_dec02",
+     "ts_smoothgrad@lstm_placeholder",
+     "ts_smoothgrad@causal_fcn_dec02",
+     "ts_smoothgrad_sq@lstm_placeholder",
+     "ts_smoothgrad_sq@causal_fcn_dec02",
+     "ts_vargrad@lstm_placeholder",
+     "ts_vargrad@causal_fcn_dec02",
+     "ts_integrated_gradients_zeros@lstm_placeholder",
+     "ts_integrated_gradients_zeros@causal_fcn_dec02",
+     "ts_integrated_gradients_train_mean@lstm_placeholder",
+     "ts_integrated_gradients_train_mean@causal_fcn_dec02",
+     "ts_integrated_gradients_uniform01@lstm_placeholder",
+     "ts_integrated_gradients_uniform01@causal_fcn_dec02",
+     "ts_integrated_gradients_real_series@lstm_placeholder",
+     "ts_integrated_gradients_real_series@causal_fcn_dec02",
+     "ts_gradientshap_5@lstm_placeholder",
+     "ts_gradientshap_5@causal_fcn_dec02",
+     "ts_gradientshap_50@lstm_placeholder",
+     "ts_gradientshap_50@causal_fcn_dec02",
+     "ts_deeplift_zeros@lstm_placeholder",
+     "ts_deeplift_zeros@causal_fcn_dec02",
+     "ts_deeplift_train_mean@lstm_placeholder",
+     "ts_deeplift_train_mean@causal_fcn_dec02",
+     "ts_deeplift_uniform01@lstm_placeholder",
+     "ts_deeplift_uniform01@causal_fcn_dec02",
+     "ts_deeplift_real_series@lstm_placeholder",
+     "ts_deeplift_real_series@causal_fcn_dec02",
+     "ts_deepliftshap@lstm_placeholder",
+     "ts_deepliftshap@causal_fcn_dec02",
+     "ts_guided_backprop@lstm_placeholder",
+     "ts_guided_backprop@causal_fcn_dec02",
+     "ts_deconvolution@lstm_placeholder",
+     "ts_deconvolution@causal_fcn_dec02",
+     "ts_timing_3@lstm_placeholder",
+     "ts_timing_3@causal_fcn_dec02",
+     "ts_timing_50@lstm_placeholder",
+     "ts_timing_50@causal_fcn_dec02",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "models": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "option_panel_ret_long_60_daily": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@lstm_placeholder",
+     "ts_saliency_abs@causal_fcn_dec02",
+     "ts_saliency_signed@lstm_placeholder",
+     "ts_saliency_signed@causal_fcn_dec02",
+     "ts_input_x_gradient@lstm_placeholder",
+     "ts_input_x_gradient@causal_fcn_dec02",
+     "ts_smoothgrad@lstm_placeholder",
+     "ts_smoothgrad@causal_fcn_dec02",
+     "ts_smoothgrad_sq@lstm_placeholder",
+     "ts_smoothgrad_sq@causal_fcn_dec02",
+     "ts_vargrad@lstm_placeholder",
+     "ts_vargrad@causal_fcn_dec02",
+     "ts_integrated_gradients_zeros@lstm_placeholder",
+     "ts_integrated_gradients_zeros@causal_fcn_dec02",
+     "ts_integrated_gradients_train_mean@lstm_placeholder",
+     "ts_integrated_gradients_train_mean@causal_fcn_dec02",
+     "ts_integrated_gradients_uniform01@lstm_placeholder",
+     "ts_integrated_gradients_uniform01@causal_fcn_dec02",
+     "ts_integrated_gradients_real_series@lstm_placeholder",
+     "ts_integrated_gradients_real_series@causal_fcn_dec02",
+     "ts_gradientshap_5@lstm_placeholder",
+     "ts_gradientshap_5@causal_fcn_dec02",
+     "ts_gradientshap_50@lstm_placeholder",
+     "ts_gradientshap_50@causal_fcn_dec02",
+     "ts_deeplift_zeros@lstm_placeholder",
+     "ts_deeplift_zeros@causal_fcn_dec02",
+     "ts_deeplift_train_mean@lstm_placeholder",
+     "ts_deeplift_train_mean@causal_fcn_dec02",
+     "ts_deeplift_uniform01@lstm_placeholder",
+     "ts_deeplift_uniform01@causal_fcn_dec02",
+     "ts_deeplift_real_series@lstm_placeholder",
+     "ts_deeplift_real_series@causal_fcn_dec02",
+     "ts_deepliftshap@lstm_placeholder",
+     "ts_deepliftshap@causal_fcn_dec02",
+     "ts_guided_backprop@lstm_placeholder",
+     "ts_guided_backprop@causal_fcn_dec02",
+     "ts_deconvolution@lstm_placeholder",
+     "ts_deconvolution@causal_fcn_dec02",
+     "ts_timing_3@lstm_placeholder",
+     "ts_timing_3@causal_fcn_dec02",
+     "ts_timing_50@lstm_placeholder",
+     "ts_timing_50@causal_fcn_dec02",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "models": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "option_panel_ret_long_60_daily_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "option_panel_ret_long_60_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "option_panel_ret_long_60m": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@lstm_placeholder",
+     "ts_saliency_abs@causal_fcn_dec02",
+     "ts_saliency_signed@lstm_placeholder",
+     "ts_saliency_signed@causal_fcn_dec02",
+     "ts_input_x_gradient@lstm_placeholder",
+     "ts_input_x_gradient@causal_fcn_dec02",
+     "ts_smoothgrad@lstm_placeholder",
+     "ts_smoothgrad@causal_fcn_dec02",
+     "ts_smoothgrad_sq@lstm_placeholder",
+     "ts_smoothgrad_sq@causal_fcn_dec02",
+     "ts_vargrad@lstm_placeholder",
+     "ts_vargrad@causal_fcn_dec02",
+     "ts_integrated_gradients_zeros@lstm_placeholder",
+     "ts_integrated_gradients_zeros@causal_fcn_dec02",
+     "ts_integrated_gradients_train_mean@lstm_placeholder",
+     "ts_integrated_gradients_train_mean@causal_fcn_dec02",
+     "ts_integrated_gradients_uniform01@lstm_placeholder",
+     "ts_integrated_gradients_uniform01@causal_fcn_dec02",
+     "ts_integrated_gradients_real_series@lstm_placeholder",
+     "ts_integrated_gradients_real_series@causal_fcn_dec02",
+     "ts_gradientshap_5@lstm_placeholder",
+     "ts_gradientshap_5@causal_fcn_dec02",
+     "ts_gradientshap_50@lstm_placeholder",
+     "ts_gradientshap_50@causal_fcn_dec02",
+     "ts_deeplift_zeros@lstm_placeholder",
+     "ts_deeplift_zeros@causal_fcn_dec02",
+     "ts_deeplift_train_mean@lstm_placeholder",
+     "ts_deeplift_train_mean@causal_fcn_dec02",
+     "ts_deeplift_uniform01@lstm_placeholder",
+     "ts_deeplift_uniform01@causal_fcn_dec02",
+     "ts_deeplift_real_series@lstm_placeholder",
+     "ts_deeplift_real_series@causal_fcn_dec02",
+     "ts_deepliftshap@lstm_placeholder",
+     "ts_deepliftshap@causal_fcn_dec02",
+     "ts_guided_backprop@lstm_placeholder",
+     "ts_guided_backprop@causal_fcn_dec02",
+     "ts_deconvolution@lstm_placeholder",
+     "ts_deconvolution@causal_fcn_dec02",
+     "ts_timing_3@lstm_placeholder",
+     "ts_timing_3@causal_fcn_dec02",
+     "ts_timing_50@lstm_placeholder",
+     "ts_timing_50@causal_fcn_dec02",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "models": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "option_panel_ret_long_60m_daily": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@lstm_placeholder",
+     "ts_saliency_abs@causal_fcn_dec02",
+     "ts_saliency_signed@lstm_placeholder",
+     "ts_saliency_signed@causal_fcn_dec02",
+     "ts_input_x_gradient@lstm_placeholder",
+     "ts_input_x_gradient@causal_fcn_dec02",
+     "ts_smoothgrad@lstm_placeholder",
+     "ts_smoothgrad@causal_fcn_dec02",
+     "ts_smoothgrad_sq@lstm_placeholder",
+     "ts_smoothgrad_sq@causal_fcn_dec02",
+     "ts_vargrad@lstm_placeholder",
+     "ts_vargrad@causal_fcn_dec02",
+     "ts_integrated_gradients_zeros@lstm_placeholder",
+     "ts_integrated_gradients_zeros@causal_fcn_dec02",
+     "ts_integrated_gradients_train_mean@lstm_placeholder",
+     "ts_integrated_gradients_train_mean@causal_fcn_dec02",
+     "ts_integrated_gradients_uniform01@lstm_placeholder",
+     "ts_integrated_gradients_uniform01@causal_fcn_dec02",
+     "ts_integrated_gradients_real_series@lstm_placeholder",
+     "ts_integrated_gradients_real_series@causal_fcn_dec02",
+     "ts_gradientshap_5@lstm_placeholder",
+     "ts_gradientshap_5@causal_fcn_dec02",
+     "ts_gradientshap_50@lstm_placeholder",
+     "ts_gradientshap_50@causal_fcn_dec02",
+     "ts_deeplift_zeros@lstm_placeholder",
+     "ts_deeplift_zeros@causal_fcn_dec02",
+     "ts_deeplift_train_mean@lstm_placeholder",
+     "ts_deeplift_train_mean@causal_fcn_dec02",
+     "ts_deeplift_uniform01@lstm_placeholder",
+     "ts_deeplift_uniform01@causal_fcn_dec02",
+     "ts_deeplift_real_series@lstm_placeholder",
+     "ts_deeplift_real_series@causal_fcn_dec02",
+     "ts_deepliftshap@lstm_placeholder",
+     "ts_deepliftshap@causal_fcn_dec02",
+     "ts_guided_backprop@lstm_placeholder",
+     "ts_guided_backprop@causal_fcn_dec02",
+     "ts_deconvolution@lstm_placeholder",
+     "ts_deconvolution@causal_fcn_dec02",
+     "ts_timing_3@lstm_placeholder",
+     "ts_timing_3@causal_fcn_dec02",
+     "ts_timing_50@lstm_placeholder",
+     "ts_timing_50@causal_fcn_dec02",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "models": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "option_panel_ret_long_60m_daily_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "option_panel_ret_long_60m_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "option_panel_ret_short_60": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@lstm_placeholder",
+     "ts_saliency_abs@causal_fcn_dec02",
+     "ts_saliency_signed@lstm_placeholder",
+     "ts_saliency_signed@causal_fcn_dec02",
+     "ts_input_x_gradient@lstm_placeholder",
+     "ts_input_x_gradient@causal_fcn_dec02",
+     "ts_smoothgrad@lstm_placeholder",
+     "ts_smoothgrad@causal_fcn_dec02",
+     "ts_smoothgrad_sq@lstm_placeholder",
+     "ts_smoothgrad_sq@causal_fcn_dec02",
+     "ts_vargrad@lstm_placeholder",
+     "ts_vargrad@causal_fcn_dec02",
+     "ts_integrated_gradients_zeros@lstm_placeholder",
+     "ts_integrated_gradients_zeros@causal_fcn_dec02",
+     "ts_integrated_gradients_train_mean@lstm_placeholder",
+     "ts_integrated_gradients_train_mean@causal_fcn_dec02",
+     "ts_integrated_gradients_uniform01@lstm_placeholder",
+     "ts_integrated_gradients_uniform01@causal_fcn_dec02",
+     "ts_integrated_gradients_real_series@lstm_placeholder",
+     "ts_integrated_gradients_real_series@causal_fcn_dec02",
+     "ts_gradientshap_5@lstm_placeholder",
+     "ts_gradientshap_5@causal_fcn_dec02",
+     "ts_gradientshap_50@lstm_placeholder",
+     "ts_gradientshap_50@causal_fcn_dec02",
+     "ts_deeplift_zeros@lstm_placeholder",
+     "ts_deeplift_zeros@causal_fcn_dec02",
+     "ts_deeplift_train_mean@lstm_placeholder",
+     "ts_deeplift_train_mean@causal_fcn_dec02",
+     "ts_deeplift_uniform01@lstm_placeholder",
+     "ts_deeplift_uniform01@causal_fcn_dec02",
+     "ts_deeplift_real_series@lstm_placeholder",
+     "ts_deeplift_real_series@causal_fcn_dec02",
+     "ts_deepliftshap@lstm_placeholder",
+     "ts_deepliftshap@causal_fcn_dec02",
+     "ts_guided_backprop@lstm_placeholder",
+     "ts_guided_backprop@causal_fcn_dec02",
+     "ts_deconvolution@lstm_placeholder",
+     "ts_deconvolution@causal_fcn_dec02",
+     "ts_timing_3@lstm_placeholder",
+     "ts_timing_3@causal_fcn_dec02",
+     "ts_timing_50@lstm_placeholder",
+     "ts_timing_50@causal_fcn_dec02",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "models": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "option_panel_ret_short_60_daily": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@lstm_placeholder",
+     "ts_saliency_abs@causal_fcn_dec02",
+     "ts_saliency_signed@lstm_placeholder",
+     "ts_saliency_signed@causal_fcn_dec02",
+     "ts_input_x_gradient@lstm_placeholder",
+     "ts_input_x_gradient@causal_fcn_dec02",
+     "ts_smoothgrad@lstm_placeholder",
+     "ts_smoothgrad@causal_fcn_dec02",
+     "ts_smoothgrad_sq@lstm_placeholder",
+     "ts_smoothgrad_sq@causal_fcn_dec02",
+     "ts_vargrad@lstm_placeholder",
+     "ts_vargrad@causal_fcn_dec02",
+     "ts_integrated_gradients_zeros@lstm_placeholder",
+     "ts_integrated_gradients_zeros@causal_fcn_dec02",
+     "ts_integrated_gradients_train_mean@lstm_placeholder",
+     "ts_integrated_gradients_train_mean@causal_fcn_dec02",
+     "ts_integrated_gradients_uniform01@lstm_placeholder",
+     "ts_integrated_gradients_uniform01@causal_fcn_dec02",
+     "ts_integrated_gradients_real_series@lstm_placeholder",
+     "ts_integrated_gradients_real_series@causal_fcn_dec02",
+     "ts_gradientshap_5@lstm_placeholder",
+     "ts_gradientshap_5@causal_fcn_dec02",
+     "ts_gradientshap_50@lstm_placeholder",
+     "ts_gradientshap_50@causal_fcn_dec02",
+     "ts_deeplift_zeros@lstm_placeholder",
+     "ts_deeplift_zeros@causal_fcn_dec02",
+     "ts_deeplift_train_mean@lstm_placeholder",
+     "ts_deeplift_train_mean@causal_fcn_dec02",
+     "ts_deeplift_uniform01@lstm_placeholder",
+     "ts_deeplift_uniform01@causal_fcn_dec02",
+     "ts_deeplift_real_series@lstm_placeholder",
+     "ts_deeplift_real_series@causal_fcn_dec02",
+     "ts_deepliftshap@lstm_placeholder",
+     "ts_deepliftshap@causal_fcn_dec02",
+     "ts_guided_backprop@lstm_placeholder",
+     "ts_guided_backprop@causal_fcn_dec02",
+     "ts_deconvolution@lstm_placeholder",
+     "ts_deconvolution@causal_fcn_dec02",
+     "ts_timing_3@lstm_placeholder",
+     "ts_timing_3@causal_fcn_dec02",
+     "ts_timing_50@lstm_placeholder",
+     "ts_timing_50@causal_fcn_dec02",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "models": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "option_panel_ret_short_60_daily_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "option_panel_ret_short_60_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "option_panel_ret_short_60m": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@lstm_placeholder",
+     "ts_saliency_abs@causal_fcn_dec02",
+     "ts_saliency_signed@lstm_placeholder",
+     "ts_saliency_signed@causal_fcn_dec02",
+     "ts_input_x_gradient@lstm_placeholder",
+     "ts_input_x_gradient@causal_fcn_dec02",
+     "ts_smoothgrad@lstm_placeholder",
+     "ts_smoothgrad@causal_fcn_dec02",
+     "ts_smoothgrad_sq@lstm_placeholder",
+     "ts_smoothgrad_sq@causal_fcn_dec02",
+     "ts_vargrad@lstm_placeholder",
+     "ts_vargrad@causal_fcn_dec02",
+     "ts_integrated_gradients_zeros@lstm_placeholder",
+     "ts_integrated_gradients_zeros@causal_fcn_dec02",
+     "ts_integrated_gradients_train_mean@lstm_placeholder",
+     "ts_integrated_gradients_train_mean@causal_fcn_dec02",
+     "ts_integrated_gradients_uniform01@lstm_placeholder",
+     "ts_integrated_gradients_uniform01@causal_fcn_dec02",
+     "ts_integrated_gradients_real_series@lstm_placeholder",
+     "ts_integrated_gradients_real_series@causal_fcn_dec02",
+     "ts_gradientshap_5@lstm_placeholder",
+     "ts_gradientshap_5@causal_fcn_dec02",
+     "ts_gradientshap_50@lstm_placeholder",
+     "ts_gradientshap_50@causal_fcn_dec02",
+     "ts_deeplift_zeros@lstm_placeholder",
+     "ts_deeplift_zeros@causal_fcn_dec02",
+     "ts_deeplift_train_mean@lstm_placeholder",
+     "ts_deeplift_train_mean@causal_fcn_dec02",
+     "ts_deeplift_uniform01@lstm_placeholder",
+     "ts_deeplift_uniform01@causal_fcn_dec02",
+     "ts_deeplift_real_series@lstm_placeholder",
+     "ts_deeplift_real_series@causal_fcn_dec02",
+     "ts_deepliftshap@lstm_placeholder",
+     "ts_deepliftshap@causal_fcn_dec02",
+     "ts_guided_backprop@lstm_placeholder",
+     "ts_guided_backprop@causal_fcn_dec02",
+     "ts_deconvolution@lstm_placeholder",
+     "ts_deconvolution@causal_fcn_dec02",
+     "ts_timing_3@lstm_placeholder",
+     "ts_timing_3@causal_fcn_dec02",
+     "ts_timing_50@lstm_placeholder",
+     "ts_timing_50@causal_fcn_dec02",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "models": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "option_panel_ret_short_60m_daily": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@lstm_placeholder",
+     "ts_saliency_abs@causal_fcn_dec02",
+     "ts_saliency_signed@lstm_placeholder",
+     "ts_saliency_signed@causal_fcn_dec02",
+     "ts_input_x_gradient@lstm_placeholder",
+     "ts_input_x_gradient@causal_fcn_dec02",
+     "ts_smoothgrad@lstm_placeholder",
+     "ts_smoothgrad@causal_fcn_dec02",
+     "ts_smoothgrad_sq@lstm_placeholder",
+     "ts_smoothgrad_sq@causal_fcn_dec02",
+     "ts_vargrad@lstm_placeholder",
+     "ts_vargrad@causal_fcn_dec02",
+     "ts_integrated_gradients_zeros@lstm_placeholder",
+     "ts_integrated_gradients_zeros@causal_fcn_dec02",
+     "ts_integrated_gradients_train_mean@lstm_placeholder",
+     "ts_integrated_gradients_train_mean@causal_fcn_dec02",
+     "ts_integrated_gradients_uniform01@lstm_placeholder",
+     "ts_integrated_gradients_uniform01@causal_fcn_dec02",
+     "ts_integrated_gradients_real_series@lstm_placeholder",
+     "ts_integrated_gradients_real_series@causal_fcn_dec02",
+     "ts_gradientshap_5@lstm_placeholder",
+     "ts_gradientshap_5@causal_fcn_dec02",
+     "ts_gradientshap_50@lstm_placeholder",
+     "ts_gradientshap_50@causal_fcn_dec02",
+     "ts_deeplift_zeros@lstm_placeholder",
+     "ts_deeplift_zeros@causal_fcn_dec02",
+     "ts_deeplift_train_mean@lstm_placeholder",
+     "ts_deeplift_train_mean@causal_fcn_dec02",
+     "ts_deeplift_uniform01@lstm_placeholder",
+     "ts_deeplift_uniform01@causal_fcn_dec02",
+     "ts_deeplift_real_series@lstm_placeholder",
+     "ts_deeplift_real_series@causal_fcn_dec02",
+     "ts_deepliftshap@lstm_placeholder",
+     "ts_deepliftshap@causal_fcn_dec02",
+     "ts_guided_backprop@lstm_placeholder",
+     "ts_guided_backprop@causal_fcn_dec02",
+     "ts_deconvolution@lstm_placeholder",
+     "ts_deconvolution@causal_fcn_dec02",
+     "ts_timing_3@lstm_placeholder",
+     "ts_timing_3@causal_fcn_dec02",
+     "ts_timing_50@lstm_placeholder",
+     "ts_timing_50@causal_fcn_dec02",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "models": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "option_panel_ret_short_60m_daily_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "option_panel_ret_short_60m_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "option_panel_ret_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "qlib_csi300_alpha158": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@lstm_placeholder",
+     "ts_saliency_abs@causal_fcn_dec02",
+     "ts_saliency_signed@lstm_placeholder",
+     "ts_saliency_signed@causal_fcn_dec02",
+     "ts_input_x_gradient@lstm_placeholder",
+     "ts_input_x_gradient@causal_fcn_dec02",
+     "ts_smoothgrad@lstm_placeholder",
+     "ts_smoothgrad@causal_fcn_dec02",
+     "ts_smoothgrad_sq@lstm_placeholder",
+     "ts_smoothgrad_sq@causal_fcn_dec02",
+     "ts_vargrad@lstm_placeholder",
+     "ts_vargrad@causal_fcn_dec02",
+     "ts_integrated_gradients_zeros@lstm_placeholder",
+     "ts_integrated_gradients_zeros@causal_fcn_dec02",
+     "ts_integrated_gradients_train_mean@lstm_placeholder",
+     "ts_integrated_gradients_train_mean@causal_fcn_dec02",
+     "ts_integrated_gradients_uniform01@lstm_placeholder",
+     "ts_integrated_gradients_uniform01@causal_fcn_dec02",
+     "ts_integrated_gradients_real_series@lstm_placeholder",
+     "ts_integrated_gradients_real_series@causal_fcn_dec02",
+     "ts_gradientshap_5@lstm_placeholder",
+     "ts_gradientshap_5@causal_fcn_dec02",
+     "ts_gradientshap_50@lstm_placeholder",
+     "ts_gradientshap_50@causal_fcn_dec02",
+     "ts_deeplift_zeros@lstm_placeholder",
+     "ts_deeplift_zeros@causal_fcn_dec02",
+     "ts_deeplift_train_mean@lstm_placeholder",
+     "ts_deeplift_train_mean@causal_fcn_dec02",
+     "ts_deeplift_uniform01@lstm_placeholder",
+     "ts_deeplift_uniform01@causal_fcn_dec02",
+     "ts_deeplift_real_series@lstm_placeholder",
+     "ts_deeplift_real_series@causal_fcn_dec02",
+     "ts_deepliftshap@lstm_placeholder",
+     "ts_deepliftshap@causal_fcn_dec02",
+     "ts_guided_backprop@lstm_placeholder",
+     "ts_guided_backprop@causal_fcn_dec02",
+     "ts_deconvolution@lstm_placeholder",
+     "ts_deconvolution@causal_fcn_dec02",
+     "ts_timing_3@lstm_placeholder",
+     "ts_timing_3@causal_fcn_dec02",
+     "ts_timing_50@lstm_placeholder",
+     "ts_timing_50@causal_fcn_dec02",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "models": [
+     "lightgbm_per_time_step",
+     "lstm"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "qlib_csi300_alpha158_tabular": {
    "general": {
     "allocation_methods": [
      "performance_weighted",
@@ -4108,6 +7360,570 @@
     "speed": "full"
    }
   },
+  "robo6": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@fcn_placeholder",
+     "ts_saliency_abs@fcn_dec02",
+     "ts_saliency_signed@fcn_placeholder",
+     "ts_saliency_signed@fcn_dec02",
+     "ts_input_x_gradient@fcn_placeholder",
+     "ts_input_x_gradient@fcn_dec02",
+     "ts_smoothgrad@fcn_placeholder",
+     "ts_smoothgrad@fcn_dec02",
+     "ts_smoothgrad_sq@fcn_placeholder",
+     "ts_smoothgrad_sq@fcn_dec02",
+     "ts_vargrad@fcn_placeholder",
+     "ts_vargrad@fcn_dec02",
+     "ts_integrated_gradients_zeros@fcn_placeholder",
+     "ts_integrated_gradients_zeros@fcn_dec02",
+     "ts_integrated_gradients_train_mean@fcn_placeholder",
+     "ts_integrated_gradients_train_mean@fcn_dec02",
+     "ts_integrated_gradients_uniform01@fcn_placeholder",
+     "ts_integrated_gradients_uniform01@fcn_dec02",
+     "ts_integrated_gradients_real_series@fcn_placeholder",
+     "ts_integrated_gradients_real_series@fcn_dec02",
+     "ts_gradientshap_5@fcn_placeholder",
+     "ts_gradientshap_5@fcn_dec02",
+     "ts_gradientshap_50@fcn_placeholder",
+     "ts_gradientshap_50@fcn_dec02",
+     "ts_deeplift_zeros@fcn_placeholder",
+     "ts_deeplift_zeros@fcn_dec02",
+     "ts_deeplift_train_mean@fcn_placeholder",
+     "ts_deeplift_train_mean@fcn_dec02",
+     "ts_deeplift_uniform01@fcn_placeholder",
+     "ts_deeplift_uniform01@fcn_dec02",
+     "ts_deeplift_real_series@fcn_placeholder",
+     "ts_deeplift_real_series@fcn_dec02",
+     "ts_deepliftshap@fcn_placeholder",
+     "ts_deepliftshap@fcn_dec02",
+     "ts_guided_backprop@fcn_placeholder",
+     "ts_guided_backprop@fcn_dec02",
+     "ts_deconvolution@fcn_placeholder",
+     "ts_deconvolution@fcn_dec02",
+     "ts_lrp_epsilon@fcn_placeholder",
+     "ts_lrp_epsilon@fcn_dec02",
+     "ts_lrp_gamma@fcn_placeholder",
+     "ts_lrp_gamma@fcn_dec02",
+     "ts_timing_3@fcn_placeholder",
+     "ts_timing_3@fcn_dec02",
+     "ts_timing_50@fcn_placeholder",
+     "ts_timing_50@fcn_dec02",
+     "ts_gradcam_xcm@xcm",
+     "ts_gradcam_mtex_cnn@mtex_cnn",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "quant",
+     "fcn"
+    ],
+    "models": [
+     "quant",
+     "fcn"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "robo6_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "speck5": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@fcn_placeholder",
+     "ts_saliency_abs@fcn_dec02",
+     "ts_saliency_signed@fcn_placeholder",
+     "ts_saliency_signed@fcn_dec02",
+     "ts_input_x_gradient@fcn_placeholder",
+     "ts_input_x_gradient@fcn_dec02",
+     "ts_smoothgrad@fcn_placeholder",
+     "ts_smoothgrad@fcn_dec02",
+     "ts_smoothgrad_sq@fcn_placeholder",
+     "ts_smoothgrad_sq@fcn_dec02",
+     "ts_vargrad@fcn_placeholder",
+     "ts_vargrad@fcn_dec02",
+     "ts_integrated_gradients_zeros@fcn_placeholder",
+     "ts_integrated_gradients_zeros@fcn_dec02",
+     "ts_integrated_gradients_train_mean@fcn_placeholder",
+     "ts_integrated_gradients_train_mean@fcn_dec02",
+     "ts_integrated_gradients_uniform01@fcn_placeholder",
+     "ts_integrated_gradients_uniform01@fcn_dec02",
+     "ts_integrated_gradients_real_series@fcn_placeholder",
+     "ts_integrated_gradients_real_series@fcn_dec02",
+     "ts_gradientshap_5@fcn_placeholder",
+     "ts_gradientshap_5@fcn_dec02",
+     "ts_gradientshap_50@fcn_placeholder",
+     "ts_gradientshap_50@fcn_dec02",
+     "ts_deeplift_zeros@fcn_placeholder",
+     "ts_deeplift_zeros@fcn_dec02",
+     "ts_deeplift_train_mean@fcn_placeholder",
+     "ts_deeplift_train_mean@fcn_dec02",
+     "ts_deeplift_uniform01@fcn_placeholder",
+     "ts_deeplift_uniform01@fcn_dec02",
+     "ts_deeplift_real_series@fcn_placeholder",
+     "ts_deeplift_real_series@fcn_dec02",
+     "ts_deepliftshap@fcn_placeholder",
+     "ts_deepliftshap@fcn_dec02",
+     "ts_guided_backprop@fcn_placeholder",
+     "ts_guided_backprop@fcn_dec02",
+     "ts_deconvolution@fcn_placeholder",
+     "ts_deconvolution@fcn_dec02",
+     "ts_lrp_epsilon@fcn_placeholder",
+     "ts_lrp_epsilon@fcn_dec02",
+     "ts_lrp_gamma@fcn_placeholder",
+     "ts_lrp_gamma@fcn_dec02",
+     "ts_timing_3@fcn_placeholder",
+     "ts_timing_3@fcn_dec02",
+     "ts_timing_50@fcn_placeholder",
+     "ts_timing_50@fcn_dec02",
+     "ts_gradcam_xcm@xcm",
+     "ts_gradcam_mtex_cnn@mtex_cnn",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "quant",
+     "fcn"
+    ],
+    "models": [
+     "quant",
+     "fcn"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "speck5_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "speck6": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@fcn_placeholder",
+     "ts_saliency_abs@fcn_dec02",
+     "ts_saliency_signed@fcn_placeholder",
+     "ts_saliency_signed@fcn_dec02",
+     "ts_input_x_gradient@fcn_placeholder",
+     "ts_input_x_gradient@fcn_dec02",
+     "ts_smoothgrad@fcn_placeholder",
+     "ts_smoothgrad@fcn_dec02",
+     "ts_smoothgrad_sq@fcn_placeholder",
+     "ts_smoothgrad_sq@fcn_dec02",
+     "ts_vargrad@fcn_placeholder",
+     "ts_vargrad@fcn_dec02",
+     "ts_integrated_gradients_zeros@fcn_placeholder",
+     "ts_integrated_gradients_zeros@fcn_dec02",
+     "ts_integrated_gradients_train_mean@fcn_placeholder",
+     "ts_integrated_gradients_train_mean@fcn_dec02",
+     "ts_integrated_gradients_uniform01@fcn_placeholder",
+     "ts_integrated_gradients_uniform01@fcn_dec02",
+     "ts_integrated_gradients_real_series@fcn_placeholder",
+     "ts_integrated_gradients_real_series@fcn_dec02",
+     "ts_gradientshap_5@fcn_placeholder",
+     "ts_gradientshap_5@fcn_dec02",
+     "ts_gradientshap_50@fcn_placeholder",
+     "ts_gradientshap_50@fcn_dec02",
+     "ts_deeplift_zeros@fcn_placeholder",
+     "ts_deeplift_zeros@fcn_dec02",
+     "ts_deeplift_train_mean@fcn_placeholder",
+     "ts_deeplift_train_mean@fcn_dec02",
+     "ts_deeplift_uniform01@fcn_placeholder",
+     "ts_deeplift_uniform01@fcn_dec02",
+     "ts_deeplift_real_series@fcn_placeholder",
+     "ts_deeplift_real_series@fcn_dec02",
+     "ts_deepliftshap@fcn_placeholder",
+     "ts_deepliftshap@fcn_dec02",
+     "ts_guided_backprop@fcn_placeholder",
+     "ts_guided_backprop@fcn_dec02",
+     "ts_deconvolution@fcn_placeholder",
+     "ts_deconvolution@fcn_dec02",
+     "ts_lrp_epsilon@fcn_placeholder",
+     "ts_lrp_epsilon@fcn_dec02",
+     "ts_lrp_gamma@fcn_placeholder",
+     "ts_lrp_gamma@fcn_dec02",
+     "ts_timing_3@fcn_placeholder",
+     "ts_timing_3@fcn_dec02",
+     "ts_timing_50@fcn_placeholder",
+     "ts_timing_50@fcn_dec02",
+     "ts_gradcam_xcm@xcm",
+     "ts_gradcam_mtex_cnn@mtex_cnn",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "quant",
+     "fcn"
+    ],
+    "models": [
+     "quant",
+     "fcn"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "speck6_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "speck7": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@fcn_placeholder",
+     "ts_saliency_abs@fcn_dec02",
+     "ts_saliency_signed@fcn_placeholder",
+     "ts_saliency_signed@fcn_dec02",
+     "ts_input_x_gradient@fcn_placeholder",
+     "ts_input_x_gradient@fcn_dec02",
+     "ts_smoothgrad@fcn_placeholder",
+     "ts_smoothgrad@fcn_dec02",
+     "ts_smoothgrad_sq@fcn_placeholder",
+     "ts_smoothgrad_sq@fcn_dec02",
+     "ts_vargrad@fcn_placeholder",
+     "ts_vargrad@fcn_dec02",
+     "ts_integrated_gradients_zeros@fcn_placeholder",
+     "ts_integrated_gradients_zeros@fcn_dec02",
+     "ts_integrated_gradients_train_mean@fcn_placeholder",
+     "ts_integrated_gradients_train_mean@fcn_dec02",
+     "ts_integrated_gradients_uniform01@fcn_placeholder",
+     "ts_integrated_gradients_uniform01@fcn_dec02",
+     "ts_integrated_gradients_real_series@fcn_placeholder",
+     "ts_integrated_gradients_real_series@fcn_dec02",
+     "ts_gradientshap_5@fcn_placeholder",
+     "ts_gradientshap_5@fcn_dec02",
+     "ts_gradientshap_50@fcn_placeholder",
+     "ts_gradientshap_50@fcn_dec02",
+     "ts_deeplift_zeros@fcn_placeholder",
+     "ts_deeplift_zeros@fcn_dec02",
+     "ts_deeplift_train_mean@fcn_placeholder",
+     "ts_deeplift_train_mean@fcn_dec02",
+     "ts_deeplift_uniform01@fcn_placeholder",
+     "ts_deeplift_uniform01@fcn_dec02",
+     "ts_deeplift_real_series@fcn_placeholder",
+     "ts_deeplift_real_series@fcn_dec02",
+     "ts_deepliftshap@fcn_placeholder",
+     "ts_deepliftshap@fcn_dec02",
+     "ts_guided_backprop@fcn_placeholder",
+     "ts_guided_backprop@fcn_dec02",
+     "ts_deconvolution@fcn_placeholder",
+     "ts_deconvolution@fcn_dec02",
+     "ts_lrp_epsilon@fcn_placeholder",
+     "ts_lrp_epsilon@fcn_dec02",
+     "ts_lrp_gamma@fcn_placeholder",
+     "ts_lrp_gamma@fcn_dec02",
+     "ts_timing_3@fcn_placeholder",
+     "ts_timing_3@fcn_dec02",
+     "ts_timing_50@fcn_placeholder",
+     "ts_timing_50@fcn_dec02",
+     "ts_gradcam_xcm@xcm",
+     "ts_gradcam_mtex_cnn@mtex_cnn",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "quant",
+     "fcn"
+    ],
+    "models": [
+     "quant",
+     "fcn"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "speck7_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
   "suzuki": {
    "general": {
     "allocation_methods": [
@@ -4506,6 +8322,147 @@
      null
     ],
     "speed": "fast"
+   }
+  },
+  "ucr_crop": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "ts_saliency_abs@fcn_placeholder",
+     "ts_saliency_abs@fcn_dec02",
+     "ts_saliency_signed@fcn_placeholder",
+     "ts_saliency_signed@fcn_dec02",
+     "ts_input_x_gradient@fcn_placeholder",
+     "ts_input_x_gradient@fcn_dec02",
+     "ts_smoothgrad@fcn_placeholder",
+     "ts_smoothgrad@fcn_dec02",
+     "ts_smoothgrad_sq@fcn_placeholder",
+     "ts_smoothgrad_sq@fcn_dec02",
+     "ts_vargrad@fcn_placeholder",
+     "ts_vargrad@fcn_dec02",
+     "ts_integrated_gradients_zeros@fcn_placeholder",
+     "ts_integrated_gradients_zeros@fcn_dec02",
+     "ts_integrated_gradients_train_mean@fcn_placeholder",
+     "ts_integrated_gradients_train_mean@fcn_dec02",
+     "ts_integrated_gradients_uniform01@fcn_placeholder",
+     "ts_integrated_gradients_uniform01@fcn_dec02",
+     "ts_integrated_gradients_real_series@fcn_placeholder",
+     "ts_integrated_gradients_real_series@fcn_dec02",
+     "ts_gradientshap_5@fcn_placeholder",
+     "ts_gradientshap_5@fcn_dec02",
+     "ts_gradientshap_50@fcn_placeholder",
+     "ts_gradientshap_50@fcn_dec02",
+     "ts_deeplift_zeros@fcn_placeholder",
+     "ts_deeplift_zeros@fcn_dec02",
+     "ts_deeplift_train_mean@fcn_placeholder",
+     "ts_deeplift_train_mean@fcn_dec02",
+     "ts_deeplift_uniform01@fcn_placeholder",
+     "ts_deeplift_uniform01@fcn_dec02",
+     "ts_deeplift_real_series@fcn_placeholder",
+     "ts_deeplift_real_series@fcn_dec02",
+     "ts_deepliftshap@fcn_placeholder",
+     "ts_deepliftshap@fcn_dec02",
+     "ts_guided_backprop@fcn_placeholder",
+     "ts_guided_backprop@fcn_dec02",
+     "ts_deconvolution@fcn_placeholder",
+     "ts_deconvolution@fcn_dec02",
+     "ts_lrp_epsilon@fcn_placeholder",
+     "ts_lrp_epsilon@fcn_dec02",
+     "ts_lrp_gamma@fcn_placeholder",
+     "ts_lrp_gamma@fcn_dec02",
+     "ts_timing_3@fcn_placeholder",
+     "ts_timing_3@fcn_dec02",
+     "ts_timing_50@fcn_placeholder",
+     "ts_timing_50@fcn_dec02",
+     "ts_gradcam_xcm@xcm",
+     "ts_gradcam_mtex_cnn@mtex_cnn",
+     "ts_flat_lightgbm_gain",
+     "ts_flat_treeshap",
+     "ts_flat_deeplift"
+    ],
+    "internal_evaluators": [
+     "quant",
+     "fcn"
+    ],
+    "models": [
+     "quant",
+     "fcn"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
+   }
+  },
+  "ucr_crop_tabular": {
+   "general": {
+    "allocation_methods": [
+     "performance_weighted",
+     "power_2",
+     "softmax_T1",
+     "rank_exp_d0.3",
+     "wglobal_power2"
+    ],
+    "aug_conditions": [
+     "none"
+    ],
+    "budgets": [
+     10,
+     25,
+     50,
+     100,
+     250,
+     500,
+     1000,
+     2000
+    ],
+    "importance_methods": [
+     "deeplift",
+     "lightgbm_gain",
+     "treeshap"
+    ],
+    "internal_evaluators": [
+     "match",
+     "rf",
+     "lightgbm",
+     "dnn"
+    ],
+    "models": [
+     "dnn",
+     "lightgbm",
+     "rf",
+     "svm",
+     "xgboost"
+    ],
+    "rep_counts": [
+     2,
+     3,
+     5,
+     null
+    ],
+    "speed": "full"
    }
   }
  }

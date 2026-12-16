@@ -21,6 +21,12 @@ export OPENBLAS_NUM_THREADS=1              # prevent BLAS nesting under joblib
 export MKL_NUM_THREADS=1                   # prevent MKL nesting under joblib
 export NUMBA_NUM_THREADS=1                 # numba was named in the crash trigger
 export VECLIB_MAXIMUM_THREADS=1            # macOS Accelerate, harmless on ARC
+# tsfresh compiles its feature calculators with numba, and numba looks for a
+# CUDA driver as it imports. Exported here because it has to be set BEFORE the
+# first import of tsfresh, and every run that touches per-series or
+# per-time-step input sources this file first. The f41 job files set the same
+# variable themselves (f41_score_job.sh:26), as they never source this file.
+export NUMBA_DISABLE_CUDA=1
 
 # Redirect all caches and user packages to /data/ (home quota is tiny on ARC)
 # Load secrets (.env is gitignored)
@@ -148,6 +154,27 @@ if [ "${KIRBY_SKIP_INSTALLS:-0}" = "1" ]; then
     fi
     command -v hmmscan >/dev/null 2>&1 \
         || echo "[setup.sh] WARNING (skip mode): no hmmscan on PATH — ANARCI numbering fails, so CDR features and CDR counts are unavailable. Source setup.sh once without KIRBY_SKIP_INSTALLS to build HMMER."
+    # aeon, tsai, tsfresh and captum 0.8.0 are not installed in skip mode, and
+    # every worker job runs in skip mode (worker.sh:20). Named in the job's
+    # first lines, so a per-series or per-time-step run says what it lacks
+    # before it reads a dataset. Nothing is imported here: find_spec and the
+    # installed-version record cost milliseconds, where `import tsai` costs 8
+    # seconds.
+    _KIRBY_GRID_MISSING=$(python -c "
+import importlib.util as u
+from importlib.metadata import version, PackageNotFoundError
+missing = [m for m in ('aeon', 'tsai', 'tsfresh') if u.find_spec(m) is None]
+try:
+    v = version('captum')
+    if tuple(int(p) for p in v.split('.')[:2]) < (0, 8):
+        missing.append('captum 0.8.0 or newer (this venv has ' + v + ')')
+except PackageNotFoundError:
+    missing.append('captum 0.8.0 or newer')
+print(', '.join(missing))
+" 2>/dev/null)
+    if [ -n "${_KIRBY_GRID_MISSING:-}" ]; then
+        echo "[setup.sh] WARNING (skip mode): $_KIRBY_GRID_MISSING missing — per-series and per-time-step input raises ModuleNotFoundError. Source setup.sh once without KIRBY_SKIP_INSTALLS to install them."
+    fi
     echo "[setup.sh] setup complete (skip mode)"
     _kirby_ledger_redirect
     return 0 2>/dev/null || exit 0
@@ -201,9 +228,59 @@ _install_if_missing gpytorch 'gpytorch==1.14.3'
 
 # --- Feature importance / interpretability ---
 _install_if_missing shap 'shap<0.50'
-_install_if_missing captum captum
+# captum 0.8.0 or newer, not merely "a captum". 0.8.0 deletes every layer's LRP
+# rule after each LRP.attribute call, so the per-series LRP importance methods
+# set the rules again before every batch, and every importance measurement of
+# that work was made on 0.8.0. captum 0.7.0 has never been run with that code,
+# so an installed 0.7.0 is upgraded here instead of being kept by a bare
+# `import captum` check.
+if ! python -c "import captum
+raise SystemExit(0 if tuple(int(p) for p in captum.__version__.split('.')[:2]) >= (0, 8) else 1)" 2>/dev/null; then
+    pip install --quiet $CONSTRAINTS 'captum>=0.8.0' 2>/dev/null || true
+    python -c "import captum
+raise SystemExit(0 if tuple(int(p) for p in captum.__version__.split('.')[:2]) >= (0, 8) else 1)" 2>/dev/null \
+        || echo "[setup.sh] WARNING: captum 0.8.0 or newer is missing — the two per-series LRP importance methods lose their rules after the first batch and raise 'Module of type Conv1d has no rule defined'"
+fi
 _install_if_missing lime lime
 _install_if_missing boruta boruta
+
+# --- Per-series and per-time-step input (samples x time steps x features) ---
+# aeon: QUANT, catch22, the TSFresh wrapper and the Signature transform.
+# tsai: the networks the per-series and per-time-step importance methods are
+# measured on. tsfresh: the comprehensive feature set of the transformations
+# into vectors. Versions are the three installed on the Mac where this code was
+# written and measured (aeon 1.3.0, tsai 0.4.0, tsfresh 0.21.2); none of the
+# three was declared anywhere before, so a ledger job importing any of them
+# raised ModuleNotFoundError while the f41 jobs found them on
+# PYTHONPATH=/data/stat-cadd/scat9264/grid_pkgs, which this file does not set.
+# aeon 1.3.0 asks for numpy<2.3, pandas<2.4, scikit-learn<1.8 and scipy<1.16,
+# so constraints.txt satisfies it as it stands.
+_install_if_missing aeon 'aeon==1.3.0'
+# tsai 0.4.0 asks for psutil>=6.1.0 and imbalanced-learn>=0.12.4, neither of
+# which constraints.txt pins. imbalanced-learn is read by the federated
+# undersampling (tests/experiments/federated/federated_helpers.py:762), so an
+# upgrade of it could move a score that has nothing to do with this work. tsai
+# therefore goes in without pip resolving its dependencies, and the two it
+# imports at load time (fastai, pyts) are installed under the pins.
+if ! python -c "import tsai" 2>/dev/null; then
+    pip install --quiet $CONSTRAINTS 'fastai>=2.7.18' 'pyts>=0.13.0' 2>/dev/null || true
+    pip install --quiet --no-deps 'tsai==0.4.0' 2>/dev/null || true
+    python -c "import tsai" 2>/dev/null \
+        || echo "[setup.sh] WARNING: tsai missing — the per-series and per-time-step networks the importance methods are measured on will not import"
+fi
+# tsfresh 0.21.2 asks for scipy>=1.14.0 on Python 3.10 and newer, and
+# constraints.txt pins scipy==1.11.4 because a different scipy can move a
+# vector score. pip refuses that pair outright, so tsfresh goes in without pip
+# resolving its dependencies and its own dependencies are installed under the
+# pins. Whether tsfresh 0.21.2 needs anything scipy 1.11.4 lacks is NOT
+# CHECKED; the import below is what says so.
+if ! python -c "import tsfresh" 2>/dev/null; then
+    pip install --quiet $CONSTRAINTS 'stumpy>=1.11.1' 'statsmodels>=0.13' \
+        'patsy>=0.4.1' pywavelets cloudpickle 'tqdm>=4.10.0' 'requests>=2.9.1' 2>/dev/null || true
+    pip install --quiet --no-deps 'tsfresh==0.21.2' 2>/dev/null || true
+    python -c "import tsfresh" 2>/dev/null \
+        || echo "[setup.sh] WARNING: tsfresh missing — the comprehensive feature set of the transformations into vectors is unavailable"
+fi
 
 # --- Antibody ---
 # pdbfixer FIRST, and it is not optional. ABodyBuilder2 imports its structure

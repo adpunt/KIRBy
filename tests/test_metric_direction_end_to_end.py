@@ -228,10 +228,17 @@ def test_the_budget_split_reads_auc_off_graded_predictions():
     X = reps['signal']
     X_tr, X_va, y_tr, y_va = X[:300], X[300:], y[:300], y[300:]
 
+    # is_clf=True is the flag. Until 2026-12-16 both functions read the labels
+    # and guessed classification from them; the guess is gone, the default is
+    # regression and the caller says so (her "remove the task-type guess.
+    # default should be regression but add a flag for classification").
+    # Without it a RandomForestRegressor is fitted on the 0/1 labels, so
+    # `y_hard` comes back as the regressor's continuous output (unique values
+    # 0.0, 0.02, 0.04, ... 1.0) and there is no graded vector at all.
     graded = {}
     _score, y_hard = _evaluate_allocation(
         X_tr, X_va, y_tr, y_va, internal_evaluator='rf',
-        return_predictions=True, graded_out=graded)
+        return_predictions=True, graded_out=graded, is_clf=True)
 
     assert set(np.unique(y_hard)) <= {0, 1}, (
         'the hard vector should still be class labels — accuracy, f1_weighted '
@@ -250,7 +257,7 @@ def test_the_budget_split_reads_auc_off_graded_predictions():
     # one. Not merely "they differ": the value must BE the graded AUROC.
     split_score = _score_rep_for_budget(
         X_tr, X_va, y_tr, y_va, internal_evaluator='rf',
-        metric_fn=auc_fn, lower_is_better=False)
+        metric_fn=auc_fn, lower_is_better=False, is_clf=True)
     assert np.isclose(split_score, auc_graded), (
         f"_score_rep_for_budget returned {split_score}; the graded AUROC is "
         f"{auc_graded} and the balanced accuracy is {auc_hard}. The budget "

@@ -20,6 +20,7 @@ Adelaide, do not make one up.
 | word | what it is | thesis.tex |
 |---|---|---|
 | hybrid search | the search that builds the adaptive hybrid representation | 1393 |
+| binary search | the hybrid search over the 0/1 representations only (Adelaide, 2026-12-16: "binary search. call it that") | - |
 | configuration | one list of settings for feature selection | 1471 |
 | setting | one searched thing (six in total); never "axis" | 1484 |
 | importance method | how features are scored; never "feature ranking" | 1484 |

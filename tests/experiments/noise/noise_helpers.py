@@ -1638,6 +1638,39 @@ CLEAN_BASE_DATASETS = ('qm9', 'qm9_mu', 'qm9_alpha')
 REP_LIST_FROM = {'herg_ic50': 'herg_ki'}
 
 
+def _skip_nan_guard(rep_name, view) -> bool:
+    """True when the NaN guard below must leave this view alone.
+
+    The guard calls np.isnan(X) over the whole view and then np.nan_to_num on
+    it. Two kinds of view cannot take that:
+
+    - A LAZY PER-TIME-STEP VIEW (kirby.timeseries.WindowedView) holds the panel
+      plus the entity and time step of each sample, and gathers windows in
+      batches. np.isnan() on one gathers every window at once: FI-2010's
+      windows are 21.15 GiB, which the local machine cannot hold. The view also
+      has no .size, so the percentage line would raise.
+    - A 3-D VIEW of any kind, lazy or not. Replacing its missing values with 0
+      is not what happens to per-series or per-time-step input: each dataset's
+      missing-value rule copies its own source (06 line 102), tree models get
+      the missing values as they are where the source does that, and the fill
+      is the source's own. That is the preprocessing part of this work, and a
+      blanket 0 here would silently pre-empt it.
+
+    Printed once per view so a run says which views the guard did not touch.
+    """
+    import numpy as _np
+    lazy = not isinstance(view, _np.ndarray) and hasattr(view, 'shape')
+    three_d = getattr(view, 'ndim', 2) >= 3
+    if not (lazy or three_d):
+        return False
+    print(f"  {rep_name}: {tuple(view.shape)} "
+          f"{'lazy view, ' if lazy else ''}"
+          f"{'3-D view, ' if three_d else ''}"
+          f"NaN guard not applied; its missing-value rule is the dataset's "
+          f"own source's")
+    return True
+
+
 def load_noise_data(dataset_name, rep_names=None):
     """(data, rep_names): the dataset as run_all loads it, before any search.
 
@@ -1675,6 +1708,8 @@ def load_noise_data(dataset_name, rep_names=None):
     import numpy as np
     reps_data = data.get('reps', {})
     for rname, X in list(reps_data.items()):
+        if _skip_nan_guard(rname, X):
+            continue
         nan_count = int(np.isnan(X).sum())
         if nan_count > 0:
             pct = 100 * nan_count / X.size
@@ -1705,14 +1740,21 @@ def load_noise_data(dataset_name, rep_names=None):
             aug_data = load_data(dataset_name, rep_preset='all', rep_names=missing)
             aug_reps = {}
             for rn, arr in aug_data['reps'].items():
-                if int(np.isnan(arr).sum()) > 0:
+                # Same two exclusions as the guard above, for the same two
+                # reasons: np.isnan() gathers every window of a lazy view, and
+                # a 3-D view's missing-value rule is its own source's.
+                if not _skip_nan_guard(rn, arr) and int(np.isnan(arr).sum()) > 0:
                     arr = np.nan_to_num(arr, nan=0.0)
                 aug_reps[rn] = arr
             data['augmentations'] = aug_reps
         else:
             data['augmentations'] = {r: reps_data[r] for r in aug_rep_names}
+        # v.shape[-1], not v.shape[1]: the width is the LAST axis. On a
+        # (samples, time steps, features) view shape[1] is its time steps, and
+        # this line printed the time steps as the representation's width. The
+        # same number on a 2-D matrix.
         print(f"  Augmentations ({len(data['augmentations'])}): "
-              f"{', '.join(f'{k}={v.shape[1]}' for k, v in data['augmentations'].items())}")
+              f"{', '.join(f'{k}={v.shape[-1]}' for k, v in data['augmentations'].items())}")
     else:
         data['augmentations'] = None
 
@@ -2340,13 +2382,21 @@ def noise_outer_folds(data, config, seed=42):
     per-fold searches are filed under (ocv{n}f{i}s{seed}), so a hybrid searched
     on a fold's training rows is scored on that fold's held-out rows. A count
     of 1 is one group-aware 80/20 split, not 1-fold CV.
+
+    The kind of input and the label horizon recorded at load time travel with
+    the data (06 line 72), so a per-time-step dataset gets walk-forward folds
+    over its periods here and not a group-aware k-fold over its trading days.
+    Both are keyword arguments: nested_cv_outer_folds has 59 call sites that
+    pass its six parameters positionally.
     """
     import numpy as np
     from kirby.find_best_hybrid import nested_cv_outer_folds
     n = noise_n_folds(config)
     folds = nested_cv_outer_folds(
         data['reps'], np.asarray(data['labels']), data.get('groups'), n, seed,
-        data.get('task_type') or 'regression')
+        data.get('task_type') or 'regression',
+        input_kind=data.get('input_kind') or 'vector',
+        label_horizon=int(data.get('label_horizon') or 0))
     raw = os.environ.get('KIRBY_NOISE_ONLY_FOLDS')
     only = (None if raw in (None, '') else
             {int(x) for x in str(raw).split(',') if x.strip() != ''})

@@ -1064,6 +1064,113 @@ def _apply_dataset_search_speed(kwargs, dataset_name):
     return apply_decided_grid(kwargs, dataset_name)
 
 
+# =============================================================================
+# THE KIND OF INPUT AND THE LABEL HORIZON, FROM LOAD TIME TO THE SEARCH
+# =============================================================================
+#
+# Her decision, 06 line 72: "The input kind is recorded at load time.
+# Walk-forward folds and the label-horizon gap follow the recorded kind, not
+# the shape after windowing."
+#
+# load_data records data['input_kind'] and data['label_horizon'], and
+# find_best_hybrid, nested_cv_evaluate and nested_cv_outer_folds all take both.
+# NOTHING JOINED THE TWO ENDS: every search entry point in this file called
+# them with no kind at all, so a per-series or per-time-step dataset loaded
+# through this layer reached find_best_hybrid as 'vector' and raised at
+# check_input_kind. No walk-forward fold was ever built outside the unit test.
+#
+# Every entry point below now takes input_kind=None and label_horizon=None and
+# fills them here: from the loaded dataset where the caller holds one, and from
+# the registry plus the per-time-step entry table where the caller holds only a
+# name (precompute_nested_cv_searches has dataset_name and no `data`). Both
+# sources answer 'vector' and 0 for every dataset registered before
+# 2026-12-16, so the vector path is unchanged.
+
+
+def dataset_input_kind(dataset_name):
+    """The registry's kind of input for `dataset_name`: 'vector' (the default
+    for every entry that names none), 'per_series' or 'per_time_step'."""
+    if not dataset_name:
+        return 'vector'
+    info = registry_lookup(dataset_name)
+    if info is None:
+        return 'vector'
+    return getattr(info, 'input_kind', 'vector') or 'vector'
+
+
+def dataset_label_horizon(dataset_name):
+    """How many periods the label horizon reaches over, by dataset name.
+
+    0 for vector and per-series input, which drop nothing between training and
+    test. For per-time-step input it is the entry's own number
+    (kirby.datasets.per_time_step.PER_TIME_STEP_ENTRIES), which is where the
+    loader reads it from as well, so the two cannot disagree.
+
+    The option panel's ten entries carry None — her label horizon for them is
+    an argument with no default — so this raises for those names rather than
+    guessing 0 and silently dropping no training months. A caller that loaded
+    the dataset passes data['label_horizon'] and never reaches this.
+    """
+    if dataset_input_kind(dataset_name) != 'per_time_step':
+        return 0
+    from kirby.datasets.per_time_step import PER_TIME_STEP_ENTRIES
+    entry_name = _PER_TIME_STEP_ENTRY_BY_DATASET.get(
+        _st_base_name(dataset_name)[0])
+    if entry_name is None:
+        raise ValueError(
+            f"'{dataset_name}' is registered as per-time-step input but is not "
+            f"in _PER_TIME_STEP_ENTRY_BY_DATASET, so its label horizon cannot "
+            f"be resolved from its name. Add it beside its loader, or pass "
+            f"label_horizon= explicitly.")
+    horizon = PER_TIME_STEP_ENTRIES[entry_name].label_horizon
+    if horizon is None:
+        raise ValueError(
+            f"'{dataset_name}' takes its label horizon as an argument with no "
+            f"default (the option panel's ten entries), so it cannot be read "
+            f"from the entry table. Pass label_horizon= from the loaded "
+            f"dataset's data['label_horizon'].")
+    return int(horizon)
+
+
+def search_input_kwargs(data=None, *, dataset_name=None,
+                        input_kind=None, label_horizon=None):
+    """{'input_kind': ..., 'label_horizon': ...} for a search call.
+
+    `data` is a loaded dataset (load_data's result), which carries both as
+    recorded at load time. Without one, both are resolved from `dataset_name`.
+    An explicit `input_kind` or `label_horizon` from the caller wins over
+    either source.
+    """
+    if input_kind is None:
+        if data is not None and data.get('input_kind') is not None:
+            input_kind = data['input_kind']
+        else:
+            input_kind = dataset_input_kind(
+                dataset_name if dataset_name is not None
+                else (data or {}).get('dataset_name'))
+    if label_horizon is None:
+        if data is not None and data.get('label_horizon') is not None:
+            label_horizon = data['label_horizon']
+        elif input_kind == 'per_time_step':
+            label_horizon = dataset_label_horizon(
+                dataset_name if dataset_name is not None
+                else (data or {}).get('dataset_name'))
+        else:
+            label_horizon = 0
+    return {'input_kind': str(input_kind), 'label_horizon': int(label_horizon)}
+
+
+def view_width(view) -> int:
+    """How many features a view holds: its last axis.
+
+    A per-series or per-time-step view is (samples, time steps, features), so
+    shape[1] is its time steps and shape[-1] is its width. Identical to
+    shape[1] on a 2-D vector matrix. np.asarray() is never called: it would
+    gather every window of a lazy per-time-step view.
+    """
+    return int(view.shape[-1])
+
+
 def run_nested_cv(reps, labels, groups, config, *,
                   dataset_name,
                   augmentations=None,
@@ -1078,6 +1185,8 @@ def run_nested_cv(reps, labels, groups, config, *,
                   verbose=True,
                   label_noise=None,
                   augmentation_strategy=None,
+                  input_kind=None,
+                  label_horizon=None,
                   **search_kwargs):
     """Honest hybrid-vs-baseline comparison for one dataset.
 
@@ -1119,6 +1228,12 @@ def run_nested_cv(reps, labels, groups, config, *,
         cache=True,
         tier=tier,
     )
+    # The recorded kind of input and the label horizon. nested_cv_evaluate
+    # reads both out of search_kwargs -- for its own outer folds and for every
+    # inner search -- so they travel as two more search arguments.
+    kwargs.update(search_input_kwargs(
+        dataset_name=dataset_name, input_kind=input_kind,
+        label_horizon=label_horizon))
     if internal_evaluators is not None:
         kwargs['internal_evaluators'] = internal_evaluators
     if label_noise is not None:
@@ -1168,7 +1283,9 @@ def precompute_nested_cv_searches(reps, labels, groups, config,
                                   n_outer_folds=None,
                                   seed=42,
                                   label_noise=None,
-                                  objective=None):
+                                  objective=None,
+                                  input_kind=None,
+                                  label_horizon=None):
     """Warm the per-outer-fold inner-search caches that run_nested_cv reads.
 
     objective: search objective forwarded to find_best_hybrid —
@@ -1218,8 +1335,18 @@ def precompute_nested_cv_searches(reps, labels, groups, config,
         aug_conditions += [c for c in decided_aug_conditions(dataset_name, tier)
                            if c != 'none']
 
+    # The recorded kind of input and the label horizon. This function holds
+    # dataset_name and no loaded `data`, so both are resolved from the name:
+    # the registry's input_kind field and the per-time-step entry table, which
+    # is the same number the loader reads. Both are 'vector' and 0 for every
+    # dataset registered before 2026-12-16, so the outer folds below and every
+    # inner search are byte for byte what they were.
+    _kind_kw = search_input_kwargs(
+        dataset_name=dataset_name, input_kind=input_kind,
+        label_horizon=label_horizon)
+
     outer_folds = nested_cv_outer_folds(
-        reps, labels, groups, n_outer_folds, seed, task_type)
+        reps, labels, groups, n_outer_folds, seed, task_type, **_kind_kw)
     n_outer = len(outer_folds)
 
     from kirby.result_cache import StaleResultDB as _StaleResultDB
@@ -1256,6 +1383,7 @@ def precompute_nested_cv_searches(reps, labels, groups, config,
                         fold_i, n_outer, seed),
                     adaptive_pruning_schedule=adaptive_pruning_schedule,
                     model_pruning_aggressiveness=model_pruning_aggressiveness,
+                    **_kind_kw,
                 )
                 _fbh_kwargs.update(_grid_kw)
                 if label_noise is not None:
@@ -1348,7 +1476,8 @@ def search_on_fold(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
                    model_pruning_aggressiveness=None,
                    cache_namespace=None, condition_suffix=None,
         adaptive_pruning=None, fixed_grid=None, train_labels=None,
-        noise_groups=None, run_pruning=False):
+        noise_groups=None, run_pruning=False,
+        input_kind=None, label_horizon=None):
     """Search hybrid recipes on ONE outer fold's TRAINING rows.
 
     run_pruning: with fixed_grid, still use the pruning mode the run's settings
@@ -1482,6 +1611,14 @@ def search_on_fold(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
                 cache_namespace=namespace,
                 adaptive_pruning_schedule=adaptive_pruning_schedule,
                 model_pruning_aggressiveness=model_pruning_aggressiveness,
+                # The recorded kind of input and the label horizon: the inner
+                # folds of this search are walk-forward too for per-time-step
+                # input ("the splits inside training ... are walk-forward too",
+                # 06 line 91), and the gap is dropped at every one of those
+                # boundaries as well.
+                **search_input_kwargs(
+                    dataset_name=dataset_name, input_kind=input_kind,
+                    label_horizon=label_horizon),
             )
             _kw.update(_grid_kw)
             if condition_suffix is not None:
@@ -1516,7 +1653,7 @@ def fold_searches(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
                   adaptive_pruning_schedule=None,
                   model_pruning_aggressiveness=None, cache_namespace=None, condition_suffix=None,
         adaptive_pruning=None, train_labels=None, noise_groups=None,
-        fixed_grid=None):
+        fixed_grid=None, input_kind=None, label_horizon=None):
     """search_on_fold, memoised in-process: {aug_condition: SearchResult}.
 
     get_fold_best_search and fold_standard_selection both read through this,
@@ -1533,7 +1670,13 @@ def fold_searches(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
         # Representation names AND widths: the same name can arrive at two
         # widths, and a representation's width decides how much of the budget it
         # can absorb.
-        tuple(sorted((k, int(np.asarray(v).shape[1])) for k, v in reps.items())),
+        #
+        # ⛔ view_width, NOT np.asarray(v).shape[1]. np.asarray() on a lazy
+        # per-time-step view gathers every window -- 21.15 GiB on FI-2010 --
+        # and shape[1] on a (samples, time steps, features) view is its time
+        # steps, not its width. view_width reads shape[-1] and touches no data;
+        # on a 2-D vector matrix it is the same number as before.
+        tuple(sorted((k, view_width(v)) for k, v in reps.items())),
         tuple(sorted(augmentations.keys())) if augmentations else None,
         # The training ROWS, not how many there are. `int(len(train_idx))` said
         # only the count, so two folds of the same size -- which is every fold
@@ -1552,6 +1695,14 @@ def fold_searches(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
         # calls that differ only in it are two different searches.
         None if fixed_grid is None else json.dumps(
             fixed_grid, sort_keys=True, default=str),
+        # The kind of input and the label horizon decide the fold layout the
+        # search splits its training rows with, so two calls that differ only
+        # in them are two different searches. Resolved here rather than left as
+        # the caller's None, so a caller that passes nothing and a caller that
+        # passes the registry's own answer share one entry.
+        tuple(sorted(search_input_kwargs(
+            dataset_name=dataset_name, input_kind=input_kind,
+            label_horizon=label_horizon).items())),
     )
     searches = _FOLD_SEARCH_MEMO.get(memo_key)
     if searches is None:
@@ -1571,6 +1722,7 @@ def fold_searches(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
             adaptive_pruning=adaptive_pruning,
             train_labels=train_labels, noise_groups=noise_groups,
             fixed_grid=fixed_grid,
+            input_kind=input_kind, label_horizon=label_horizon,
         )
         for _s in searches.values():
             if _s is not None:
@@ -1643,7 +1795,7 @@ def get_fold_best_search(reps, labels, groups, *, train_idx, fold_i,
                          adaptive_pruning_schedule=None,
                          model_pruning_aggressiveness=None,
                          cache_namespace=None, condition_suffix=None,
-        adaptive_pruning=None):
+        adaptive_pruning=None, input_kind=None, label_horizon=None):
     """The recipe for one fold, chosen on that fold's TRAINING rows only.
 
     Drop-in replacement for get_best_search_for_downstream inside a fold loop:
@@ -1681,7 +1833,8 @@ def get_fold_best_search(reps, labels, groups, *, train_idx, fold_i,
         adaptive_pruning_schedule=adaptive_pruning_schedule,
         model_pruning_aggressiveness=model_pruning_aggressiveness,
         cache_namespace=cache_namespace,
-        condition_suffix=condition_suffix, adaptive_pruning=adaptive_pruning)
+        condition_suffix=condition_suffix, adaptive_pruning=adaptive_pruning,
+        input_kind=input_kind, label_horizon=label_horizon)
 
     candidates = []
     for aug_cond, search in searches.items():
@@ -1746,7 +1899,8 @@ def fold_standard_selection(reps, labels, groups, *, train_idx, fold_i,
                             model_pruning_aggressiveness=None,
                             cache_namespace=None, condition_suffix=None,
         adaptive_pruning=None, distinct_features=True, budget=None,
-        train_labels=None, noise_groups=None):
+        train_labels=None, noise_groups=None,
+        input_kind=None, label_horizon=None):
     """The 2 best base representations and 2 best hybrids per model, one fold.
 
     budget: when given, the hybrids are the best at that budget (features)
@@ -1794,7 +1948,8 @@ def fold_standard_selection(reps, labels, groups, *, train_idx, fold_i,
         model_pruning_aggressiveness=model_pruning_aggressiveness,
         cache_namespace=cache_namespace,
         condition_suffix=condition_suffix, adaptive_pruning=adaptive_pruning,
-        train_labels=train_labels, noise_groups=noise_groups)
+        train_labels=train_labels, noise_groups=noise_groups,
+        input_kind=input_kind, label_horizon=label_horizon)
     base_search = searches.get('none')
     if base_search is None:
         fails = getattr(searches, 'failures', None) or []
@@ -1854,7 +2009,8 @@ def fold_neighbour_space_recipes(reps, labels, groups, *, train_idx, fold_i,
                                  metric='auto', domain=None, seed=42,
                                  label_noise=None, verbose=False,
                                  condition_suffix=None, train_labels=None,
-                                 noise_groups=None):
+                                 noise_groups=None,
+                                 input_kind=None, label_horizon=None):
     """Per outer fold: each decided model's 2 base representations, 2 general
     hybrids, and the recipes for the hybrid neighbour spaces.
 
@@ -1898,14 +2054,16 @@ def fold_neighbour_space_recipes(reps, labels, groups, *, train_idx, fold_i,
         augmentations=augmentations, task_type=task_type, metric=metric,
         domain=domain, seed=seed, label_noise=label_noise, verbose=verbose,
         condition_suffix=condition_suffix, train_labels=train_labels,
-        noise_groups=noise_groups)
+        noise_groups=noise_groups,
+        input_kind=input_kind, label_horizon=label_horizon)
     common = dict(train_idx=train_idx, fold_i=fold_i,
                   n_outer_folds=n_outer_folds, dataset_name=dataset_name,
                   augmentations=augmentations, task_type=task_type,
                   metric=metric, domain=domain, seed=seed,
                   label_noise=label_noise, verbose=verbose,
                   condition_suffix=condition_suffix, train_labels=train_labels,
-                  noise_groups=noise_groups)
+                  noise_groups=noise_groups,
+                  input_kind=input_kind, label_horizon=label_horizon)
 
     dist_search, dist_why, dist_searches = None, None, {}
     if is_decided(dataset_name, 'general_distance'):
@@ -2701,8 +2859,26 @@ def _cv_split(groups, n_folds, X, labels, seed=42, *, task_type=None):
                          task_type=task_type)
 
 
-def make_cv_splitter(n_folds, groups=None, seed=42, *, task_type=None):
+def make_cv_splitter(n_folds, groups=None, seed=42, *, task_type=None,
+                     input_kind='vector', label_horizon=0):
     """Return (splitter, use_groups) for direct sklearn CV loops.
+
+    ⛔ THIS IS THE EXPERIMENT LAYER'S OWN SPLITTER, a different function from
+    kirby.find_best_hybrid._make_cv_splitter. Its callers run their own CV loop
+    instead of going through a search, so an experiment that used it on a
+    per-time-step dataset would have split one entity's time steps across time
+    — training on March and testing on February — while the search path a line
+    away built walk-forward folds. It takes the same two arguments and builds
+    the same walk-forward splitter, so the two cannot disagree.
+
+    input_kind: 'vector' (the default, what every caller before 2026-12-16
+        gets), 'per_series' or 'per_time_step'. Per-time-step input returns
+        kirby.timeseries.WalkForwardGroupSplit over the ordered periods, which
+        arrive as `groups`. Per-series input takes the group-aware branches
+        below unchanged — her decision is that per-series folds are KIRBy's
+        group-aware folds, unchanged (06 line 92).
+    label_horizon: how many periods the label reaches over, dropped from the
+        end of each walk-forward training block. 0 drops nothing.
 
     `groups` is REQUIRED and must have >= max(2, n_folds) distinct values.
     There is NO random-split fallback (feedback_no_random_splits.md): an
@@ -2727,6 +2903,24 @@ def make_cv_splitter(n_folds, groups=None, seed=42, *, task_type=None):
             "Random splitting is forbidden (feedback_no_random_splits.md) — "
             "fix the caller to supply scaffold/site/identity groups."
         )
+    # Per-time-step input: walk-forward folds over the ordered periods, which
+    # are what `groups` holds (her "kirby should just expect groups"), with the
+    # label-horizon gap dropped from the end of each training block. Chosen by
+    # the kind of input, never per dataset. The same splitter and the same two
+    # arguments as find_best_hybrid._make_cv_splitter.
+    if input_kind == 'per_time_step':
+        from kirby.timeseries import (DEFAULT_N_WALK_FORWARD_FOLDS,
+                                      WalkForwardGroupSplit)
+        if n_folds == 1:
+            raise ValueError(
+                "make_cv_splitter: the single 80/20 quick-check split is not "
+                "defined for per-time-step input. Walk-forward folds are "
+                f"{DEFAULT_N_WALK_FORWARD_FOLDS} over the ordered periods; "
+                "pass that fold count, or use "
+                "kirby.timeseries.walk_forward_holdout for one train/held-out "
+                "carve.")
+        return WalkForwardGroupSplit(n_splits=n_folds,
+                                     gap=int(label_horizon)), True
     if n_folds == 1:
         return GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=seed), True
     if task_type == 'classification':
@@ -4341,12 +4535,27 @@ _PER_TIME_STEP_ENTRY_BY_DATASET = {
 }
 
 
+# The transformation flag rides on the row name, because a row's key in the
+# experiments ledger is the dataset name and nothing else: 'lsst' is per-series
+# with the flag off and 'lsst_tabular' is the same samples with the flag on
+# (dataset_policy.TABULAR_TRANSFORMATION_SUFFIX, and the reasoning above it).
+# Every name below is matched with the suffix stripped, so one loader serves
+# both modes and the flag is recorded beside the kind of input.
+def _st_base_name(name: str):
+    """(base entry name, flag) for a row name of any of the four modes."""
+    from dataset_policy import TABULAR_TRANSFORMATION_SUFFIX as _SUF
+    low = str(name).lower()
+    if low.endswith(_SUF):
+        return low[:-len(_SUF)], True
+    return low, False
+
+
 def _is_per_series_dataset(name: str) -> bool:
-    return name.lower() in _PER_SERIES_DATASETS
+    return _st_base_name(name)[0] in _PER_SERIES_DATASETS
 
 
 def _is_per_time_step_dataset(name: str) -> bool:
-    return name.lower() in _PER_TIME_STEP_ENTRY_BY_DATASET
+    return _st_base_name(name)[0] in _PER_TIME_STEP_ENTRY_BY_DATASET
 
 
 # ── Large-n / domain experiment-scope policy (2026-06-09; user-approved) ──
@@ -4417,6 +4626,35 @@ def should_skip_experiment(exp_id, data):
             'domain': domain,
             'n_samples': n,
         }
+
+    # Brief section 11: "For each ledger experiment, record whether it runs on S
+    # and T input. An experiment that cannot run on S or T input is skipped for
+    # those rows the way the existing dataset skip lists work
+    # (tests/experiments/dataset_policy.py), and the reason is written in the
+    # report. Nothing is cut for compute." The reasons are written out per
+    # experiment in dataset_policy.experiment_skip_reason, which reads the kind
+    # of input and the mode off the row name; without this branch they reached
+    # no result file and a skipped experiment looked like a missing one.
+    # "Cannot run" never means slow: each reason says what the experiment's own
+    # definition needs that a view of time steps does not have.
+    _kind = data.get('input_kind', 'vector')
+    if _kind in ('per_series', 'per_time_step'):
+        from dataset_policy import experiment_skip_reason
+        _reason = experiment_skip_reason(
+            exp, dataset_name=data.get('dataset_name'), input_kind=_kind)
+        if _reason:
+            return {
+                'skipped': True,
+                'reason': f'{_reason} (exp={exp})',
+                'policy': ('tabular_transformation_input'
+                           if data.get('tabular_transformation')
+                           else f'{_kind}_input'),
+                'input_kind': _kind,
+                'tabular_transformation': bool(
+                    data.get('tabular_transformation')),
+                'domain': domain,
+                'n_samples': n,
+            }
 
     return None
 
@@ -5494,7 +5732,10 @@ def _load_data_impl(dataset_name: str, rep_preset: str = 'fast',
         # are not run until she gives them. They arrive through loader_kwargs.
         from kirby.datasets.per_series import load_per_series
         _lk = dict(loader_kwargs or {})
-        data = load_per_series(dataset_name.lower(), **_lk)
+        _base, _tab = _st_base_name(dataset_name)
+        data = load_per_series(_base, **_lk)
+        data['dataset_name'] = dataset_name
+        data['tabular_transformation'] = _tab
         data.setdefault('augmentations', None)
         data.setdefault('rep_factories', {})
         data['n_groups'] = (int(len(np.unique(data['groups'])))
@@ -5529,10 +5770,12 @@ def _load_data_impl(dataset_name: str, rep_preset: str = 'fast',
         # The option panel's ten entries need label_horizon_periods, which has
         # no default; it arrives through loader_kwargs.
         from kirby.datasets.per_time_step import load_per_time_step
-        _entry = _PER_TIME_STEP_ENTRY_BY_DATASET[dataset_name.lower()]
+        _base, _tab = _st_base_name(dataset_name)
+        _entry = _PER_TIME_STEP_ENTRY_BY_DATASET[_base]
         _lk = dict(loader_kwargs or {})
         data = load_per_time_step(_entry, **_lk).as_dict()
         data['dataset_name'] = dataset_name
+        data['tabular_transformation'] = _tab
         data.setdefault('augmentations', None)
         data.setdefault('rep_factories', {})
         data['n_groups'] = int(np.unique(data['groups']).shape[0])
@@ -5763,6 +6006,8 @@ def get_hybrid_features_and_weights(
     task_type: Optional[str] = None,
     augmentation_strategy: Optional[str] = None,
     objective: Optional[str] = None,
+    input_kind: Optional[str] = None,
+    label_horizon: Optional[int] = None,
 ) -> Tuple[np.ndarray, np.ndarray, SearchResult]:
     """Run find_best_hybrid and return hybrid features + flat importance weights.
 
@@ -5800,6 +6045,14 @@ def get_hybrid_features_and_weights(
         # cache files when augmentations are absent.
         kwargs['augmentation_strategy'] = 'none'
 
+    # The recorded kind of input and the label horizon, resolved from the name
+    # (the registry's input_kind field and the per-time-step entry table), so
+    # this entry point cannot hand a per-time-step dataset to a search that
+    # thinks it is vector. 'vector' and 0 for every dataset registered before
+    # 2026-12-16.
+    kwargs.update(search_input_kwargs(
+        dataset_name=dataset_name,
+        input_kind=input_kind, label_horizon=label_horizon))
     _apply_dataset_search_speed(kwargs, dataset_name)
     search = find_best_hybrid(**kwargs)
     # Use RF as default downstream model for weight extraction
@@ -6455,7 +6708,9 @@ def precompute_hybrid_searches(reps, labels, groups, config,
                                budgets=None,
                                models=None,
                                label_noise=None,
-                               objective=None):
+                               objective=None,
+                               input_kind=None,
+                               label_horizon=None):
     """Find the best hybrid across all budgets for each augmentation condition.
 
     objective: search objective forwarded to find_best_hybrid —
@@ -6584,6 +6839,12 @@ def precompute_hybrid_searches(reps, labels, groups, config,
                 _fbh_kwargs['label_noise'] = label_noise
             if objective is not None:
                 _fbh_kwargs['objective'] = objective
+            # The recorded kind of input and the label horizon, resolved from
+            # the name. 'vector' and 0 for every dataset registered before
+            # 2026-12-16.
+            _fbh_kwargs.update(search_input_kwargs(
+                dataset_name=dataset_name,
+                input_kind=input_kind, label_horizon=label_horizon))
             _apply_dataset_search_speed(_fbh_kwargs, dataset_name)
             search = find_best_hybrid(**_fbh_kwargs)
             results[aug_cond] = search
@@ -6913,6 +7174,10 @@ def get_precomputed_search(reps, labels, groups,
     )
     if objective is not None:
         call_kwargs['objective'] = objective
+    # The recorded kind of input and the label horizon, resolved from the name.
+    # Set BEFORE kwargs so a caller that passes either keeps the last word, the
+    # way objective and every other axis behave here.
+    call_kwargs.update(search_input_kwargs(dataset_name=dataset_name))
     call_kwargs.update(kwargs)
 
     _apply_dataset_search_speed(call_kwargs, dataset_name)
@@ -10227,7 +10492,9 @@ def make_structured_output(experiment_id: str, dataset: str, data: dict,
         'meta': {
             'n_samples': len(data.get('labels', [])),
             'n_reps': len(reps),
-            'rep_dims': {k: v.shape[1] for k, v in reps.items()},
+            # view_width, not shape[1]: on a (samples, time steps, features)
+            # view shape[1] is its time steps. The same number on a 2-D matrix.
+            'rep_dims': {k: view_width(v) for k, v in reps.items()},
             'task_type': data['task_type'],
         },
     }

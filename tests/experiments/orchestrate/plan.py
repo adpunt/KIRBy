@@ -5,6 +5,12 @@ read its repeat measurements) or one multi-dataset script (the 11 OPIG rows
 of submit_everything.sh's OPIG_JOBS, and the three cross-dataset scripts
 s09, c03, c14).
 
+Since 2026-12-16 a row can also be one of the 58 per-series and per-time-step
+row names (29 dataset entries, each with the transformation into vectors off
+and on). Those are registered and not queued: they are out of dataset_roster()
+and are planned only when named on the command line, and the row holds only its
+per-fold searches. See the block above st_row_names().
+
 A dataset row's STAGES, in the order Adelaide set (2026-10-05):
     complexity   per-fold searches (one unit per outer fold) then the
                  complexity experiments
@@ -185,12 +191,49 @@ SEARCH_UNIT = 'search_f{fold}'
 SEARCH_UNIT_RE = re.compile(r'^search_f(\d+)$')
 
 
+# ── Per-series and per-time-step rows ──────────────────────────────────────
+#
+# 58 row names: the 29 dataset entries of brief section 9 under their own name
+# (per-series, or per-time-step, with the transformation into vectors off) and
+# again under their _tabular name (the same entry with the transformation on).
+# dataset_policy holds the names, the registry entries and the mode suffix.
+#
+# ⛔ REGISTERED, NOT QUEUED. Adelaide, 2026-12-16: "these new datasets should
+# not be run in the experimental ledger quite yet. I need all the code ready to
+# go, but I'll be going through individually and adding dataset-specific views
+# and models that I want to test." So every one of the 58 is out of
+# dataset_roster() and is planned only when it is named on the command line
+# (`ledger.py init --datasets <name> ...`). Two things depend on that:
+#   - a later `ledger.py init` on the live run root does not plan 58 rows and
+#     does not start 58 x 5 per-fold searches;
+#   - build_cross_rows makes cross:c03 wait for the complexity stage of every
+#     roster dataset, so a roster entry here would hold c03 and s09 until all 58
+#     had finished their searches.
+#
+# ⛔ ONLY THE FIRST STAGE RUNS. Her words, 2026-12-14: "more datasets will be
+# wired into the ledger as well, that's part of it. But they stay at the first
+# layer because I still have to determine default settings." build_st_row gives
+# the row a 'complexity' stage holding only its five per-fold search units, and
+# plans 'similarity', 'noise' and 'noise_full' with no units, which _stage marks
+# 'empty' and which current_stage and open_stages then skip. The experiments
+# those stages would hold, and the ones dataset_policy says cannot run at all,
+# are written into the row as a record (see build_st_row).
+
+
+def st_row_names():
+    """The 58 per-series and per-time-step row names, base name first."""
+    from experiments.dataset_policy import ST_ROW_NAMES
+    return list(ST_ROW_NAMES)
+
+
 # ── Dataset facts ──────────────────────────────────────────────────────────
 
 def dataset_roster():
     from experiments.complexity.complexity_helpers import DATASET_REPS
+    st = set(st_row_names())
     return [d for d in sorted(DATASET_REPS)
-            if d not in EXCLUDED_DATASETS and d not in CUT_DATASETS]
+            if d not in EXCLUDED_DATASETS and d not in CUT_DATASETS
+            and d not in st]
 
 
 def dataset_info(ds):
@@ -269,7 +312,42 @@ def category_experiments(category, ds):
         exps = [e for e in exps if e not in NUCLEOTIDE_SKIP_EXPERIMENTS]
     if n and int(n) > LARGE_N_SKIP_THRESHOLD:
         exps = [e for e in exps if e not in LARGE_N_OOM_SKIP_EXPERIMENTS]
+    # Per-series and per-time-step rows: the experiments whose own definition
+    # does not apply, with one sentence each in
+    # dataset_policy.PER_SERIES_SKIP_EXPERIMENTS and its two siblings. Nothing
+    # is cut for compute here; experiment_skip_reason returns None for every
+    # vector dataset, so this line changes no vector row.
+    exps = [e for e in exps if experiment_skip_reason(e, ds) is None]
     return ordered(category, exps)
+
+
+def experiment_skip_reason(exp_id, ds):
+    """Why this experiment cannot run on this row, as a sentence, or None."""
+    from experiments.dataset_policy import experiment_skip_reason as _reason
+    return _reason(exp_id, ds)
+
+
+def st_skip_record(ds):
+    """{category: {experiment: reason}} for one per-series or per-time-step row.
+
+    What the row records rather than runs. Two kinds of entry, and the keys say
+    which: 'cannot_run' holds the experiments dataset_policy skips, one sentence
+    each; 'not_opened_yet' holds the experiments that CAN run and whose stage is
+    planned with no units, because only the first stage runs until she sets the
+    default settings (her sentence of 2026-12-14, quoted above).
+    """
+    out = {'cannot_run': {}, 'not_opened_yet': {}}
+    H = {}
+    for category in ('complexity', 'similarity', 'noise'):
+        H[category] = list(helpers(category).SINGLE_DATASET_EXPERIMENTS)
+    for category, exps in H.items():
+        for e in exps:
+            reason = experiment_skip_reason(e, ds)
+            if reason is not None:
+                out['cannot_run'][e] = reason
+            else:
+                out['not_opened_yet'][e] = category
+    return out
 
 
 def noise_units(ds, experiments=None, promoted=False):
@@ -400,6 +478,46 @@ def build_herg_ic50_row():
                        _stage('noise_full', [])]}
 
 
+def build_st_row(ds):
+    """One per-series or per-time-step row: its five per-fold searches, nothing
+    else runnable, and a record of everything it does not run.
+
+    Her words, 2026-12-14: "more datasets will be wired into the ledger as well,
+    that's part of it. But they stay at the first layer because I still have to
+    determine default settings." So the 'complexity' stage holds only
+    search_f0..search_f4, as build_herg_ic50_row's does, and for the same
+    reason: the name 'complexity' is what Ledger.searches_ready reads, and the
+    stages after it are planned with no units, which _stage marks 'empty' and
+    current_stage and open_stages skip.
+
+    The row is built only when its name is given on the command line
+    (build_rows below); it is not in dataset_roster().
+
+    'st' records what the row does not run and why, because brief section 11
+    asks for the reason in the report and an empty stage carries none.
+    """
+    from experiments.dataset_policy import (base_dataset_name,
+                                            tabular_transformation)
+    domain, task_type, n = dataset_info(ds)
+    nf = n_outer_folds()
+    search = [SEARCH_UNIT.format(fold=i) for i in range(nf)]
+    from kirby.registry import lookup
+    info = lookup(ds)
+    kind = getattr(info, 'input_kind', 'vector') if info else 'vector'
+    return {'kind': 'dataset', 'dataset': ds, 'domain': domain,
+            'task_type': task_type, 'n_samples': n,
+            'mem': mem_class(ds), 'priority': default_priority(ds),
+            'claim': None,
+            'st': {'input_kind': kind,
+                   'dataset_entry': base_dataset_name(ds),
+                   'tabular_transformation': tabular_transformation(ds),
+                   'first_stage_only': True,
+                   'experiments': st_skip_record(ds)},
+            'stages': [_stage('complexity', search),
+                       _stage('similarity', []), _stage('noise', []),
+                       _stage('noise_full', [])]}
+
+
 def build_opig_rows(roster):
     rows = {}
     for name, mem, cmd, dss in opig_table():
@@ -435,14 +553,29 @@ def build_cross_rows(roster):
 def build_rows(datasets=None, with_opig=True, with_cross=True,
                with_herg_ic50=True):
     roster = dataset_roster()
+    st = st_row_names()
+    # A per-series or per-time-step row is built only when its name is given
+    # here, the way herg_ic50 is: it is not in the roster, so `init` without
+    # --datasets plans none of the 58.
+    st_named = [d for d in st if datasets and d in datasets]
     if datasets:
-        unknown = sorted(set(datasets) - set(roster) - {'herg_ic50'})
+        unknown = sorted(set(datasets) - set(roster) - set(st) - {'herg_ic50'})
         if unknown:
             raise SystemExit(f'not in the roster: {unknown}')
         roster = [d for d in roster if d in datasets]
     rows = {ds: build_dataset_row(ds) for ds in roster}
+    for ds in st_named:
+        rows[ds] = build_st_row(ds)
     if with_herg_ic50 and (not datasets or 'herg_ic50' in datasets):
         rows['herg_ic50'] = build_herg_ic50_row()
+    # ⛔ An OPIG or cross row waits for the complexity stage of the roster
+    # datasets it reads, so with no roster dataset in the run it waits for
+    # nothing and is runnable at once. A run holding only per-series and
+    # per-time-step rows -- the server smoke run of brief section 11 -- must not
+    # queue eleven OPIG scripts and three cross-dataset scripts as its first
+    # work, so they are left out rather than left depending on an empty list.
+    if st_named and not roster:
+        with_opig = with_cross = False
     if with_opig:
         rows.update(build_opig_rows(roster))
     if with_cross:

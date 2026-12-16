@@ -23,6 +23,16 @@ time so a single failure costs one representation.
 EXIT CODE. Non-zero when any requested representation is still absent at the
 end, with the names printed. A run that builds nine of ten exits 1.
 
+A VIEW THAT IS NEVER WRITTEN. A per-time-step dataset's raw view is held
+lazily (kirby.timeseries.WindowedView: the panel plus the entity and time step
+of each sample, windows gathered in batches), so there is no one array to
+write: FI-2010's windows are 21.15 GiB and LOBench's are larger. Writing the
+PANEL instead does not work either — its first axis is entities (5 for FI-2010,
+50 for LOBench) while every row count in this layer is samples, so
+_finalize_load_data's row-count guard and _check_or_write_rep_identity both
+refuse it. Such a view is reported as "built on load" and counted as present:
+the step succeeds, writes nothing and exits 0.
+
 Usage:
     python tests/precompute_reps.py logd
     python tests/precompute_reps.py logd caco2 herg_ki
@@ -48,8 +58,38 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from experiments._shared import load_data, _rep_cache_dir, _rep_cache_name  # noqa: E402
+from experiments._shared import (  # noqa: E402
+    dataset_input_kind, load_data, _rep_cache_dir, _rep_cache_name)
 from experiments.complexity.complexity_helpers import DATASET_REPS  # noqa: E402
+
+
+def built_on_load(dataset, names):
+    """The names of `names` that are built every time the dataset is loaded
+    and so are never written to rep_cache.
+
+    Two kinds today, and both are the raw view of a grid dataset:
+
+    - PER-TIME-STEP (kirby.datasets.per_time_step.PER_TIME_STEP_VIEW_NAME).
+      The loader builds a lazy WindowedView over the stored panel on every
+      load, and there is no one array to cache — see the module docstring.
+    - PER-SERIES (kirby.datasets.per_series.PER_SERIES_VIEW_NAME). The loader
+      reads the stored file and reorders its axes to (samples, time steps,
+      features) on every load; it does not go through _cache_rep_dict, so no
+      rep_cache file is ever written for it either. Counting it as missing
+      would fail the step for every per-series dataset too, and
+      papers/ledger.py's hold_reason would then hold every search step of that
+      row forever.
+    """
+    kind = dataset_input_kind(dataset)
+    if kind == 'per_time_step':
+        from kirby.datasets.per_time_step import PER_TIME_STEP_VIEW_NAME
+        raw = PER_TIME_STEP_VIEW_NAME
+    elif kind == 'per_series':
+        from kirby.datasets.per_series import PER_SERIES_VIEW_NAME
+        raw = PER_SERIES_VIEW_NAME
+    else:
+        return []
+    return [r for r in names if r == raw]
 
 
 def wanted_reps(dataset, include_augmentation=False, override=None):
@@ -72,12 +112,19 @@ def wanted_reps(dataset, include_augmentation=False, override=None):
 
 
 def on_disk(dataset, names):
-    """Split names into (cached, missing) by what is in rep_cache already."""
+    """Split names into (cached, missing, on_load) by what rep_cache holds.
+
+    `on_load` is the names built_on_load reports: they are in neither of the
+    other two lists, because no file is expected for them and their absence is
+    not a gap. Every caller treats them as present.
+    """
     # The folder load_data writes to: qm9_mu and qm9_alpha share qm9's files.
     d = _rep_cache_dir() / _rep_cache_name(dataset)
-    cached = [r for r in names if (d / f'{r}.npy').exists()]
-    missing = [r for r in names if r not in cached]
-    return cached, missing
+    on_load = built_on_load(dataset, names)
+    rest = [r for r in names if r not in on_load]
+    cached = [r for r in rest if (d / f'{r}.npy').exists()]
+    missing = [r for r in rest if r not in cached]
+    return cached, missing, on_load
 
 
 def build(dataset, names):
@@ -94,7 +141,7 @@ def build(dataset, names):
 
     failed = []
     for r in names:
-        _, still_missing = on_disk(dataset, [r])
+        _, still_missing, _ = on_disk(dataset, [r])
         if not still_missing:
             continue
         try:
@@ -109,11 +156,15 @@ def build(dataset, names):
 def run(dataset, include_augmentation=False, dry_run=False, override=None):
     """Build one dataset's pool. Returns the names still absent at the end."""
     names = wanted_reps(dataset, include_augmentation, override)
-    cached, missing = on_disk(dataset, names)
+    cached, missing, on_load = on_disk(dataset, names)
     print(f"\n=== {dataset}: {len(names)} representations, "
-          f"{len(cached)} cached, {len(missing)} to build", flush=True)
+          f"{len(cached)} cached, {len(on_load)} built on load, "
+          f"{len(missing)} to build", flush=True)
     if cached:
         print(f"  cached:  {', '.join(cached)}", flush=True)
+    if on_load:
+        print(f"  built on load (no file is written for these, and none is "
+              f"expected): {', '.join(on_load)}", flush=True)
     if missing:
         print(f"  to build: {', '.join(missing)}", flush=True)
 
@@ -124,7 +175,7 @@ def run(dataset, include_augmentation=False, dry_run=False, override=None):
 
     # Ask the disk, not the return value: load_data drops a representation that
     # raised inside the builder without raising itself.
-    _, still_missing = on_disk(dataset, names)
+    _, still_missing, _ = on_disk(dataset, names)
     if still_missing:
         print(f"  {dataset}: MISSING {len(still_missing)} of {len(names)}: "
               f"{', '.join(still_missing)}", flush=True)
@@ -166,7 +217,7 @@ def main():
     if args.list_missing:
         for ds in (args.datasets or roster):
             names = wanted_reps(ds, args.include_augmentation, override)
-            _, missing = on_disk(ds, names)
+            _, missing, _ = on_disk(ds, names)
             if missing:
                 print(ds)
         return 0

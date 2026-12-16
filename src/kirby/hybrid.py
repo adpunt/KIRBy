@@ -40,6 +40,7 @@ Default configuration:
 - budget=100
 """
 
+import inspect
 import os
 import sys
 from copy import deepcopy
@@ -109,17 +110,31 @@ def lgbm_n_jobs() -> int:
     anything does import torch — a dnn evaluator, deeplift, a fine-tuned
     representation — this drops back to KIRBY_LGBM_THREADS for the rest of the
     process. Unset, it changes nothing.
+
+    On macOS the fault above is now avoided WITHOUT the variable: with torch
+    already in the process the count is 1, because that is the one count
+    measured not to die. KIRBY_LGBM_THREADS still overrides it in either
+    direction, and nothing changes on the server, where sys.platform is not
+    'darwin'. A LightGBM fit gives the same trees at any thread count, so this
+    changes how long a fit takes and no score.
+
+    Measured 2026-12-16 on this machine: a per-time-step LightGBM fit after five
+    torch steps in the same process ended with signal 11 (exit 139) at the
+    default count, and finished in 3.1 s at 1.
     """
     try:
         configured = int(os.environ.get('KIRBY_LGBM_THREADS', '-1'))
     except ValueError:
         configured = -1
+    _set = 'KIRBY_LGBM_THREADS' in os.environ
     wide = os.environ.get('KIRBY_LGBM_THREADS_IF_NO_TORCH')
     if wide and 'torch' not in sys.modules:
         try:
             return int(wide)
         except ValueError:
             return configured
+    if not _set and sys.platform == 'darwin' and 'torch' in sys.modules:
+        return 1
     return configured
 
 
@@ -163,6 +178,63 @@ OBJECTIVE_PREDICTIVE_CORR = 'predictive_corr'
 # two strings ever disagree, that branch silently falls back to k=5 and a tuned
 # run reads as an untuned one.
 KNN_TUNED_K_ATTR = '_kirby_tuned_k'
+
+# MIRROR of find_best_hybrid.INPUT_KIND_*, under the same no-import rule as the
+# objective names above. The three kinds of input, and the only three values
+# the `input_kind` argument takes. VOCABULARY.md ("Grid input: per-series and
+# per-time-step") fixes the two grid names.
+#
+#   'vector'         (samples, features)                 one row per sample
+#   'per_series'     (samples, time steps, features)     one label per sample
+#   'per_time_step'  (samples, time steps, features)     one label per time step
+INPUT_KIND_VECTOR = 'vector'
+INPUT_KIND_PER_SERIES = 'per_series'
+INPUT_KIND_PER_TIME_STEP = 'per_time_step'
+INPUT_KINDS = (INPUT_KIND_VECTOR, INPUT_KIND_PER_SERIES,
+               INPUT_KIND_PER_TIME_STEP)
+
+
+def _is_grid_view(X) -> bool:
+    """True for a per-series or per-time-step view: (samples, time steps, features).
+
+    MIRROR of find_best_hybrid._is_grid_view, under the same no-import rule as
+    the names above. Reads `ndim` and never `np.asarray`, so a lazy
+    `WindowedView` is recognised without gathering one window.
+    """
+    ndim = getattr(X, 'ndim', None)
+    return ndim is not None and int(ndim) > 2
+
+
+def view_for_consumer(X, model_name):
+    """The same view, carrying `model_name`'s own missing-value policy.
+
+    Her decision of 2026-12-14, "copy each source exactly", reaches the code as
+    brief line 102: "Tree models get missing values as they are where the source
+    does that; other models get the source's own fill." The policy is the
+    CONSUMER's, and one fold has more than one consumer: the downstream model
+    fitted on the hybrid, and the internal evaluator that scores each view to
+    size its share of the budget. A configuration whose downstream model is
+    `lightgbm_per_time_step` and whose internal evaluator is `lstm` has one of
+    each, and a network handed a missing value raises or trains on NaN.
+
+    Both policies come off ONE fitted `PerFoldPreprocessing`, so asking a view
+    for the other one costs one object and gathers nothing
+    (`TransformedWindowedView.with_missing_policy`). A 2-D matrix, and a view
+    whose values no policy changes, come back as they are.
+    """
+    swap = getattr(X, 'with_missing_policy', None)
+    if swap is None:
+        return X
+    from .timeseries.preprocess import missing_policy_for_model
+    return swap(missing_policy_for_model(model_name))
+
+
+def _views_for_consumer(views, model_name):
+    """`view_for_consumer` over a dict of views, keys and order kept."""
+    if not isinstance(views, dict):
+        return views
+    return {name: view_for_consumer(X, model_name) for name, X in views.items()}
+
 
 _GEOMETRY_OBJECTIVES = (OBJECTIVE_SIMILARITY, OBJECTIVE_STRUCT_FID)
 
@@ -779,7 +851,8 @@ def allocate_greedy_forward(rep_dict_train, rep_dict_val, train_labels, val_labe
 def allocate_greedy_feature(rep_dict_train, rep_dict_val, train_labels, val_labels,
                             total_budget=100, patience=5, importance_method='treeshap',
                             internal_evaluator='lightgbm',
-                            model=None, metric_fn=None, lower_is_better=False):
+                            model=None, metric_fn=None, lower_is_better=False,
+                            is_clf=False):
     """
     Feature-level greedy allocation. TESTED AND CUT — see the block above.
 
@@ -795,13 +868,19 @@ def allocate_greedy_feature(rep_dict_train, rep_dict_val, train_labels, val_labe
         total_budget: Maximum total features to select (default: 100)
         patience: Early stopping patience (default: 5)
         importance_method: Method for ranking features ('treeshap', 'permutation', etc.)
+        is_clf: True when the labels are class codes. Threaded into
+            compute_feature_importance, which otherwise fits a REGRESSOR on
+            them and ranks the features of a classification dataset by
+            regression gain. Her decision of 2026-12-10: "remove the task-type
+            guess. default should be regression but add a flag for
+            classification".
 
     Returns:
         tuple: (allocation, history, feature_info)
     """
     # Use configurable importance method for ranking
     all_importance = compute_feature_importance(
-        rep_dict_train, train_labels, method=importance_method
+        rep_dict_train, train_labels, method=importance_method, is_clf=is_clf
     )
 
     # Get importance ranking for each rep
@@ -1635,7 +1714,13 @@ def allocate_performance_weighted(rep_dict_train, rep_dict_val, train_labels, va
                                   model=None, metric_fn=None, lower_is_better=False,
                                   objective=OBJECTIVE_PREDICTIVE, is_clf=False,
                                   groups_val=None, row_index_val=None,
-                                  structural_pairs=None, score_sink=None):
+                                  structural_pairs=None, score_sink=None,
+                                  # Each TRAINING row's period (per-time-step
+                                  # input) or group (per-series input), for an
+                                  # evaluator that splits the training part
+                                  # again, and the kind of input that gates it.
+                                  groups_train=None,
+                                  input_kind=INPUT_KIND_VECTOR):
     """
     Allocate features proportional to each representation's baseline performance.
 
@@ -1720,14 +1805,36 @@ def allocate_performance_weighted(rep_dict_train, rep_dict_val, train_labels, va
         # Test each representation individually using _evaluate_allocation
         # so that monkey-patching the evaluator affects performance_weighted
         # uniformly.
+        #
+        # ⛔ ON A VECTOR RUN THE EVALUATOR IS HANDED NO SPLIT KEY, which is what
+        # every stored vector number was computed under. The key is passed for
+        # per-series and per-time-step input only, where three of the four
+        # placeholder models split the training part again and the walk-forward
+        # carve's gap is counted in PERIODS (brief lines 90-91).
+        _split_groups = (groups_train if input_kind != INPUT_KIND_VECTOR
+                         else None)
         for rep_name, X_train in rep_dict_train.items():
             X_val = rep_dict_val[rep_name]
 
             # Clean
-            X_train_clean = np.clip(X_train, -1e10, 1e10)
-            X_train_clean = np.nan_to_num(X_train_clean, nan=0.0, posinf=1e10, neginf=-1e10)
-            X_val_clean = np.clip(X_val, -1e10, 1e10)
-            X_val_clean = np.nan_to_num(X_val_clean, nan=0.0, posinf=1e10, neginf=-1e10)
+            #
+            # A per-series or per-time-step view is neither clipped nor filled
+            # here. The view was scaled and filled on this fold's training
+            # samples before the budget was split, and the model fitted on the
+            # hybrid and THIS evaluator can ask for different missing values:
+            # `view_for_consumer` hands each view the policy of the model named
+            # in `internal_evaluator`, which is the consumer of these two
+            # matrices (brief line 102). `np.nan_to_num` would both undo that
+            # policy and gather a lazy `WindowedView` into every window it
+            # stands for. The 2-D path is byte for byte what it was.
+            if _is_grid_view(X_train):
+                X_train_clean = view_for_consumer(X_train, internal_evaluator)
+                X_val_clean = view_for_consumer(X_val, internal_evaluator)
+            else:
+                X_train_clean = np.clip(X_train, -1e10, 1e10)
+                X_train_clean = np.nan_to_num(X_train_clean, nan=0.0, posinf=1e10, neginf=-1e10)
+                X_val_clean = np.clip(X_val, -1e10, 1e10)
+                X_val_clean = np.nan_to_num(X_val_clean, nan=0.0, posinf=1e10, neginf=-1e10)
 
             score = _score_rep_for_budget(X_train_clean, X_val_clean,
                                           train_labels, val_labels,
@@ -1737,7 +1844,8 @@ def allocate_performance_weighted(rep_dict_train, rep_dict_val, train_labels, va
                                           objective=objective, is_clf=is_clf,
                                           groups_val=groups_val,
                                           row_index_val=row_index_val,
-                                          structural_pairs=structural_pairs)
+                                          structural_pairs=structural_pairs,
+                                          groups_train=_split_groups)
 
             baseline_scores[rep_name] = score
 
@@ -2168,7 +2276,8 @@ def _global_to_per_rep_feature_info(selected_global, rep_names, rep_offsets,
 # ============================================================================
 def allocate_two_stage(rep_dict_train, rep_dict_val, train_labels, val_labels,
                        total_budget=100, stage1_method='treeshap',
-                       stage2_method='permutation', stage1_multiplier=3):
+                       stage2_method='permutation', stage1_multiplier=3,
+                       is_clf=False):
     """
     Two-stage allocation: fast screening then precise selection.
     NOT DISPATCHED — see the block above; its record is mixed, not negative.
@@ -2185,6 +2294,12 @@ def allocate_two_stage(rep_dict_train, rep_dict_val, train_labels, val_labels,
         stage1_method: Fast importance method for screening (default: 'treeshap')
         stage2_method: Precise importance method for final selection (default: 'permutation')
         stage1_multiplier: Candidates = multiplier * budget (default: 3)
+        is_clf: True when the labels are class codes. Threaded into both
+            compute_feature_importance calls, which otherwise fit a REGRESSOR
+            on them and rank the features of a classification dataset by
+            regression gain. Her decision of 2026-12-10: "remove the task-type
+            guess. default should be regression but add a flag for
+            classification".
 
     Returns:
         tuple: (allocation, feature_info)
@@ -2195,7 +2310,8 @@ def allocate_two_stage(rep_dict_train, rep_dict_val, train_labels, val_labels,
 
     # Stage 1: Fast screening
     stage1_scores = compute_feature_importance(
-        {'features': X_train}, train_labels, method=stage1_method
+        {'features': X_train}, train_labels, method=stage1_method,
+        is_clf=is_clf
     )['features']
     stage1_candidates = np.argsort(stage1_scores)[-stage1_budget:]
 
@@ -2203,7 +2319,8 @@ def allocate_two_stage(rep_dict_train, rep_dict_val, train_labels, val_labels,
     X_train_subset = X_train[..., stage1_candidates]
     try:
         stage2_scores = compute_feature_importance(
-            {'features': X_train_subset}, train_labels, method=stage2_method
+            {'features': X_train_subset}, train_labels, method=stage2_method,
+            is_clf=is_clf
         )['features']
         selected_local = np.argsort(stage2_scores)[-total_budget:]
     except Exception:
@@ -2232,7 +2349,11 @@ def allocate_weighted_global(rep_dict_train, rep_dict_val, train_labels, val_lab
                              model=None, metric_fn=None, lower_is_better=False,
                              objective=OBJECTIVE_PREDICTIVE, is_clf=False,
                              groups_val=None, row_index_val=None,
-                             structural_pairs=None, groups_train=None):
+                             structural_pairs=None, groups_train=None,
+                             # The kind of input, for the two importance calls
+                             # below: one of her per-series or per-time-step
+                             # method names raises without it.
+                             input_kind=INPUT_KIND_VECTOR):
     """Weighted global-pooling allocation (engine port of c31).
 
     Instead of giving each rep a fixed per-rep QUOTA (which starves the best
@@ -2324,16 +2445,28 @@ def allocate_weighted_global(rep_dict_train, rep_dict_val, train_labels, val_lab
         for rn in rep_names:
             X_tr = rep_dict_train[rn]
             X_vl = rep_dict_val[rn]
-            X_tr_c = np.nan_to_num(np.clip(X_tr, -1e10, 1e10),
-                                   nan=0.0, posinf=1e10, neginf=-1e10)
-            X_vl_c = np.nan_to_num(np.clip(X_vl, -1e10, 1e10),
-                                   nan=0.0, posinf=1e10, neginf=-1e10)
+            # Same branch, same two reasons, as the matching loop in
+            # allocate_performance_weighted: a grid view keeps its values and is
+            # handed THIS evaluator's own missing-value policy.
+            if _is_grid_view(X_tr):
+                X_tr_c = view_for_consumer(X_tr, internal_evaluator)
+                X_vl_c = view_for_consumer(X_vl, internal_evaluator)
+            else:
+                X_tr_c = np.nan_to_num(np.clip(X_tr, -1e10, 1e10),
+                                       nan=0.0, posinf=1e10, neginf=-1e10)
+                X_vl_c = np.nan_to_num(np.clip(X_vl, -1e10, 1e10),
+                                       nan=0.0, posinf=1e10, neginf=-1e10)
             baseline_scores[rn] = _score_rep_for_budget(
                 X_tr_c, X_vl_c, train_labels, val_labels,
                 internal_evaluator=internal_evaluator,
                 metric_fn=metric_fn, lower_is_better=lower_is_better,
                 objective=objective, is_clf=is_clf, groups_val=groups_val,
-                row_index_val=row_index_val, structural_pairs=structural_pairs)
+                row_index_val=row_index_val, structural_pairs=structural_pairs,
+                # The split key, for per-series and per-time-step input only.
+                # Same gate and same reason as in
+                # allocate_performance_weighted.
+                groups_train=(groups_train
+                              if input_kind != INPUT_KIND_VECTOR else None))
     # OUTSIDE the else since 2026-09-10, so it covers the blend branch above as
     # well as the per-representation loop. A blend returns -inf for a
     # representation that failed any one component, and the sanitiser on the next
@@ -2410,7 +2543,7 @@ def allocate_weighted_global(rep_dict_train, rep_dict_val, train_labels, val_lab
         return compute_feature_importance(
             {rn: rep_dict_train[rn]}, train_labels,
             method=importance_method, groups=groups_train,
-            is_clf=is_clf)[rn]
+            is_clf=is_clf, input_kind=input_kind)[rn]
 
     origins = []   # parallel to the glued pool: (rep_name, true_local_col)
     mats = []
@@ -2435,19 +2568,50 @@ def allocate_weighted_global(rep_dict_train, rep_dict_val, train_labels, val_lab
             k = min(k, _pos)
         top_local = np.argsort(imp)[-k:][::-1]
         X_tr = rep_dict_train[rn][..., top_local]
-        X_tr_c = np.nan_to_num(np.clip(X_tr, -1e10, 1e10),
-                               nan=0.0, posinf=1e10, neginf=-1e10)
+        # Same branch, same two reasons, as the baseline loop above and as
+        # allocate_performance_weighted. `wglobal_power2` is in
+        # DEFAULT_ALLOCATION_METHODS, so this runs on every per-series and
+        # per-time-step search: (1) np.clip calls np.asarray, which gathers
+        # every window of a lazy view -- 16.92 GiB on FI-2010's first training
+        # block -- and (2) nan_to_num would fill the missing values the
+        # per-fold preprocessing deliberately left in for a tree model that
+        # reads them, against brief line 102. The pooled rank below is one
+        # importance fit, so the consumer whose policy applies is the
+        # importance method's own model.
+        if _is_grid_view(X_tr):
+            X_tr_c = view_for_consumer(X_tr, importance_method)
+        else:
+            X_tr_c = np.nan_to_num(np.clip(X_tr, -1e10, 1e10),
+                                   nan=0.0, posinf=1e10, neginf=-1e10)
         mats.append(X_tr_c)
         origins.extend([(rn, int(c)) for c in top_local])
 
     # -- 5. glue + ONE global importance rank + top-B --
     feature_info = {}
     if mats:
-        glued = np.concatenate(mats, axis=-1)
+        # One view is the per-series and per-time-step case of brief section 8
+        # ("Wire one raw view per dataset first"), and np.concatenate of a
+        # single lazy view would gather it for no reason. Two or more grid
+        # views glued into one pooled matrix is undefined for this method and
+        # is refused by name rather than silently concatenated on the wrong
+        # axis; nothing reaches it while each dataset has one raw view.
+        if len(mats) == 1:
+            glued = mats[0]
+        elif any(_is_grid_view(m) for m in mats):
+            raise ValueError(
+                "allocate_weighted_global glues the candidate features of "
+                "every view into ONE pooled matrix and ranks it with a single "
+                "importance fit. That is undefined for more than one "
+                "per-series or per-time-step view, whose features sit on the "
+                "last axis of a (samples, time steps, features) grid. Give "
+                "this dataset one raw view (brief section 8), or use a "
+                "per-view allocation method.")
+        else:
+            glued = np.concatenate(mats, axis=-1)
         gimp = compute_feature_importance(
             {'__pool__': glued}, train_labels,
             method=importance_method, groups=groups_train,
-            is_clf=is_clf)['__pool__']
+            is_clf=is_clf, input_kind=input_kind)['__pool__']
         B = min(int(total_budget), glued.shape[-1])
         # Same positive-importance cut as the per-representation take above and
         # as concatenate_features: the budget is a ceiling, not a quota to fill
@@ -2525,7 +2689,8 @@ def allocate_weighted_global(rep_dict_train, rep_dict_val, train_labels, val_lab
 def allocate_stability_selection(rep_dict_train, rep_dict_val, train_labels, val_labels,
                                   total_budget=100, n_bootstrap=20,
                                   importance_method='treeshap',
-                                  selection_threshold=0.6, random_state=42):
+                                  selection_threshold=0.6, random_state=42,
+                                  is_clf=False):
     """
     Stability selection via bootstrapping. TESTED AND CUT — see the block above.
 
@@ -2541,12 +2706,23 @@ def allocate_stability_selection(rep_dict_train, rep_dict_val, train_labels, val
         n_bootstrap: Number of bootstrap samples (default: 20)
         importance_method: Importance method to use (default: 'treeshap')
         selection_threshold: Minimum selection frequency to keep (default: 0.6)
+        is_clf: True when the labels are class codes. Threaded into
+            compute_feature_importance, which otherwise fits a REGRESSOR on
+            them and ranks the features of a classification dataset by
+            regression gain. Her decision of 2026-12-10: "remove the task-type
+            guess. default should be regression but add a flag for
+            classification".
 
     Returns:
         tuple: (allocation, feature_info)
     """
     X_train, rep_names, rep_offsets, rep_sizes = _concat_rep_dicts(rep_dict_train)
-    n_samples, n_features = X_train.shape
+    # The sample count is the FIRST axis and the feature count the LAST one, on
+    # a 2-D view and on a (samples, time steps, features) view alike. The
+    # two-value unpacking this replaced raised "too many values to unpack" on
+    # any 3-D view. On 2-D the two lines are the same numbers.
+    n_samples = X_train.shape[0]
+    n_features = X_train.shape[-1]
     top_k = min(total_budget * 2, n_features)
 
     selection_counts = np.zeros(n_features)
@@ -2560,7 +2736,8 @@ def allocate_stability_selection(rep_dict_train, rep_dict_val, train_labels, val
 
         try:
             scores = compute_feature_importance(
-                {'features': X_boot}, y_boot, method=importance_method
+                {'features': X_boot}, y_boot, method=importance_method,
+                is_clf=is_clf
             )['features']
             top_indices = np.argsort(scores)[-top_k:]
             selection_counts[top_indices] += 1
@@ -2591,13 +2768,43 @@ def allocate_stability_selection(rep_dict_train, rep_dict_val, train_labels, val
     return allocation, feature_info
 
 
-# The task-type guess that used to live here (_is_classification_task) was
-# removed on 2026-12-16. It read the labels and returned classification when
-# they held fewer than 10 distinct integral values, which disagreed both with
-# the registered task_type of a dataset carrying 10 or more classes and with
-# find_best_hybrid's own guess (threshold 20). Every function that used it now
-# takes `is_clf`, which the caller sets from task_type: False (regression) by
+# The task-type guess was taken off the search path on 2026-12-16. It read the
+# labels and returned classification when they held fewer than 10 distinct
+# integral values, which disagreed both with the registered task_type of a
+# dataset carrying 10 or more classes and with find_best_hybrid's own guess
+# (threshold 20). Every function in this module that used it now takes
+# `is_clf`, which the caller sets from task_type: False (regression) by
 # default, True when the caller passes task_type='classification'.
+#
+# The function itself stays here as an importable name for three framework
+# experiment scripts that import it and that the standing rules forbid editing:
+# tests/experiments/framework/f11_allocation_evaluator_interaction.py,
+# tests/experiments/framework/f08_iterative_augmentation.py and
+# tests/archive/sanity_check_importance.py. Nothing in src/kirby calls it.
+def _is_classification_task(labels):
+    """Guess classification or regression from the labels.
+
+    NOT USED by src/kirby. The search path threads task_type instead
+    ('regression' by default, 'classification' as the flag). This function
+    exists only so the three scripts named in the comment above still import.
+
+    Heuristic: classification if labels are a small set of non-negative
+    integers. Tighter than just checking dtype to avoid misclassifying
+    count/age data.
+    """
+    labels = np.asarray(labels)
+    unique = np.unique(labels)
+    n_unique = len(unique)
+    # Quick reject: too many unique values for classification
+    if n_unique >= 10:
+        return False
+    # Integer dtype with few unique values: classification
+    if np.issubdtype(labels.dtype, np.integer):
+        return True
+    # Float labels that are actually integers (e.g., 0.0, 1.0, 2.0)
+    if np.issubdtype(labels.dtype, np.floating):
+        return np.allclose(labels, labels.astype(int))
+    return False
 
 
 _XGB_CLASSIFIER_RENUMBERED = None
@@ -2812,6 +3019,76 @@ def _graded_scores_for_clf(fitted_model, X_val_scaled, y_pred_hard):
     return y_pred_hard
 
 
+# ── the per-series and per-time-step internal evaluators ─────────────────────
+#
+# "So whatever this default set is - that goes for internal and external
+# evaluators", so the internal evaluator of a grid run is one of the four
+# placeholder models themselves. Two of the four need a setting the DATASET
+# owns and `_evaluate_allocation` is not told: the number of training epochs
+# ("It's dataset sepcific - there is no rule") and the label horizon the
+# walk-forward carve inside training leaves. They are set here for the duration
+# of a search, the way BATCH_MODE is, because _evaluate_allocation is called
+# from six places that pass no dataset of their own.
+_TS_EVALUATOR_SETTINGS = {}
+
+
+def ts_evaluator_settings() -> dict:
+    """What a placeholder internal evaluator is built with, this search."""
+    return dict(_TS_EVALUATOR_SETTINGS)
+
+
+def set_ts_evaluator_settings(settings) -> None:
+    """Set the dataset's epochs and label horizon for this search's evaluators."""
+    _TS_EVALUATOR_SETTINGS.clear()
+    if settings:
+        _TS_EVALUATOR_SETTINGS.update(
+            {k: v for k, v in settings.items() if v is not None})
+
+
+def _is_ts_internal_evaluator(name) -> bool:
+    """True for one of the four placeholder model names."""
+    if not isinstance(name, str):
+        return False
+    try:
+        from .models import ts_defaults as _ts
+    except Exception:
+        return False
+    return name in _ts.TS_MODELS
+
+
+def _fit_splitting_inside_training(m, X, y, groups_train):
+    """Fit `m`, handing it the training rows' own split key when it takes one.
+
+    Three of the four placeholder models of brief section 6 split the data
+    handed to `fit()` again: the LSTM and `lightgbm_per_time_step` stop early on
+    an internal holdout, and the per-series FCN carves one too. Her decision of
+    2026-12-14 on those splits is "yes walk forward", and brief lines 90-91 put
+    the label-horizon gap at every walk-forward boundary, "inner splits
+    included". The gap is counted in PERIODS, so the carve has to be given each
+    sample's period: with none, `kirby.timeseries.walk_forward_holdout` makes
+    every sample its own period and drops the last `gap` SAMPLES from training
+    instead of the last `gap` periods.
+
+    `groups_train` holds each training sample's period on per-time-step input
+    and its group on per-series input, which is the same thing the fold
+    splitter was keyed on. It is None on every vector run -- find_best_hybrid
+    passes it for per-series and per-time-step input only -- so no vector fit
+    sees an argument it did not see before and no vector number moves.
+
+    The signature is probed rather than try/except-ed, for the reason
+    find_best_hybrid._fit_model gives: a TypeError raised from INSIDE a model's
+    own fit would otherwise be swallowed and the fit retried blind.
+    """
+    if groups_train is not None:
+        try:
+            _params = inspect.signature(m.fit).parameters
+        except (TypeError, ValueError):
+            _params = {}
+        if 'groups' in _params:
+            return m.fit(X, y, groups=groups_train)
+    return m.fit(X, y)
+
+
 def _evaluate_allocation(X_train, X_val, y_train, y_val,
                          model=None, metric_fn=None, lower_is_better=False,
                          internal_evaluator='rf',
@@ -2820,7 +3097,12 @@ def _evaluate_allocation(X_train, X_val, y_train, y_val,
                          groups_val=None, row_index_val=None,
                          structural_pairs=None,
                          graded_predictions_for_clf=False,
-                         graded_out=None):
+                         graded_out=None,
+                         # Each TRAINING row's period (per-time-step input) or
+                         # group (per-series input), for the models that split
+                         # the training part again. None on every vector run.
+                         # See _fit_splitting_inside_training.
+                         groups_train=None):
     """Helper: Evaluate allocation quality on a train/val split.
 
     If *objective* is 'similarity' the allocation is scored by ACTIVITY
@@ -2850,15 +3132,28 @@ def _evaluate_allocation(X_train, X_val, y_train, y_val,
     if X_train.shape[-1] == 0:
         return (-np.inf, None) if return_predictions else -np.inf
 
-    # Defensive clip + nan_to_num (consistent with concatenate_features)
-    X_train = np.clip(X_train, -1e10, 1e10)
-    X_train = np.nan_to_num(X_train, nan=0.0, posinf=1e10, neginf=-1e10)
-    X_val = np.clip(X_val, -1e10, 1e10)
-    X_val = np.nan_to_num(X_val, nan=0.0, posinf=1e10, neginf=-1e10)
+    # A per-series or per-time-step view is (samples, time steps, features) and
+    # arrives ALREADY SCALED AND FILLED: find_best_hybrid fits
+    # kirby.timeseries.preprocess.PerFoldPreprocessing on the fold's training
+    # samples and hands this function the transformed views
+    # (_scale_and_fill_fold). The three steps below are the 2-D path's and are
+    # skipped for it: np.clip and np.nan_to_num call np.asarray, which gathers a
+    # lazy WindowedView into every window it holds (21.15 GiB on FI-2010), and
+    # FeatureScaler refuses anything with ndim > 2 by name. Nothing about the
+    # 2-D path changes: every vector number below is bit for bit what it was.
+    _grid_view = int(getattr(X_train, 'ndim', 2)) > 2
+    if _grid_view:
+        X_train_scaled, X_val_scaled = X_train, X_val
+    else:
+        # Defensive clip + nan_to_num (consistent with concatenate_features)
+        X_train = np.clip(X_train, -1e10, 1e10)
+        X_train = np.nan_to_num(X_train, nan=0.0, posinf=1e10, neginf=-1e10)
+        X_val = np.clip(X_val, -1e10, 1e10)
+        X_val = np.nan_to_num(X_val, nan=0.0, posinf=1e10, neginf=-1e10)
 
-    scaler = FeatureScaler()
-    X_train_scaled = scaler.fit_transform(X_train)
-    X_val_scaled = scaler.transform(X_val)
+        scaler = FeatureScaler()
+        X_train_scaled = scaler.fit_transform(X_train)
+        X_val_scaled = scaler.transform(X_val)
 
     if objective == OBJECTIVE_PREDICTIVE_CORR:
         # Same reason as the blend below: this objective compares the
@@ -2938,7 +3233,8 @@ def _evaluate_allocation(X_train, X_val, y_train, y_val,
                 "r2/accuracy).")
         m = deepcopy(model)
         try:
-            m.fit(X_train_scaled, y_train)
+            _fit_splitting_inside_training(m, X_train_scaled, y_train,
+                                           groups_train)
             y_pred = m.predict(X_val_scaled)
             score = metric_fn(y_val, y_pred)
         except (np.linalg.LinAlgError, ValueError, FloatingPointError, TypeError):
@@ -3208,7 +3504,8 @@ def _evaluate_allocation(X_train, X_val, y_train, y_val,
                                         model=model, metric_fn=metric_fn,
                                         lower_is_better=lower_is_better,
                                         objective=objective, is_clf=is_clf,
-                                        groups_val=groups_val)
+                                        groups_val=groups_val,
+                                        groups_train=groups_train)
 
     elif internal_evaluator == 'dnn':
         try:
@@ -3261,7 +3558,8 @@ def _evaluate_allocation(X_train, X_val, y_train, y_val,
                                         model=model, metric_fn=metric_fn,
                                         lower_is_better=lower_is_better,
                                         objective=objective, is_clf=is_clf,
-                                        groups_val=groups_val)
+                                        groups_val=groups_val,
+                                        groups_train=groups_train)
 
     elif internal_evaluator == 'cnn':
         try:
@@ -3290,7 +3588,8 @@ def _evaluate_allocation(X_train, X_val, y_train, y_val,
                                         model=model, metric_fn=metric_fn,
                                         lower_is_better=lower_is_better,
                                         objective=objective, is_clf=is_clf,
-                                        groups_val=groups_val)
+                                        groups_val=groups_val,
+                                        groups_train=groups_train)
 
     elif internal_evaluator == 'ngboost':
         try:
@@ -3336,12 +3635,40 @@ def _evaluate_allocation(X_train, X_val, y_train, y_val,
                                         model=model, metric_fn=metric_fn,
                                         lower_is_better=lower_is_better,
                                         objective=objective, is_clf=is_clf,
-                                        groups_val=groups_val)
+                                        groups_val=groups_val,
+                                        groups_train=groups_train)
+
+    elif _is_ts_internal_evaluator(internal_evaluator):
+        # One of the four placeholder models of brief section 6: QUANT and FCN
+        # for per-series input, LightGBM and LSTM for per-time-step input.
+        # "The same pair is the downstream models and the internal evaluators"
+        # ("that goes for internal and external evaluators"), so the evaluator
+        # here IS the model, built from kirby.models.ts_defaults and not from a
+        # smaller cousin of it the way 'rf' is 50 trees at depth 10.
+        #
+        # epochs and the label horizon belong to the dataset and reach the
+        # DOWNSTREAM model through find_best_hybrid's named inputs. This
+        # evaluator is built without them, so it trains for the number of
+        # epochs her hyperparameter table gives and carves its early-stopping
+        # holdout with no horizon -- which is what a per-time-step network
+        # refuses rather than guessing, so `lstm` as an evaluator needs
+        # `label_horizon` passed to `build_model`; see `ts_evaluator_settings`.
+        from .models import ts_defaults as _ts
+        m = _ts.build_model(
+            internal_evaluator,
+            'classification' if is_classification else 'regression',
+            **(ts_evaluator_settings() or {}))
+        try:
+            _fit_splitting_inside_training(m, X_train_scaled, y_train,
+                                           groups_train)
+        except (np.linalg.LinAlgError, ValueError, FloatingPointError, TypeError):
+            return (-np.inf, None) if return_predictions else -np.inf
 
     elif callable(internal_evaluator):
         m = internal_evaluator()
         try:
-            m.fit(X_train_scaled, y_train)
+            _fit_splitting_inside_training(m, X_train_scaled, y_train,
+                                           groups_train)
         except (np.linalg.LinAlgError, ValueError, FloatingPointError, TypeError):
             return (-np.inf, None) if return_predictions else -np.inf
 
@@ -3352,7 +3679,10 @@ def _evaluate_allocation(X_train, X_val, y_train, y_val,
                          f"'knn', 'catboost', 'dnn', 'dnn_small', 'dnn_wide', "
                          f"'cnn', 'ngboost', 'bnn', 'ridge' (only when named, "
                          f"never a default), 'mlp' (cut from the suite "
-                         f"2026-09-18, still built when named), or a callable "
+                         f"2026-09-18, still built when named), one of the four "
+                         f"per-series and per-time-step placeholder models "
+                         f"('quant', 'fcn', 'lightgbm_per_time_step', 'lstm'), "
+                         f"or a callable "
                          f"that returns an sklearn-compatible model.")
 
     # Common ending: compute predictions and score from the fitted model
@@ -3396,7 +3726,7 @@ def _score_rep_for_budget(X_train, X_val, y_train, y_val,
                           metric_fn=None, lower_is_better=False,
                           objective=OBJECTIVE_PREDICTIVE, is_clf=False,
                           groups_val=None, row_index_val=None,
-                          structural_pairs=None):
+                          structural_pairs=None, groups_train=None):
     """One representation's score for sizing its share of the budget.
 
     Fitted with `internal_evaluator`, NOT with the downstream model, and read
@@ -3413,6 +3743,10 @@ def _score_rep_for_budget(X_train, X_val, y_train, y_val,
 
     The downstream model still scores greedy allocation and every augmentation
     keep-or-drop decision; only the budget split moved.
+
+    `groups_train` is each training row's period (per-time-step input) or group
+    (per-series input), for an evaluator that splits the training part again.
+    None on every vector run; see _fit_splitting_inside_training.
     """
     if _is_geometry_objective(objective) or isinstance(objective, dict):
         # No model is fitted on this path at all -- the score is read off the
@@ -3427,7 +3761,8 @@ def _score_rep_for_budget(X_train, X_val, y_train, y_val,
         X_train, X_val, y_train, y_val,
         internal_evaluator=internal_evaluator,
         objective=objective, is_clf=is_clf,
-        return_predictions=True, graded_out=_graded)
+        return_predictions=True, graded_out=_graded,
+        groups_train=groups_train)
     if metric_fn is None or y_pred is None:
         return score
     # auc is scored from the graded vector, everything else from the hard
@@ -4882,8 +5217,96 @@ def _clustered_permutation_importance(X, y, groups, is_classification, n_repeats
     return scores
 
 
+# ── her per-series and per-time-step importance methods ──────────────────────
+#
+# One name is `method` or `method@network`: the 25 per-series and 21
+# per-time-step methods are each computed on TWO networks ("try both in the
+# framework tests"), and the three that make each time step a sample read no
+# network and keep their bare name. `find_best_hybrid.ts_importance_methods_for`
+# builds the default list of names; this is the one place that runs them.
+#
+# The memory of a method that failed is per search, not per configuration:
+# "A method that times out gets no score, nothing partial is saved, and it is
+# not retried for the rest of that search". `failed_memory` is a
+# ts_deadline.FailedMethodMemory the search owns, so the 20 minutes is paid
+# once and not once per configuration (03 section 12 records that a failed
+# method is currently recomputed in every configuration).
+
+
+def _ts_importance_names():
+    from .importance import ts_methods
+    return ts_methods
+
+
+def split_ts_importance_method(name: str):
+    """`'ts_deeplift_zeros@fcn_dec02'` -> `('ts_deeplift_zeros', 'fcn_dec02')`."""
+    if isinstance(name, str) and '@' in name:
+        method, network = name.split('@', 1)
+        return method, network
+    return name, None
+
+
+def is_ts_importance_method_name(name) -> bool:
+    """True for one of her per-series or per-time-step importance names."""
+    if not isinstance(name, str):
+        return False
+    method, _ = split_ts_importance_method(name)
+    try:
+        return _ts_importance_names().is_ts_importance_method(method)
+    except Exception:
+        return False
+
+
+def ts_feature_importance_dispatch(base_reps, labels, *, method: str,
+                                   input_kind=None,
+                                   task_type: str = 'regression',
+                                   groups=None,
+                                   failed_memory=None,
+                                   timeout_seconds=None,
+                                   **settings):
+    """One score per feature per view, under one of her grid method names.
+
+    `input_kind` has no default here on purpose: a method name alone does not
+    say whether the run is per-series or per-time-step (every per-time-step
+    name is also a per-series one), and the two lists are not the same. It
+    comes from find_best_hybrid's recorded kind.
+    """
+    from .importance.ts_attribution import ts_feature_importance_scores
+    from .importance.ts_deadline import IMPORTANCE_TIMEOUT_SECONDS
+
+    if input_kind is None:
+        raise ValueError(
+            f'{method} is a per-series or per-time-step importance method and '
+            'needs input_kind=\'per_series\' or \'per_time_step\'. It is the '
+            'kind recorded at load time, which find_best_hybrid threads down; '
+            'the method name alone does not say which list it is in.')
+    name, network = split_ts_importance_method(method)
+    # Her 20 minutes per method per fold ("20 mins for the general one",
+    # 2026-12-14), unless the caller names another limit. A method that runs
+    # out gets no score and nothing partial is saved.
+    if timeout_seconds is None:
+        timeout_seconds = IMPORTANCE_TIMEOUT_SECONDS
+    # Only the settings ts_feature_importance itself takes; everything the
+    # vector methods take (n_estimators, corr_threshold and the rest) is
+    # dropped rather than passed into a network.
+    _taken = ('trained', 'network_store', 'epochs', 'label_horizon', 'device',
+              'batch_budget', 'transform')
+    passed = {k: v for k, v in settings.items() if k in _taken}
+    return ts_feature_importance_scores(
+        base_reps, labels, method=name, input_kind=input_kind,
+        task_type=task_type, network=network, groups=groups,
+        failed=failed_memory, timeout_seconds=timeout_seconds, **passed)
+
+
 def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
-                               groups=None, is_clf=False, **kwargs):
+                               groups=None, is_clf=False,
+                               # 'filled' (the default) fills every missing
+                               # value with 0 before the tree methods fit, which
+                               # is what every vector run has always done.
+                               # 'as_is' hands the tree the missing values, for
+                               # a caller whose source does that. See the note
+                               # under `missing` in the Args block.
+                               missing='filled', **kwargs):
     """
     Compute feature importance scores for each representation.
 
@@ -4920,6 +5343,21 @@ def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
         groups: Group label per row of labels. Required by
             IMPORTANCE_METHODS_NEEDING_GROUPS, used by 'clustered_permutation',
             ignored by every other method.
+        missing: what the two TREE methods, 'treeshap' and 'lightgbm_gain', are
+            handed where a feature value is missing. 'filled' (the default)
+            replaces it with 0, which is what every KIRBy number before
+            2026-12-16 was computed under, so the default keeps the vector path
+            byte for byte. 'as_is' leaves it missing, which is what
+            `kirby.timeseries.preprocess.MISSING_AS_IS` means and what brief
+            line 102 asks of a tree whose source reads a missing value itself:
+            "Tree models get missing values as they are where the source does
+            that". It is the policy her two flattened tree methods need
+            (`ts_flat_lightgbm_gain` and `ts_flat_treeshap`, brief section 7,
+            whose whole point is a tree on the matrix of every time step as a
+            sample), because LightGBM and the tree inside TreeSHAP each learn a
+            default direction for a missing value and a 0 is a real number that
+            is not one. Every other method ignores it: they fit a network, a
+            correlation or a permutation, none of which takes a missing value.
         is_clf: True when the caller's task_type is 'classification'; False
             (regression) by default. Every branch below picks a Classifier or a
             Regressor from it. Added 2026-12-16 in place of the label guess
@@ -4959,6 +5397,26 @@ def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
     """
     importance_scores = {}
     is_classification = bool(is_clf)
+    from .timeseries.preprocess import MISSING_AS_IS, MISSING_FILLED
+    if missing not in (MISSING_AS_IS, MISSING_FILLED):
+        raise ValueError(
+            f'missing must be {MISSING_FILLED!r} or {MISSING_AS_IS!r}, not '
+            f'{missing!r}')
+    _keep_missing = (missing == MISSING_AS_IS)
+
+    # ── her per-series and per-time-step importance methods ──────────────
+    # Brief section 7. The name is one of the 25 (per-series) or 21
+    # (per-time-step) method names, or one of the three that make each time
+    # step a sample, and a network method carries the network it is computed on
+    # as `method@network` -- she asked for both networks to be tried, and a
+    # method's scores on two networks are two different score vectors.
+    # `input_kind` says which list the name has to be in; it reaches here from
+    # find_best_hybrid's own named input, never from a guess about the arrays.
+    if is_ts_importance_method_name(method):
+        return ts_feature_importance_dispatch(
+            base_reps, labels, method=method,
+            task_type=('classification' if is_classification else 'regression'),
+            groups=groups, **kwargs)
 
     if method in IMPORTANCE_METHODS_NEEDING_GROUPS and groups is None:
         raise ValueError(
@@ -5054,8 +5512,16 @@ def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
                 raise ValueError(f"Representation '{rep_name}' has 0 features")
 
             # Clean data
+            #
+            # `missing='as_is'` keeps the missing values, for a tree whose
+            # source hands them to its own tree (brief line 102); `np.clip`
+            # leaves a NaN a NaN, and both the scikit-learn forest fitted below
+            # (sklearn 1.6.1, measured) and shap's TreeExplainer take one.
+            # 'filled', the default, is the fill every vector number was
+            # computed under.
             X_clipped = np.clip(X, -1e10, 1e10)
-            X_clipped = np.nan_to_num(X_clipped, nan=0.0, posinf=1e10, neginf=-1e10)
+            if not _keep_missing:
+                X_clipped = np.nan_to_num(X_clipped, nan=0.0, posinf=1e10, neginf=-1e10)
 
             scaler = FeatureScaler()
             X_scaled = scaler.fit_transform(X_clipped)
@@ -5068,7 +5534,12 @@ def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
             # handed importance exactly 0 and could never be selected.
             selected_idx = None
             if X_scaled.shape[-1] > max_features_shap:
-                variances = np.var(X_clipped, axis=0)
+                # `np.nanvar` where the missing values were kept: a plain
+                # variance is NaN for any feature holding one, and np.argsort
+                # sorts NaN LAST, so every such feature would win a place in
+                # the pre-screen on nothing but having a hole in it.
+                variances = (np.nanvar(X_clipped, axis=0) if _keep_missing
+                             else np.var(X_clipped, axis=0))
                 selected_idx = np.argsort(variances)[-max_features_shap:]
                 selected_idx.sort()
                 X_fit = X_scaled[..., selected_idx]
@@ -5433,8 +5904,14 @@ def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
             if X.shape[-1] == 0:
                 raise ValueError(f"Representation '{rep_name}' has 0 features")
 
+            # `missing='as_is'` keeps the missing values, which is the whole
+            # point of a tree on this input: LightGBM learns a default
+            # direction for a missing value and a 0 is a real number that is
+            # not one (brief line 102). 'filled', the default, is the fill
+            # every vector number was computed under.
             X_clipped = np.clip(X, -1e10, 1e10)
-            X_clipped = np.nan_to_num(X_clipped, nan=0.0, posinf=1e10, neginf=-1e10)
+            if not _keep_missing:
+                X_clipped = np.nan_to_num(X_clipped, nan=0.0, posinf=1e10, neginf=-1e10)
 
             scaler = FeatureScaler()
             X_scaled = scaler.fit_transform(X_clipped)
@@ -5445,8 +5922,10 @@ def compute_feature_importance(base_reps, labels, method='treeshap', model=None,
                 # Use variance as a fast pre-filter, keep top max_features_lgb.
                 # Read off X_clipped, BEFORE standardising — after it every
                 # non-constant feature has variance 1.0 and the sort orders
-                # rounding error. See the note in the treeshap branch.
-                variances = np.var(X_clipped, axis=0)
+                # rounding error. See the note in the treeshap branch, which
+                # also says why this is nanvar where a hole was kept.
+                variances = (np.nanvar(X_clipped, axis=0) if _keep_missing
+                             else np.var(X_clipped, axis=0))
                 selected_idx = np.argsort(variances)[-max_features_lgb:]
                 selected_idx.sort()
                 X_fit = X_scaled[..., selected_idx]
@@ -5741,9 +6220,27 @@ def concatenate_features(base_reps, importance_scores, allocation):
             )
         
         # Clean data (consistent with all other functions)
-        X_clipped = np.clip(X, -1e10, 1e10)
-        X_clipped = np.nan_to_num(X_clipped, nan=0.0, posinf=1e10, neginf=-1e10)
-        
+        #
+        # ⛔ NOT ON A PER-SERIES OR PER-TIME-STEP VIEW. The fill here is the
+        # 2-D path's, and on a grid view it undid the one rule brief line 102
+        # states: "Tree models get missing values as they are where the source
+        # does that". `kirby.timeseries.preprocess` applies the CONSUMING
+        # model's policy to the view -- MISSING_AS_IS for
+        # `lightgbm_per_time_step`, whose source hands a NaN to its own tree
+        # (03 section 15, Qlib and the corporate bonds) -- and then this line
+        # replaced every one of those missing values with 0.0 before the model
+        # was fitted, so the per-time-step LightGBM never saw one.
+        # `np.nan_to_num` also calls `np.asarray`, which gathers a lazy
+        # `WindowedView` into every window it stands for (16.92 GiB of training
+        # windows on FI-2010). The same branch `_evaluate_allocation` and
+        # `_scale_and_fill_fold` take, for the same two reasons. Every vector
+        # number below is bit for bit what it was.
+        if _is_grid_view(X):
+            X_clipped = X
+        else:
+            X_clipped = np.clip(X, -1e10, 1e10)
+            X_clipped = np.nan_to_num(X_clipped, nan=0.0, posinf=1e10, neginf=-1e10)
+
         # ── Select the top N features, but THE BUDGET IS A MAXIMUM ───────────
         #
         # Owner's framing, 2026-09-10: the budget is the most features the
@@ -5807,7 +6304,17 @@ def concatenate_features(base_reps, importance_scores, allocation):
             "for at least one representation."
         )
     
-    hybrid_features = np.concatenate(selected_parts, axis=-1).astype(np.float32)
+    if len(selected_parts) == 1 and _is_grid_view(selected_parts[0]):
+        # Brief section 8 wires ONE raw view per per-series and per-time-step
+        # dataset first, so this is that case: there is nothing to concatenate
+        # and nothing to cast, and `np.concatenate` would gather the lazy view
+        # into every window it stands for (16.92 GiB of training windows on
+        # FI-2010) to hand back a matrix the two allocation branches of
+        # create_hybrid discard unread. The 2-D path is untouched, and so is a
+        # grid run with several views, which still concatenates.
+        hybrid_features = selected_parts[0]
+    else:
+        hybrid_features = np.concatenate(selected_parts, axis=-1).astype(np.float32)
 
     # Say it when the budget could not be filled. The width is recorded per
     # representation above; this is the one line a reader of the log sees, and
@@ -5879,11 +6386,20 @@ def apply_feature_selection(base_reps, feature_info, augmentations=None,
         
         # Apply same selection as training
         X_selected = X[..., indices]
-        
+
         # Apply same clipping as training (CRITICAL for consistency)
-        X_selected = np.clip(X_selected, -1e10, 1e10)
-        X_selected = np.nan_to_num(X_selected, nan=0.0, posinf=1e10, neginf=-1e10)
-        
+        #
+        # ⛔ NOT ON A PER-SERIES OR PER-TIME-STEP VIEW, and for the same two
+        # reasons as in concatenate_features above: the fill replaces the
+        # missing value the consuming model's own policy deliberately left in
+        # (brief line 102), and `np.nan_to_num` gathers a lazy `WindowedView`
+        # into every window it stands for. Consistency with the training side
+        # is what this branch keeps -- concatenate_features now takes the same
+        # one -- so the held-out half is treated exactly as the training half.
+        if not _is_grid_view(X_selected):
+            X_selected = np.clip(X_selected, -1e10, 1e10)
+            X_selected = np.nan_to_num(X_selected, nan=0.0, posinf=1e10, neginf=-1e10)
+
         selected_parts.append(X_selected)
     
     if len(selected_parts) == 0:
@@ -5920,7 +6436,12 @@ def apply_feature_selection(base_reps, feature_info, augmentations=None,
             "warnings for an 'every representation weighed zero' line."
         )
 
-    X_base = np.concatenate(selected_parts, axis=-1).astype(np.float32)
+    if len(selected_parts) == 1 and _is_grid_view(selected_parts[0]):
+        # One grid view, kept lazy. Same case and same reason as the matching
+        # branch in concatenate_features.
+        X_base = selected_parts[0]
+    else:
+        X_base = np.concatenate(selected_parts, axis=-1).astype(np.float32)
 
     # The extras the fit admitted, in the same place create_hybrid put them:
     # after every base block.
@@ -5994,7 +6515,9 @@ def apply_augmentation_selection(augmentations, augmentation_info):
 # MAIN HYBRID CREATION
 # ============================================================================
 
-def internal_holdout_split(n_samples, labels, groups=None, validation_split=0.2):
+def internal_holdout_split(n_samples, labels, groups=None, validation_split=0.2,
+                           *, input_kind=INPUT_KIND_VECTOR, label_horizon=None,
+                           dataset_name=None):
     """The train/held-out carve create_hybrid makes inside the rows it is given.
 
     Returns (train_idx, val_idx) as index arrays into the rows passed in.
@@ -6011,7 +6534,38 @@ def internal_holdout_split(n_samples, labels, groups=None, validation_split=0.2)
     capped at the number of distinct groups. Deterministic, no random_state, and
     the same geometry as the outer GroupKFold cross-validation.
     Without groups: a fixed-seed random carve of validation_split of the rows.
+
+    PER-TIME-STEP INPUT CARVES IT WALK-FORWARD instead, her "yes walk forward"
+    of 2026-12-14 for the splits inside training. The GroupKFold branch above
+    takes the FIRST fold over the periods, which puts the later periods in the
+    training part and the earlier ones in the held-out part; with fewer than 2
+    distinct periods it falls back to a random permutation.
+    `kirby.timeseries.walk_forward_holdout` takes the LAST share of the ordered
+    periods, drops the label-horizon periods before them, and raises rather
+    than falling back.
+
+    input_kind : one of INPUT_KINDS. 'vector' (the default) is today's carve,
+        bit for bit.
+    label_horizon : how many periods the label reaches forward, the gap for
+        per-time-step input. Required when input_kind is 'per_time_step'.
+    dataset_name : named in an error message only.
     """
+    if input_kind == INPUT_KIND_PER_TIME_STEP:
+        from kirby.timeseries import walk_forward_holdout
+        if groups is None:
+            raise ValueError(
+                "the walk-forward internal holdout needs each sample's period "
+                f"as groups; {dataset_name or 'this dataset'} passed none. "
+                "There is no random-carve fallback.")
+        if label_horizon is None:
+            raise ValueError(
+                "per-time-step input needs label_horizon, the number of "
+                "periods the label reaches forward, for the gap between the "
+                "training and the held-out periods. It has no default: the "
+                f"horizon comes from {dataset_name or 'the dataset'}'s loader.")
+        return walk_forward_holdout(
+            int(n_samples), np.asarray(groups), validation_split,
+            gap=int(label_horizon), dataset_name=dataset_name)
     n_samples = int(n_samples)
     if groups is not None and len(np.unique(groups)) >= 2:
         from sklearn.model_selection import GroupKFold
@@ -6088,6 +6642,21 @@ def create_hybrid(base_reps, labels,
                  # objective='struct_fid' and by any blend containing it, so the
                  # budget is split by the quantity the run selects on.
                  row_index=None, structural_pairs=None,
+                 # The kind of input the views hold, and how many periods the
+                 # label reaches forward. 'vector' and None are today's
+                 # behaviour, bit for bit. Per-time-step input carves the
+                 # internal holdout walk-forward (her "yes walk forward",
+                 # 2026-12-14), which needs the horizon as the gap; the
+                 # horizon comes from the dataset's loader and has no default.
+                 input_kind=INPUT_KIND_VECTOR, label_horizon=None,
+                 dataset_name=None,
+                 # A list this function appends (view name, fold, what it
+                 # raised) to for every view it records as failed and drops.
+                 # Same three-field record find_best_hybrid's
+                 # _precompute_fold_reps writes; the fold is -1 here, because
+                 # create_hybrid is given one fold's rows and does not know its
+                 # number. None means the record is printed and not collected.
+                 view_failures=None,
                  **kwargs):
     """
     Create hybrid representation by combining features from multiple base representations.
@@ -6232,11 +6801,40 @@ def create_hybrid(base_reps, labels,
     if n_samples < 2:
         raise ValueError(f"Need at least 2 samples, got {n_samples}")
     
-    # Check for reps with 0 features
-    for rep_name, X in base_reps.items():
-        if X.shape[-1] == 0:
-            raise ValueError(f"Representation '{rep_name}' has 0 features")
-    
+    # Check for reps with 0 features.
+    #
+    # PER-SERIES AND PER-TIME-STEP INPUT RECORDS AND DROPS IT INSTEAD, which is
+    # what brief section 5 asks for -- "A transformation too large to compute,
+    # or one that returns 0 features (tsfresh selected on Speck), is recorded as
+    # failed for that dataset with its size, and the run continues with the
+    # other views." find_best_hybrid's half of this already drops a failed view
+    # from every fold, gated the same way (_precompute_fold_reps). Vector input
+    # keeps the raise: a 0-feature vector representation is a build fault there,
+    # and every vector number has to stay bit-identical.
+    _zero_feature_views = [rn for rn, X in base_reps.items()
+                           if X.shape[-1] == 0]
+    if _zero_feature_views and input_kind != INPUT_KIND_VECTOR:
+        for rep_name in _zero_feature_views:
+            _msg = f"ValueError: view '{rep_name}' has 0 features"
+            print(f"  VIEW FAILED, recorded and dropped: {rep_name} "
+                  f"(width 0 features)")
+            if view_failures is not None:
+                view_failures.append((rep_name, -1, _msg))
+        # A new dict, so the caller's own view dict is not mutated.
+        base_reps = {rn: X for rn, X in base_reps.items()
+                     if rn not in set(_zero_feature_views)}
+        if not base_reps:
+            raise ValueError(
+                f"Every view has 0 features on {input_kind} input, so there is "
+                f"nothing left to build a hybrid from. Dropped: "
+                + ', '.join(_zero_feature_views))
+        n_samples_list = [X.shape[0] for X in base_reps.values()]
+        n_samples = n_samples_list[0]
+    else:
+        for rep_name, X in base_reps.items():
+            if X.shape[-1] == 0:
+                raise ValueError(f"Representation '{rep_name}' has 0 features")
+
     # Validate augmentations if provided
     if augmentations is not None:
         for aug_name, X_aug in augmentations.items():
@@ -6322,12 +6920,18 @@ def create_hybrid(base_reps, labels,
                 f"apply_filters=True requires kirby.utils.feature_filtering module: {e}"
             )
     
-    # Common setup: create train/val split (group-aware when groups provided).
-    # Lifted into internal_holdout_split so find_best_hybrid's precompute of the
+    # Common setup: create train/val split (group-aware when groups provided,
+    # walk-forward over the periods for per-time-step input). Lifted into
+    # internal_holdout_split so find_best_hybrid's precompute of the
     # per-representation budget scores makes the identical carve instead of its
-    # own copy, which had drifted.
+    # own copy, which had drifted. find_best_hybrid's precompute carves
+    # per-time-step input walk-forward too; without input_kind and
+    # label_horizon here the two held out DIFFERENT rows again, which is the
+    # drift internal_holdout_split exists to prevent.
     train_idx, val_idx = internal_holdout_split(
-        n_samples, labels, groups, validation_split)
+        n_samples, labels, groups, validation_split,
+        input_kind=input_kind, label_horizon=label_horizon,
+        dataset_name=dataset_name)
 
     n_train = len(train_idx)
     n_val = len(val_idx)
@@ -6461,6 +7065,8 @@ def create_hybrid(base_reps, labels,
             objective=objective, is_clf=is_clf, groups_val=groups_val,
             row_index_val=row_index_val, structural_pairs=structural_pairs,
             score_sink=_alloc_score_sink,
+            groups_train=groups_train_internal,
+            input_kind=input_kind,
         )
 
         # Importance comes from the INTERNAL TRAINING part only, the same rows
@@ -6483,7 +7089,17 @@ def create_hybrid(base_reps, labels,
         else:
             importance_scores = compute_feature_importance(
                 rep_dict_train, train_labels, method=importance_method,
-                groups=groups_train_internal, is_clf=is_clf, **kwargs
+                groups=groups_train_internal, is_clf=is_clf,
+                # Her per-series and per-time-step importance names raise
+                # without the kind of input: every per-time-step name is
+                # also a per-series one, and the two lists are not the
+                # same, so the name alone does not say which list it has
+                # to be in. The pre-pass fills the cache for every
+                # configuration of a search, so this branch is reached
+                # only by a create_hybrid call made outside one; without
+                # the kind that call raised instead of scoring. A vector
+                # method reads `kwargs` with .get and never sees it.
+                input_kind=input_kind, **kwargs
             )
         
         # Select features based on train importance, then apply to full data
@@ -6525,7 +7141,17 @@ def create_hybrid(base_reps, labels,
         else:
             importance_scores = compute_feature_importance(
                 rep_dict_train, train_labels, method=importance_method,
-                groups=groups_train_internal, is_clf=is_clf, **kwargs
+                groups=groups_train_internal, is_clf=is_clf,
+                # Her per-series and per-time-step importance names raise
+                # without the kind of input: every per-time-step name is
+                # also a per-series one, and the two lists are not the
+                # same, so the name alone does not say which list it has
+                # to be in. The pre-pass fills the cache for every
+                # configuration of a search, so this branch is reached
+                # only by a create_hybrid call made outside one; without
+                # the kind that call raised instead of scoring. A vector
+                # method reads `kwargs` with .get and never sees it.
+                input_kind=input_kind, **kwargs
             )
         
         # Equal split of the BUDGET across reps — the neutral reference point
@@ -6614,6 +7240,7 @@ def create_hybrid(base_reps, labels,
             objective=objective, is_clf=is_clf, groups_val=groups_val,
             row_index_val=row_index_val, structural_pairs=structural_pairs,
             groups_train=groups_train_internal,
+            input_kind=input_kind,
         )
 
         # feature_info is in FILTERED space; remap indices to original space
@@ -6663,8 +7290,24 @@ def create_hybrid(base_reps, labels,
             _fill_baselines = {}
             for rep_name, X_tr in rep_dict_train.items():
                 X_vl = rep_dict_val[rep_name]
-                X_tr_c = np.nan_to_num(np.clip(X_tr, -1e10, 1e10), nan=0.0)
-                X_vl_c = np.nan_to_num(np.clip(X_vl, -1e10, 1e10), nan=0.0)
+                # Same branch, same two reasons, as the two allocators. Which
+                # model is fitted here decides the policy: `_evaluate_allocation`
+                # fits `model` when it is given one and the internal evaluator
+                # otherwise. The view arrives carrying the DOWNSTREAM model's
+                # policy already (find_best_hybrid transforms each fold's views
+                # under `model_name`), so it is left alone in the first case and
+                # swapped to the evaluator's in the second. create_hybrid is
+                # given the estimator and not its name, which is why the first
+                # case cannot ask for a policy by name.
+                if _is_grid_view(X_tr):
+                    if model is None:
+                        X_tr_c = view_for_consumer(X_tr, internal_evaluator)
+                        X_vl_c = view_for_consumer(X_vl, internal_evaluator)
+                    else:
+                        X_tr_c, X_vl_c = X_tr, X_vl
+                else:
+                    X_tr_c = np.nan_to_num(np.clip(X_tr, -1e10, 1e10), nan=0.0)
+                    X_vl_c = np.nan_to_num(np.clip(X_vl, -1e10, 1e10), nan=0.0)
                 _fill_baselines[rep_name] = _evaluate_allocation(
                     X_tr_c, X_vl_c, train_labels, val_labels,
                     model=model, metric_fn=metric_fn,
@@ -6672,6 +7315,11 @@ def create_hybrid(base_reps, labels,
                     internal_evaluator=internal_evaluator,
                     objective=objective, is_clf=is_clf,
                     groups_val=groups_val,
+                    # The split key, for per-series and per-time-step input
+                    # only: on a vector run this fit is handed exactly what it
+                    # was handed before. Same gate as the two allocators.
+                    groups_train=(groups_train_internal
+                                  if input_kind != INPUT_KIND_VECTOR else None),
                 )
 
         # Walk reps best-first, fill with their top unselected features

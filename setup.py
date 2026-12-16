@@ -142,11 +142,29 @@ setup(
         # Feature importance / interpretability
         "interpret": [
             "shap>=0.42.0",
-            "captum>=0.6.0",
+            # captum 0.8.0 deletes every layer's LRP rule after each
+            # LRP.attribute call, so the LRP code of the per-series importance
+            # methods sets the rules again before every batch. Every
+            # importance measurement of that work was made on 0.8.0, and 0.7.0
+            # has never been run with it, so 0.8.0 is the floor.
+            "captum>=0.8.0",
             "lime>=0.2.0",
             "boruta>=0.3.0",
             "xgboost>=1.5.0",
             "lightgbm>=3.0.0",
+        ],
+
+        # Per-series and per-time-step input (samples x time steps x features):
+        # aeon for QUANT, catch22, the TSFresh wrapper and the Signature
+        # transform, tsai for the networks the importance methods are measured
+        # on, tsfresh for the comprehensive feature set. Versions are the ones
+        # installed on the Mac, where the per-series and per-time-step code was
+        # written and measured. NUMBA_DISABLE_CUDA=1 must be set before
+        # tsfresh is imported (setup.sh exports it).
+        "timeseries": [
+            "aeon>=1.3.0,<2",
+            "tsai>=0.4.0,<0.5",
+            "tsfresh>=0.21.2,<0.22",
         ],
 
         # =================================================================

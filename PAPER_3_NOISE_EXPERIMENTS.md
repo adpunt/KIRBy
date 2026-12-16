@@ -769,8 +769,10 @@ written here with the reason.
 - Similar, in order: the same training set; cleaned scores within the DNN's spread between fits
   (about 0.002 RMSE on QM9, 0.362 against 0.364); for detectors, at least 90 per cent of the same
   molecules flagged at one share. Starting value. Which of two similar entries stays is hers.
-- Her definition of worked is unchanged; these two tests are for cutting only. (Asked, not yet
-  answered: whether an entry that raised the top once can still be cut.)
+- Her definition of worked is unchanged; these two tests are for cutting only. An entry that
+  raised the top score once can still be cut, and every recommendation to cut such an entry says
+  so beside it (Adelaide, 2026-12-16: "it can be cut but it should be flagged. I'm making the final
+  cut decisions not a script. the script is making recommendations").
 
 Cuts made (2026-12-14, on the old results, one item at a time):
 - **conformal_bh, all six settings (n44 flag detector), cut.** Her words: "sure cut them all".

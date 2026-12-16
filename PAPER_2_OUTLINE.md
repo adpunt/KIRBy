@@ -84,6 +84,50 @@ drawing features from several views or not.
   the dataset's own metric, per fold with the spread across folds. This is what justifies searching
   the five allocation methods rather than fixing one. Decided 2026-11-01, in place of c31
   and c32. Source: the per-fold searches, namespace `ocv<n>f<i>s42`.
+- **What justifies the search space the runs use.** Each dataset was searched three ways on
+  the same folds: the complete space with no pruning (full), the complete space with the
+  calibrated pruning schedule (pruned), and the engine's reduced lists (fast). Fast holds one
+  importance method of the three and two representation counts of the four; pruned holds all
+  of them and deletes losing values after the search's own inner folds 0 and 1. Measured on
+  fold 0, 15 datasets, 2 downstream models and 8 budgets each. ⛔ PROVISIONAL NUMBERS. Every
+  value below was read on 2026-12-15 out of the papers run while it was still going
+  (`run_2026_11_03`), from fold 0 only and from the 15 datasets that had finished all three
+  searches by then. It is here to show the shape of the comparison, not as the paper's table.
+  The paper's table is rebuilt from the finished run over all five folds and every dataset,
+  and no number below is quoted until that happens. Compute is the summed fit time
+  of every configuration the fold evaluated, as a percentage of full's. The drop is the mean
+  shortfall against full's best score at the same model and budget, as a percentage of full's
+  mean best score on that dataset, so a positive number is worse than full in every metric.
+  One row is one dataset.
+
+  | dataset | metric | best single representation | full best | full compute, h | fast compute | fast drop | fast keeps | pruned compute | pruned drop | pruned keeps |
+  |---|---|---|---|---|---|---|---|---|---|---|
+  | abagym_Ang2 | spearman | 0.6282 saprot | 0.7496 | 4.89 | 4% | 12.2% | 31% | 70% | 0.0% | 100% |
+  | abagym_EGFR | spearman | 0.3866 mutation_features | 0.3810 | 3.61 | 7% | 8.6% | full loses to the rep | 60% | 0.6% | full loses to the rep |
+  | abcov_kd | spearman | 0.3839 abroberta | 0.5252 | 1.11 | 11% | 9.2% | 81% | 68% | 0.0% | 100% |
+  | adme_hlm | rmse | 0.4719 pdv | 0.4368 | 17.06 | 5% | 0.8% | 100% | 75% | 0.0% | 100% |
+  | cdr_flexibility_h3 | auc | 0.6825 esm2_concat | 0.7325 | 1.49 | 9% | 9.1% | below the rep | 72% | 0.0% | 100% |
+  | cdr_flexibility_l3 | auc | 0.8064 ablang2 | 0.8601 | 1.06 | 14% | 2.7% | 69% | 54% | 0.0% | 100% |
+  | chembl_qsar_fxa | rmse | 0.9016 ecfp4 | 0.9066 | 14.43 | not comparable | 2.4% | full loses to the rep | not comparable | 0.0% | full loses to the rep |
+  | chembl_qsar_mpro | rmse | 0.6352 mhg_gnn | 0.6069 | 10.12 | 11% | 1.0% | 93% | 98% | 0.0% | 93% |
+  | ddg_combined | spearman | 0.3139 esm2_wt_delta | 0.4434 | 1.41 | 7% | 26.5% | 62% | 78% | 0.2% | 100% |
+  | ginkgo_acsins | spearman | 0.5076 igt5 | 0.5809 | 1.41 | 6% | 2.3% | 100% | 52% | 0.1% | 100% |
+  | ginkgo_colloidal | spearman | 0.4658 prot_t5 | 0.4682 | 0.83 | 6% | 11.6% | below the rep | 63% | 0.7% | below the rep |
+  | ginkgo_hic | spearman | 0.5550 esm2_concat | 0.6066 | 1.11 | 5% | 8.1% | 39% | 59% | 0.0% | 100% |
+  | ginkgo_titer | spearman | 0.3154 igt5 | 0.4159 | 1.18 | 8% | 15.7% | 47% | 59% | 0.5% | 100% |
+  | herg_ki | rmse | 0.5918 mhg_gnn | 0.5614 | 9.17 | 4% | 2.0% | 101% | 78% | 0.0% | 100% |
+  | humanness_therapeutic | auc | 0.9693 antiberty_cdr | 0.9781 | 3.01 | 8% | 0.2% | 81% | 66% | 0.0% | 100% |
+
+  The sentence the table supports: pruned returns full's own winning configuration -- the same
+  importance method, allocation method, internal evaluator and representation count -- in 222
+  of the 240 dataset, model and budget cells, for roughly two thirds of full's compute, and
+  where it differs the shortfall never exceeds 0.7 per cent. Fast returns a different
+  configuration in almost every cell, because its single importance method is lightgbm_gain
+  and full's winner is deeplift or treeshap in most cells, and its shortfall reaches 26.5 per
+  cent on ddg_combined. Of the 18 cells where pruned and full differ, 14 are at budget 500 or
+  above, which is past the schedule's tail drop at budget 100. chembl_qsar_fxa's compute is
+  marked not comparable because full's fold-0 distance search stored 1,080 configurations of
+  1,800 and ran no similarity search, so the two searches summed different work. "Keeps" is each search's gain over the best single representation as a share of full's gain over it, so 100 per cent means the search bought the whole benefit the complete space found and a figure below zero means the search's best hybrid scored worse than one representation used alone. Separate from the search setting, on four of the 30 dataset and downstream-model pairs even the complete space does not pay on fold 0: abagym_EGFR with SVM, 0.3810 against the single representation's 0.3866 spearman; chembl_qsar_fxa with SVM, 0.9066 against 0.9016 RMSE; ginkgo_colloidal with SVM, ahead by 0.0024 spearman; and ginkgo_hic with the DNN, where fast falls below the single representation. That belongs in the results, not here.
 - The three levels of splitting, every split keeping groups whole.
 - How the budget is split, and that it is a maximum rather than a target.
 - What is not specific to molecules: no SMILES, fingerprint or scaffold anywhere in the
@@ -661,6 +705,25 @@ Headings state the finding. To be written from the inventory below.
 ## Experiments to run
 
 c01, c02, c03, c04, c06, c08, c09, c11, c16, c17, c18, c19, c21, c22, c23, c24, c33, opig_blueprint_transfer, opig_cgr_comparison (after the reaction screen), opig_generator_scoring_swap (tentative: in only if the four predictor feature sets separate), opig_modnet_feature_scores (needs c02 on the Matbench tasks first; server only), opig_scaffold_hybrid (flab_expression_koenig and the two Adams scans; flab_binding_koenig if it finishes), opig_shared_vectors_census (resume: the datasets after binding free energy, and the two faults), opig_shared_vectors_remedy (hERG Ki, Caco-2, LogD), opig_trastuzumab_enrichment (tentative: the zero-shot ranking only), s03 (held-out samples only), meta_learner_own_hybrids (the name says what it computes; Adelaide has not named it; `meta_f0` to `meta_f4` in the ledger's paper2 step, only on datasets she names in RUN_SETTINGS.json)
+
+## If the hybrid pretraining works — conditional, nothing assumed
+
+Added on her instruction, 2026-12-15. Her words: *"its a potential part of paper 2 - add a
+small section to the outline phrased if this works you need to add stuff. But do'nt assume it
+will"*. Nothing here is a result and nothing here is planned as a section yet.
+
+The experiment tests whether a network pretrained on a hybrid of fingerprints and descriptors
+beats published models pretrained on SMILES or graphs. It runs beside the paper2 step, after a
+search that excludes mordred.
+
+If it does beat them, this paper needs three things added that it does not have today.
+
+- A section describing what the network pretrains on and what it is trained to predict.
+- A comparison against the released checkpoints of the published pretrained models.
+- The published models retrained on the same molecules, which she placed last in the ledger
+  and only if there is time.
+
+If it does not beat them, nothing is added here.
 
 ## Experiments she dismissed
 

@@ -338,7 +338,15 @@ adme_hlm, adme_rlm, adme_mdr1 and qm9.
 unmeasured number that would settle it: how often mordred features survive a budget split
 when the budget is small.
 
-**8. The downstream models for the carried-weights scenarios.** Carried over, still open.
+**8. The downstream models for the carried-weights scenarios. DECIDED by her 2026-12-15:
+networks only.** Her words: *"don't include the non-weighted models"*. CatBoost and GP do not
+appear in scenarios 3 and 4, because neither has weights to carry. The DNN is the model that
+is pretrained, and the same DNN trained from scratch on her dataset is the floor it is
+compared against. A tabular transformer such as FT-Transformer, TabNet or VIME is the other
+candidate she accepted as fitting a fixed-width feature vector; a CNN or a sequence model is
+not, because the hybrid's features have no ordering.
+
+**Earlier notes.** Carried over, still open.
 
 **9. Whether both feature-carrying routes still hold. DECIDED by her 2026-12-15.** Her
 words: *"yes a stored choice is the correct way to do it"*. The features carry by applying
@@ -495,13 +503,24 @@ her standing rule records a local run as debug rather than a result. And these p
 datasets that include patient data, so they were not read past the structure above, and any
 use of them has to leave those datasets out.
 
-**15. What this experiment is called and where it sits** relative to Papers 2 and 3 and
+**15. Where it sits. DECIDED by her 2026-12-15: alongside paper2.** Her words: *"alongside
+paper 2"*. The pretraining step runs beside paper2 in `tests/experiments/papers/plan.py`,
+not after paper3. The mordred-free search of item 7 runs before it. The experiment still has
+no name from her, so it is called by what it computes until she names one.
+
+**Earlier notes.** relative to Papers 2 and 3 and
 Sam's paper. Carried over, still open.
 
 **16. Ask Sam** which datasets, encoders and pretrained models he is using. Standing item
 from the original brief, not yet done.
 
-**17. How a reasonable comparison is constructed at all.** Her words: *"how to design it
+**17. How a reasonable comparison is constructed. DECIDED by her 2026-12-15.** Her words:
+*"but at the end of the ledger if there's time"*. The main comparison uses each published
+model's released checkpoint as its authors trained it. Retraining those published models on
+her own 2,084,472 ChEMBL molecules is the fair-but-expensive version, and it goes last in the
+ledger, run only if time allows.
+
+**Earlier notes.** Her words: *"how to design it
 in a way where I can hopefuilly make a reasonable comparison to the parallels listed
 above"*. The constraint from section 3 is that no parallel can continue from a published
 checkpoint, so every parallel is a fresh network. That means the comparison is not
@@ -596,6 +615,200 @@ excluding it saves one sub-scenario rather than three. Third, sub-scenario 5 is 
 one where the hybrid is both the input and the target.
 
 ---
+
+## 9. The molecules, the server shape, and what the implementing chat must not do
+
+Written 2026-12-15 from her decisions of that day.
+
+### 9.1 The hard rule, before anything else
+
+**The molecules the network pretrains on are never the molecules of her eleven datasets.**
+Two of the six wired sets break this rule and are therefore out: `human_microsomes` is
+`adme_hlm` and `microsome_all` is `adme_hlm` plus `adme_rlm`, and those two are datasets the
+experiment predicts on. Pretraining on them trains on the test molecules.
+`multispecies_chembl` names the identical six species as `mammalian_chembl`, so it is the
+same set twice.
+
+A chat that pretrains on her own eleven datasets has produced nothing usable, and the error
+is only visible days later. This paragraph exists so that cannot happen quietly.
+
+### 9.2 What each parallel pretrains on
+
+Every published model she compares against pretrained on **unlabelled** molecules. Not one
+used a measured property. Counts, from the published sources, read 2026-12-15:
+
+| model | molecules | source |
+|---|---|---|
+| MoLFormer, paper | 1,100,000,000 | ZINC + PubChem |
+| MoLFormer, released checkpoint | about 100,000,000 | 10% of each |
+| ChemBERTa-77M | 77,000,000 | PubChem |
+| GROVER | 11,000,000 | ZINC15 + ChEMBL |
+| MolCLR | 10,000,000 | PubChem |
+| SELFormer | 2,084,472 | ChEMBL v30 |
+| GraphMVP | 50,000 | GEOM, five conformers each |
+
+Sources: MoLFormer `arxiv.org/pdf/2106.09553` and the IBM README; ChemBERTa-2
+`arxiv.org/abs/2209.01712`; GROVER `arxiv.org/pdf/2007.02835`; MolCLR
+`arxiv.org/pdf/2102.10056`; SELFormer `arxiv.org/pdf/2304.04662`; GraphMVP's 50,000 from its
+own README, read 2026-12-10.
+
+**DECIDED by her 2026-12-15.** Her words on the list below, after the ChemBERTa row was cut
+from 77,000,000 to 11,000,000: *"this looks good"*, and *"I'm okay with that cut"*. mordred is
+out of every row by her decision on item 7.
+
+| parallel | what the network predicts | molecules |
+|---|---|---|
+| GraphMVP | the 3D feature block against the 2D feature block | 50,000 |
+| SELFormer, MoLFormer, ChemBERT | the hidden features themselves | 2,084,472 |
+| her own | a measured ChEMBL activity | 2,084,472 |
+| GROVER | which of 85 functional groups are present | 11,000,000 |
+| ChemBERTa | 200 RDKit descriptors | 11,000,000 |
+
+**The ChemBERTa row does not reproduce ChemBERTa, and every write-up has to say so.**
+ChemBERTa was pretrained on 77,000,000 PubChem molecules. This experiment runs its objective,
+predicting 200 RDKit descriptors, on 11,000,000 molecules instead. Her decision of 2026-12-15:
+*"I'm okay with that cut, but then the documentation needs ot make CRYSGTAL CLEAR that the
+chemberta comparison (or whatever it is) is slightly flawed"*.
+
+Why the cut was taken: 77,000,000 molecules is 10 jobs of 7 days at 8 cores, which is exactly
+her whole limit for one pretraining, and 616 GB of storage against a quota that is not
+checked. At 11,000,000 molecules the same row is 2 jobs and 88 GB.
+
+What the flaw means when the numbers are read: a ChemBERTa parallel that loses may be losing
+because of the molecule count rather than the objective, and that cannot be told apart from
+this run. The MolCLR paper is the only evidence either way — it reported gains over supervised
+learning at 10,000 molecules, down from 10,000,000.
+
+Not wired, and needed before the GROVER and ChemBERTa rows can run: a ZINC15 download, which
+both now need at 11,000,000 molecules. An unlabelled set of molecules is also not wired; all
+six wired sets carry a measured ChEMBL activity.
+
+### 9.3 The server shape, measured and decided 2026-12-15
+
+Her words: *"I don't want more than 10 jobs per pretraining"*, and *"I can go up to 7 days"*.
+Every submit line in the repository uses 8 cores. So one pretraining has 10 jobs of 168 hours
+at 8 cores, which is 1,680 hours.
+
+Build cost on 8 cores, from the per-molecule times measured 2026-12-14. One row is one
+representation list; the column is hours per million molecules.
+
+| representation list | hours per million molecules |
+|---|---|
+| the whole list | 108 |
+| mordred alone, inside that 108 | 88 |
+| grover alone, inside that 108 | 13 |
+| the list with mordred removed | 20 |
+
+So mordred in the list caps a pretraining at about 19,000,000 molecules, and the ChemBERTa
+row at 77,000,000 molecules only fits with mordred removed. Storage at a 2,000-feature
+budget in float32: 17 GB at 2,084,472 molecules, 88 GB at 11,000,000, 616 GB at 77,000,000.
+The `/data/stat-ecr` quota is **not checked**, and 616 GB is the number at risk.
+
+### 9.4 One build serves every parallel on the same molecules
+
+Each representation is cached as one file per representation, keyed by a SHA-256 of the
+joined SMILES list, one row per molecule in that list's order. So the build belongs to the
+molecule set, not to the blueprint, and selecting features afterwards costs nothing.
+
+Consequence: all parallels on the 2,084,472 ChEMBL molecules share one build of 225 hours on
+8 cores, two jobs, not two jobs each. The three distinct molecule counts in §9.2 are three
+builds. Changing or reordering the molecule list rebuilds everything, so each list is fixed
+and written down before the first job runs.
+
+### 9.5 Item 18, after her correction of 2026-12-15
+
+Her words: *"the whole point of the parallels was that it had identical training to the
+existing pretrained models so I could accurately compare industry standards"*. So the
+comparison is internal: her network and the published models' released checkpoints are all
+scored on her eleven datasets with her scaffold folds. No published table is needed for it.
+
+Published numbers serve only as a check that her pipeline reproduces theirs, and two of her
+datasets allow that: MoleculeNet's Lipophilicity, which is 4,200 molecules and is **not** her
+logd of 5,028, and QM9, which MoLFormer published on directly.
+
+
+### 9.6 The order of operations, confirmed by her 2026-12-15
+
+Her words: *"pretraining-specific hybrid search -> take the best feature set and fix it ->
+pretrain -> (fine-tune) -> test"*.
+
+1. A hybrid search per dataset with mordred, `graph_kernel` and `dimenetpp` out of the
+   candidate list. Budgets are that dataset's existing list in
+   `tests/experiments/decided_grid.json`, narrowed from
+   `GENERAL_BUDGETS = [10, 25, 50, 100, 250, 500, 1000, 2000]`.
+2. Take the best-scoring blueprint from that search and fix it. It never changes again.
+3. Build that blueprint's features on the pretraining molecules, by applying its stored
+   representation-and-index pairs through `apply_feature_selection`.
+4. Pretrain the network on those features.
+5. Fine-tune on her dataset, for the scenarios that fine-tune.
+6. Test on her dataset with her scaffold folds.
+
+The budget is not chosen by the search out of nothing. `budgets` is a list passed in, and the
+search scores every value in it; the best-scoring configuration names one of them.
+
+### 9.7 The fraction of features hidden — three values run, decided 2026-12-15
+
+Her question was whether to try several, and the cost says yes. The fraction changes only the
+pretraining, not the feature build, and the build is shared, so each extra value costs one
+network's training. One network is 3.6 hours at 200 epochs, so three values across eleven
+datasets is 119 hours — inside a single 7-day job.
+
+Values to run, and where each comes from. One row is one published method; the column is the
+fraction of the input hidden.
+
+| method | fraction hidden |
+|---|---|
+| MoLFormer, SELFormer, ChemBERTa, ChemBERT, all on SMILES tokens | 0.15 |
+| SubTab, on tabular features | 0.20 |
+| VIME released code, on tabular features | 0.30 |
+| mask-and-recover comparison study 2026, on tabular features | 0.30 |
+| SCARF, on tabular features | 0.60 |
+| TabNet, on tabular features | 0.80 |
+
+Run 0.15, 0.30 and 0.60: the token-masking value, the tabular masking value, and SCARF's.
+SCARF's authors report performance stays stable across a range of rates, so this is not
+expected to be a knife edge, and that claim has not been checked on a hybrid input.
+
+Sources read 2026-12-15: VIME `github.com/jsyoon0823/VIME` and its NeurIPS supplement, SubTab
+`proceedings.neurips.cc/paper_files/paper/2021/file/9c8661befae6dbcd08304dbf4dcaf0db-Paper.pdf`,
+SCARF `arxiv.org/pdf/2106.15147`, the comparison study `arxiv.org/pdf/2608.24381`.
+
+### 9.8 Which datasets get a pretrained network — all eleven, decided 2026-12-15
+
+Her words: *"I mean it's a single training task for each, why not all?"*. One network per
+blueprint and one blueprint per dataset, so eleven networks: logd, caco2, herg_ki, herg_ic50,
+adme_hlm, adme_rlm, adme_mdr1, chembl_qsar_d2, chembl_qsar_fxa, chembl_qsar_mpro, qm9.
+
+
+### 9.9 Three more decided 2026-12-15
+
+**The GraphMVP parallel: two searches, one budget each.** Her words: *"can't I run a hybrid
+search where it selects a set number of 3d features (inputting only 3d reps/views/augmented
+features) and then a 2d search and use those together?"*. Yes, and it removes the problem
+rather than patching it. The published work projects both groups to a shared width of 300
+because its two groups differ in size. Two searches with the same budget give two groups of
+the same size by construction, so no projection is needed and no width has to be invented.
+
+The 3D-only search draws from `coulomb_matrix`, `usr`, `usrcat`, `pharmacophore3d`, `e3fp`,
+`tda`, `schnet`, `unimol` and `unimol_v2`. The 2D-only search draws from the rest of the
+list. `dimenetpp` is out by her decision on item 12.
+
+**ChemBERT is dropped.** Her word: *"drop it"*. Its published checkpoint ships with no
+training code, so there is no protocol to parallel. MoLFormer and SELFormer remain the
+hidden-features parallels.
+
+**How a hidden feature looks to the network: her version.** Her words: *"my version"*. Every
+hidden feature's slot holds 0, with a second 0/1 input per feature saying whether that feature
+was hidden. MoLFormer's split, where a tenth are left untouched and a tenth get a random
+value, is not used; the flag already tells the network what was hidden.
+
+### 9.10 The server has 189 GB free, measured by her 2026-12-15
+
+`df -h /data/stat-ecr` reports 10 TB total, 9.9 TB used, 189 GB free, 99% full. The largest
+molecule set in §9.2 needs 88 GB of features at a 2,000-feature budget, so it fits with about
+100 GB to spare. One further run fills the filesystem, so space has to be cleared before the
+first pretraining job.
+
 
 ## 5. What is missing before implementation, and the work that closes it
 

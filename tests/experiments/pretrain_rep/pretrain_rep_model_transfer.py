@@ -52,6 +52,9 @@ from experiments.pretrain_rep.pretrain_rep_experiment import (
     aggregate_fold_scores, extract_top_n_blueprints, blueprint_key,
 )
 from kirby.hybrid import create_hybrid, apply_feature_selection
+from kirby.stored_feature_choice import (
+    CHECKPOINT_KEY, feature_pairs, normalise_feature_pairs,
+)
 
 HIDDEN_SIZES = (256, 128, 64)
 
@@ -66,13 +69,22 @@ def _checkpoint_dir() -> Path:
 
 def pretrain_dnn_on_matrix(X, y, output_path, hidden_sizes=HIDDEN_SIZES,
                            dropout=0.2, epochs=200, batch_size=1024,
-                           lr=0.001, patience=30, seed=42, verbose=True):
+                           lr=0.001, patience=30, seed=42, verbose=True,
+                           feature_choice=None):
     """Pre-train a DNN on a precomputed feature matrix; write a checkpoint in
     the exact format `PretrainedDNNRegressor` expects.
 
     Mirrors `kirby.models.pretrain_chembl_dnn.pretrain_one_rep` but takes the
     feature matrix directly — here X is the KIRBy hybrid built on the PT
     corpus, not a named fingerprint.
+
+    feature_choice: which features X holds, as the `feature_info` dict the
+        hybrid rebuild produced or as (representation name, feature index)
+        pairs in the feature order of X. Written to the checkpoint under the
+        same key `kirby.models.pretrain_chembl_dnn` uses, so that loading the
+        checkpoint onto a different hybrid of the same width is refused.
+        Omitted, the checkpoint records its width and nothing else, and loading
+        it says so.
     """
     import torch
     import torch.nn as nn
@@ -156,6 +168,16 @@ def pretrain_dnn_on_matrix(X, y, output_path, hidden_sizes=HIDDEN_SIZES,
         'feat_mean': feat_scaler.mean_.tolist(),
         'feat_scale': feat_scaler.scale_.tolist(),
     }
+    if feature_choice is not None:
+        pairs = normalise_feature_pairs(
+            feature_choice, 'the features this pre-training was given')
+        if len(pairs) != X.shape[1]:
+            raise ValueError(
+                f"pretrain_dnn_on_matrix: the matrix is {X.shape[1]} features "
+                f"wide but feature_choice names {len(pairs)} features, so the "
+                f"checkpoint would record features the net was not trained "
+                f"on. Nothing is written.")
+        checkpoint[CHECKPOINT_KEY] = pairs
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     torch.save(checkpoint, output_path)
     if verbose:
@@ -258,7 +280,9 @@ def run(ft_data, pt_source, pt_task, config, output_dir,
         repr(blueprint_key(pt_bp)).encode()).hexdigest()[:10]
     ckpt = _checkpoint_dir() / f'{pt_source}__{pt_task or "default"}__{bp_hash}.pt'
     print(f"\n  Pre-training DNN on PT hybrid (epochs<= {epochs})")
-    pretrain_dnn_on_matrix(X_pt_hybrid, pt_labels, str(ckpt), epochs=epochs)
+    pt_pairs = feature_pairs(fi_pt)
+    pretrain_dnn_on_matrix(X_pt_hybrid, pt_labels, str(ckpt), epochs=epochs,
+                           feature_choice=pt_pairs)
 
     # ── Per-fold FT evaluation: transfer vs scratch, same representation ──
     print(f"\n  FT evaluation ({n_folds}-fold CV) — transfer vs scratch")
@@ -279,7 +303,8 @@ def run(ft_data, pt_source, pt_task, config, output_dir,
         try:
             m = PretrainedDNNRegressor(
                 hidden_sizes=HIDDEN_SIZES, pretrained_path=str(ckpt),
-                finetune_lr=finetune_lr, freeze_layers=0, epochs=epochs)
+                finetune_lr=finetune_lr, freeze_layers=0, epochs=epochs,
+                feature_choice=pt_pairs)
             m.fit(X_tr, y_tr)
             scores['transfer'].append(float(metric_fn(y_va, m.predict(X_va))))
         except Exception as e:

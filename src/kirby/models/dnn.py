@@ -10,6 +10,8 @@ Template from src/kirby/finetuning/molecular_3d.py and qsar_qm_models.
 import numpy as np
 from sklearn.base import BaseEstimator, RegressorMixin, ClassifierMixin
 
+from ._es_split import INPUT_KIND_PER_TIME_STEP, INPUT_KIND_VECTOR
+
 
 _GROUPS_WARNED = False
 
@@ -33,6 +35,20 @@ def _pick_device():
     if mps is not None and mps.is_available():
         return torch.device('mps')
     return torch.device('cpu')
+
+
+def _model_device(net):
+    """The device a fitted network's parameters are on.
+
+    predict() needs it: a network fitted on a GPU is still on that GPU, and a
+    tensor handed to it has to be on the same device. Falls back to
+    _pick_device() for a network with no parameters, which nothing here builds.
+    """
+    for param in net.parameters():
+        return param.device
+    for buf in net.buffers():
+        return buf.device
+    return _pick_device()
 
 
 def _apply_sample_weight(X, y, groups, sample_weight, model_name):
@@ -94,11 +110,19 @@ class DNNRegressor(BaseEstimator, RegressorMixin):
 
     def __init__(self, hidden_sizes=(256, 128, 64), dropout=0.2, lr=0.001,
                  epochs=200, batch_size=256, patience=20, random_state=42,
-                 loss='mse', huber_delta=1.0):
+                 loss='mse', huber_delta=1.0,
+                 input_kind=INPUT_KIND_VECTOR, label_horizon=None):
         # loss='huber' was added 2026-09-24 for n33 (robust losses under label
         # noise). huber_delta is in LABEL units; fit() divides it by the label
         # SD because the network trains on z-normalised labels. With the
         # default loss='mse' the training loop is the one it always was.
+        #
+        # input_kind and label_horizon were added 2026-12-16 for per-time-step
+        # input. fit() is handed X, y and groups and nothing else, so the kind
+        # of input and the dataset's label horizon in periods reach the
+        # early-stopping carve as settings of the model. Their defaults are
+        # vector input and no horizon, which is the carve this model has always
+        # made.
         self.hidden_sizes = hidden_sizes
         self.dropout = dropout
         self.lr = lr
@@ -108,6 +132,8 @@ class DNNRegressor(BaseEstimator, RegressorMixin):
         self.random_state = random_state
         self.loss = loss
         self.huber_delta = huber_delta
+        self.input_kind = input_kind
+        self.label_horizon = label_horizon
 
     def _build_net(self, input_dim):
         import torch.nn as nn
@@ -148,8 +174,20 @@ class DNNRegressor(BaseEstimator, RegressorMixin):
         # 80/20 holdout for early stopping. Use group-aware split when groups
         # are provided so the internal ES holdout does not leak scaffolds from
         # the outer CV's train fold into its ES validation.
+        #
+        # On per-time-step input the holdout is the last 20% of the ordered
+        # periods, with the label-horizon gap, instead (her decision of
+        # 2026-12-14 on the splits inside training: "yes walk forward"). The
+        # two carves below are untouched, so vector and per-series input split
+        # exactly as before.
         n = len(y)
-        if groups is not None:
+        if self.input_kind == INPUT_KIND_PER_TIME_STEP:
+            from ._es_split import early_stopping_split
+            train_idx, ho_idx = early_stopping_split(
+                y_norm, groups, rng, 'DNNRegressor',
+                input_kind=self.input_kind,
+                label_horizon=self.label_horizon)
+        elif groups is not None:
             from sklearn.model_selection import GroupShuffleSplit
             groups_arr = np.asarray(groups)
             if len(groups_arr) != n:
@@ -269,8 +307,17 @@ class DNNRegressor(BaseEstimator, RegressorMixin):
         import torch
         X = np.asarray(X, dtype=np.float32)
         self.model_.eval()
+        # The network stays on the device fit() put it on (load_state_dict
+        # copies into the parameters in place and does not move them), so the
+        # input is sent to the network's own device and the prediction is
+        # brought back. Before 2026-12-16 the input was a CPU tensor whatever
+        # the network's device was, so every predict on a machine with a GPU
+        # raised RuntimeError. On CPU both calls return the tensor unchanged,
+        # so a CPU run is the run it always was.
+        device = _model_device(self.model_)
         with torch.no_grad():
-            pred = self.model_(torch.from_numpy(X)).squeeze(-1).numpy()
+            pred = self.model_(torch.from_numpy(X).to(device)
+                               ).squeeze(-1).cpu().numpy()
         pred = pred * self.y_std_ + self.y_mean_
         # CAP (2026-10-08, Adelaide): predictions are clipped to the range of
         # the training labels. Before this, one adme_hlm molecule (row 824:
@@ -295,7 +342,8 @@ class DNNClassifier(BaseEstimator, ClassifierMixin):
     """
 
     def __init__(self, hidden_sizes=(256, 128, 64), dropout=0.2, lr=0.001,
-                 epochs=200, batch_size=256, patience=20, random_state=42):
+                 epochs=200, batch_size=256, patience=20, random_state=42,
+                 input_kind=INPUT_KIND_VECTOR, label_horizon=None):
         self.hidden_sizes = hidden_sizes
         self.dropout = dropout
         self.lr = lr
@@ -303,6 +351,13 @@ class DNNClassifier(BaseEstimator, ClassifierMixin):
         self.batch_size = batch_size
         self.patience = patience
         self.random_state = random_state
+        # Added 2026-12-16 for per-time-step input, as on DNNRegressor: the
+        # kind of input and the dataset's label horizon in periods reach the
+        # early-stopping carve as settings of the model, because fit() is
+        # handed X, y and groups and nothing else. The defaults are vector
+        # input and no horizon, the carve this model has always made.
+        self.input_kind = input_kind
+        self.label_horizon = label_horizon
 
     def _build_net(self, input_dim, n_classes):
         import torch.nn as nn
@@ -338,9 +393,13 @@ class DNNClassifier(BaseEstimator, ClassifierMixin):
         label_map = {c: i for i, c in enumerate(self.classes_)}
         y_mapped = np.array([label_map[c] for c in y], dtype=np.int64)
 
-        # 80/20 holdout for early stopping, group-disjoint when groups are given.
+        # 80/20 holdout for early stopping, group-disjoint when groups are
+        # given, and walk-forward over the periods on per-time-step input (her
+        # decision of 2026-12-14: "yes walk forward").
         train_idx, ho_idx = early_stopping_split(
-            y_mapped, groups, rng, 'DNNClassifier')
+            y_mapped, groups, rng, 'DNNClassifier',
+            input_kind=self.input_kind,
+            label_horizon=self.label_horizon)
 
         X_train = torch.from_numpy(X[train_idx])
         y_train = torch.from_numpy(y_mapped[train_idx])
@@ -432,7 +491,13 @@ class DNNClassifier(BaseEstimator, ClassifierMixin):
         import torch
         X = np.asarray(X, dtype=np.float32)
         self.model_.eval()
+        # Same device fix as DNNRegressor.predict: the input goes to the
+        # network's own device and the probabilities come back to the CPU.
+        # Before 2026-12-16 a CPU tensor was handed to a network that fit() may
+        # have put on a GPU, which raised RuntimeError there; on CPU nothing
+        # changes.
+        device = _model_device(self.model_)
         with torch.no_grad():
-            logits = self.model_(torch.from_numpy(X))
-            proba = torch.softmax(logits, dim=1).numpy()
+            logits = self.model_(torch.from_numpy(X).to(device))
+            proba = torch.softmax(logits, dim=1).cpu().numpy()
         return proba

@@ -103,6 +103,97 @@ calibration molecule at a 20% calibration share. Its scores equalled the untreat
 caco2, herg_ki, logd and qm9. **Open: n45 still grades it.** She has not said whether it leaves
 n45 too.
 
+## Item 1, decided 2026-12-16: every search runs pruned
+
+Her sentence: "yea I need pruned".
+
+What to set. `experiments_search` in `RUN_SETTINGS.json` becomes `pruned`, so the Paper 2 and
+Paper 3 steps read the `<cache_dir>_pruned` store. The searches that run inside the two noise
+experiments -- the clean-versus-noisy hybrid experiment and the clean-before-search experiment
+-- also run the complete space with the calibrated pruning schedule. Today they run neither
+switch, so `search_space_mode()` falls back to `'decided'`, which is the per-dataset grid in
+`decided_grid.json` with pruning off. Her words on that fallback, 2026-12-15: "well this was a
+quick patch for the thesis NOT the papers". The two switches are `KIRBY_SEARCH_SPACE=full` and
+`KIRBY_SEARCH_PRUNING=calibrated`, and only the search steps set them today, so the noise steps
+need them set as well.
+
+What decided it, measured on fold 0 of `run_2026_11_03`, 15 datasets that had finished all
+three searches, two downstream models and eight budgets each:
+
+- Pruned returns full's own winning configuration -- same importance method, allocation method,
+  internal evaluator and representation count -- in 222 of the 240 cells, for 52 to 98 per cent
+  of full's compute.
+- Pruned keeps the whole gain over the best single representation in 26 of 30 dataset and
+  downstream-model pairs.
+- Fast costs 4 to 14 per cent of full but carries one importance method of three
+  (`lightgbm_gain`) and two representation counts of four, so its winner differs from full's in
+  almost every cell. On three pairs its best hybrid scores below one representation used alone.
+
+The numbers themselves are in `PAPER_2_OUTLINE.md`, in the Methods bullet that justifies the
+search space.
+
+### The table in PAPER_2_OUTLINE.md is provisional and must be rebuilt
+
+Every number in that table was read out of the papers run while it was still going: fold 0
+only, and only the datasets that had finished all three searches by 2026-12-15. It is there to
+show the shape of the comparison. The paper's table is rebuilt from the finished run, over all
+five folds and every dataset, and no number in it is quoted until that happens.
+
+Rebuilding it needs three reads of the finished run, all of which exist as commands in the
+2026-12-16 chat: per-unit hours from `<run>/ledger.json`; per-configuration compute and best
+score from `<cache>_<search>/result_db/<dataset>__ocv5f<fold>s42.db`, table `results`, column
+`time_seconds` and `score_mean`; and the best single representation from
+`<cache>_<search>/baselines/*.pkl`, payload key `score`.
+
+So all three searches have to keep running on every Paper 2 dataset until the run finishes,
+whatever `experiments_search` is set to. Setting it to `pruned` selects which store the
+experiments read; it does not stop the fast and full searches, and they must not be stopped,
+because the comparison the Methods bullet makes needs all three.
+
+One thing the decision still waits on: how many searches run inside the noise experiments. At
+16 searches per arm per fold, pruned is roughly 280 hours per dataset against fast's 29.
+
+## Experiments that span several datasets: copy the thesis ledger (decided 2026-12-16)
+
+Her words: "the thesis ledger is old - I have since changed the code. The results aren't to be
+published BUT The ledger itself, to my knowledge, worked quite well ... But the structure of the
+ledger sohuld be roughly copied - just running the proper set of expeirments, defined in the
+outline."
+
+The thesis ledger is `tests/experiments/orchestrate/plan.py`. It already runs experiments that
+read several datasets, through two functions the experiments ledger
+(`tests/experiments/papers/plan.py`) does not have:
+
+- `build_cross_rows`. Each row it makes is named for the experiment, not a dataset:
+  `cross:s09`, `cross:c03`, `cross:c14`. The row carries `'dataset'` set to the experiment's own
+  name, `'datasets'` set to the list it reads, `'priority': 600` so it is claimed after the
+  per-dataset rows, and `after=[(d, stage) for d in dss]`, so it waits until every dataset it
+  reads has finished that stage.
+- `opig_table`. It reads each OPIG script's name, memory class, command and dataset list out of
+  `OPIG_JOBS` in `tests/slurm_scripts/submit_everything.sh` and makes one `opig:<name>` row per
+  script.
+
+Two more places in the thesis ledger know these rows are not datasets, and both need the same
+treatment: `mem_class` and `dataset_info` branch on a name beginning `opig:` or `cross:`, and
+`runner.py` sends a `cross` row to `runbook/cross_one.sh` and an `opig` row to
+`runbook/opig_one.sh`.
+
+What the experiments ledger has to end up running is her outline's list, not the thesis ledger's.
+For Paper 3 that is the nine in the "Experiments to run" section of `PAPER_3_OUTLINE.md`:
+`opig_activity_cliff_qsar`, `s01`, `s02`, `s05`, `s08`, `s09`, `s10`,
+`opig_moleculeace_cliff_check`, and the hybrid comparison across the ten metrics
+(`tests/experiments/cliffs/hybrid_metric_scores.py`). Five have units today: `s01`, `s02`, `s05`,
+`s08`, `s10`. The other four get them by this copy. `s09` runs on one dataset at a time in the
+thesis ledger's own terms but is a `cross:` row there because it reads every dataset's results.
+
+Her outline also names the two changes `s09` needs before it can read anything: `s04` and `s06`
+are not in this paper, so its inputs from them become optional rather than required, and `s02`'s
+change of which single representation it reports has to land first.
+
+Her standing rule over all of this, 2026-12-16: "many experiments were cut - if they're not
+mentioned in the outline DO NOT run them." Where the code and the outline disagree, the outline is
+right.
+
 ## The differences between the outline and the code
 
 Found 2026-12-15 by reading `PAPER_3_OUTLINE.md` and `tests/experiments/papers/plan.py`. The

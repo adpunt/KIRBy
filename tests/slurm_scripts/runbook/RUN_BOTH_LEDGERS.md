@@ -3,7 +3,7 @@
 There are two ledgers, and each has its own jobs, progress table and run folder:
 
 - **Screening sweep (`screen/`)**: scores each candidate dataset's views under its models. Its jobs are named `ks`.
-- **Papers 2 and 3 (`papers/`)**: builds representations, runs the three searches, then runs the experiments. Its jobs are named `kp`.
+- **Papers 2 and 3 (`papers/`)**: builds representations, runs the four searches, then runs the experiments. Its jobs are named `kp`.
 
 Every job or interactive session does the same thing: it takes the next dataset with work,
 runs its units one at a time and records each one in the ledger. Queued jobs and interactive
@@ -161,13 +161,17 @@ Representation builds always run. Every later step is closed until you open it, 
 step never starts. A queued job ends when nothing is left that it may run, so open a step before
 queueing jobs for it. Opening a step does not need a restart: running jobs see it at their next claim.
 
-Open the three searches. A dataset still waits until its representations have built without failure.
+Open the searches. A dataset still waits until its representations have built without failure.
+The fourth search, `search_reps_excluded`, runs the full search space with no pruning
+(Adelaide, 2026-12-16), the same two values `search_full` runs, so the only difference between the
+two searches is the three representations left out of its candidate list.
 ```
 python - <<'EOF'
 import json, pathlib
 p = pathlib.Path(open('tests/results/CURRENT_PAPERS').read().strip()) / 'RUN_SETTINGS.json'
 s = json.loads(p.read_text())
-s['open'].update(search_pruned=True, search_fast=True, search_full=True)
+s['open'].update(search_pruned=True, search_fast=True, search_full=True,
+                 search_reps_excluded=True)
 p.write_text(json.dumps(s, indent=1))
 print(s['open'])
 EOF
@@ -227,8 +231,29 @@ Papers 2 and 3:
 ```
 python tests/experiments/papers/ledger.py reset DATASET UNIT
 ```
-A search unit such as `search_f2` is in all three search steps, and this resets it in all three.
-To reset it in one step only, add `--stage search_pruned`, `--stage search_fast` or `--stage search_full`.
+A search unit such as `search_f2` is in all four search steps, and this resets it in all four.
+To reset it in one step only, add `--stage search_pruned`, `--stage search_fast`,
+`--stage search_full` or `--stage search_reps_excluded`.
+
+## Papers 2 and 3 only: open the pretraining step
+The `pretraining` step beside paper2 runs one unit per outer fold: that fold's blueprint from
+`search_reps_excluded`, the same features built on the pretraining molecules, one DNN pretrained
+per fraction of features hidden, and two held-out scores. Opening the step is not enough: each unit
+is held while `pretraining.objective` or `pretraining.molecule_list` is null. Replace OBJECTIVE
+with `chembl_activity`, `rdkit_descriptors`, `rdkit_functional_groups` or `hidden_features`, and
+PATH with the molecule list written by `scripts/build_pretraining_molecule_list.py`. Details are in
+`PAPERS.md`.
+```
+python - <<'EOF'
+import json, pathlib
+p = pathlib.Path(open('tests/results/CURRENT_PAPERS').read().strip()) / 'RUN_SETTINGS.json'
+s = json.loads(p.read_text())
+s['pretraining'].update(objective='OBJECTIVE', molecule_list='PATH')
+s['open'].update(pretraining=True)
+p.write_text(json.dumps(s, indent=1))
+print(s['pretraining'], s['open'])
+EOF
+```
 
 ## Papers 2 and 3 only: other commands
 Start the run. This was done once, on the login node, for run_2026_11_03:

@@ -148,13 +148,23 @@ def detect_input_kind(view, labels) -> str:
 
 
 def check_input_kind(input_kind: str, base_reps, labels,
-                     where: str = 'find_best_hybrid') -> None:
+                     where: str = 'find_best_hybrid',
+                     tabular_transformation: bool = False) -> None:
     """Raise when the recorded kind of input and the arrays disagree.
 
     What it can tell apart, and nothing more: a 2-D view under a grid kind, a
     3-D view under 'vector', and per-time-step labels under 'per_series'. It
     cannot tell per_series from per_time_step once the per-time-step loader has
     windowed the panel — see detect_input_kind. Per view, as the brief asks.
+
+    `tabular_transformation` turns the 2-D-under-a-grid-kind check off, and
+    nothing else. With the flag on, every row of her transformation table IS a
+    2-D view of per-series or per-time-step samples, and `input_kind` goes on
+    carrying the walk-forward folds and the label-horizon gap to the splitter
+    (brief section 5). nested_cv_evaluate builds those views on each outer fold
+    and hands them to the inner search with the kind unchanged, so without this
+    argument every S->V and T->V inner search raised "view 'quant' is 2-D" and
+    no hybrid was ever built.
     """
     if input_kind not in INPUT_KINDS:
         raise ValueError(
@@ -167,6 +177,8 @@ def check_input_kind(input_kind: str, base_reps, labels,
                 f"{where}: input_kind='vector' but view {name!r} has "
                 f"{int(getattr(view, 'ndim', None) or np.ndim(view))} axes "
                 f"(shape {tuple(view.shape)}). A vector view is 2-D.")
+        if tabular_transformation and found == INPUT_KIND_VECTOR:
+            continue
         if input_kind != INPUT_KIND_VECTOR and found == INPUT_KIND_VECTOR:
             raise ValueError(
                 f"{where}: input_kind={input_kind!r} but view {name!r} is 2-D "
@@ -177,6 +189,38 @@ def check_input_kind(input_kind: str, base_reps, labels,
         raise ValueError(
             f"{where}: input_kind='per_series' but the labels have 2 axes "
             f"(one label at every time step). That is per_time_step input.")
+
+
+# Her five values for the result store's own input-kind column, 2026-12-14:
+# "A field in the result store for the input kind (V, S, S->V, T, T->V): yes".
+# They fold the transformation flag into the kind, which the three code values
+# do not: 'per_series' with the flag on and with it off are two different
+# searches over the same samples and must keep their own rows.
+RESULT_INPUT_KIND_TOKENS = {
+    (INPUT_KIND_VECTOR, False): 'V',
+    (INPUT_KIND_VECTOR, True): 'V',
+    (INPUT_KIND_PER_SERIES, False): 'S',
+    (INPUT_KIND_PER_SERIES, True): 'S->V',
+    (INPUT_KIND_PER_TIME_STEP, False): 'T',
+    (INPUT_KIND_PER_TIME_STEP, True): 'T->V',
+}
+
+
+def result_input_kind_token(input_kind: str,
+                            tabular_transformation: bool = False) -> str:
+    """One of her five result-store values for the kind of input.
+
+    'V' for vector input WITH THE FLAG ON TOO: the flag turns per-series or
+    per-time-step input into vector input, and a run that was vector input to
+    begin with has nothing to transform, so 'V' is the whole of its story and a
+    vector row stays byte-identical to what it was before this column existed.
+    """
+    try:
+        return RESULT_INPUT_KIND_TOKENS[(input_kind,
+                                         bool(tabular_transformation))]
+    except KeyError:
+        raise ValueError(
+            f"input_kind={input_kind!r}. One of {INPUT_KINDS}.") from None
 
 
 # =============================================================================
@@ -621,7 +665,22 @@ def _noisy_held_out(train_labels, rows, train_idx):
 
 
 def _hash_array(arr: np.ndarray) -> int:
-    """Content hash of a numpy array. SHA1 of tobytes + shape + dtype."""
+    """Content hash of a numpy array. SHA1 of tobytes + shape + dtype.
+
+    A view that names its own content answers with
+    `kirby_identity_bytes()` instead: a lazy per-time-step `WindowedView` holds
+    the panel plus one entity and time step per sample, and
+    `np.ascontiguousarray` on it would build every window it stands for --
+    13.5 GiB on FI-2010, for a cache key. Its own bytes name the panel, the
+    window rule, N, the dtype, the shape, each sample's entity and time step and
+    which features the view holds, so two views whose windows hold the same
+    numbers still hash alike.
+    """
+    own = getattr(arr, 'kirby_identity_bytes', None)
+    if callable(own):
+        h = hashlib.sha1()
+        h.update(own())
+        return int.from_bytes(h.digest()[:8], 'big', signed=False)
     h = hashlib.sha1()
     h.update(str(arr.shape).encode())
     h.update(str(arr.dtype).encode())
@@ -712,6 +771,45 @@ def _is_precompute_tier(tier: Optional[str]) -> bool:
     return root in _PRECOMPUTE_TIER_ROOTS
 
 
+# ONE map from a downstream model to the internal evaluator that matches it.
+# `_evaluators_for_model` inside _run_search and `_expected_config_count` below
+# both read it, so the expected configuration count cannot drift from the
+# configurations the search runs. Before 2026-12-16 the count appended the model
+# name unconditionally while the search looked it up in a map of 14 names, so
+# every model missing from the map made the count one too high.
+#
+# A name missing from this map gets NO matched evaluator, in silence: the .get
+# returns None, the `if` falls through, and the model is scored by the explicit
+# evaluators alone -- or by ['rf'] alone when that list is empty.
+_MATCH_MAP: Dict[str, str] = {
+    'rf': 'rf', 'lightgbm': 'lightgbm', 'xgboost': 'xgboost',
+    'mlp': 'mlp', 'svm': 'svm', 'gp': 'gp',
+    'knn': 'knn', 'catboost': 'catboost', 'dnn': 'dnn', 'cnn': 'cnn',
+    'bnn': 'bnn', 'ngboost': 'ngboost',
+    'dnn_small': 'dnn_small', 'dnn_wide': 'dnn_wide',
+}
+
+
+def _matched_evaluator_name(model_name) -> Optional[str]:
+    """The internal evaluator that matches one downstream model, or None.
+
+    The four per-series and per-time-step placeholder models are added from
+    `kirby.models.ts_defaults.MATCH_MAP_ADDITIONS`, which keys each of their
+    names to itself, because "the same pair is the downstream models and the
+    internal evaluators". Taking the names from there and not from a second
+    hand-written list is what keeps all four present: this map held 'quant',
+    'fcn' and 'lstm' and not 'lightgbm_per_time_step', so the one per-time-step
+    tree model was scored by no matched evaluator.
+    """
+    matched = _MATCH_MAP.get(model_name)
+    if matched is None:
+        try:
+            matched = _ts_models().MATCH_MAP_ADDITIONS.get(model_name)
+        except Exception:
+            matched = None
+    return matched
+
+
 def _expected_config_count(base_reps, models, evaluators, allocation_methods,
                            importance_methods, budgets, rep_counts) -> int:
     """Configurations this grid will evaluate.
@@ -728,8 +826,12 @@ def _expected_config_count(base_reps, models, evaluators, allocation_methods,
     pairs = 0
     for m in (models or {}):
         evs = list(explicit)
-        if use_matched and m not in evs:
-            evs.append(m)
+        if use_matched:
+            # The same rule _run_search applies, read from the same map: a
+            # model with no matched evaluator adds nothing.
+            matched = _matched_evaluator_name(m)
+            if matched is not None and matched not in evs:
+                evs.append(matched)
         pairs += max(1, len(evs))
     counts = {None if (c is None or (n_pool and c >= n_pool)) else c
               for c in (rep_counts or [None])}
@@ -1520,15 +1622,33 @@ def _fit_model(m, X, y, groups=None):
 
 
 def _impute_nan(X_train, X_val):
-    """Impute NaN with training median, drop all-NaN columns, clip inf.
+    """Impute NaN with training median, drop all-missing features, clip inf.
 
     Training median is computed from X_train and applied to both
     X_train and X_val (no leakage from val into imputation).
-    Columns that are entirely NaN in training are dropped from both.
+    Features that are entirely NaN in training are dropped from both.
+
+    THE FEATURE AXIS IS THE LAST ONE, on a 2-D view and on a 3-D view alike.
+    A per-series or per-time-step view is (samples, time steps, features), so
+    a feature is all-missing only when every (sample, time step) entry of it is
+    NaN, and dropping it takes a slice of the last axis. Before 2026-12-16 both
+    steps read axis 0 and then indexed `X[:, keep]`, which on 3-D gave a
+    (time steps, features) mask and an index over axes 1 and 2 together: a
+    (2, 3, 4) input came back (2, 9), had_imputation True and nothing raised.
+    On 2-D, axis 0 is every axis but the last and `X[..., keep]` is `X[:, keep]`,
+    so every vector number is bit for bit what it was.
+
+    One mask, computed on the training view only, applied to X_train and X_val
+    together, so the two keep the same feature numbering and an importance
+    array measured on X_train is the width of X_val's features. The mask is
+    this fold's: a feature all-missing in one fold's training rows and present
+    in another's leaves the two folds different widths, which is a property of
+    the data rather than of this function, and it is the per-fold preprocessing
+    of brief section 4 that fixes the drop across folds.
 
     Returns:
         (X_train, X_val, had_imputation) — had_imputation is True if
-        any NaN values were imputed or all-NaN columns were dropped.
+        any NaN values were imputed or all-missing features were dropped.
     """
     had_imputation = False
 
@@ -1536,37 +1656,371 @@ def _impute_nan(X_train, X_val):
     X_train = np.clip(X_train, -1e10, 1e10)
     X_val = np.clip(X_val, -1e10, 1e10)
 
-    # Drop columns that are entirely NaN in training (no signal)
-    all_nan_cols = np.isnan(X_train).all(axis=0)
-    if all_nan_cols.any():
-        keep = ~all_nan_cols
-        X_train = X_train[:, keep]
-        X_val = X_val[:, keep]
+    # Every axis but the last: (0,) on a 2-D view, (0, 1) on a 3-D one. The
+    # reduction over them leaves one value per feature either way.
+    _sample_axes = tuple(range(np.ndim(X_train) - 1))
+
+    # Drop features that are entirely NaN in training (no signal)
+    all_nan_features = np.isnan(X_train).all(axis=_sample_axes)
+    if all_nan_features.any():
+        keep = ~all_nan_features
+        X_train = X_train[..., keep]
+        X_val = X_val[..., keep]
         had_imputation = True
 
     # Per-feature median from training data only
     nan_mask_train = np.isnan(X_train)
     if nan_mask_train.any():
         had_imputation = True
-        medians = np.nanmedian(X_train, axis=0)
-        # Apply to train
+        medians = np.nanmedian(X_train, axis=_sample_axes)
+        # Apply to train. np.where gives one index array per axis, so the
+        # feature number of each NaN is the LAST of them.
         inds_train = np.where(nan_mask_train)
-        X_train[inds_train] = medians[inds_train[1]]
+        X_train[inds_train] = medians[inds_train[-1]]
         # Apply same medians to val
         nan_mask_val = np.isnan(X_val)
         if nan_mask_val.any():
             inds_val = np.where(nan_mask_val)
-            X_val[inds_val] = medians[inds_val[1]]
+            X_val[inds_val] = medians[inds_val[-1]]
     else:
         # No NaN in train — still check val
         nan_mask_val = np.isnan(X_val)
         if nan_mask_val.any():
             had_imputation = True
-            medians = np.nanmedian(X_train, axis=0)
+            medians = np.nanmedian(X_train, axis=_sample_axes)
             inds_val = np.where(nan_mask_val)
-            X_val[inds_val] = medians[inds_val[1]]
+            X_val[inds_val] = medians[inds_val[-1]]
 
     return X_train, X_val, had_imputation
+
+
+# ── scaling and the missing-value fill of one fold ───────────────────────────
+#
+# A 2-D view is scaled by `kirby.scaling.FeatureScaler` and filled by
+# `_impute_nan`, as it always was. A per-series or per-time-step view (samples,
+# time steps, features) goes to `kirby.timeseries.preprocess` instead: one mean
+# and SD per feature from the fold's TRAINING samples, each source's own
+# missing-value rule, and the all-missing drop. FeatureScaler refuses a 3-D
+# array by name and `np.clip`/`np.nan_to_num` would gather a lazy WindowedView
+# into 21 GiB of windows, so every fold of a grid run went through one of those
+# two before this existed.
+
+
+def _is_grid_view(X) -> bool:
+    """True for a (samples, time steps, features) view, lazy or not.
+
+    Reads `ndim` and never `np.asarray`, so a lazy `WindowedView` is recognised
+    without gathering one window.
+    """
+    ndim = getattr(X, 'ndim', None)
+    return ndim is not None and int(ndim) > 2
+
+
+def grid_preprocessing_factory(dataset_name: Optional[str], **settings):
+    """A callable giving a FRESH per-fold preprocessing object for one dataset.
+
+    One object per fold, because the mean, the SD, the fill and the all-missing
+    drop are that fold's training samples'. The two sources with a panel step --
+    the option panel's within-month rank and the corporate bonds' within-month
+    median -- share one stepped panel across folds through the cache in
+    `kirby.timeseries.preprocess`, so a fresh object is cheap.
+
+    `settings` reaches `preprocessing_for`: `meta`, `entities`, and LOBench's
+    `lobench_source_scaling`, which has no default (Adelaide has not chosen
+    between leaving the source's scaling and refitting it per fold).
+    """
+    from .timeseries.preprocess import preprocessing_for
+
+    def _make():
+        return preprocessing_for(dataset_name, **settings)
+
+    return _make
+
+
+def _grid_preprocessing(prep_factory, dataset_name):
+    if prep_factory is not None:
+        return prep_factory()
+    if dataset_name:
+        return grid_preprocessing_factory(dataset_name)()
+    raise ValueError(
+        'a per-series or per-time-step view is scaled by '
+        'kirby.timeseries.preprocess.PerFoldPreprocessing, which needs the '
+        "dataset's own rule, and this fold was given neither a preprocessing "
+        'factory nor a dataset_name. Pass dataset_name= to find_best_hybrid, '
+        'or build the factory with '
+        'find_best_hybrid.grid_preprocessing_factory(name).')
+
+
+def fit_fold_preprocessing(train_views: Dict[str, Any], *, prep_factory=None,
+                           dataset_name: Optional[str] = None):
+    """One preprocessing per grid view, fitted on THIS FOLD'S TRAINING SAMPLES.
+
+    `train_views` is the fold's training half, so the object is fitted on those
+    samples and on nothing else. Returns `({view name: object}, identity)`;
+    both are empty and None when no view is a grid one, which is every vector
+    run.
+
+    The fit happens HERE, on the view, and not where the model is fitted. Two
+    of her sources scale inside a period -- the option panel ranks each feature
+    within the month and the corporate bonds take each month's median -- and a
+    period is a property of the PANEL. By the time the budget has been split and
+    `apply_feature_selection` has gathered the chosen features, the windows are
+    an array of samples and the panel is gone: on the corporate bonds that fit
+    raised "this rule needs a WindowedView of the panel, not an array of
+    samples". Scaling per feature before the features are chosen and after gives
+    the kept features the same numbers either way, because every rule here is
+    computed per feature.
+    """
+    grid = {k: v for k, v in train_views.items() if _is_grid_view(v)}
+    if not grid:
+        return {}, None
+    preps = {}
+    ident = []
+    for name in sorted(grid):
+        prep = _grid_preprocessing(prep_factory, dataset_name)
+        prep.fit(grid[name])
+        preps[name] = prep
+        ident.append(prep.identity_bytes())
+    return preps, f'{_hash_bytes(b"".join(ident)):016x}'
+
+
+def transform_fold_views(views: Dict[str, Any], preps: Dict[str, Any], *,
+                         model_name: Optional[str] = None):
+    """Apply this fold's fitted preprocessing to one half of the fold.
+
+    `model_name` chooses the missing-value policy: a tree model that reads a
+    missing value itself gets it as it is where its source does that
+    ("Tree models get missing values as they are where the source does that"),
+    and every other model gets the source's own fill. A view with no fitted
+    object -- every vector view, and any view added after the fit -- is handed
+    back as it is.
+    """
+    if not preps:
+        return views
+    from .timeseries.preprocess import missing_policy_for_model
+    missing = missing_policy_for_model(model_name)
+    out = dict(views)
+    for name, prep in preps.items():
+        if name in out:
+            out[name] = prep.transform(out[name], missing=missing)
+    return out
+
+
+def fold_preprocessing_hook(prep_factory=None,
+                            dataset_name: Optional[str] = None,
+                            *, filled: bool = True):
+    """`prepare(view, train_idx, val_idx) -> view` for the transformations.
+
+    Brief section 5's transformations are computed from the view, so each one
+    gets the view scaled and filled on THAT FOLD'S TRAINING SAMPLES, the same
+    rule the models get. aeon refuses a missing value, which is why `filled` is
+    the default (`transform_base.KINDS_REFUSING_MISSING_VALUES` lists the four
+    that refuse one).
+
+    Returns None when there is no rule to apply, which is every vector run; a
+    VectorView given no hook computes each transformation once for every sample
+    and slices it, which is what f41 does.
+    """
+    if prep_factory is None and not dataset_name:
+        return None
+
+    def _prepare(view, train_idx, val_idx):
+        if not _is_grid_view(view):
+            return view
+        from .timeseries.preprocess import MISSING_AS_IS, MISSING_FILLED
+        prep = _grid_preprocessing(prep_factory, dataset_name)
+        prep.fit(view[np.asarray(train_idx, dtype=np.int64)])
+        return prep.transform(view, missing=(MISSING_FILLED if filled
+                                             else MISSING_AS_IS))
+
+    return _prepare
+
+
+def tabular_transformation_views(view, *, input_kind: str,
+                                 max_feature_matrix_gb: Optional[float] = None,
+                                 transformations=None,
+                                 task_type: Optional[str] = None,
+                                 prepare=None,
+                                 feature_names=None,
+                                 n_jobs: int = 1,
+                                 meta: Optional[Dict[str, Any]] = None,
+                                 failures: Optional[list] = None,
+                                 verbose: bool = False) -> Dict[str, Callable]:
+    """Her transformation table as one per-fold vector view per row.
+
+    Section 5: with the flag on "each transformation in her S or T table is its
+    own vector view of the same samples", and the budget is split across those
+    views. Every entry returned is a callable of `(train_idx, val_idx,
+    train_labels)`, which is what `rep_factories` takes, so the transformations
+    reach the search through the per-fold hook it already has.
+
+    The two per-time-step rows that read a label or a date -- the lagged
+    targets and the calendar variables -- need the panel's own labelled times
+    and time axis, so they are built only when `meta` carries them. `meta` is
+    the dataset loader's own, and the keys read are 'panel', 'n_lags',
+    'n_entities', 'labelled_entity', 'labelled_time_step', 'labelled_value',
+    'query_entity', 'query_time_step', 'label_horizon', 'rank', 'time_begin',
+    'time_end' for the lagged targets, and 'time_of_time_step' with
+    'time_step' for the calendar variables.
+
+    A view that cannot be built at all -- the calendar variables of FI-2010,
+    which she gives none -- is appended to `failures` as (name, reason) and
+    left out, so the run goes on with the other views.
+
+    `transformations` is None for every row of her table for that kind of
+    input, or a list of row names. Any row can be named, the per-time-step
+    table's lagged targets (`lagged_targets`) and calendar variables
+    (`calendar_variables`) included; a name that is not one of her rows raises
+    and says which the rows are.
+    """
+    meta = dict(meta or {})
+    out: Dict[str, Callable] = {}
+    if input_kind == INPUT_KIND_PER_SERIES:
+        from .timeseries.transform_per_series import per_series_view_factories
+        out.update(per_series_view_factories(
+            view, max_feature_matrix_gb=max_feature_matrix_gb,
+            transformations=transformations, n_jobs=n_jobs,
+            task_type=task_type, prepare=prepare, feature_names=feature_names,
+            verbose=verbose))
+        return out
+    if input_kind != INPUT_KIND_PER_TIME_STEP:
+        raise ValueError(
+            f'tabular_transformation is her flag for per-series or '
+            f'per-time-step input turned into vectors, and this run is '
+            f'{input_kind!r} input, which is vectors already.')
+
+    from .timeseries.transform_calendar import CALENDAR_VIEW_NAME
+    from .timeseries.transform_lagged import LAGGED_TARGET_VIEW_NAME
+    from .timeseries.transform_per_time_step import (
+        PER_TIME_STEP_TRANSFORMATIONS,
+        PER_TIME_STEP_WINDOW_TRANSFORMATIONS,
+        per_time_step_view_factories)
+
+    # EACH ROW OF HER TABLE CAN BE ASKED FOR BY NAME, the last two included.
+    # `transformations` used to go whole to per_time_step_view_factories, which
+    # calls per_time_step_transformation on every name in it and raises
+    # ValueError for 'lagged_targets' and 'calendar_variables' -- so
+    # transformations=None built all eight views and naming any subset
+    # containing one of those two rows raised. The loop below also tested the
+    # name 'calendar', while the view is called 'calendar_variables'
+    # (transform_calendar.CALENDAR_VIEW_NAME), so that row could not be asked
+    # for under either spelling. Brief line 116: "Lagged targets and calendar
+    # variables are listed in her T transformation table, so each is its own
+    # vector view with the flag on."
+    if transformations is None:
+        _window_rows = None
+        _label_and_date_rows = (LAGGED_TARGET_VIEW_NAME, CALENDAR_VIEW_NAME)
+    else:
+        _asked = list(transformations)
+        _unknown = [n for n in _asked if n not in PER_TIME_STEP_TRANSFORMATIONS]
+        if _unknown:
+            raise ValueError(
+                f'{_unknown} name no row of her per-time-step transformation '
+                f'table. The rows are '
+                + ', '.join(PER_TIME_STEP_TRANSFORMATIONS) + '.')
+        _window_rows = [n for n in _asked
+                        if n in PER_TIME_STEP_WINDOW_TRANSFORMATIONS]
+        _label_and_date_rows = tuple(
+            n for n in (LAGGED_TARGET_VIEW_NAME, CALENDAR_VIEW_NAME)
+            if n in _asked)
+
+    if _window_rows is None or _window_rows:
+        out.update(per_time_step_view_factories(
+            view, max_feature_matrix_gb=max_feature_matrix_gb,
+            transformations=_window_rows, n_jobs=n_jobs, task_type=task_type,
+            prepare=prepare, feature_names=feature_names, verbose=verbose))
+
+    _panel = meta.get('panel') or meta.get('dataset') or ''
+    _builders = {LAGGED_TARGET_VIEW_NAME: _build_lagged_target_view,
+                 CALENDAR_VIEW_NAME: _build_calendar_view}
+    for _name in _label_and_date_rows:
+        _build = _builders[_name]
+        try:
+            built = _build(meta, max_feature_matrix_gb)
+        except Exception as exc:                      # noqa: BLE001
+            if failures is not None:
+                failures.append((_name, f'{type(exc).__name__}: {exc}'))
+            continue
+        if built is not None:
+            out[built.name] = built
+        elif failures is not None:
+            failures.append(
+                (_name, f'{_name}: the loader of {_panel or "this panel"} '
+                        f'recorded none of what this view is computed from, '
+                        f'so it was not built'))
+    return out
+
+
+def _build_lagged_target_view(meta, max_feature_matrix_gb):
+    """Her lagged-target view, when the loader recorded what it reads."""
+    from .timeseries.transform_lagged import lagged_target_view
+    needed = ('panel', 'n_lags', 'n_entities', 'labelled_entity',
+              'labelled_time_step', 'labelled_value', 'query_entity',
+              'query_time_step')
+    if any(meta.get(k) is None for k in needed):
+        return None
+    return lagged_target_view(
+        panel=meta['panel'], n_lags=int(meta['n_lags']),
+        n_entities=int(meta['n_entities']),
+        labelled_entity=meta['labelled_entity'],
+        labelled_time_step=meta['labelled_time_step'],
+        labelled_value=meta['labelled_value'],
+        query_entity=meta['query_entity'],
+        query_time_step=meta['query_time_step'],
+        horizon=meta.get('label_horizon'), rank=meta.get('rank'),
+        time_begin=meta.get('time_begin'), time_end=meta.get('time_end'),
+        max_feature_matrix_gb=max_feature_matrix_gb)
+
+
+def _build_calendar_view(meta, max_feature_matrix_gb):
+    """Her calendar view, when the panel has a date axis and she gives it one."""
+    from .timeseries.transform_calendar import calendar_view
+    if meta.get('panel') is None or meta.get('time_step') is None:
+        return None
+    return calendar_view(
+        panel=meta['panel'], time_of_time_step=meta.get('time_of_time_step'),
+        time_step=meta['time_step'],
+        max_feature_matrix_gb=max_feature_matrix_gb)
+
+
+def _transform_one_view(X, prep, *, model_name: Optional[str] = None):
+    """One view, through one fitted preprocessing. Unchanged when there is none."""
+    if prep is None:
+        return X
+    from .timeseries.preprocess import missing_policy_for_model
+    return prep.transform(X, missing=missing_policy_for_model(model_name))
+
+
+def _scale_and_fill_fold(X_train, X_val):
+    """One fold's two feature matrices, scaled and filled. Pair plus a flag.
+
+    The 2-D branch is `FeatureScaler` then `_impute_nan`, byte for byte what it
+    was. A per-series or per-time-step fold arrives here ALREADY scaled and
+    filled -- `fit_fold_preprocessing` did it on the fold's own views, before
+    the budget was split -- so the only thing left to do with it is nothing.
+    Passing it to `FeatureScaler` would raise on its third axis, and `np.clip`
+    inside `_impute_nan` would gather a lazy `WindowedView` into every window it
+    stands for: 13.5 GiB on FI-2010.
+
+    ⛔ THIS FUNCTION APPLIES NO PER-FOLD RULE AND TAKES NO ARGUMENT THAT NAMES
+    ONE. It used to take `prep_factory`, `dataset_name`, `model_name` and
+    `train_idx` and read none of them, so two callers passed them as though the
+    scaling and the missing-value policy of a grid view were decided here. They
+    are decided in three named places, all of which do it on the VIEW, before
+    the budget is split: `fit_fold_preprocessing` fits the rule on a fold's
+    training views, `transform_fold_views` applies it to a dict of views under
+    one consumer's policy, and `_transform_one_view` applies it to one view.
+    Those arguments were dropped on 2026-12-16; a caller that still needs the
+    rule calls one of the three, and a caller that passes them here now gets a
+    TypeError instead of silence. The dead signature is how the outer refit came
+    to apply one missing-value policy to all four placeholder models.
+    """
+    if not (_is_grid_view(X_train) or _is_grid_view(X_val)):
+        scaler = FeatureScaler()
+        X_train_s = scaler.fit_transform(X_train)
+        X_val_s = scaler.transform(X_val)
+        return _impute_nan(X_train_s, X_val_s)
+    return X_train, X_val, False
 
 
 # =============================================================================
@@ -1672,10 +2126,12 @@ class Blueprint:
     rep_count: Optional[int] = None
     # The kind of input this recipe was searched on: 'vector', 'per_series' or
     # 'per_time_step', and whether the run went through the transformation into
-    # vectors. Added 2026-12-16. DATA, not part of any cache key — the kind
-    # reaches the result database by riding on `tier` instead, because the
-    # database has no migration path. Serialised only when not the default, so
-    # every blueprint written before the field existed round-trips unchanged.
+    # vectors. Added 2026-12-16. DATA on the recipe itself. The result database
+    # has its own key column for the kind (result_cache.IDENTITY_COLS
+    # 'input_kind', one of V / S / S->V / T / T->V), and the searches/*.pkl
+    # filename gets it by riding on `tier`. Serialised only when not the
+    # default, so every blueprint written before the field existed round-trips
+    # unchanged.
     input_kind: str = INPUT_KIND_VECTOR
     tabular_transformation: bool = False
 
@@ -3548,11 +4004,67 @@ def _model_cache_name(name: str, estimator, task_type: str) -> str:
     return f'{name}#{_model_fingerprint(estimator)}'
 
 
+def _ts_models():
+    """`kirby.models.ts_defaults`, imported on first use.
+
+    Imported here and not at the top of the file because `kirby.models` imports
+    `kirby.hybrid`, which imports this module. The module itself pulls in
+    neither torch, aeon nor lightgbm: each of the four model classes is imported
+    inside its own factory.
+    """
+    from .models import ts_defaults
+    return ts_defaults
+
+
+def ts_model_names() -> Tuple[str, ...]:
+    """The four placeholder per-series and per-time-step model names."""
+    return _ts_models().TS_MODEL_NAMES
+
+
+def _is_ts_model(name) -> bool:
+    return isinstance(name, str) and name in _ts_models().TS_MODELS
+
+
+def _build_named_model(name: str, task_type: str, **settings):
+    """One model by name, from DEFAULT_MODELS or from the placeholder four.
+
+    The four placeholder models are NOT in DEFAULT_MODELS: an entry there
+    carrying the tier 'fast' or 'full' is fitted on every molecular dataset,
+    because `_resolve_models` selects on the tier and nothing else. They are
+    reached by name instead, here and in `get_model`, which is why
+    `_resolve_models(['quant'], 'classification')` used to raise
+    "Unknown model 'quant'".
+    """
+    if _is_ts_model(name):
+        return _ts_models().build_model(name, task_type, **settings)
+    key = 'classifier' if task_type == 'classification' else 'regressor'
+    return DEFAULT_MODELS[name][key]()
+
+
+def _model_spec(name: str) -> Optional[Dict[str, Any]]:
+    """One model's entry, from either table, or None when there is no such name."""
+    spec = DEFAULT_MODELS.get(name)
+    if spec is None and _is_ts_model(name):
+        spec = _ts_models().TS_MODELS[name]
+    return spec
+
+
+def _known_model_names(input_kind: str = INPUT_KIND_VECTOR) -> List[str]:
+    """Every model name a search of this kind of input accepts, for an error."""
+    names = list(DEFAULT_MODELS.keys())
+    if input_kind != INPUT_KIND_VECTOR:
+        names += list(_ts_models().TS_MODEL_NAMES)
+    return names
+
+
 def _resolve_models(models, task_type: str,
                      n_samples: Optional[int] = None,
                      dataset_name: Optional[str] = None,
                      strategy: Optional[str] = None,
-                     speed: str = 'full') -> Dict[str, Any]:
+                     speed: str = 'full',
+                     input_kind: str = INPUT_KIND_VECTOR,
+                     model_settings: Optional[Dict[str, Any]] = None,
+                     ) -> Dict[str, Any]:
     """Resolve model spec to dict of {name: sklearn_model_instance}.
 
     models can be:
@@ -3562,9 +4074,23 @@ def _resolve_models(models, task_type: str,
     - Single model instance: wrap as {'custom': model}
 
     Models with _max_samples are auto-skipped when n_samples exceeds the limit.
+
+    `input_kind` chooses WHICH default list models=None resolves to. Vector
+    input keeps DEFAULT_MODELS and its tiers, untouched. Per-series input
+    resolves to QUANT + FCN and per-time-step input to LightGBM + LSTM, in both
+    tiers, from `kirby.models.ts_defaults` -- her placeholder pair, "kept in
+    their own list so no vector run changes". A name is looked up in both
+    tables either way, so a caller naming 'quant' gets QUANT whatever the kind.
+
+    `model_settings` is passed to each placeholder model's constructor: the
+    dataset's `epochs`, which is per dataset in her words ("It's dataset
+    sepcific - there is no rule"), and its `label_horizon`, which the
+    walk-forward carve inside training needs. A vector model takes neither and
+    is built as it always was.
     """
     key = 'classifier' if task_type == 'classification' else 'regressor'
     skip_set = _applied_skips(dataset_name, strategy)
+    _settings = dict(model_settings or {})
 
     def _check_max_samples(name, spec):
         max_s = spec.get('_max_samples')
@@ -3589,6 +4115,15 @@ def _resolve_models(models, task_type: str,
 
     if models is None:
         resolved = {}
+        if input_kind != INPUT_KIND_VECTOR:
+            # Her placeholder pair for this kind of input. Both tiers are the
+            # same pair until her framework experiments choose the real
+            # defaults, so `speed` changes nothing here.
+            for name in _ts_models().default_models_for(input_kind, speed):
+                if _check_skip(name):
+                    resolved[name] = _build_named_model(name, task_type,
+                                                        **_settings)
+            return resolved
         for name, spec in DEFAULT_MODELS.items():
             # speed='fast' keeps ONLY the models labelled 'fast' (rf, lightgbm).
             if speed == 'fast' and spec['tier'] != FAST_MODEL_TIER:
@@ -3601,13 +4136,15 @@ def _resolve_models(models, task_type: str,
     if isinstance(models, list):
         resolved = {}
         for name in models:
-            if name not in DEFAULT_MODELS:
+            spec = _model_spec(name)
+            if spec is None:
                 raise ValueError(
                     f"Unknown model '{name}'. "
-                    f"Available: {list(DEFAULT_MODELS.keys())}"
+                    f"Available: {_known_model_names(input_kind)}"
                 )
-            if _check_max_samples(name, DEFAULT_MODELS[name]) and _check_skip(name):
-                resolved[name] = DEFAULT_MODELS[name][key]()
+            if _check_max_samples(name, spec) and _check_skip(name):
+                resolved[name] = _build_named_model(name, task_type,
+                                                    **_settings)
         return resolved
 
     if isinstance(models, dict):
@@ -3624,32 +4161,37 @@ def _resolve_models(models, task_type: str,
 
 
 def get_model(name: str, task_type: str = 'regression',
-              n_samples: Optional[int] = None) -> Any:
-    """Return a fresh model instance from DEFAULT_MODELS.
+              n_samples: Optional[int] = None, **settings) -> Any:
+    """Return a fresh model instance by name.
 
     Returns None (with warning) if n_samples exceeds the model's _max_samples.
     Useful for survey scripts to avoid duplicating model definitions.
 
     Args:
-        name: Model name (e.g. 'lightgbm', 'gp', 'dnn').
+        name: Model name (e.g. 'lightgbm', 'gp', 'dnn'), or one of the four
+            per-series and per-time-step placeholder models ('quant', 'fcn',
+            'lightgbm_per_time_step', 'lstm'), which live in
+            `kirby.models.ts_defaults` and not in DEFAULT_MODELS.
         task_type: 'regression' or 'classification'.
         n_samples: Dataset size — models with _max_samples auto-skip if exceeded.
+        **settings: passed to a placeholder model's constructor (`epochs`,
+            `label_horizon`); a vector model takes none and ignores them.
 
     Returns:
         Model instance, or None if skipped due to size guard.
     """
-    if name not in DEFAULT_MODELS:
+    spec = _model_spec(name)
+    if spec is None:
         raise ValueError(
-            f"Unknown model '{name}'. Available: {list(DEFAULT_MODELS.keys())}")
+            f"Unknown model '{name}'. "
+            f"Available: {_known_model_names(INPUT_KIND_PER_TIME_STEP)}")
 
-    spec = DEFAULT_MODELS[name]
     max_s = spec.get('_max_samples')
     if max_s is not None and n_samples is not None and n_samples > max_s:
         print(f"  Skipping {name}: n_samples={n_samples} > _max_samples={max_s}")
         return None
 
-    key = 'classifier' if task_type == 'classification' else 'regressor'
-    return spec[key]()
+    return _build_named_model(name, task_type, **settings)
 
 
 def _predict_for_metric(model, X, metric_fn):
@@ -3671,12 +4213,29 @@ def _predict_for_metric(model, X, metric_fn):
     return model.predict(X)
 
 
-# The task-type guess that used to live here (_detect_task_type) was removed on
-# 2026-12-16. It returned classification when the labels held 20 or fewer
-# integral values, which disagreed with hybrid.py's own guess (threshold 10) in
-# the 10-to-20-class band and with any registered task_type above that. Every
-# caller now reads task_type, and falls back to 'regression' when nothing was
+# The task-type guess was taken off the search path on 2026-12-16. It returned
+# classification when the labels held 20 or fewer integral values, which
+# disagreed with hybrid.py's own guess (threshold 10) in the 10-to-20-class
+# band and with any registered task_type above that. Every caller in this
+# module now reads task_type, and falls back to 'regression' when nothing was
 # threaded. task_type='classification' is the flag.
+#
+# The function itself stays here as an importable name for one framework
+# experiment script that imports it and that the standing rules forbid editing:
+# tests/experiments/framework/f00_rep_screening.py. Nothing in src/kirby calls
+# it.
+def _detect_task_type(labels: np.ndarray) -> str:
+    """Guess regression or classification from the labels.
+
+    NOT USED by src/kirby. The search path threads task_type instead
+    ('regression' by default, 'classification' as the flag). This function
+    exists only so tests/experiments/framework/f00_rep_screening.py, which
+    imports it at its line 47 and calls it at its line 102, still imports.
+    """
+    unique = np.unique(labels)
+    if len(unique) <= 20 and np.allclose(labels, labels.astype(int)):
+        return 'classification'
+    return 'regression'
 
 
 # =============================================================================
@@ -3859,7 +4418,31 @@ def tune_models(
 
     # Concatenate all base reps into a single feature matrix
     # NOTE: scaling is done inside Pipeline per CV fold (no pre-scaling leakage)
-    X = np.hstack([base_reps[name] for name in sorted(base_reps.keys())])
+    #
+    # On the LAST axis, which is the feature axis for a 2-D and for a 3-D view
+    # alike. np.hstack concatenates axis 1, which on a 3-D view is the TIME-STEP
+    # axis: two views of (samples, 100 time steps, 40 features) came back as
+    # (samples, 200 time steps, 40 features), with nothing raising because the
+    # feature counts matched, and the tuned hyperparameters were chosen on a
+    # doubled time axis. On 2-D, axis 1 IS the last axis, so this is bit for bit
+    # what np.hstack did.
+    _view_names = sorted(base_reps.keys())
+    # A lazy per-time-step view holds the panel plus one entity and one time
+    # step per sample; concatenating it here would gather every window into one
+    # array (21 GiB on FI-2010). RandomizedSearchCV cannot run on a lazy view,
+    # so say that rather than materialise it. Reachable only with tune=True,
+    # which defaults to False.
+    from kirby.timeseries import WindowedView as _WindowedView
+    _lazy = [n for n in _view_names
+             if isinstance(base_reps[n], _WindowedView)]
+    if _lazy:
+        raise TypeError(
+            "tune_models was given lazy per-time-step view(s) "
+            f"{_lazy}: RandomizedSearchCV fits on one concatenated array, and "
+            "gathering every window of a WindowedView into one array costs the "
+            "whole panel in memory (21 GiB on FI-2010). Tune on materialised "
+            "views, or leave tune=False.")
+    X = np.concatenate([base_reps[name] for name in _view_names], axis=-1)
     y = labels
 
     # Build CV splitter
@@ -4043,6 +4626,164 @@ DEFAULT_ALLOCATION_METHODS = [
 # the only way it is ever used.
 DEFAULT_INTERNAL_EVALUATORS = ['match', 'rf', 'lightgbm', 'dnn']
 DEFAULT_N_FOLDS = 5
+
+
+# ── the per-series and per-time-step importance methods ───────────────────────
+#
+# Brief section 7: "With the flag off, the default importance list for S or T,
+# in both fast and full, is every method above for that kind. She has not chosen
+# her final 3 yet. These S and T lists are separate from the vector lists."
+#
+# One method is computed on TWO networks: "Network: compute the scores on two
+# networks, as she said: 'try both in the framework tests' ... If a method
+# cannot run on one network, record it as failed for that network with its
+# error, and keep its scores from the other network." A method's scores on two
+# networks are two different score vectors, so each (method, network) pair is
+# its own entry of the search's importance axis, written `method@network`. The
+# three that make each time step a sample read no network and keep their bare
+# name. Grad-CAM on XCM and on MTEX-CNN bring their own network and carry it.
+#
+# The `@network` spelling is a code name, not one of hers: the set of score
+# vectors it names is her decision, the string is this file's.
+_TS_IMPORTANCE_SEPARATOR = '@'
+
+
+def _ts_importance():
+    """`kirby.importance.ts_methods`, imported on first use.
+
+    The module holds names and keys only -- no torch, no captum -- so reading a
+    list of method names costs nothing. `ts_attribution`, which computes them,
+    is imported inside the one function that calls it.
+    """
+    from .importance import ts_methods
+    return ts_methods
+
+
+def split_ts_importance_name(name: str) -> Tuple[str, Optional[str]]:
+    """`'ts_saliency_abs@fcn_dec02'` -> `('ts_saliency_abs', 'fcn_dec02')`.
+
+    A bare name answers `(name, None)`: the three flattened methods take no
+    network.
+    """
+    if _TS_IMPORTANCE_SEPARATOR in name:
+        method, network = name.split(_TS_IMPORTANCE_SEPARATOR, 1)
+        return method, network
+    return name, None
+
+
+def is_ts_importance_name(name) -> bool:
+    """True for a per-series or per-time-step importance method name."""
+    if not isinstance(name, str):
+        return False
+    method, _ = split_ts_importance_name(name)
+    try:
+        return _ts_importance().is_ts_importance_method(method)
+    except Exception:
+        return False
+
+
+def _ts_failed_method_memory(input_kind: str):
+    """One search's memory of which (view, method, network) triples failed.
+
+    None for vector input, which has no such memory and keeps the behaviour it
+    has always had.
+    """
+    if input_kind == INPUT_KIND_VECTOR:
+        return None
+    from .importance.ts_deadline import FailedMethodMemory
+    return FailedMethodMemory()
+
+
+def _ts_network_store(input_kind: str):
+    """One fold's fitted networks, so no network is fitted twice.
+
+    Her words: "Train each network once per (view, fold, network) and reuse it
+    for all its methods. 21 methods x 2 networks must not mean 42 fits." The
+    store belongs to ONE FOLD, because each network is fitted on that fold's
+    training samples; a new one is made for each fold. None for vector input.
+    """
+    if input_kind == INPUT_KIND_VECTOR:
+        return None
+    from .importance.ts_networks import NetworkStore
+    return NetworkStore()
+
+
+def _ts_importance_store_token(name: str, *, input_kind: str,
+                               task_type: str = 'regression',
+                               n_time_steps: Optional[int] = None,
+                               preprocessing_id: Optional[str] = None,
+                               epochs: Optional[int] = None,
+                               label_horizon: Optional[int] = None) -> str:
+    """The name one method's scores are filed under in the per-fold store.
+
+    Brief section 7: "The importance store key (03 section 5) must include
+    every setting that changes a score, including the network." 03 section 5
+    says the store keys on (dataset, kind, fold, METHOD NAME, input hash) and
+    that "any importance setting not folded into the method name is not in the
+    key", so every one of them is folded into this token.
+
+    The parts are the ones that can differ between two runs of this code: the
+    method, the kind of input, the network, the dataset's own epochs and label
+    horizon, the window N, the fold's fitted scaling and fill, the task type and
+    captum's version. The constants inside the attribution code -- the batch
+    budget, the seed, TIMING's longest segment, which output the attribution
+    explains -- are read from `ts_attribution.store_token` when the scores are
+    computed and cannot differ between two runs of one checkout, so this token
+    is built without importing torch to ask for them.
+    """
+    from .importance.ts_methods import importance_key_token
+    method, network = split_ts_importance_name(name)
+    settings = {k: v for k, v in (('epochs', epochs),
+                                  ('label_horizon', label_horizon))
+                if v is not None}
+    return importance_key_token(
+        method, input_kind=input_kind, network=network,
+        network_settings=settings or None, n_time_steps=n_time_steps,
+        task_type=task_type, captum_version=_captum_version(),
+        preprocessing_id=preprocessing_id)
+
+
+def _captum_version() -> str:
+    """captum's version, read without importing captum (or torch with it).
+
+    captum 0.8.0 removes an LRP rule after every attribute call and 0.7.0 was
+    never run, so two attributions made under the two cannot be assumed to
+    agree; the version is in the store key for that reason.
+    """
+    try:
+        from importlib.metadata import version
+        return str(version('captum'))
+    except Exception:
+        return 'unknown'
+
+
+def ts_importance_methods_for(input_kind: str,
+                              speed: str = 'full') -> List[str]:
+    """Every (method, network) name a search of this kind of input runs.
+
+    Her full list for the kind, each network method once per network.
+
+    Per-series input: 23 methods x 2 networks, + XCM Grad-CAM and MTEX-CNN
+    Grad-CAM, which carry a network of their own and so appear once each
+    (brief line 144: they "use their own networks from the 2 December scripts
+    only"), + 3 flattened = 51 names. Per-time-step input: 21 x 2 + 3 = 45
+    names, with no own-network method in the list. Both counts measured from
+    this function, 2026-12-16; the docstring said 53 for per-series, which
+    counted the two own-network methods twice.
+
+    Both tiers are the same list, as her decision says.
+    """
+    M = _ts_importance()
+    out: List[str] = []
+    for method in M.default_importance_methods_for(input_kind, speed):
+        if M.is_flattened_method(method):
+            out.append(method)
+            continue
+        own = M.OWN_NETWORK.get(method)
+        networks = (own,) if own else M.networks_for(input_kind)
+        for network in networks:
+            out.append(f'{method}{_TS_IMPORTANCE_SEPARATOR}{network}')
+    return out
 
 # Remaining global-pooling variants, IMPLEMENTED in the engine (create_hybrid /
 # hybrid.py) and callable through the search via `allocation_methods=[...]`, but
@@ -4375,7 +5116,7 @@ def _compute_tail_prunes(
 def _make_cv_splitter(groups: Optional[np.ndarray], n_folds: int, seed: int,
                       cv_splitter=None, task_type: Optional[str] = None,
                       input_kind: str = INPUT_KIND_VECTOR,
-                      label_horizon: int = 0):
+                      label_horizon: Optional[int] = None):
     """Return (splitter, use_groups).
 
     Group-aware always. For classification the full-fold case uses
@@ -4414,6 +5155,25 @@ def _make_cv_splitter(groups: Optional[np.ndarray], n_folds: int, seed: int,
                 f"{DEFAULT_N_WALK_FORWARD_FOLDS} over the ordered periods; "
                 "pass that fold count, or use walk_forward_holdout for one "
                 "train/held-out carve.")
+        # ⛔ NO GAP OF ZERO BY DEFAULT. The gap is the dataset's label horizon
+        # in periods, and dropping it is the leak brief section 2 exists to
+        # prevent: "drop the training samples whose label reaches into the test
+        # period (one label horizon before each test fold)". A horizon of 0 is
+        # a real value (FI-2010's label is read on the same trading day), so 0
+        # cannot be the error -- not having been told is. label_horizon
+        # defaults to None everywhere in this file for that reason, and a
+        # caller that never threaded it is refused here rather than given a
+        # silent gap of 0 periods.
+        if label_horizon is None:
+            raise ValueError(
+                "_make_cv_splitter: per-time-step input needs label_horizon, "
+                "the number of periods the label reaches over, which is the "
+                "gap dropped from the end of every training block. It comes "
+                "from the loader as data['label_horizon']; thread it through "
+                "the search call. There is no default, because a gap of 0 "
+                "periods is a real value for a dataset whose label is known "
+                "within its own period and a silent 0 for every other dataset "
+                "is a leak.")
         return WalkForwardGroupSplit(n_splits=n_folds,
                                      gap=int(label_horizon)), True
     if cv_splitter is not None:
@@ -4475,7 +5235,7 @@ def _precompute_fold_reps(
     # The kind of input, and how many periods the label horizon reaches over.
     # 'vector' is what every existing caller gets; see _make_cv_splitter.
     input_kind: str = INPUT_KIND_VECTOR,
-    label_horizon: int = 0,
+    label_horizon: Optional[int] = None,
     # Filled with (view name, fold, what it raised) for every per-fold view
     # that failed, when the input is not vector. See the end of this function.
     view_failures: Optional[list] = None,
@@ -4721,6 +5481,19 @@ def _select_top_features_per_fold(
     Per-fold: no val-fold labels leak into feature selection. Falls back
     to sklearn RandomForest if lightgbm is unavailable.
     """
+    if _is_grid_view(X_train):
+        # ⛔ This filter reads a 2-D matrix and nothing else. `np.nan_to_num`
+        # below gathers a lazy `WindowedView` into every window it stands for,
+        # and the caller then does `X_train[:, top_idx]`, which on a
+        # (samples, time steps, features) view indexes the TIME-STEP axis -- it
+        # would cut time steps and call them features, and nothing would raise
+        # because the shapes still line up. Refused here as well as skipped at
+        # the call site, so no later caller can mis-index in silence.
+        raise ValueError(
+            '_select_top_features_per_fold reads a 2-D (samples, features) '
+            f'matrix; this one has shape {tuple(X_train.shape)}. On a '
+            'per-series or per-time-step view the top-N cut would index the '
+            'time-step axis, not the feature axis.')
     X_clean = np.nan_to_num(X_train, nan=0.0, posinf=1e6, neginf=-1e6)
     try:
         from kirby.hybrid import lgbm_n_jobs
@@ -4950,7 +5723,17 @@ def _evaluate_single(
     input_kind: str = INPUT_KIND_VECTOR,
     # How many periods the label horizon reaches over, for the walk-forward
     # folds of per-time-step input. 0 drops no training period.
-    label_horizon: int = 0,
+    label_horizon: Optional[int] = None,
+    # The per-fold scaling and missing-value fill of a per-series or
+    # per-time-step view: a callable giving a fresh PerFoldPreprocessing
+    # (grid_preprocessing_factory). None with a 2-D view is every vector
+    # caller, and the 2-D path never looks at it.
+    prep_factory=None,
+    dataset_name: Optional[str] = None,
+    # The downstream model's name, which chooses the missing-value policy of a
+    # grid view: a tree model that reads a missing value itself gets it as it
+    # is where its source does that. None is every vector caller.
+    model_name: Optional[str] = None,
 ) -> Union[Tuple[float, float], Tuple[float, float, Dict[str, Tuple[float, float]]]]:
     """Evaluate one (X, model) with CV.
 
@@ -4989,7 +5772,25 @@ def _evaluate_single(
     sec_scores = {name: [] for name in (secondary_metric_fns or {})}
 
     # Decide filter params up-front (const per rep, reused across folds)
-    _apply_hd_filter = X.shape[-1] > HIGH_DIM_FILTER_THRESHOLD
+    #
+    # ⛔ NEVER ON A PER-SERIES OR PER-TIME-STEP VIEW. The cut is
+    # `X_train[:, top_idx]`, which on a (samples, time steps, features) view
+    # indexes the TIME-STEP axis, so the baseline would be scored on a handful
+    # of time steps of every feature and stored as a feature cut. The widest
+    # view of her two lists is MASTER's full 8-day window at 1,768 features, so
+    # the threshold of 5,000 fires on none of them today and this guard changes
+    # no number; the five other per-fold sites in this loop already have it.
+    # The baseline is scored at the view's full width instead, which is what
+    # every narrower representation gets.
+    _hd_grid_view = _is_grid_view(X)
+    _apply_hd_filter = (not _hd_grid_view) and X.shape[-1] > HIGH_DIM_FILTER_THRESHOLD
+    if _hd_grid_view and X.shape[-1] > HIGH_DIM_FILTER_THRESHOLD:
+        warn_once(
+            f'a per-series or per-time-step view of {int(X.shape[-1])} '
+            f'features is wider than the high-dimension baseline filter\'s '
+            f'{HIGH_DIM_FILTER_THRESHOLD}, and that filter cuts the LAST axis '
+            f'of a 2-D matrix only. The baseline for this view is scored at '
+            f'its full width; nothing is cut.')
     if _apply_hd_filter:
         _hd_target_n = 500 if len(y) >= 1000 else 200
         if _hd_target_n >= X.shape[-1]:
@@ -5031,10 +5832,19 @@ def _evaluate_single(
             X_train = X_train[:, top_idx]
             X_val = X_val[:, top_idx]
 
-        scaler = FeatureScaler()
-        X_train_s = scaler.fit_transform(X_train)
-        X_val_s = scaler.transform(X_val)
-        X_train_s, X_val_s, _ = _impute_nan(X_train_s, X_val_s)
+        # A per-series or per-time-step view is scaled and filled on this
+        # fold's training samples before the model sees it; a 2-D matrix goes
+        # through FeatureScaler and _impute_nan exactly as it did.
+        if _is_grid_view(X_train):
+            _p, _ = fit_fold_preprocessing(
+                {'x': X_train}, prep_factory=prep_factory,
+                dataset_name=dataset_name)
+            X_train_s = _transform_one_view(X_train, _p.get('x'),
+                                            model_name=model_name)
+            X_val_s = _transform_one_view(X_val, _p.get('x'),
+                                          model_name=model_name)
+        else:
+            X_train_s, X_val_s, _ = _scale_and_fill_fold(X_train, X_val)
 
         m = deepcopy(model)
         _fg = groups[train_idx] if groups is not None else None
@@ -5212,7 +6022,10 @@ def _evaluate_hybrid_config(
     tabular_transformation: bool = False,
     # How many periods the label horizon reaches over, for the walk-forward
     # folds of per-time-step input. 0 drops no training period.
-    label_horizon: int = 0,
+    label_horizon: Optional[int] = None,
+    # The per-fold scaling and missing-value fill of a grid view. See
+    # grid_preprocessing_factory; None is every vector caller.
+    prep_factory=None,
 ) -> dict:
     """Evaluate a single hybrid configuration. Returns result dict.
 
@@ -5373,6 +6186,30 @@ def _evaluate_hybrid_config(
             for rep_name, (ft_train, ft_val) in fold_reps[fold_idx].items():
                 train_reps[rep_name] = ft_train
                 val_reps[rep_name] = ft_val
+
+        # A per-series or per-time-step view is scaled and its missing values
+        # filled here, on this fold's training samples, before the budget is
+        # split -- two of her sources scale inside a period and a period is a
+        # property of the panel, which the gathered windows no longer carry.
+        # Every vector view comes back untouched and is scaled where it always
+        # was, below the hybrid build.
+        #
+        # The policy here is the DOWNSTREAM MODEL's, because that is the model
+        # fitted on the features this configuration selects. The configuration's
+        # internal evaluator can want the other one -- `lightgbm_per_time_step`
+        # as the model and `lstm` as the evaluator is one of the four pairs her
+        # placeholder set makes -- and the evaluator asks the view for its own
+        # policy where it is scored (`hybrid.view_for_consumer`, called in
+        # allocate_performance_weighted and allocate_weighted_global). Both
+        # policies come off this one fitted object, so the second one costs an
+        # object and gathers nothing.
+        _fold_preps, _ = fit_fold_preprocessing(
+            train_reps, prep_factory=prep_factory, dataset_name=dataset_name)
+        if _fold_preps:
+            train_reps = transform_fold_views(train_reps, _fold_preps,
+                                              model_name=model_name)
+            val_reps = transform_fold_views(val_reps, _fold_preps,
+                                            model_name=model_name)
 
         # Split augmentations per fold
         train_augs = None
@@ -5588,6 +6425,12 @@ def _evaluate_hybrid_config(
                 row_index=(np.asarray(row_index)[train_idx]
                            if row_index is not None else None),
                 structural_pairs=structural_pairs,
+                # Per-time-step input carves create_hybrid's internal holdout
+                # walk-forward, with the label horizon as the gap, so it holds
+                # out the SAME rows the budget-score precompute measured on.
+                input_kind=input_kind,
+                label_horizon=label_horizon,
+                dataset_name=dataset_name,
             )
             _step_seconds['build hybrid'] += time.time() - _t_step
 
@@ -5689,10 +6532,10 @@ def _evaluate_hybrid_config(
                 selection_dedup['_hits'] = selection_dedup.get('_hits', 0) + 1
                 continue
 
-        scaler = FeatureScaler()
-        X_train_s = scaler.fit_transform(X_train)
-        X_val_s = scaler.transform(X_val)
-        X_train_s, X_val_s, _fold_imputed = _impute_nan(X_train_s, X_val_s)
+        # The hybrid's own two matrices. A grid view reaches here already
+        # scaled and filled under this configuration's model policy, which is
+        # applied on the views above; this call is the 2-D path alone.
+        X_train_s, X_val_s, _fold_imputed = _scale_and_fill_fold(X_train, X_val)
         if _fold_imputed:
             any_imputation = True
 
@@ -6009,7 +6852,10 @@ def _evaluate_baselines(
     input_kind: str = INPUT_KIND_VECTOR,
     # How many periods the label horizon reaches over, for the walk-forward
     # folds of per-time-step input. 0 drops no training period.
-    label_horizon: int = 0,
+    label_horizon: Optional[int] = None,
+    # The per-fold scaling and missing-value fill of a grid view. See
+    # grid_preprocessing_factory; None is every vector caller.
+    prep_factory=None,
 ) -> Tuple[Dict[str, Dict[str, float]], Dict[str, Dict[str, list]]]:
     """Evaluate full-dimension baselines for each rep x model.
 
@@ -6322,6 +7168,9 @@ def _evaluate_baselines(
                 tune_n_iter=tune_n_iter,
                 input_kind=input_kind,
                 label_horizon=label_horizon,
+                prep_factory=prep_factory,
+                dataset_name=dataset_name,
+                model_name=model_name,
             )
             _sec_for_model = {}
             if secondary_metric_fns is not None:
@@ -6437,16 +7286,23 @@ def _evaluate_baselines(
                         ft_train = ft_train[:, top_idx]
                         ft_val = ft_val[:, top_idx]
 
-                    scaler = FeatureScaler()
-                    X_train_s = scaler.fit_transform(ft_train)
-                    X_val_s = scaler.transform(ft_val)
                     # Same missing-value fill the base-rep path gets in
                     # _evaluate_single: training median per feature, applied to
                     # both sides. Without it a per-fold rep carrying NaN reached
                     # the model untouched — lightgbm absorbs that, RF/SVR/GP
                     # raise, so the same rep scored or crashed depending only on
                     # which model it was paired with.
-                    X_train_s, X_val_s, _ = _impute_nan(X_train_s, X_val_s)
+                    if _is_grid_view(ft_train):
+                        _p, _ = fit_fold_preprocessing(
+                            {'x': ft_train}, prep_factory=prep_factory,
+                            dataset_name=dataset_name)
+                        X_train_s = _transform_one_view(
+                            ft_train, _p.get('x'), model_name=model_name)
+                        X_val_s = _transform_one_view(
+                            ft_val, _p.get('x'), model_name=model_name)
+                    else:
+                        X_train_s, X_val_s, _ = _scale_and_fill_fold(
+                            ft_train, ft_val)
 
                     m = deepcopy(model)
                     _fg = groups[train_idx] if groups is not None else None
@@ -6815,7 +7671,13 @@ def _run_search(
     tabular_transformation: bool = False,
     # How many periods the label horizon reaches over, for the walk-forward
     # folds of per-time-step input. 0 drops no training period.
-    label_horizon: int = 0,
+    label_horizon: Optional[int] = None,
+    # The per-fold scaling and missing-value fill of a grid view. See
+    # grid_preprocessing_factory; None is every vector caller.
+    prep_factory=None,
+    # The number of epochs a per-series or per-time-step network trains for,
+    # per dataset. None leaves each model at its own table value.
+    epochs: Optional[int] = None,
 ) -> Tuple[List[dict], Dict, Dict]:
     """Main search loop over all configurations.
 
@@ -6902,24 +7764,11 @@ def _run_search(
         """Return list of evaluator names to test for a given downstream model."""
         evs = list(explicit_evaluators)
         if use_matched:
-            # Map model name to evaluator name
-            match_map = {
-                'rf': 'rf', 'lightgbm': 'lightgbm', 'xgboost': 'xgboost',
-                'mlp': 'mlp', 'svm': 'svm', 'gp': 'gp',
-                'knn': 'knn', 'catboost': 'catboost', 'dnn': 'dnn', 'cnn': 'cnn',
-                'bnn': 'bnn', 'ngboost': 'ngboost',
-                'dnn_small': 'dnn_small', 'dnn_wide': 'dnn_wide',
-                # Per-series and per-time-step models, added 2026-12-16. A name
-                # missing from this map silently gets no matched evaluator: the
-                # .get below returns None, the `if` falls through, and the model
-                # is scored by the explicit evaluators alone — or by ['rf']
-                # alone when that list is empty. The evaluator name is kept
-                # EQUAL to the model name because _expected_config_count
-                # re-implements this rule as `evs.append(m)` and would otherwise
-                # drift from it.
-                'quant': 'quant', 'fcn': 'fcn', 'lstm': 'lstm',
-            }
-            matched_ev = match_map.get(model_name)
+            # One map, module level: `_MATCH_MAP` plus
+            # ts_defaults.MATCH_MAP_ADDITIONS for the four placeholder models.
+            # _expected_config_count reads the same function, so the count and
+            # the loop cannot disagree.
+            matched_ev = _matched_evaluator_name(model_name)
             if matched_ev and matched_ev not in evs:
                 evs.append(matched_ev)
         return evs if evs else ['rf']
@@ -7005,36 +7854,31 @@ def _run_search(
     # saying the two matched.
     #
     # PER-TIME-STEP INPUT CARVES IT WALK-FORWARD, her "yes walk forward" for the
-    # splits inside training. internal_holdout_split takes the first fold of
-    # GroupKFold over the periods, which puts later periods in the training part
-    # and earlier ones in the held-out part, and with fewer than 2 distinct
-    # periods it falls back to np.random.RandomState(42).permutation -- a random
-    # carve. walk_forward_holdout takes the LAST share of the ordered periods
-    # instead, drops the label-horizon periods before them, and raises rather
-    # than falling back.
+    # splits inside training. internal_holdout_split's own group branch takes
+    # the first fold of GroupKFold over the periods, which puts later periods in
+    # the training part and earlier ones in the held-out part, and with fewer
+    # than 2 distinct periods it falls back to
+    # np.random.RandomState(42).permutation -- a random carve. Its per-time-step
+    # branch takes the LAST share of the ordered periods instead, drops the
+    # label-horizon periods before them, and raises rather than falling back.
+    # That branch lives in internal_holdout_split rather than here, so
+    # create_hybrid and this precompute cannot drift apart again.
     _internal_carve_by_fold = {}
 
     def _internal_carve(fold_idx, train_idx):
         if fold_idx not in _internal_carve_by_fold:
-            if input_kind == INPUT_KIND_PER_TIME_STEP:
-                from kirby.timeseries import walk_forward_holdout
-                if groups is None:
-                    raise ValueError(
-                        "the walk-forward internal holdout needs each sample's "
-                        f"period as groups; {dataset_name or 'this dataset'} "
-                        "passed none. There is no random-carve fallback.")
-                _carve = walk_forward_holdout(
-                    len(train_idx),
-                    np.asarray(groups)[train_idx],
-                    0.2, gap=int(label_horizon),
-                    dataset_name=dataset_name)
-            else:
-                _carve = internal_holdout_split(
-                    len(train_idx),
-                    _train_label_src[train_idx],
-                    groups[train_idx] if groups is not None else None,
-                    0.2)
-            _internal_carve_by_fold[fold_idx] = _carve
+            # The walk-forward branch reads the periods, never the labels, and
+            # `_train_label_src[train_idx]` INJECTS this fold's label noise
+            # (TrainingNoise.__getitem__), so it is not evaluated there.
+            _carve_labels = (None if input_kind == INPUT_KIND_PER_TIME_STEP
+                             else _train_label_src[train_idx])
+            _internal_carve_by_fold[fold_idx] = internal_holdout_split(
+                len(train_idx),
+                _carve_labels,
+                groups[train_idx] if groups is not None else None,
+                0.2,
+                input_kind=input_kind, label_horizon=label_horizon,
+                dataset_name=dataset_name)
         return _internal_carve_by_fold[fold_idx]
 
     # Both pre-search score sets are stored per (fold, method) on disk. Gated
@@ -7051,6 +7895,12 @@ def _run_search(
                   f"({len(importance_cache)} entries) — skipping rebuild")
     else:
         importance_cache = {}  # (fold_idx, imp_method) -> {rep_name: scores_array}
+        # ONE memory of the failed (view, method, network) triples for the whole
+        # search: "A method that times out gets no score, nothing partial is
+        # saved, and it is not retried for the rest of that search." Without it
+        # a method that spends its 20 minutes and fails spends them again on
+        # every view of every later fold.
+        _ts_failed_methods = _ts_failed_method_memory(input_kind)
         n_imp_total = len(_fold_splits_for_cache) * len(search_importance)
         if verbose:
             print(f"  Pre-computing importance: {len(search_importance)} methods × "
@@ -7079,9 +7929,44 @@ def _run_search(
             fold_train_labels = fold_train_labels[_imp_tr_idx]
             _imp_fold_groups = (np.asarray(groups)[train_idx][_imp_tr_idx]
                                 if groups is not None else None)
+            # A per-series or per-time-step view is scaled and filled before a
+            # network is trained on it: the networks these scores come from
+            # cannot read a NaN, and an unscaled window gives a gradient that
+            # is the feature's units and not its importance. The rule is this
+            # fold's, fitted on these same importance rows and on nothing else.
+            # The FILLED policy, because every method here reads a network or
+            # hands the matrix to the vector importance code, and neither takes
+            # a missing value.
+            _imp_n_time_steps = next(
+                (int(v.shape[1]) for v in fold_train_reps.values()
+                 if _is_grid_view(v)), None)
+            # This fold's fitted networks, shared by every method that reads
+            # one: 25 per-series methods on 2 networks are 2 fits, not 50.
+            _imp_network_store = _ts_network_store(input_kind)
+            _imp_preps, _imp_prep_id = fit_fold_preprocessing(
+                fold_train_reps, prep_factory=prep_factory,
+                dataset_name=dataset_name)
+            if _imp_preps:
+                # model_name=None is the FILLED policy: every method here reads
+                # a network or hands the matrix to the vector importance code,
+                # and neither takes a missing value.
+                fold_train_reps = transform_fold_views(fold_train_reps,
+                                                       _imp_preps)
             _imp_in_hash = _fold_input_hash(fold_train_reps, fold_train_labels)
             from kirby import hybrid as _hyb
             for imp_method in search_importance:
+                # Her per-series and per-time-step methods take the kind of
+                # input, the memory of what has already failed this search, and
+                # the dataset's own epochs and label horizon; a vector method
+                # takes none of them.
+                _ts_imp_names = is_ts_importance_name(imp_method)
+                _imp_extra = ({} if not _ts_imp_names else dict(
+                    input_kind=input_kind,
+                    failed_memory=_ts_failed_methods,
+                    network_store=_imp_network_store,
+                    epochs=epochs,
+                    label_horizon=label_horizon,
+                ))
                 _ip = _im = None
                 # A method that scores differently under batch mode must not
                 # share a cache entry with its unbatched self. The flag is the
@@ -7092,6 +7977,23 @@ def _run_search(
                 _imp_key = (f'{imp_method}_batch'
                             if _hyb.BATCH_MODE and imp_method in _hyb.BATCH_MODE_METHODS
                             else imp_method)
+                # A per-series or per-time-step method's scores change with the
+                # network they were computed on, with the window N, with the
+                # batch budget, with the output the attribution explains, with
+                # the seed, with the task type and with captum's version. The
+                # bare method name is in the key for a vector method only;
+                # `store_token` folds every one of those settings into the name
+                # this fold's scores are filed under, so two runs that differ
+                # anywhere cannot read each other's stored scores (brief
+                # section 7: "The importance store key must include every
+                # setting that changes a score, including the network").
+                if _ts_imp_names:
+                    _imp_key = _ts_importance_store_token(
+                        imp_method, input_kind=input_kind,
+                        task_type=task_type,
+                        n_time_steps=_imp_n_time_steps,
+                        preprocessing_id=_imp_prep_id,
+                        epochs=epochs, label_horizon=label_horizon)
                 if _fold_score_cache_on:
                     # A score read off the groups is filed under them too. Every
                     # other method keeps the key it has always had.
@@ -7123,13 +8025,15 @@ def _run_search(
                             _imp_scores[_rn] = compute_feature_importance(
                                 {_rn: _rx}, fold_train_labels, method=imp_method,
                                 groups=_imp_fold_groups,
-                                is_clf=(task_type == 'classification'))[_rn]
+                                is_clf=(task_type == 'classification'),
+                                **_imp_extra)[_rn]
                             _save_cache_with_meta(_pp, _im, _imp_scores)
                     else:
                         _imp_scores = compute_feature_importance(
                             fold_train_reps, fold_train_labels, method=imp_method,
                             groups=_imp_fold_groups,
-                            is_clf=(task_type == 'classification'))
+                            is_clf=(task_type == 'classification'),
+                            **_imp_extra)
                     importance_cache[(fold_idx, imp_method)] = _imp_scores
                     if _ip is not None:
                         _save_cache_with_meta(_ip, _im, _imp_scores)
@@ -7232,6 +8136,30 @@ def _run_search(
         _alloc_val_periods = (np.asarray(groups)[train_idx][_va_idx]
                               if (input_kind == INPUT_KIND_PER_TIME_STEP
                                   and groups is not None) else None)
+        # The split key of the rows each evaluator below is FITTED on, which is
+        # train_idx[_tr_idx] of the whole dataset: each row's period on
+        # per-time-step input and its group on per-series input. Three of the
+        # four placeholder models split the part they are handed again -- the
+        # LSTM and lightgbm_per_time_step stop early on an internal holdout and
+        # the per-series FCN carves one -- and her decision of 2026-12-14 on
+        # those splits is "yes walk forward", with the label-horizon gap at
+        # every boundary, "inner splits included" (brief lines 90-91). The gap
+        # is counted in PERIODS, so without this the carve made every sample
+        # its own period and dropped the last few SAMPLES from training instead.
+        # ⛔ None on a vector run, so no vector fit is handed an argument it was
+        # not handed before.
+        _alloc_train_groups = (np.asarray(groups)[train_idx][_tr_idx]
+                               if (input_kind != INPUT_KIND_VECTOR
+                                   and groups is not None) else None)
+
+        # The scaling and missing-value fill of a per-series or per-time-step
+        # view, fitted on the carve's own training samples -- the ones these
+        # allocation scores are fitted on. Fitted once for the fold; which
+        # missing values a model is handed is chosen per evaluator below.
+        _alloc_preps, _ = fit_fold_preprocessing(
+            {k: v[_tr_idx] for k, v in fold_train_reps.items()
+             if _is_grid_view(v)},
+            prep_factory=prep_factory, dataset_name=dataset_name)
 
         _alloc_in_hash = _fold_input_hash(fold_train_reps, fold_train_labels,
                                           _tr_idx, _va_idx)
@@ -7279,9 +8207,20 @@ def _run_search(
             for rep_name, X_full in fold_train_reps.items():
                 if rep_name in default_scores:
                     continue
-                X_tr = X_full[_tr_idx].copy()
-                X_va = X_full[_va_idx].copy()
-                X_tr, X_va, _ = _impute_nan(X_tr, X_va)
+                # `.copy()` on a 2-D matrix is what _impute_nan's in-place fill
+                # needs. On a lazy per-time-step view it is 13.5 GiB of
+                # gathered windows on FI-2010 and 3.4 GiB on the option panel,
+                # for a function that then refuses the 3-D array anyway; the
+                # grid branch of _scale_and_fill_fold gathers nothing.
+                _grid = _is_grid_view(X_full)
+                X_tr = X_full[_tr_idx] if _grid else X_full[_tr_idx].copy()
+                X_va = X_full[_va_idx] if _grid else X_full[_va_idx].copy()
+                if _grid:
+                    _p = _alloc_preps.get(rep_name)
+                    X_tr = _transform_one_view(X_tr, _p, model_name=ev)
+                    X_va = _transform_one_view(X_va, _p, model_name=ev)
+                else:
+                    X_tr, X_va, _ = _scale_and_fill_fold(X_tr, X_va)
                 try:
                     # Two vectors from the ONE fitted model. auc is a ranking
                     # and has to be read off graded predictions; accuracy,
@@ -7305,7 +8244,8 @@ def _run_search(
                         # passed it) agreed by accident. These are the scores
                         # that size every view's share of the budget.
                         is_clf=(task_type == 'classification'),
-                        graded_out=_graded)
+                        graded_out=_graded,
+                        groups_train=_alloc_train_groups)
                     _alloc_seconds_by_evaluator[ev] = (
                         _alloc_seconds_by_evaluator.get(ev, 0.0)
                         + time.time() - _t_ev)
@@ -7485,15 +8425,30 @@ def _run_search(
             _row_index_val = (np.asarray(row_index)[train_idx][_va_idx]
                               if row_index is not None else None)
             _scores = {}
+            _geom_ev = (explicit_evaluators[0] if explicit_evaluators
+                        else 'rf')
+            # Scaled and filled on the carve's training samples, as the pass
+            # above does.
+            _geom_preps, _ = fit_fold_preprocessing(
+                {k: v[_tr_idx] for k, v in fold_train_reps.items()
+                 if _is_grid_view(v)},
+                prep_factory=prep_factory, dataset_name=dataset_name)
             for rep_name, X_full in fold_train_reps.items():
-                X_tr = X_full[_tr_idx].copy()
-                X_va = X_full[_va_idx].copy()
-                X_tr, X_va, _ = _impute_nan(X_tr, X_va)
+                # No gathered copy of a lazy view, for the reason the pass
+                # above gives.
+                _grid = _is_grid_view(X_full)
+                X_tr = X_full[_tr_idx] if _grid else X_full[_tr_idx].copy()
+                X_va = X_full[_va_idx] if _grid else X_full[_va_idx].copy()
+                if _grid:
+                    _gp = _geom_preps.get(rep_name)
+                    X_tr = _transform_one_view(X_tr, _gp, model_name=_geom_ev)
+                    X_va = _transform_one_view(X_va, _gp, model_name=_geom_ev)
+                else:
+                    X_tr, X_va, _ = _scale_and_fill_fold(X_tr, X_va)
                 try:
                     _scores[rep_name] = float(_evaluate_allocation(
                         X_tr, X_va, _train_labels, _val_labels,
-                        internal_evaluator=explicit_evaluators[0]
-                        if explicit_evaluators else 'rf',
+                        internal_evaluator=_geom_ev,
                         objective=objective,
                         is_clf=(task_type == 'classification'),
                         groups_val=_groups_val,
@@ -7587,6 +8542,7 @@ def _run_search(
         input_kind=input_kind,
         tabular_transformation=tabular_transformation,
         label_horizon=label_horizon,
+        prep_factory=prep_factory,
     )
 
     def _eval_cfg(cfg, fold_indices=None):
@@ -8490,7 +9446,9 @@ def _run_refinement_phase(
     tabular_transformation: bool = False,
     # How many periods the label horizon reaches over, for the walk-forward
     # folds of per-time-step input. 0 drops no training period.
-    label_horizon: int = 0,
+    label_horizon: Optional[int] = None,
+    # The per-fold scaling and missing-value fill of a grid view.
+    prep_factory=None,
 ) -> List[dict]:
     """Phase 2: re-evaluate top configs from Phase 1 with alternative step_sizes.
 
@@ -8604,6 +9562,7 @@ def _run_refinement_phase(
                     input_kind=input_kind,
                     tabular_transformation=tabular_transformation,
                     label_horizon=label_horizon,
+                    prep_factory=prep_factory,
                 )
                 result['refinement_phase'] = True
                 refinement_results.append(result)
@@ -8795,6 +9754,13 @@ def _compute_fitted_result(
     # The kind of input, threaded from _find_best_hybrid_inner. 'vector' is
     # what every existing caller gets, and the whole 2-D path ignores it.
     input_kind: str = INPUT_KIND_VECTOR,
+    # How many periods the label horizon reaches over, and the dataset's name.
+    # create_hybrid needs both to carve its internal holdout walk-forward for
+    # per-time-step input: the horizon is the gap, and the name goes into the
+    # error message. 0 drops no training period, which is what every vector
+    # caller gets.
+    label_horizon: Optional[int] = None,
+    dataset_name: Optional[str] = None,
 ) -> FittedResult:
     """Fit on full data and return concrete feature indices + optional weights.
 
@@ -8842,6 +9808,12 @@ def _compute_fitted_result(
         groups=groups,
         model=model,
         metric_fn=metric_fn,
+        # Per-time-step input carves the internal holdout walk-forward, with
+        # the label horizon as the gap, instead of taking the first fold of
+        # GroupKFold over the periods (which holds out the EARLIER periods).
+        input_kind=input_kind,
+        label_horizon=label_horizon,
+        dataset_name=dataset_name,
     )
 
     selected_indices = {}
@@ -9190,7 +10162,27 @@ def _find_best_hybrid_inner(
     # the corporate bond panel's is 1 month), never from a guess here. 0 drops
     # nothing, which is what every vector and per-series caller gets, and the
     # vector path never reads it.
-    label_horizon: int = 0,
+    label_horizon: Optional[int] = None,
+    # HOW MANY EPOCHS a per-series or per-time-step network trains for. Her
+    # words: "It's dataset sepcific - there is no rule, it will have to be
+    # determined for each dataste we test." So it is a named input with no rule
+    # behind it: None leaves each model at the value her hyperparameter table
+    # gives, which is the placeholder until each dataset's intake sets its own.
+    # No vector model reads it.
+    epochs: Optional[int] = None,
+    # What `kirby.timeseries.preprocess.preprocessing_for` needs beyond the
+    # dataset's name: the source's `meta`, its `entities`, and LOBench's
+    # `lobench_source_scaling`, which has no default because Adelaide has not
+    # chosen between leaving the source's own scaling and refitting it per
+    # fold. Empty for every other dataset and for every vector run.
+    preprocessing_settings: Optional[Dict[str, Any]] = None,
+    # What her transformation table is built with when tabular_transformation
+    # is on: 'max_feature_matrix_gb' (f41's size check, None for no limit),
+    # 'transformations' (the rows to build, every row by default), 'n_jobs',
+    # 'feature_names', and 'meta' -- the loader's own record, which the lagged
+    # targets and the calendar variables are computed from. Read only with the
+    # flag on.
+    transformation_settings: Optional[Dict[str, Any]] = None,
 ) -> SearchResult:
     """
     Find the best hybrid representation configuration.
@@ -9341,9 +10333,95 @@ def _find_best_hybrid_inner(
     # steps) label matrix and make per-time-step input look like per-series.
     if not base_reps:
         raise ValueError("base_reps cannot be empty")
-    check_input_kind(input_kind, base_reps, labels)
+    check_input_kind(input_kind, base_reps, labels,
+                     tabular_transformation=bool(tabular_transformation))
 
     labels = np.asarray(labels).ravel()
+
+    # ── her flag for transformation into vectors (brief section 5) ─────────
+    # "Add a flag for tabular transformation (S-> tabular or T -> tabular)".
+    # With the flag on the grid view is not searched as a grid view at all:
+    # each transformation in her table becomes its own VECTOR view of the same
+    # samples, and the budget is split across those views. The samples and the
+    # folds are unchanged -- `input_kind` still carries the walk-forward folds
+    # and the label-horizon gap to the splitter -- while the models, the
+    # internal evaluators and the importance methods are the vector ones
+    # (`_defaults_kind` below).
+    _transformation_failures: List[Tuple[str, str]] = []
+    # A run whose views are ALREADY her table: nested_cv_evaluate builds the
+    # transformations on each outer fold and calls this function with the
+    # outer fold's vector views and the kind unchanged, so there is no grid
+    # view left to transform and nothing to do here. Without this branch the
+    # count below was 0 and every inner search of an S->V and T->V run raised
+    # "turns ONE per-series or per-time-step view ... this run holds 0 of
+    # them". The kind still names the fold rule, which the splitter reads.
+    _already_transformed = (tabular_transformation
+                            and input_kind != INPUT_KIND_VECTOR
+                            and not any(_is_grid_view(v)
+                                        for v in base_reps.values()))
+    if tabular_transformation and input_kind != INPUT_KIND_VECTOR \
+            and not _already_transformed:
+        _grid_named = {k: v for k, v in base_reps.items() if _is_grid_view(v)}
+        if len(_grid_named) != 1:
+            raise ValueError(
+                f'tabular_transformation turns ONE per-series or '
+                f'per-time-step view into her table of vector views, and this '
+                f'run holds {len(_grid_named)} of them '
+                f'({sorted(_grid_named)}). Hand the raw view alone.')
+        _grid_name, _grid_view_in = next(iter(_grid_named.items()))
+        _tsettings = dict(transformation_settings or {})
+        _t_factories = tabular_transformation_views(
+            _grid_view_in, input_kind=input_kind,
+            max_feature_matrix_gb=_tsettings.pop('max_feature_matrix_gb',
+                                                 None),
+            transformations=_tsettings.pop('transformations', None),
+            task_type=task_type,
+            prepare=fold_preprocessing_hook(
+                grid_preprocessing_factory(dataset_name,
+                                           **(preprocessing_settings or {}))
+                if dataset_name else None, dataset_name),
+            feature_names=_tsettings.pop('feature_names', None),
+            n_jobs=int(_tsettings.pop('n_jobs', 1)),
+            meta=_tsettings.pop('meta', None),
+            failures=_transformation_failures,
+            verbose=bool(_tsettings.pop('verbose', verbose)))
+        if _tsettings:
+            raise ValueError(
+                f'transformation_settings holds {sorted(_tsettings)}, which '
+                f'tabular_transformation_views does not read.')
+        if not _t_factories:
+            raise ValueError(
+                'tabular_transformation is on and not one transformation of '
+                'her table could be built: ' + '; '.join(
+                    f'{n}: {w}' for n, w in _transformation_failures))
+        base_reps = {k: v for k, v in base_reps.items()
+                     if k not in _grid_named}
+        rep_factories = dict(rep_factories or {})
+        rep_factories.update(_t_factories)
+        # The id of what these factories compute. `rep_factories` with
+        # cache=True is refused without one, and the caller of a run with the
+        # flag on passes no factories at all -- this function builds them --
+        # so without this line every S->V and T->V run raised
+        # "requires rep_factories_id" before its first fold. The parts are what
+        # can differ between two runs: the kind of input, the dataset whose
+        # preprocessing rule the per-fold hook applies, the grid view that is
+        # transformed with its shape, the task type (tsfresh's own feature
+        # selection reads it), and the transformations built. A caller's own id
+        # is kept and this is appended to it, so both invalidate together.
+        # Spelled with no character a file name cannot hold: it reaches
+        # `_precompute_fold_reps` as part of each factory's cache key.
+        _t_id = '_'.join([
+            'tabulartransformation', str(input_kind),
+            str(dataset_name or 'nodataset'), str(_grid_name),
+            'x'.join(str(int(s)) for s in getattr(_grid_view_in, 'shape', ())),
+            str(task_type), '-'.join(sorted(_t_factories))])
+        rep_factories_id = (f'{rep_factories_id}__{_t_id}'
+                            if rep_factories_id else _t_id)
+        if verbose:
+            print(f"Transformation into vectors: {len(_t_factories)} views of "
+                  f"{_grid_name} ({', '.join(sorted(_t_factories))})")
+            for _n, _why in _transformation_failures:
+                print(f"  {_n}: not built — {_why}")
 
     total_reps = len(base_reps) + (len(rep_factories) if rep_factories else 0)
     n_aug = len(augmentations) if augmentations else 0
@@ -9357,6 +10435,11 @@ def _find_best_hybrid_inner(
                          "(or 1 base rep + augmentations)")
 
     n_samples_list = [X.shape[0] for X in base_reps.values()]
+    if not n_samples_list and tabular_transformation:
+        # Her flag took the one grid view out of base_reps and put a vector
+        # view of the same samples in rep_factories, so the sample count is
+        # the view's own.
+        n_samples_list = [int(_grid_view_in.shape[0])]
     if len(set(n_samples_list)) > 1:
         raise ValueError(f"All representations must have same n_samples. Got: {n_samples_list}")
     n_samples = n_samples_list[0]
@@ -9463,9 +10546,25 @@ def _find_best_hybrid_inner(
     _validate_allocation_names(_norm_alloc)
     if speed not in ('fast', 'full'):
         raise ValueError(f"speed must be 'fast' or 'full', got {speed!r}")
+    # The importance methods, the internal evaluators and the downstream models
+    # come from the lists of THIS KIND OF INPUT. Vector input keeps the vector
+    # lists, bit for bit. Per-series and per-time-step input take the lists in
+    # kirby.models.ts_defaults and kirby.importance.ts_methods, which are
+    # separate files so that no vector run changes. The allocation methods and
+    # the representation counts above keep the vector lists for every kind, as
+    # her decision says.
+    #
+    # With the transformation flag on "the whole run is vector input, with the
+    # vector defaults: vector models, vector internal evaluators, vector
+    # importance methods" (brief section 5), so the flag sends every one of the
+    # three back to the vector list.
+    _defaults_kind = (INPUT_KIND_VECTOR if tabular_transformation
+                      else input_kind)
     _norm_imp = (importance_methods if importance_methods is not None
-                 else (FAST_IMPORTANCE_METHODS if speed == 'fast'
-                       else DEFAULT_IMPORTANCE_METHODS))
+                 else (ts_importance_methods_for(_defaults_kind, speed)
+                       if _defaults_kind != INPUT_KIND_VECTOR
+                       else (FAST_IMPORTANCE_METHODS if speed == 'fast'
+                             else DEFAULT_IMPORTANCE_METHODS)))
     # Refused here so a search does not start and then lose every configuration
     # that asked for one of these.
     from kirby.hybrid import IMPORTANCE_METHODS_NEEDING_GROUPS as _needs_groups
@@ -9474,8 +10573,11 @@ def _find_best_hybrid_inner(
             f"importance_methods {[m for m in _norm_imp if m in _needs_groups]} are "
             f"computed within groups, and this search was given groups=None.")
     _norm_eval = (internal_evaluators if internal_evaluators is not None
-                  else (FAST_INTERNAL_EVALUATORS if speed == 'fast'
-                        else DEFAULT_INTERNAL_EVALUATORS))
+                  else (_ts_models().default_internal_evaluators_for(
+                            _defaults_kind, speed)
+                        if _defaults_kind != INPUT_KIND_VECTOR
+                        else (FAST_INTERNAL_EVALUATORS if speed == 'fast'
+                              else DEFAULT_INTERNAL_EVALUATORS)))
     _norm_rep_counts = (list(rep_counts) if rep_counts is not None
                         else (FAST_REP_COUNTS if speed == 'fast'
                               else DEFAULT_REP_COUNTS))
@@ -9514,13 +10616,20 @@ def _find_best_hybrid_inner(
         # speed='fast' keeps only the 'fast'-tier models. This must stay in
         # lockstep with _resolve_models or the cache key names a model list the
         # run does not produce.
-        _norm_models = sorted(
-            name for name, spec in DEFAULT_MODELS.items()
-            if (speed != 'fast' or spec['tier'] == FAST_MODEL_TIER)
-            and spec['tier'] in AUTO_SELECTED_TIERS
-            and _passes_max_samples(name, spec)
-            and name not in _skip_set
-        )
+        if _defaults_kind != INPUT_KIND_VECTOR:
+            _norm_models = sorted(
+                name for name
+                in _ts_models().default_models_for(_defaults_kind, speed)
+                if name not in _skip_set
+            )
+        else:
+            _norm_models = sorted(
+                name for name, spec in DEFAULT_MODELS.items()
+                if (speed != 'fast' or spec['tier'] == FAST_MODEL_TIER)
+                and spec['tier'] in AUTO_SELECTED_TIERS
+                and _passes_max_samples(name, spec)
+                and name not in _skip_set
+            )
     elif isinstance(models, dict):
         _norm_models = sorted(
             n for n in models.keys() if n not in _skip_set
@@ -9528,8 +10637,8 @@ def _find_best_hybrid_inner(
     elif isinstance(models, list):
         _norm_models = sorted(
             n for n in models
-            if n in DEFAULT_MODELS
-            and _passes_max_samples(n, DEFAULT_MODELS[n])
+            if _model_spec(n) is not None
+            and _passes_max_samples(n, _model_spec(n))
             and n not in _skip_set
         )
     else:
@@ -9798,13 +10907,19 @@ def _find_best_hybrid_inner(
     if tier and condition_suffix:
         tier = f'{tier}__cond-{_sanitize_filename_part(condition_suffix)}'
 
-    # The kind of input, and the transformation flag, in the result database.
-    # The DB has no migration path: adding a key column would force wiping
-    # every result_db (result_cache.py:37-39), so the kind rides on `tier` the
-    # way label_noise, score_on_noisy_labels, objective and condition_suffix
-    # above already do. `tier` is IDENTITY_COLS[0], so the four modes — S,
-    # S->V, T, T->V — get their own rows, and the fifth, V, leaves `tier`
-    # byte-identical, so every stored vector row keeps matching.
+    # The kind of input, and the transformation flag, on `tier`.
+    #
+    # THE RESULT DATABASE HAS ITS OWN COLUMN FOR THIS since 2026-12-16
+    # (result_cache.IDENTITY_COLS 'input_kind', her "A field in the result
+    # store for the input kind (V, S, S->V, T, T->V): yes"), so the rider is no
+    # longer what separates the five modes there. It stays because `tier` is
+    # also the searches/*.pkl FILENAME -- _search_cache_path builds
+    # '<dataset>__<tier>__<aug_strategy>.pkl' -- and that file has no columns.
+    # Without the rider a per-series run and a vector run on the same dataset
+    # and tier write to one pickle and each reads the other's SearchResult. The
+    # same holds for the .ckpt.pkl checkpoint beside it. A vector run leaves
+    # `tier` byte-identical, so every stored vector row and pickle keeps
+    # matching.
     if tier and input_kind != INPUT_KIND_VECTOR:
         tier = f'{tier}__kind-{input_kind}'
         if tabular_transformation:
@@ -9981,6 +11096,16 @@ def _find_best_hybrid_inner(
             # so bumping it moved the fine-tuned embeddings and left every
             # stored score readable.
             'rep_factories_id': rep_factories_id or '',
+            # WHICH KIND OF INPUT the search ran on, as one of her five values
+            # (V, S, S->V, T, T->V), her answer of 2026-12-14. An identity
+            # column of its own, not a rider on free-text `tier`: a hybrid of
+            # per-series input and a hybrid of the same samples transformed
+            # into vectors are different answers to the same recipe, and a
+            # caller that passes no tier marker must not be handed the other
+            # mode's row. A vector run writes 'V', so every vector row is
+            # byte-identical apart from this column.
+            'input_kind': result_input_kind_token(input_kind,
+                                                  tabular_transformation),
         }
         # Per-row config that is CONSTANT for this invocation: the augmentation
         # recipe + the greedy/candidate knobs. Constant across rows here, but
@@ -10066,11 +11191,36 @@ def _find_best_hybrid_inner(
             print(f"Secondary metrics: {secondary_metrics}")
 
     # --- Resolve models ---
+    # The two settings the DATASET owns, offered to every model and taken by
+    # the ones that have them. A vector model takes neither and is built
+    # exactly as it was.
+    # The per-fold scaling and missing-value fill of a per-series or
+    # per-time-step view. One factory for the whole search; each fold builds a
+    # fresh object from it and fits it on that fold's training samples. None
+    # for vector input, where FeatureScaler and _impute_nan do the same job
+    # and every number stays what it was.
+    _prep_factory = (None if input_kind == INPUT_KIND_VECTOR
+                     else grid_preprocessing_factory(dataset_name,
+                                                     **(preprocessing_settings
+                                                        or {})))
+    _model_settings = {'epochs': epochs}
+    if _defaults_kind == INPUT_KIND_PER_TIME_STEP:
+        _model_settings['label_horizon'] = label_horizon
+    # The same two settings for the INTERNAL evaluator, which is one of the same
+    # four models. _evaluate_allocation is called from six places that carry no
+    # dataset of their own, so they are set on the module for this search, the
+    # way BATCH_MODE is. A vector run sets them empty, so nothing leaks from a
+    # grid search into a vector one in the same process.
+    from kirby.hybrid import set_ts_evaluator_settings as _set_ts_eval
+    _set_ts_eval(_model_settings if _defaults_kind != INPUT_KIND_VECTOR
+                 else None)
     resolved_models = _resolve_models(models, task_type,
                                        n_samples=n_samples,
                                        dataset_name=dataset_name,
                                        strategy=augmentation_strategy,
-                                       speed=speed)
+                                       speed=speed,
+                                       input_kind=_defaults_kind,
+                                       model_settings=_model_settings)
     if verbose:
         print(f"Models: {list(resolved_models.keys())}")
         print(f"Representations: {list(base_reps.keys())} "
@@ -10110,7 +11260,11 @@ def _find_best_hybrid_inner(
     # (view name, fold, what it raised) for every per-fold view that failed on
     # per-series or per-time-step input. Merged into the search's
     # config_failures below, so the finished SearchResult names it.
-    _view_failures: List[Tuple[str, int, str]] = []
+    _view_failures: List[Tuple[str, int, str]] = [
+        # A transformation that could not be built at all -- the calendar
+        # variables of FI-2010, which she gives none -- is a view lost on every
+        # fold, which is what -1 says here.
+        (_n, -1, _why) for _n, _why in _transformation_failures]
     if rep_factories:
         actual_folds_for_ft = n_folds if n_folds is not None else DEFAULT_N_FOLDS
         # Per-factory ids for the FT embeddings cache: compose the single
@@ -10174,6 +11328,7 @@ def _find_best_hybrid_inner(
         row_index=row_index,
         input_kind=input_kind,
         label_horizon=label_horizon,
+        prep_factory=_prep_factory,
     )
 
     # --- Run search ---
@@ -10297,6 +11452,8 @@ def _find_best_hybrid_inner(
         input_kind=input_kind,
         tabular_transformation=tabular_transformation,
         label_horizon=label_horizon,
+        epochs=epochs,
+        prep_factory=_prep_factory,
     )
 
     # --- Two-phase refinement ---
@@ -10338,6 +11495,7 @@ def _find_best_hybrid_inner(
             input_kind=input_kind,
             tabular_transformation=tabular_transformation,
             label_horizon=label_horizon,
+            prep_factory=_prep_factory,
         )
         all_results.extend(refinement_results)
         # Persist refinement rows to the DB too (they run AFTER _run_search has
@@ -10403,6 +11561,8 @@ def _find_best_hybrid_inner(
                     metric_fn=(None if _is_geometry_objective(objective)
                                else metric_fn),
                     input_kind=input_kind,
+                    label_horizon=label_horizon,
+                    dataset_name=dataset_name,
                 )
             except Exception as e:
                 if verbose:
@@ -10605,6 +11765,14 @@ def apply_blueprint(
     row_index: Optional[np.ndarray] = None,
     structural_pairs: Optional[dict] = None,
     is_clf: bool = False,
+    # How many periods the label horizon reaches over, and the dataset's name.
+    # Per-time-step input (read off the blueprint's own `input_kind`) carves
+    # create_hybrid's internal holdout walk-forward and takes the horizon as
+    # the gap; the horizon is not on the Blueprint, so a per-time-step rebuild
+    # passes it here. None is refused for per-time-step input rather than
+    # guessed, and is what every vector rebuild gets.
+    label_horizon: Optional[int] = None,
+    dataset_name: Optional[str] = None,
 ) -> Tuple[np.ndarray, dict]:
     """Create a hybrid representation from a published blueprint.
 
@@ -10847,6 +12015,16 @@ def apply_blueprint(
         # a regressor. No effect on a predictive rebuild that supplies model +
         # metric_fn, which never consults it.
         is_clf=is_clf,
+        # The kind of input the recipe was searched on, read off the blueprint
+        # so a rebuild carves its internal holdout the way the search did.
+        # Per-time-step input carves walk-forward over the periods with the
+        # label horizon as the gap; without this a rebuild took the first fold
+        # of GroupKFold, which holds out the EARLIER periods and trains on the
+        # later ones. The horizon is not on the Blueprint, so it is this
+        # function's own argument and has no default.
+        input_kind=getattr(blueprint, 'input_kind', INPUT_KIND_VECTOR),
+        label_horizon=label_horizon,
+        dataset_name=dataset_name,
     )
 
     # blueprint.rep_scores is NOT injected when labels are given.
@@ -11255,6 +12433,28 @@ def nested_cv_cache_namespace(fold_i: int, n_outer_folds: int, seed: int) -> str
     return f'ocv{int(n_outer_folds)}f{int(fold_i)}s{int(seed)}'
 
 
+def _require_label_horizon(search_kwargs: Dict[str, Any], where: str) -> int:
+    """The label horizon in periods, refusing to stand in 0 for 'not told'.
+
+    Brief section 2: "T: drop the training samples whose label reaches into the
+    test period (one label horizon before each test fold). This applies at
+    every walk-forward boundary, inner splits included." A horizon of 0 periods
+    is a real value -- FI-2010's label is read within the same trading day --
+    so 0 cannot be the error. Never having been given one is, and it used to
+    become a gap of 0 at every boundary with nothing printed.
+    """
+    horizon = search_kwargs.get('label_horizon')
+    if horizon is None:
+        raise ValueError(
+            f"{where} is per-time-step and was given no label_horizon. It is "
+            f"the number of periods the label reaches over, and it is dropped "
+            f"from the end of every training block. It comes from the loader "
+            f"as data['label_horizon'] (tests/experiments/_shared.py builds it "
+            f"into search_input_kwargs). There is no default: a silent gap of "
+            f"0 periods lets training labels reach into the test period.")
+    return int(horizon)
+
+
 def nested_cv_outer_folds(
     base_reps: Dict[str, np.ndarray],
     labels: np.ndarray,
@@ -11268,7 +12468,7 @@ def nested_cv_outer_folds(
     # whatever a caller happened to pass next.
     *,
     input_kind: str = INPUT_KIND_VECTOR,
-    label_horizon: int = 0,
+    label_horizon: Optional[int] = None,
 ) -> List[Tuple[np.ndarray, np.ndarray]]:
     """The outer (train_idx, test_idx) splits used by nested_cv_evaluate.
 
@@ -11298,10 +12498,20 @@ def _outer_fit_score(X_train, y_train, X_test, y_test, model_name, task_type,
                      metric_fn, seed=42, objective: str = OBJECTIVE_PREDICTIVE,
                      train_groups=None, structural_pairs=None, test_idx=None,
                      test_groups=None, side_metric_fn=None, tuned_model=None,
-                     tune_per_fold=False, tune_n_iter=20, train_groups_for_tune=None):
+                     tune_per_fold=False, tune_n_iter=20, train_groups_for_tune=None,
+                     # What a placeholder model is built with (epochs, and the
+                     # label horizon for a per-time-step network). Empty for
+                     # every vector caller.
+                     dataset_name=None,
+                     model_settings=None):
     """Score a feature matrix on the held-out outer fold.
 
-    Scaler and imputation are fit on outer_train ONLY.
+    Scaler and imputation are fit on outer_train ONLY. A grid view arrives here
+    already scaled and filled, under the policy of the model named in
+    `model_name`: `nested_cv_evaluate` transforms the outer fold's views per
+    model before the blueprint's features are gathered. This function took a
+    `prep_factory` until 2026-12-16 and never used it, which read as though the
+    rule were applied here.
 
     tuned_model: the estimator this outer fold's INNER search tuned, when the
     caller ran find_best_hybrid(tune=True) and kept it. None (the default)
@@ -11342,10 +12552,7 @@ def _outer_fit_score(X_train, y_train, X_test, y_test, model_name, task_type,
     Returns (score, metric_dict) — (nan, {}) when the model is unavailable or
     the fit fails. A side number that fails is omitted; it never fails the fold.
     """
-    scaler = FeatureScaler()
-    X_tr = scaler.fit_transform(X_train)
-    X_te = scaler.transform(X_test)
-    X_tr, X_te, _ = _impute_nan(X_tr, X_te)
+    X_tr, X_te, _ = _scale_and_fill_fold(X_train, X_test)
     _is_clf = (task_type == 'classification')
     # The periods of the held-out rows, for a metric that cannot be scored
     # without them (the daily rank correlation). This function is not told the
@@ -11396,7 +12603,8 @@ def _outer_fit_score(X_train, y_train, X_test, y_test, model_name, task_type,
         if side_metric_fn is not None:
             try:
                 _sm = tuned_model if tuned_model is not None else get_model(
-                    model_name, task_type, n_samples=len(y_train))
+                    model_name, task_type, n_samples=len(y_train),
+                    **(model_settings or {}))
                 if _sm is not None:
                     _sm = deepcopy(_sm)
                     if tune_per_fold:
@@ -11421,7 +12629,8 @@ def _outer_fit_score(X_train, y_train, X_test, y_test, model_name, task_type,
         return float(score), metrics
 
     model = tuned_model if tuned_model is not None else get_model(
-        model_name, task_type, n_samples=len(y_train))
+        model_name, task_type, n_samples=len(y_train),
+        **(model_settings or {}))
     if model is None:
         return float('nan'), {}
     m = deepcopy(model)
@@ -11663,8 +12872,88 @@ def nested_cv_evaluate(
         # Without this the outer splits of a per-time-step run would be built
         # by the vector splitter while the inner search used the other one.
         input_kind=search_kwargs.get('input_kind', INPUT_KIND_VECTOR),
-        label_horizon=int(search_kwargs.get('label_horizon', 0) or 0))
+        # None, not 0, when the caller never threaded it: _make_cv_splitter
+        # refuses a per-time-step split with no gap rather than taking one of 0
+        # periods, which brief section 2 calls a leak.
+        label_horizon=search_kwargs.get('label_horizon'))
     n_layout = len(outer_folds)           # names the namespaces below
+
+    # What the held-out refit of each outer fold needs for a per-series or
+    # per-time-step view: the per-fold scaling and missing-value fill, and the
+    # two settings a placeholder model is built with. Read out of
+    # search_kwargs, the same dict the inner search is given, so the outer refit
+    # and the inner search cannot be handed two different rules. All three stay
+    # empty for vector input.
+    _outer_input_kind = search_kwargs.get('input_kind', INPUT_KIND_VECTOR)
+    # `dataset_name` is this function's OWN named parameter, so it is bound
+    # there and never lands in `search_kwargs`. Reading it out of
+    # `search_kwargs` gave None on every call, and None has no preprocessing
+    # rule: every per-series and per-time-step nested-CV run raised
+    # "None has no preprocessing rule" before the first search started.
+    _outer_dataset = dataset_name
+    _outer_prep_factory = (
+        None if _outer_input_kind == INPUT_KIND_VECTOR
+        else grid_preprocessing_factory(
+            _outer_dataset,
+            **(search_kwargs.get('preprocessing_settings') or {})))
+    # HER FLAG FOR TRANSFORMATION INTO VECTORS, ON THE OUTER FOLD. With the
+    # flag on, find_best_hybrid turns the one grid view into one vector view
+    # per transformation of her table INSIDE ITSELF, so a blueprint it returns
+    # names catch22, quant, tsfresh_all and the rest. This function's own
+    # `base_reps` still holds the grid view and nothing else, so the held-out
+    # rebuild raised "base_reps is missing representations required by the
+    # blueprint" on every S->V and T->V outer fold and no hybrid score was ever
+    # produced. The views are built here too, on THIS fold's training samples
+    # and applied to the held-out ones -- the same factories, the same
+    # arguments, so the outer fold's views are the inner search's views.
+    _outer_tabular = bool(search_kwargs.get('tabular_transformation')) and \
+        _outer_input_kind != INPUT_KIND_VECTOR
+    _outer_t_factories: Dict[str, Callable] = {}
+    _outer_grid_views: List[str] = []
+    if _outer_tabular:
+        _outer_grid_views = [k for k, v in base_reps.items()
+                             if _is_grid_view(v)]
+        _ots = dict(search_kwargs.get('transformation_settings') or {})
+        _outer_t_factories = tabular_transformation_views(
+            base_reps[_outer_grid_views[0]],
+            input_kind=_outer_input_kind,
+            max_feature_matrix_gb=_ots.pop('max_feature_matrix_gb', None),
+            transformations=_ots.pop('transformations', None),
+            task_type=task_type,
+            prepare=fold_preprocessing_hook(
+                grid_preprocessing_factory(
+                    _outer_dataset,
+                    **(search_kwargs.get('preprocessing_settings') or {}))
+                if _outer_dataset else None, _outer_dataset),
+            feature_names=_ots.pop('feature_names', None),
+            n_jobs=int(_ots.pop('n_jobs', 1)),
+            meta=_ots.pop('meta', None),
+            verbose=bool(_ots.pop('verbose', verbose)))
+    _outer_model_settings: Dict[str, Any] = {}
+    # With the flag on the run is vector input with the vector defaults, and a
+    # vector model's constructor takes neither of these.
+    if _outer_input_kind != INPUT_KIND_VECTOR and not _outer_tabular:
+        _outer_model_settings['epochs'] = search_kwargs.get('epochs')
+        if _outer_input_kind == INPUT_KIND_PER_TIME_STEP:
+            _outer_model_settings['label_horizon'] = _require_label_horizon(
+                search_kwargs, 'the held-out refit')
+    _outer_fold_extras = dict(dataset_name=_outer_dataset,
+                              model_settings=_outer_model_settings)
+    # What the two blueprint rebuilds below need. apply_blueprint reads the
+    # kind of input off the blueprint itself and carves create_hybrid's
+    # internal holdout walk-forward for per-time-step input, with the label
+    # horizon as the gap; the horizon is not on the Blueprint, so it has to be
+    # passed. Neither rebuild passed it, so every per-time-step outer fold
+    # raised "per-time-step input needs label_horizon" and both the hybrid arm
+    # and the per-budget arm were lost on every fold.
+    # Empty for vector input, so a vector rebuild is called with exactly the
+    # arguments it was called with before.
+    _outer_blueprint_extras: Dict[str, Any] = {}
+    if _outer_input_kind != INPUT_KIND_VECTOR:
+        _outer_blueprint_extras['dataset_name'] = _outer_dataset
+    if _outer_input_kind == INPUT_KIND_PER_TIME_STEP:
+        _outer_blueprint_extras['label_horizon'] = _require_label_horizon(
+            search_kwargs, "the outer fold's blueprint rebuild")
     if first_outer_folds and first_outer_folds < n_layout:
         outer_folds = outer_folds[:int(first_outer_folds)]
         if verbose:
@@ -11748,8 +13037,82 @@ def nested_cv_evaluate(
                       + ', '.join(f'{k}={fold_reps[k].shape[-1]}d'
                                   for k in outer_rep_builders))
 
+        # The flag's vector views of this outer fold. Each factory takes the
+        # training rows, the held-out rows and the training labels and answers
+        # the two halves -- the same call the inner search makes -- so every
+        # label-reading transformation (tsfresh's selected features, the lagged
+        # targets) is fitted on this fold's training samples only. The two
+        # halves are put back into one full-length matrix because the slicing
+        # below is shared with every other representation; `tr` and `te` are
+        # complementary, so every row is written exactly once. A view that is
+        # too large or that returns no features is left out, and the rebuild
+        # fails loudly if a blueprint names it.
+        if _outer_t_factories:
+            _n_rows = len(labels)
+            _built, _lost = [], []
+            for _name, _f in _outer_t_factories.items():
+                try:
+                    _tr_f, _te_f = _f(np.asarray(tr), np.asarray(te), y_train)
+                except Exception as _t_err:
+                    _lost.append(f'{_name}: {_t_err}')
+                    continue
+                _full = np.empty((_n_rows, int(_tr_f.shape[1])),
+                                 dtype=_tr_f.dtype)
+                _full[np.asarray(tr)] = _tr_f
+                _full[np.asarray(te)] = _te_f
+                fold_reps[_name] = _full
+                _built.append(f'{_name}={_full.shape[-1]}d')
+            for _g in _outer_grid_views:
+                fold_reps.pop(_g, None)
+            if verbose:
+                print(f"  transformation into vectors, outer fold {fold_i}: "
+                      + ', '.join(_built))
+                for _why in _lost:
+                    print(f"    not built — {_why}")
+
         train_reps = {k: v[tr] for k, v in fold_reps.items()}
         test_reps = {k: v[te] for k, v in fold_reps.items()}
+        # A per-series or per-time-step view is scaled and filled on this OUTER
+        # fold's training samples, before the inner search splits it again and
+        # before the blueprint's features are gathered. The inner search then
+        # finds its views already scaled, and its own per-fold fit on them is
+        # idempotent in the only thing that matters here: it never reads a
+        # sample outside the fold it is fitted on. A vector view is untouched.
+        _outer_preps, _ = fit_fold_preprocessing(
+            train_reps, prep_factory=_outer_prep_factory,
+            dataset_name=_outer_dataset)
+        # WHICH MISSING VALUES EACH MODEL IS HANDED IS THAT MODEL'S OWN
+        # DECISION, out here as well as inside the search. This call used to
+        # pass no model name at all, so `missing_policy_for_model(None)` gave
+        # MISSING_FILLED to all four placeholder models and the per-time-step
+        # LightGBM -- the one model brief line 102 exists for, whose source
+        # hands a NaN to its own tree (03 section 15, Qlib and the corporate
+        # bonds) -- was refitted on the held-out fold with every missing value
+        # replaced. The inner search has passed `model_name` since the
+        # preprocessing was written (`transform_fold_views(..., model_name=...)`
+        # in _evaluate_hybrid_config), so the two disagreed. `_outer_views_for`
+        # below hands each model in `models_here` its own policy, off this one
+        # fitted object and with nothing gathered.
+        _outer_raw_train, _outer_raw_test = train_reps, test_reps
+        if _outer_preps:
+            train_reps = transform_fold_views(train_reps, _outer_preps)
+            test_reps = transform_fold_views(test_reps, _outer_preps)
+        _outer_views_by_policy: Dict[str, Tuple[dict, dict]] = {}
+
+        def _outer_views_for(_model_name):
+            """This outer fold's views under `_model_name`'s own policy."""
+            if not _outer_preps:
+                return train_reps, test_reps
+            from .timeseries.preprocess import missing_policy_for_model
+            _policy = missing_policy_for_model(_model_name)
+            if _policy not in _outer_views_by_policy:
+                _outer_views_by_policy[_policy] = (
+                    transform_fold_views(_outer_raw_train, _outer_preps,
+                                         model_name=_model_name),
+                    transform_fold_views(_outer_raw_test, _outer_preps,
+                                         model_name=_model_name))
+            return _outer_views_by_policy[_policy]
+
         train_groups = groups[tr] if groups is not None else None
         train_augs = ({k: v[tr] for k, v in full_augs.items()}
                       if full_augs else None)
@@ -11861,6 +13224,11 @@ def nested_cv_evaluate(
             _slot(blueprints, model_name, None)
             search_means.setdefault(model_name, [])
             per_rep.setdefault(model_name, {})
+            # THIS model's own missing-value policy, on both halves of the
+            # fold. Identical objects to train_reps / test_reps on every vector
+            # run and for every model that takes the source's fill; see
+            # _outer_views_for above.
+            _m_train_reps, _m_test_reps = _outer_views_for(model_name)
 
             # ---- HYBRID ARM: blueprint chosen on outer_train only ----
             best = inner.best_by_model[model_name]
@@ -11875,19 +13243,22 @@ def nested_cv_evaluate(
                 # ignores the model anyway — pass neither in that case, since a
                 # model without a metric is worse than no model at all.
                 _rb_model = get_model(model_name, task_type,
-                                      n_samples=len(y_train))
+                                      n_samples=len(y_train),
+                                      **_outer_model_settings)
                 if metric_fn is None:
                     _rb_model = None
                 X_tr_h, finfo = apply_blueprint(
-                    train_reps, bp, labels=y_train, augmentations=train_augs,
+                    _m_train_reps, bp, labels=y_train, augmentations=train_augs,
                     groups=train_groups, model=_rb_model,
                     metric_fn=(metric_fn if _rb_model is not None else None),
                     lower_is_better=lower_is_better,
                     row_index=np.asarray(tr),
                     structural_pairs=structural_pairs,
-                    is_clf=(task_type == 'classification'))
+                    is_clf=(task_type == 'classification'),
+                    **_outer_blueprint_extras)
                 bp_obj = bp if isinstance(bp, Blueprint) else Blueprint.from_dict(bp)
-                te_bp_reps = {k: test_reps[k] for k in bp_obj.reps if k in test_reps}
+                te_bp_reps = {k: _m_test_reps[k] for k in bp_obj.reps
+                              if k in _m_test_reps}
                 X_te_h = apply_feature_selection(te_bp_reps, finfo)
 
                 aug_info = finfo.get('augmentation_info')
@@ -11903,8 +13274,8 @@ def nested_cv_evaluate(
                     # columns were taken, so the test side takes the same ones.
                     _te_augs = dict(test_augs) if test_augs else {}
                     for _dn, _di in (finfo.get('demoted_reps') or {}).items():
-                        if _dn in test_reps:
-                            _te_augs[_dn] = test_reps[_dn][:, _di]
+                        if _dn in _m_test_reps:
+                            _te_augs[_dn] = _m_test_reps[_dn][:, _di]
                     if _te_augs:
                         aug_te = apply_augmentation_selection(_te_augs, aug_info)
                         if aug_te is not None:
@@ -11926,7 +13297,8 @@ def nested_cv_evaluate(
                     test_groups=(groups[te] if groups is not None else None),
                     side_metric_fn=_side_metric_fn,
                     tuned_model=_fold_tuned.get(model_name),
-                    tune_per_fold=_tune_outer, tune_n_iter=_tune_iter_outer)
+                    tune_per_fold=_tune_outer, tune_n_iter=_tune_iter_outer,
+                    **_outer_fold_extras)
                 hybrid_folds[model_name][fold_i] = score
                 for _side_key in _SIDE_METRIC_KEYS:
                     _side_val = _hyb_metrics.get(_side_key)
@@ -11956,9 +13328,22 @@ def nested_cv_evaluate(
             # leaving it out of the comparison it is supposed to beat.
             for rep_name, Xr in fold_reps.items():
                 _rep_metrics = {}
+                # A per-series or per-time-step view goes in SCALED AND FILLED,
+                # on this outer fold's training samples and under this model's
+                # own missing-value policy, which is what the hybrid arm above
+                # is handed. `Xr[tr]` is the raw panel: `_scale_and_fill_fold`
+                # inside _outer_fit_score is the 2-D path alone, so before
+                # 2026-12-16 the view a hybrid is compared against was the one
+                # arm of the comparison that was never scaled. On a vector run
+                # `_m_train_reps[rep_name]` IS `Xr[tr]` -- the same slice of the
+                # same dict -- so every vector number is unchanged.
+                if rep_name in _m_train_reps and rep_name in _m_test_reps:
+                    _b_tr, _b_te = _m_train_reps[rep_name], _m_test_reps[rep_name]
+                else:
+                    _b_tr, _b_te = Xr[tr], Xr[te]
                 try:
                     s, _rep_metrics = _outer_fit_score(
-                        Xr[tr], y_train, Xr[te], y_test, model_name, task_type,
+                        _b_tr, y_train, _b_te, y_test, model_name, task_type,
                         metric_fn, seed=seed, objective=objective,
                         train_groups=train_groups,
                         structural_pairs=structural_pairs,
@@ -11966,7 +13351,9 @@ def nested_cv_evaluate(
                         test_groups=(groups[te] if groups is not None else None),
                         side_metric_fn=_side_metric_fn,
                         tuned_model=_fold_tuned.get(model_name),
-                    tune_per_fold=_tune_outer, tune_n_iter=_tune_iter_outer)
+                        tune_per_fold=_tune_outer,
+                        tune_n_iter=_tune_iter_outer,
+                        **_outer_fold_extras)
                 except Exception as _b_err:
                     # Was a bare `s = nan`. The hybrid arm has printed loudly
                     # since it was written; the baseline arm swallowed the same
@@ -12035,18 +13422,20 @@ def nested_cv_evaluate(
                     bbp = cfg['blueprint']
                     # Same rebuild conditions as the headline arm above.
                     _bb_model = get_model(model_name, task_type,
-                                          n_samples=len(y_train))
+                                          n_samples=len(y_train),
+                                          **_outer_model_settings)
                     if metric_fn is None:
                         _bb_model = None
                     Xb_tr, bfinfo = apply_blueprint(
-                        train_reps, bbp, labels=y_train,
+                        _m_train_reps, bbp, labels=y_train,
                         augmentations=train_augs, groups=train_groups,
                         model=_bb_model,
                         metric_fn=(metric_fn if _bb_model is not None else None),
                         lower_is_better=lower_is_better,
                         row_index=np.asarray(tr),
                         structural_pairs=structural_pairs,
-                        is_clf=(task_type == 'classification'))
+                        is_clf=(task_type == 'classification'),
+                        **_outer_blueprint_extras)
                     bbp_obj = (bbp if isinstance(bbp, Blueprint)
                                else Blueprint.from_dict(bbp))
                     budget_bps[model_name][int(budget)][fold_i] = bbp_obj
@@ -12061,15 +13450,16 @@ def nested_cv_evaluate(
                     # 'under' by the width.
                     budget_widths.setdefault(model_name, {}).setdefault(
                         int(budget), {})[fold_i] = int(Xb_tr.shape[-1])
-                    te_b = {k: test_reps[k] for k in bbp_obj.reps if k in test_reps}
+                    te_b = {k: _m_test_reps[k] for k in bbp_obj.reps
+                            if k in _m_test_reps}
                     Xb_te = apply_feature_selection(te_b, bfinfo)
                     b_aug = bfinfo.get('augmentation_info')
                     if b_aug:
                         # Same auto-demote reconstruction as the headline arm.
                         _b_augs = dict(test_augs) if test_augs else {}
                         for _dn, _di in (bfinfo.get('demoted_reps') or {}).items():
-                            if _dn in test_reps:
-                                _b_augs[_dn] = test_reps[_dn][:, _di]
+                            if _dn in _m_test_reps:
+                                _b_augs[_dn] = _m_test_reps[_dn][:, _di]
                         if _b_augs:
                             a_te = apply_augmentation_selection(_b_augs, b_aug)
                             if a_te is not None:
@@ -12083,7 +13473,9 @@ def nested_cv_evaluate(
                         test_groups=(groups[te] if groups is not None else None),
                         side_metric_fn=_side_metric_fn,
                         tuned_model=_fold_tuned.get(model_name),
-                    tune_per_fold=_tune_outer, tune_n_iter=_tune_iter_outer)
+                        tune_per_fold=_tune_outer,
+                        tune_n_iter=_tune_iter_outer,
+                        **_outer_fold_extras)
                     if np.isfinite(bs):
                         budget_folds[model_name][int(budget)][fold_i] = bs
                     for _side_key in _SIDE_METRIC_KEYS:

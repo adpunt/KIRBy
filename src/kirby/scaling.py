@@ -19,13 +19,45 @@ FeatureScaler is sklearn's StandardScaler with the 0/1 features' centre set to 0
 and their spread to 1 after fitting, so a matrix with no 0/1 feature is scaled
 bit for bit as StandardScaler scales it, and it drops into a Pipeline or a
 clone() exactly where StandardScaler did.
+
+THIS FILE IS THE VECTOR PATH ONLY. A per-series or per-time-step view is
+(samples, time steps, features) and is scaled by
+`kirby.timeseries.preprocess.PerFoldPreprocessing`, which fits one mean and SD
+per feature on a fold's training samples and copies each source's own
+missing-value rule. Handed a 3-D view, the two things below used to raise
+sklearn's own "Found array with dim 3" from inside StandardScaler.fit, or turn a
+lazy WindowedView into 21 GiB of gathered windows on `np.asarray`; now each one
+refuses it by name. Nothing about the 2-D behaviour changed.
 """
 import numpy as np
 from sklearn.preprocessing import StandardScaler
 
+# Named in the error below, not imported: kirby.timeseries imports nothing from
+# here, and this file importing it would make a cycle through find_best_hybrid.
+_GRID_PREPROCESSING = 'kirby.timeseries.preprocess.PerFoldPreprocessing'
+
+
+def _refuse_grid_view(X, what):
+    """Refuse a 3-D view before anything reads its values.
+
+    The check reads `ndim` and never `np.asarray`, so a lazy per-time-step view
+    is refused without gathering a single window.
+    """
+    ndim = getattr(X, 'ndim', None)
+    if ndim is not None and int(ndim) > 2:
+        shape = getattr(X, 'shape', None)
+        raise ValueError(
+            f'{what} takes a 2-D matrix of (samples, features) and got a '
+            f'{int(ndim)}-D {type(X).__name__} of shape {shape}. A per-series '
+            'or per-time-step view (samples, time steps, features) is scaled '
+            f'by {_GRID_PREPROCESSING}, which fits one mean and SD per feature '
+            "on a fold's training samples and copies the source's own "
+            'missing-value rule; it is not scaled here.')
+
 
 def binary_feature_mask(X):
     """True for each feature whose every non-missing value is 0 or 1."""
+    _refuse_grid_view(X, 'binary_feature_mask')
     A = np.asarray(X)
     if A.ndim != 2:
         raise ValueError(f'expected a 2-D matrix, got shape {A.shape}')
@@ -44,12 +76,22 @@ class FeatureScaler(StandardScaler):
     """
 
     def fit(self, X, y=None, sample_weight=None):
+        _refuse_grid_view(X, 'FeatureScaler.fit')
         self.binary_mask_ = None
         super().fit(X, y, sample_weight=sample_weight)
         self._mark_binary(X)
         return self
 
+    def transform(self, X, copy=None):
+        _refuse_grid_view(X, 'FeatureScaler.transform')
+        return super().transform(X, copy=copy)
+
+    def inverse_transform(self, X, copy=None):
+        _refuse_grid_view(X, 'FeatureScaler.inverse_transform')
+        return super().inverse_transform(X, copy=copy)
+
     def partial_fit(self, X, y=None, sample_weight=None):
+        _refuse_grid_view(X, 'FeatureScaler.partial_fit')
         # StandardScaler.fit calls partial_fit after a reset, so this must work
         # inside fit. Called on its own, on a scaler already fitted, it would
         # update the 0/1 features' zeroed centre as if it were real: refused.

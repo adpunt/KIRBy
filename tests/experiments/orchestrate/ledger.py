@@ -129,7 +129,16 @@ class Ledger:
 
     # ── init ──────────────────────────────────────────────────────────────
 
-    def init(self, rows, run_name=None, force=False):
+    def init(self, rows, run_name=None, force=False, pointer=True):
+        """Build the run root. `pointer=False` leaves CURRENT_RUN alone.
+
+        Brief section 11 asks the per-series and per-time-step smoke run to go
+        in "a separate ledger run root (tests/results/st_smoke_<date>)". Init
+        used to write CURRENT_RUN unconditionally, so making that root
+        REPOINTED the live run and every already-queued worker read the smoke
+        run's state instead. Same option, same reason, as the Papers ledger's
+        `init --no-pointer` (commit 6cd1e069).
+        """
         self.root.mkdir(parents=True, exist_ok=True)
         if self.path.exists() and not force:
             raise FileExistsError(f'{self.path} exists; use --force to rebuild (claims and marks are lost)')
@@ -144,8 +153,9 @@ class Ledger:
         (self.root / 'logs').mkdir(exist_ok=True)
         self.save()
         self.event(what='init', rows=len(rows))
-        CURRENT_RUN_FILE.parent.mkdir(parents=True, exist_ok=True)
-        CURRENT_RUN_FILE.write_text(str(self.root) + '\n')
+        if pointer:
+            CURRENT_RUN_FILE.parent.mkdir(parents=True, exist_ok=True)
+            CURRENT_RUN_FILE.write_text(str(self.root) + '\n')
 
     # ── helpers on the state (call inside locked()) ───────────────────────
 
@@ -1091,6 +1101,10 @@ def main(argv=None):
     sub = ap.add_subparsers(dest='cmd', required=True)
     P = dict(parents=[common])
     p = sub.add_parser('init', **P); p.add_argument('--datasets', nargs='*'); p.add_argument('--force', action='store_true')
+    p.add_argument('--no-pointer', action='store_true',
+                   help='leave tests/results/CURRENT_RUN alone, so a run made '
+                        'to try something out (the per-series and per-time-step '
+                        'smoke run) does not become the live run')
     p.add_argument('--no-opig', action='store_true'); p.add_argument('--no-cross', action='store_true')
     sub.add_parser('status', **P)
     p = sub.add_parser('show', **P); p.add_argument('row')
@@ -1139,9 +1153,11 @@ def main(argv=None):
             ap.error('init needs --run <dir>')
         L = Ledger(root)
         rows = plan.build_rows(a.datasets or None, with_opig=not a.no_opig, with_cross=not a.no_cross)
-        L.init(rows, force=a.force)
+        L.init(rows, force=a.force, pointer=not a.no_pointer)
         print(f'ledger: {L.path}  rows {len(rows)}  document {L.md}')
-        print(f'pointer: {CURRENT_RUN_FILE} -> {root}')
+        print(f'pointer: {CURRENT_RUN_FILE} -> {root}' if not a.no_pointer
+              else f'pointer: {CURRENT_RUN_FILE} left alone (--no-pointer); '
+                   f'name this run with --run {root}')
         return
     root = resolve_run(a.run)
     if root is None:

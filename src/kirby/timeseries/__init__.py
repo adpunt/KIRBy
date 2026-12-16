@@ -15,10 +15,28 @@ What is here:
 - `WalkForwardGroupSplit` and `walk_forward_holdout`: 5 walk-forward folds over
   the ordered periods, with the label-horizon gap, and the same cut for the
   splits inside training.
+- `preprocessing_for`, `PerFoldPreprocessing` and `missing_policy_for_model`:
+  one dataset's missing-value and scaling rule, fitted on one fold's TRAINING
+  samples. `find_best_hybrid` calls it at each fold for both kinds of input, in
+  place of `kirby.scaling.FeatureScaler` and the median fill inside
+  `_impute_nan`, which take a 2-D matrix only.
 
 Features sit on the last axis of a view, so a view's width is `shape[-1]` and
 selecting features is `view[..., idx]`.
 """
+from .preprocess import (
+    MISSING_AS_IS,
+    MISSING_FILLED,
+    MODELS_READING_MISSING_VALUES,
+    PREPROCESSING_RULES,
+    PerFoldPreprocessing,
+    PreprocessingRule,
+    TransformedWindowedView,
+    clear_stepped_panels,
+    missing_policy_for_model,
+    preprocessing_for,
+    rule_for,
+)
 from .walk_forward import (
     DEFAULT_N_WALK_FORWARD_FOLDS,
     WalkForwardGroupSplit,
@@ -49,12 +67,23 @@ __all__ = [
     'DEFAULT_BATCH_BYTES',
     'DEFAULT_N_WALK_FORWARD_FOLDS',
     'MATERIALISE_WARN_BYTES',
+    'MISSING_AS_IS',
+    'MISSING_FILLED',
+    'MODELS_READING_MISSING_VALUES',
+    'PREPROCESSING_RULES',
     'PRESENT',
+    'PerFoldPreprocessing',
+    'PreprocessingRule',
     'SESSION_PRESENT',
+    'TransformedWindowedView',
     'WINDOW_RULE_NAMES',
     'WalkForwardGroupSplit',
     'WindowedView',
+    'clear_stepped_panels',
+    'missing_policy_for_model',
     'ordered_periods',
+    'preprocessing_for',
+    'rule_for',
     'present_cells',
     'present_index',
     'walk_forward_holdout',
