@@ -142,7 +142,10 @@ the held-out score, and does either answer change with the feature space.
   2026-12-03), with a detector and a cleanup from this paper's own lists, chosen once the rest
   of the noise results are in: "I just need a good all-around detection method that will help
   me show using the hybrid reps help".
-  The candidates are the eight hybrids of her TBD2 list, which come to twelve rows.
+  The candidates are the five hybrids Adelaide chose on 2026-12-03 ("Final set, no more
+  discussion."): the similarity search on the binary representations only, the general search on
+  the binary and count representations for each of the dataset's two downstream models, the kNN
+  search, and the first hybrid of the general search for model 1.
   Source: the hybrid comparison across the ten metrics.
 - **Predicting each molecule from its nearest training molecules, in a hybrid's features
   and in one representation's.** Nothing is fitted: the prediction is the average of the
@@ -227,7 +230,7 @@ The setup for everything that follows. Short: six tables and the paragraphs besi
   multiplying a single representation's features by importance reached a higher correlation
   than the plain hybrid. Source s02.
 - **Two tables, both one row per candidate hybrid: the four metrics that evaluate a
-  similarity space, then the diagnostics.** One row is one candidate, so each table is twelve
+  similarity space, then the diagnostics.** One row is one candidate, so each table is five
   rows, and the number of folds behind each column is stated in the caption because it is not
   the same on every dataset. The first table is blocked by metric, since the four are in
   different units. The second holds the diagnostics: agreement with ECFP4 Tanimoto, cliff

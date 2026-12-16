@@ -163,6 +163,23 @@ cores with `len(os.sched_getaffinity(0))` (`f41_per_series_model_scores.py:144`)
 
 ## 4. The srun lines
 
+**The size check needs no number on any of these lines.** A row carrying the transformation flag
+gets `max_feature_matrix_gb` from the job it is running in: `dataset_policy.job_memory_gb` reads
+Slurm's `SLURM_MEM_PER_NODE`, and `size_limit_for_job_memory` returns that same number of
+gigabytes, because f41's check counts float64 while the stored view is float32, so a view measured
+at the job's memory occupies half of it. Outside a job, set `KIRBY_JOB_MEMORY_GB`; with neither,
+the run refuses rather than computing with no limit. Which transformations each dataset gets at a
+given job memory:
+
+```
+python tests/experiments/st_transformation_sizes.py --job-memory-gb 128
+```
+
+At 128 GB (probed 2026-12-16): `lsst` gets all eight transformations;
+`corporate_bonds`, `lobench` and the ten option panel entries get all but signatures; the five
+FI-2010 entries, Qlib, the four MASTER entries and the three Speck entries get neither tsfresh row
+nor signatures. The full table is in `PAPER_2_DATASET_SOURCES.md`.
+
 ### Line 1 — LSST, both modes (per-series, and per-series transformed into vectors)
 
 Runs two rows, outer fold 0 each. LSST is 4,925 light curves of 36 time steps x 6 passbands

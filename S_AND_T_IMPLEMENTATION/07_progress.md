@@ -57,3 +57,31 @@ The five per-time-step items map_datasets_per_time_step raised: LOBench's stored
 
 ## Next step
 Sections 4 and 6, with the twelve mismatches the checking agent found in sections 1, 2, 3 and 9.
+
+## 2026-12-16, after the four local modes
+
+Adelaide answered two of the settings that had no default:
+
+- **The option panel's walk-forward gap is 0 months** ("0 go"). The ten option
+  entries carry `label_horizon=0`; `load_option_panel`'s
+  `label_horizon_periods` defaults to it. Checked: the five folds' last
+  training month and first test month are adjacent (57/58, 110/111, 163/164,
+  216/217, 269/270), so no month is dropped. Commit `028854b6`.
+- **LOBench's scaling is undone and refitted per fold** ("yes"), recorded in
+  `LOBENCH_SOURCE_SCALING_DEFAULT`. Commit `078cb438`.
+
+The transformation size limit is no longer a number she has to name.
+`size_limit_for_job_memory(job_memory_gib)` returns the job's own memory,
+because f41's check counts float64 while `VectorView` returns float32.
+`tests/experiments/st_transformation_sizes.py --job-memory-gb <n>` probes every
+row of both transformation tables on every dataset that loads and prints the
+three groups. At 128 GB: `lsst` gets all eight; `corporate_bonds`, `lobench`
+and the option panel get all but signatures; FI-2010, Qlib, MASTER and the
+three Speck entries get neither tsfresh row nor signatures. `ucr_crop` and
+`robo6` need their groups and BEANS bats has no input on disk, so the three are
+probed on the server.
+
+The nearest-neighbour side number stays on. It is computed once per outer fold
+on the winning features, not per configuration, and Adelaide's point was that
+the papers share results, so switching it off on the time-series datasets would
+leave it missing where Paper 3 may want it.

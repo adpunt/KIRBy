@@ -27,8 +27,7 @@ other hybrids are not covered by that cut and are open (section 3).
 | Repeated runs | The same thing must not run more than once | "just make sure the same thing doesn't get run multiple times. This should have never been the case" |
 | Time flags | Add them | "Yes add time flags" |
 | Time limit | None set; record every time | "yea just record the times of everything" |
-| Noise conditions | Cut `dense_oofmse`, `hetero_hidden` and `sparse_dprime_up_p10`; keep `hetero_seen` | "Keep hetero_seen" |
-| `hetero_seen` levels | Keeps all its levels, 0, 0.1, 0.3, 1.0 | "okay I like that, do that", answering Claude's "Keep all `hetero_seen` levels." |
+| Noise conditions | Cut `dense_oofmse`, `hetero_hidden` and `sparse_dprime_up_p10` (2026-11-04), and `hetero_seen` (2026-12-16). Add `outlier_only_p05` (2026-12-16) | On `hetero_seen`: "so then don't run it". On `outlier_only_p05`: "okay then test it only with that condition, whats the problem?" |
 | Noise levels by dataset size | Large datasets run fewer levels (0, 1.0; censoring 0, 0.25); QM9 is excepted and keeps four; datasets of 5,000 molecules or fewer keep four | "LARGE DATASETS EXCLUDING QM9 RUN LESS"; "except qm9 that's a really important baseline to have" |
 | Censoring datasets | Injected censoring runs on every dataset | "nah keep censoring in for everything" |
 | More timing sessions | None for now. Time recording stays on, and future runs and the handoff carry it | "No I'm good for now. But keep track of timing. They'll be tests in the future and this needs to be included in the handoff" |
@@ -53,8 +52,8 @@ on 2026-10-05, and the thesis has results on it. Those results stay in the thesi
 
 ## 2. The noise conditions
 
-What remains: `gaussian`, `outlier_p05`, `grouped_shifted`, `censoring`, `shift_only_p10`,
-`hetero_seen`.
+What remains: `gaussian`, `outlier_p05`, `outlier_only_p05`, `grouped_shifted`, `censoring`,
+`shift_only_p10`. Updated 2026-12-16 to match `PAPER_3_OUTLINE.md`.
 
 The "Assay source" column is **Claude's reading** of thesis Table `tab:noise_sources`, for
 her to check.
@@ -64,19 +63,20 @@ her to check.
 | `gaussian` | Keep | Small independent error on every label | Variation between repeats: seeding density, passage number | Noise shape changed little in Chapter 3; Huber blend helped hERG Ki under it |
 | `dense_oofmse` | **Cut** | Gaussian again, sized by model error | Same | None. Thesis says only how the injector works |
 | `outlier_p05` | Keep | 5% of molecules get error 3 times wider; the rest still move | Gross errors | Delete flagged helped on LogD |
+| `outlier_only_p05` | Keep, added 2026-12-16 | 5% of molecules get the wider error; every other label stays as delivered | Not filled in | Not filled in |
 | `hetero_hidden` | **Cut** | Random error width per molecule | Same idea | None |
 | `shift_only_p10` | Keep | 10% of labels moved up, in label SDs; the rest untouched | One-direction bias, such as autofluorescence | Cliff-aware gap detector beat the Forest residual; two-learner deletion made the model worse on hERG Ki and Caco-2 |
 | `sparse_dprime_up_p10` | **Cut** | The same move, in SDs of model error | Same | Thesis Table `tab:noise:kinds`: "As above, in a different unit" |
 | `grouped_shifted` | Keep | Each scaffold family shares an offset | Differences between laboratories or sources | Hardest condition in Chapter 3; scaffold-family offset helped under injected damage, found nothing on the labels as delivered |
 | `censoring` | Keep | Labels clipped at a limit | Assay detection limits | Censored EM won back much of the loss with no detector |
-| `hetero_seen` | Keep | Error grows with heavy-atom count | Weak fit. No source for heavy atoms found in the thesis | None. The only noise condition where error size follows the molecule |
+| `hetero_seen` | **Cut** 2026-12-16 | Error grows with heavy-atom count | Weak fit. No source for heavy atoms found in the thesis | None. The only noise condition where error size follows the molecule |
 
 Why each was cut, as discussed: `dense_oofmse` is the Gaussian pattern with less noise.
 `hetero_hidden` is close to `outlier_p05`, since both give molecules random error widths.
 `sparse_dprime_up_p10` is the same move as `shift_only_p10` in a different unit.
 `dense_oofmse`, `hetero_seen` and `hetero_hidden` were added on 2026-11-02 so that noise
-sized by label spread could be compared with noise sized by model error. With two of the
-three gone, that comparison now rests on `hetero_seen`.
+sized by label spread could be compared with noise sized by model error. All
+three are now cut, so that comparison is not run.
 
 **Assay noise that no noise condition covers (Claude's reading):**
 - Plate-position error (edge, row, column effects).
@@ -507,7 +507,7 @@ and is not recounted, except n47's removal curve. One row is one experiment on C
 | `n46` | 880 (44 combinations of noise condition, level and repetition x 2 models x 2 inputs x 5 folds) | Results per configuration, fold, noise condition, level and repetition not counted. The sources, repeat and real-censoring passes are not in this count |
 | `n47` | 1,320 (44 combinations of noise condition, level and repetition x 2 models x 3 inputs x 5 folds) | Removal curve: 5 shares x 20 seeds x 2 models x 3 inputs x 5 folds = 3,000 fits in all |
 
-n45, n46 and n47 run no `hetero_seen`; you have not said whether they should. n46 and n47 run
+None of the five experiments runs `hetero_seen` (cut 2026-12-16). n46 and n47 run
 level 0 once per noise condition, so they have 4 more combinations of noise condition, level
 and repetition than n45.
 
@@ -533,7 +533,7 @@ and repetition than n45.
 | Whether 3 repetitions stay 3 | Decided: they stay |
 | Whether full-grid datasets keep 4 noise levels | Decided: they keep 4; larger datasets run fewer, except QM9 (section 1) |
 | Whether cleanups and detectors stay whole | Open: the results review |
-| Whether the two heteroscedastic noise conditions and `dense_oofmse` stay | Decided for all five: `dense_oofmse` and `hetero_hidden` cut, `hetero_seen` kept |
+| Whether the two heteroscedastic noise conditions and `dense_oofmse` stay | Decided for all five: `dense_oofmse` and `hetero_hidden` cut 2026-11-04, `hetero_seen` cut 2026-12-16 |
 
 ## 14. How the counts were made
 
@@ -568,7 +568,7 @@ Updated 2026-11-16, checked in the code that day:
 - The Papers ledger runs n43 to n47 on the Paper 3 noise grid. The worker sets `KIRBY_NOISE_PROMOTE` to
   the experiment's own name for those five units only, so they run five folds and four levels on
   datasets of 5,000 molecules or fewer (QM9 loads 4,995) and two on larger ones. n15, n20 and n36
-  keep the screen. `hetero_seen` is a ledger unit for n43 and n44, the two that run it.
+  keep the screen. `hetero_seen` was a ledger unit for n43 and n44 until it was cut on 2026-12-16.
   (`tests/experiments/papers/plan.py` `PAPER3_FULL_GRID_NOISE`, `worker.py`.)
 - n47 no longer computes cliff numbers. Which molecules are cliffs and held-out error on cliff
   molecules are in `cliffs/cliff_sets.py` and `cliffs/error_by_cliff_status.py`. Whether cliffs

@@ -5,6 +5,7 @@ Importing this module registers the policy + registry with kirby via
 injection hooks.
 """
 
+import os
 from typing import List, Optional
 
 from kirby.find_best_hybrid import (
@@ -595,6 +596,77 @@ def tabular_transformation(dataset_name) -> bool:
     This is the value to pass as find_best_hybrid's `tabular_transformation`.
     """
     return base_dataset_name(dataset_name) != dataset_name
+
+
+# The environment variable a caller sets when there is no Slurm job to read,
+# for instance a run on her own machine. In gigabytes.
+JOB_MEMORY_ENV = 'KIRBY_JOB_MEMORY_GB'
+
+
+def job_memory_gb():
+    """The memory of the job this process runs in, in GB, or None.
+
+    Slurm's own `SLURM_MEM_PER_NODE` (megabytes) is read first, then
+    `SLURM_MEM_PER_CPU` times `SLURM_CPUS_ON_NODE`, then `KIRBY_JOB_MEMORY_GB`.
+    None outside a job and with that variable unset, which is what makes the
+    size limit below absent rather than guessed.
+    """
+    per_node = os.environ.get('SLURM_MEM_PER_NODE')
+    if per_node:
+        try:
+            return float(per_node) / 1024.0
+        except ValueError:
+            pass
+    per_cpu = os.environ.get('SLURM_MEM_PER_CPU')
+    cpus = os.environ.get('SLURM_CPUS_ON_NODE')
+    if per_cpu and cpus:
+        try:
+            return float(per_cpu) * float(cpus) / 1024.0
+        except ValueError:
+            pass
+    own = os.environ.get(JOB_MEMORY_ENV)
+    if own:
+        try:
+            return float(own)
+        except ValueError:
+            pass
+    return None
+
+
+def transformation_settings(dataset_name, *, job_memory=None):
+    """What `find_best_hybrid`'s `transformation_settings` takes for this row.
+
+    None for a row without the flag, so a vector row and an S or T row are
+    never touched.
+
+    The one setting here is `max_feature_matrix_gb`, f41's size check. Its
+    number is the job's own memory, from
+    `kirby.timeseries.transform_base.size_limit_for_job_memory`: the check
+    counts the matrix as float64 while the stored view is float32, so a view
+    measured at the job's memory occupies half of it, and the search holds that
+    view's training block and its held-out block, which together are the whole
+    sample count.
+
+    `tests/experiments/st_transformation_sizes.py --job-memory-gb <n>` prints
+    which of her eight transformations each dataset gets at a given number.
+
+    Raises when the job's memory cannot be read, naming `KIRBY_JOB_MEMORY_GB`:
+    there is no default number of gigabytes anywhere, and a view silently
+    computed with no limit is what fills a node.
+    """
+    if not tabular_transformation(dataset_name):
+        return None
+    from kirby.timeseries.transform_base import size_limit_for_job_memory
+    memory = job_memory if job_memory is not None else job_memory_gb()
+    if memory is None:
+        raise ValueError(
+            f'{dataset_name} carries the transformation flag, so its views '
+            f'need f41\'s size check, and the check\'s limit is the job\'s own '
+            f'memory. This process is not in a Slurm job (no '
+            f'SLURM_MEM_PER_NODE and no SLURM_MEM_PER_CPU with '
+            f'SLURM_CPUS_ON_NODE), so set {JOB_MEMORY_ENV} to the gigabytes '
+            f'this run may use.')
+    return {'max_feature_matrix_gb': size_limit_for_job_memory(memory)}
 
 
 register_datasets(DATASET_REGISTRY_DATA)

@@ -83,9 +83,16 @@ panel. It is not a size any machine holds, and a limit that admits it does not
 exist. On the whole panel's 106,265 samples the first two are 47.73 GB each
 (measured 2026-12-16 with the probe, on the prepared view).
 
-`--max-feature-matrix-gb` has no default and no document names a number, so
-the 4 above is a local command-line choice and nothing else. The server run
-needs a value from you; at 4 GB three of her six window rows are refused.
+`--max-feature-matrix-gb` has no default. The 4 above was a local command-line
+choice and nothing else. Since 2026-12-16 the number the server run takes comes
+from `kirby.timeseries.transform_base.size_limit_for_job_memory`: the job's own
+`--mem` in GB, because the check counts float64 while the stored view is
+float32, so a view measured at the job's memory occupies half of it, and the
+search holds the view's training block and held-out block, which together are
+the whole sample count. `tests/experiments/st_transformation_sizes.py
+--job-memory-gb <n>` prints which of her eight transformations each dataset
+gets at that number; the groups at 128 GB are in `PAPER_2_DATASET_SOURCES.md`
+under "Which of her eight transformations each dataset gets".
 
 The two remaining rows were not built for a different reason, on both the local
 run and any other: **lagged targets** and **calendar variables** are computed

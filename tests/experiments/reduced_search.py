@@ -71,7 +71,7 @@ def read_search(path, models, *, tier, filters=None):
         names = {r[1] for r in db.execute('pragma table_info(results)')}
         identity = ['metric', 'labels_hash', 'groups_hash', 'seed', 'n_folds',
                     'rep_pool', 'task_type', 'cv_splitter_id', 'distance_metric']
-        identity += [k for k in ('input_kind', 'rep_factories_id', 'candidate_ranking',
+        identity += [k for k in ('step_size', 'input_kind', 'rep_factories_id', 'candidate_ranking',
                                   'greedy_tolerance', 'aug_names', 'augmentation_margin',
                                   'augmentation_fraction') if k in names]
         where = dict(tier=tier, objective='predictive', aug_strategy='none', tune='',
@@ -165,29 +165,32 @@ def pruned_gaps(cache, dataset, n, fold):
     missing = expected.difference(search.groups(models))
     if len(set(models)) != 2 or missing:
         raise ValueError(f'{path}: need both models at every budget, missing {sorted(missing)}')
+    unexpected = set(search.groups(models)) - expected
+    if unexpected or any(not s.inside(grid) for s in search.scores):
+        raise ValueError(f'{path}: settings outside the standard general search')
     return grid, gaps(search, models, grid)
 
 
-def reduce_fold(kwargs, dataset, fold, n, seed, request):
-    """Narrow only the four searched lists, preserving explicit restrictions."""
+def dataset_gaps(evidence):
+    """Keep the smallest shortfall for each value over all outer folds."""
+    observed = {key + 's': {} for key in FIELDS}
+    for fold in evidence:
+        for key, scores in fold.items():
+            for value, gap in scores.items():
+                observed[key][value] = min(observed[key].get(value, math.inf), gap)
+    return observed
+
+
+def reduce_search(kwargs, dataset, request):
+    """Use the same four lists on every outer fold, preserving explicit restrictions."""
     if dataset not in request['datasets']:
         raise ValueError(f'{dataset}: no standard pruned search requested')
-    if request['scope'] == 'fold':
-        if n != request['n'] or seed != 42:
-            raise ValueError(f'{dataset}: outer splits differ from the standard search')
-        folds = [fold]
-    elif request['scope'] == 'dataset':
-        folds = request['folds']
-    else:
-        raise ValueError('reduced_search_scope must be fold or dataset')
+    folds = request['folds']
     grids = [pruned_gaps(request['cache'], dataset, request['n'], i) for i in folds]
     grid = grids[0][0]
-    observed = {k: {} for k in grids[0][1]}
-    for _, evidence in grids:
-        for k, scores in evidence.items():
-            for value, gap in scores.items():
-                observed[k][value] = min(observed[k].get(value, math.inf), gap)
+    observed = dataset_gaps(evidence for _, evidence in grids)
     lists = retained(grid, observed, request['cutoff'])
+    _report(dataset, tuple(folds), request['cutoff'], json.dumps(lists))
     for key, values in lists.items():
         if key == 'internal_evaluators' and kwargs[key] == ['knn']:
             continue
@@ -197,3 +200,9 @@ def reduce_fold(kwargs, dataset, fold, n, seed, request):
         if not kept:
             raise ValueError(f'{dataset}: no retained {key} in {kwargs[key]}')
         kwargs[key] = kept
+
+
+@lru_cache(maxsize=None)
+def _report(dataset, folds, cutoff, lists):
+    print(f'{dataset} reduced search from clean pruned outer folds {folds}, '
+          f'cutoff {cutoff}, {lists}', flush=True)

@@ -1140,6 +1140,12 @@ def search_input_kwargs(data=None, *, dataset_name=None,
     recorded at load time. Without one, both are resolved from `dataset_name`.
     An explicit `input_kind` or `label_horizon` from the caller wins over
     either source.
+
+    A row name carrying the transformation flag gets two more keys,
+    `tabular_transformation` and `transformation_settings`, the second holding
+    f41's size check at the job's own memory
+    (`dataset_policy.transformation_settings`). A vector row and an S or T row
+    get neither key, so their call is unchanged.
     """
     if input_kind is None:
         if data is not None and data.get('input_kind') is not None:
@@ -1157,7 +1163,16 @@ def search_input_kwargs(data=None, *, dataset_name=None,
                 else (data or {}).get('dataset_name'))
         else:
             label_horizon = 0
-    return {'input_kind': str(input_kind), 'label_horizon': int(label_horizon)}
+    out = {'input_kind': str(input_kind), 'label_horizon': int(label_horizon)}
+    _name = (dataset_name if dataset_name is not None
+             else (data or {}).get('dataset_name'))
+    if _name is not None:
+        from dataset_policy import (tabular_transformation,
+                                    transformation_settings)
+        if tabular_transformation(_name):
+            out['tabular_transformation'] = True
+            out['transformation_settings'] = transformation_settings(_name)
+    return out
 
 
 def view_width(view) -> int:
@@ -1549,9 +1564,9 @@ def search_on_fold(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
                  internal_evaluators=internal_evaluators), dataset_name)
 
     if os.environ.get('KIRBY_REDUCED_SEARCH'):
-        from experiments.reduced_search import reduce_fold
+        from experiments.reduced_search import reduce_search
         request = json.loads(os.environ['KIRBY_REDUCED_SEARCH'])
-        reduce_fold(_grid_kw, dataset_name, fold_i, n_outer_folds, seed, request)
+        reduce_search(_grid_kw, dataset_name, request)
         # Keep later searches out of the standard search's result database.
         cache_namespace = 'reduced_' + (cache_namespace or nested_cv_cache_namespace(
             fold_i, n_outer_folds, seed))

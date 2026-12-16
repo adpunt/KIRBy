@@ -270,3 +270,22 @@ executing.
 - G2. No server jobs submitted. Awaiting the server checks. One local import put a transient Matplotlib cache under /tmp. Subsequent checks set MPLCONFIGDIR on Seagate.
 - G3. Sent the search count, three hybrid roles and two cliff experiments together with the correction about the December reading. B8 and E11 needed no new decision.
 - A2 and G2, 16 December. Adelaide's server check showed short 12 hours, medium 48 hours and long 30 days on both clusters. ARC estimated the earliest start on short. The 8 CPU, 64G request used the memory equivalent of 9 cores. The server printed three estimates per cluster. Replaying those limits locally produced 20 requests per cluster including 30 days. Check which code is on the server before submitting. No jobs released.
+
+## Reduced search, 16 December 2026
+
+Adelaide wrote “Those pruned searches should be used to determine the settings of the reduced search used in smaller experiments.”
+Adelaide specified “no added noise, no weird training, nothing else going on, just the main searches”.
+
+- In progress. The papers ledger waits for every standard pruned fold. The search checks both models at every budget. The worker passes the clean cache path to the noise and cliff experiments. Later searches use separate database names.
+- `tests/experiments/reduced_search.py` reads completed general searches. A value with no completed score remains eligible. The kNN search keeps kNN. The binary search keeps all representations in the restriction.
+- `tests/experiments/framework/reduced_search.py` compares existing searches without fitting. The earlier searches of the whole dataset are in `/Volumes/seagate/slim_precompute`. The corresponding single view scores were unavailable in these files. Synthetic SQLite tests cover loss, ties, both metric directions, missing results, mixed searches and the lists passed to the hybrid search.
+- The cutoff is open. The ledger reads `reduced_search_cutoff` in the dataset's metric. The cutoff has no default. Adelaide confirmed “dataset wide for the reduced search” on 16 December 2026. All outer folds share the four lists. No run settings changed.
+
+## ARC interactive checks reported by Adelaide, 16 December 2026
+
+- Noise and cliff checks passed on synthetic data. All 12 definitions carried across fold 0. The noise check deliberately recomputed an older result. Its temporary output went to /tmp on ARC. Use the project temporary directory for subsequent checks.
+- Restoring the repository paths to PYTHONPATH fixed the experiments import. mmpdb 2.1 produced the expected (0, 1, 3.0) pair. The eight similarity tests passed in 5 seconds. Two optimiser warnings, four constant-value warnings and four noise-level warnings occurred on synthetic data. None establishes the length-scale count on a paper dataset.
+- The live settings supplied by Adelaide have five folds, the three searches open, experiments_search unset and both papers closed. Real fold 0 work through the server ledger remains unverified.
+- On server commit 56693826 all 13 selected Paper 3 ledger tests passed in 5.49 seconds. The selection excluded 49 other tests. No live experiment ran in this check.
+
+- 16 December 2026. Replayed the recorded hand cuts on 31 earlier searches of the whole dataset. Nine datasets covered the full search grid for both models. The tables in `/Volumes/seagate/paper3_impl_2026-12-16/` are `reduced_search_hand_cuts.tsv` and `reduced_search_all_budgets.tsv`. The second table keeps all eight budgets. Both tables mark partial results. No fits. The ledger and replay checks passed locally, 81 tests passed and two deselected. Server checks pending.

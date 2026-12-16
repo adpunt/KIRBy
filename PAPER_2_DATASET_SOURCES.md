@@ -79,6 +79,52 @@ One thing every per-time-step entry shares. One sample is one entity at one time
 sample's input is the entity's last N time steps; samples with no label are dropped, and the folds
 are walk-forward over the ordered periods.
 
+## Which of her eight transformations each dataset gets
+
+With the transformation into vectors on, every row of her transformation table is its own view of
+the same samples. Two of the eight rows are large enough that a dataset's width decides whether
+they can be computed at all, so the dataset entries fall into groups.
+
+**How the limit is set.** `kirby.timeseries.transform_base.size_limit_for_job_memory` takes the
+job's own `--mem` in GB and returns that same number as the size check's limit. The two are equal
+because of the two units the number is counted in: f41's check counts the matrix as float64
+(`f41_transform_to_vector_scores.py:672`), while `VectorView` hands back float32, so a view the
+check measures at the job's memory occupies half of it. The search holds that view's training
+block and its held-out block, which together are the whole sample count, so half the job is the
+view and the other half is what the importance methods and the downstream model fit inside.
+
+**The groups at a 128 GB job.** Probed 2026-12-16 with
+`tests/experiments/st_transformation_sizes.py --job-memory-gb 128`, which asks each library how
+many features it returns on two samples and computes nothing. One row is one dataset; the
+gigabytes are the largest transformation that dataset is refused, as float64.
+
+| group | dataset entries | refused | its size |
+|---|---|---|---:|
+| every transformation | `lsst` | none | — |
+| all but signatures | `corporate_bonds`, `lobench`, the ten `option_panel_*` | Signatures | 258,822 to 543,570 GB |
+| neither tsfresh nor signatures | the five `fi2010_*`, `qlib_csi300_alpha158`, the four `master_last_day_*`, `speck5`, `speck6`, `speck7` | tsfresh, all of it; tsfresh, selected features; Signatures | tsfresh 256.69 to 1,362.61 GB |
+
+`ucr_crop` and `robo6` take their groups as an input with no default, and BEANS bats has no input
+on disk, so none of the three is probed above.
+
+**What decides the group.** The size of a transformation's matrix is its features per sample times
+the number of samples, and tsfresh returns about 780 features per measurement (her own table's
+figure). So the number that separates the groups is the samples multiplied by the measurements:
+
+| dataset | samples | measurements | samples x measurements | tsfresh, as float64 |
+|---|---:|---:|---:|---:|
+| `lsst` | 4,925 | 6 | 29,550 | 0.17 GB |
+| `corporate_bonds` | 106,265 | 81 | 8.6 M | 50.21 GB |
+| `lobench` | 279,815 | 40 | 11.2 M | 70.12 GB |
+| `option_panel_*` | 464,503 | 46 | 21.4 M | 124.65 GB |
+| `fi2010_*` | 393,842 | 144 | 56.7 M | 355.26 GB |
+| `qlib_csi300_alpha158` | 859,230 | 158 | 135.8 M | 850.40 GB |
+| `master_last_day_*` | 1,056,888 | 221 | 233.6 M | 1,362.61 GB |
+| `speck5`, `speck6`, `speck7` | 11,000,000 | 4 | 44.0 M | 256.69 GB |
+
+A view the check refuses is recorded as failed for that dataset with its measured size and the run
+goes on with the other views, which is what brief section 5 says.
+
 ---
 
 # Per-series: sequence classification

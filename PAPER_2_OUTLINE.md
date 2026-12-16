@@ -380,6 +380,13 @@ Headings state the finding. To be written from the inventory in `PAPER_EXPERIMEN
   The thesis table gives means over five folds;
   show per-fold scores here, because the thesis carries the fold detail in prose and a
   paper has no room for that. Source c02.
+- **A named negative: the datasets and downstream models where the search does not pay.**
+  One short paragraph in the text, no table. The hybrid the complete space finds is behind the
+  best single view, or ahead of it by almost nothing, on some dataset and downstream-model
+  combinations, and the paragraph names them and gives both scores in the dataset's own metric.
+  ⛔ Provisional: on fold 0 of a run still going this was 4 of the 30 combinations
+  (`PAPER_OUTLINE_NOTES.md`). The paragraph is written from the finished run over all five
+  folds, and no number is quoted until then. Source c02.
 - **One short paragraph, in the text, against published scores on the three ChEMBL
   targets (Adelaide, 2026-11-04).** These three are the only datasets here with a
   published score on the same molecules and labels, so the hybrid's mean absolute error

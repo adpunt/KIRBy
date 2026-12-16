@@ -71,6 +71,7 @@ __all__ = [
     'KIND_SIGNATURES',
     'TRANSFORMATION_KINDS',
     'KINDS_REFUSING_MISSING_VALUES',
+    'size_limit_for_job_memory',
     'TransformationFailed',
     'TransformationTooLarge',
     'TransformationGivesNoFeatures',
@@ -181,6 +182,24 @@ def feature_matrix_gigabytes(n_features: int, n_samples: int,
     transformation returns before it is cast down.
     """
     return float(n_features) * float(n_samples) * itemsize / 2 ** 30
+
+
+def size_limit_for_job_memory(job_memory_gib: float) -> float:
+    """The size check's limit for a job holding `job_memory_gib` of memory.
+
+    The limit is the job's own memory, and the reason it is not less is the two
+    units the number is counted in. `feature_matrix_gigabytes` counts float64,
+    as f41 does, while `VectorView` hands back float32, so a view the check
+    measures at the job's memory occupies half of it. The search holds that
+    view's training block and its held-out block, which together are the whole
+    sample count, so half the job is what the view needs and the other half is
+    what the importance methods and the downstream model fit inside.
+
+    A job's memory is what `--mem` asks for. Nothing here reads Slurm.
+    """
+    if not (job_memory_gib > 0):
+        raise ValueError(f'job memory must be above 0, not {job_memory_gib}')
+    return float(job_memory_gib)
 
 
 # ───────────────────────── reading a view in chunks ─────────────────────────

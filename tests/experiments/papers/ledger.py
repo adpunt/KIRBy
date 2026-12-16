@@ -247,11 +247,8 @@ def reduction_request(settings, row):
             or cfg.get(P.REPS_EXCLUDED_KEY)):
         raise ValueError('reduced search requires the standard pruned search')
     cutoff = validate_cutoff(settings.get('reduced_search_cutoff'))
-    scope = settings.get('reduced_search_scope')
-    if scope not in ('fold', 'dataset'):
-        raise ValueError('reduced_search_scope must be fold or dataset')
     n = settings['n_outer_folds']
-    return dict(cache=search_cache(settings, 'pruned'), cutoff=cutoff, scope=scope,
+    return dict(cache=search_cache(settings, 'pruned'), cutoff=cutoff,
                 n=n, folds=[0] if settings.get('paper3_smoke') else list(range(n)),
                 datasets=row.get('datasets') or [row['dataset']])
 

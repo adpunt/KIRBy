@@ -6,6 +6,8 @@ Paths are relative to the list. source_filters and full_filters select a search
 by identity when several share one file. No full comparison means no safety claim.
 """
 import argparse
+import ast
+import csv
 import json
 import math
 import sys
@@ -14,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'src'))
-from experiments.reduced_search import clean_tier, gaps, read_search, retained
+from experiments.reduced_search import Search, clean_tier, dataset_gaps, gaps, read_search, retained
 
 
 def separation(groups):
@@ -27,15 +29,18 @@ def separation(groups):
     return counts
 
 
-def compare(source, full, grid, models, baselines, cutoffs):
+def compare(source, full, grid, models, baselines, cutoffs, *, evidence=None):
     if full:
+        if len(source.scores[0].folds) != len(full.scores[0].folds):
+            raise ValueError('source and full have different completed fold counts')
         for key in source.identity.keys() & full.identity.keys():
             if source.identity[key] != full.identity[key]:
                 raise ValueError(f'source and full differ in {key}')
     reference = full or source
     direction = reference.direction
-    for scope in [models, *([m] for m in models)]:
-        observed = gaps(source, scope, grid)
+    scopes = [models] + ([[m] for m in models] if len(models) > 1 else [])
+    for scope in scopes:
+        observed = evidence[tuple(scope)] if evidence else gaps(source, scope, grid)
         candidates = cutoffs or sorted({0.0} | {gap for d in observed.values()
                                                for gap in d.values()})
         source_groups = source.groups(scope)
@@ -46,8 +51,16 @@ def compare(source, full, grid, models, baselines, cutoffs):
         if missing:
             raise ValueError(f'full lacks model and budget pairs {missing}')
         diagnostic = separation(source_groups)
+        previous = None
+        cached = []
         for cutoff in candidates:
             lists = retained(grid, observed, cutoff)
+            if lists == previous:
+                for result in cached:
+                    yield dict(result, cutoff=cutoff)
+                continue
+            previous = lists
+            cached = []
             deleted = {k: [v for v in grid[k] if v not in vs] for k, vs in lists.items()}
             unknown = {k: [v for v in grid[k] if v not in vs] for k, vs in observed.items()}
             for model in scope:
@@ -73,7 +86,15 @@ def compare(source, full, grid, models, baselines, cutoffs):
                     after = max((s.mean for s in survivors), key=lambda x: direction*x,
                                 default=None)
                     lost += int(after != best)
+                    source_scores = source_groups.get((m, budget), [])
+                    best_source = max((direction * s.mean for s in source_scores), default=None)
+                    observed_configs = {s.values for s in source_scores
+                                        if direction * s.mean == best_source}
+                    winners = {s.values for s in configs if s.mean == best}
                     comparisons.append(dict(budget=budget, best=best, reduced=after,
+                                            winner_already_best=bool(winners & observed_configs),
+                                            winners_lost=[s.values for s in configs
+                                                          if s.mean == best and not s.inside(lists)],
                                             drop=direction*(best-after) if after is not None else None,
                                             source_available=(m, budget) in source_groups))
                 if not comparisons:
@@ -84,9 +105,13 @@ def compare(source, full, grid, models, baselines, cutoffs):
                 base = baselines.get(model)
                 gain = direction*(best-base) if base is not None else None
                 comparable = full is not None and source is not full
+                missing_budgets = sorted(set(grid['budgets']) - {c['budget'] for c in comparisons})
+                already_won = all(c['winner_already_best'] for c in comparisons)
                 status = ('no independent comparison' if not comparable else
-                          'lost' if lost else 'trivial' if kept == total else 'preserved')
-                yield dict(scope='both' if len(scope) > 1 else 'one', model=model,
+                          'lost' if lost else
+                          'incomplete comparison' if missing_budgets else
+                          'trivial' if kept == total or already_won else 'preserved')
+                result = dict(scope='both' if len(scope) > 1 else 'one', model=model,
                            cutoff=cutoff, metric=source.metric, best=best, reduced=after,
                            drop=direction*(best-after) if after is not None else None,
                            single=base, gain_kept_percent=(
@@ -99,50 +124,125 @@ def compare(source, full, grid, models, baselines, cutoffs):
                            compute_percent=100*(seconds-saved)/seconds if timing and seconds else None,
                            seconds_saved_per_inner_fold=per_fold if timing else None,
                            deleted=deleted, untested=unknown, budgets=comparisons,
+                           missing_reference_budgets=missing_budgets,
                            separation=diagnostic, incomplete_source=source.incomplete,
                            incomplete_reference=reference.incomplete)
+                cached.append(result)
+                yield dict(result)
+
+
+def replay_hand_cuts(reference, manual, grid):
+    """Apply the recorded hand cuts to the same scores used for the comparison."""
+    from kirby.find_best_hybrid import _expected_config_count
+    views = ast.literal_eval(reference.identity['rep_pool'])
+    expected = _expected_config_count(views, manual['models'], grid['internal_evaluators'],
+                                      grid['allocation_methods'], grid['importance_methods'],
+                                      grid['budgets'], grid['rep_counts'])
+    scored = {(s.group, s.values) for s in reference.scores
+              if s.budget in grid['budgets'] and s.inside(grid)}
+    selected = [s for s in reference.scores if s.budget in manual['budgets']
+                and s.inside(manual)]
+    return Search(reference.identity, selected, reference.incomplete), len(scored) == expected
+
+
+def earlier_searches(directory):
+    from experiments.papers.plan import PAPER2_DATASETS
+    for dataset in PAPER2_DATASETS:
+        path = directory.resolve() / (dataset + '.slim.db')
+        if path.is_file():
+            yield dict(dataset=dataset, fold='whole', source=str(path), hand_cuts=True)
+        else:
+            print(f'{dataset} missing {path.name}', file=sys.stderr)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('inputs', type=Path)
+    parser.add_argument('inputs', type=Path, help='JSON list or directory of earlier .slim.db searches')
+    parser.add_argument('--replay-hand-cuts', action='store_true',
+                        help='apply the hand cuts in decided_grid.json to each earlier search')
+    parser.add_argument('--all-budgets', action='store_true',
+                        help='apply only the four hand cuts across all available budgets')
     parser.add_argument('--cutoffs', nargs='+', type=float)
     args = parser.parse_args()
     from experiments.decided_grid import _table, ROW_ALIASES, full_space_lists
+    from experiments._shared import FULL_BUDGETS
     grid = full_space_lists()
-    records = json.loads(args.inputs.read_text())
+    grid['budgets'] = list(FULL_BUDGETS)
+    records = (list(earlier_searches(args.inputs)) if args.replay_hand_cuts
+               else json.loads(args.inputs.read_text()))
     if not records:
         parser.error('no searches supplied')
-    print('Each line compares one cutoff for one dataset, outer fold and model. '
-          'Scores are fold means. Without full, best refers to the supplied search.')
-    print('dataset fold scope model cutoff metric best reduced drop single gain_kept_% '
-          'left scored nominal_left nominal_total lost compute_% status details')
-    summary = defaultdict(list)
+    loaded = []
+    choices = defaultdict(set)
+    inputs = defaultdict(lambda: defaultdict(list))
     for rec in records:
         ds = rec['dataset']
+        if ds.lower().startswith(('tcga', 'annitia', 'nhanes', 'connectome')):
+            parser.error('excluded dataset')
         models = _table()[ROW_ALIASES.get(ds, ds)]['general']['models']
 
         def load(key):
             path = args.inputs.parent / rec[key]
             return read_search(path, models, tier=rec.get('tier', clean_tier(ds)),
                                filters=rec.get(key + '_filters'))
+
         source = load('source')
         full = load('full') if rec.get('full') else None
-        if full and rec['full'] == rec['source'] and rec.get('full_filters') == rec.get('source_filters'):
+        if (full and (args.inputs.parent / rec['full']).samefile(args.inputs.parent / rec['source'])
+                and rec.get('source_filters') == rec.get('full_filters')):
             full = source
-        for result in compare(source, full, grid, models, rec.get('single', {}), args.cutoffs):
-            key = result['scope'], result['metric'], result['cutoff']
-            summary[key].append(result['status'])
-            fields = ('scope', 'model', 'cutoff', 'metric', 'best', 'reduced', 'drop',
-                      'single', 'gain_kept_percent', 'configurations_left', 'configurations_scored',
-                      'nominal_left', 'nominal_total', 'lost', 'compute_percent', 'status')
-            print(ds, rec['fold'], *(result.pop(k) for k in fields),
-                  json.dumps(result, allow_nan=False))
-    for (scope, metric, cutoff), states in sorted(summary.items()):
-        status = ('winner lost' if 'lost' in states else
-                  'incomplete comparison' if 'no independent comparison' in states else
-                  'never tested' if 'preserved' not in states else 'all tested winners preserved')
-        print(f'{scope} {metric} cutoff {cutoff}: {status}', file=sys.stderr)
+        if rec.get('hand_cuts'):
+            full = source
+            manual = _table()[ROW_ALIASES.get(ds, ds)]['general']
+            if args.all_budgets:
+                manual = dict(manual, budgets=grid['budgets'])
+            source, complete = replay_hand_cuts(full, manual, grid)
+            rec['coverage'] = 'full' if complete else 'partial'
+        loaded.append((rec, models, source, full))
+        for scope in [models, *([m] for m in models)]:
+            inputs[ds, source.metric][tuple(scope)].append(gaps(source, scope, grid))
+    evidence = {}
+    for key, scopes in inputs.items():
+        evidence[key] = {scope: dataset_gaps(folds) for scope, folds in scopes.items()}
+        choices[key[1]].add(0.)
+        for observed in evidence[key].values():
+            for values in observed.values():
+                choices[key[1]].update(values.values())
+
+    print('Each line compares one cutoff for one dataset, outer fold and model. '
+          'Scores are fold means. Without full, best refers to the supplied search.')
+    writer = csv.writer(sys.stdout, delimiter='\t', lineterminator='\n')
+    fields = ('scope', 'model', 'cutoff', 'metric', 'best', 'reduced', 'drop',
+              'single', 'gain_kept_percent', 'configurations_left', 'configurations_scored',
+              'nominal_left', 'nominal_total', 'lost', 'compute_percent', 'status')
+    writer.writerow(['dataset', 'fold', 'source', 'coverage', *fields, 'details'])
+    summary = defaultdict(lambda: defaultdict(list))
+    for rec, models, source, full in loaded:
+        candidates = sorted(set(args.cutoffs or choices[source.metric]))
+        for result in compare(source, full, grid, models, rec.get('single', {}), candidates,
+                              evidence=evidence[rec['dataset'], source.metric]):
+            scope = 'both' if result['scope'] == 'both' else result['model']
+            key = scope, source.metric
+            coverage = rec.get('coverage', 'full' if full else 'source only')
+            if coverage == 'partial':
+                result['status'] = 'partial ' + result['status']
+            else:
+                summary[key][result['cutoff']].append(result['status'])
+            writer.writerow([rec['dataset'], rec['fold'], rec['source'], coverage,
+                             *(result.pop(k) for k in fields), json.dumps(result, allow_nan=False)])
+    for (scope, metric), sweep in summary.items():
+        passing = []
+        for cutoff, states in sweep.items():
+            status = ('winner lost' if 'lost' in states else
+                      'incomplete comparison' if any('comparison' in s for s in states) else
+                      'never tested' if 'preserved' not in states else 'all tested winners preserved')
+            if status == 'all tested winners preserved':
+                passing.append(cutoff)
+            print(f'{scope} {metric} cutoff {cutoff}: {status}', file=sys.stderr)
+        if all('lost' in states for states in sweep.values()):
+            print(f'{scope} {metric} lost a winner at every cutoff', file=sys.stderr)
+        if passing:
+            print(f'{scope} {metric} largest passing cutoff {max(passing)}', file=sys.stderr)
 
 
 if __name__ == '__main__':

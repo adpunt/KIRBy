@@ -63,9 +63,11 @@ def command_for(row_name, row, stage_name, unit_key, run_root):
         search = st.get('experiments_search')
         if not search:
             raise ValueError('experiments_search is not set in RUN_SETTINGS.json')
-    for name in ('KIRBY_REDUCED_SEARCH', 'KIRBY_STANDARD_PRUNED',
-                 'KIRBY_SEARCH_REPS_EXCLUDE', 'KIRBY_SEARCH_BUDGETS'):
-        env.pop(name, None)
+    env.pop('KIRBY_REDUCED_SEARCH', None)
+    env.pop('KIRBY_STANDARD_PRUNED', None)
+    if stage_name == 'search_pruned' or uses_reduced_search(stage_name, unit_key):
+        env.pop('KIRBY_SEARCH_REPS_EXCLUDE', None)
+        env.pop('KIRBY_SEARCH_BUDGETS', None)
     env.update(settings_env(st, search))
     if stage_name == 'search_pruned':
         env.update(KIRBY_STANDARD_PRUNED='1', KIRBY_TUNE='0')
