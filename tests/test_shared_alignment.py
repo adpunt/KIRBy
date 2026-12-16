@@ -62,6 +62,54 @@ def test_own_search_kwargs_needs_the_dataset():
     assert kw['models'] == ['svm']
 
 
+def _loaded_per_time_step_stub():
+    """A result dict of the shape a per-time-step loader returns.
+
+    Only the one key the two label-and-date rows are built from is filled; the
+    windows, the labels and the folds are not what this test is about.
+    """
+    from kirby.datasets.per_time_step import LAGGED_AND_CALENDAR_INPUTS
+    return {
+        'dataset_name': 'corporate_bonds__nextretexcwins',
+        'input_kind': 'per_time_step',
+        'label_horizon': 1,
+        LAGGED_AND_CALENDAR_INPUTS: {'panel': 'corporate_bonds', 'n_lags': 12},
+    }
+
+
+def test_the_loaded_dataset_carries_the_two_label_and_date_rows(monkeypatch):
+    """Her lagged-targets row and her calendar-variables row are computed from
+    the panel's labelled cells and its own time axis, which the windows do not
+    carry. `transformation_settings` puts the loader's own dict into the
+    settings as `meta` when it is given the loaded dataset."""
+    from dataset_policy import transformation_settings
+    monkeypatch.setenv('KIRBY_JOB_MEMORY_GB', '128')
+    without = transformation_settings('corporate_bonds_tabular')
+    assert without == {'max_feature_matrix_gb': 128.0}
+    with_data = transformation_settings('corporate_bonds_tabular',
+                                        data=_loaded_per_time_step_stub())
+    assert with_data['max_feature_matrix_gb'] == 128.0
+    assert with_data['meta']['panel'] == 'corporate_bonds'
+    assert with_data['meta']['n_lags'] == 12
+    # A vector row still gets no settings at all.
+    assert transformation_settings('herg_ki') is None
+
+
+def test_search_input_kwargs_passes_the_loaded_dataset_through(monkeypatch):
+    """A call with a dataset name alone still works and carries no `meta`, so
+    the two rows are recorded as not built; a call with the loaded dataset
+    carries it."""
+    from experiments._shared import search_input_kwargs
+    monkeypatch.setenv('KIRBY_JOB_MEMORY_GB', '128')
+    by_name = search_input_kwargs(dataset_name='corporate_bonds_tabular')
+    assert by_name['tabular_transformation'] is True
+    assert 'meta' not in by_name['transformation_settings']
+    with_data = search_input_kwargs(_loaded_per_time_step_stub(),
+                                    dataset_name='corporate_bonds_tabular')
+    assert with_data['input_kind'] == 'per_time_step'
+    assert with_data['transformation_settings']['meta']['n_lags'] == 12
+
+
 def test_no_startup_searches_leaves_stores_empty():
     from experiments._shared import no_startup_searches
     d = {}

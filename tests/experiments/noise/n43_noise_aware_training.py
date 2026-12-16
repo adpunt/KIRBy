@@ -970,7 +970,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                                 recipes[name] = selected[name]
                                 break
                     fsim = n32.fold_similarity(
-                        dataset_name, data, reps=data['reps'],
+                        dataset_name, data, reps=pass_reps,
                         train_idx=train_idx, val_idx=val_idx, y_train=y0,
                         groups_train=(g_tr if g_tr is not None
                                       else np.arange(len(train_idx))),
@@ -978,11 +978,6 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                         recipe_for_space_by_model={host: recipes},
                         model_factories=factories, metric=metric,
                         task_type=task_type)
-                    from experiments.noise.similarity_space import RESTRICTED_NEIGHBORS
-                    for sp in RESTRICTED_NEIGHBORS:
-                        if sp in pass_reps:
-                            pair = n07._scale_pair(pass_reps[sp][train_idx], pass_reps[sp][val_idx])
-                            fsim._spaces[(host, sp)] = (*pair, None)
                     for sp in FIT_SPACES:
                         if sp in spaces:
                             fsim._spaces[(host, sp)] = (spaces[sp][0],

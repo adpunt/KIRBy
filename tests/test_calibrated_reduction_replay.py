@@ -11,7 +11,7 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE / 'experiments'), str(HERE.parent / 'src')]
-from experiments.framework.compare_reduction_rules import calibrated
+from experiments.framework.compare_reduction_rules import assess, calibrated, comparisons
 from experiments.reduced_search import Score, Search
 from experiments.decided_grid import full_space_lists
 
@@ -121,6 +121,21 @@ def test_export_requires_all_folds_and_matches_before_redacting(tmp_path, monkey
     with pytest.raises(FileExistsError):
         exporter.export(tmp_path, output)
 
+    direct = list(comparisons(tmp_path, ledger=True))
+    assert direct and {r['fold'] for r in direct} == {0, 1}
+    assert all(r['origin'] == 'ledger' and r['coverage'] == 'partial' for r in direct)
+    assert list(comparisons(output, export=True)) == direct
+    bad_export = tmp_path / 'incomplete.jsonl.gz'
+    for invalid_rows, message in [
+            (records[:1], 'expected 2 outer folds'),
+            ([records[0], records[0]], 'inconsistent outer folds'),
+            ([dict(records[0], models=['other'])], 'different models')]:
+        with gzip.open(bad_export, 'wt') as stream:
+            for row in invalid_rows:
+                print(json.dumps(row), file=stream)
+        with pytest.raises(ValueError, match=message):
+            list(comparisons(bad_export, export=True))
+
     def mismatch(path, models, *, tier):
         result = read(path, models, tier=tier)
         if path.parent.parent.name.endswith('_full') and 'f1s' in path.name:
@@ -132,3 +147,24 @@ def test_export_requires_all_folds_and_matches_before_redacting(tmp_path, monkey
     with pytest.raises(ValueError, match='unmatched'):
         exporter.export(tmp_path, invalid)
     assert not invalid.exists()
+
+
+@pytest.mark.parametrize('metric,expected', [('rmse', 0.25), ('spearman', 0.75)])
+def test_paired_scores_keep_pruned_measurement_and_full_rescoring(metric, expected):
+    grid = dict(models=['svm'], budgets=[10], importance_methods=['a', 'b'],
+                allocation_methods=['c'], internal_evaluators=['match'], rep_counts=[None])
+    lists = {k: v for k, v in grid.items() if k not in ('models', 'budgets')}
+
+    def scores(a, b):
+        return Search({'metric': metric}, [
+            Score('svm', 10, (key, 'c', 'svm', None), value, (value, value), 1.)
+            for key, value in [('a', a), ('b', b)]], 0)
+
+    full = scores(0.4, 0.5)
+    source = scores(0.75, 0.25)
+    result = assess(full, source, grid, {}, paired=True)(lists)['svm']
+    assert result['source_best'] == expected
+    assert result['source_best_on_full'] == result['best'] == (0.4 if metric == 'rmse' else 0.5)
+    held = assess(full, source, grid, {})(lists)['svm']
+    assert held['source_best'] == result['source_best_on_full']
+    assert 'source_best_on_full' not in held

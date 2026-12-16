@@ -23,12 +23,12 @@ item (THESIS_OUTLINE.md 2274). Both rules are runnable and the setting
 
   same_as_training                a held-out molecule is a cliff molecule when
                                   it is similar to a training molecule whose
-                                  label differs by more than the gap. This is
+                                  label differs by at least the gap. This is
                                   the training rule applied across the fold
                                   boundary.
   two_similar_training_molecules  a held-out molecule is a cliff molecule when
                                   two of the training molecules similar to it
-                                  differ from each other by more than the gap.
+                                  differ from each other by at least the gap.
                                   It reads nothing about the held-out label.
                                   This is the rule her s04 and s12 runs used,
                                   and it is looser: her own record has it
@@ -103,11 +103,11 @@ def held_out_cliff_flag(ctx_full, train_idx, val_idx, similar_full, gap_cut,
         gaps = np.abs(y[val_idx][:, None] - y[train_idx][None, :])
         if ctx_full.is_clf:
             gaps = (y[val_idx][:, None] != y[train_idx][None, :]).astype(float)
-        return (block & (gaps > gap_cut)).any(axis=1)
+        return (block & (gaps >= gap_cut)).any(axis=1)
 
     if rule == 'two_similar_training_molecules':
         # Among the training molecules similar to this held-out one, do two of
-        # them differ by more than the gap. The widest difference in a set is
+        # them differ by at least the gap. The widest difference in a set is
         # between its largest and smallest member, so the largest and smallest
         # similar training label answer it in one pass.
         y_tr = y[train_idx]
@@ -119,7 +119,7 @@ def held_out_cliff_flag(ctx_full, train_idx, val_idx, similar_full, gap_cut,
             any_one = np.where(block, y_tr[None, :], np.nan)
             differ = np.nanmax(any_one, axis=1) != np.nanmin(any_one, axis=1)
             return has_two & np.nan_to_num(differ, nan=False).astype(bool)
-        return has_two & ((big - small) > gap_cut)
+        return has_two & ((big - small) >= gap_cut)
 
     raise ValueError(f'held_out_cliff_rule {rule!r} is not one of '
                      f'{S.HELD_OUT_CLIFF_RULES}')
@@ -230,6 +230,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     if jsonl.exists():
         jsonl.unlink()
 
+    if data.get('smiles') is not None and data.get('mmp_pairs') is None:
+        P.prepare_matched_pairs(data, output_dir, dataset_name)
     n_rows, errors, fold_records = 0, {}, []
     t_all = time.time()
 
@@ -325,7 +327,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                             row = {
                                 'dataset': dataset_name, 'fold': int(fold_i),
                                 'definition': d.key,
-                                'definition_scope': scope,
+                                'scope': scope, 'definition_scope': scope,
                                 'held_out_cliff_rule': rule,
                                 'model': model, 'feature_space': space,
                                 'what_the_space_is': what,
@@ -349,7 +351,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                       f'definitions carried across the fold boundary, '
                       f'{len(not_carried)} could not be', flush=True)
                 fold_records.append({
-                    'fold': int(fold_i), 'definition_scope': scope,
+                    'fold': int(fold_i), 'scope': scope, 'definition_scope': scope,
                     'n_definitions': len(defs),
                     'n_definitions_carried_to_held_out_molecules': carried,
                     'definitions_not_carried': dict(
@@ -376,6 +378,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         'per_fold': fold_records,
         'n_rows': n_rows, 'rows_file': str(jsonl),
         'seconds': round(time.time() - t_all, 1),
+        'gap_comparison': cr.GAP_COMPARISON,
         'settings': S.record(stored),
     }
     with jsonl.open() as source:

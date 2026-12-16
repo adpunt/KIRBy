@@ -133,14 +133,29 @@ AUG_SPACES = tuple(f'base_{i}_aug_{st}' for i in (1, 2)
 # the predictive family's 'general2' and 'distance1' slots when the predictive
 # space is called 'hybrid'; n42 already fitted models on 'hybrid__distance1'
 # through fold_similarity_spaces(extra_spaces=...).
+BIT_SPACE = 'hybrid_bits'
+BIT_METRICS = ('tanimoto', 'dice')
+
+
+def checked_bits(matrix):
+    bits = np.asarray(matrix)
+    if bits.ndim != 2 or not np.all((bits == 0) | (bits == 1)):
+        raise ValueError('hybrid_bits requires raw 0/1 features')
+    return bits
+
+
+def bit_distance(A, B, metric):
+    from kirby.similarity.preprocessing import overlap_distance
+    return overlap_distance(A, B, coefficient=metric + '_minmax')
+
+
 def hybrid_roles(raw):
     """Read the role of each restricted hybrid for one dataset."""
     import json
     roles = json.loads(raw)
-    if not isinstance(roles, dict) or len(roles) != 3 or (
-            'hybrid_bits__similarity' not in roles or
-            sum(k.startswith('hybrid_counts__') for k in roles) != 2):
-        raise ValueError('Specify hybrid_bits__similarity and hybrid_counts__<model> for both models')
+    if (not isinstance(roles, dict) or BIT_SPACE not in roles or len(roles) < 2
+            or any(not k.startswith('hybrid_counts__') for k in roles if k != BIT_SPACE)):
+        raise ValueError('Specify hybrid_bits and hybrid_counts__<model> for each model')
     if not set(roles.values()) <= {'neighbors', 'configuration', 'both'}:
         raise ValueError('Hybrid roles must be neighbors, configuration or both')
     return roles
@@ -316,6 +331,9 @@ class SimilaritySetting:
                 raise ValueError(
                     "forest_proximity is the forest's own similarity: "
                     f"weighting='none', metric='forest'. Got {w!r}, {m!r}.")
+        elif sp == BIT_SPACE:
+            if w != 'none' or m not in BIT_METRICS:
+                raise ValueError('hybrid_bits requires unweighted Tanimoto or Dice')
         elif sp in FEATURE_SPACES:
             if w not in WEIGHTINGS:
                 raise ValueError(f"weighting {w!r} not in {WEIGHTINGS}")
@@ -374,7 +392,7 @@ def enumerate_settings(available_spaces: Optional[Iterable[str]] = None,
         if sp not in avail:
             continue
         for w in WEIGHTINGS:
-            for m in metrics:
+            for m in (BIT_METRICS if sp == BIT_SPACE else metrics):
                 out.append(SimilaritySetting(sp, w, m, k_max))
     if TANIMOTO_SPACE in avail:
         out.append(SimilaritySetting(TANIMOTO_SPACE, 'none', 'tanimoto', k_max))
@@ -433,7 +451,7 @@ def settings_from_env(available_spaces: Optional[Iterable[str]] = None,
                         f"KIRBY_SIMILARITY_SETTINGS: {tok!r} names space "
                         f"{s.space!r}, which {group} does not sweep "
                         f"(KNN_SEARCH_SPACE_RECORD axis 1)")
-                if s.space in FEATURE_SPACES and \
+                if s.space in FEATURE_SPACES and s.space != BIT_SPACE and \
                         s.metric not in GROUP_METRICS[group]:
                     raise ValueError(
                         f"KIRBY_SIMILARITY_SETTINGS: {tok!r} names distance "
@@ -765,7 +783,7 @@ def neighbour_lists(setting: SimilaritySetting, *, spaces_train: Dict,
     Args:
         setting: a SimilaritySetting, or MODEL_INPUT.
         spaces_train / spaces_val: {space name: matrix} of this fold's training
-            and validation rows, ALREADY STANDARDISED (fold_weights requires
+            and validation rows, raw for hybrid_bits, otherwise scaled (fold_weights requires
             it; preprocessing.py:396-401). Keys are the space names in
             ALL_SPACES plus 'model_input' -- the matrix the model is fitted on,
             read by MODEL_INPUT and by forest_proximity. spaces_val may be None
@@ -820,6 +838,20 @@ def neighbour_lists(setting: SimilaritySetting, *, spaces_train: Dict,
     out = {'setting': setting.to_dict(), 'setting_name': setting.name,
            'available': True, 'reason': None, 'k_eff': k_eff,
            'idx_val': None, 'dist_val': None}
+
+    if sp == BIT_SPACE:
+        if spaces_train.get(sp) is None or (want_val and spaces_val.get(sp) is None):
+            return _unavailable(setting, 'missing binary hybrid')
+        train = checked_bits(spaces_train[sp])
+        val = checked_bits(spaces_val[sp]) if want_val else None
+        out['idx_train'], out['dist_train'] = _lists_from_distance(
+            lambda a, b: bit_distance(train[a:b], train, setting.metric),
+            n_tr, n_tr, k_eff, self_rows=True, exclude_groups=exclude_groups)
+        if want_val:
+            out['idx_val'], out['dist_val'] = _lists_from_distance(
+                lambda a, b: bit_distance(val[a:b], train, setting.metric),
+                len(val), n_tr, min(k_max, n_tr))
+        return out
 
     # ---- ECFP4 Tanimoto ---------------------------------------------------
     if sp == TANIMOTO_SPACE:

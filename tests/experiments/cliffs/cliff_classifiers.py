@@ -8,7 +8,10 @@ papers), use the respective datasets. This is its own sweep."
 
 THE FOUR. Each one is a different answer to "what is the classifier handed", and each is
 scored on the same held-out pairs so the four numbers can be read against each other. Sources
-for every published detail are in thesis_provenance/LITERATURE_SEARCH_TBD7_2026-11-28.md.
+for every published detail are in PAPER_3_OUTLINE.md, section "What the literature gets on
+cliff classification", whose numbers and quotes were checked against the papers themselves on
+2026-12-16. The older write-up, thesis_provenance/LITERATURE_SEARCH_TBD7_2026-11-28.md, was
+written from abstracts and has four wrong claims flagged at its top.
 
   per_molecule   one molecule's representation vector in, and the prediction is whether that
                  molecule carries MoleculeACE's own `cliff_mol` flag. This is the definition
@@ -22,8 +25,10 @@ for every published detail are in thesis_provenance/LITERATURE_SEARCH_TBD7_2026-
                  unordered sets of two, so the substituent half here is the average of the two
                  matchings, which keeps the kernel symmetric and independent of the order the
                  pair was stored in. The support vector machine runs without tuning.
-                 This was the strongest method over 100 activity classes (Tamura, Miyao and
-                 Bajorath 2023), by small margins over eight others.
+                 This was the preferred method over 100 activity classes (Tamura, Miyao and
+                 Bajorath 2023), "albeit by relatively small margins" over eight others, and a
+                 message passing network on separate input graph components was slightly ahead
+                 of it on balanced accuracy. Checked against the paper 2026-12-16.
 
   pair_vector    one vector built from both molecules, handed to any classifier in this
                  repository's own registry. Three constructions run, because the sources
@@ -32,18 +37,30 @@ for every published detail are in thesis_provenance/LITERATURE_SEARCH_TBD7_2026-
                                  concatenated. Independent of which molecule is stored first.
                    concat        the two vectors end to end, ordered by canonical SMILES so
                                  the order carries no information about potency.
-                   absdiff       the absolute difference alone. Dablander et al. call the
-                                 plain difference "consistently inferior to ECFPs and GINs",
-                                 so this one has a published result against it and runs as
-                                 the check of that result, not as a candidate.
+                   absdiff       the absolute difference alone. CORRECTED 2026-12-16: an
+                                 earlier version of this docstring said Dablander et al. call
+                                 the plain difference "consistently inferior to ECFPs and
+                                 GINs", so that this construction had a published result
+                                 against it. That quote is not in their paper, and their paper
+                                 builds no difference between two molecules' vectors at all:
+                                 it predicts each molecule's activity separately and
+                                 thresholds the difference of the two predictions. So no
+                                 published result stands against this construction, and it
+                                 runs as a candidate like the other two.
 
   twin           both molecules through the same small network with shared weights, the two
                  outputs combined by their absolute difference and their product, and a head
-                 trained on the pair label with binary cross-entropy. This is the architecture
-                 of the 2024 ICML workshop paper and of Dablander's thesis version.
+                 trained on the pair label with binary cross-entropy. CORRECTED 2026-12-16:
+                 an earlier version of this docstring called this the architecture of the 2024
+                 ICML workshop paper (Valdez Cordova, LXAI at ICML 2024). It is not. There the
+                 weight-shared twin network is a pre-training step, its two outputs are joined
+                 by a Manhattan or cosine distance rather than by an absolute difference and a
+                 product, and every number that paper reports comes from a separate classifier
+                 taking one molecule's 2048-bit ECFP through the frozen encoder. The twin here
+                 is this repository's own, trained end to end on the pair label.
 
-WHAT IS SCORED. Matthews correlation and balanced accuracy, which are the two Tamura, Miyao
-and Bajorath report, plus AUROC. Accuracy is not reported: the share of cliff pairs on one
+WHAT IS SCORED. Matthews correlation and balanced accuracy, two of the four Tamura, Miyao and
+Bajorath report (the others are recall and precision), plus AUROC. Accuracy is not reported: the share of cliff pairs on one
 MoleculeACE target ran from 2.2 to 17.7 per cent in the 2026-11-28 crash check, and accuracy
 tracks that share.
 """

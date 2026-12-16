@@ -505,10 +505,6 @@ class PapersLedger(L_mod.Ledger):
                 first = self.stage_of(row, 'paper3')['units'].get(unit_key)
                 if not first or first['status'] not in ('ok', 'skipped'):
                     return 'waiting for fold 0'
-            if self.unit_exp(unit_key) in P.PAPER3_FULL_GRID_NOISE or unit_key.startswith('n44_'):
-                roles = options.get('hybrid_roles') or {}
-                if not roles.get(row['dataset']) and 'hybrid_bits__similarity' not in roles:
-                    return 'paper3.hybrid_roles is unset for ' + row['dataset']
             required = {'hybrid_metric_scores': ('metric_folds', 'metric_repetitions'),
                         's05': ('s05_selection',), 's10': ('importance_exponent', 'weight_convention')}
             for key in required.get(unit_key, ()):

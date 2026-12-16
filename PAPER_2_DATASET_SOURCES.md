@@ -104,8 +104,14 @@ gigabytes are the largest transformation that dataset is refused, as float64.
 | all but signatures | `corporate_bonds`, `lobench`, the ten `option_panel_*` | Signatures | 258,822 to 543,570 GB |
 | neither tsfresh nor signatures | the five `fi2010_*`, `qlib_csi300_alpha158`, the four `master_last_day_*`, `speck5`, `speck6`, `speck7` | tsfresh, all of it; tsfresh, selected features; Signatures | tsfresh 256.69 to 1,362.61 GB |
 
-`ucr_crop` and `robo6` take their groups as an input with no default, and BEANS bats has no input
-on disk, so none of the three is probed above.
+All five per-series datasets load with no argument as of 2026-12-16: `ucr_crop` builds one group
+per pixel series (the archive rows hold a label and 46 time steps and nothing else, so nothing on
+disk puts two rows together; LSST and Speck in the same file already build their groups the same
+way), and `robo6` takes the `id` column of its `meta.csv`, 5,393 rocket bodies over 7,080 curves,
+measured to carry one label and one rotation period each and never to cross the authors' own
+published split. BEANS bats' audio was fetched and its (10 000, 500, 20) view built on 2026-12-16;
+it loads as 10,000 calls in 7,634 groups. `ucr_crop`, `robo6` and `beans_bats` are not in the
+probe table above, which was run before those three loaded.
 
 **What decides the group.** The size of a transformation's matrix is its features per sample times
 the number of samples, and tsfresh returns about 780 features per measurement (her own table's

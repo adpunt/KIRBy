@@ -9,8 +9,16 @@ paper 3 experiments" and "Feel free to test a good amount".
 WHAT ONE ROW IS. One row is one classifier, on one target, on one fold, scored on one group of
 held-out pairs. The groups are `both_seen`, `one_seen` and `neither_seen`, which say how many
 of a pair's two molecules were among the fold's training molecules. `neither_seen` is the only
-group with no leakage, and the published accuracies of 80 to 90 per cent came from scoring
-mostly on `both_seen`.
+group with no leakage. CORRECTED 2026-12-16: an earlier version of this docstring said the
+published accuracies of 80 to 90 per cent came from scoring mostly on `both_seen`. The kinase
+paper behind that sentence (Agboola et al., Bioorg. Chem. 181:110406, 2026) fits no support
+vector machine and reports no accuracy. What it reports supports these three groups with a
+different model and metric: a random forest's mean average precision over 20 kinases falls from
+0.821 under random splits of pairs to 0.309 when pairs are grouped by scaffold and 0.211 when
+grouped by molecular component. Tamura, Miyao and Bajorath (J. Cheminform. 15:4, 2023) report
+the same direction on their own data: a median Matthews correlation "of up to ~ 0.5" on a random
+split of pairs, falling to "less than 0.25" once compound overlap between training and test
+pairs is removed.
 
 WHAT IS FITTED ON WHAT. The molecules are split first, by Bemis-Murcko scaffold, using this
 lab's own splitter. A classifier is fitted only on the pairs whose two molecules are both
@@ -44,6 +52,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -61,6 +70,9 @@ from experiments.cliffs import cliff_pairs as CP              # noqa: E402
 from experiments.cliffs import cliff_classifiers as CC        # noqa: E402
 from experiments.cliffs import moleculeace_agreement as MA    # noqa: E402
 from experiments.cliffs import settings as S                  # noqa: E402
+
+from experiments.cliffs.cliff_run_progress import (summarise, print_comparison,
+                                                   read_attempts)
 
 OUT_DEFAULT = Path('tests/results/comparisons')
 
@@ -89,15 +101,16 @@ def _load_target(name, data_dir, rep_dir):
         return {'refused': f'no npz at {npz}: build_moleculeace.py has not '
                            f'run on this target'}
     frame = pd.read_csv(csv)
-    store = np.load(npz, allow_pickle=True)
-    reps = {k: store[k] for k in store.files
-            if k not in ('smiles', 'y', 'groups', 'tanimoto', 'desc')}
-    return {'smiles': frame['smiles'].tolist(),
-            'y': frame['y [pEC50/pKi]'].to_numpy(dtype=float),
-            'theirs': frame['cliff_mol'].to_numpy(dtype=int),
-            'reps': reps,
-            'groups': store['groups'],
-            'desc': (store['desc'] if 'desc' in store.files else None)}
+    with np.load(npz, allow_pickle=False) as store:
+        if not np.array_equal(store['smiles'], frame['smiles'].to_numpy()):
+            return {'refused': f'{name} SMILES differ between {csv} and {npz}'}
+        reps = {k: store[k] for k in store.files
+                if k not in ('smiles', 'y', 'groups', 'tanimoto', 'desc')}
+        return {'smiles': frame['smiles'].tolist(),
+                'y': frame['y [pEC50/pKi]'].to_numpy(dtype=float),
+                'theirs': frame['cliff_mol'].to_numpy(dtype=int),
+                'reps': reps, 'groups': store['groups'],
+                'desc': store['desc'] if 'desc' in store.files else None}
 
 
 def _fragment_blocks(pairs):
@@ -125,6 +138,18 @@ def _canonical_order(smiles):
         mol = Chem.MolFromSmiles(smi)
         out.append(Chem.MolToSmiles(mol) if mol is not None else smi)
     return out
+
+
+def _target_scores(target, data, indices, actual, predicted, threshold):
+    """Score each target separately after fitting on all training targets."""
+    if 'target_names' not in data:
+        yield target, CC.scores(actual, predicted, threshold=threshold)
+        return
+    names = data['target_names'][indices]
+    for name in np.unique(names):
+        selected = names == name
+        yield str(name), CC.scores(actual[selected], np.asarray(predicted)[selected],
+                                   threshold=threshold)
 
 
 def _rows_for_fold(target, fold_i, train_idx, val_idx, data, pairs, blocks,
@@ -163,34 +188,37 @@ def _rows_for_fold(target, fold_i, train_idx, val_idx, data, pairs, blocks,
 
             def record(kind, model, representation, pair_input, score_of,
                        threshold, chosen=None):
-                # `chosen` is filled in by score_of while it fits, so it is read after the
-                # call and not before.
-                extra = {}
+                # All three groups must be scored by the same fitted model.
+                test = kept & ~train_mask
+                if not test.any():
+                    return
+                try:
+                    predictions = np.asarray(score_of(test))
+                except Exception as exc:
+                    errors[f'fold{fold_i}|cutoff{cutoff}|{rule}|{kind}|'
+                           f'{model}|{representation}|{pair_input}'] = (
+                               f'{type(exc).__name__}: {exc}')
+                    return
                 for group_name, group_mask in held_out.items():
                     sel = group_mask & kept
                     if not sel.any():
                         continue
                     y_true = label[sel]
-                    try:
-                        y_score = score_of(sel)
-                    except Exception as exc:
-                        errors[f'fold{fold_i}|cutoff{cutoff}|{rule}|{kind}|'
-                               f'{model}|{representation}|{pair_input}|'
-                               f'{group_name}'] = f'{type(exc).__name__}: {exc}'
-                        return
-                    rows.append({
-                        'target': target, 'fold': int(fold_i),
-                        'classifier_kind': kind, 'model': model,
-                        'representation': representation,
-                        'pair_input': pair_input,
-                        'potency_cutoff_log_units': float(cutoff),
-                        'label_rule': rule,
-                        'held_out_group': group_name,
-                        'n_training_pairs': int(fit_mask.sum()),
-                        'n_training_cliff_pairs': n_pos,
-                        'chosen_C': (chosen or {}).get('value'),
-                        **extra,
-                        **CC.scores(y_true, y_score, threshold=threshold)})
+                    y_score = predictions[group_mask[test]]
+                    for scored, metrics in _target_scores(
+                            target, data, pairs['i'][sel], y_true, y_score, threshold):
+                        rows.append({
+                            'target': scored, 'fold': int(fold_i),
+                            'classifier_kind': kind, 'model': model,
+                            'representation': representation,
+                            'pair_input': pair_input,
+                            'potency_cutoff_log_units': float(cutoff),
+                            'label_rule': rule,
+                            'held_out_group': group_name,
+                            'n_training_pairs': int(fit_mask.sum()),
+                            'n_training_cliff_pairs': n_pos,
+                            'chosen_C': (chosen or {}).get('value'),
+                            **metrics})
 
             # ---- the matched molecular pair kernel -------------------------
             if 'mmp_kernel' in axes['pair_classifier_kinds']:
@@ -251,17 +279,19 @@ def _rows_for_fold(target, fold_i, train_idx, val_idx, data, pairs, blocks,
                         errors[f'fold{fold_i}|per_molecule|{model_name}|'
                                f'{rep_name}'] = f'{type(exc).__name__}: {exc}'
                         continue
-                    rows.append({
-                        'target': target, 'fold': int(fold_i),
-                        'classifier_kind': 'per_molecule',
-                        'model': model_name, 'representation': rep_name,
-                        'pair_input': None,
-                        'potency_cutoff_log_units': None,
-                        'label_rule': "MoleculeACE's own cliff_mol flag",
-                        'held_out_group': 'held_out_molecules',
-                        'n_training_pairs': None,
-                        'n_training_cliff_pairs': None,
-                        **CC.scores(theirs[val_idx], got, threshold=0.5)})
+                    for scored, metrics in _target_scores(
+                            target, data, val_idx, theirs[val_idx], got, 0.5):
+                        rows.append({
+                            'target': scored, 'fold': int(fold_i),
+                            'classifier_kind': 'per_molecule',
+                            'model': model_name, 'representation': rep_name,
+                            'pair_input': None,
+                            'potency_cutoff_log_units': None,
+                            'label_rule': "MoleculeACE's own cliff_mol flag",
+                            'held_out_group': 'held_out_molecules',
+                            'n_training_pairs': None,
+                            'n_training_cliff_pairs': None,
+                            **metrics})
 
     if verbose:
         best = max((r for r in rows
@@ -278,7 +308,23 @@ def _rows_for_fold(target, fold_i, train_idx, val_idx, data, pairs, blocks,
     return rows, errors
 
 
-def run_target(name, data_dir, rep_dir, axes, reps_wanted=None, verbose=True):
+def _fold_result(checkpoint, target, fold, *args):
+    if checkpoint is None:
+        return _rows_for_fold(target, fold, *args)
+    directory, identity = checkpoint
+    path = directory / f'cliff_classifier_sweep.{target}.fold{fold}.json'
+    if path.exists():
+        saved = json.loads(path.read_text())
+        if saved['_identity'] == identity:
+            return saved['rows'], saved['errors']
+    rows, errors = _rows_for_fold(target, fold, *args)
+    temp = path.with_suffix('.writing')
+    temp.write_text(json.dumps(dict(_identity=identity, rows=rows, errors=errors)))
+    temp.replace(path)
+    return rows, errors
+
+
+def run_target(name, data_dir, rep_dir, axes, reps_wanted=None, verbose=True, checkpoint=None):
     """Every row for one target."""
     started = time.time()
     data = _load_target(name, data_dir, rep_dir)
@@ -313,7 +359,7 @@ def run_target(name, data_dir, rep_dir, axes, reps_wanted=None, verbose=True):
         print(f'    {len(pairs["i"])} pairs over '
               f'{pairs["n_molecules_paired"]} molecules', flush=True)
     for fold_i, train_idx, val_idx in folds:
-        got, bad = _rows_for_fold(name, fold_i, train_idx, val_idx, data,
+        got, bad = _fold_result(checkpoint, name, fold_i, train_idx, val_idx, data,
                                   pairs, blocks, axes, reps, order_key,
                                   verbose)
         rows.extend(got)
@@ -326,7 +372,7 @@ def run_target(name, data_dir, rep_dir, axes, reps_wanted=None, verbose=True):
             'seconds': round(time.time() - started, 1)}
 
 
-def run_pooled(names, data_dir, rep_dir, axes, reps_wanted, verbose):
+def run_pooled(names, data_dir, rep_dir, axes, reps_wanted, verbose, checkpoint=None):
     """Fit on pairs from all targets. No pair crosses a target boundary."""
     datasets = [_load_target(n, data_dir, rep_dir) for n in names]
     for dataset in datasets:
@@ -336,6 +382,7 @@ def run_pooled(names, data_dir, rep_dir, axes, reps_wanted, verbose):
     combined = {'smiles': [s for d in datasets for s in d['smiles']],
                 'reps': {key: np.concatenate([d['reps'][key] for d in datasets])
                          for key in reps}}
+    combined['target_names'] = np.repeat(names, [len(d['y']) for d in datasets])
     for key in ('y', 'theirs'):
         combined[key] = np.concatenate([d[key] for d in datasets])
     order = _canonical_order(combined['smiles'])
@@ -355,46 +402,11 @@ def run_pooled(names, data_dir, rep_dir, axes, reps_wanted, verbose):
               if 'mmp_kernel' in axes['pair_classifier_kinds'] else None)
     rows, errors = [], {}
     for i, train, test in folds:
-        got, bad = _rows_for_fold('pooled', i, train, test, combined, pairs,
+        got, bad = _fold_result(checkpoint, 'pooled', i, train, test, combined, pairs,
                                   blocks, axes, reps, order, verbose)
         rows.extend(got)
         errors.update(bad)
     return {'target': 'pooled', 'targets': names, 'rows': rows, 'errors': errors}
-
-
-def summarise(results):
-    """One record per classifier and held-out group, with its per-target spread.
-
-    No average over targets and no count of targets. Each number is a per-target median, so
-    the lowest is the worst target that classifier faced and the highest is the best, which is
-    what her instruction of 2026-11-28 asks for: "I would only in practice use the BEST one".
-    """
-    per_target = {}
-    for res in results:
-        for row in res.get('rows') or []:
-            if row.get('matthews_correlation') is None:
-                continue
-            key = (row['classifier_kind'], row['model'],
-                   row['representation'], row['pair_input'],
-                   row['potency_cutoff_log_units'], row['label_rule'],
-                   row['held_out_group'], row['pair_training_scope'])
-            per_target.setdefault(key, {}).setdefault(
-                row['target'], []).append(row['matthews_correlation'])
-
-    out = []
-    for key, by_target in per_target.items():
-        medians = sorted(float(np.median(v)) for v in by_target.values())
-        out.append({
-            'classifier_kind': key[0], 'model': key[1],
-            'representation': key[2], 'pair_input': key[3],
-            'potency_cutoff_log_units': key[4], 'label_rule': key[5],
-            'held_out_group': key[6], 'pair_training_scope': key[7],
-            'n_targets_scored': len(medians),
-            'matthews_lowest_target': medians[0],
-            'matthews_median_target': float(np.median(medians)),
-            'matthews_highest_target': medians[-1]})
-    out.sort(key=lambda r: -r['matthews_median_target'])
-    return out
 
 
 def main(argv=None):
@@ -445,25 +457,21 @@ def main(argv=None):
           f'{axes["pair_potency_cutoffs"]} log units, label rules '
           f'{axes["pair_label_rules"]}', flush=True)
 
-    # Resume. A target already written to the partial file by an earlier session is read back
-    # and not re-run, so a sweep that does not fit one four-hour session continues in the
-    # next. Delete the partial file to start over.
     identity = dict(axes=axes, targets=names, representations=reps_wanted)
+    if os.environ.get('KIRBY_PAPER3_SMOKE') == '1':
+        identity['smoke'] = True
     done = {}
-    if partial.exists():
-        for line in partial.read_text().splitlines():
-            if not line.strip():
-                continue
-            try:
-                got = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if got.get('_identity') == identity and got.get('rows'):
-                done[got.get('target')] = got
-        if done:
-            print(f'  resuming: {len(done)} target(s) already in '
-                  f'{partial}', flush=True)
+    for got in read_attempts(partial):
+        if got.get('_identity') != identity or not got.get('rows') or got.get('refused'):
+            continue
+        # Earlier combined fits lost the target name before scoring.
+        if got['target'] == 'pooled' and any(r['target'] == 'pooled' for r in got['rows']):
+            continue
+        if 'smoke' not in identity and {r['fold'] for r in got['rows']} == {0}:
+            continue
+        done[got['target']] = got
 
+    checkpoint = out_dir, identity
     started, results = time.time(), []
     tasks = []
     if 'per_target' in axes['pair_training_scope']:
@@ -473,24 +481,32 @@ def main(argv=None):
     for position, name in enumerate(tasks, start=1):
         if name in done:
             results.append(done[name])
-            print(f'  [{position}/{len(names)}] {name}: already done',
+            print(f'  [{position}/{len(tasks)}] {name}: already done',
                   flush=True)
             continue
-        print(f'  [{position}/{len(names)}] {name}', flush=True)
+        print(f'  [{position}/{len(tasks)}] {name}', flush=True)
+        task_start = time.time()
         try:
             if name == 'pooled':
-                got = run_pooled(names, data_dir, rep_dir, axes, reps_wanted, not a.quiet)
+                got = run_pooled(names, data_dir, rep_dir, axes, reps_wanted, not a.quiet, checkpoint)
             else:
                 got = run_target(name, data_dir, rep_dir, axes, reps_wanted,
-                                 verbose=not a.quiet)
+                                 verbose=not a.quiet, checkpoint=checkpoint)
         except Exception as exc:
             got = {'target': name,
                    'refused': f'{type(exc).__name__}: {exc}', 'rows': []}
+        got['seconds'] = round(time.time() - task_start, 1)
         got['_identity'] = identity
         got['pair_training_scope'] = 'pooled' if name == 'pooled' else 'per_target'
         for row in got['rows']:
             row['pair_training_scope'] = got['pair_training_scope']
         results.append(got)
+        # Separate a new record from a previous write interrupted by Slurm.
+        if partial.exists() and partial.stat().st_size:
+            with partial.open('rb+') as handle:
+                handle.seek(-1, 2)
+                if handle.read(1) != b'\n':
+                    handle.write(b'\n')
         with partial.open('a') as handle:
             handle.write(json.dumps(got) + '\n')
 
@@ -507,6 +523,7 @@ def main(argv=None):
                          'between a training pair and a held-out pair'),
         'axes': axes,
         'n_targets': len(names),
+        'resumed': sorted(done),
         'seconds': round(time.time() - started, 1),
         'per_target': results,
         'summary': summarise(results),
@@ -514,22 +531,11 @@ def main(argv=None):
     out = out_dir / 'cliff_classifier_sweep.json'
     out.write_text(json.dumps(payload, indent=2))
 
-    print(f'\n{len(results)} target(s), {payload["seconds"]}s -> {out}')
-    print('\nBest 15 by the median over targets, on pairs where neither '
-          'molecule was seen in training.\nEach number is a Matthews '
-          'correlation; 0 is chance.\n')
-    shown = [r for r in payload['summary']
-             if r['held_out_group'] == 'neither_seen'][:15]
-    print(f'{"kind":14s}{"model":12s}{"representation":16s}{"input":12s}'
-          f'{"cut":>5s}{"lowest":>9s}{"median":>9s}{"highest":>9s}')
-    for r in shown:
-        print(f'{r["classifier_kind"]:14s}{str(r["model"]):12s}'
-              f'{str(r["representation"])[:15]:16s}'
-              f'{str(r["pair_input"]):12s}'
-              f'{str(r["potency_cutoff_log_units"]):>5s}'
-              f'{r["matthews_lowest_target"]:9.4f}'
-              f'{r["matthews_median_target"]:9.4f}'
-              f'{r["matthews_highest_target"]:9.4f}')
+    print_comparison(payload['summary'])
+    print(f'{len(names)} targets, latest session {payload["seconds"]} seconds -> {out}')
+    for result in results:
+        if result.get('refused'):
+            print(f"REFUSED {result['target']} {result['refused']}")
     return 0
 
 

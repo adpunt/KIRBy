@@ -1022,9 +1022,6 @@ def test_paper3_checkpoint_and_smoke(env):
     names = (*P.CHECKPOINT, 'herg')
     L = make(env, names)
     set_field(L, reduced_search_cutoff=0.1, experiments_search='pruned')
-    set_field(L, paper3={'hybrid_roles': {'hybrid_bits__similarity': 'both',
-                                          'hybrid_counts__svm': 'neighbors',
-                                          'hybrid_counts__dnn': 'configuration'}})
     smoke = PL.make_smoke(L.root, env / 'smoke', names)
     assert PL.CURRENT_PAPERS_FILE.read_text().strip() == str(L.root)
     for ds in names:
@@ -1040,6 +1037,9 @@ def test_paper3_checkpoint_and_smoke(env):
     argv, variables, _ = command_for(first, smoke.row(first), s['name'], keys[0], smoke.root)
     assert variables['KIRBY_PAPER3_SMOKE'] == '1'
     assert variables['KIRBY_NOISE_ONLY_FOLDS'] == '0'
+    from experiments.decided_grid import decided_models
+    assert json.loads(variables['KIRBY_NOISE_HYBRID_ROLES']) == dict.fromkeys(
+        ['hybrid_bits', *['hybrid_counts__' + m for m in decided_models(first)]], 'neighbors')
     assert not smoke.checkpoint_ready()
     for ds in P.CHECKPOINT:
         for k, u in stage(smoke, ds, 'paper3')['units'].items():
@@ -1089,12 +1089,12 @@ def test_review_ignores_older_work_and_other_folds(env):
         stage(L, 'logd', 'paper3')['units']['n44__gaussian']['status'] = 'ok'
     d = L.root / 'noise' / 'n44_detect_and_clean'
     d.mkdir()
-    (d / 'logd__gaussian.json').write_text('{"result_layout":"x__paper3_20261216"}')
+    (d / 'logd__gaussian.json').write_text('{"result_layout":"x__paper3_20261216_v2"}')
     old = dict(dataset='logd', fold=0, level=0)
     (d / 'logd__gaussian__old.rows.jsonl').write_text(json.dumps(old))
-    (d / 'logd__gaussian__stale__paper3_20261216.rows.jsonl').write_text(json.dumps(old))
+    (d / 'logd__gaussian__stale__paper3_20261216_v2.rows.jsonl').write_text(json.dumps(old))
     current = dict(old, level=1)
-    (d / 'logd__gaussian__x__paper3_20261216.rows.jsonl').write_text(
+    (d / 'logd__gaussian__x__paper3_20261216_v2.rows.jsonl').write_text(
         json.dumps(current) + '\n' + json.dumps(dict(current, fold=1)))
     assert list(current_scores(L.root)) == [current]
 
@@ -1160,7 +1160,8 @@ def test_moleculeace_checks_wait_for_files_and_model_pair(env):
         assert variables['KIRBY_PAPER3_SMOKE'] == '1'
         assert Path(variables['KIRBY_MOLECULEACE_REPS']).parent == out
         if key == 'moleculeace_cliff_model':
-            assert 'moleculeace_models' in S.unit_hold_reason(row, step, key)
+            assert 'coefficients' in S.unit_hold_reason(row, step, key)
+            assert 'moleculeace_models' not in S.unit_hold_reason(row, step, key)
 
 
 def test_cliff_selection_keeps_producer_and_smoke_checks_every_script(env):
@@ -1227,10 +1228,10 @@ def test_smoke_detects_refused_moleculeace_hybrids(env):
 def test_smoke_structure_index_reads_child_layout(env):
     from experiments.papers.smoke_report import first_pair
     index = env / 'logd.json'
-    index.write_text(json.dumps(dict(result_layout='__paper3_20261216',
+    index.write_text(json.dumps(dict(result_layout='__paper3_20261216_v2',
                                      conditions_written={'sources': 'logd__sources.json'})))
-    (env / 'logd__sources.json').write_text('{"result_layout":"structure__paper3_20261216"}')
-    (env / 'logd__sources__structure__paper3_20261216.rows.jsonl').write_text(
+    (env / 'logd__sources.json').write_text('{"result_layout":"structure__paper3_20261216_v2"}')
+    (env / 'logd__sources__structure__paper3_20261216_v2.rows.jsonl').write_text(
         '{"fold":0,"metric":"rmse","score_D":1.2,"score_Dprime":1.4}')
     assert first_pair(env, index, 'n46') == ('rmse', 1.2, 1.4)
 
@@ -1238,7 +1239,7 @@ def test_smoke_structure_index_reads_child_layout(env):
 def test_reduced_waits_for_clean_pruned_folds(env, monkeypatch):
     from experiments.papers.worker import command_for
     L = make(env)
-    roles = {'hybrid_bits__similarity': 'both'}
+    roles = {'hybrid_bits': 'both'}
     set_field(L, experiments_search='pruned', paper3={'hybrid_roles': roles})
     L.settings()
     row = L.row('logd')

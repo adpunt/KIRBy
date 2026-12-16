@@ -1615,8 +1615,11 @@ def pairwise_gap(y, is_clf=False):
     return np.abs(y[:, None] - y[None, :])
 
 
+GAP_COMPARISON = '>='
+
+
 def _far(gap, cutoff):
-    m = gap > cutoff
+    m = gap >= cutoff
     np.fill_diagonal(m, False)
     return m
 
@@ -1665,7 +1668,7 @@ def gap_absolute(ctx, cutoff=ABSOLUTE_LOG_UNITS, similar=None):
 
 
 def gap_absolute_half_cliffs_dropped(ctx, band=HALF_CLIFF_BAND, similar=None):
-    """Above the band is a cliff; inside the band is neither.
+    """A gap at or above the upper cutoff counts as a cliff.
 
     Dablander et al. 2023 drop the 1-to-2-log-unit pairs from both sides
     rather than calling them non-cliffs, which is what
@@ -1679,7 +1682,7 @@ def gap_absolute_half_cliffs_dropped(ctx, band=HALF_CLIFF_BAND, similar=None):
             'gap': 'class_mismatch', 'cutoff': 0.5}
     gap = ctx.gap_matrix
     cliff = _far(gap, hi)
-    half = (gap > lo) & (gap <= hi)
+    half = (gap >= lo) & (gap < hi)
     np.fill_diagonal(half, False)
     mask = half if similar is None else (half & similar)
     return cliff, {
@@ -1692,15 +1695,15 @@ def gap_absolute_half_cliffs_dropped(ctx, band=HALF_CLIFF_BAND, similar=None):
 def largest_gap_to_a_similar_partner(ctx, similar):
     """Per molecule, the largest label gap to any molecule it is similar to.
 
-    Zero where a molecule has no similar partner at all. This is the whole
+    Negative infinity where a molecule has no similar partner. This is the whole
     share-against-gap curve in one array, because a molecule is a cliff
-    molecule at gap cutoff c exactly when this number is above c. Sorting it
+    molecule at gap cutoff c exactly when this number is at least c. Sorting it
     gives the gap that puts any chosen number of molecules in a cliff pair,
     with no search.
     """
     similar = np.asarray(similar, dtype=bool)
     gap = ctx.gap_matrix
-    return np.where(similar, gap, 0.0).max(axis=1) if ctx.n else np.zeros(0)
+    return np.where(similar, gap, -np.inf).max(axis=1) if ctx.n else np.zeros(0)
 
 
 def _reachable_gaps(ctx, similar):
@@ -1712,9 +1715,12 @@ def _reachable_gaps(ctx, similar):
     sorted array by `searchsorted` rather than by another pass over the pairs.
     """
     best = np.sort(largest_gap_to_a_similar_partner(ctx, similar))   # ascending
-    cuts = np.concatenate((np.unique(best)[::-1], [0.0]))
-    # entries strictly above c: everything to the right of the last entry <= c
-    counts = len(best) - np.searchsorted(best, cuts, side='right')
+    # Include the zero-cliff case just above the largest observed gap.
+    # A molecule without a partner cannot count even at a cutoff of zero.
+    cuts = np.unique(np.append(best[np.isfinite(best)], 0.0))[::-1]
+    if best.size and np.isfinite(best[-1]):
+        cuts = np.insert(cuts, 0, np.nextafter(cuts[0], np.inf))
+    counts = len(best) - np.searchsorted(best, cuts, side='left')
     return cuts, counts.astype(int)
 
 
@@ -1751,10 +1757,7 @@ def gap_solved_to_target(ctx, target_pct=SOLVED_TARGET_PCT, similar=None):
     gap = ctx.gap_matrix
     mad = float(np.median(np.abs(y - np.median(y))))
 
-    # Descending, so entry k-1 is the kth largest. A cutoff set to entry k
-    # leaves exactly the k molecules above it (the test is a strict >), as
-    # long as the values are distinct; where they tie, the achieved share
-    # steps past the target and the nearest reachable step is taken.
+    # Ties enter together at their observed gap. Use the nearest reachable share.
     candidates, counts = _reachable_gaps(ctx, similar)
     shares = (100.0 * counts / ctx.n) if ctx.n else np.zeros(len(counts))
     pick = int(np.argmin(np.abs(shares - target_pct)))

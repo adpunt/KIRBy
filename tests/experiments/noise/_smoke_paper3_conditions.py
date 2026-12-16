@@ -55,11 +55,12 @@ with patch.object(nh, 'fold_configurations', return_value={}) as search:
             assert labels is None
     assert len({c.kwargs['condition_suffix'] for c in search.call_args_list}) == 3
 assert np.array_equal(reg['labels'], np.arange(12))
-roles = ss.hybrid_roles(json.dumps(dict(hybrid_bits__similarity='neighbors',
+roles = ss.hybrid_roles(json.dumps(dict(hybrid_bits='neighbors',
                                         hybrid_counts__svm='both',
                                         hybrid_counts__dnn='configuration')))
 with patch.object(ss, 'RESTRICTED_ROLES', roles):
     data = dict(reg, reps={k: np.arange(24).reshape(12, 2) for k in roles})
+    data['reps']['hybrid_bits'] %= 2
     built, missing, _ = nh.fold_model_inputs(data, 'herg_ki', 'svm', {}, train_idx=tr,
                                              val_idx=va, y_train=tr, spaces=tuple(roles))
     assert set(built) == set(roles) and not missing

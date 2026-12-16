@@ -126,8 +126,23 @@ def _already_done(output_dir, exp_id, dataset_name, fingerprint, force_rerun):
     except (ValueError, OSError) as exc:
         print(f'  RERUN {exp_id}: {path} could not be read ({exc})')
         return None
+    from experiments.noise.cliff_rules import GAP_COMPARISON
+    if (prev.get('meta') or {}).get('gap_comparison') != GAP_COMPARISON:
+        print(f'  RERUN {exp_id}: {path} predates inclusive gaps')
+        return None
+    meta = prev['meta']
+    if os.environ.get('KIRBY_PAPER3') == '1' and meta.get('definition_scopes_run') != ['per_fold']:
+        return None
+    if exp_id == 'definition_agreement':
+        from experiments.cliffs.definition_agreement import prediction_files
+        if meta.get('prediction_files') != prediction_files(dataset_name):
+            return None
+        if not Path(meta['pair_agreement_file']).is_file():
+            return None
     if exp_id == 'cliff_sets':
         from experiments.cliffs.cliff_sets import mask_file, pair_file
+        if meta.get('matched_pair_file') and not Path(meta['matched_pair_file']).is_file():
+            return None
         if not all(fn(output_dir, dataset_name).exists() for fn in (mask_file, pair_file)):
             return None
     if experiment_result_is_empty(prev, classify_unmarked=True):

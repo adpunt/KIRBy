@@ -75,9 +75,7 @@ OUT_DEFAULT = Path('tests/results/comparisons')
 #: The first does not read their definition; the second is their definition.
 BASELINE_RULES = ('n01', 'moleculeace')
 
-#: The classifiers fitted. Both are in the suite's own registry; the point of
-#: two is that a number from one alone cannot be told from a property of that
-#: model.
+#: Three untuned classifiers from the registry.
 MODELS = ('rf', 'lightgbm', 'svm')
 
 
@@ -105,6 +103,24 @@ def _scores(y_true, y_prob):
                                    if y.size else None)
     out['accuracy'] = float(accuracy_score(y, pred)) if y.size else None
     return out
+
+
+def baseline_flags(ctx, rule, train_idx, val_idx):
+    if os.environ.get('KIRBY_PAPER3') != '1':
+        mask, _ = cr.cliff_mask(ctx, rule=rule)
+        yield {'scope': 'whole_dataset'}, mask[val_idx]
+        return
+    from experiments.cliffs.error_by_cliff_status import held_out_cliff_flag
+    train = cr.subset_context(ctx, train_idx)
+    similarity, gap = cr.RULES[rule]
+    # Both published similarity thresholds are fixed. Only the training
+    # labels may determine the gap.
+    similar, _ = cr.SIMILARITY_CRITERIA[similarity](ctx)
+    cutoff = cr.cliff_sets(train, similarity, gap)['gap_info']['cutoff_label_units']
+    for held in S.values('held_out_cliff_rule'):
+        flags = held_out_cliff_flag(ctx, train_idx, val_idx, similar, cutoff, held)
+        yield dict(scope='per_fold', held_out_cliff_rule=held,
+                   gap_cutoff_label_units=cutoff), flags
 
 
 def run_target(name, reps_wanted=None, verbose=True):
@@ -148,19 +164,15 @@ def run_target(name, reps_wanted=None, verbose=True):
                      **_scores(y_va, np.zeros(len(val_idx)))})
         for rule in BASELINE_RULES:
             try:
-                mask, _info = cr.cliff_mask(ctx, rule=rule)
+                for fields, mask in baseline_flags(ctx, rule, train_idx, val_idx):
+                    rows.append({
+                        'target': name, 'fold': int(fold_i), 'arm': f'rule:{rule}',
+                        'what_it_is': f'{rule} against the published flags',
+                        'model': None, 'similarity_used_labels': False,
+                        'representation': 'ecfp4 at 2048 bits, computed here',
+                        **fields, **_scores(y_va, np.asarray(mask, dtype=float))})
             except Exception as exc:
                 errors[f'fold{fold_i}|{rule}'] = f'{type(exc).__name__}: {exc}'
-                continue
-            rows.append({
-                'target': name, 'fold': int(fold_i), 'arm': f'rule:{rule}',
-                'what_it_is': ('a published rule that does not read their '
-                               'definition' if rule == 'n01'
-                               else 'their own definition re-implemented, '
-                                    'which is the ceiling and not a baseline'),
-                'model': None,
-                'representation': 'ecfp4 at 2048 bits, computed here',
-                **_scores(y_va, np.asarray(mask, dtype=float)[val_idx])})
 
         hybrids, refused = MA.hybrids_for(
             reps, y, groups, name, train_idx, fold_i,
@@ -235,10 +247,11 @@ def summarise(results):
     acc = {}
     for res in results:
         for row in res['rows']:
-            key = (row['arm'], row['model'], row['representation'])
+            key = (row['arm'], row['model'], row['representation'], row.get('held_out_cliff_rule'))
             a = acc.setdefault(key, {'arm': row['arm'], 'model': row['model'],
                                      'representation': row['representation'],
                                      'what_it_is': row['what_it_is'],
+                                     'held_out_cliff_rule': key[3],
                                      'mcc': [], 'auroc': [], 'n_folds': 0})
             a['n_folds'] += 1
             if row['matthews_correlation'] is not None:

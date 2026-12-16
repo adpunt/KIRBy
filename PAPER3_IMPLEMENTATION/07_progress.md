@@ -292,3 +292,52 @@ Adelaide specified “no added noise, no weird training, nothing else going on, 
 - ARC pruned ledger snapshot. herg_ki all five folds ok. caco2 folds 0 to 2 ok, 3 running and 4 pending. qm9 and logd each have fold 0 running and folds 1 to 4 pending. File sizes alone do not verify scores. No running database inspected.
 - ARC herg_ki. pruned_gaps passed on all five clean outer folds for svm and dnn at 10, 25, 50, 100, 250, 500, 1000 and 2000 features. Each model and budget had a completed score on every fold. This does not establish that every configuration finished. No cutoff selected.
 - ARC snapshot. herg_ki has five folds marked ok in each of pruned, fast and full. caco2, qm9 and logd have no fast or full folds marked complete. Full comparisons on those three datasets are unavailable in this run at this check.
+
+## Checklist 10 and handoff to the Papers 2 and 3 ledger chat, 16 December 2026
+
+Adelaide requested local checks here and more intensive server checks in the ledger chat.
+This record supersedes the earlier D4 entry and the earlier count of missing MoleculeACE files.
+No server submission, run settings change, search cache change, commit or push in this pass.
+
+| Entry | Local finding and implementation | Remaining check |
+|---|---|---|
+| A1 | Paper 3 rejects whole-dataset cliff settings. The standalone historical option remains available. Definitions carry scope and whether the similarity used labels. The two MoleculeACE checks now compute the rules on each training fold. The classifier baselines read the existing held-out rule setting. Fold summaries count each target once. | Verify the five folds in the server outputs. The published flag remains the supplied benchmark label. |
+| A2 and A7 | The 30 local CSVs matched all 30 representation files by SMILES in the same order, covering 48,714 molecules. The general search resolves to svm and rf on all 30 with an explicit search space. The default agreement command refuses an incomplete target directory. | Real per-fold hybrid fits on all 30 remain unverified. The agreement and classifier scripts are in the separate smoke plan. The outline's opig_moleculeace_cliff_check is in the formal plan. |
+| A3 | The fold 0 review reports ever_raised_top with every recommendation. A duplicate that raised the top score was still marked for review in the test. The review changes no settings. | Use current results only. |
+| A4 | Adelaide answered “in”. The loader, direct calculation, sorted gap calculations, masks and held-out comparisons now include equality. Ties enter together. Saved counts from the strict comparison cannot resume as inclusive counts. | Recompute earlier strict results before reuse. Only the three ChEMBL counts below were checked on their original data. |
+| A5, addendum, C7 and C8 | Adelaide answered “yea that should 100% be added”. The worker passes neighbours for hybrid_bits and one hybrid_counts per recorded model. Factor Xa and Mpro have three models each. All 30 datasets passed the role check. Tanimoto and Dice use raw 0/1 features in neighbour lists and distance blocks. Invalid values raise. Ordinary distances retain the 5,000 molecule rule. | No additional model input chosen. No change to the base representation scaling. Check actual hybrid availability in the server output. |
+| A6 and C4 | mmpdb 2.1 works with both RDKit atom order formats through mmpdb_fragment.py. Structural pairs are saved separately from activity gaps. The comparison matches unordered SMILES pairs within each training fold. Missing predictions and unmatched pairs are reported separately. | Build remaining structural lists on the server. Dablander 2023 and Cuccarese 2026 prediction files are absent. No published comparison score has been established. |
+| B1 | The per-molecule classifiers remain rf, lightgbm and svm. Corrected the comment. | Check actual fits and timings. |
+| B2 | The sweep saves each completed fold. Each fitted model scores all three groups. Combined training keeps separate predictions by target. The report prints neither seen first, then one seen and both seen, with lowest, median and highest Matthews correlations across targets. | Read the live sweep first. Its earlier implementation saved completed targets only. Refusals, finish time and scores are unknown here. Old combined scores without target names require a new combined fit. Completed individual target results remain reusable. |
+| C1, C2, C5 and C6 | Reserved for the other chat. The representation list stays unchanged. No held-out rule chosen. The earlier cliff list ignored the size restriction and allowed overlap formulas beyond fixed ECFP4. The coefficient setting remains null. | The coefficient-dependent work stays closed. The earlier hybrid ranking is provisional. No changes to CLIFF_SETTINGS.json, distance_config.py, simeval.py or hybrid_metric_scores.py. |
+| C9 | The supplied Slurm output confirmed short 12 hours, medium 48 hours and long 30 days on both clusters. The queue code already probes the advertised maxima and shorter requests. | Check current start estimates on the server before submitting. |
+| C10 and E1 to E3 | Adelaide assigned the reduced search, cutoff investigation and rule selection to the other chat. Paper 2 work is outside this change. ARC_SEARCH_LOCATIONS.md gives the saved searches and matching base file locations. | No fallback or cutoff selected here. The earlier live settings still had experiments_search unset. |
+| D | Adelaide answered “okay then half”. Paper 3 grouped_flip uses a family share of 0.5. All seven conditions reuse a complete classification draw across folds. The five-fold check calibrated once per condition and preserved the original labels. The family ceiling still raises for unreachable rates. | Check the server's active noiseInject copy supports grouped_flip before starting. The local nested checkout contains uncommitted changes from elsewhere. |
+| F | The outline still lists the same nine experiments. No additional experiment was put in the formal plan. | The other chat is reorganising the outlines. |
+
+### Local verification
+
+- The ChEMBL loader and cliff calculation agreed. D2 had 460 cliff pairs among 35,484 matched pairs, up from 456. Factor Xa had 1,896 among 21,292, up from 1,865. Mpro had 521 among 12,594, unchanged.
+- The synthetic checks matched the direct count for 1,188 definitions. All 12 synthetic definitions carried across the fold boundary in the error check. The standalone noise and agreement checks passed.
+- CHEMBL1862_Ki had 15,679 mmpdb pairs over 632 of 794 molecules. The file is /Volumes/seagate/paper3_impl_2026-12-16/a6/cliff_sets/CHEMBL1862_Ki__matched_pairs.npz. The separate classifier sweep uses RDKit single cuts and reported 20,234 pairs over 635 molecules. Keep the two lists separate.
+- On the same target, the Paper 3 benchmark checked 130 rule combinations on 635 training molecules in fold 0 without errors. Among 159 held-out molecules, the current test setting flagged 53 under n01 and 69 under the MoleculeACE rule. These are smoke checks. The held-out rule remains with the other chat.
+- The expanded local run passed 100 tests with nine warnings. The prohibited ledger rewrite and the unrelated meta-learner fit were excluded. After the final benchmark changes all 20 focused tests passed, including the new five-fold count check. These runs overlap.
+
+### First server reading after transfer
+
+The pair sweep report is read-only. Run from the repository on ARC after the changed script arrives.
+
+```bash
+python3 tests/experiments/cliffs/cliff_run_progress.py --pairs-only --root /data/stat-ecr/scat9264/results
+```
+
+Compare the three held-out groups first. Report the number and names of refused targets.
+Verify elapsed time and completion against the 11 hour 59 minute allocation in Slurm.
+The final file's seconds cover the latest invocation only.
+The 30-target combined kernel's memory requirement remains unverified.
+
+The ledger uses cliff_sets.prepare_matched_pairs for the per-dataset cliff work.
+The standalone cliff_sets.py --matched-pairs-only option builds structural pairs without a hybrid search.
+The external prediction format is documented in definition_agreement.read_external_pairs.
+Each file names a source and contains fold, both SMILES and a boolean cliff_pair per prediction.
+KIRBY_EXTERNAL_CLIFF_FLAGS supplies the directory. The two source names are dablander_2023 and cuccarese_2026.

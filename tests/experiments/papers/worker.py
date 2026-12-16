@@ -161,9 +161,14 @@ def command_for(row_name, row, stage_name, unit_key, run_root):
             else:
                 env['KIRBY_N44_SECOND_RUN'] = str(options[label])
             unit_key = 'n44__' + condition
-        roles = options.get('hybrid_roles') or {}
-        if unit_key.split('__', 1)[0] in P.PAPER3_FULL_GRID_NOISE and roles:
-            env['KIRBY_NOISE_HYBRID_ROLES'] = json.dumps(roles.get(ds, roles))
+        if unit_key.split('__', 1)[0] in P.PAPER3_FULL_GRID_NOISE:
+            from experiments.decided_grid import decided_models
+            roles = options.get('hybrid_roles') or {}
+            selected = roles if 'hybrid_bits' in roles else roles.get(ds)
+            if not selected:
+                names = ['hybrid_bits', *('hybrid_counts__' + m for m in decided_models(ds))]
+                selected = dict.fromkeys(names, 'neighbors')
+            env['KIRBY_NOISE_HYBRID_ROLES'] = json.dumps(selected)
         if unit_key in P.MOLECULEACE_CHECKS and st.get('paper3_smoke'):
             out = run_root / 'comparisons'
             env['MOLECULEACE_DATA'] = str(out / 'moleculeace_benchmark')

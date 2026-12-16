@@ -1,12 +1,15 @@
 """Compare automatic rules on saved fold scores. No model fits or changes to a run.
 
 With --ledger, read completed pairs of general searches and the same fold's
-base scores from a trusted local papers run. Otherwise read earlier .slim.db
+base scores from a trusted local papers run. With --export, read the gzip JSON
+Lines file written by export_reduction_scores.py. Otherwise read earlier .slim.db
 files and replay both the recorded hand cuts and calibrated pruning.
 """
 import argparse
 from collections import Counter, defaultdict
 from dataclasses import replace
+import gzip
+from itertools import groupby
 import json
 import math
 from pathlib import Path
@@ -18,8 +21,9 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT/'tests'), str(ROOT/'tests/experiments'), str(ROOT/'src')]
-from experiments.reduced_search import (Search, clean_tier, read_search, setting_evidence,
+from experiments.reduced_search import (Score, Search, read_search, setting_evidence,
                                          entry_cutoffs, lists_at)
+from experiments.framework.export_reduction_scores import paired_searches, validate_pair
 from experiments.framework.matched_single_scores import singles
 from experiments.framework.reduced_search import replay_hand_cuts, against_single
 
@@ -86,7 +90,7 @@ def fold_scores(search, held, training):
                       for s in search.scores])
 
 
-def assess(reference, source, grid, single):
+def assess(reference, source, grid, single, *, paired=False):
     """Measure the reachable score on each model and budget, with ties retained."""
     scores = reference.scores
     direction = reference.direction
@@ -102,9 +106,16 @@ def assess(reference, source, grid, single):
     groups = {k: np.array(v) for k, v in ids.items()}
     original = {k: y[v].max() for k, v in groups.items()}
     source_keys = {(s.group, s.values) for s in source.scores}
-    source_best = {m: max((s.mean for s in scores if s.model == m and
-                           (s.group, s.values) in source_keys), key=lambda x: direction*x)
-                   for m in grid['models']}
+    # Withheld scores must always come from the withheld fold. Paired runs
+    # also have their own measured scores for the same configurations.
+    rescored = {m: max((s.mean for s in scores if s.model == m and
+                        (s.group, s.values) in source_keys), key=lambda x: direction*x, default=None)
+                for m in grid['models']}
+    if paired:
+        source_best = {m: max((s.mean for s in source.scores if s.model == m),
+                              key=lambda x: direction*x) for m in grid['models']}
+    else:
+        source_best = rescored
     cache = {}
     def evaluate(lists):
         key = tuple(tuple(v) for v in lists.values())
@@ -138,6 +149,8 @@ def assess(reference, source, grid, single):
                 seconds=float(measured[sub].sum()) if np.isfinite(measured[sub]).all() else None,
                 full_seconds=float(measured[idx].sum()) if np.isfinite(measured[idx]).all() else None,
                 source_best=source_best[model])
+            if paired:
+                result[model]['source_best_on_full'] = rescored[model]
         cache[key] = result
         return result
     return evaluate
@@ -146,7 +159,7 @@ def assess(reference, source, grid, single):
 def sweep(dataset, grid, data, origin, coverage):
     evidence = setting_evidence([source for _, source, _, _ in data], grid)
     for fold, source, ref, single in data:
-        evaluate = assess(ref, source, grid, single)
+        evaluate = assess(ref, source, grid, single, paired=origin == 'ledger')
         common = dict(dataset=dataset, metric=ref.metric, fold=fold, origin=origin,
                       coverage=coverage, observed=len(source.scores))
         for criterion in ('absolute', 'relative', 'rank'):
@@ -188,65 +201,79 @@ def historical(directory, dataset, manual, grid, baseline):
             print(dataset, 'too few folds to repeat calibrated vote with one withheld', file=sys.stderr)
 
 
-def ledger_data(root, dataset, grid):
-    from experiments.papers.ledger import read_settings, search_cache
-    from experiments.papers.plan import SEARCH_UNIT
-    from kirby.find_best_hybrid import nested_cv_cache_namespace
-    settings = read_settings(root)
-    if settings.get('paper3_smoke'):
-        raise ValueError('a smoke run cannot calibrate the reduced search')
-    for name, pruning in [('pruned','calibrated'), ('full',None)]:
-        cfg = settings['searches'][name]
-        if cfg['space'] != 'full' or cfg.get('pruning') != pruning or cfg.get('reps_excluded'):
-            raise ValueError(f'nonstandard {name} search')
-    ledger = json.loads((root/'ledger.json').read_text())
-    row = ledger['rows'].get(dataset)
-    if not row:
-        return
-    n = settings['n_outer_folds']
-    stages = {s['name']:s['units'] for s in row['stages']}
-    for kind in ('pruned','full'):
-        if any(stages.get('search_'+kind,{}).get(SEARCH_UNIT.format(fold=i),{}).get('status')
-               != 'ok' for i in range(n)):
-            print(dataset, kind, 'incomplete, no matched comparison', file=sys.stderr)
-            return
-    data = []
-    complete = True
-    for i in range(n):
-        name = dataset+'__'+nested_cv_cache_namespace(i,n,42)
-        def read(kind):
-            directory = Path(search_cache(settings,kind))
-            return read_search(directory/'result_db'/(name+'.db'), grid['models'],
-                               tier=clean_tier(dataset))
-        source, ref = read('pruned'), read('full')
-        if source.identity != ref.identity or len(source.scores[0].folds) != len(ref.scores[0].folds):
-            raise ValueError(f'{dataset} fold {i}: pruned and full search identities differ')
-        if set(source.groups(grid['models'])) != {(m,b) for m in grid['models'] for b in grid['budgets']}:
-            raise ValueError(f'{dataset} fold {i}: missing model or budget')
-        _, covered = replay_hand_cuts(ref, grid, grid)
-        complete &= covered
-        base = singles(Path(search_cache(settings,'full'))/'baselines',name,ref,grid['models'])
-        data.append((i,source,ref,base))
-    yield from sweep(dataset, grid, data, 'ledger', 'complete' if complete else 'partial')
+def _from_export(payload):
+    scores = []
+    for row in payload['scores']:
+        score = Score(**dict(row, values=tuple(row['values']), folds=tuple(row['folds'])))
+        if (not all(math.isfinite(v) for v in score.folds)
+                or score.mean != fmean(score.folds)
+                or (score.seconds is not None and not math.isfinite(score.seconds))):
+            raise ValueError('invalid exported score')
+        scores.append(score)
+    return Search(payload['identity'], scores, payload['incomplete'])
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('directory',type=Path)
-    parser.add_argument('--ledger',action='store_true')
-    parser.add_argument('--baselines',type=Path, help='trusted earlier KIRBy baseline cache')
-    args = parser.parse_args()
+def exported_searches(path, grid):
+    """Read one dataset at a time, requiring every outer fold exactly once."""
+    from experiments.papers.plan import PAPER2_DATASETS
+    from experiments.decided_grid import _table, ROW_ALIASES
+    seen = set()
+    with gzip.open(path, 'rt', encoding='utf-8') as stream:
+        for ds, rows in groupby(map(json.loads, stream), key=lambda row: row['dataset']):
+            if ds not in PAPER2_DATASETS or ds in seen:
+                raise ValueError('unexpected or repeated dataset in export')
+            seen.add(ds)
+            models = _table()[ROW_ALIASES.get(ds, ds)]['general']['models']
+            data = []
+            for i, row in enumerate(rows):
+                if i == 0:
+                    n = row['n_outer_folds']
+                if (type(n) is not int or n < 2 or row['n_outer_folds'] != n
+                        or type(row['fold']) is not int or row['fold'] != i):
+                    raise ValueError(f'{ds} has inconsistent outer folds')
+                if models != row['models']:
+                    raise ValueError(f'{ds} has different models from the general search')
+                source, full = _from_export(row['source']), _from_export(row['full'])
+                validate_pair(f'{ds} fold {i}', source, full, models, grid)
+                single = row['single']
+                if not single.keys() <= set(models) or not all(map(math.isfinite, single.values())):
+                    raise ValueError(f'{ds} fold {i} has invalid single view scores')
+                data.append((i, source, full, single))
+            if len(data) != n:
+                raise ValueError(f'{ds} expected {n} outer folds, found {len(data)}')
+            yield ds, models, data
+    if not seen:
+        raise ValueError('empty export')
+
+
+def comparisons(path, *, ledger=False, export=False, baselines=None):
     from experiments.papers.plan import PAPER2_DATASETS
     from experiments.decided_grid import _table, ROW_ALIASES, full_space_lists
     from experiments._shared import FULL_BUDGETS
     grid = dict(full_space_lists(), budgets=FULL_BUDGETS)
+    if ledger or export:
+        pairs = paired_searches(path) if ledger else exported_searches(path, grid)
+        for ds, models, data in pairs:
+            current = dict(grid, models=models)
+            complete = all(replay_hand_cuts(ref, current, current)[1] for _, _, ref, _ in data)
+            yield from sweep(ds, current, data, 'ledger', 'complete' if complete else 'partial')
+        return
     for ds in PAPER2_DATASETS:
-        manual = _table()[ROW_ALIASES.get(ds,ds)]['general']
+        manual = _table()[ROW_ALIASES.get(ds, ds)]['general']
         current = dict(grid, models=manual['models'])
-        results = (ledger_data(args.directory, ds, current) if args.ledger else
-                   historical(args.directory, ds, manual, current, args.baselines))
-        for record in results:
-            print(json.dumps(record,allow_nan=False,separators=(',',':')))
+        yield from historical(path, ds, manual, current, baselines)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('path', type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--ledger', action='store_true')
+    mode.add_argument('--export', action='store_true')
+    mode.add_argument('--baselines', type=Path, help='trusted earlier KIRBy baseline cache')
+    args = parser.parse_args()
+    for record in comparisons(**vars(args)):
+        print(json.dumps(record, allow_nan=False, separators=(',', ':')))
 
 
 if __name__ == '__main__':

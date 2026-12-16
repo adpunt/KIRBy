@@ -218,6 +218,12 @@ lists in C. She was told this before it was started and started it anyway, as it
 
 ## C. Open. No sentence of hers. Do not implement a value.
 
+**⛔ C1, C2, C5 and C6 are being worked in a separate chat that is still open as of 2026-12-16
+evening. Do not touch those four. Do not pick a value for any of them, do not edit
+`CLIFF_SETTINGS.json`, `distance_config.py`, `simeval.py` or `hybrid_metric_scores.py`, and do not
+write any of them up as decided. Each one's own status line below says where it stands.** Everything
+else in this file is yours.
+
 Each of these has a value sitting in the code that nobody chose. Leave the value where it is, do not
 narrow it further, and do not treat it as decided.
 
@@ -228,6 +234,15 @@ narrow it further, and do not treat it as decided.
 until 2026-12-16; see the name check in A5.) Her TBD2 set is two base
 representations, ecfp4 and five hybrids, and `PAPER_3_OUTLINE.md:202` calls them "the eight
 hybrids", of which three are not hybrids. Whether the cliff list is that set is not recorded.
+
+The one name that differs is `hybrid__general2`, the second model's general hybrid. It is in her
+TBD2 set and in both cliff model-input settings, and not in this representation list. Her sentence
+of 2026-12-01 was "let's add second hybrid to that list, for everything", which is why it reached
+the other lists.
+
+**STATUS 2026-12-16: CLOSED by her. Shown the mismatch and the quote, her answer was "leave the
+goddamn lists alone and move on". The seven stay as they are. Do not add `hybrid__general2` and do
+not reopen this.**
 
 ### C2. How a held-out molecule is called a cliff molecule
 
@@ -244,6 +259,14 @@ only. Applying the training rule to held-out molecules needs s04 and s12 re-run.
 
 **She has not chosen. `same_as_training` stays in the file; it is not her decision and must not be
 written up as one.**
+
+**STATUS 2026-12-16: in progress in the other chat, numbers being produced now.** The shares above
+come from `THESIS_OUTLINE.md` and are the looser rule only; no run has ever produced both shares
+side by side. `held_out_cliff_rule` was widened to `["two_similar_training_molecules",
+"same_as_training"]` in `tests/experiments/framework/f42_cliff_coefficient_candidates.json` — the
+f42 run settings file, NOT `CLIFF_SETTINGS.json`, which is untouched — so one
+`error_by_cliff_status` run reports the cliff share under each rule. That run is going on arc now.
+**Leave `CLIFF_SETTINGS.json` alone.**
 
 ### A4. The potency difference of exactly 2.000 counts as a cliff — DECIDED
 
@@ -297,6 +320,44 @@ Two errors in carrying the nearest-neighbour list across, her words "that was a 
 **Both are faults. Do not fix them by picking a list. Report them and leave `coefficients` null, so
 the unit refuses to start and says which setting it waited for.**
 
+**STATUS 2026-12-16: in progress in the other chat. Four ways of judging a coefficient at the cliff
+task were identified; two have produced numbers and two are running.**
+
+1. *Do the coefficients duplicate each other.* **Done.** Computed from the per-molecule flags the
+   f42 `cliff_sets` run already wrote on `/Volumes/seagate/kirby_f42/cliff_sets/`. Fourteen of the
+   78 coefficient pairs flag 90 per cent or more of the same molecules on all three datasets.
+   braycurtis against tanimoto is 100 per cent on all three. The overlaps do not chain: braycurtis
+   and tanimoto are 100 per cent and braycurtis and tversky are 99 per cent, while tanimoto and
+   tversky are 54, 63 and 70 per cent, so a coefficient is only a duplicate of the one it is paired
+   with directly.
+2. *Does each coefficient's flag match the published cliff flags.* **Done.** `definition_agreement`
+   was run on `herg_ki`, `caco2` and `logd`, fold 0, against the f42 settings file, writing 31,910,
+   32,918 and 30,902 rows to `/Volumes/seagate/kirby_f42/definition_agreement/`. Read per
+   coefficient as the median Matthews correlation across that coefficient's definitions against
+   MoleculeACE's flag, not the best: the best is taken over 336 to 1,344 definitions depending on
+   the coefficient and is not comparable across them.
+3. *Do models predict the flagged molecules worse than the rest.* `error_by_cliff_status`, running
+   on arc now, output `/data/stat-ecr/scat9264/results/cliffs_f42`.
+4. *Does knowing the flag make a cleanup work better.* `cliff_aware_cleanup`, running on arc now,
+   same output directory. Her sentence behind it: "one of the ways I would like to assess it is if
+   you train with and without cliffs during noise removal".
+
+Two things found while running these, which are facts about the code and not decisions:
+
+- `mmpdb` on the server crashed in its own fragmenter. RDKit used to write `_smilesAtomOutputOrder`
+  with a trailing comma, `[0,1,2,]`, and now writes `[0,1,2]`. `get_atom_order_in_smiles` in
+  `mmpdblib/fragment_algorithm.py` assumed the comma, dropped the last atom and tripped its own
+  assertion on every molecule. Patched in place on the server at
+  `/data/stat-ecr/scat9264/paper3_packages/mmpdblib/`. The local copy under
+  `/Users/apunt/anaconda3/lib/python3.11/site-packages/mmpdblib/` has the same bug and is unpatched.
+- `tests/experiments/framework/f42_cliff_coefficient_candidates.json` is matched by `*.json` in
+  `.gitignore`, so it is untracked and `git pull` never carries it to the server. The server was
+  running a stale copy with 23 settings null until it was copied up by hand on 2026-12-16.
+
+One claim in circulation that the measured flags contradict: soergel does not equal tanimoto on 0/1
+features. On the f42 flags the two overlap 44 per cent on `herg_ki` and 72 per cent on `caco2`.
+braycurtis is the coefficient at 100 per cent against tanimoto.
+
 ### C6. The list the 3 December hybrid comparison reads
 
 `tests/experiments/cliffs/hybrid_metric_scores.py`, through
@@ -312,6 +373,12 @@ the cliff coefficient setting of C5 instead.** It cannot be written until C5 is 
 Two consequences, recorded and not addressed: the 3 December comparison re-runs once C5 is decided,
 so every number it produced is provisional including the ones already in `PAPER_3_OUTLINE.md`; and
 her five hybrids were chosen from those numbers, so the hybrid choice may change too.
+
+**STATUS 2026-12-16: blocked on C5, in the other chat.** Her decision that this list follows the
+cliff coefficient setting is recorded — "okay so this needs to be the same as list 2" — so there is
+nothing to choose here independently. Once C5 is settled this is two lines of edits in `simeval.py`
+and the reader in `hybrid_metric_scores.py`. **Do not write those edits yet and do not pick values
+for the three tables.**
 
 ### A5. Tanimoto and Dice get a binary hybrid to run on — DECIDED
 

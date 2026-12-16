@@ -478,7 +478,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     from experiments.noise import noise_helpers as nh
     original = data
     if original.get('mmp_pairs') is None and has_smiles:
-        original['mmp_pairs'] = D.matched_pairs(smiles, labels)
+        P.prepare_matched_pairs(original, output_dir, dataset_name)
     conditions = (nh.conditions_for_task(data, promoted=True)
                   if nh.promoted_run() else ())
     if test_only:
@@ -629,7 +629,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                             n_rows += 1
                 sink.flush()
                 fold_records.append({
-                    **stamp, 'fold': int(fold_i), 'definition_scope': scope,
+                    **stamp, 'fold': int(fold_i), 'scope': scope, 'definition_scope': scope,
                     'n_definitions': len(defs),
                     'n_definitions_that_did_not_run': len(errs),
                     'model_inputs_fitted': sorted(f'{m}|{s}' for m, s in units),
@@ -664,6 +664,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         'per_fold': fold_records,
         'n_rows': n_rows, 'rows_file': str(jsonl),
         'seconds': round(time.time() - t_all, 1),
+        'gap_comparison': cr.GAP_COMPARISON,
         'settings': S.record(stored),
     }
     with jsonl.open() as source:
@@ -745,7 +746,7 @@ def _one_row(dataset_name, fold_i, scope, d, rec, shares, model, space,
             if own_share is not None else None)
     return {
         'dataset': dataset_name, 'fold': int(fold_i),
-        'definition': d.key, 'definition_scope': scope,
+        'definition': d.key, 'scope': scope, 'definition_scope': scope,
         'coefficient': d.record.get('coefficient'),
         'representation': d.record.get('representation'),
         'similarity_used_labels': d.record.get('similarity_used_labels'),

@@ -352,7 +352,8 @@ def restricted_hybrids(data, dataset_name, *, train_idx, fold_i, n_folds,
         key = (tuple(inputs), objective)
         if key in reused:
             for name, (matrix, record) in reused[key].items():
-                alias = name.replace('hybrid_bits__', 'hybrid_counts__', 1)
+                alias = ('hybrid_counts__similarity' if name == 'hybrid_bits'
+                         else name.replace('hybrid_bits__', 'hybrid_counts__', 1))
                 built[alias] = matrix, dict(record, restriction=kind, reused=name)
             continue
         reused[key] = {}
@@ -426,14 +427,16 @@ def restricted_hybrids(data, dataset_name, *, train_idx, fold_i, n_folds,
                             else np.asarray(groups)[train_idx]),
                     **score_kw)
                 X_all = np.asarray(X_all, dtype=np.float64)
-                require_kind(X_all, expected,
-                             where=f'{dataset_name} {why} fold {fold_i}')
             except Exception as exc:
                 refused[f'{why}/{model or "any model"}'] = \
                     f'{type(exc).__name__}: {exc}'
                 continue
-            name = (f'{HYBRID_REP_NAME[kind]}{tag}'
-                    + (f'__{model}' if model else ''))
+            require_kind(X_all, expected, where=f'{dataset_name} {why} fold {fold_i}')
+            name = HYBRID_REP_NAME[kind]
+            if model:
+                name += f'__{model}'
+            elif kind != 'bits':
+                name += tag
             built[name] = (X_all, {
                 'restriction': kind,
                 'objective': objective,
@@ -465,7 +468,8 @@ def matched_pairs(smiles, labels):
     import subprocess
     text = ''.join(f'{smi} {i}\n' for i, smi in enumerate(smiles))
     fragments = subprocess.run(
-        ['mmpdb', 'fragment', '--num-jobs', '1'], input=text,
+        [sys.executable, str(HERE / 'mmpdb_fragment.py'),
+         'fragment', '--num-jobs', '1'], input=text,
         stdout=subprocess.PIPE, check=True, text=True)
     matches = subprocess.run(
         ['mmpdb', 'index', '--out', 'csv'], input=fragments.stdout,
@@ -640,10 +644,10 @@ def sweep_one_similarity(ctx, sim_fn, gap_points):
     gaps of the similar set and the largest gap per molecule are extracted
     once, and every count at every cutoff is then read off two sorted vectors:
 
-      cliff pairs at cutoff c          how many similar-pair gaps exceed c
+      cliff pairs at cutoff c          how many similar-pair gaps are at least c
       cliff pairs inside the floor     how many of those are at or under 0.54
       cliff molecules at cutoff c      how many molecules whose largest gap to
-                                       a similar partner exceeds c
+                                       a similar partner is at least c
 
     The numbers are the ones cliff_sets returns, which _smoke_definitions.py
     checks pair by pair rather than taking on trust.
@@ -672,10 +676,10 @@ def sweep_one_similarity(ctx, sim_fn, gap_points):
             out.append((gfn, grec, None, None))
             continue
         c = float(cut)
-        above = n_similar - int(np.searchsorted(pair_gaps, c, side='right'))
+        above = n_similar - int(np.searchsorted(pair_gaps, c, side='left'))
         inside = max(n_at_or_under_floor
-                     - int(np.searchsorted(pair_gaps, c, side='right')), 0)
-        n_cliff_mol = len(best) - int(np.searchsorted(best, c, side='right'))
+                     - int(np.searchsorted(pair_gaps, c, side='left')), 0)
+        n_cliff_mol = len(best) - int(np.searchsorted(best, c, side='left'))
         counts = {
             'similarity': getattr(sim_fn, 'label', str(sim_fn)),
             'gap': gfn if isinstance(gfn, str) else gfn.label,
@@ -703,7 +707,7 @@ def sweep_one_similarity(ctx, sim_fn, gap_points):
 def similar_pairs_by_gap(ctx, similar):
     """(n_similar_pairs, 2) int32 array of the similar pairs i < j, ordered by
     their label gap, smallest first, ties in (i, j) order. The cliff pairs at a
-    gap cutoff c are the pairs with gap above c, which is a tail of this list
+    gap cutoff c are the pairs with gap at least c, which is a tail of this list
     of the length sweep_one_similarity counts as n_cliff_pairs."""
     iu = np.triu_indices(ctx.n, k=1)
     keep = similar[iu]
@@ -829,7 +833,7 @@ def masks(ctx, defs, verbose=False, free_between_groups=True,
                     errors[d.key] = ('the gap criterion returned no cutoff in '
                                      'the label\'s own units')
                     continue
-                mask = (best > float(cut)) if keep_masks else None
+                mask = (best >= float(cut)) if keep_masks else None
                 if keep_pairs:
                     k = int(counts['n_cliff_pairs'])
                     counts = dict(counts, cliff_pairs_of_criterion=ordered,
@@ -868,7 +872,8 @@ def row(d, counts, record, extra=None):
     sinfo = counts.get('similarity_info') or {}
     cut = ginfo.get('cutoff_label_units')
     out = {
-        **{k: v for k, v in d.record.items()},
+        **d.record,
+        'scope': d.record['definition_scope'],
         'n_molecules': counts['n_molecules'],
         'n_similar_pairs': counts['n_similar_pairs'],
         'n_cliff_pairs': counts['n_cliff_pairs'],

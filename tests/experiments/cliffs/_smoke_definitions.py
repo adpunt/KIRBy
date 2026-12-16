@@ -124,7 +124,7 @@ def check_solved_gap(ctx):
         _m, info = cr.gap_solved_to_target(ctx, target_pct=target,
                                            similar=similar)
         cut = info['cutoff_label_units']
-        counted = int((similar & (ctx.gap_matrix > cut)).any(axis=1).sum())
+        counted = int((similar & (ctx.gap_matrix >= cut)).any(axis=1).sum())
         claimed = round(info['achieved_pct'] * ctx.n / 100.0)
         assert counted == claimed, (
             f'solved gap at target {target}: it claims {claimed} cliff '

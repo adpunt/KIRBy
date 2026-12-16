@@ -2212,6 +2212,9 @@ def fold_similarity_spaces(dataset_name, settings, *, model_input_tr,
             X = restricted.get(sp)
             if X is None:
                 unavailable[sp] = f'{sp} unavailable on this fold'
+            elif sp == ss.BIT_SPACE:
+                bits = ss.checked_bits(X)
+                tr[sp], va[sp] = bits[tr_idx], bits[va_idx]
             else:
                 tr[sp], va[sp] = _scale_pair(X[tr_idx], X[va_idx])
             continue

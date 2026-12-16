@@ -21,8 +21,9 @@ THE COMPARISON SETS, in two kinds.
   MoleculeACE's published any-of-three rule. These are the ones her sentence
   says she is already producing and wants highlighted.
 
-  External flags may be supplied separately. Dablander et al. 2023 and
-  Cuccarese 2026 classify pairs.
+  Dablander et al. 2023 and Cuccarese 2026 classify pairs. Compare their
+  predictions with the actual pairs saved by cliff_sets, in a separate file.
+  Each fold uses only matched pairs of its training molecules.
 
 WHAT A ROW DOES NOT SAY. Which of the two sets is right. A standard cutoff is
 one published rule, not a reading of nature, and MoleculeACE's own paper's
@@ -62,14 +63,14 @@ from experiments.cliffs import settings as S                        # noqa: E402
 
 EXP_ID = 'definition_agreement'
 
-#: Where a per-molecule cliff flag produced outside this repository goes. One
+#: Predictions from outside this repository. One
 #: file per (source, dataset). Nothing writes here: a file arrives when a
 #: published model has been run or its predictions obtained.
 EXTERNAL_DIR = Path(os.environ.get(
     'KIRBY_EXTERNAL_CLIFF_FLAGS',
     '/Volumes/seagate/external_cliff_flags'))
 
-EXTERNAL_SOURCES = ()
+EXTERNAL_SOURCES = ('dablander_2023', 'cuccarese_2026')
 
 
 #: How many rows the json carries per comparison set, best agreement first.
@@ -120,6 +121,115 @@ def read_external_flags(dataset_name, source, smiles):
     }
 
 
+def prediction_files(dataset_name):
+    import hashlib
+    files = {}
+    for source in EXTERNAL_SOURCES:
+        path = EXTERNAL_DIR / f'{source}__{dataset_name}.json'
+        if path.is_file():
+            with path.open('rb') as handle:
+                files[source] = hashlib.file_digest(handle, 'sha256').hexdigest()
+    return files
+
+
+def read_external_pairs(dataset_name, source):
+    """Read <source>__<dataset>.json with one prediction per unordered pair per fold.
+
+    {"source":"dablander_2023","reference":"model and version",
+     "predictions":[{"fold":0,"smiles":["CC","CO"],"cliff_pair":true}]}
+    """
+    path = EXTERNAL_DIR / f'{source}__{dataset_name}.json'
+    record = {'source': source, 'file': str(path), 'available': False}
+    if not path.exists():
+        return {}, dict(record, reason='no pair predictions on disk')
+    blob = json.loads(path.read_text())
+    if blob.get('source') != source or not isinstance(blob.get('predictions'), list):
+        raise ValueError(f'{path} must name {source} and supply pair predictions')
+    by_fold = {}
+    for item in blob['predictions']:
+        fold, pair, label = item['fold'], item['smiles'], item['cliff_pair']
+        if (type(fold) is not int or fold < 0 or type(label) is not bool
+                or not isinstance(pair, list) or len(pair) != 2
+                or not all(isinstance(x, str) and x for x in pair)
+                or pair[0] == pair[1]):
+            raise ValueError(f'Invalid pair prediction in {path}: {item}')
+        key = tuple(sorted(pair))
+        predictions = by_fold.setdefault(fold, {})
+        if key in predictions:
+            raise ValueError(f'Duplicate prediction in {path} for fold {fold}, {key}')
+        predictions[key] = label
+    return by_fold, dict(record, available=True, reference=blob.get('reference'),
+                         n_predictions=len(blob['predictions']), per_fold=[])
+
+
+def match_predictions(smiles, matches, train_idx, predictions):
+    """Return fold-local indices and labels for exactly the pairs in common."""
+    local = {int(i): pos for pos, i in enumerate(train_idx)}
+    eligible = {}
+    for i, j in matches:
+        if i not in local or j not in local or smiles[i] == smiles[j]:
+            continue
+        key = tuple(sorted((smiles[i], smiles[j])))
+        pair = tuple(sorted((local[i], local[j])))
+        if key in predictions and eligible.setdefault(key, pair) != pair:
+            raise ValueError(f'Ambiguous repeated SMILES for pair {key}')
+        eligible[key] = pair
+    common = sorted(eligible.keys() & predictions.keys())
+    pairs = np.asarray([eligible[k] for k in common], dtype=int).reshape(-1, 2)
+    flags = np.asarray([predictions[k] for k in common], dtype=bool)
+    return pairs, flags, {
+        'n_matched_smiles_pairs': len(eligible), 'n_pairs_compared': len(common),
+        'n_pairs_with_no_prediction': len(eligible) - len(common),
+        'n_predictions_outside_training_pairs': len(predictions) - len(common)}
+
+
+def compare_external_pairs(output_dir, dataset_name, smiles, folds, scopes):
+    sources = [read_external_pairs(dataset_name, name) for name in EXTERNAL_SOURCES]
+    records = [record for _, record in sources]
+    path = Path(output_dir) / EXP_ID / f'{dataset_name}__pair_agreement.jsonl'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    n = 0
+    with path.open('w') as sink:
+        if any(predictions for predictions, _ in sources) and 'per_fold' in scopes:
+            stored = P.load_pairs(output_dir, dataset_name)
+            if not stored:
+                raise ValueError('Run cliff_sets to supply cliff pairs for comparison')
+            with np.load(P.matched_pair_file(output_dir, dataset_name)) as z:
+                if not np.array_equal(smiles, z['smiles']):
+                    raise ValueError('SMILES differ from the matched pair file')
+                matches = z['pairs']
+            for fold, train_idx, _ in folds:
+                prefix = f'{fold}|per_fold|'
+                for by_fold, record in sources:
+                    if not record['available']:
+                        continue
+                    pairs, flags, coverage = match_predictions(
+                        smiles, matches, train_idx, by_fold.get(int(fold), {}))
+                    record['per_fold'].append(dict(coverage, fold=int(fold)))
+                    if not len(pairs):
+                        continue
+                    size = len(train_idx)
+                    codes = pairs[:, 0] * size + pairs[:, 1]
+                    for key, cliffs in stored.items():
+                        if not key.startswith(prefix):
+                            continue
+                        ours = np.isin(codes, cliffs[:, 0].astype(np.int64) * size
+                                      + cliffs[:, 1])
+                        scores = cr.score_against_labels(ours, flags)
+                        scores.pop('n_molecules')
+                        result = dict(scores, **coverage, dataset=dataset_name,
+                                      fold=int(fold), scope='per_fold',
+                                      definition=key[len(prefix):],
+                                      comparison_set=record['source'],
+                                      jaccard=cr.agreement(ours, flags)['jaccard'])
+                        sink.write(json.dumps(result) + '\n')
+                        n += 1
+    for record in records:
+        print(f"  {record['source']}: "
+              f"{record.get('reason', record.get('per_fold'))}", flush=True)
+    return records, path, n
+
+
 # Adelaide, 2026-11-16: "keep track of timing". One 'run' line in
 # <output_dir>/definition_agreement/<dataset>__all.timing.jsonl.gz, with one
 # line per fold and definition scope inside it.
@@ -152,18 +262,9 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                                 fingerprint=input_fingerprint(data, config))
         return out
 
-    # The outside flags, looked for once per dataset.
-    external, external_records = {}, []
-    for source in EXTERNAL_SOURCES:
-        got, record = read_external_flags(
-            dataset_name, source,
-            smiles if smiles is not None else [None] * len(labels))
-        external_records.append(record)
-        if got is not None:
-            external[source] = got
-        print(f"  {source}: "
-              f"{'matched ' + str(record['n_molecules_matched_by_smiles']) + ' molecules by SMILES' if record['available'] else record['reason']}",
-              flush=True)
+    prediction_ids = prediction_files(dataset_name)
+    external_records, pair_path, n_pair_comparisons = compare_external_pairs(
+        output_dir, dataset_name, smiles, folds, scopes)
 
     jsonl = Path(output_dir) / EXP_ID / f'{dataset_name}__rows.jsonl'
     jsonl.parent.mkdir(parents=True, exist_ok=True)
@@ -191,19 +292,13 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                     k = f'reference:{rule}'
                     if k in here:
                         refs[f'standard:{rule}'] = (here[k], None)
-                for source, (flag, have) in external.items():
-                    refs[f'published_model:{source}'] = (
-                        flag[np.asarray(train_idx)]
-                        if scope == 'per_fold' else flag,
-                        have[np.asarray(train_idx)]
-                        if scope == 'per_fold' else have)
                 for key, ours in here.items():
                     if key.startswith('reference:'):
                         continue
                     for cname, (theirs, have) in refs.items():
                         row = _agreement_row(ours, theirs, have)
                         row.update({'dataset': dataset_name, 'fold': int(fold_i),
-                                    'definition_scope': scope,
+                                    'scope': scope, 'definition_scope': scope,
                                     'definition': key, 'comparison_set': cname})
                         sink.write(json.dumps(row, default=float) + '\n')
                         rows_written += 1
@@ -218,7 +313,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                                              refs[b][1])
                         row.update({'dataset': dataset_name,
                                     'fold': int(fold_i),
-                                    'definition_scope': scope,
+                                    'scope': scope, 'definition_scope': scope,
                                     'definition': a, 'comparison_set': b,
                                     'both_are_comparison_sets': True})
                         sink.write(json.dumps(row, default=float) + '\n')
@@ -240,7 +335,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             mccs = [g['matthews_correlation'] for g in group
                     if g['matthews_correlation'] is not None]
             summary.append({
-                'definition': defn, 'definition_scope': scope,
+                'definition': defn, 'scope': scope, 'definition_scope': scope,
                 'n_folds': len(group),
                 'matthews_correlation_per_fold': mccs,
                 'matthews_correlation_lowest': min(mccs) if mccs else None,
@@ -268,12 +363,16 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         'definition_scopes_run': list(scopes),
         'comparison_sets': sorted(by_comparison),
         'external_sources': external_records,
+        'prediction_files': prediction_ids,
+        'pair_agreement_file': str(pair_path),
+        'n_pair_comparisons': n_pair_comparisons,
         'external_directory': str(EXTERNAL_DIR),
         'n_rows': rows_written,
         'rows_file': str(jsonl),
         'rows_in_this_json': TOP_IN_JSON,
         'seconds': round(time.time() - t0, 1),
         'metric': metric_name, 'lower_is_better': lower_is_better,
+        'gap_comparison': cr.GAP_COMPARISON,
         'settings': S.record(stored),
     }
     result = {

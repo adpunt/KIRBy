@@ -386,6 +386,9 @@ def values(name, stored=None):
     spec = SETTINGS[name]
     stored = read() if stored is None else stored
     got = stored.get(name)
+    if (name == 'definition_scope' and os.environ.get('KIRBY_PAPER3') == '1'
+            and got not in (None, 'per_fold', ['per_fold'])):
+        raise ValueError('Paper 3 requires per_fold cliff definitions')
     if got is None:
         raise Unset(
             f"the activity-cliff study's setting {name!r} has no value. It is "

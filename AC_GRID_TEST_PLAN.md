@@ -1052,12 +1052,22 @@ first row is their definition computed twice, not a baseline.
 
 ### What the literature does instead, searched 2026-11-28
 
-Full write-up with sources in `thesis_provenance/LITERATURE_SEARCH_TBD7_2026-11-28.md`. No
-published work trains a classifier on their per-molecule flag. Every cliff classification
-paper labels a PAIR of molecules from matched molecular pair analysis. Under leakage control
-the published median Matthews correlation for that pair task is about 0.5 or below, so the
-0.4464 above is close to the field's numbers but on a task nobody runs, and the two are not
-comparable.
+Full write-up with sources in `thesis_provenance/LITERATURE_SEARCH_TBD7_2026-11-28.md`.
+**Every number in that write-up was checked against the papers themselves on 2026-12-16, and
+the sentence that stood here was wrong.** No peer-reviewed work trains a classifier on their
+per-molecule flag; one archived master's thesis does, on 7 of the 30 targets, scored by AUROC
+(Valdez Cordova, JKU Linz, August 2024). Most cliff classification papers label a PAIR of
+molecules, usually from matched molecular pair analysis, but not all: Namasivayam, Iyer and
+Bajorath (*J. Chem. Inf. Model.* 2013, 53, 3131-3139) classify individual compounds.
+
+The published Matthews correlation for the pair task splits in two by leakage. Where the same
+molecule may sit in both a training pair and a test pair, Tamura, Miyao and Bajorath
+(*J. Cheminform.* 15:4, 2023) report a median "of up to ~ 0.5" over 100 activity classes. With
+that overlap removed, the same paper reports "MCC values to less than 0.25" over 42 classes,
+and Dablander et al. (*J. Cheminform.* 2023, 15, 47) report about 0.3 when both compounds of
+the pair are unseen. The folds here remove that overlap, so the 0.4464 above is **higher** than
+the published leakage-controlled numbers, not just under 0.5. The two are still not comparable:
+theirs score a pair of molecules and this one scores a single molecule.
 
 ### Her decisions of 2026-11-28, her words
 

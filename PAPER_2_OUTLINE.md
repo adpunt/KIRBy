@@ -364,6 +364,8 @@ drawing features from several views or not.
   meta-learner's test set. The blueprint, the fixed features and the top-5 pick have seen the
   labels of the inner held-out folds whose predictions the meta-learner trains on, and the
   Methods section says so.
+  Minimum 500 samples for a dataset to qualify (Adelaide, 2026-11-05).
+  Inner folds: 5 (Adelaide, 2026-11-05).
   Compared with (Adelaide, 2026-11-06): the best single model's hybrid, the plain average of
   the 5 predictions, c11's ensemble, and the best model and base view pair.
   The meta-learner that counts has the best cross-validated score on the training folds;

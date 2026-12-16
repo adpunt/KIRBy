@@ -233,6 +233,7 @@ def run_identity(stored, scopes, with_reps):
     return {
         'scopes': list(scopes),
         'with_reps': bool(with_reps),
+        'gap_comparison': cr.GAP_COMPARISON,
         'settings': out,
         'coefficient_rules': stored.get('coefficient_rules'),
         'moleculeace_models': stored.get('moleculeace_models'),
@@ -280,7 +281,7 @@ def score_target(name, stored, with_reps=True, scopes=('per_fold',),
                 scored = cr.score_against_labels(mask, flag_here)
                 rows.append({
                     'target': name, 'fold': int(fold_i),
-                    'definition': d.key, 'definition_scope': scope,
+                    'definition': d.key, 'scope': scope, 'definition_scope': scope,
                     'coefficient': d.record.get('coefficient'),
                     'representation': d.record.get('representation'),
                     'similarity_setting': d.record.get('similarity_setting'),
@@ -297,7 +298,7 @@ def score_target(name, stored, with_reps=True, scopes=('per_fold',),
                     'n_cliff_molecules_ours': counts['n_cliff_molecules'],
                     **scored})
             fold_records.append({
-                'fold': int(fold_i), 'definition_scope': scope,
+                'fold': int(fold_i), 'scope': scope, 'definition_scope': scope,
                 'n_molecules': int(ctx.n),
                 'n_definitions': len(defs),
                 'n_definitions_that_did_not_run': len(errs),
@@ -353,7 +354,7 @@ def scaffold_folds(reps, y, groups):
 
 
 def pool(results):
-    """One row per definition, summed over targets.
+    """One result per definition and fold, summed over targets.
 
     The Matthews correlation is NOT averaged across targets: it is recomputed
     from the pooled counts, and the per-target values are reported with their
@@ -364,9 +365,10 @@ def pool(results):
     acc = {}
     for res in results:
         for row in res['rows']:
-            key = (row['definition_scope'], row['definition'])
+            key = (row['definition_scope'], row['fold'], row['definition'])
             a = acc.setdefault(key, {
                 'definition': row['definition'],
+                'scope': row['definition_scope'], 'fold': row['fold'],
                 'definition_scope': row['definition_scope'],
                 'coefficient': row['coefficient'],
                 'representation': row['representation'],
@@ -467,8 +469,12 @@ def main(argv=None):
              else targets())
     if not names:
         raise SystemExit(f'no CHEMBL*.csv under {CSV_DIR}')
+    if not a.targets and len(names) != 30:
+        raise SystemExit(f'Expected 30 MoleculeACE targets under {CSV_DIR}, found {len(names)}')
     scopes = [s.strip() for s in a.scopes.split(',')]
     stored = S.read()
+    if os.environ.get('KIRBY_PAPER3') == '1' and scopes != S.values('definition_scope', stored):
+        raise SystemExit('Paper 3 requires per_fold cliff definitions')
     print(f'\n{len(names)} target(s) from {CSV_DIR}')
     print(f'representations from {REP_DIR}'
           f"{' (not read: --no-reps)' if a.no_reps else ''}")
@@ -557,7 +563,9 @@ def main(argv=None):
                     os.fsync(fh.fileno())
 
     pooled = pool(results)
-    print_pooled(pooled)
+    for scope, fold in sorted({(r['scope'], r['fold']) for r in pooled}):
+        print(f'{scope} fold {fold}')
+        print_pooled([r for r in pooled if r['scope'] == scope and r['fold'] == fold])
     out = {
         'what_it_is': (
             "every cliff definition the settings ask for, scored against "
@@ -576,6 +584,7 @@ def main(argv=None):
         'definition_scopes_run': scopes,
         'csv_directory': str(CSV_DIR),
         'representation_directory': str(REP_DIR),
+        'gap_comparison': cr.GAP_COMPARISON,
         'settings': S.record(stored),
         'seconds': round(time.time() - t0, 1),
         'pooled': pooled,
@@ -586,7 +595,7 @@ def main(argv=None):
     p.write_text(json.dumps(out, indent=1, default=float))
     print(f'\n  {len(results)} target(s), {len(pooled)} definitions, '
           f'{out["seconds"]}s. written {p}')
-    return 0
+    return int(bool(failed))
 
 
 if __name__ == '__main__':

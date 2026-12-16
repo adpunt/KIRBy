@@ -16,7 +16,7 @@ of which rule is correct: `cliff_mol` is the output of one published rule
 scaled Levenshtein on the SMILES, with a 1-log-unit potency difference), not a
 reading of nature. Two consequences, and both belong in any write-up:
 
-  Our `moleculeace` rule should recover `cliff_mol` almost exactly, because it
+  In the whole-target check our `moleculeace` rule should recover `cliff_mol` almost exactly, because it
   is an independent implementation of the same published definition. How close
   it comes is the check that `cliff_rules.py` is right. A Matthews correlation
   well below 1.0 there is a defect in our code, not a finding about cliffs.
@@ -35,7 +35,9 @@ WHAT IT PRODUCES, per target and pooled over the 30:
 
 WHAT IT DOES NOT DO. No model is fitted. MoleculeACE's own `split` column is
 read and discarded: this lab does not use random or published splits, and no
-split is needed to compare two labellings of the same molecules.
+split is needed for the original benchmark. Paper 3 recomputes the rules on
+each scaffold fold's training molecules. Published flags may include partners
+outside that fold, so exact agreement is no longer expected.
 
 THE DATA. The 30 CSVs come from molML/MoleculeACE on GitHub, from
 MoleculeACE/Data/benchmark_data/ and not from its `old/` or `raw/`
@@ -204,6 +206,27 @@ def read_target(path):
 def score_target(path, named_only=False, verbose=True):
     smiles, y, their_cliff, dropped = read_target(path)
     name = os.path.basename(path)[:-4]
+    if os.environ.get('KIRBY_PAPER3') != '1':
+        return _score_rows(name, smiles, y, their_cliff, dropped, named_only, verbose)
+    from rdkit import Chem
+    from experiments.similarity_metrics.build_moleculeace import scaffolds
+    from experiments.cliffs.moleculeace_agreement import scaffold_folds
+
+    groups = scaffolds([Chem.MolFromSmiles(s) for s in smiles])
+    folds = scaffold_folds({'scaffold': groups[:, None]}, y, groups)
+    records = []
+    for fold, train, _ in folds:
+        result = _score_rows(name, [smiles[i] for i in train], y[train], their_cliff[train],
+                             dropped, named_only, verbose)
+        result.update(scope='per_fold', fold=fold)
+        for row in result['rows']:
+            row.update(scope='per_fold', fold=fold, similarity_used_labels=False)
+        records.append(result)
+    return dict(target=name, scope='per_fold', n_molecules=len(y), per_fold=records,
+                rows=[row for result in records for row in result['rows']])
+
+
+def _score_rows(name, smiles, y, their_cliff, dropped, named_only, verbose):
     ctx = cr.CliffContext(y, smiles=smiles, dataset_name=name)
     available, excluded = cr.available_similarity_criteria(ctx)
 
@@ -284,11 +307,13 @@ def pool(results):
     acc = {}
     for res in results:
         for row in res['rows']:
-            key = (row['similarity'], row['gap'])
+            key = (row.get('fold'), row['similarity'], row['gap'])
             a = acc.setdefault(key, {
                 'similarity': row['similarity'], 'gap': row['gap'],
                 'n_targets': 0, 'n_molecules': 0, 'both': 0, 'ours_only': 0,
                 'theirs_only': 0, 'neither': 0, 'per_target_mcc': []})
+            if 'fold' in row:
+                a.update(fold=row['fold'], scope=row['scope'])
             a['n_targets'] += 1
             for field in ('n_molecules', 'both', 'ours_only', 'theirs_only',
                           'neither'):
@@ -391,11 +416,8 @@ def main():
     which = ('the named ones' if args.named_only
              else 'every similarity criterion by every gap criterion')
     print(f'  rules: {which}')
-    print('  cliff_mol is MoleculeACE\'s rule, not nature. Our moleculeace '
-          'rule recovering it is')
-    print('  a check on this code; any other rule\'s distance from it is a '
-          'disagreement between')
-    print('  two definitions, not a ranking.')
+    if os.environ.get('KIRBY_PAPER3') == '1':
+        print('  Published flags can include partners outside each training fold.')
     print('=' * 78)
 
     # Resume. Each target is appended to <output>.partial.jsonl as soon as it
@@ -404,6 +426,9 @@ def main():
     # or only the named rules was asked for, because the two produce different
     # rows for the same target. --force-rerun discards the file.
     partial = args.output + '.partial.jsonl'
+    paper3 = os.environ.get('KIRBY_PAPER3') == '1'
+    identity = dict(named_only=args.named_only, gap=cr.GAP_COMPARISON,
+                    per_fold=paper3, smoke=os.environ.get('KIRBY_PAPER3_SMOKE') == '1')
     done = {}
     if os.path.exists(partial) and not args.force_rerun:
         with open(partial) as fh:
@@ -415,7 +440,7 @@ def main():
                     rec = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                if rec.get('named_only') == bool(args.named_only):
+                if rec.get('_identity') == identity:
                     done[rec['target']] = rec
         if done:
             print(f'  resuming: {len(done)} target(s) already finished in '
@@ -441,11 +466,16 @@ def main():
         results.append(res)
         os.makedirs(os.path.dirname(partial) or '.', exist_ok=True)
         with open(partial, 'a') as fh:
-            fh.write(json.dumps({**res, 'named_only': bool(args.named_only)},
+            fh.write(json.dumps({**res, '_identity': identity},
                                 default=float) + '\n')
 
     pooled = pool(results) if results else []
-    print_pooled(pooled)
+    if paper3:
+        for fold in sorted({r['fold'] for r in pooled}):
+            print(f'Training fold {fold}')
+            print_pooled([r for r in pooled if r['fold'] == fold])
+    else:
+        print_pooled(pooled)
 
     payload = {
         'experiment': 'opig_moleculeace_cliff_check',
@@ -464,10 +494,10 @@ def main():
             'definitions sit apart and in which direction; it does not rank '
             'them.'),
         'split_column_ignored': (
-            'MoleculeACE ships a train/test split column. It is read and '
-            'discarded: no split is needed to compare two labellings of the '
-            'same molecules, and this lab does not use published or random '
-            'splits.'),
+            'The published split is ignored. Paper 3 compares the training '
+            'molecules separately in each scaffold fold.'),
+        'scope': 'per_fold' if paper3 else 'whole_dataset',
+        'gap_comparison': cr.GAP_COMPARISON,
         'named_only': bool(args.named_only),
         'n_targets': len(results),
         'targets_failed': failed,

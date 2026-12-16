@@ -6,7 +6,7 @@ vectorised, so neither can be read off the code:
 
   held_out_cliff_flag answers her open DECIDE item two ways. The looser rule
   asks whether two of the training molecules similar to a held-out one differ
-  by more than the gap, and the code answers it from the largest and smallest
+  by at least the gap, and the code answers it from the largest and smallest
   similar training label in one pass. That is only the same question if the
   widest difference in a set is always between its largest and smallest
   member, which this checks pair by pair.
@@ -46,7 +46,7 @@ def _brute_same_as_training(y, similar, train_idx, val_idx, cut, is_clf=False):
                 continue
             gap = (1.0 if y[h] != y[t] else 0.0) if is_clf \
                 else abs(y[h] - y[t])
-            if gap > cut:
+            if gap >= cut:
                 out[a] = True
                 break
     return out
@@ -59,7 +59,7 @@ def _brute_two_similar(y, similar, train_idx, val_idx, cut, is_clf=False):
         for t1, t2 in combinations(partners, 2):
             gap = (1.0 if y[t1] != y[t2] else 0.0) if is_clf \
                 else abs(y[t1] - y[t2])
-            if gap > cut:
+            if gap >= cut:
                 out[a] = True
                 break
     return out
@@ -160,14 +160,12 @@ def check_agreement_row():
           f"4 and says so")
 
 
-def check_external_flag_file_is_absent():
-    """No file for the three published models, so no row against them."""
-    got, record = A.read_external_flags('herg_ki', 'graphcliff', ['C', 'CC'])
-    assert got is None, 'a file for graphcliff exists; this check assumes none'
-    assert record['available'] is False
-    assert 'has not been run' in record['reason']
-    print(f"  the three published models: {A.EXTERNAL_DIR} holds no flag "
-          f"file, so the run records it as missing and writes no row")
+def check_missing_pair_predictions():
+    for source in A.EXTERNAL_SOURCES:
+        got, record = A.read_external_pairs('made_up_missing', source)
+        assert not got and record['available'] is False
+        assert 'no pair predictions' in record['reason']
+        print(f'  {source} reports missing pair predictions')
 
 
 def main():
@@ -178,7 +176,7 @@ def main():
     check_the_looser_rule_is_looser()
     print('\nthe agreement row')
     check_agreement_row()
-    check_external_flag_file_is_absent()
+    check_missing_pair_predictions()
     print('\nOK')
     return 0
 

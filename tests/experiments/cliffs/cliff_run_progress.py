@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from statistics import median
 import time
 from pathlib import Path
 
@@ -169,45 +170,128 @@ def cliff_units(root):
         print(f'  no file for these datasets in any directory: {", ".join(nothing)}')
 
 
-def pair_sweep(root):
-    """The sweep over her four is-this-a-cliff classifiers."""
+def summarise(results):
+    """One record per classifier and held-out group, with its per-target spread.
+
+    No average over targets. Each number is a per-target median, so
+    the lowest is the worst target that classifier faced and the highest is the best, which is
+    what her instruction of 2026-11-28 asks for: "I would only in practice use the BEST one".
+    """
+    per_target = {}
+    for res in results:
+        for row in res.get('rows') or []:
+            # A combined score from the old format cannot recover scores by target.
+            if row['target'] == 'pooled' or row.get('matthews_correlation') is None:
+                continue
+            key = (row['classifier_kind'], row['model'],
+                   row['representation'], row['pair_input'],
+                   row['potency_cutoff_log_units'], row['label_rule'],
+                   row['held_out_group'], row['pair_training_scope'])
+            per_target.setdefault(key, {}).setdefault(
+                row['target'], []).append(row['matthews_correlation'])
+
+    out = []
+    for key, by_target in per_target.items():
+        medians = sorted(float(median(v)) for v in by_target.values())
+        out.append({
+            'classifier_kind': key[0], 'model': key[1],
+            'representation': key[2], 'pair_input': key[3],
+            'potency_cutoff_log_units': key[4], 'label_rule': key[5],
+            'held_out_group': key[6], 'pair_training_scope': key[7],
+            'n_targets_scored': len(medians),
+            'matthews_lowest_target': medians[0],
+            'matthews_median_target': float(median(medians)),
+            'matthews_highest_target': medians[-1]})
+    out.sort(key=lambda r: -r['matthews_median_target'])
+    return out
+
+
+def read_attempts(path):
+    if not path.exists():
+        return
+    with path.open('rb') as f:
+        for line in f:
+            try:
+                yield json.loads(line)
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                continue
+
+
+def print_comparison(summary, show_all=False):
+    by_setting = {}
+    for r in summary:
+        if r['held_out_group'] == 'held_out_molecules':
+            continue
+        setting = tuple(r[k] for k in ('pair_training_scope', 'classifier_kind',
+                        'model', 'representation', 'pair_input',
+                        'potency_cutoff_log_units', 'label_rule'))
+        by_setting.setdefault(setting, {})[r['held_out_group']] = r
+    if not by_setting:
+        print('No held-out pair scores by target yet.')
+        return
+    print('Matthews correlation across targets, lowest / median / highest (targets scored)')
+    print('Neither seen                  One seen                      Both seen                     Training, classifier, model, representation, input, cutoff, label rule')
+    def score(r):
+        if r is None:
+            return 'unavailable'
+        return (f"{r['matthews_lowest_target']:.4f} {r['matthews_median_target']:.4f} "
+                f"{r['matthews_highest_target']:.4f} ({r['n_targets_scored']})")
+    ordered = sorted(by_setting.items(), key=lambda item: -item[1].get(
+        'neither_seen', {}).get('matthews_median_target', -2))
+    for setting, groups in ordered if show_all else ordered[:15]:
+        print(''.join(f'{score(groups.get(g)):<30}' for g in
+                      ('neither_seen', 'one_seen', 'both_seen')), *setting)
+    if not show_all and len(ordered) > 15:
+        print('Showing 15 settings by median with neither molecule seen. Use --all-pairs for all.')
+
+
+def pair_sweep(root, show_all=False):
     out = Path(root) / 'cliff_pair_sweep'
     partial = out / 'cliff_classifier_sweep.partial.jsonl'
     finished = out / 'cliff_classifier_sweep.json'
-    print('=' * 72)
-    print('The pair-classifier sweep, her four is-this-a-cliff classifiers')
-    print(f'  {partial}')
-    if not partial.exists():
-        print('  no file yet: no target has finished. A target takes about 85 minutes')
-        print('  at the full grid, measured from its parts on CHEMBL4203_Ki, so the')
-        print('  first write is not expected inside the first hour.')
+    attempts = {}
+    identity = None
+    for got in read_attempts(partial):
+        identity = got.get('_identity', {})
+        key = json.dumps(identity, sort_keys=True)
+        attempts.setdefault(key, {})[got['target']] = got
+    if identity is None:
+        print('No completed target in', partial)
+        print('Saved folds', len(list(out.glob('cliff_classifier_sweep.*.fold*.json'))))
         return
-
-    done, refused, rows = [], [], 0
-    for line in partial.read_text().splitlines():
-        if not line.strip():
-            continue
-        try:
-            got = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        name = got.get('target', '?')
-        if got.get('refused'):
-            refused.append(f'{name}: {got["refused"]}')
-        n = len(got.get('rows') or [])
-        rows += n
-        done.append((name, n))
-
-    print(f'  {len(done)} of {MOLECULEACE_TARGETS} targets, {rows} rows, '
-          f'{_age_text(_age(partial))}')
-    print('  One row is one classifier, on one target, on one fold, scored on one')
-    print('  group of held-out pairs.')
-    for name, n in done:
-        print(f'    {name}: {n} rows')
-    for text in refused:
-        print(f'    REFUSED {text}')
-    if finished.exists():
-        print(f'  every target this session covered is also in {finished}')
+    results = attempts[key]
+    names = identity.get('targets', [])
+    scopes = identity.get('axes', {}).get('pair_training_scope', ['per_target'])
+    print_comparison(summarise(results.values()), show_all)
+    if 'per_target' in scopes:
+        refused = [n for n in names if results.get(n, {}).get('refused')]
+        scored = [n for n in names if results.get(n, {}).get('rows')]
+        print(f'{len(scored)} of {len(names)} targets with scores, {len(refused)} refused')
+        for name in refused:
+            print('REFUSED', name, results[name]['refused'])
+        print('No result yet', ', '.join(n for n in names if n not in results) or 'none')
+    if 'pooled' in scopes:
+        combined = results.get('pooled', {})
+        print('Training across targets', combined.get('refused') or (
+            'scores saved' if combined.get('rows') else 'no scores yet'))
+        if any(r['target'] == 'pooled' for r in combined.get('rows', [])):
+            print('Earlier combined scores have no target names. Rerun the combined fit.')
+    for name, result in results.items():
+        if result.get('errors'):
+            print(name, len(result['errors']), 'errors', next(iter(result['errors'].values())))
+    print(partial, _age_text(_age(partial)))
+    if not finished.exists() or finished.stat().st_mtime_ns < partial.stat().st_mtime_ns:
+        print('No current final file. Check Slurm for the time limit.')
+        return
+    try:
+        payload = json.loads(finished.read_bytes())
+    except (ValueError, UnicodeDecodeError):
+        print('Final file incomplete.')
+        return
+    seconds = payload['seconds']
+    print('Latest session until summary', seconds, 'seconds. Allocation limit 43140 seconds.')
+    if 'resumed' not in payload or payload['resumed']:
+        print('Earlier work may be included. Check Slurm for total elapsed time.')
 
 
 def main(argv=None):
@@ -215,10 +299,13 @@ def main(argv=None):
     ap.add_argument('--root', default=SERVER_ROOT,
                     help='the directory holding cliff_tbd2, cliff_tbd3 and '
                          f'cliff_pair_sweep (default {SERVER_ROOT})')
+    ap.add_argument('--pairs-only', action='store_true')
+    ap.add_argument('--all-pairs', action='store_true')
     a = ap.parse_args(argv)
-    eight_hybrid(a.root)
-    cliff_units(a.root)
-    pair_sweep(a.root)
+    if not a.pairs_only:
+        eight_hybrid(a.root)
+        cliff_units(a.root)
+    pair_sweep(a.root, a.all_pairs)
     print('=' * 72)
     return 0
 

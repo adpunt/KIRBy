@@ -10,7 +10,7 @@ Raw activity values are converted to pActivity = -log10(activity_M) for
 consistent scale across targets. MMP pairs are loaded separately and
 activity cliff delta is computed from the converted pActivity values.
 
-Activity cliff = MMP pair where |Delta pActivity| > threshold (default 2.0).
+Activity cliff = MMP pair where |Delta pActivity| >= threshold (default 2.0).
 
 Reference:
   Dablander et al. (2023). "Exploring QSAR models for activity-cliff prediction."
@@ -161,7 +161,7 @@ def load_chembl_qsar(
           labels: np.array of pIC50 values (regression target)
           task_type: 'regression'
           mmp_pairs: list of (idx_i, idx_j, delta_pic50) tuples (for AC analysis)
-          n_activity_cliffs: number of ACs (|delta_pic50| > threshold)
+          n_activity_cliffs: number of ACs (|delta_pic50| >= threshold)
           target_name: human-readable target name
     """
     target = target.lower()
@@ -261,11 +261,11 @@ def load_chembl_qsar(
             if i is not None and j is not None:
                 delta = abs(labels[i] - labels[j])
                 mmp_pairs.append((i, j, float(delta)))
-                if delta > ac_threshold:
+                if delta >= ac_threshold:
                     n_acs += 1
 
         print(f"  {len(mmp_pairs)} MMP pairs, {n_acs} activity cliffs "
-              f"(|delta pActivity| > {ac_threshold})")
+              f"(|delta pActivity| >= {ac_threshold})")
     except Exception as e:
         print(f"  MMP loading failed: {e}")
 

@@ -381,32 +381,70 @@ Searched 2026-11-28, sources and the full write-up in
 `thesis_provenance/LITERATURE_SEARCH_TBD7_2026-11-28.md`. Her instruction in the same message:
 "I meant those SOURCES need to go in paper 3 outline."
 
-No published work trains a classifier on MoleculeACE's per-molecule cliff flag. Every cliff
-classification paper found labels a pair of molecules drawn from matched molecular pair
-analysis, and MoleculeACE's own paper uses the per-molecule flag only to split test molecules
-in two and report potency error on each half.
+Every number and quote below was checked against the paper itself on 2026-12-16. Where a paper
+reports something different from what the earlier search summary said, the paper's own number and
+wording are here.
 
-Under leakage control, which here means the same molecule never appears in both a training
-pair and a test pair, the published Matthews correlation for that pair task is about 0.5 or
-below. Across 100 activity classes a support vector machine was preferred overall "though by
-relatively small margins", deep learning gave no clear advantage, XGBoost was poor, and the
-median Matthews correlation reached about 0.5 — Tamura, Miyao and Bajorath,
-*J. Cheminform.* (January 2023), https://link.springer.com/article/10.1186/s13321-022-00676-7.
-That study's 100 activity classes are its own; it does not use MoleculeACE's 30 targets. A
-2026 study on bioactivity profiles puts random forest, XGBoost and support vector machine
-between 0 and 0.5 — https://link.springer.com/article/10.1186/s13321-026-01210-9. The older
-support vector machine accuracies of 80 to 90 per cent were obtained where that same molecule
-could appear on both sides; a leakage-controlled kinase analysis finds that without it, cliff
-prediction from chemical structure is low or moderate at best —
+No peer-reviewed work trains a classifier on MoleculeACE's per-molecule cliff flag. GraphCliff
+(Kim et al., KDD 2026, arXiv:2511.03170) uses all 30 targets and states that the flag "is never
+provided as a training signal". One publicly archived master's thesis does train on that flag:
+Valdez Cordova, JKU Linz, August 2024, on 7 of the 30 targets, scored by AUROC. MoleculeACE's own
+paper trains nothing to predict the flag; it stratifies its 80:20 split by the flag, and reports
+RMSE over all test molecules beside RMSE over the cliff molecules among them, so the cliff
+molecules enter both numbers.
+
+Most published cliff classification labels a pair of molecules, usually drawn from matched
+molecular pair analysis, but not all. Namasivayam, Iyer and Bajorath (*J. Chem. Inf. Model.* 2013,
+53, 3131-3139) classify individual compounds as cliff-forming. MoleculeACE's own definition of an
+AC deliberately excludes matched molecular pairs.
+
+**The published Matthews correlation for the pair task depends on leakage, by more than a factor
+of two, so the two settings are kept apart here.** Where the same molecule may appear in both a
+training pair and a test pair, Tamura, Miyao and Bajorath (*J. Cheminform.* 15:4, January 2023)
+report median Matthews correlation "of up to ~ 0.5" across 100 activity classes. With compound
+overlap between training and test pairs removed, the same paper reports balanced accuracy
+"typically reduced to ~ 0.6 or less and MCC values to less than 0.25", over 42 of those classes.
+Dablander et al. (*J. Cheminform.* 2023, 15, 47) reach Matthews correlation above 0.5 only on the
+pair set where one of the two compounds is in the training set, and about 0.3 when both compounds
+are unseen. https://link.springer.com/article/10.1186/s13321-022-00676-7 and
+https://arxiv.org/pdf/2301.13644.
+
+Across Tamura's 100 activity classes a support vector machine was the overall preferred approach,
+"albeit by relatively small margins", a message passing network on separate input graph components
+was slightly ahead of it on balanced accuracy, deep learning gave no clear advantage, and XGBoost
+"approach[ed] random prediction accuracy". Those 100 activity classes are that paper's own, from
+ChEMBL version 29 with Ki or Kd potencies only, and none of MoleculeACE's data, splits or cliff
+criteria are used. 22 of MoleculeACE's 29 ChEMBL targets are nonetheless among the 100, with
+different molecules.
+
+A 2026 study on bioactivity profiles reports Matthews correlation between 0 and 0.5 for random
+forest, XGBoost and support vector machine under its series-unit split. Under its stricter
+intra-series split only the bioactivity-profile representation beats random accuracy, and its
+ECFP4 representation falls below random. That study predicts whether each single compound taken
+from a cliff is active or inactive, not whether a pair is a cliff.
+https://link.springer.com/article/10.1186/s13321-026-01210-9.
+
+A leakage-controlled kinase analysis (Agboola et al., *Bioorg. Chem.* 181:110406, 2026) fits a
+random forest, reports no support vector machine and no accuracy, and finds mean average precision
+across 20 kinases falling from 0.821 under random splits of pairs to 0.309 when pairs are grouped
+by scaffold and 0.211 when grouped by molecular component.
 https://pubmed.ncbi.nlm.nih.gov/42612264/.
 
-Three ways the published work turns a pair into one input for a classifier. A twin network
-with shared weights encoding each molecule —
-https://research.latinxinai.org/papers/icml/2024/pdf/Cesar_Valdez.pdf. A support vector
-machine with a kernel built for matched molecular pairs —
-https://www.ncbi.nlm.nih.gov/pmc/articles/PMC8401777/. Or the difference of the two
-molecules' vectors, which Dablander et al. call "consistently inferior to ECFPs and GINs at
-both QSAR-prediction and AC-classification" — https://arxiv.org/pdf/2301.13644.
+Three ways the published work turns a pair into one input for a classifier. A twin network with
+shared weights encoding each molecule, the two embeddings joined by a Manhattan or cosine distance
+- Valdez Cordova, LXAI at ICML 2024,
+https://research.latinxinai.org/papers/icml/2024/pdf/Cesar_Valdez.pdf; in that paper the twin
+network is a pre-training step, and the classifier behind every reported number takes one
+molecule's 2048-bit ECFP. Concatenating the two molecules' representations, which is a second
+model in that same paper. Or a support vector machine with a kernel built for matched molecular
+pairs - Iqbal, Vogt and Bajorath, https://www.ncbi.nlm.nih.gov/pmc/articles/PMC8401777/.
+Dablander et al. build no pair representation at all: they predict each molecule's activity
+separately and threshold the difference of the two predictions.
+
+On representations, Dablander et al. report that for predicting activity "ECFPs tend to lead to
+better performance (i.e. a lower QSAR-MAE) compared to GINs, which in turn tend to lead to better
+performance compared to PDVs", and that for classifying cliffs "in most cases, GINs perform better
+than the other molecular representation methods with respect to the AC-MCC".
 
 Her decisions of 2026-11-28, her words: "Let's definitely test SVM, maybe with some
 hyperparameter tuning" and "obviously I'll want to try this with hybrids in the full set of

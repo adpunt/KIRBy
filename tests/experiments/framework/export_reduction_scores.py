@@ -17,6 +17,28 @@ from experiments.framework.matched_single_scores import singles
 from experiments.reduced_search import clean_tier, read_search
 
 
+def validate_pair(name, source, full, models, grid):
+    """Apply the same model, budget and fold checks before and after export."""
+    if len(models) != 2 or len(set(models)) != 2:
+        raise ValueError(f'{name} needs two distinct models')
+    expected = {(m, b) for m in models for b in grid['budgets']}
+    if not source.scores or not full.scores or source.identity != full.identity:
+        raise ValueError(f'{name} has unmatched pruned and full searches')
+    realized = len(full.scores[0].folds)
+    requested = int(full.identity['n_folds'])
+    if not 2 <= realized <= requested:
+        raise ValueError(f'{name} has invalid inner fold count')
+    if realized < requested:
+        print(name, realized, 'inner folds scored out of', requested, file=sys.stderr)
+    for search in (source, full):
+        if {s.group for s in search.scores} != expected:
+            raise ValueError(f'{name} has unexpected or missing models or budgets')
+        if any(len(s.folds) != realized for s in search.scores):
+            raise ValueError(f'{name} has unmatched inner folds')
+        if any(len(s.values) != 4 or not s.inside(grid) for s in search.scores):
+            raise ValueError(f'{name} has settings outside the standard general search')
+
+
 def paired_searches(root):
     """Yield each dataset only after matching every outer fold in both searches."""
     from experiments._shared import FULL_BUDGETS
@@ -39,7 +61,7 @@ def paired_searches(root):
     if not isinstance(n, int) or n < 2:
         raise ValueError('expected at least two outer folds')
     rows = json.loads((root / 'ledger.json').read_text())['rows']
-    grid = full_space_lists()
+    grid = dict(full_space_lists(), budgets=FULL_BUDGETS)
     for dataset in PAPER2_DATASETS:
         if dataset not in rows:
             continue
@@ -51,27 +73,12 @@ def paired_searches(root):
             print(dataset, 'incomplete', pending, file=sys.stderr)
             continue
         models = _table()[ROW_ALIASES.get(dataset, dataset)]['general']['models']
-        expected = {(m, b) for m in models for b in FULL_BUDGETS}
-        if len(models) != 2 or len(set(models)) != 2:
-            raise ValueError(f'{dataset} needs two distinct models')
         data = []
         for i in range(n):
             name = dataset + '__' + nested_cv_cache_namespace(i, n, 42)
             source, full = (read_search(path / 'result_db' / (name + '.db'), models,
                                         tier=clean_tier(dataset)) for path in caches.values())
-            realized = len(full.scores[0].folds)
-            if source.identity != full.identity or len(source.scores[0].folds) != realized:
-                raise ValueError(f'{name} has unmatched pruned and full searches')
-            requested = int(full.identity['n_folds'])
-            if not 2 <= realized <= requested:
-                raise ValueError(f'{name} has invalid inner fold count')
-            if realized < requested:
-                print(name, realized, 'inner folds scored out of', requested, file=sys.stderr)
-            for search in (source, full):
-                if set(search.groups(models)) != expected:
-                    raise ValueError(f'{name} has unexpected or missing models or budgets')
-                if any(not s.inside(grid) for s in search.scores):
-                    raise ValueError(f'{name} has settings outside the standard general search')
+            validate_pair(name, source, full, models, grid)
             base = singles(baselines, name, full, models)
             if set(base) != set(models):
                 print(name, 'unknown single view score for', sorted(set(models) - set(base)),

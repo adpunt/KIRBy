@@ -30,6 +30,7 @@ import sys
 import os
 import json
 import time
+from functools import lru_cache
 from pathlib import Path
 
 # Ensure imports work regardless of where the script is run from
@@ -315,6 +316,9 @@ def noise_spec_for(dataset_name, condition, level, base_seed=42,
     # move. f43 sets group_fraction, the share of molecules whose scaffold family
     # a grouped flip mislabels, which NoiseSpec records as "a stated choice, no
     # published number exists".
+    if condition == 'grouped_flip' and os.environ.get('KIRBY_PAPER3') == '1':
+        params = dict(params)
+        params.setdefault('group_fraction', 0.5)
     return NoiseSpec(strategy=condition, target_effective_noise=float(level),
                      noise_seed=seed, selection_seed=selection_seed,
                      dose_units=noise_dose_units(dataset_name),
@@ -322,6 +326,24 @@ def noise_spec_for(dataset_name, condition, level, base_seed=42,
                                          for k, v in dict(params).items()))
                      if isinstance(params, dict)
                      else tuple(sorted((str(k), float(v)) for k, v in params)))
+
+
+@lru_cache(maxsize=32)
+def _classification_draw(spec, labels, families):
+    """One complete draw per condition, level and repetition in a worker."""
+    import numpy as np
+    from kirby.noise_spec import make_noisy_train_labels
+
+    def unpack(key):
+        dtype, values = key
+        if dtype.hasobject:
+            return np.asarray(values, dtype=dtype)
+        return np.frombuffer(values, dtype=dtype)
+
+    clean = unpack(labels)
+    groups = None if families is None else unpack(families)
+    return make_noisy_train_labels(clean, spec, np.arange(len(clean)),
+                                   is_clf=True, groups=groups)[0]
 
 
 def inject_train_labels(y_all, spec, *, train_idx, is_clf=False, groups=None,
@@ -360,7 +382,8 @@ def inject_train_labels(y_all, spec, *, train_idx, is_clf=False, groups=None,
     3.3b, 2026-09-04). The gate is
     `tests/test_noise_is_a_property_of_the_molecule.py`.
 
-    Held-out molecules are never read here: only `train_idx` is returned. A
+    Classification uses the full class balance and one draw across folds. Only
+    training labels are returned. A
     molecule that is held out in one fold and training in another is corrupted in
     the second only, which is what the ruling asks for.
 
@@ -395,10 +418,12 @@ def inject_train_labels(y_all, spec, *, train_idx, is_clf=False, groups=None,
                 f"draw runs over the whole column.")
 
     if is_clf:
-        # `groups` reaches the classification injector too since 2026-12-16, for
-        # `grouped_flip`; the six flip models ignore it.
-        y_noisy_train, _ = make_noisy_train_labels(y_all, spec, train_idx,
-                                                   is_clf=True, groups=groups)
+        def key(values):
+            array = np.asarray(values).ravel()
+            return array.dtype, (tuple(array) if array.dtype.hasobject else array.tobytes())
+
+        families = key(groups) if spec.needs_groups and groups is not None else None
+        y_noisy_train = _classification_draw(spec, key(y_all), families)[train_idx]
         return (y_noisy_train, y_noisy_train != y_all[train_idx],
                 {'noise_spec_id': spec.spec_id})
 
@@ -1045,7 +1070,7 @@ def paper3_layout(exp_id):
     """Keep Paper 3 noise files from earlier code out of the current run."""
     if (os.environ.get('KIRBY_PAPER3') == '1' and
             exp_id.split('_', 1)[0] in {'n43', 'n44', 'n45', 'n46', 'n47'}):
-        return '__paper3_20261216'
+        return '__paper3_20261216_v2'
     return ''
 
 
@@ -2578,7 +2603,7 @@ def pass_configurations(data, dataset_name, fold_i, train_idx, n_folds,
         from experiments.decided_grid import decided_models
         models = decided_models(dataset_name, 'general')
         expected = {'hybrid_counts__' + m for m in models}
-        if expected != set(ss.RESTRICTED_ROLES) - {'hybrid_bits__similarity'}:
+        if expected != set(ss.RESTRICTED_ROLES) - {'hybrid_bits'}:
             raise ValueError(f'{dataset_name} requires roles for {sorted(expected)}')
         reps = dict(reps)
         for kind, objective in (('bits', 'similarity'), ('bits+counts', 'predictive')):
@@ -2588,7 +2613,7 @@ def pass_configurations(data, dataset_name, fold_i, train_idx, n_folds,
                 models=models, objectives=(objective,), condition_suffix=suffix,
                 verbose=False)
             for name, (matrix, _) in built.items():
-                reps[name] = matrix
+                reps[name] = ss.checked_bits(matrix) if name == ss.BIT_SPACE else matrix
             if refused:
                 print(f'{dataset_name} fold {fold_i}: {refused}')
     return entries, reps

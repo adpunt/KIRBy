@@ -1,9 +1,16 @@
 # Published work that trains a classifier on an activity cliff label
 
 Searched 2026-11-28 for TBD7, her outline item "4. Train my own model on MoleculeACE (TBD7)".
-Claude's search results, not reviewed by the author. Abstracts and search summaries were read;
-the papers' own results tables were NOT opened, so no number below should be cited from this
-file without reading the source.
+Claude's search results, not reviewed by the author. Written from abstracts and search
+summaries; the papers' own results tables were NOT opened at the time.
+**2026-12-16: every claim in this file was then checked by opening the papers. Several were
+wrong. The checked wording is in `PAPER_3_OUTLINE.md`, section "What the literature gets on
+cliff classification", and that section, not this file, is the one to cite.** What was wrong:
+the Dablander quote about the plain difference of two molecules' vectors is not in their paper;
+the 80 to 90 per cent support vector machine accuracies are not in the kinase paper, which fits
+no support vector machine and reports no accuracy; the 2026 bioactivity-profile study predicts
+single compounds, not pairs; and the 0.5 Matthews correlation is a leaky number, not a
+leakage-controlled one.
 
 ## The headline
 
@@ -115,9 +122,15 @@ Three constructions appear, and no source read says which wins.
   representations for cliff classification; in GraphCliff's own paper a support vector machine
   on ECFP still beats their network on cliff pairs for a subset of the 30 targets.
 
-**So the published ceiling for this task, under leakage control, is a median Matthews
-correlation around 0.5 or below.** Her per-molecule run's 0.4464 sits just under that, on an
-easier-to-leak but harder-to-define task, and the two numbers are not comparable.
+**CORRECTED 2026-12-16, after the papers themselves were opened.** The sentence that stood
+here read that the published ceiling under leakage control is a median Matthews correlation
+around 0.5 or below, and that her 0.4464 sits just under it. The 0.5 is not a
+leakage-controlled number. Tamura, Miyao and Bajorath report it on a random 80/20 split of
+pairs, which their own paper calls "data leakage possibly included"; with compound overlap
+removed, the same paper reports "MCC values to less than 0.25" over 42 activity classes, and
+Dablander et al. report about 0.3 when both compounds of a pair are unseen. Her folds remove
+that overlap, so her 0.4464 is **above** the published leakage-controlled numbers. The two are
+still not comparable: theirs score a pair of molecules and hers scores a single molecule.
 
 ## What her own run would have to change to be the published task
 

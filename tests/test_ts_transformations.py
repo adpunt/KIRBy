@@ -550,6 +550,155 @@ def test_the_calendar_view_is_a_per_fold_factory():
     assert factory.feature_names() == list(DATE_VARIABLES)
 
 
+# ──────── what the loader records for those two rows, and how it travels ────
+
+
+def _fake_panel(name, *, n_entities=3, n_time_steps=6, n_features=2,
+                time=None, time_end=None):
+    """A `_Panel` of the shape the loader builds, with no file read.
+
+    Only the three things `_lagged_and_calendar_inputs` reads are real: the
+    panel's first axis, its present cells and its `extra` files.
+    """
+    from kirby.datasets.per_time_step import _Panel
+    X = np.ones((n_entities, n_time_steps, n_features), dtype=np.float32)
+    extra = {}
+    if time is not None:
+        extra['time'] = time
+    if time_end is not None:
+        extra['time_end'] = time_end
+    return _Panel(name=name, folder=None, panel=X,
+                  present=np.ones((n_entities, n_time_steps), bool),
+                  period_of_time_step=np.arange(n_time_steps),
+                  feature_names=[], meta={}, panel_id='fake', extra=extra)
+
+
+def _inputs_of(entry_name, **panel_kwargs):
+    from kirby.datasets.per_time_step import (PER_TIME_STEP_ENTRIES,
+                                              _lagged_and_calendar_inputs)
+    entry = PER_TIME_STEP_ENTRIES[entry_name]
+    panel = _fake_panel(entry.panel, **panel_kwargs)
+    entity = np.array([0, 1, 2, 0, 1, 2], dtype=np.int64)
+    time_step = np.array([0, 0, 0, 1, 1, 1], dtype=np.int64)
+    value = np.arange(6, dtype=np.float64)
+    return entry, _lagged_and_calendar_inputs(
+        entry, panel, labelled_entity=entity, labelled_time_step=time_step,
+        labelled_value=value, query_entity=entity, query_time_step=time_step)
+
+
+def test_every_entry_records_a_delay_its_own_label_rule_accepts():
+    """`label_rule_for` refuses a missing FI-2010 horizon and refuses any
+    horizon at all for the option panel, so every one of the 22 entries has to
+    carry the right one. The delay recorded is in the rule's own coordinate,
+    which is not the walk-forward gap."""
+    from kirby.datasets.per_time_step import PER_TIME_STEP_ENTRIES
+    expected = {
+        'fi2010': ('rank', {1, 2, 3, 5, 10}),
+        'lobench': ('rank', {5}),
+        'qlib_csi300_alpha158': (COORDINATE_GRID, {2}),
+        'master_last_day': (COORDINATE_GRID, {2, 5, 7, 10}),
+        'corporate_bonds': (COORDINATE_GRID, {1}),
+        'option_panel': ('dates', {0}),
+    }
+    assert len(PER_TIME_STEP_ENTRIES) == 22
+    for name, entry in PER_TIME_STEP_ENTRIES.items():
+        _, inputs = _inputs_of(name)
+        coordinate, horizon, _ = label_rule_for(
+            entry.panel, horizon=inputs['label_horizon'])
+        want_coordinate, want_horizons = expected[entry.panel]
+        assert coordinate == want_coordinate, name
+        assert horizon in want_horizons, (name, horizon)
+    # The two numbers that differ from the walk-forward gap on the same entry.
+    assert PER_TIME_STEP_ENTRIES[
+        'lobench__trend_h5_th0_0003'].label_horizon == 0
+    assert PER_TIME_STEP_ENTRIES[
+        'fi2010__mid_price_direction_100_events'].label_horizon == 0
+    assert _inputs_of('fi2010__mid_price_direction_100_events'
+                      )[1]['label_horizon'] == 10
+    # The option panel reads the label's own end date, so there is no number.
+    assert _inputs_of('option_panel__ret')[1]['label_horizon'] is None
+
+
+def test_the_rank_array_is_recorded_only_where_the_rule_counts_states():
+    """FI-2010 and LOBench count the delay in present states of the entity's own
+    stream, so their inputs carry the rank of every cell; the other four count
+    time steps of the panel or dates, and carry none."""
+    for name in ('fi2010__mid_price_direction_10_events',
+                 'lobench__trend_h5_th0_0003'):
+        _, inputs = _inputs_of(name, n_entities=3, n_time_steps=6)
+        assert inputs['rank'] is not None
+        assert inputs['rank'].shape == (3, 6)
+        assert inputs['rank'][0, 0] == 0 and inputs['rank'][0, 5] == 5
+    for name in ('qlib_csi300_alpha158__label0', 'master_last_day__horizon_5_days',
+                 'corporate_bonds__nextretexcwins', 'option_panel__ret'):
+        assert _inputs_of(name)[1]['rank'] is None
+
+
+def test_only_the_option_panel_records_the_end_date_of_every_label():
+    """Its rule is the only one of the six that reads dates: a label becomes
+    known at the first month whose feature date is at or after the label's own
+    end date."""
+    dates = np.array(['2020-01-31', '2020-02-29'], dtype='datetime64[D]')
+    ends = np.array(['2020-02-26', '2020-03-25'], dtype='datetime64[D]')
+    _, inputs = _inputs_of('option_panel__ret', n_time_steps=2, time=dates,
+                           time_end=ends)
+    assert np.array_equal(inputs['time_begin'], dates)
+    assert np.array_equal(inputs['time_end'], ends)
+    _, bonds = _inputs_of('corporate_bonds__nextretexcwins', n_time_steps=2,
+                          time=dates)
+    assert bonds['time_begin'] is None and bonds['time_end'] is None
+    # The calendar view reads the same time axis under its own key.
+    assert np.array_equal(bonds['time_of_time_step'], dates)
+
+
+def test_both_rows_build_from_the_dict_the_loader_returns():
+    """`tabular_transformation_views` reads that dict as `meta`."""
+    from kirby.find_best_hybrid import tabular_transformation_views
+    dates = np.array(['2020-01-31', '2020-02-28'], dtype='datetime64[D]')
+    _, inputs = _inputs_of('corporate_bonds__nextretexcwins', n_time_steps=2,
+                           time=dates)
+    failures = []
+    built = tabular_transformation_views(
+        np.zeros((6, 12, 2)), input_kind='per_time_step',
+        transformations=[LAGGED_TARGET_VIEW_NAME, CALENDAR_VIEW_NAME],
+        meta=inputs, failures=failures)
+    assert failures == []
+    assert sorted(built) == [CALENDAR_VIEW_NAME, LAGGED_TARGET_VIEW_NAME]
+    assert built[LAGGED_TARGET_VIEW_NAME].n_features_expected() == 12
+    assert built[CALENDAR_VIEW_NAME].n_features_expected() == 6
+
+
+def test_without_that_dict_both_rows_name_the_call_that_did_not_carry_it():
+    """A caller holding a dataset name and no loaded dataset cannot supply the
+    panel's labelled cells or its time axis. The run goes on with the other six
+    rows and records why these two are absent."""
+    from kirby.find_best_hybrid import tabular_transformation_views
+    failures = []
+    built = tabular_transformation_views(
+        np.zeros((6, 12, 2)), input_kind='per_time_step',
+        transformations=[LAGGED_TARGET_VIEW_NAME, CALENDAR_VIEW_NAME],
+        meta=None, failures=failures)
+    assert built == {}
+    assert [name for name, _ in failures] == [LAGGED_TARGET_VIEW_NAME,
+                                              CALENDAR_VIEW_NAME]
+    for _, reason in failures:
+        assert 'lagged_and_calendar_inputs' in reason
+        assert 'transformation_settings' in reason
+
+
+def test_a_dict_missing_one_key_names_that_key():
+    from kirby.find_best_hybrid import tabular_transformation_views
+    _, inputs = _inputs_of('corporate_bonds__nextretexcwins', n_time_steps=2)
+    inputs['labelled_value'] = None
+    failures = []
+    tabular_transformation_views(
+        np.zeros((6, 12, 2)), input_kind='per_time_step',
+        transformations=[LAGGED_TARGET_VIEW_NAME], meta=inputs,
+        failures=failures)
+    assert 'labelled_value' in failures[0][1]
+    assert 'corporate_bonds' in failures[0][1]
+
+
 # ───────────────────────── the aeon and tsfresh rows ─────────────────────
 
 

@@ -90,7 +90,7 @@ def mask_file(output_dir, dataset_name):
 def pack_masks(masks):
     """{block name: array} for np.savez_compressed, from
     {(fold, scope): {definition key: flag}}."""
-    out = {}
+    out = {'gap_comparison': cr.GAP_COMPARISON}
     for (fold, scope), here in masks.items():
         if not here:
             continue
@@ -115,6 +115,8 @@ def load_masks(output_dir, dataset_name):
         return None
     out = {}
     with np.load(p, allow_pickle=False) as z:
+        if z.get('gap_comparison') != cr.GAP_COMPARISON:
+            raise ValueError(f'{p} predates inclusive gaps. Rerun cliff_sets.')
         stems = sorted({k.rsplit('|', 1)[0] for k in z.files
                         if k.endswith('|flags')})
         for stem in stems:
@@ -129,10 +131,50 @@ def pair_file(output_dir, dataset_name):
     return Path(output_dir) / EXP_ID / f'{dataset_name}{PAIR_SUFFIX}'
 
 
+def matched_pair_file(output_dir, dataset_name):
+    return Path(output_dir) / EXP_ID / f'{dataset_name}__matched_pairs.npz'
+
+
+def save_matched_pairs(output_dir, dataset_name, smiles, pairs):
+    """Store structural matches only. Each fold computes its own activity gaps."""
+    path = matched_pair_file(output_dir, dataset_name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    indices = np.asarray([(int(i), int(j)) for i, j, *_ in pairs],
+                         dtype=np.int32).reshape(-1, 2)
+    from tempfile import NamedTemporaryFile
+    with NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+        np.savez_compressed(handle, smiles=np.asarray(smiles, dtype=str), pairs=indices)
+    Path(handle.name).replace(path)
+    return path
+
+
+def prepare_matched_pairs(data, output_dir, dataset_name):
+    """Build structural matches independently of the per-fold hybrid searches."""
+    smiles = data.get('smiles')
+    if smiles is None:
+        raise ValueError(f'{dataset_name} has no SMILES for matched pairs')
+    pairs = data.get('mmp_pairs')
+    path = matched_pair_file(output_dir, dataset_name)
+    if pairs is None:
+        labels = np.asarray(data['labels']).ravel()
+        if path.exists():
+            with np.load(path) as z:
+                if not np.array_equal(smiles, z['smiles']):
+                    raise ValueError(f'{path} has different SMILES or molecule order')
+                pairs = [(int(i), int(j), float(abs(labels[i] - labels[j])))
+                         for i, j in z['pairs']]
+            data['mmp_pairs'] = pairs
+            return path
+        else:
+            pairs = D.matched_pairs(smiles, labels)
+        data['mmp_pairs'] = pairs
+    return save_matched_pairs(output_dir, dataset_name, smiles, pairs)
+
+
 def pack_pairs(pairs):
     """{block name: array} from {(fold, scope): {definition key: (the
     criterion's gap-ordered pair array, n cliff pairs)}}."""
-    out = {}
+    out = {'gap_comparison': cr.GAP_COMPARISON}
     for (fold, scope), here in pairs.items():
         if not here:
             continue
@@ -165,6 +207,8 @@ def load_pairs(output_dir, dataset_name):
         return None
     out = {}
     with np.load(p, allow_pickle=False) as z:
+        if z.get('gap_comparison') != cr.GAP_COMPARISON:
+            raise ValueError(f'{p} predates inclusive gaps. Rerun cliff_sets.')
         stems = sorted({k.rsplit('|', 1)[0] for k in z.files
                         if k.endswith('|pairs')})
         for stem in stems:
@@ -220,6 +264,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                                 fingerprint=input_fingerprint(data, config))
         return out
 
+    if data.get('smiles') is not None:
+        prepare_matched_pairs(data, output_dir, dataset_name)
     spread, spread_info = own_repeat_spread(dataset_name, labels, data=data)
     rows, errors, masks, pairs = [], {}, {}, {}
     fold_records, cost_records = [], []
@@ -303,6 +349,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         'definition_scopes_run': list(scopes),
         'per_fold': fold_records,
         'cost': cost_records,
+        'gap_comparison': cr.GAP_COMPARISON,
         'settings': S.record(stored),
         'kramer_noise_floor_pki': cr.KRAMER_NOISE_FLOOR_PKI,
     }
@@ -322,6 +369,9 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             'it is here to choose a cutoff with. It is not reported as a '
             'finding.'),
     }
+    if data.get('smiles') is not None and data.get('mmp_pairs') is not None:
+        meta['matched_pair_file'] = str(matched_pair_file(output_dir, dataset_name))
+        meta['n_matched_pairs'] = len(data['mmp_pairs'])
     if pairs:
         t_w = time.time()
         pp = pair_file(output_dir, dataset_name)
@@ -377,6 +427,8 @@ def main(argv=None):
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('dataset')
     ap.add_argument('--output', default='tests/results/cliffs')
+    ap.add_argument('--matched-pairs-only', action='store_true',
+                    help='store structural matches without running any hybrid search')
     ap.add_argument('--folds', default=None,
                     help='comma-separated fold numbers, for a crash check')
     a = ap.parse_args(argv)
@@ -385,6 +437,10 @@ def main(argv=None):
     if a.folds:
         os.environ['KIRBY_NOISE_ONLY_FOLDS'] = a.folds
     data = load_data(a.dataset)
+    if a.matched_pairs_only:
+        path = prepare_matched_pairs(data, a.output, a.dataset)
+        print(f"{a.dataset}: {len(data['mmp_pairs'])} matched pairs in {path}")
+        return 0
     run(data, {}, a.output, a.dataset)
     return 0
 

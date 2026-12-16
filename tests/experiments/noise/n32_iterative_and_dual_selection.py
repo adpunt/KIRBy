@@ -710,7 +710,9 @@ class FoldSimilarity:
                  smiles=None, is_clf=False):
         self.ds = dataset_name
         self.data = data
-        self.reps = reps
+        self.restricted = {k: reps[k] for k in _ss.RESTRICTED_ROLES if k in reps}
+        self.reps = ({k: v for k, v in reps.items() if k not in self.restricted}
+                     if self.restricted else reps)
         self.train_idx = np.asarray(train_idx)
         self.val_idx = np.asarray(val_idx)
         self.y = np.asarray(y_train)
@@ -820,6 +822,14 @@ class FoldSimilarity:
                 elif space in _ss.AUG_SPACES:
                     _, k, _, st = space.split('_')
                     got = self._aug(model, int(k), st)
+                elif space in self.restricted:
+                    matrix = self.restricted[space]
+                    if space == _ss.BIT_SPACE:
+                        bits = _ss.checked_bits(matrix)
+                        got = bits[self.train_idx], bits[self.val_idx], None
+                    else:
+                        from experiments.noise.n07_remediation import _scale_pair
+                        got = (*_scale_pair(matrix[self.train_idx], matrix[self.val_idx]), None)
                 elif space in _ss.HYBRID_SPACES:
                     got = self._hyb(model, space)
                 else:
@@ -946,6 +956,9 @@ class FoldSimilarity:
         Z_tr, _ = self.feature_space(model, sp)
         if Z_tr is None:
             return None, 0, self.reason(model, sp)
+        if sp == _ss.BIT_SPACE:
+            bits = _ss.checked_bits(Z_tr)
+            return (lambda a, b: _ss.bit_distance(bits[a:b], bits, setting.metric), n, None)
         Z, _ = self._weighted(setting, Z_tr)
         metric = setting.metric
         return (lambda a, b: _ss.feature_distance(Z[a:b], Z, metric), n, None)

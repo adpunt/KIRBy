@@ -80,7 +80,7 @@ def current_scores(root):
                 continue
             directory = plan.result_file(root, 'paper3', ds, key).parent
             summary = json.loads(plan.result_file(root, 'paper3', ds, key).read_text())
-            if not str(summary.get('result_layout')).endswith('__paper3_20261216'):
+            if not str(summary.get('result_layout')).endswith('__paper3_20261216_v2'):
                 continue
             conditions = [condition] if condition else list(summary.get('conditions_written') or {})
             if exp == 'n47' and condition in ('gaussian', 'uniform'):
@@ -90,7 +90,7 @@ def current_scores(root):
                 if not condition:
                     detail = directory / f'{ds}__{name}.json'
                     layout = json.loads(detail.read_text()).get('result_layout', '')
-                    if not layout.endswith('__paper3_20261216'):
+                    if not layout.endswith('__paper3_20261216_v2'):
                         continue
                 path = directory / f'{ds}__{name}__{layout}.rows.jsonl'
                 if not path.is_file():
