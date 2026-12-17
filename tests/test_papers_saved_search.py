@@ -153,3 +153,49 @@ def test_missing_search_stops_before_loading_representations(run, tmp_path, monk
     with pytest.raises(SystemExit, match='Missing saved search'):
         show_fold_blueprint.main(['logd', '--run', str(tmp_path), '--fold', '0'])
     assert not (cache / 'result_db').exists()
+
+
+def test_a_second_search_in_the_same_database_is_not_read(run):
+    """One database holds every search run on this dataset, fold and seed.
+
+    The representation list is not part of the namespace, so the fourth search
+    and a search over a different representation list write into the same file
+    and differ on rep_pool. Seen on the server 2026-12-17 for logd fold 0: 725
+    rows under nine representations and 50 under ten. The lookup has to read the
+    pool it asked for and leave the other alone.
+    """
+    cache, data, tr = run
+    ds = 'logd'
+    path = _stored(cache, ds, data, tr)
+    wanted = engine._rep_pool_key([(k, v[tr].shape) for k, v in data['reps'].items()])
+    expected = _lookup(ds, data, tr)[1]
+
+    other = wanted.replace("('view0', 400)", "('view0', 400), ('mordred', 1613)")
+    assert other != wanted
+    with closing(sqlite3.connect(path)) as db:
+        db.row_factory = sqlite3.Row
+        columns = [r[1] for r in db.execute('pragma table_info(results)')]
+        rows = [dict(r) for r in db.execute('SELECT * FROM results LIMIT 50')]
+        assert rows and all(r['rep_pool'] == wanted for r in rows)
+        for r in rows:
+            r['rep_pool'] = other
+        db.executemany(
+            f'INSERT INTO results ({",".join(columns)}) '
+            f'VALUES ({",".join("?" * len(columns))})',
+            [tuple(r[c] for c in columns) for r in rows])
+        db.commit()
+        counts = dict(db.execute('SELECT rep_pool, count(*) FROM results GROUP BY 1'))
+    assert counts[other] == 50 and counts[wanted] > 50
+
+    meta = _lookup(ds, data, tr)[1]
+    assert meta['best_config']['blueprint'].to_dict() == \
+        expected['best_config']['blueprint'].to_dict()
+    assert meta['score_mean'] == expected['score_mean']
+
+    # With only the other pool left there is no search to read, and the message
+    # says that rather than reporting a mixture.
+    with closing(sqlite3.connect(path)) as db:
+        db.execute('DELETE FROM results WHERE rep_pool=?', (wanted,))
+        db.commit()
+    with pytest.raises(ValueError, match='no completed general search'):
+        _lookup(ds, data, tr)

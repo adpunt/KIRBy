@@ -101,16 +101,24 @@ def read_search(ds, fold, n_outer, reps, labels, groups, models, *, complete_gri
         before = _search_stamp(path)
     except FileNotFoundError as exc:
         raise ValueError(f'Missing saved search for {ds}, fold {fold} at {path}') from exc
-    source = standard_search(path, ds, grid, verify_only=True)
-    scored = len(source.scores[0].folds)
-    if complete_grid:
-        _check_grid(source, grid, reps, path)
+    # One database holds every search run on this dataset, fold and seed, because
+    # the representation list is not part of the namespace. The searches differ on
+    # rep_pool, so the pool is named here and the read selects it. Without that,
+    # read_search raises 'mixed searches' as soon as a second search has written a
+    # row (seen 2026-12-17 on logd fold 0: 725 rows under nine representations and
+    # 50 under ten). The mismatch check below is unchanged: a database holding only
+    # the wrong pool still raises, now on a missing search rather than a mixed one.
     expected = dict(metric=task.metric, task_type=task.task_type, seed=str(SEED),
                     labels_hash=str(_hash_bytes(_canonical_bytes(labels))),
                     groups_hash=str(_hash_bytes(_canonical_bytes(groups))),
                     rep_pool=_rep_pool_key([(k, v.shape) for k, v in reps.items()]),
                     distance_metric=_distance_identity_token(), n_folds=str(DEFAULT_N_FOLDS),
                     input_kind='V', cv_splitter_id='', rep_factories_id='', aug_names='()')
+    source = standard_search(path, ds, grid, verify_only=True,
+                             filters=dict(rep_pool=expected['rep_pool']))
+    scored = len(source.scores[0].folds)
+    if complete_grid:
+        _check_grid(source, grid, reps, path)
     mismatch = [k for k, v in expected.items() if source.identity.get(k) != v]
     if mismatch:
         raise ValueError(f'{path}: wrong search identity {mismatch}')

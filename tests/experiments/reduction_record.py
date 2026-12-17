@@ -29,9 +29,10 @@ def standard_grid(dataset):
     )
 
 
-def standard_search(path, dataset, grid, *, verify_only=False):
+def standard_search(path, dataset, grid, *, verify_only=False, filters=None):
     models = grid['models']
-    source = read_search(path, models, tier=clean_tier(dataset), verify_only=verify_only)
+    source = read_search(path, models, tier=clean_tier(dataset), verify_only=verify_only,
+                         filters=filters)
     groups = set(source.groups(models))
     expected = {(m, b) for m in models for b in grid['budgets']}
     if not models or len(set(models)) != len(models) or expected - groups:
