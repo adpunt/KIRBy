@@ -135,3 +135,55 @@ the tree that did (`pretraining_files.py` and
 
 `pretraining_files.py` and `pretraining_ready.py` were untracked when this was
 written, so the change to `pretraining_files.py` is on disk and not in a commit.
+
+## Update, late 2026-12-17: what the server test found
+
+Four things the wiring needs to know. Nothing here changes the four items above.
+
+**1. Neither step is in the live plan.** `ledger.py progress` on the server prints
+columns `reps`, `search_pruned`, `search_fast`, `search_full`, `paper2`, `paper3`,
+`paper3_noise_rest`. There is no `search_reps_excluded` column and no `pretraining`
+column. Confirms item 1: `extend --all` has not been run.
+
+**2. About 49 stale worker claims.** The `running` column of that same table shows
+1, 2, 5 or 9 claimed units on most datasets, and `squeue` shows no job matching any
+of them. Every papers job in the queue is `JobHeldUser`. Those claims block their
+units until released, so releasing them comes before anything else runs.
+
+**3. Two commits changed shared search code.**
+
+- `6057e2f5` — `from __future__ import annotations` in
+  `tests/experiments/reduced_search.py`. Its `Score` dataclass used `float | None`,
+  which needs Python 3.10, and the import failed outright on 3.9.
+- `925630b3` — `reduction_record.standard_search` gained an optional
+  `filters=None` keyword, passed through to `reduced_search.read_search`, and
+  `papers/saved_search.read_search` now names the representation pool it wants.
+  One result database holds every search run on a dataset, fold and seed, because
+  the representation list is not part of the namespace, so the fourth search and a
+  search over a different list sit in the same file and differ on `rep_pool`.
+  Before this, `read_search` refused the file as a mixed search. On the server,
+  `logd__ocv5f0s42.db` holds 725 rows under nine representations and 50 under ten.
+  The four other callers of `standard_search` are unchanged and still pass no
+  filter. `tests/test_papers_saved_search.py::test_a_second_search_in_the_same_database_is_not_read`
+  covers it and fails without the change.
+
+**4. One fourth search is running outside the ledger.** No `search_reps_excluded`
+is finished on any dataset or fold: `logd` fold 0 is the only one started, at 725
+of the 1,824 configurations its two models need, and `caco2` and `herg_ki` hold the
+ten-representation search only. Because the pretraining unit cannot run without a
+finished one, `logd` fold 0 was submitted on its own as htc job 9699619 on
+2026-12-17, with `KIRBY_SEARCH_SPACE=full`, `KIRBY_SEARCH_PRUNING=none` and
+`KIRBY_SEARCH_REPS_EXCLUDE=mordred,graph_kernel,dimenetpp`. It writes into
+`$KIRBY_CACHE_DIR/result_db/logd__ocv5f0s42.db`, the same namespace the ledger's own
+unit reads, so after `extend --all` that unit may find its work already done. At
+12.2 seconds per configuration for `dnn` and 14.8 for `svm` it is about 8 hours.
+
+**On the molecule lists.** `pretraining_lists/smoke_api_1000.list` is 979 molecules
+fetched from the public ChEMBL API for the server test alone. It is not a corpus and
+must not become `molecule_lists.chembl`. Item 4 above is unchanged: both real lists
+wait on the ChEMBL download. Two things were learned building it. Every molecule
+file already on the server belongs to one of the eleven prediction tasks, so each
+one is removed in full by the exclusion list — `herg_ic50`'s raw file lost all
+12,008 of its molecules, and the older `smoke_1000.smiles.txt` all 1,000. And the
+builder refuses a source file in which any row has an empty SMILES field, which the
+`herg_ic50` file has two of.
