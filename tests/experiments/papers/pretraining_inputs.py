@@ -5,7 +5,16 @@ import json
 import math
 from pathlib import Path
 
-COUNTS = {'chembl': 2_084_472, 'chembl_zinc15': 11_000_000}
+# The two piles of pretraining molecules, by the field name they sit under in
+# RUN_SETTINGS.json. No molecule count here on purpose. A list's length is
+# whatever its own build produced: the downloaded file, minus the molecules of
+# the eleven prediction tasks, minus the ones RDKit could not read. Checking it
+# against a published paper's number (2,084,472 from SELFormer on ChEMBL v30)
+# could only pass by coincidence, because the exclusions are hers and the
+# download is a later ChEMBL. `manifest` below checks the list against the count
+# its builder recorded instead, which is what catches a truncated, reordered or
+# half-written file -- the thing that actually goes wrong.
+CORPORA = ('chembl', 'chembl_zinc15')
 CORPUS = {'chembl_activity': 'chembl', 'hidden_features': 'chembl',
           'rdkit_descriptors': 'chembl_zinc15',
           'rdkit_functional_groups': 'chembl_zinc15'}
@@ -15,7 +24,7 @@ RESULT_SCHEMA = 'pretraining_on_hybrid_input_2026_12_16'
 
 
 def defaults():
-    return dict(molecule_lists=dict.fromkeys(COUNTS),
+    return dict(molecule_lists=dict.fromkeys(CORPORA),
                 losses=dict.fromkeys(k for k in CORPUS if k != 'hidden_features'),
                 standardize_features=None, further_training=None)
 
@@ -100,10 +109,10 @@ def manifest(path, objective):
               'molecules_removed_by_exclusion', 'molecules_rdkit_could_not_read',
               'inchikeys_in_exclusion_list')
     if (any(type(record[k]) is not int or record[k] < 0 for k in counts)
-            or record['corpus'] != code or record['molecules_in_fixed_list'] != COUNTS[code]
+            or record['corpus'] != code or record['molecules_in_fixed_list'] <= 0
             or sorted(record['excluded_tasks']) != sorted(PRETRAINING_DATASETS)
             or record['inchikeys_in_exclusion_list'] <= 0 or not record['source']
-            or record['molecules_in_downloaded_file'] != COUNTS[code]
+            or record['molecules_in_downloaded_file'] != record['molecules_in_fixed_list']
             + record['molecules_removed_by_exclusion'] + record['molecules_rdkit_could_not_read']):
         raise ValueError(f'Check {code} molecule count and exclusions')
     if checked_digest(Path(record['exclusion_list'])) != record['exclusion_sha256']:
@@ -123,7 +132,7 @@ def hold(pt, objective):
         options(pt, objective)
         record = manifest(path, objective)
         for corpus, other in pt['molecule_lists'].items():
-            if not other or corpus == record['corpus'] or corpus not in COUNTS:
+            if not other or corpus == record['corpus'] or corpus not in CORPORA:
                 continue
             other_build = Path(str(other) + '.build.json')
             if (other_build.is_file() and json.loads(other_build.read_text())['exclusion_sha256']
@@ -149,6 +158,7 @@ def validate_result(d, pt, dataset, objective, fold, n_folds, *, result_path=Non
         if dataset not in plan.PRETRAINING_DATASETS or not 0 <= fold < n_folds:
             raise ValueError('Unknown pretraining prediction task or fold')
         path = molecule_path(pt, objective)
+        record = manifest(path, objective)
         task = require(dataset)
         expected = dict(dataset=dataset, objective=objective, fold=int(fold),
                         result_schema=RESULT_SCHEMA, metric=task.metric,
@@ -156,9 +166,9 @@ def validate_result(d, pt, dataset, objective, fold, n_folds, *, result_path=Non
                         search=plan.REPS_EXCLUDED_SEARCH, search_space='full', search_pruning='none',
                         n_outer_folds=n_folds, model='dnn', hidden_sizes=SIZES,
                         fractions_hidden=FRACTIONS, result_status='ok',
-                        input_manifest=manifest(path, objective), pretraining_molecules=str(path),
+                        input_manifest=record, pretraining_molecules=str(path),
                         training_options=options(pt, objective),
-                        n_pretraining_molecules=COUNTS[CORPUS[objective]])
+                        n_pretraining_molecules=record['molecules_in_fixed_list'])
         for key, value in expected.items():
             if d[key] != value:
                 raise ValueError(f'Pretraining {key} differs for {dataset}, fold {fold}')

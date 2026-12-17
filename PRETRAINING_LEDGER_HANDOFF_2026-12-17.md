@@ -88,21 +88,29 @@ hers alone to edit. Nothing starts until she opens it.
 
 ### 4. The two molecule lists
 
-Neither exists. Counts the input check requires, from
-`pretraining_inputs.COUNTS` (line 8), after exclusions:
+Neither exists.
 
-| Field | Molecules | Objectives |
-|---|---:|---|
-| `chembl` | 2,084,472 | `chembl_activity`, `hidden_features` |
-| `chembl_zinc15` | 11,000,000 | `rdkit_descriptors`, `rdkit_functional_groups` |
+| Field | Objectives |
+|---|---|
+| `chembl` | `chembl_activity`, `hidden_features` |
+| `chembl_zinc15` | `rdkit_descriptors`, `rdkit_functional_groups` |
+
+Neither has a fixed length. Until 2026-12-17 the input check compared a list's
+post-exclusion length against 2,084,472 and 11,000,000 -- SELFormer's and
+ChemBERTa's published counts. No build here can produce those numbers, because
+the exclusions are her eleven datasets and the download is a later ChEMBL, so
+the check could only have passed by coincidence. It now compares the list
+against the count its own builder recorded, which is what catches a truncated,
+reordered or half-written file.
 
 `scripts/build_pretraining_molecule_list.py` builds one. It needs the exclusion
 list across all 11 tasks, which needs `eleven_datasets.record.json` and one
 `<task>.inchikeys.txt` per task beside it (`pretraining_inputs.exclusions`, line
 31). `write_molecule_list` refuses to overwrite a list that exists.
 
-The count is checked exactly: a list of any other length is refused
-(`pretraining_inputs.manifest`, line 92). There is no short-list mode.
+`pretraining_inputs.manifest` checks the list against the length its build file
+recorded, together with the exclusion list's hash and the list's own hash. A
+list of any length is accepted; one that changed after its build is not.
 
 ## Two things that will bite
 
@@ -115,3 +123,15 @@ refused, because commit `56693826` added `input_kind` as a key column and there
 is no migration. The 1,710 databases on the server were moved to
 `_stale_input_kind_2026_12_16/` on 2026-12-16. They are not deleted. Every
 search a pretraining unit waits for has to be run again.
+
+## One rename, 2026-12-17
+
+`pretraining_inputs.COUNTS` is gone. It was `{'chembl': 2_084_472,
+'chembl_zinc15': 11_000_000}` and it is now `CORPORA = ('chembl',
+'chembl_zinc15')`, a tuple of the two field names with no length in it. Anything
+reading `inputs.COUNTS` has to read `inputs.CORPORA` instead; the two files in
+the tree that did (`pretraining_files.py` and
+`scripts/build_pretraining_molecule_list.py`) are updated.
+
+`pretraining_files.py` and `pretraining_ready.py` were untracked when this was
+written, so the change to `pretraining_files.py` is on disk and not in a commit.

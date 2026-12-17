@@ -22,17 +22,20 @@ def synthetic_exclusions(keys):
         dict(datasets=tasks, unique_inchikeys_across_all=1)))
 
 
+# Synthetic list lengths. Nothing in production fixes a length: a list is as
+# long as its build produced, and the build file records it.
+SYNTHETIC_COUNTS = {'chembl': 2, 'chembl_zinc15': 3}
+
+
 @pytest.fixture
 def pt(tmp_path, monkeypatch):
-    # Synthetic file sizes exercise the count check independently of production.
-    monkeypatch.setattr(inp, 'COUNTS', {'chembl': 2, 'chembl_zinc15': 3})
     settings = dict(inp.defaults(), model='dnn', fractions_hidden=inp.FRACTIONS,
                     hidden_sizes=inp.SIZES, standardize_features=True,
                     further_training=dict(learning_rate=0.001, batch_size=1024, patience=30))
     settings['losses'] = dict.fromkeys(settings['losses'], 'mean_squared_error')
     keys = tmp_path / 'excluded'
     synthetic_exclusions(keys)
-    for code, n in inp.COUNTS.items():
+    for code, n in SYNTHETIC_COUNTS.items():
         path = tmp_path / code
         settings['molecule_lists'][code] = str(path)
         path.write_text('CC\nCO\n' + ('C\n' if n == 3 else ''))
@@ -85,7 +88,7 @@ def test_worker_arguments_and_both_counts(pt, objective):
         ['logd', '--fold', '0', '--objective', objective, '--output', 'unused',
          *inp.arguments(pt, objective)])
     record, smiles, labels = pretraining.load_inputs(args)
-    assert len(smiles) == inp.COUNTS[inp.CORPUS[objective]]
+    assert len(smiles) == SYNTHETIC_COUNTS[inp.CORPUS[objective]]
     if objective == 'chembl_activity':
         assert labels.tolist() == [0.5, 1.0]
     else:

@@ -191,7 +191,12 @@ pretrain -> (fine-tune) -> test"*.
 
 None of this exists in the repository today.
 
-- **A ZINC15 download**, for the 11,000,000-molecule set. ChEMBL is already downloaded.
+- **A ZINC15 download**, for the 11,000,000-molecule set, and **a ChEMBL compound
+  download** for the 2,084,472-molecule set. Neither exists. Checked on the server
+  2026-12-17: the only file in `$KIRBY_CACHE_DIR/chembl/` is
+  `chembl_raw_CHEMBL240_IC50.csv`, 1,389,026 bytes, which is the hERG target's
+  bioactivity rows alone. The line here before said ChEMBL was already downloaded;
+  that was this per-target cache, not a compound corpus.
 - **An unlabelled set of molecules.** All six sets in `src/kirby/datasets/pretrain_corpora.py`
   carry a measured ChEMBL activity, and only her own parallel needs a label. Every published
   model she compares against pretrained on unlabelled molecules.

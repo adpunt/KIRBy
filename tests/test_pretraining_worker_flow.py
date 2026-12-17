@@ -22,7 +22,6 @@ def _settings(tmp_path, objective, monkeypatch):
     corpus = inputs.CORPUS[objective]
     molecule_file = tmp_path / f'{corpus}.smi'
     molecule_file.write_text(''.join(f'synthetic{i}\n' for i in range(12)))
-    monkeypatch.setitem(inputs.COUNTS, corpus, 12)
     exclusion = tmp_path / 'exclude'
     from test_pretraining_inputs import synthetic_exclusions
     synthetic_exclusions(exclusion)

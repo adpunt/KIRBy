@@ -76,7 +76,7 @@ def read_source(path, field, sep, header, activity):
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument('--corpus', required=True, choices=sorted(inputs.COUNTS))
+    ap.add_argument('--corpus', required=True, choices=sorted(inputs.CORPORA))
     ap.add_argument('--activity-field', help='Source field containing measured pActivity')
     ap.add_argument('--molecules', required=True)
     ap.add_argument('--smiles-field', required=True)
@@ -140,9 +140,8 @@ def main() -> int:
     print(f'[list] {removed} molecules removed by the exclusion list', flush=True)
     print(f'[list] {len(kept)} molecules left', flush=True)
 
-    if len(kept) != inputs.COUNTS[args.corpus]:
-        raise ValueError(f'{len(kept)} molecules after exclusions, expected '
-                         f'{inputs.COUNTS[args.corpus]}. No list written.')
+    if not kept:
+        raise ValueError('Every molecule was excluded or unreadable. No list written.')
     if inputs.digest(args.exclude) != exclusion_hash:
         raise ValueError('Exclusions changed during the build')
     write_molecule_list(kept, out, source=args.source)
