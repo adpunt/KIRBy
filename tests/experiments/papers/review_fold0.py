@@ -290,7 +290,8 @@ def _complete_results(root, state):
             exp, _, condition = key.partition('__')
             path = plan.result_file(root, 'paper3', ds, key)
             summary = json.loads(path.read_text())
-            validate_result(path, ds, key, [0], summary, reduced_search_ids=reduced_ids)
+            validate_result(path, ds, key, [0], summary, options=settings.get('paper3'),
+                            reduced_search_ids=reduced_ids)
             if summary.get('skipped'):
                 raise ValueError(f'{path}: ledger and result disagree about a skipped unit')
             fp = summary['input_fingerprint']

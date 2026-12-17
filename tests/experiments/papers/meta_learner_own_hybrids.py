@@ -463,6 +463,17 @@ def recipe_tag(model, label):
     return f"{model}__{hashlib.sha1(str(label).encode()).hexdigest()[:10]}"
 
 
+def base_pair_tag(model, representation, values):
+    """Bind the saved prediction to the view in sample order, including held-out rows."""
+    import hashlib
+    values = np.asarray(values)
+    digest = hashlib.sha256(str((values.shape, values.dtype.str)).encode())
+    # The surrounding checkpoint already identifies the train and test indices.
+    for start in range(0, len(values), 256):
+        digest.update(np.ascontiguousarray(values[start:start + 256]).view(np.uint8))
+    return f'base_pair__{recipe_tag(model, representation)}__{digest.hexdigest()}'
+
+
 def cached_predict(path, compute):
     """A saved prediction, or compute and save it. np.savez through a temporary
     name, so a job killed mid-write leaves nothing half-read."""
@@ -492,9 +503,9 @@ def write_result(path, result):
 def run(a):
     t_start = time.time()
     from kirby.find_best_hybrid import (BUILTIN_METRICS, DEFAULT_N_FOLDS,
-                                        nested_cv_outer_folds)
+                                        nested_cv_cache_namespace, nested_cv_outer_folds)
     from experiments import dataset_policy  # noqa: F401  fills the registry
-    from experiments._shared import cv_split, get_domain_metric, get_model_factories
+    from experiments._shared import cv_split, get_domain_metric, get_model_factories, input_fingerprint
     from experiments.decided_grid import decided_models
     from experiments.noise.noise_helpers import (MOLECULE_MEAN_SEARCH_SUFFIX,
                                                  load_noise_data, molecule_mean_data)
@@ -580,7 +591,8 @@ def run(a):
     print(f'{ds} fold {fold}: top models {chosen}', flush=True)
 
     candidates_out = {
-        m: {k: r.get(k) for k in ('score', 'seconds', 'why_none', 'searched')}
+        m: {k: r.get(k) for k in ('score', 'seconds', 'why_none', 'searched',
+                                  'base_rep', 'base_score')}
         | {'recipe': (r['entry'] or {}).get('label')}
         for m, r in searches.items()}
     base.update(metric=metric_name, lower_is_better=bool(lower), n_rows=len(labels),
@@ -657,8 +669,9 @@ def run(a):
     pair = best_base_pair(searches, lower)
     if pair is not None:
         rep = pair['representation']
+        tag = base_pair_tag(pair['model'], rep, reps[rep])
         pred, _s = cached_predict(
-            ck / f"base_pair__{recipe_tag(pair['model'], rep)}__heldout.npz",
+            ck / f'{tag}__heldout.npz',
             lambda: fit_predict_fixed(reps[rep][tr], labels[tr], reps[rep][te],
                                       factories[pair['model']], classes))
         pair['heldout_score'] = float(metric_fn(labels[te], to_metric_space(pred, classes, needs_proba)))
@@ -676,6 +689,8 @@ def run(a):
     }
     write_result(out_file, dict(
         base, result_status='ok', models=per_model, meta_learners=meta, comparison=comparison,
+        input_fingerprint=input_fingerprint(data, {'n_splits': n_outer}),
+        cache_namespace=nested_cv_cache_namespace(fold, n_outer, SEED),
         leak_note=('The recipe, the fixed features and the top-5 pick saw the labels of '
                    'the inner held-out folds the meta-learner trains on. The outer '
                    'held-out fold was seen only for the final score.'),

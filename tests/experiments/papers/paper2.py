@@ -10,6 +10,56 @@ REMEDY = 'opig_shared_vectors_remedy'
 SCRIPTS = (SCAFFOLD, CENSUS, REMEDY)
 CHEMBL = ('chembl_qsar_d2', 'chembl_qsar_fxa', 'chembl_qsar_mpro')
 TZ = ('tz_her2_binary', 'tz_her2_multiclass')
+META_TOP_N = 5  # PAPER_2_OUTLINE.md, 2026-11-05
+
+
+def meta_decisions():
+    """Adelaide, 2026-11-05 in PAPER_2_OUTLINE.md. Tasks and learners remain separate."""
+    return dict(candidate_models=['rf', 'dnn', 'lightgbm', 'svm', 'gp', 'xgboost', 'ngboost'],
+                net_sizes=['dnn_small', 'dnn_wide'], inner_folds=5, min_rows=500)
+
+
+def meta_settings_hold(settings):
+    cfg = settings.get('meta_learner')
+    if not isinstance(cfg, dict):
+        return 'Missing meta_learner settings'
+    for field, decided in meta_decisions().items():
+        value = cfg.get(field)
+        if isinstance(decided, list):
+            valid = (isinstance(value, list) and all(isinstance(v, str) for v in value)
+                     and sorted(value) == sorted(decided))
+        else:
+            valid = type(value) is int and value == decided
+        if not valid:
+            return f'Expected meta_learner.{field} to match Paper 2 ({decided})'
+    return None
+
+
+def meta_fold_hold(settings, c02, fold):
+    """Check the worker's model limits against the recorded outer training set."""
+    from kirby.find_best_hybrid import DEFAULT_MODELS
+
+    saved = c02['per_fold']
+    if fold >= len(saved) or saved[fold].get('fold') != fold:
+        return f'No verified c02 result on fold {fold}'
+    n = saved[fold].get('n_train')
+    held_out = saved[fold].get('n_val')
+    if any(type(size) is not int or size < 1 for size in (n, held_out)):
+        return f'Missing c02 training or held-out sample count on fold {fold}'
+    cfg = settings['meta_learner']
+    if n + held_out < cfg['min_rows']:
+        return f"Fewer than {cfg['min_rows']} samples in c02"
+    missing = []
+    for name in cfg['candidate_models'] + cfg['net_sizes']:
+        if name not in DEFAULT_MODELS:
+            missing.append(f'{name} is unavailable')
+            continue
+        limit = DEFAULT_MODELS[name].get('_max_samples')
+        if limit is not None and n > limit:
+            missing.append(f'{name} accepts at most {limit} training samples')
+    if missing:
+        return f"c02 fold {fold} has {n} training samples. " + '. '.join(missing)
+    return None
 
 
 def task_metrics(dataset, labels, predictions, metric_fn, mutations):
@@ -79,8 +129,9 @@ def hold(settings, row, stage, key):
             return 'Adams has 4 training groups for 5 inner folds'
         if not options.get('meta_learners'):
             return 'waiting for paper2.meta_learners'
-        if row.get('n_samples') is not None and int(row['n_samples']) < 500:
-            return 'fewer than 500 samples'
+        minimum = meta_decisions()['min_rows']
+        if row.get('n_samples') is not None and int(row['n_samples']) < minimum:
+            return f'fewer than {minimum} samples'
     return None
 
 
@@ -124,22 +175,28 @@ def _score(obj, field='heldout_score'):
 
 
 def _check_meta(data, settings, count, lower):
+    from experiments.papers.meta_learner_summary import verify_base_pair
+    why = meta_settings_hold(settings)
+    if why:
+        raise ValueError(why)
     cfg = settings['meta_learner']
     expected = cfg['candidate_models'] + cfg['net_sizes']
     learners = (settings.get('paper2') or {}).get('meta_learners')
     searches = data.get('candidate_searches') or {}
     if (not learners or data.get('learners_requested') != learners
             or data.get('candidates') != expected or set(searches) != set(expected)
-            or data.get('candidates_unavailable') or data.get('n_rows', 0) < 500
-            or data.get('n_outer_folds') != count or data.get('inner_folds') != 5):
+            or any(data.get(k) != cfg[k] for k in ('inner_folds', 'min_rows'))
+            or data.get('top_n_models') != META_TOP_N
+            or data.get('candidates_unavailable') or data.get('n_rows', 0) < cfg['min_rows']
+            or data.get('n_outer_folds') != count):
         raise ValueError('Incomplete meta-learner settings or searches')
 
     # Match the search's alphabetical tie break, in the task's metric direction.
     sign = 1 if lower else -1
     ranked = sorted(searches, key=lambda m: (sign * _score(searches[m], 'score'), m))
-    chosen = ranked[:5]
+    chosen = ranked[:META_TOP_N]
     models = data.get('models') or {}
-    if len(chosen) != 5 or data.get('top_models') != chosen or set(models) != set(chosen):
+    if len(chosen) != META_TOP_N or data.get('top_models') != chosen or set(models) != set(chosen):
         raise ValueError('Expected the five best training scores')
     for model in chosen:
         _score(models[model])
@@ -156,9 +213,9 @@ def _check_meta(data, settings, count, lower):
     pair = comparison.get('best_model_base_pair') or {}
     if (winner.get('name') != best or _score(winner) != _score(results[best])
             or first.get('model') != chosen[0] or _score(first) != _score(models[chosen[0]])
-            or _score(comparison.get('plain_average_of_5')) != _score(results['equal_weights'])
-            or pair.get('model') not in searches or not pair.get('representation')):
+            or _score(comparison.get('plain_average_of_5')) != _score(results['equal_weights'])):
         raise ValueError('Incomplete or inconsistent meta-learner comparisons')
+    verify_base_pair(searches, pair, lower)
     _score(pair)
 
 
@@ -190,14 +247,21 @@ def _check_c02(data, ds, models):
             _score((pca.get(str(budget)) or pca.get(budget) or {}).get(model))
 
 
-def _check_c04(data, count, settings):
-    methods = data.get('importance_methods') or []
+def _check_c04(data, ds, count, settings):
+    from experiments.complexity.complexity_helpers import DATASET_REPS
+    from experiments.decided_grid import decided_search, fast_space_lists, full_space_lists
+    # The worker registers the IC50 alias only inside the experiment process.
+    views = DATASET_REPS['herg_ki' if ds == 'herg_ic50' else ds]['general']
+    if (data.get('representations') != sorted(set(views)) or data.get('aug_condition') != 'none'
+            or data.get('n_outer_folds') != count or data.get('selection_scope') != 'fold_train_rows'):
+        raise ValueError('Expected c04 on all general views without augmentation')
     space = settings.get('searches', {}).get(settings.get('experiments_search'), {}).get('space')
-    if space in ('full', 'fast'):
-        from kirby.find_best_hybrid import DEFAULT_IMPORTANCE_METHODS, FAST_IMPORTANCE_METHODS
-        methods = FAST_IMPORTANCE_METHODS if space == 'fast' else DEFAULT_IMPORTANCE_METHODS
+    # complexity_helpers also validates saved results inside the worker, with
+    # the search space supplied to decided_config through the environment.
+    grid = {'fast': fast_space_lists, 'full': full_space_lists}.get(space)
+    methods = (grid(use_environment=False) if grid else decided_search(ds))['importance_methods']
     if (not data.get('paper2_joined_views') or not methods or set(data.get('methods') or {}) != set(methods)
-            or set(data.get('importance_methods') or []) != set(methods)):
+            or sorted(data.get('importance_methods') or []) != sorted(methods)):
         raise ValueError('Expected c04 on joined views for every importance method')
     for method in methods:
         sim = data['methods'][method].get('similarity') or {}
@@ -209,6 +273,50 @@ def _check_c04(data, count, settings):
             if not scores or len(scores) != count or any(
                     type(v) not in (float, int) or not math.isfinite(v) for v in scores):
                 raise ValueError(f'Incomplete c04 scores for {method}')
+
+
+def _check_c11(data, models, count):
+    if (data.get('n_outer_folds') != count or data.get('selection_scope') != 'fold_train_rows'
+            or data.get('hybrid_recipe_search') != 'per_fold'):
+        raise ValueError('Expected c11 selection on each outer fold’s training rows')
+    comparisons = data.get('head_to_head') or {}
+    required = {(m, 'ensemble_s1_auto'): 'ensemble_auto_fold_scores' for m in models}
+    required['optimal', 'ensemble_s2_auto'] = 'ensemble_auto_fold_scores'
+    for model in models:
+        required[model, 'base_top1'] = 'base_top1_fold_scores'
+        required[model, 'hybrid_top1'] = 'hybrid_fold_scores'
+    seen = set()
+    for row in data.get('results') or []:
+        model, method = row.get('model'), row.get('method')
+        key = model, method
+        if key not in required:
+            if method in ('ensemble_s1_auto', 'ensemble_s2_auto'):
+                raise ValueError(f'Unexpected c11 ensemble for {model}')
+            continue
+        comparison = comparisons.get(model) or {}
+        scores = row.get('fold_scores') or []
+        if (key in seen or row.get('selection_scope') != 'fold_train_rows'
+                or comparison.get('selection_scope') != 'fold_train_rows'
+                or len(scores) != count or scores != comparison.get(required[key])
+                or any(type(v) not in (int, float) or not math.isfinite(v) for v in scores)):
+            raise ValueError(f'Incomplete or inconsistent c11 scores for {model} {method}')
+        seen.add(key)
+        if method.endswith('_auto'):
+            choices = row.get('auto_choice_per_fold') or []
+            members = row.get('members_per_fold') or []
+            if (choices != comparison.get('ensemble_auto_choice_per_fold')
+                    or len(choices) != count or len(members) != count
+                    or any(not isinstance(c, str) or not c for c in choices)
+                    or any(not isinstance(group, list) or not group for group in members)):
+                raise ValueError(f'Missing c11 ensemble choice or members for {model}')
+        else:
+            arm = 'base' if method == 'base_top1' else 'hybrids'
+            for fold, score in zip(data['per_fold'], scores):
+                selected = (fold.get('models', {}).get(model) or {}).get(arm) or []
+                if not selected or selected[0].get('slot') != method or _score(selected[0]) != score:
+                    raise ValueError(f'Inconsistent c11 held-out score for {model} {method}')
+    if seen != set(required):
+        raise ValueError(f'Missing c11 comparisons for {sorted(set(required) - seen)}')
 
 
 def _check_c16(data, models, settings):
@@ -316,7 +424,7 @@ def _validate_vector(data, ds, key, settings, count):
     meta = key.startswith('meta_f')
     info = require(ds)
     metric_field = 'dataset_metric_name' if key == 'c04' else (
-        'metric_name' if key in ('c02', 'c21') else 'metric')
+        'metric_name' if key in ('c02', 'c11', 'c21') else 'metric')
     direction = 'dataset_lower_is_better' if key == 'c04' else 'lower_is_better'
     if data.get(metric_field) != info.metric or data.get(direction) != info.lower_is_better:
         raise ValueError(f'Wrong {key} metric for {ds}')
@@ -325,13 +433,15 @@ def _validate_vector(data, ds, key, settings, count):
     if key != 'c21':
         check_folds(data.get('folds' if key == 's03' else 'per_fold') or [], count)
     if key == 'c04':
-        return _check_c04(data, count, settings)
+        return _check_c04(data, ds, count, settings)
     models = [m for m in decided_models(ds) if m != 'knn']
     actual = data.get('decided_models' if key == 'c16' else 'models') or []
     if not models or sorted(actual) != sorted(models):
         raise ValueError(f'Wrong {key} models for {ds}')
     if key == 'c02':
         _check_c02(data, ds, models)
+    elif key == 'c11':
+        _check_c11(data, models, count)
     elif key == 'c16':
         _check_c16(data, models, settings)
     elif key == 'c21':
@@ -370,7 +480,7 @@ def validate(data, ds, key, settings):
         if data.get('result_status') == 'ok':
             raise ValueError(f'Contradictory status for {key}')
         return
-    if key in ('c02', 'c04', 'c16', 'c21', 's03') or key.startswith('meta_f'):
+    if key in ('c02', 'c04', 'c11', 'c16', 'c21', 's03') or key.startswith('meta_f'):
         return _validate_vector(data, ds, key, settings, count)
     if key == 'c01':
         info = data['_meta']
@@ -387,7 +497,7 @@ def validate(data, ds, key, settings):
             groups.setdefault((item['model'], item['condition']), []).append(item)
         for group in groups.values():
             check_folds(group, count)
-    if key in (SCAFFOLD, 'c06', 'c08', 'c09', 'c11', 'c17', 'c18', 'c19', 'c22', 'c24', 'c33'):
+    if key in (SCAFFOLD, 'c06', 'c08', 'c09', 'c17', 'c18', 'c19', 'c22', 'c24', 'c33'):
         records = data.get('per_fold') or []
         check_folds(records, count)
         if key == SCAFFOLD and any(r.get('dataset') != ds or r.get('search_failures')

@@ -31,6 +31,33 @@ def test_only_correlation(monkeypatch):
     assert summary['a']['manhattan']['sac_rho_mean'] is not None
 
 
+def test_paper3_spearman_and_shuffled_spreads_only(monkeypatch):
+    monkeypatch.setenv('KIRBY_PAPER3', '1')
+    monkeypatch.setattr(helpers, 'spearmanr', lambda *a: pytest.fail('unexpected hypothesis test'))
+    x = np.array([0., 2., 2., 8., 5.])
+    y = np.array([2., 1., 4., 4., 9.])
+    expected = np.corrcoef([1, 2.5, 2.5, 5, 4], [2, 1, 3.5, 3.5, 5])[0, 1]
+    assert helpers.rank_correlation(x, y) == expected
+    assert np.isnan(helpers.rank_correlation(x, np.ones_like(x)))
+    assert np.isnan(helpers.rank_correlation(x, np.array([0., 1., 2., np.nan, 4.])))
+    pairs = helpers.sac_pair_sample(len(y), 5000)
+    distance = np.abs(x[:, None] - x)
+    observed, unused = helpers.similarity_activity_correlation(distance, y)
+    assert observed == s08._sac_on_pairs(distance, y, *pairs, False)
+    assert unused is None
+    shuffled = helpers.permuted_delta_ranks(y, *pairs)
+    assert len(shuffled) == 200
+    actual = helpers.shuffled_correlations(distance[pairs], shuffled)
+    rng = np.random.RandomState(42)
+    expected = []
+    for _ in range(200):
+        sample = rng.permutation(y)
+        delta = np.abs(sample[pairs[0]] - sample[pairs[1]])
+        expected.append(helpers.rank_correlation(distance[pairs], delta))
+    np.testing.assert_allclose(actual, expected, rtol=1e-14, atol=1e-14)
+    assert not len(helpers.shuffled_correlations(np.ones_like(distance[pairs]), shuffled))
+
+
 def test_training_choice_reaches_summary():
     def scores(a, b):
         return [dict(distance='manhattan', weighting=w, sac_rho=v)

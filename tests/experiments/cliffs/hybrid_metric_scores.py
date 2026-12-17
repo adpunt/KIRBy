@@ -12,7 +12,8 @@ plus, for the two noise metrics, one noise condition at one level on one
 repetition. Rows are appended to `scores.jsonl` in the output directory as they
 are produced, so a session that ends at four hours loses at most the hybrid it
 was in the middle of, and a rerun of the same command skips every row already
-there.
+there. Recovery reruns save each new batch separately until the original
+file can be replaced in one operation with one row per measurement.
 
 WHICH MOLECULES THE METRICS READ: that fold's training molecules only.
 Adelaide, 2026-11-16: "Over that 80". Every distance matrix, every label and
@@ -54,9 +55,11 @@ directory):
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -150,6 +153,100 @@ def append_rows(path, rows, *, checked=False):
             fh.write(json.dumps(dict(r, **identity), default=str, separators=(',', ':')) + '\n')
         fh.flush()
         os.fsync(fh.fileno())
+
+
+class _RecoveryScores:
+    """Keep a rerun separate until every successful replacement is on disk."""
+
+    def __init__(self, path, settings, request):
+        self.path = path
+        self.settings = settings
+        self.expected = search_identity.dispatched_ids()
+        self.done = set()
+        self.selected = {}
+        self.duplicates = False
+        self.parts = {path: self._scan(path)}
+        # Resume only batches for the same source file, settings and request.
+        token = hashlib.sha256(json.dumps(
+            [self.parts[path], settings, request, self.expected], sort_keys=True).encode()).hexdigest()
+        self.folder = path.parent / ('.recovery-' + token)
+        for part in sorted(self.folder.glob('*.jsonl')):
+            self.parts[part] = self._scan(part)
+
+    def _scan(self, path):
+        digest = hashlib.sha256()
+        with path.open('rb') as source:
+            for number, line in enumerate(source):
+                digest.update(line)
+                if line.isspace():
+                    continue
+                if not line.endswith(b'\n'):
+                    raise ValueError(f'Incomplete score in {path}')
+                row = json.loads(line)
+                search_identity.check(row, self.expected, path)
+                key = _row_key(row)
+                current = (not row.get('noise_condition')
+                           or row.get('recovery_settings') == self.settings)
+                if path != self.path and not current:
+                    raise ValueError(f'Wrong recovery settings in {path}')
+                # Earlier retries could append the same measurement repeatedly.
+                # Preserve the current row regardless of the order on disk.
+                fingerprint = hashlib.sha256(json.dumps(
+                    row, sort_keys=True, separators=(',', ':')).encode()).digest()
+                if key in self.selected:
+                    self.duplicates = True
+                    if key in self.done:
+                        if current and fingerprint != self.selected[key][2]:
+                            raise ValueError(f'Conflicting scores for {key} in {path}')
+                        continue
+                self.selected[key] = (path, number, fingerprint)
+                if current:
+                    self.done.add(key)
+        return digest.hexdigest()
+
+    def save(self, rows):
+        """Only completed batches are visible on restart."""
+        self.folder.mkdir(exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=self.folder, delete=False) as temp:
+            tmp = Path(temp.name)
+        part = tmp.with_suffix('.jsonl')
+        try:
+            append_rows(tmp, rows, checked=True)
+            os.replace(tmp, part)
+        finally:
+            tmp.unlink(missing_ok=True)
+        self.parts[part] = self._scan(part)
+
+    def publish(self):
+        if len(self.parts) == 1 and not self.duplicates:
+            return
+        keep = {(p, i) for p, i, _ in self.selected.values()}
+        with tempfile.NamedTemporaryFile(dir=self.path.parent, delete=False) as temp:
+            tmp = Path(temp.name)
+        try:
+            with tmp.open('wb') as target:
+                for path, original in self.parts.items():
+                    digest = hashlib.sha256()
+                    with path.open('rb') as source:
+                        for i, line in enumerate(source):
+                            digest.update(line)
+                            if (path, i) in keep:
+                                target.write(line)
+                    if digest.hexdigest() != original:
+                        raise ValueError(f'Scores changed during recovery in {path}')
+                target.flush()
+                os.fsync(target.fileno())
+            os.replace(tmp, self.path)
+        finally:
+            tmp.unlink(missing_ok=True)
+        for part in self.parts:
+            if part != self.path:
+                part.unlink(missing_ok=True)
+        if self.folder.exists():
+            try:
+                self.folder.rmdir()
+            except OSError:
+                pass  # An interrupted write may have left an unpublished batch.
 
 
 # ──────────────────────────────────────────────────────────────────────────
@@ -564,6 +661,47 @@ def check_environment(verbose=True):
     return load_data, noise_outer_folds
 
 
+def _write_record(path, record):
+    """Keep the last complete count or refusal record through a wall timeout."""
+    if path.is_symlink():
+        raise ValueError(f'Linked comparison record at {path}')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as fh:
+        tmp = Path(fh.name)
+    try:
+        with tmp.open('w') as fh:
+            json.dump(record, fh, indent=2, default=str)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _prior_refusal(path, request):
+    """Only an identical Papers request can resolve an earlier refusal."""
+    if path.is_symlink():
+        raise ValueError(f'Linked comparison record at {path}')
+    if not path.exists():
+        return None
+    prior = path.read_bytes()
+    saved = json.loads(prior)
+    if saved and (not isinstance(saved, dict) or saved.get('request') != request):
+        raise ValueError(f'Missing or different comparison request in {path}')
+    return prior
+
+
+def _resolve_refusal(path, prior, request):
+    if prior is None:
+        return
+    if prior != _prior_refusal(path, request):
+        raise ValueError(f'Refusal changed during comparison at {path}')
+    history = path.with_name(path.name + '.' + hashlib.sha256(prior).hexdigest() + '.resolved')
+    if history.is_symlink() or (history.exists() and history.read_bytes() != prior):
+        raise ValueError(f'Conflicting past refusal at {history}')
+    os.replace(path, history)
+
+
 def run_dataset(dataset_name, *, n_folds, repetitions, conditions, level,
                 output_dir, only_folds=None, verbose=True,
                 environment=None):
@@ -579,20 +717,22 @@ def run_dataset(dataset_name, *, n_folds, repetitions, conditions, level,
                     and stored.get('recovery_inner_folds'))
     recovery_settings = {k: stored.get(k) for k in (
         'recovery_inner_folds', 'outlier_detection_methods', 'label_handling_methods')}
-    done = read_done(scores_path)
     identity = search_identity.stamp()
+    refused_path = out_dir / f'{dataset_name}__refused.json'
+    if identity:
+        request = dict(identity, dataset=dataset_name, n_folds=n_folds,
+                       folds=sorted(only_folds or range(n_folds)), conditions=sorted(conditions),
+                       level=level, repetitions=repetitions,
+                       settings=hashlib.sha256(json.dumps(stored, sort_keys=True).encode()).hexdigest())
+        prior = _prior_refusal(refused_path, request)
+    pending = None
+    if recovery and scores_path.exists():
+        pending = _RecoveryScores(scores_path, recovery_settings,
+                                  [dataset_name, n_folds, only_folds, conditions, level, repetitions])
+    done = pending.done if pending is not None else read_done(scores_path)
     counts_path = out_dir / f'{dataset_name}__counts.json'
     if identity and counts_path.exists():
         search_identity.check(json.loads(counts_path.read_text()), identity['reduced_search_ids'], counts_path)
-    if recovery and scores_path.exists():
-        with scores_path.open() as source:
-            for line in source:
-                try:
-                    prev = json.loads(line)
-                except ValueError:
-                    continue
-                if prev.get('noise_condition') and prev.get('recovery_settings') != recovery_settings:
-                    done.discard(_row_key(prev))
     print(f'\n{"=" * 70}\n{dataset_name}: {len(done)} rows already on disk\n'
           f'{"=" * 70}', flush=True)
 
@@ -640,7 +780,7 @@ def run_dataset(dataset_name, *, n_folds, repetitions, conditions, level,
             'hybrids': sum(not p.get('single') for x, p in built.values()),
             'single': sum(bool(p.get('single')) for x, p in built.values())}
         out_dir.mkdir(parents=True, exist_ok=True)
-        counts_path.write_text(json.dumps(dict(counts, **identity)))
+        _write_record(counts_path, dict(counts, **identity))
         for k, v in (refused or {}).items():
             refusals[f'fold {fold_i}: {k}'] = v
             print(f'    no {k}: {v}', flush=True)
@@ -711,17 +851,25 @@ def run_dataset(dataset_name, *, n_folds, repetitions, conditions, level,
 
             if rows:
                 with NT.timed('result', hybrid=name, fold=int(fold_i)):
-                    append_rows(scores_path, rows, checked=True)
+                    if pending is None:
+                        append_rows(scores_path, rows, checked=True)
+                    else:
+                        pending.save(rows)
                 written += len(rows)
                 done.update(_row_key(r) for r in rows)
                 print(f'      {name}: {len(rows)} rows written '
                       f'({written} this session)', flush=True)
 
     if refusals:
-        path = out_dir / f'{dataset_name}__refused.json'
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(refusals, indent=2, default=str))
-        print(f'\n  {len(refusals)} refusals written to {path}', flush=True)
+        _write_record(refused_path, dict(request=request, refused=refusals) if identity else refusals)
+        print(f'\n  {len(refusals)} refusals written to {refused_path}', flush=True)
+    else:
+        if pending is not None:
+            pending.publish()
+        if identity and prior is not None:
+            if sorted(counts) != request['folds'] or not all(v['hybrids'] for v in counts.values()):
+                raise ValueError(f'Incomplete retry of {refused_path}')
+            _resolve_refusal(refused_path, prior, request)
     return written, refusals
 
 
@@ -757,7 +905,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     datasets = [d.strip() for d in a.datasets.split(',') if d.strip()]
-    conditions = [c.strip() for c in a.noise_conditions.split(',') if c.strip()]
+    conditions = list(dict.fromkeys(c.strip() for c in a.noise_conditions.split(',') if c.strip()))
     only = (None if not a.only_folds else
             [int(x) for x in a.only_folds.split(',') if x.strip()])
     unknown = [c for c in conditions if c not in CONDITION_STRATEGY]

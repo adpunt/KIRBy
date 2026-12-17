@@ -556,6 +556,18 @@ def _pairwise_delta_matrix(y, is_clf=False):
     return np.abs(y[:, None] - y[None, :])
 
 
+def rank_correlation(left, right):
+    """Spearman correlation on the same pairs, without a significance test."""
+    from scipy.stats import rankdata
+
+    if len(left) < 2:
+        return float('nan')
+    a, b = rankdata(left), rankdata(right)
+    if not np.isfinite(a).all() or not np.isfinite(b).all() or np.ptp(a) == 0 or np.ptp(b) == 0:
+        return float('nan')
+    return float(np.corrcoef(a, b)[0, 1])
+
+
 def similarity_activity_correlation(D, y, n_sample=5000, is_clf=False):
     """Spearman correlation between pairwise distance and activity difference.
 
@@ -564,7 +576,7 @@ def similarity_activity_correlation(D, y, n_sample=5000, is_clf=False):
 
     Positive = good (large distance -> large activity difference means the
     representation preserves the structure-activity relationship).
-    Returns (rho, p_value).
+    The second return value is unused in Paper 3.
     """
     n = len(y)
     triu_i, triu_j = np.triu_indices(n, k=1)
@@ -578,6 +590,8 @@ def similarity_activity_correlation(D, y, n_sample=5000, is_clf=False):
     dists = D[triu_i, triu_j]
     delta_y = _pairwise_delta(y[triu_i], y[triu_j], is_clf=is_clf)
 
+    if os.getenv('KIRBY_PAPER3') == '1':
+        return rank_correlation(dists, delta_y), None
     rho, p = spearmanr(dists, delta_y)
     return float(rho), float(p)
 
@@ -623,14 +637,8 @@ def permuted_delta_ranks(labels, pair_i, pair_j, is_clf=False, n_perm=200,
     return out
 
 
-def sac_permutation_p(pair_dists, perm_ranks, sac_rho):
-    """How often a shuffled activity column reached this representation's rho.
-
-    The top counts shuffles whose absolute Spearman reached the real absolute
-    Spearman; the bottom is the number of shuffles. A Spearman IS a Pearson on
-    ranks, and the distance ranks are the same for every shuffle, so the whole
-    null is one matrix product rather than 200 spearmanr calls.
-    """
+def shuffled_correlations(pair_dists, perm_ranks):
+    """Correlations for the saved spread, in the original shuffle order."""
     from scipy.stats import rankdata
     rd = rankdata(pair_dists).astype(np.float64)
     rd -= rd.mean()
@@ -640,10 +648,7 @@ def sac_permutation_p(pair_dists, perm_ranks, sac_rho):
     pn = np.sqrt((P ** 2).sum(axis=1))
     with np.errstate(invalid='ignore', divide='ignore'):
         rhos = (P @ rd) / (pn * dn)
-    rhos = rhos[np.isfinite(rhos)]
-    if rhos.size == 0:
-        return float('nan'), rhos
-    return float(np.mean(np.abs(rhos) >= abs(sac_rho))), rhos
+    return rhos[np.isfinite(rhos)]
 
 
 def compute_sali(D, y, eps=1e-6, is_clf=False):

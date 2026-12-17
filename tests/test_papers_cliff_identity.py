@@ -41,6 +41,7 @@ def test_metric_resume_refuses_different_or_missing_ids(tmp_path, monkeypatch):
 
 def test_metric_validation_checks_counts_and_every_line(tmp_path, monkeypatch):
     from experiments.cliffs import settings as cliff
+    from experiments.decided_grid import decided_models
     monkeypatch.setattr(cliff, 'read', lambda *a: {})
     monkeypatch.setattr(cliff, 'coefficients_for', lambda *a: ['cosine'])
     ids = {task: 'current' for task in plan.CHECKPOINT}
@@ -48,8 +49,11 @@ def test_metric_validation_checks_counts_and_every_line(tmp_path, monkeypatch):
     settings = dict(paper3_smoke=True, paper3=dict(metric_repetitions=1))
     path = tmp_path / 'scores.jsonl'
     for name in ids:
+        models = [m for m in decided_models(name) if m != 'knn']
+        hybrids = ['hybrid_bits', 'hybrid__distance1', 'hybrid__' + models[0],
+                   *('hybrid_counts__' + m for m in models)]
         counts = tmp_path / f'{name}__counts.json'
-        counts.write_text(json.dumps({'0': dict(hybrids=1, single=0), 'reduced_search_ids': ids}))
+        counts.write_text(json.dumps({'0': dict(hybrids=len(hybrids), single=0), 'reduced_search_ids': ids}))
         common = dict(dataset=name, fold=0, hybrid='test', coefficient='cosine', n_features=5,
                       feature_kind='continuous', n_training_molecules=20, metrics_that_raised=None)
         rows = [dict(common, noise_condition=None, noise_level=None, repetition=None, knn_rho=.1,
@@ -58,7 +62,7 @@ def test_metric_validation_checks_counts_and_every_line(tmp_path, monkeypatch):
         rows.extend(dict(common, noise_condition=c, noise_level=1., repetition=0,
                          corrupted_molecules=5, noise_detect_defined=True, noise_detect_auroc=.8,
                          noise_recovery_defined=True, noise_recovery=.6) for c in ('gaussian', 'outliers'))
-        metrics.append_rows(path, rows)
+        metrics.append_rows(path, [dict(row, hybrid=h) for h in hybrids for row in rows])
 
     def verify():
         paper3_results.validate_result(path, 'cross:hybrid_metric_scores', 'hybrid_metric_scores',

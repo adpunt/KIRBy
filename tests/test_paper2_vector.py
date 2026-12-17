@@ -42,15 +42,19 @@ def meta_result(ds, candidates):
     ridge = dict(train_rows_cv_score=.5, heldout_score=.8)
     mean = dict(train_rows_cv_score=.6, heldout_score=.7)
     return dict(dataset=ds, fold=0, result_status='ok', n_outer_folds=5, n_rows=800,
-                metric='rmse', lower_is_better=True, inner_folds=5, candidates=candidates,
+                metric='rmse', lower_is_better=True, inner_folds=5, min_rows=500,
+                top_n_models=5, candidates=candidates,
                 top_models=chosen, models=models, learners_requested=['ridge_a1'],
-                candidate_searches={m: dict(score=.5 + i, recipe=m) for i, m in enumerate(candidates)},
+                candidate_searches={m: dict(score=.5 + i, recipe=m, base_rep='view',
+                                            base_score=len(candidates) - i)
+                                    for i, m in enumerate(candidates)},
                 meta_learners=dict(ridge_a1=ridge, equal_weights=mean),
                 comparison=dict(meta_learner_that_counts=dict(name='ridge_a1', **ridge),
                                 best_model_hybrid=dict(model=chosen[0], **models[chosen[0]]),
                                 plain_average_of_5=mean,
                                 best_model_base_pair=dict(model=candidates[-1],
-                                                          representation='view', heldout_score=1.1)))
+                                                          representation='view', train_folds_score=1,
+                                                          heldout_score=1.1)))
 
 
 def test_c02_metrics():
@@ -76,9 +80,10 @@ def test_mismatched_task_and_fold():
 
 
 def test_meta_needs_all_candidates_and_five_models():
-    cfg = dict(paper2=dict(meta_learners=['ridge_a1']), meta_learner=dict(candidate_models=['svm', 'rf', 'gp', 'dnn', 'xgboost', 'lightgbm'],
-                                  net_sizes=[]))
-    models = cfg['meta_learner']['candidate_models']
+    from experiments.papers.ledger import default_settings
+    cfg = default_settings('unused', None)
+    cfg['paper2']['meta_learners'] = ['ridge_a1']
+    models = cfg['meta_learner']['candidate_models'] + cfg['meta_learner']['net_sizes']
     data = meta_result('logd', models)
     P2.validate(data, 'logd', 'meta_f0', cfg)
     with pytest.raises(ValueError):

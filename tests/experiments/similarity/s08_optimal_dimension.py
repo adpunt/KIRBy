@@ -87,8 +87,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 import time
 import numpy as np
 
-from experiments.similarity.similarity_helpers import _CODE_FAULTS
-from scipy.stats import spearmanr
+from experiments.similarity.similarity_helpers import _CODE_FAULTS, rank_correlation
 
 from experiments._shared import (
     load_data, get_config, create_experiment_parser,
@@ -159,8 +158,7 @@ def _sac_on_pairs(D, y, pi, pj, is_clf):
     pairs, so every space in a fold is scored on the same pairs)."""
     if len(pi) < 3:
         return float('nan')
-    rho, _ = spearmanr(D[pi, pj], _pair_delta(y, pi, pj, is_clf))
-    return float(rho)
+    return rank_correlation(D[pi, pj], _pair_delta(y, pi, pj, is_clf))
 
 
 def _violation(idx, y_tr, y_va, k, median_delta, is_clf):
@@ -258,7 +256,7 @@ def _neighbour_block(A, B, y_tr, y_va, *, axes, pairs, D_full, median_delta,
             row['sac_unweighted'] = _sac_on_pairs(D, y_va, pi, pj, is_clf)
             Df = D_full.get(metric)
             row['dist_corr_with_full'] = (
-                float(spearmanr(D[pi, pj], Df[pi, pj])[0])
+                rank_correlation(D[pi, pj], Df[pi, pj])
                 if Df is not None and len(pi) >= 3 else float('nan'))
             if w is not None:
                 Dw = compute_distance_matrix(B, metric=metric,
@@ -266,7 +264,7 @@ def _neighbour_block(A, B, y_tr, y_va, *, axes, pairs, D_full, median_delta,
                                              standardize=False)
                 row['sac_weighted'] = _sac_on_pairs(Dw, y_va, pi, pj, is_clf)
                 row['dist_corr_with_full_weighted'] = (
-                    float(spearmanr(Dw[pi, pj], Df[pi, pj])[0])
+                    rank_correlation(Dw[pi, pj], Df[pi, pj])
                     if Df is not None and len(pi) >= 3 else float('nan'))
         except Exception as e:
             row['distance_error'] = f'{type(e).__name__}: {e}'

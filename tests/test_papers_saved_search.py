@@ -136,7 +136,7 @@ def test_pretraining_worker_uses_the_verified_fold_and_keeps_the_search(
     current = ledger.PapersLedger(tmp_path)
     current.state = dict(kind='papers', rows=plan.build_rows([ds]))
     row = current.row(ds)
-    for name in ('reps', 'search_' + plan.REPS_EXCLUDED_SEARCH):
+    for name in ('reps', 'search_pruned', plan.FULL_CHECK_STEP, 'search_' + plan.REPS_EXCLUDED_SEARCH):
         previous = current.stage_of(row, name)
         previous['status'] = 'done'
         for unit in previous['units'].values():

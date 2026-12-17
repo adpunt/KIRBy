@@ -114,9 +114,15 @@ def _finite(x):
 def _recovery(score, expected, models):
     _require(score.get('recovery_settings') == expected, 'Wrong recovery settings')
     seen = set()
+    measurements = set()
     for entry in score['recovery_percent']:
         _require(not entry.get('refused') and _finite(entry.get('clean')),
                  'Missing cleanup recovery score')
+        key = tuple(entry[k] for k in ('model', 'inner_fold', 'outlier_detection_method',
+                                       'label_handling_method', 'label_handling_setting',
+                                       'neighbour_setting'))
+        _require(key not in measurements, f'Duplicate recovery measurement for {key}')
+        measurements.add(key)
         for k in ('damaged', 'cleaned', 'cliff_put_back'):
             # The percentage is undefined near the clean score.
             percent = entry['recovery_percent'][k]
@@ -129,6 +135,7 @@ def _recovery(score, expected, models):
 
 def _metrics(path, settings, reduced_search_ids=None):
     from experiments.cliffs import settings as cliff
+    from experiments.decided_grid import decided_models
     from experiments.papers.plan import COMPARISONS
 
     options = settings['paper3']
@@ -142,10 +149,8 @@ def _metrics(path, settings, reduced_search_ids=None):
     stored = cliff.read(options.get('cliff_settings'))
     recovery = {k: stored.get(k) for k in ('outlier_detection_methods', 'label_handling_methods',
                                           'recovery_inner_folds')}
-    models = {}
-    if all(recovery.values()):
-        from experiments.decided_grid import decided_models
-        models = {ds: set(decided_models(ds, 'general')) - {'knn'} for ds in datasets}
+    models = {ds: [m for m in decided_models(ds, 'general') if m != 'knn'] for ds in datasets}
+    include_recovery = all(recovery.values())
     # hybrid_metric_scores.main uses these two conditions at level 1 for the worker.
     required = {(None, None, None)} | set(product(('gaussian', 'outliers'), (1.,), range(repetitions)))
     seen = defaultdict(set)
@@ -184,12 +189,17 @@ def _metrics(path, settings, reduced_search_ids=None):
             _require(0 <= s['corrupted_molecules'] <= n
                      and s['noise_detect_defined'] is (3 <= s['corrupted_molecules'] < n),
                      f'Inconsistent corruption count for {key}')
-            if models:
+            if include_recovery:
                 _recovery(s, recovery, models[ds])
         seen[key].add(measurement)
 
     _require(set(candidates) == expected, f'missing scores for {sorted(expected - set(candidates))}')
     for ds in datasets:
+        _require(len(set(models[ds])) >= 2, f'Missing downstream models for {ds}')
+        # Paper 3 requires each of the five hybrids, even if the recorded
+        # count agrees with an incomplete set of scores.
+        required_hybrids = {'hybrid_bits', 'hybrid__distance1', 'hybrid__' + models[ds][0],
+                            *('hybrid_counts__' + m for m in models[ds])}
         refused = path.with_name(f'{ds}__refused.json')
         _require(not refused.exists() or not json.loads(refused.read_text()), f'Refusals in {refused}')
         counts_path = path.with_name(f'{ds}__counts.json')
@@ -202,6 +212,8 @@ def _metrics(path, settings, reduced_search_ids=None):
         total = (sum(sizes[ds, f] for f in folds) // (len(folds) - 1) if len(folds) > 1 else None)
         for f in folds:
             descs = candidates[ds, f]
+            missing = required_hybrids - {name for name, desc in descs.items() if not desc[0]}
+            _require(not missing, f'missing scores for {ds} fold {f} {sorted(missing)}')
             n_single = sum(d[0] for d in descs.values())
             _require(n_single < len(descs) and counts[str(f)] == {
                 'hybrids': len(descs) - n_single, 'single': n_single}, f'Candidate count mismatch for {ds} fold {f}')

@@ -21,19 +21,24 @@ def validate(path, key, data, *, smoke=True, name='synthetic', **options):
 
 @pytest.fixture
 def metrics(tmp_path):
+    from experiments.decided_grid import decided_models
     cfg = tmp_path / 'settings.json'
     cfg.write_text(json.dumps(dict(coefficients=['cosine', 'tanimoto'])))
     path = tmp_path / 'scores.jsonl'
     records = []
     for ds in CHECKPOINT:
+        models = [m for m in decided_models(ds) if m != 'knn']
+        hybrids = ['hybrid_bits', 'hybrid__distance1', 'hybrid__' + models[0],
+                   *('hybrid_counts__' + m for m in models)]
         path.with_name(ds + '__counts.json').write_text(json.dumps({
-            str(f): dict(hybrids=1, single=1) for f in range(5)}))
-        for fold, name in product(range(5), ['hybrid', 'ecfp4']):
+            str(f): dict(hybrids=len(hybrids), single=1) for f in range(5)}))
+        for fold, name in product(range(5), [*hybrids, 'ecfp4']):
             single = name == 'ecfp4'
-            for coef in ['cosine', 'tanimoto'] if single else ['cosine']:
+            binary = single or name == 'hybrid_bits'
+            for coef in ['cosine', 'tanimoto'] if binary else ['cosine']:
                 common = dict(dataset=ds, fold=fold, hybrid=name, provenance_space=name,
                               n_features=4, coefficient=coef, n_training_molecules=80,
-                              feature_kind='binary' if single else 'continuous',
+                              feature_kind='binary' if binary else 'continuous',
                               metrics_that_raised=None, provenance_single=single)
                 records.append(dict(common, noise_condition=None, noise_level=None,
                                     repetition=None, knn_rho=.4, knn_neg_rmse=-1., modi=.4,

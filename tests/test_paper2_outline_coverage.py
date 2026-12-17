@@ -40,18 +40,23 @@ def test_c02_extra_scores_and_undefined_mutation_groups(ds):
 
 
 def test_c04_requires_joined_scores_and_every_permutation():
+    from experiments.complexity.complexity_helpers import DATASET_REPS
+    from experiments.decided_grid import decided_search
+    methods = decided_search('logd')['importance_methods']
     sim = dict(unweighted_dataset_metric_per_fold=[1.] * 5,
                weighted_dataset_metric_per_fold=[.8] * 5,
                shuffled_dataset_metric_per_shuffle_per_fold=[[.9] * 5 for _ in range(3)])
     result = dict(dataset='logd', paper2_joined_views=True,
+                  representations=sorted(DATASET_REPS['logd']['general']),
+                  aug_condition='none', n_outer_folds=5, selection_scope='fold_train_rows',
                   metric_name='r2', lower_is_better=False,
                   dataset_metric_name='rmse', dataset_lower_is_better=True,
                   per_fold=[dict(fold=i) for i in range(5)],
-                  importance_methods=['method'], methods={'method': dict(similarity=sim)})
+                  importance_methods=methods, methods={m: dict(similarity=sim) for m in methods})
     paper2.validate(result, 'logd', 'c04', {})
     for name in sim:
         changed = deepcopy(result)
-        changed['methods']['method']['similarity'].pop(name)
+        changed['methods'][methods[0]]['similarity'].pop(name)
         rejected(changed, 'c04')
     sim['shuffled_dataset_metric_per_shuffle_per_fold'][2][3] = None
     rejected(result, 'c04')

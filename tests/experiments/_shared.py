@@ -10407,6 +10407,11 @@ def input_fingerprint(data, config=None):
         reduced_ids = dispatched_ids()
         if reduced_ids:
             fp['reduced_search_ids'] = reduced_ids
+            if os.environ.get('KIRBY_NOISE_HYBRID_ROLES'):
+                from experiments.noise.noise_identity import worker_inputs
+                # The structure index is saved before the individual experiment's
+                # config is available. noise_outer_folds uses the worker's folds.
+                fp.update(worker_inputs())
     # The pairwise distance every neighbour, cliff, applicability-domain,
     # noise-score and retrieval quantity is computed under. Without it, a run
     # under a second coefficient reads the first coefficient's file, sees no
@@ -10425,7 +10430,10 @@ def input_fingerprint(data, config=None):
         # one-fold screen, 2026-10-06). A 5-fold promotion must not read the
         # one-fold file back as finished.
         if config.get('only_folds') is not None:
-            fp['only_folds'] = sorted(int(f) for f in config['only_folds'])
+            selected = sorted(int(f) for f in config['only_folds'])
+            if 'only_folds' in fp and fp['only_folds'] != selected:
+                raise ValueError('The noise folds differ from the worker request')
+            fp['only_folds'] = selected
         # The metric the stored scores are IN. Without it, a dataset whose
         # registry metric moves -- r2 to rmse, auc to mcc -- keeps its finished
         # result files, the resume finds nothing changed, and the run reports
@@ -10470,6 +10478,10 @@ def fingerprint_mismatch(stored, current):
         return None  # nothing to compare against; leave the file alone
     if stored.get('reduced_search_ids') != current.get('reduced_search_ids'):
         return 'the reduced search settings changed'
+    if current.get('reduced_search_ids'):
+        for key in ('only_folds', 'noise_hybrid_roles'):
+            if stored.get(key) != current.get(key):
+                return f'{key} changed: {stored.get(key)!r} -> {current.get(key)!r}'
     for key in ('n_samples', 'labels_hash', 'groups_hash', 'n_groups',
                 'n_splits', 'distance_metric', 'metric', 'task_type',
                 'noise_grid'):

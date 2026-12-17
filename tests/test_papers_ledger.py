@@ -408,9 +408,35 @@ def test_opening_paper2_runs_the_others_and_holds_it_until_named(env, monkeypatc
     from _papers_search_fixture import write_scores
     for i in range(5):
         write_scores(L.root, 'herg_ki', 'pruned', i, winners=True)
-    assert L.unit_hold_reason(r, s, 'meta_f0') is None
+    assert 'waiting for c02' in L.unit_hold_reason(r, s, 'meta_f0')
     assert 'c02' in L.runnable_units(r, s)
+    assert not set(META_KEYS) & set(L.runnable_units(r, s))
+    s['units']['c02']['status'] = 'ok'
+    path = P.result_file(L.root, 'paper2', 'herg_ki', 'c02')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    assert 'Cannot verify c02' in L.unit_hold_reason(r, s, 'meta_f0')
+    from test_paper2_vector import c02
+    check = c02('herg_ki')
+    path.write_text(json.dumps(check))
+    assert 'sample count' in L.unit_hold_reason(r, s, 'meta_f0')
+    for fold in check['per_fold']:
+        fold.update(n_train=1000, n_val=250)
+    check['per_fold'][0].update(n_train=1001, n_val=249)
+    check['per_fold'][1].update(n_train=999, n_val=251)
+    path.write_text(json.dumps(check))
+    assert 'gp accepts at most 1000 training samples' in L.unit_hold_reason(r, s, 'meta_f0')
+    assert 'meta_f0' not in L.runnable_units(r, s)
+    assert 'meta_f1' in L.runnable_units(r, s)
+    assert 'meta_f2' in L.runnable_units(r, s)
+    for fold in check['per_fold']:
+        fold.update(n_train=1000, n_val=250)
+    path.write_text(json.dumps(check))
+    assert L.unit_hold_reason(r, s, 'meta_f0') is None
     assert 'meta_f0' in L.runnable_units(r, s)
+    path.write_text(json.dumps(c02('logd')))
+    assert 'Cannot verify c02' in L.unit_hold_reason(r, s, 'meta_f0')
+    assert not set(META_KEYS) & set(L.runnable_units(r, s))
+    assert not any(s['units'][key]['attempts'] for key in META_KEYS)
     other = L.state['rows']['logd']
     assert 'not named' in L.unit_hold_reason(other, stage(L, 'logd', 'paper2'), 'meta_f0')
 
@@ -419,15 +445,30 @@ def test_meta_learner_command_carries_every_setting(env):
     from experiments.papers import worker as W
     L = make(env)
     _ready_for_paper2(L)
+    args = ('herg_ki', L.row('herg_ki'), 'paper2', 'meta_f2', L.root)
+    before = sorted((L.root / P.META_DIR).glob('*'))
+    with pytest.raises(ValueError, match='not named'):
+        W.command_for(*args)
+    argv, variables, _ = W.command_for(*args, verify_only=True)
+    assert 'KIRBY_PAPERS_EXTRA_SEARCH' in variables
+    assert 'meta_learner_own_hybrids.py' in argv[2]
+    assert L.settings()['meta_learner']['datasets'] == []
+    assert sorted((L.root / P.META_DIR).glob('*')) == before
     set_meta(L, net_sizes=['dnn_small'], datasets=['herg_ki'])
+    with pytest.raises(ValueError, match='net_sizes'):
+        W.command_for(*args, verify_only=True)
     set_field(L, paper2=dict(L.settings()['paper2'], meta_learners=['ridge_a1']))
+    assert 'net_sizes' in PL.meta_learner_hold(L.settings(), 'herg_ki')
+    with pytest.raises(ValueError, match='net_sizes'):
+        W.command_for('herg_ki', L.state['rows']['herg_ki'], 'paper2', 'meta_f2', L.root)
+    set_meta(L, net_sizes=['dnn_small', 'dnn_wide'])
     argv, e, out = W.command_for('herg_ki', L.state['rows']['herg_ki'], 'paper2',
                                  'meta_f2', L.root)
     assert argv[1:3] == ['-u', str(HERE / 'experiments' / 'papers' / 'meta_learner_own_hybrids.py')]
     assert argv[argv.index('--fold') + 1] == '2'
     assert argv[argv.index('--inner-folds') + 1] == '5'
     assert argv[argv.index('--min-rows') + 1] == '500'
-    assert argv[argv.index('--candidates') + 1].endswith('ngboost,dnn_small')
+    assert argv[argv.index('--candidates') + 1].endswith('ngboost,dnn_small,dnn_wide')
     assert json.loads(e['KIRBY_PAPER2_META_LEARNERS']) == ['ridge_a1']
     assert e['KIRBY_SEARCH_SPACE'] == 'full'
     assert e['KIRBY_CACHE_DIR'].endswith('_pruned')
@@ -1204,7 +1245,8 @@ def test_paper3_checkpoint_and_smoke(env):
         identity = smoke.reduced_search_ids(ds)[ds]
         for k, u in stage(smoke, ds, 'paper3')['units'].items():
             if k.split('__')[0] in P.PAPER3_FULL_GRID_NOISE:
-                u.update(verified_fold0=True, reduced_search_id=identity)
+                u.update(verified_fold0=True, reduced_search_id=identity,
+                         noise_hybrid_roles=PL.hybrid_roles(ds, {}))
     assert smoke.checkpoint_ready()
     changed = stage(smoke, ds, 'paper3')['units']['n44__gaussian']
     changed['reduced_search_id'] = 'old'
@@ -1218,7 +1260,8 @@ def test_reverified_pruned_fold_restores_only_the_same_noise_checkpoint(env, mon
     ledger = make(env, ('logd',))
     first = stage(ledger, 'logd', 'paper3')['units']
     for key in P.noise_rest_units('logd'):
-        first[key].update(status='ok', verified_fold0=True, reduced_search_id='original')
+        first[key].update(status='ok', verified_fold0=True, reduced_search_id='original',
+                          noise_hybrid_roles=PL.hybrid_roles('logd', {}))
     close_step(ledger, 'logd', 'search_pruned')
     work = stage(ledger, 'logd', 'search_pruned')['units']['search_f0']
     ids = {'logd': 'original'}
@@ -1255,6 +1298,7 @@ def test_fold0_review_keeps_settings_and_uses_top_untreated():
 
 
 def test_comparison_refuses_incomplete_outputs(env, monkeypatch):
+    from experiments.decided_grid import decided_models
     L = make(env, P.CHECKPOINT)
     name = 'cross:hybrid_metric_scores'
     exp = 'hybrid_metric_scores'
@@ -1268,25 +1312,33 @@ def test_comparison_refuses_incomplete_outputs(env, monkeypatch):
     output.parent.mkdir()
     records = []
     for ds in P.CHECKPOINT:
+        models = [m for m in decided_models(ds) if m != 'knn']
+        hybrids = ['hybrid_bits', 'hybrid__distance1', 'hybrid__' + models[0],
+                   *('hybrid_counts__' + m for m in models)]
+        assert len(hybrids) == 5
         output.with_name(ds + '__counts.json').write_text(json.dumps(
-            {'reduced_search_ids': ids, **{str(i): dict(hybrids=1, single=0) for i in range(5)}}))
+            {'reduced_search_ids': ids, **{str(i): dict(hybrids=5, single=0) for i in range(5)}}))
         for i in range(5):
             base = dict(dataset=ds, fold=i, hybrid='hybrid', coefficient='cosine', reduced_search_ids=ids,
                         n_training_molecules=80, n_features=4, feature_kind='continuous',
                         metrics_that_raised=None, provenance_single=False)
-            records.append(dict(base, noise_condition=None, noise_level=None, repetition=None,
-                                knn_rho=.5, knn_neg_rmse=-1., modi=.5, patterson=-1.,
-                                cliff_auroc=.7, n_cliffs=8, violation_neg=-.2, bedroc=.8,
-                                diag_ecfp_agreement=.6))
+            scores = [dict(base, noise_condition=None, noise_level=None, repetition=None,
+                           knn_rho=.5, knn_neg_rmse=-1., modi=.5, patterson=-1.,
+                           cliff_auroc=.7, n_cliffs=8, violation_neg=-.2, bedroc=.8,
+                           diag_ecfp_agreement=.6)]
             for condition in ('gaussian', 'outliers'):
                 full = condition == 'gaussian'
-                records.append(dict(base, noise_condition=condition, noise_level=1., repetition=0,
+                scores.append(dict(base, noise_condition=condition, noise_level=1., repetition=0,
                                     noise_detect_auroc=float('nan') if full else .7,
                                     noise_detect_defined=not full, corrupted_molecules=80 if full else 4,
                                     noise_recovery=.2, noise_recovery_defined=True))
+            records.extend(dict(s, hybrid=h) for h in hybrids for s in scores)
+    changed = [dict(s, hybrid='hybrid_similarity') if s['hybrid'] == 'hybrid_bits' else s
+               for s in records]
     with L.locked():
         work = stage(L, name, 'paper3')['units'][exp]
-        for subset, expected in [(records[:1], 'failed'), (records[:-1], 'failed'), (records, 'ok')]:
+        for subset, expected in [(records[:1], 'failed'), (records[:-1], 'failed'),
+                                 (changed, 'failed'), (records, 'ok')]:
             output.write_text(''.join(json.dumps(s) + '\n' for s in subset))
             L.finish_unit(name, 'paper3', exp, 'ok')
             assert work['status'] == expected, work['error']
@@ -1463,7 +1515,7 @@ def test_smoke_structure_index_reads_child_layout(env):
 def test_reduced_waits_for_clean_pruned_folds(env, monkeypatch):
     from experiments.papers.worker import command_for
     L = make(env)
-    roles = {'hybrid_bits': 'both'}
+    roles = dict(PL.hybrid_roles('logd', {}), hybrid_bits='both')
     set_field(L, experiments_search='pruned', paper3={'hybrid_roles': roles})
     L.settings()
     row = L.row('logd')

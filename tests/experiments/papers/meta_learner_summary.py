@@ -5,10 +5,11 @@
 
 One line per dataset and outer fold, test score in the dataset's own metric. c11
 uses the same outer folds and seed. Its columns are ensemble_s1_auto per recorded
-model and ensemble_s2_auto; blank means c11 has not run on that dataset.
+model and ensemble_s2_auto. The c11_status column identifies pending comparisons.
 """
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -20,19 +21,78 @@ for p in (REPO / 'src', TESTS, TESTS / 'experiments'):
         sys.path.insert(0, str(p))
 
 
-def c11_fold_scores(run_root, dataset, fold):
+def _finite(value):
+    return type(value) in (float, int) and math.isfinite(value)
+
+
+def verify_base_pair(searches, pair, lower):
+    """Check the best base view over every model, including models outside the five."""
+    if not searches or type(lower) is not bool:
+        raise ValueError('Missing base view searches or metric direction')
+    ranked = []
+    for model, entry in searches.items():
+        rep, score = entry.get('base_rep'), entry.get('base_score')
+        if not isinstance(rep, str) or not rep.strip() or not _finite(score):
+            raise ValueError(f'Missing base view or training score for {model}')
+        ranked.append((score if lower else -score, model, rep))
+    _, model, rep = min(ranked)
+    if (pair.get('model') != model or pair.get('representation') != rep
+            or not _finite(pair.get('train_folds_score'))
+            or pair['train_folds_score'] != searches[model]['base_score']):
+        raise ValueError('Best model and base view disagree with the training scores')
+
+
+def _same_fold(meta, data, fold):
+    """Both writers use the same grouped splitter, sample order and seed."""
+    row = data['per_fold'][fold]
+    namespace = f"ocv{meta.get('n_outer_folds')}f{fold}s{meta.get('seed')}"
+    if (meta.get('fold') != fold or meta.get('dataset') != data.get('dataset')
+            or meta.get('cache_namespace') != namespace):
+        raise ValueError(f'Inconsistent c11 task, fold or seed on fold {fold}')
+    for source, keys in (
+            (data, {'metric_name': 'metric', 'lower_is_better': 'lower_is_better',
+                    'n_outer_folds': 'n_outer_folds'}),
+            (row, {'n_train': 'n_train', 'n_val': 'n_heldout', 'metric': 'metric',
+                   'lower_is_better': 'lower_is_better', 'cache_namespace': 'cache_namespace'})):
+        for key, expected in keys.items():
+            if meta.get(expected) is None or source.get(key) != meta[expected]:
+                raise ValueError(f'Inconsistent c11 {key} on fold {fold}')
+    left, right = meta.get('input_fingerprint') or {}, data.get('input_fingerprint') or {}
+    for key in ('labels_hash', 'groups_hash', 'n_samples', 'n_splits'):
+        if left.get(key) is None or left[key] != right.get(key):
+            raise ValueError(f'Inconsistent c11 {key} on fold {fold}')
+    if (left['n_samples'] != meta['n_train'] + meta['n_heldout']
+            or left['n_splits'] != meta['n_outer_folds']):
+        raise ValueError(f'Inconsistent sample or fold counts for c11 on fold {fold}')
+    if 'reduced_search_id' in data and data['reduced_search_id'] != meta.get('reduced_search_id'):
+        raise ValueError(f'Different reduced searches for c11 on fold {fold}')
+
+
+def c11_fold_scores(run_root, dataset, fold, *, meta=None, settings=None):
     """{column name: score on this fold} from c11's result file."""
     files = sorted((Path(run_root) / 'complexity').glob(f'c11_*/{dataset}.json'))
     if not files:
+        if settings is not None:
+            raise ValueError(f'Missing c11 result for {dataset}')
         return {}
     out = {}
     if len(files) != 1:
         raise ValueError(f'Ambiguous c11 files for {dataset}')
     data = json.loads(files[0].read_text())
-    if data.get('dataset', dataset) != dataset or data.get('result_status', 'ok') != 'ok':
+    if (data.get('dataset', dataset) != dataset or data.get('prediction_task', dataset) != dataset
+            or data.get('result_status', 'ok') != 'ok' or data.get('skipped')):
         raise ValueError(f'Expected c11 results for {dataset}')
-    if data.get('per_fold') and data['per_fold'][fold]['fold'] != fold:
+    if settings is not None:
+        from experiments.papers import paper2
+        paper2.validate(data, dataset, 'c11', settings)
+    records = data.get('per_fold') or []
+    if (type(fold) is not int or fold < 0
+            or records and (fold >= len(records) or records[fold].get('fold') != fold)):
         raise ValueError(f'Expected fold {fold} for {dataset}')
+    if meta is not None and (settings is not None or 'candidate_searches' in meta):
+        if not records or data.get('dataset') != dataset:
+            raise ValueError(f'Missing c11 task or fold for {dataset}')
+        _same_fold(meta, data, fold)
     for r in data.get('results') or []:
         if r.get('method') == 'ensemble_s1_auto':
             name = f"ensemble_{r.get('model')}"
@@ -41,16 +101,41 @@ def c11_fold_scores(run_root, dataset, fold):
         else:
             continue
         scores = r.get('fold_scores') or []
-        if fold < len(scores):
-            out[name] = scores[fold]
+        if name in out or fold >= len(scores) or not _finite(scores[fold]):
+            raise ValueError(f'Expected one c11 score for {name} on {dataset} fold {fold}')
+        out[name] = scores[fold]
+    if not out:
+        raise ValueError(f'Missing c11 scores for {dataset} fold {fold}')
     return out
 
 
 def table(run_root):
     """[row dict] for every finished unit, one per dataset and outer fold."""
+    root = Path(run_root)
+    settings = None
+    if (root / 'ledger.json').exists() or (root / 'RUN_SETTINGS.json').exists():
+        from experiments.papers import paper2, plan
+        settings = json.loads((root / 'RUN_SETTINGS.json').read_text())
+        state = json.loads((root / 'ledger.json').read_text())
+        units = {ds: stage['units'] for ds in plan.PAPER2_DATASETS
+                 for stage in state['rows'].get(ds, {}).get('stages', [])
+                 if stage['name'] == 'paper2'}
+        paths = {plan.result_file(root, 'paper2', ds, key): (ds, key)
+                 for ds, tasks in units.items() for key, unit in tasks.items()
+                 if plan.META_UNIT_RE.fullmatch(key) and unit['status'] == 'ok'}
+    else:
+        # Earlier standalone comparisons have no ledger status.
+        paths = dict.fromkeys((root / 'meta_learner').glob('*__meta_f*.json'))
     rows = []
-    for f in sorted((Path(run_root) / 'meta_learner').glob('*__meta_f*.json')):
+    for f in sorted(paths):
         d = json.loads(f.read_text())
+        c11_status = None
+        if settings is not None:
+            ds, key = paths[f]
+            if d.get('result_status') != 'ok':
+                raise ValueError(f'Expected a completed result in {f}')
+            paper2.validate(d, ds, key, settings)
+            c11_status = units[ds].get('c11', {}).get('status', 'absent')
         if d.get('result_status') != 'ok':
             continue
         if f.name != f"{d['dataset']}__meta_f{d['fold']}.json":
@@ -60,6 +145,11 @@ def table(run_root):
         c = d['comparison']
         counts = c['meta_learner_that_counts'] or {}
         pair = c['best_model_base_pair'] or {}
+        if 'candidate_searches' in d:
+            verify_base_pair(d['candidate_searches'], pair, d.get('lower_is_better'))
+        ensemble = {}
+        if c11_status in (None, 'ok'):
+            ensemble = c11_fold_scores(root, d['dataset'], d['fold'], meta=d, settings=settings)
         rows.append({
             'dataset': d['dataset'], 'fold': d['fold'], 'metric': d['metric'],
             'meta_learner': counts.get('name'),
@@ -67,9 +157,12 @@ def table(run_root):
             'best_model_hybrid': c['best_model_hybrid']['heldout_score'],
             'plain_average_of_5': (c['plain_average_of_5'] or {}).get('heldout_score'),
             'best_model_base_pair': pair.get('heldout_score'),
+            'base_model': pair.get('model'), 'base_view': pair.get('representation'),
+            'base_training_score': pair.get('train_folds_score'),
             **{f"score_{name}": scores.get('heldout_score')
                for name, scores in d.get('meta_learners', {}).items()},
-            **c11_fold_scores(run_root, d['dataset'], d['fold']),
+            'c11_status': c11_status or ('saved' if ensemble else 'absent'),
+            **ensemble,
         })
     return rows
 

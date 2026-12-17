@@ -1,0 +1,108 @@
+"""The selected variant cleanups need verified standard cleanups on the same folds."""
+import json
+
+import pytest
+
+from experiments.papers import plan as P, worker
+from experiments.noise.noise_identity import hybrid_roles
+from test_papers_ledger import env, make, set_field, stage
+
+
+@pytest.fixture
+def selected(env, monkeypatch):
+    current = make(env, P.CHECKPOINT)
+    choices = env / 'variants.json'
+    choices.write_text(json.dumps(dict(cliff_definitions='all', results=[
+        dict(method='neighbor_residual/remove', dataset='logd', condition='gaussian')])))
+    set_field(current, reduced_search_cutoff=.1, experiments_search='pruned',
+              paper3=dict(variant_cleanups=str(choices)))
+    with current.locked():
+        current.extend(P.CHECKPOINT)
+    key, = P.cleanup_requests('logd', current.settings())
+    monkeypatch.setattr(current, 'reduced_search_ids', lambda ds: {ds: 'current-' + ds})
+    for ds in P.CHECKPOINT:
+        units = stage(current, ds, 'paper3')['units']
+        for name in P._paper3_noise_units(ds, ('n44',)):
+            units[name].update(status='ok', verified_fold0=True, reduced_search_id='current-' + ds,
+                               noise_hybrid_roles=hybrid_roles(ds, {}))
+    return current, key
+
+
+@pytest.mark.parametrize('change', [dict(status='pending'), dict(verified_fold0=False),
+                                    dict(reduced_search_id=None), dict(reduced_search_id='old'),
+                                    dict(noise_hybrid_roles={})])
+def test_variant_waits_for_standard_cleanups_on_every_representative_task(selected, change):
+    current, key = selected
+    row, step = current.row('logd'), stage(current, 'logd', 'paper3')
+    assert current._verified_first_folds(('n44',))
+    assert not current.checkpoint_ready()
+    assert current.unit_hold_reason(row, step, key, clean_checked=True) is None
+    other = P.CHECKPOINT[0]
+    name = next(iter(P._paper3_noise_units(other, ('n44',))))
+    stage(current, other, 'paper3')['units'][name].update(change)
+    assert not current._verified_first_folds(('n44',))
+    assert 'standard cleanup' in current.unit_hold_reason(row, step, key, clean_checked=True)
+
+
+def test_later_variant_requires_current_first_and_later_standard_scores(selected):
+    current, key = selected
+    row, step = current.row('logd'), stage(current, 'logd', P.NOISE_REST_STEP)
+    first = stage(current, 'logd', 'paper3')['units'][key]
+    first.update(status='ok', verified_fold0=True, reduced_search_id='current-logd',
+                 noise_hybrid_roles=hybrid_roles('logd', {}))
+    standard = step['units']['n44__gaussian']
+    standard.update(status='ok', reduced_search_id='old', noise_hybrid_roles=hybrid_roles('logd', {}))
+    assert 'representative' in current.unit_hold_reason(row, step, key, clean_checked=True)
+    options = dict(clean_checked=True, later_id='current-logd')
+    assert 'standard cleanup' in current.unit_hold_reason(row, step, key, **options)
+    standard['reduced_search_id'] = 'current-logd'
+    assert current.unit_hold_reason(row, step, key, **options) is None
+    standard['noise_hybrid_roles']['hybrid_bits'] = 'both'
+    assert 'hybrid roles' in current.unit_hold_reason(row, step, key, **options)
+    standard['noise_hybrid_roles'] = hybrid_roles('logd', {})
+    first['noise_hybrid_roles']['hybrid_bits'] = 'both'
+    assert 'fold 0 with the current hybrid roles' in current.unit_hold_reason(row, step, key, **options)
+    first['noise_hybrid_roles'] = hybrid_roles('logd', {})
+    first['reduced_search_id'] = 'old'
+    assert 'fold 0' in current.unit_hold_reason(row, step, key, **options)
+
+
+def test_later_standard_finish_records_and_invalidates_search(selected, monkeypatch):
+    current, _ = selected
+    key, step = 'n44__gaussian', P.NOISE_REST_STEP
+    result = P.result_file(current.root, step, 'logd', key)
+    result.parent.mkdir(parents=True, exist_ok=True)
+    result.write_text('{}')
+    monkeypatch.setattr(current, 'read_result', lambda *a: dict(
+        input_fingerprint=dict(reduced_search_ids={'logd': 'current-logd'},
+                               noise_hybrid_roles=hybrid_roles('logd', {}))))
+    current.finish_unit('logd', step, key, 'ok')
+    standard = stage(current, 'logd', step)['units'][key]
+    assert standard['reduced_search_id'] == 'current-logd'
+    assert standard['noise_hybrid_roles'] == hybrid_roles('logd', {})
+    current.finish_unit('logd', step, key, 'failed')
+    assert 'reduced_search_id' not in standard
+    assert 'noise_hybrid_roles' not in standard
+
+
+@pytest.mark.parametrize('step,folds', [('paper3', '0'), (P.NOISE_REST_STEP, '1,2,3,4')])
+def test_worker_checks_variant_output_before_taking_the_ledger_lock(selected, monkeypatch, step, folds):
+    current, key = selected
+    monkeypatch.setenv('KIRBY_NOISE_ONLY_FOLDS', '3')
+    monkeypatch.setenv('KIRBY_SIMILARITY_SETTINGS', 'old')
+    monkeypatch.setenv('KIRBY_NOISE_PROMOTE', 'n45')
+    _, variables, _ = worker.command_for('logd', current.row('logd'), step, key, current.root)
+    assert variables['KIRBY_NOISE_ONLY_FOLDS'] == folds
+    assert variables['KIRBY_NOISE_PROMOTE'] == 'n44'
+    assert 'KIRBY_SIMILARITY_SETTINGS' not in variables
+    _, variables, _ = worker.command_for('logd', current.row('logd'), 'paper3', 's01', current.root)
+    assert not {'KIRBY_NOISE_ONLY_FOLDS', 'KIRBY_NOISE_PROMOTE',
+                'KIRBY_SIMILARITY_SETTINGS'}.intersection(variables)
+    called = []
+    def check(self, *args):
+        called.append(args)
+        raise ValueError('incomplete variant output')
+    monkeypatch.setattr(worker.PapersLedger, 'read_result', check)
+    with pytest.raises(ValueError, match='incomplete variant'):
+        worker.verify_search(current.root, 'logd', step, key, None)
+    assert called == [(P.result_file(current.root, step, 'logd', key), 'logd', step, key)]

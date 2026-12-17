@@ -18,6 +18,61 @@ def dispatch(monkeypatch, value='first', dataset='toy'):
                        json.dumps(dict(datasets=[dataset], records={dataset: value})))
 
 
+@pytest.mark.parametrize('different', ['only_folds', 'noise_hybrid_roles'])
+def test_interrupted_or_complete_scores_must_match_folds_and_hybrids(tmp_path, monkeypatch, different):
+    from experiments import _shared
+    dispatch(monkeypatch, dataset='logd')
+    ids = {'logd': 'first'}
+    roles = identity.hybrid_roles('logd', {})
+    monkeypatch.setenv('KIRBY_NOISE_ONLY_FOLDS', '0')
+    monkeypatch.setenv('KIRBY_NOISE_HYBRID_ROLES', json.dumps(roles))
+    data = {'labels': [0, 1]}
+    # The n46 index starts with the outer config, before a condition receives only_folds.
+    original = _shared.input_fingerprint(data, {'n_splits': 5})
+    assert original['only_folds'] == [0] and original['noise_hybrid_roles'] == roles
+    assert original == _shared.input_fingerprint(data, dict(n_splits=5, only_folds=[0]))
+    with pytest.raises(ValueError, match='noise folds'):
+        _shared.input_fingerprint(data, dict(n_splits=5, only_folds=[2]))
+    summary = tmp_path / 'logd__gaussian.json'
+    summary.write_text(json.dumps(dict(input_fingerprint=original)))
+    partial = tmp_path / 'logd.jsonl'
+    identity.bind_scores(partial, ids)
+    partial.write_text('saved scores')
+    identity.guard_summary(summary, ids)
+    identity.bind_scores(partial, ids)
+    marker = identity._marker(partial).read_bytes()
+    if different == 'only_folds':
+        monkeypatch.setenv('KIRBY_NOISE_ONLY_FOLDS', '1,2,3,4')
+    else:
+        monkeypatch.setenv('KIRBY_NOISE_HYBRID_ROLES', json.dumps(dict(roles, hybrid_bits='both')))
+    current = _shared.input_fingerprint(data, dict(n_splits=5))
+    legacy = dict(original)
+    del legacy[different]
+    for prior in (original, legacy):
+        assert different in _shared.fingerprint_mismatch(prior, current)
+        assert different in _shared.fingerprint_mismatch(current, prior)
+        summary.write_text(json.dumps(dict(input_fingerprint=prior)))
+        with pytest.raises(ValueError, match=different):
+            identity.guard_summary(summary, ids)
+    with pytest.raises(ValueError, match='folds or hybrid roles'):
+        identity.bind_scores(partial, ids)
+    assert partial.read_text() == 'saved scores'
+    assert identity._marker(partial).read_bytes() == marker
+
+
+@pytest.mark.parametrize('dataset', ['logd', 'chembl_qsar_fxa', 'chembl_qsar_mpro'])
+def test_every_recorded_model_needs_a_hybrid_role(dataset):
+    from experiments.decided_grid import decided_models
+    roles = identity.hybrid_roles(dataset, {})
+    assert set(roles) == {'hybrid_bits', *['hybrid_counts__' + m for m in decided_models(dataset)]}
+    assert set(roles.values()) == {'neighbors'}
+    assert identity.hybrid_roles(dataset, {'hybrid_roles': {dataset: roles}}) == roles
+    for bad in (dict(hybrid_bits='both'), dict(roles, hybrid_bits='other'),
+                dict(roles, hybrid_counts__unknown='neighbors')):
+        with pytest.raises(ValueError, match='hybrid roles'):
+            identity.hybrid_roles(dataset, {'hybrid_roles': bad})
+
+
 @pytest.mark.parametrize('exp', ['n43', 'n44', 'n45', 'n46', 'n47'])
 def test_only_matching_rows_can_resume(tmp_path, monkeypatch, exp):
     dispatch(monkeypatch)

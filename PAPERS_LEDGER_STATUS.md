@@ -1,8 +1,13 @@
 # Papers 2 and 3 ledger · 17 December 2026
 
-**Next on ARC** · Read the saved classifier scores and the LogD error log.
+**Next on ARC** · Check the classifier output, the November cache history and current queue estimates.
 Keep the November run, settings, claims, pointer and caches unchanged.
 Use a new folder for the Papers run after the [read-only checks](tests/slurm_scripts/runbook/PAPERS.md#check-the-november-run).
+
+The latest HTC report shows job `9699879` waiting for priority.
+The classifier report found 0 saved folds in the requested folder.
+The LogD error log is still missing.
+No new submission until the server checks pass.
 
 ## Work waiting on server output
 
@@ -25,6 +30,12 @@ The original script in `933a8511` wrote only completed targets.
 Fold files arrived with `e84cf5f5`.
 The absence of fold files alone cannot identify a failure.
 
+The 17 December report on the cliff coefficients records a server installation of `mmpdb` version 2.1.
+The [fragment script](tests/experiments/cliffs/mmpdb_fragment.py) imports `mmpdblib.commandline`.
+The Papers worker still needs a check in the server environment.
+Git tracks the Papers cliff settings file.
+The separate framework experiment uses a different settings file.
+
 The reported fair-share scores were 0.044 for `stat-ecr` and 0.087 for `stat-cadd` on a scale from 0 to 1.
 The reported effective usage under `stat-ecr` was 0.669.
 The [server runbook](tests/slurm_scripts/runbook/SERVER_ENVIRONMENT.md#accounts-and-fair-share) separates billing from access to the project files.
@@ -40,7 +51,9 @@ Use absolute paths from the login prompt and direct file checks with time limits
 | Second model for `nt_promoter_tata` | [October results](scratchpad/precompute_cuts/DECISIONS.md) include LightGBM at 0.7173 MCC, SVM at 0.7104 MCC and DNN at 0.6995 MCC. The [December policy](tests/experiments/dataset_policy.py) excludes SVM. | Searches on one prediction task |
 | First models to test on each new prediction task | [Intake](INTAKE_TAKE2.md) and [ledger checks](tests/experiments/papers/model_sweep.py). No new task has been opened here. | Initial sweep, then selection of 2 models per prediction task |
 | Default models and importance methods for sequence classification and sequence labelling | The default model tests and the [importance method tests](tests/experiments/framework/F44.md) are separate framework experiments. | Future per-series and per-time-step searches |
-| Tasks for the meta-learner with separate hybrids | Selection uses results and runtime. | Corresponding Paper 2 units |
+| Tasks and learners for the meta-learner with separate hybrids | Selection uses verified `c02` results and runtime. | Corresponding Paper 2 units |
+| Regularization settings for `c16` | The [ledger](tests/experiments/papers/paper2.py) waits for the settings for LightGBM, XGBoost, GP and DNN where applicable. | Each affected prediction task |
+| Augmentation in `c21` | [Paper 2](PAPER_2_OUTLINE.md) specifies one strong view and the hybrid. Prediction tasks, the view and the admission methods remain open. | `c21` only |
 | Noise grid cuts | Review fold 0 on hERG Ki, Caco-2, QM9 HLG and LogD. | Selection after the representative results arrive |
 
 ## Search instructions
@@ -56,6 +69,53 @@ Use absolute paths from the login prompt and direct file checks with time limits
 - “start fresh from the thesis results” · Earlier full searches need proof of unchanged settings and inputs before reuse.
 
 ## Queue and checks
+
+### Checks after `bc93549b`
+
+The [Paper 2 checks](tests/experiments/papers/paper2.py) require the requested views and methods for `c04` and the comparisons on every fold for `c11`.
+The meta-learner with separate hybrids waits for verified `c02` scores on the same prediction task.
+The [candidate check](tests/experiments/papers/meta_learner_own_hybrids.py) covers all 9 candidate models.
+The read-only [reduced search check](tests/experiments/papers/verify_reduced.py) checks the worker command before any task is selected.
+An actual fit requires Adelaide's selection.
+The [GP implementation](src/kirby/find_best_hybrid.py) excludes training sets above 1,000 samples.
+The [SVM implementation](src/kirby/find_best_hybrid.py) excludes training sets above 10,000 samples.
+The [ledger](tests/experiments/papers/paper2.py) checks the actual training count per `c02` fold before a claim.
+An unavailable candidate holds the affected fold with 0 new attempts.
+The prediction tasks for the comparison remain open.
+
+The [augmentation experiment](tests/experiments/complexity/c21_single_rep_augmentation.py) tests every base view unless the experiment receives a specific view.
+The general search excludes augmentation, so the earlier experiment skips the augmented hybrid even with an admission method.
+The [result check](tests/experiments/papers/paper2.py) requires both comparisons.
+The `c21` worker still needs the selected view and a separate check of the augmented hybrid before opening `c21`.
+The cost of each choice remains unmeasured.
+
+The [noise review](tests/experiments/papers/ledger.py) requires 124 verified fold 0 units across 4 representative prediction tasks.
+The [variant cleanups](PAPER_3_NOISE_EXPERIMENTS.md) have a separate prerequisite.
+Every standard cleanup on the 4 representative tasks must pass on fold 0 with the current reduced search.
+The chosen condition also needs the matching standard cleanup on the requested task.
+Folds 1 to 4 stay at the back of the queue after verification.
+The [16 December decision](PAPER3_IMPLEMENTATION/02_her_decisions.md#L151) specifies a reminder when the representative results arrive.
+Later folds can start before Adelaide finishes the review if earlier work runs out.
+The [worker](tests/experiments/noise/noise_identity.py) checks the fold list and hybrid roles on saved summaries and unfinished scores.
+The [similarity calculations](tests/experiments/similarity/similarity_helpers.py) use Spearman correlations with average ranks for ties.
+The baseline preserves the 200 shuffles and the saved spread.
+The [variant cleanup](tests/experiments/noise/n44_detect_and_clean.py) records each cliff definition, molecule count and refusal reason before the first fit using the definition.
+Missing records from earlier attempts hold verification.
+
+The [comparison](tests/experiments/cliffs/hybrid_metric_scores.py) keeps completed measurements during a repeated cleanup recovery calculation.
+Separate conditions and repetitions keep separate scores.
+The [ledger](tests/experiments/papers/paper3_results.py) checks the 5 required hybrids by name on each task and fold.
+An identical successful retry preserves the earlier refusal separately.
+Earlier refusal files without the original settings still need checking before accepting a result.
+
+The isolated copy passed 403 checks, including the read-only check on 195 synthetic pruned folds.
+The shared checkout passed 412 checks with the other search changes present.
+The 2 sets of checks overlap.
+The synthetic GP fits produced 9 convergence warnings.
+The checks leave the experimental settings unchanged.
+The read-only check on ARC still needs all 195 standard pruned folds.
+No server run has verified the changes after `bc93549b`.
+The pending Caco-2 job belongs to the separate search check.
 
 ### ARC report on 17 December
 

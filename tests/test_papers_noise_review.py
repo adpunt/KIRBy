@@ -143,6 +143,8 @@ def test_checkpoint_rechecked_and_review_reads_only_current_scores(tmp_path, mon
     ids = {'logd': 'current'}
     monkeypatch.setattr(papers.PapersLedger, 'reduced_search_ids', lambda self, ds: ids)
     summary['input_fingerprint']['reduced_search_ids'] = dict(ids)
+    roles = papers.hybrid_roles('logd', {})
+    summary['input_fingerprint']['noise_hybrid_roles'] = roles
     path.write_text(json.dumps(summary))
     (tmp_path / 'RUN_SETTINGS.json').write_text('{}')
     ledger = tmp_path / 'ledger.json'
@@ -167,7 +169,15 @@ def test_checkpoint_rechecked_and_review_reads_only_current_scores(tmp_path, mon
         list(review.current_scores(tmp_path))
     sidecar = Path(str(check.score_file(path, summary)) + '.reduced')
     sidecar.write_text(json.dumps(ids))
+    with pytest.raises(ValueError, match='hybrid roles'):
+        list(review.current_scores(tmp_path))
+    sidecar.write_text(json.dumps(dict(reduced_search_ids=ids, only_folds=[0], noise_hybrid_roles=roles)))
     assert len(list(review.current_scores(tmp_path))) == 4
+    (tmp_path / 'RUN_SETTINGS.json').write_text(json.dumps(dict(
+        paper3=dict(hybrid_roles={'logd': dict(roles, hybrid_bits='both')}))))
+    with pytest.raises(ValueError, match='noise_hybrid_roles'):
+        list(review.current_scores(tmp_path))
+    (tmp_path / 'RUN_SETTINGS.json').write_text('{}')
     ids['logd'] = 'changed'
     with pytest.raises(ValueError, match='reduced search settings'):
         list(review.current_scores(tmp_path))

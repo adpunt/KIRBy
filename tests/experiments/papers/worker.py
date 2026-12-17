@@ -44,7 +44,12 @@ from experiments.papers.ledger import (PapersLedger, resolve_run,   # noqa: E402
 
 
 def verify_search(run_root, name, step, unit, log):
-    """Require the current attempt and the saved fold to cover every registered model."""
+    """Check large outputs before the worker takes the shared ledger lock."""
+    if step in ('paper3', P.NOISE_REST_STEP) and unit.startswith('n44_variant_cleanups__'):
+        current = PapersLedger(run_root)
+        current.load()
+        current.read_result(P.result_file(current.root, step, name, unit), name, step, unit)
+        return
     if step not in P.SEARCH_STEPS:
         return
     from experiments.decided_grid import decided_models
@@ -117,6 +122,7 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
                      'KIRBY_C23_CONDITIONS', 'KIRBY_C23_BUDGETS', 'KIRBY_PAPER2_META_LEARNERS',
                      'KIRBY_C33_INTERPOLATION_RATIOS', 'KIRBY_C33_EXTRA_BUDGETS',
                      'KIRBY_NOISE_CONTROLS', 'KIRBY_NOISE_N_FOLDS', 'KIRBY_NOISE_LIGHT_ESTIMATORS',
+                     'KIRBY_SIMILARITY_SETTINGS', 'KIRBY_NOISE_ONLY_FOLDS', 'KIRBY_NOISE_PROMOTE',
                      'KIRBY_NOISE_CACHE', 'KIRBY_NOISE_CHECKPOINT', 'KIRBY_NOISE_SCREEN_TOP',
                      'KIRBY_COLD_SEARCH_MAX_CONFIGS', 'KIRBY_N45_SMOKE_DETECTORS', 'KIRBY_FIRST_FOLDS',
                      'KIRBY_POOL_SUBSET', 'KIRBY_MAX_CLEANUP_FEATURES',
@@ -184,6 +190,12 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
         if cmd is not None:
             return cmd
     if stage_name == 'paper2' and P.META_UNIT_RE.match(unit_key):
+        from experiments.papers.ledger import meta_learner_hold
+        # The read-only reduced search check inspects every command before
+        # c02 has supplied the evidence for choosing prediction tasks.
+        why = paper2.meta_settings_hold(st) if verify_only else meta_learner_hold(st, ds)
+        if why:
+            raise ValueError(why)
         m = st.get('meta_learner') or {}
         fold = P.META_UNIT_RE.match(unit_key).group(1)
         candidates = list(m['candidate_models']) + list(m['net_sizes'])
@@ -247,13 +259,8 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
                 env['KIRBY_N44_SECOND_RUN'] = str(options[label])
             unit_key = 'n44__' + condition
         if unit_key.split('__', 1)[0] in P.PAPER3_FULL_GRID_NOISE:
-            from experiments.decided_grid import decided_models
-            roles = options.get('hybrid_roles') or {}
-            selected = roles if 'hybrid_bits' in roles else roles.get(ds)
-            if not selected:
-                names = ['hybrid_bits', *('hybrid_counts__' + m for m in decided_models(ds))]
-                selected = dict.fromkeys(names, 'neighbors')
-            env['KIRBY_NOISE_HYBRID_ROLES'] = json.dumps(selected)
+            from experiments.noise.noise_identity import hybrid_roles
+            env['KIRBY_NOISE_HYBRID_ROLES'] = json.dumps(hybrid_roles(ds, options))
         if unit_key in P.MOLECULEACE_CHECKS and st.get('paper3_smoke'):
             out = run_root / 'comparisons'
             env['MOLECULEACE_DATA'] = str(out / 'moleculeace_benchmark')

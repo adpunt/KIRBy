@@ -237,6 +237,33 @@ def wanted_definitions(spec):
     return 'all' if defs == 'all' else set(defs)
 
 
+def _restore_cliff_records(checkpoint, fold, completed):
+    """A finished pass needs its original definitions, counts and refusal reasons."""
+    context = checkpoint.get(['context', int(fold)])
+    saved = {}
+    for level, rep in sorted(completed):
+        key = [int(fold), float(level), int(rep)]
+        detail = checkpoint.get(key)
+        if context is None or detail is None:
+            raise ValueError(f'Missing saved cliff definitions for {key} in {checkpoint.path}')
+        saved[f'level={level:g}|draw={rep}'] = detail
+    return {'context': context, 'passes': saved}
+
+
+def _save_cliff_pass(checkpoint, record, fold, level, rep, detail):
+    """Keep the original evidence when continuing a partially completed pass."""
+    key = [int(fold), float(level), int(rep)]
+    previous = checkpoint.get(key)
+    if previous is None:
+        checkpoint.put(key, detail)
+    else:
+        if any(previous[k] != detail[k] for k in (
+                'n_definitions', 'cliff_molecules', 'refused', 'named_but_not_built')):
+            raise ValueError(f'Changed cliff definitions for {key} in {checkpoint.path}')
+        detail = previous
+    record['passes'][f'level={level:g}|draw={rep}'] = detail
+
+
 def fold_cliff_context(data, dataset_name, *, train_idx, fold_i, n_folds):
     """The CliffContext of one fold's TRAINING molecules, and its record.
 
@@ -1225,6 +1252,9 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                                tag='units', fingerprint=fingerprint)
     fold_ckpt = n07.FoldCheckpoint(output_dir, EXP_ID, dataset_name, file_cond,
                                    tag='folds', fingerprint=fingerprint)
+    if new_rules:
+        definition_ckpt = n07.FoldCheckpoint(output_dir, EXP_ID, dataset_name, file_cond,
+                                             tag='cliff_definitions', fingerprint=fingerprint)
     errors = n42._Errors()
     unavailable, counts, provenance, fold_records = {}, {}, {}, {}
     n_units_done = n_units_resumed = 0
@@ -1246,6 +1276,9 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                  for lv, dr in passes}
         frec_old = {'n_train': len(train_idx), 'n_val': len(val_idx),
                     'passes': {k: v for k, v in saved.items() if v is not None}}
+        if new_rules:
+            completed = {(k[1], k[2]) for k in all_keys if _done(k)}
+            cliff_records[str(fold_i)] = _restore_cliff_records(definition_ckpt, fold_i, completed)
         if all(_done(k) for k in all_keys):
             fold_records[str(fold_i)] = frec_old
             n_units_resumed += len(all_keys)
@@ -1265,7 +1298,9 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                     fold_ctx, cliff_stored, crec = fold_cliff_context(
                         data, dataset_name, train_idx=train_idx,
                         fold_i=fold_i, n_folds=n_folds)
-                cliff_records[str(fold_i)] = {'context': crec, 'passes': {}}
+                if cliff_records[str(fold_i)]['context'] is None:
+                    definition_ckpt.put(['context', int(fold_i)], crec)
+                    cliff_records[str(fold_i)]['context'] = crec
             except Exception as exc:
                 errors.add(f'cliff_context|fold={fold_i}', exc)
 
@@ -1316,8 +1351,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                                 ValueError(
                                     f'{n_drawn} non-cliff molecules drawn '
                                     f'against {int(cm.sum())} cliff molecules'))
-                    cliff_records[str(fold_i)]['passes'][
-                        f'level={level:g}|draw={draw}'] = {
+                    detail = {
                         'n_definitions': len(got),
                         'cliff_molecules': {k: int(cm.sum())
                                             for k, cm, _r, _n in got},
@@ -1328,6 +1362,9 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                                    ValueError(', '.join(not_built)))
                 except Exception as exc:
                     errors.add('cliff_definitions', exc)
+                else:
+                    _save_cliff_pass(definition_ckpt, cliff_records[str(fold_i)], fold_i,
+                                     level, draw, detail)
             if old_rule and cliff_error is None:
                 try:
                     cliff_train, rand_train, n_random_drawn = \

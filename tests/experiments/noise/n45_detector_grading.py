@@ -158,7 +158,7 @@ from kirby.noise_spec import GROUPED_STRATEGIES
 from kirby.utils.noise_estimation import ESTIMATOR_REGISTRY
 
 from experiments.noise import noise_cache as nc
-from experiments.noise.noise_identity import bind_scores, expected_ids, guard_summary
+from experiments.noise.noise_identity import bind_scores, expected_ids, guard_summary, worker_inputs
 from experiments.noise import n07_remediation as n07
 from experiments.noise import n31_regime_and_breakeven as n31
 from experiments.noise import n32_iterative_and_dual_selection as n32
@@ -1224,6 +1224,7 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
                    'settings': [s.name for s in settings]}
     if ids:
         fingerprint['reduced_search_ids'] = ids
+        fingerprint.update(worker_inputs())
     fp_tag = nc.array_hash(np.frombuffer(json.dumps(
         fingerprint, sort_keys=True).encode(), dtype=np.uint8))[:12]
     ckpt = n07.FoldCheckpoint(output_dir, EXP_ID, dataset_name,

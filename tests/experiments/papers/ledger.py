@@ -49,6 +49,7 @@ for p in (REPO / 'src', TESTS, TESTS / 'experiments'):
         sys.path.insert(0, str(p))
 
 from experiments.orchestrate import ledger as L_mod   # noqa: E402
+from experiments.noise.noise_identity import hybrid_roles  # noqa: E402
 from experiments.papers import plan as P              # noqa: E402
 from experiments.papers import model_sweep, paper2, pretraining_inputs  # noqa: E402
 
@@ -115,13 +116,7 @@ def default_settings(cache_dir, shared_cache):
         # datasets from results and runtime. Every value here is hers, 2026-11-05:
         # candidate_models, net_sizes (dnn_small is 64, 32; dnn_wide is 512, 256,
         # 128), inner_folds 5, min_rows 500.
-        'meta_learner': {
-            'datasets': [],
-            'candidate_models': ['rf', 'dnn', 'lightgbm', 'svm', 'gp', 'xgboost', 'ngboost'],
-            'net_sizes': ['dnn_small', 'dnn_wide'],
-            'inner_folds': 5,
-            'min_rows': 500,
-        },
+        'meta_learner': {'datasets': [], **paper2.meta_decisions()},
         # The pretraining step beside paper2 (plan.PRETRAINING_STEP). Hers,
         # 2026-12-16: the fractions of features hidden are 0.15, 0.30 and 0.60,
         # the model is the DNN at its default settings with hidden sizes 256,
@@ -140,13 +135,11 @@ def default_settings(cache_dir, shared_cache):
 
 def meta_learner_hold(settings, dataset):
     """Why the meta-learner's units may not start on this dataset, or None."""
-    m = settings.get('meta_learner') or {}
-    for key in ('net_sizes', 'inner_folds', 'min_rows'):
-        if m.get(key) is None:
-            return f'meta_learner.{key} is not set in RUN_SETTINGS.json'
-    if not m.get('candidate_models'):
-        return 'meta_learner.candidate_models is empty in RUN_SETTINGS.json'
-    if dataset not in (m.get('datasets') or []):
+    why = paper2.meta_settings_hold(settings)
+    if why:
+        return why
+    tasks = settings['meta_learner'].get('datasets')
+    if not isinstance(tasks, list) or dataset not in tasks:
         return 'not named in meta_learner.datasets in RUN_SETTINGS.json'
     return None
 
@@ -617,16 +610,26 @@ class PapersLedger(L_mod.Ledger):
                    for i in folds)
 
     def checkpoint_ready(self):
+        return self._verified_first_folds(P.PAPER3_FULL_GRID_NOISE)
+
+    def _verified_first_folds(self, experiments):
+        """Use the matching standard results on all four representative tasks."""
         recorded = {}
+        options = self.settings(reload=False).get('paper3')
         for ds in P.CHECKPOINT:
             row = self.state['rows'].get(ds)
             stage = self.stage_of(row, 'paper3') if row else None
             if not stage:
                 return False
-            for key in P._paper3_noise_units(ds, P.PAPER3_FULL_GRID_NOISE):
+            try:
+                roles = hybrid_roles(ds, options)
+            except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+                return False
+            for key in P._paper3_noise_units(ds, experiments):
                 unit = stage['units'].get(key, {})
                 saved_id = unit.get('reduced_search_id')
                 if (unit.get('status') != 'ok' or not unit.get('verified_fold0') or not saved_id
+                        or unit.get('noise_hybrid_roles') != roles
                         or recorded.setdefault(ds, saved_id) != saved_id):
                     return False
         try:
@@ -786,6 +789,12 @@ class PapersLedger(L_mod.Ledger):
             why = self.comparison_wait(row, unit_key)
             return why or full_check.hold(self.root, self._settings, row['dataset'], unit_key)
         if stage['name'] in ('paper3', P.NOISE_REST_STEP):
+            if (stage['name'] == P.NOISE_REST_STEP or self.unit_exp(unit_key) in P.PAPER3_FULL_GRID_NOISE
+                    or unit_key.startswith('n44_')):
+                try:
+                    roles = hybrid_roles(row['dataset'], options)
+                except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+                    return f'Cannot verify the requested hybrid roles. {exc}'
             if unit_key.startswith('n44_') and not unit_key.startswith('n44__'):
                 try:
                     if unit_key not in P.cleanup_requests(row['dataset'], self._settings):
@@ -805,10 +814,24 @@ class PapersLedger(L_mod.Ledger):
                         return f'Cannot verify the reduced search from fold 0. {exc}'
                 if first.get('reduced_search_id') != later_id:
                     return 'waiting for fold 0 with the current reduced search'
+                if first.get('noise_hybrid_roles') != roles:
+                    return 'waiting for fold 0 with the current hybrid roles'
             if unit_key.startswith('n44_variant_cleanups__'):
                 key = 'n44__' + unit_key.split('__')[1]
-                if stage['units'].get(key, {}).get('status') != 'ok':
+                standard = stage['units'].get(key, {})
+                if standard.get('status') != 'ok':
                     return f'waiting for the standard cleanup run on {key}'
+                if stage['name'] == 'paper3':
+                    if not standard.get('verified_fold0') or not self._verified_first_folds(('n44',)):
+                        return 'waiting for verified standard cleanups on fold 0 of the representative prediction tasks'
+                    try:
+                        later_id = self.reduced_search_ids(row['dataset'])[row['dataset']]
+                    except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+                        return f'Cannot verify the standard cleanup search. {exc}'
+                if not later_id or standard.get('reduced_search_id') != later_id:
+                    return f'waiting for the standard cleanup run on {key} with the current reduced search'
+                if standard.get('noise_hybrid_roles') != roles:
+                    return f'waiting for the standard cleanup run on {key} with the current hybrid roles'
             required = {'hybrid_metric_scores': ('metric_folds', 'metric_repetitions'),
                         's05': ('s05_selection',), 's10': ('importance_exponent', 'weight_convention')}
             for key in required.get(unit_key, ()):
@@ -845,6 +868,22 @@ class PapersLedger(L_mod.Ledger):
             why = self.reduction_hold(request)
             if why:
                 return why
+        if stage['name'] == 'paper2' and P.META_UNIT_RE.fullmatch(unit_key):
+            task = row['dataset']
+            if stage['units'].get('c02', {}).get('status') != 'ok':
+                return f'waiting for c02 scores and times on {task}'
+            path = P.result_file(self.root, 'paper2', task, 'c02')
+            try:
+                scores = self.read_result(path, task, 'paper2', 'c02')
+                if scores.get('skipped') or scores.get('result_status') != 'ok':
+                    return f'waiting for complete c02 scores on {task}'
+                fold = int(P.META_UNIT_RE.fullmatch(unit_key)[1])
+                why = paper2.meta_fold_hold(self._settings, scores, fold)
+                if why:
+                    return why
+            except (OSError, ValueError, TypeError, KeyError, RuntimeError, AttributeError,
+                    OverflowError, RecursionError) as exc:
+                return f'Cannot verify c02 on {task}. {exc}'
         if stage['name'] == P.PRETRAINING_STEP:
             from experiments.papers import pretraining_ready
             m = P.PRETRAINING_UNIT_RE.fullmatch(unit_key)
@@ -1001,13 +1040,17 @@ class PapersLedger(L_mod.Ledger):
         if status != 'ok' and self.experiment_skipped(unit_key):
             status, error = 'skipped', f'experiment skipped: {self.experiment_skipped(unit_key)}'
         u.update(status=status, ended=now(), rc=rc, error=error)
-        if stage_name == 'paper3' and (self.unit_exp(unit_key) in P.PAPER3_FULL_GRID_NOISE
-                                       or unit_key.startswith('n44_variant_cleanups__')):
-            u['verified_fold0'] = status == 'ok'
+        first = stage_name == 'paper3' and (self.unit_exp(unit_key) in P.PAPER3_FULL_GRID_NOISE
+                                             or unit_key.startswith('n44_variant_cleanups__'))
+        if first or (stage_name == P.NOISE_REST_STEP and unit_key.startswith('n44__')):
             if status == 'ok':
                 u['reduced_search_id'] = d['input_fingerprint']['reduced_search_ids'][name]
+                u['noise_hybrid_roles'] = d['input_fingerprint']['noise_hybrid_roles']
             else:
                 u.pop('reduced_search_id', None)
+                u.pop('noise_hybrid_roles', None)
+        if first:
+            u['verified_fold0'] = status == 'ok'
             if name in P.CHECKPOINT and status != 'ok' and not self.checkpoint_ready():
                 self.state.pop('checkpoint', None)
         if seconds is not None:

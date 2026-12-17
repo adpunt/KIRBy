@@ -1,5 +1,8 @@
 """Validate saved Paper 3 noise results or run local crash checks on Seagate."""
+from collections import OrderedDict
+import hashlib
 import json
+import math
 from pathlib import Path
 import os
 import signal
@@ -34,26 +37,184 @@ def expected_passes(summary):
     return passes
 
 
-def _check_variant_folds(path, summary, spec, folds):
+def _check_variant_folds(saved, summary, spec, passes):
     """The summary names the definitions. Only the fold records include the chosen methods."""
     from experiments.noise.d_vs_dprime import jsonl_records
-    saved = score_file(path, summary).with_suffix('').with_suffix('.folds.jsonl')
-    missing = {(f, level, rep) for f in folds for level, rep in expected_passes(summary)}
-    if not saved.is_file():
-        raise ValueError(f'{path}: missing variant fold records')
+    missing = set(passes)
     for record in jsonl_records(saved):
         fp = record.get('fingerprint') or {}
-        if (fp.get('second_run') == spec and fp.get('cutoff') is None
+        key = record.get('ckpt_key')
+        if (isinstance(fp, dict) and fp.get('second_run') == spec and fp.get('cutoff') is None
                 and fp.get('input') == summary['input_fingerprint']
                 and fp.get('layout') == summary['result_layout']
-                and fp.get('condition') == summary['noise_condition']):
-            missing.discard(tuple(record['ckpt_key']))
+                and all(fp.get(k) == summary.get(k) for k in ('models', 'model_inputs', 'levels', 'n_folds'))
+                and fp.get('condition') == summary['noise_condition']
+                and isinstance(key, list) and len(key) == 3 and type(key[0]) is type(key[2]) is int
+                and type(key[1]) in (int, float) and tuple(key) in passes
+                and isinstance(record.get('value'), dict)
+                and set(record['value']) == set(summary['models'])):
+            missing.discard(tuple(key))
+        else:
+            raise ValueError(f'{saved}: stale variant fold record')
     if missing:
-        raise ValueError(f'{path}: missing or stale variant fold records')
+        raise ValueError(f'{saved}: missing or stale variant fold records')
+
+
+def _variant_definitions(path, summary, spec, passes, old):
+    """Require each definition and both put-backs, including after a restart."""
+    named = spec['cliff_definitions']
+    definitions = {}
+    for p in passes:
+        fold, level, draw = p
+        detail = summary.get('cliff_definitions_by_fold', {}).get(str(fold), {}).get(
+            'passes', {}).get(f'level={level:g}|draw={draw}')
+        if detail is None:
+            if named != [old]:
+                raise ValueError(f'{path}: missing cliff definitions for {p}')
+            keys = {old}
+        else:
+            keys = set(detail['cliff_molecules'])
+            refused = detail['refused']
+            if (detail.get('named_but_not_built') or len(keys) != detail['n_definitions']
+                    or not isinstance(refused, dict) or keys.intersection(refused)
+                    or any(not isinstance(v, str) or not v for v in refused.values())
+                    or old in keys or old in refused or not (keys or refused)
+                    or named != 'all' and keys.union(refused) != set(named) - {old}):
+                raise ValueError(f'{path}: inconsistent cliff definitions for {p}')
+            if named != 'all' and old in named:
+                keys.add(old)
+        definitions[p] = {key: i for i, key in enumerate(keys)}
+    return definitions
+
+
+def _check_variant_rows(path, dataset, summary, spec, passes):
+    """Check each plain setting and its controls, even if a restart changed row order."""
+    from experiments.dataset_policy import DATASET_REGISTRY_DATA
+    from experiments.noise import n44_detect_and_clean as n44
+    from experiments.noise.d_vs_dprime import jsonl_records, gain
+
+    info = DATASET_REGISTRY_DATA[dataset]
+    condition = summary['noise_condition']
+    clf = summary['task_type'] == 'classification'
+    if (summary['task_type'] != info.task_type or summary['metric'] != info.metric
+            or summary['lower_is_better'] is not info.lower_is_better):
+        raise ValueError(f'{path}: wrong variant metric')
+    methods = {}
+    for selection in spec['results']:
+        method = selection['method']
+        det, cleanup = method.split('/')
+        if (not n44.second_run_wants(spec, dataset, condition, det, cleanup)
+                or clf and (det in n44.REGRESSION_ONLY_DETECTORS or det == n44.TWO_LEARNER_DETECTOR)
+                or det == 'oracle' and condition not in n44.DETECTION_IS_DEFINED
+                or det == n44.TWO_LEARNER_DETECTOR and det in summary.get('unavailable', {})
+                or cleanup not in n44.cleanups_for(clf, takes_weight=True)):
+            continue
+        # Track the original, shuffled corrections and shuffled detector scores.
+        label = clf and n44.CLEANUPS[cleanup]['shape'] == 'label'
+        methods[method] = 1 | (0 if label else 2) | (0 if det == 'none' else 4)
+    expected = {(p, method) for p in passes for method in methods
+                if p[1] or not method.startswith('oracle/')}
+    old = n44.OLD_N25_DEFINITION
+    definitions = _variant_definitions(path, summary, spec, passes, old)
+    inputs = {f'{m}:{mi}': m for m in summary['models'] for mi in summary['model_inputs']}
+    flags = {'': 1, 'shuffled_twin': 2, 'shuffled_scores_twin': 4}
+    put_backs = {'cliff_exempt': 1, 'random_exempt': 2}
+    seen, refused = {}, set()
+    count = 0
+    for count, row in enumerate(jsonl_records(path), 1):
+        try:
+            p = row['fold'], row['level'], row['draw']
+            method, twin_marker, suffix = row['method'].partition('__')
+            family, detector, cleanup = method.split('/')
+            det, _, params = detector.partition('@')
+            selected = det + '/' + cleanup
+            setting, cliff_marker, tag = row['method_setting'].partition('|cliff=')
+            if (family != 'n44' or (p, selected) not in expected or suffix not in flags
+                    or bool(params) != (det in ('oracle', n44.TWO_LEARNER_DETECTOR))
+                    or (twin_marker and not suffix) or (cliff_marker and not tag)
+                    or type(p[0]) is not int or type(p[2]) is not int or type(p[1]) not in (int, float)
+                    or row['dataset'] != dataset or row['experiment'] != summary['experiment']
+                    or row['noise_condition'] != condition or row['metric'] != summary['metric']
+                    or row['lower_is_better'] is not summary['lower_is_better']
+                    or inputs[row['model_input']] != row['model']
+                    or not setting.startswith(('dspace=own|', 'dspace=hybrid|')) or '|arm=' in setting
+                    or not isinstance(row['similarity_setting'], str)
+                    or any(type(row[k]) not in (int, float) or math.isinf(row[k])
+                           for k in ('score_D', 'score_Dprime', 'score_clean', 'gain'))):
+                raise ValueError('wrong variant identity or score')
+            delta = gain(row['score_D'], row['score_Dprime'], row['lower_is_better'])
+            if delta != row['gain'] and not (math.isnan(delta) and math.isnan(row['gain'])):
+                raise ValueError('inconsistent gain')
+            key = (p, selected, method, row['model_input'], row['similarity_setting'], setting)
+            position = 0
+            if tag:
+                name, _, side = tag.rpartition('|arm=')
+                ids = definitions[p]
+                position = 2 * ids[name] + put_backs[side]
+            elif not suffix and math.isnan(row['score_Dprime']) and row.get('all_Dprime') is None:
+                # A declined cleanup has no put-backs or controls. A fitted but
+                # undefined metric still has an all_Dprime record.
+                refused.add(key)
+            bit = flags[suffix] << (3 * position)
+            if seen.get(key, 0) & bit:
+                raise ValueError('duplicate variant score')
+            seen[key] = seen.get(key, 0) | bit
+        except (KeyError, AttributeError, TypeError, ValueError) as exc:
+            raise ValueError(f'{path} line {count}: invalid variant score ({exc})') from exc
+    if count != score_count(summary):
+        raise ValueError(f'{path}: wrong variant score count')
+    # Check the original setting once and each definition twice.
+    required = {(p, method): flags_for_method * (((1 << (3 * (1 + 2 * len(ids)))) - 1) // 7)
+                for p, ids in definitions.items() for method, flags_for_method in methods.items()}
+    for key, bits in seen.items():
+        p, selected = key[:2]
+        if key in refused:
+            wanted = 1
+        else:
+            wanted = required[p, selected]
+        if bits != wanted:
+            raise ValueError(f'{path}: incomplete or unexpected variant put-back or control for {key}')
+        expected.discard((p, selected))
+    if expected:
+        raise ValueError(f'{path}: missing selected variant method for {min(expected)}')
+
+
+_verified_variants = OrderedDict()
+
+
+def _check_variant(scores, dataset, summary, spec, folds, options, reduced_search_ids):
+    """The worker checks before locking. Reuse only unchanged evidence inside the lock."""
+    records = scores.with_suffix('').with_suffix('.folds.jsonl')
+
+    def stamps():
+        values = []
+        for path in (records, scores):
+            if not path.is_file():
+                raise ValueError(f'{path}: missing variant evidence')
+            st = path.stat()
+            values.append((st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
+        return tuple(values)
+
+    before = stamps()
+    identity = json.dumps([dataset, summary, spec, folds, options, reduced_search_ids], sort_keys=True)
+    key = (scores.absolute(), before, hashlib.sha256(identity.encode()).digest())
+    if key in _verified_variants:
+        return
+    passes = {(f, level, rep) for f in folds for level, rep in expected_passes(summary)}
+    try:
+        _check_variant_folds(records, summary, spec, passes)
+        _check_variant_rows(scores, dataset, summary, spec, passes)
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ValueError(f'{scores}: malformed variant evidence ({exc})') from exc
+    if before != stamps():
+        raise ValueError(f'{scores}: variant evidence changed during verification')
+    _verified_variants[key] = True
+    if len(_verified_variants) > 8:
+        _verified_variants.popitem(last=False)
 
 
 def validate_result(path, dataset, unit_key, expected_folds, summary, *, options=None, reduced_search_ids=None):
-    """Check the summary and companion files without reading millions of scores under the ledger lock."""
+    """Check the summary and companion files. Precheck variants before taking the ledger lock."""
     path = Path(path)
     exp, _, condition = unit_key.partition('__')
     folds = list(expected_folds)
@@ -86,9 +247,12 @@ def validate_result(path, dataset, unit_key, expected_folds, summary, *, options
             'missing measurements')
     fp = summary.get('input_fingerprint') or {}
     if reduced_search_ids is not None:
-        from experiments.noise.noise_identity import check_ids
+        from experiments.noise.noise_identity import check_ids, hybrid_roles
         require(set(reduced_search_ids) == {dataset} and fp.get('reduced_search_ids') == reduced_search_ids,
                 'missing or changed reduced search settings')
+        inputs = dict(only_folds=folds, noise_hybrid_roles=hybrid_roles(dataset, options))
+        for name, value in inputs.items():
+            require(fp.get(name) == value, f'missing or changed {name}')
     require(fp.get('labels_hash') is not None and fp.get('n_splits') == 5,
             'missing training data identity or wrong outer split')
     if not condition and exp == 'n46':
@@ -99,7 +263,8 @@ def validate_result(path, dataset, unit_key, expected_folds, summary, *, options
             detail = json.loads(part.read_text())
             require(detail.get('input_fingerprint', {}).get('labels_hash') == fp['labels_hash'],
                     'inconsistent training labels')
-            validate_result(part, dataset, f'n46__{name}', folds, detail, reduced_search_ids=reduced_search_ids)
+            validate_result(part, dataset, f'n46__{name}', folds, detail, options=options,
+                            reduced_search_ids=reduced_search_ids)
         return
     require(fp.get('only_folds') == folds, 'wrong requested folds')
     require(summary.get('experiment') == path.parent.name and path.parent.name.startswith(exp + '_'),
@@ -142,7 +307,6 @@ def validate_result(path, dataset, unit_key, expected_folds, summary, *, options
                 require(not summary.get('n25_cliff_reference_error') and not any(
                     name.startswith(('cliff_definitions', 'cliff_context')) for name in summary.get('errors', {})),
                         'missing cliff definitions for the variant cleanups')
-                _check_variant_folds(path, summary, spec, folds)
     if exp == 'n45':
         require(summary.get('units_computed_this_run', 0) + summary.get('units_resumed', 0) > 0,
                 'missing detector grades')
@@ -162,7 +326,8 @@ def validate_result(path, dataset, unit_key, expected_folds, summary, *, options
                         and path.with_name(f'{dataset}__real_noise_per_row.npz').is_file(),
                         'incomplete real-noise detector grades')
                 if reduced_search_ids is not None:
-                    check_ids(path.with_name(f'{dataset}__real_noise_per_row.npz'), reduced_search_ids)
+                    check_ids(path.with_name(f'{dataset}__real_noise_per_row.npz'), reduced_search_ids,
+                              inputs=inputs)
         if condition in ('outlier_p05', 'outlier_only_p05', 'shift_only_p10', 'censoring'):
             require(score_count(summary) > 0, 'missing flags of known content')
         if not score_count(summary):
@@ -170,15 +335,17 @@ def validate_result(path, dataset, unit_key, expected_folds, summary, *, options
             return
     if exp == 'n47' and condition == 'gaussian':
         part = path.with_name(f'{dataset}__labels_as_delivered.json')
-        validate_result(part, dataset, 'n47__labels_as_delivered', folds, json.loads(part.read_text()),
+        validate_result(part, dataset, 'n47__labels_as_delivered', folds, json.loads(part.read_text()), options=options,
                         reduced_search_ids=reduced_search_ids)
     scores = score_file(path, summary)
     require(score_count(summary) > 0 and scores.is_file() and scores.stat().st_size,
             'missing held-out scores')
     if reduced_search_ids is not None:
-        check_ids(scores, reduced_search_ids)
+        check_ids(scores, reduced_search_ids, inputs=inputs)
     from experiments.noise.d_vs_dprime import check_jsonl_tail
     check_jsonl_tail(scores)
+    if spec is not None:
+        _check_variant(scores, dataset, summary, spec, folds, options, reduced_search_ids)
 
 
 def main():

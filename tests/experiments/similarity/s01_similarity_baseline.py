@@ -36,7 +36,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 import numpy as np
-from scipy.stats import spearmanr
 
 from experiments._shared import (
     load_data, get_config, create_experiment_parser,
@@ -45,7 +44,7 @@ from experiments._shared import (
 from experiments.similarity.similarity_helpers import (
     run_antibody_cliff_analysis,
     _pairwise_delta, _sample_offdiag_pairs,
-    sac_pair_sample, permuted_delta_ranks, sac_permutation_p,
+    sac_pair_sample, permuted_delta_ranks, rank_correlation, shuffled_correlations,
     experiment_folds, sim_outer_folds, fold_spread_note, knn_axes, scale_fold,
 )
 
@@ -500,18 +499,8 @@ def _score_rep_fold(rep_name, X, tr, va, y_tr, y_va, axes, *, pairs,
     for metric in axes['metrics']:
         pair_dists = _pair_feature_distance(X_va, pair_i, pair_j, metric)
         n_undef = int((~np.isfinite(pair_dists)).sum())
-        with warnings.catch_warnings():
-            warnings.simplefilter('ignore', RuntimeWarning)
-            # Only rho is kept; scipy's p-value is not stored (the owner bans
-            # significance tests).
-            sac_rho = float(spearmanr(pair_dists, delta)[0])
-        # The spread of the Spearman over shuffles of the held-out activity on
-        # these same pairs. Only the shuffled correlations are kept; the
-        # permutation p-value is not stored (no significance tests). The
-        # spread is what a difference between two representations' sac_rho
-        # has to clear.
-        _perm_p_unused, perm_rhos = sac_permutation_p(
-            pair_dists, perm_ranks, sac_rho)
+        sac_rho = rank_correlation(pair_dists, delta)
+        perm_rhos = shuffled_correlations(pair_dists, perm_ranks)
 
         rec['by_distance'][metric] = {
             'distance': metric,
