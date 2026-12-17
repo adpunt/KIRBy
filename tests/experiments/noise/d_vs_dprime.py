@@ -25,6 +25,7 @@ import json
 import math
 import os
 import sys
+from contextlib import contextmanager
 
 import numpy as np
 
@@ -116,6 +117,64 @@ def row_key(row):
                  for f in KEY_FIELDS)
 
 
+def decode_record(path, offset, raw):
+    try:
+        value = json.loads(raw)
+    except (ValueError, RecursionError) as exc:
+        raise ValueError(f'{path}: invalid JSONL record at byte offset {offset}') from exc
+    if not isinstance(value, dict):
+        raise ValueError(f'{path}: expected a JSON object at byte offset {offset}')
+    return value
+
+
+def jsonl_records(path):
+    """Never silently omit a damaged score or checkpoint record."""
+    offset = 0
+    with open(path, 'rb') as fh:
+        for raw in fh:
+            yield decode_record(path, offset, raw)
+            offset += len(raw)
+
+
+def _check_last(fh, end):
+    """Read only the final object, even when a checkpoint line spans several blocks."""
+    pos = end
+    while pos:
+        start = max(0, pos - 8192)
+        fh.seek(start)
+        i = fh.read(pos - start).rfind(b'\n')
+        if i >= 0:
+            pos = start + i + 1
+            break
+        pos = start
+    fh.seek(pos)
+    decode_record(fh.name, pos, fh.read(end - pos))
+
+
+def check_jsonl_tail(path):
+    """Read-only completion check suitable for a ledger lock."""
+    with open(path, 'rb') as fh:
+        end = fh.seek(0, os.SEEK_END)
+        if end:
+            fh.seek(-1, os.SEEK_END)
+            _check_last(fh, end - int(fh.read(1) == b'\n'))
+
+
+@contextmanager
+def append_jsonl(path):
+    """Separate a complete final object from the next one. Preserve an interrupted write."""
+    with open(path, 'a+b') as fh:
+        end = fh.seek(0, os.SEEK_END)
+        if end:
+            fh.seek(-1, os.SEEK_END)
+            if fh.read(1) != b'\n':
+                _check_last(fh, end)
+                fh.write(b'\n')
+        yield fh
+        fh.flush()
+        os.fsync(fh.fileno())
+
+
 def append_rows(path, rows):
     """Append rows to a JSONL file, flushed and fsynced before returning."""
     rows = list(rows)
@@ -123,31 +182,18 @@ def append_rows(path, rows):
         return 0
     d = os.path.dirname(os.path.abspath(path))
     os.makedirs(d, exist_ok=True)
-    with open(path, 'a') as fh:
+    with append_jsonl(path) as fh:
         for r in rows:
             fh.write(json.dumps({k: _jsonable(v) for k, v in r.items()},
-                                allow_nan=True) + '\n')
-        fh.flush()
-        os.fsync(fh.fileno())
+                                allow_nan=True).encode() + b'\n')
     return len(rows)
 
 
 def done_keys(path):
-    """The keys of every complete row already in `path`. A last line cut off by
-    a kill is skipped, not raised on."""
-    out = set()
+    """Refuse a damaged row before a resumed run can append to the file."""
     if not os.path.exists(path):
-        return out
-    with open(path) as fh:
-        for line in fh:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                out.add(row_key(json.loads(line)))
-            except (json.JSONDecodeError, TypeError):
-                continue
-    return out
+        return set()
+    return {row_key(r) for r in jsonl_records(path)}
 
 
 def _all_scores(y_va, pred, metric_name, task_type):

@@ -1575,6 +1575,10 @@ def run(data, config, output_dir, dataset_name, **kwargs):
 
     clean_file = None
     if do_clean:
+        from experiments.noise.noise_identity import expected_ids, guard_summary
+        ids = expected_ids(EXP_ID, dataset_name)
+        if output_dir is not None:
+            guard_summary(Path(output_dir) / EXP_ID / f'{dataset_name}__{CLEAN_SUFFIX}.json', ids)
         fp = input_fingerprint(data, config)
         clean_file = (None if kwargs.get('force_rerun') or output_dir is None
                       else _clean_file_on_disk(output_dir, dataset_name, fp))

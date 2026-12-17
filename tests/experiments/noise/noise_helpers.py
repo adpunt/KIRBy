@@ -48,6 +48,7 @@ from experiments._shared import (
 # Reuse dataset rep configs — single source of truth
 from experiments.complexity.complexity_helpers import DATASET_REPS
 from experiments.noise import noise_timing
+from experiments.noise.noise_identity import expected_ids, guard_summary
 
 
 # ── Experiment list ────────────────────────────────────────────────────────
@@ -1175,9 +1176,11 @@ def sweep_conditions(run_one, exp_id, data, config, output_dir,
     from experiments._shared import (
         input_fingerprint, fingerprint_mismatch, experiment_result_is_empty)
     fingerprint = input_fingerprint(data, config)
+    ids = expected_ids(exp_id, dataset_name)
     done, ran = {}, []
     for cond in conditions:
         dest = Path(output_dir) / exp_id / f'{dataset_name}__{cond}.json'
+        guard_summary(dest, ids)
         if dest.exists() and dest.stat().st_size > 0 and not force:
             try:
                 with open(dest) as fh:
@@ -1869,6 +1872,8 @@ def run_all(dataset_name: str, output_dir: str,
                     f"of the default experiments injects a condition. This is a "
                     f"bug in HONOURS_NOISE_CONDITION or SINGLE_DATASET_EXPERIMENTS.")
 
+    for exp_id in experiments:
+        expected_ids(exp_id, dataset_name)
     # Resolve rep list (load_noise_data resolves it the same way; done here
     # first so the banner can name the representations).
     if rep_names is None:
@@ -1972,7 +1977,16 @@ def run_all(dataset_name: str, output_dir: str,
         _out_json = os.path.join(
             output_dir, _experiment_full_name(exp_id),
             f"{dataset_name}{_sfx}.json")
-        if not force_rerun and os.path.exists(_out_json):
+        ids = expected_ids(exp_id, dataset_name)
+        guard_summary(_out_json, ids)
+        # n45 saves the injected condition before grading the labels as delivered.
+        # After an interruption, let sweep_conditions keep the finished part.
+        missing_real = False
+        if ids and exp_id == 'n45' and runs_level0(data, noise_condition):
+            real = Path(_out_json).with_name(f'{dataset_name}__real_noise.json')
+            guard_summary(real, ids)
+            missing_real = not real.is_file() or not real.stat().st_size
+        if not force_rerun and not missing_real and os.path.exists(_out_json):
             try:
                 with open(_out_json) as _f:
                     _prev = json.load(_f)
@@ -2012,6 +2026,7 @@ def run_all(dataset_name: str, output_dir: str,
             results[exp_id] = _skip
             save_experiment_results(_skip, output_dir,
                                     _experiment_full_name(exp_id), dataset_name,
+                                    fingerprint=_fingerprint if ids else None,
                                     filename_suffix=noise_condition)
             continue
 
@@ -2042,6 +2057,7 @@ def run_all(dataset_name: str, output_dir: str,
             results[exp_id] = _skip
             save_experiment_results(_skip, output_dir,
                                     _experiment_full_name(exp_id), dataset_name,
+                                    fingerprint=_fingerprint if ids else None,
                                     filename_suffix=noise_condition)
             continue
 
@@ -2066,6 +2082,7 @@ def run_all(dataset_name: str, output_dir: str,
                 results[exp_id] = _skip
                 save_experiment_results(_skip, output_dir,
                                         _experiment_full_name(exp_id), dataset_name,
+                                        fingerprint=_fingerprint if ids else None,
                                         filename_suffix=noise_condition)
                 continue
 

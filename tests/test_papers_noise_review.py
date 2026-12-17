@@ -74,13 +74,75 @@ def test_missing_or_wrong_scores(tmp_path):
             list(review._records(path, 'logd', 'n44', 'gaussian', summary))
 
 
+@pytest.mark.parametrize('fragment', [b'{"fold":', b'{"fold":\n', b'{"broken":"\xc3'])
+def test_interrupted_rows_block_resume_and_completion_without_modification(tmp_path, fragment):
+    from experiments.noise import d_vs_dprime as rows
+    path, summary, items = example(tmp_path)
+    source = check.score_file(path, summary)
+    prefix = json.dumps(items[0]).encode() + b'\n'
+    source.write_bytes(prefix + fragment)
+    checks = [
+        lambda: rows.done_keys(source),
+        lambda: check.validate_result(path, 'logd', 'n44__gaussian', [0], summary),
+        lambda: list(review._records(path, 'logd', 'n44', 'gaussian', summary)),
+    ]
+    if not fragment.endswith(b'\n'):
+        checks.append(lambda: rows.append_rows(source, items[1:]))
+    for inspect in checks:
+        with pytest.raises(ValueError, match=f'byte offset {len(prefix)}') as err:
+            inspect()
+        assert str(source) in str(err.value)
+        assert source.read_bytes() == prefix + fragment
+
+
+def test_read_only_check_and_resume_with_complete_unterminated_last_row(tmp_path):
+    from experiments.noise import d_vs_dprime as rows
+    path, summary, items = example(tmp_path)
+    source = check.score_file(path, summary)
+    items[1]['method_setting'] = 'a' * 20000
+    prefix = b'\n'.join(json.dumps(r).encode() for r in items[:2])
+    source.write_bytes(prefix)
+    assert len(rows.done_keys(source)) == 2
+    rows.check_jsonl_tail(source)
+    assert source.read_bytes() == prefix
+    rows.append_rows(source, items[2:])
+    assert source.read_bytes().startswith(prefix + b'\n')
+    assert list(rows.jsonl_records(source)) == items
+    check.validate_result(path, 'logd', 'n44__gaussian', [0], summary)
+
+
+def test_resume_checkpoint_preserves_valid_last_record_and_refuses_partial_one(tmp_path):
+    from experiments.noise.n07_remediation import FoldCheckpoint
+    args = tmp_path, 'n45_detector_grading', 'logd', 'gaussian'
+    first = FoldCheckpoint(*args)
+    path = Path(first.path)
+    path.parent.mkdir()
+    original = json.dumps(dict(ckpt_key=[0], value='first', fingerprint=None)).encode()
+    path.write_bytes(original)
+    resumed = FoldCheckpoint(*args)
+    assert resumed.get([0]) == 'first' and path.read_bytes() == original
+    resumed.put([1], 'second')
+    assert path.read_bytes().startswith(original + b'\n')
+    assert FoldCheckpoint(*args).get([1]) == 'second'
+    prefix = path.read_bytes()
+    broken = prefix + b'{"ckpt_key":'
+    path.write_bytes(broken)
+    with pytest.raises(ValueError, match=f'byte offset {len(prefix)}') as err:
+        FoldCheckpoint(*args)
+    assert str(path) in str(err.value)
+    assert path.read_bytes() == broken
+
+
 def test_checkpoint_rechecked_and_review_reads_only_current_scores(tmp_path, monkeypatch):
-    from experiments.papers import plan
+    from experiments.papers import plan, ledger as papers
     path, summary, items = example(tmp_path)
     monkeypatch.setattr(plan, 'PAPER3_DATASETS', ['logd'])
     monkeypatch.setattr(plan, 'CHECKPOINT', ['logd'])
     monkeypatch.setattr(plan, '_paper3_noise_units', lambda ds, exps: ['n44__gaussian'])
     monkeypatch.setattr(plan, 'result_file', lambda *args: path)
+    ids = {'logd': 'current'}
+    monkeypatch.setattr(papers.PapersLedger, 'reduced_search_ids', lambda self, ds: ids)
+    summary['input_fingerprint']['reduced_search_ids'] = dict(ids)
     path.write_text(json.dumps(summary))
     (tmp_path / 'RUN_SETTINGS.json').write_text('{}')
     ledger = tmp_path / 'ledger.json'
@@ -89,11 +151,26 @@ def test_checkpoint_rechecked_and_review_reads_only_current_scores(tmp_path, mon
     ledger.write_text(json.dumps(state))
     with pytest.raises(ValueError, match='incomplete'):
         list(review.current_scores(tmp_path))
-    step['units']['n44__gaussian'].update(status='ok', verified_fold0=True)
+    unit = step['units']['n44__gaussian']
+    unit.update(status='ok', verified_fold0=True)
+    for value in (None, 'previous'):
+        if value:
+            unit['reduced_search_id'] = value
+        ledger.write_text(json.dumps(state))
+        with pytest.raises(ValueError, match='reduced search settings in the ledger'):
+            list(review.current_scores(tmp_path))
+    unit['reduced_search_id'] = ids['logd']
     ledger.write_text(json.dumps(state))
     check.score_file(path, summary).write_text(''.join(json.dumps(r) + '\n' for r in items))
     path.with_suffix('.old.rows.jsonl').write_text('invalid')
+    with pytest.raises(ValueError):
+        list(review.current_scores(tmp_path))
+    sidecar = Path(str(check.score_file(path, summary)) + '.reduced')
+    sidecar.write_text(json.dumps(ids))
     assert len(list(review.current_scores(tmp_path))) == 4
+    ids['logd'] = 'changed'
+    with pytest.raises(ValueError, match='reduced search settings'):
+        list(review.current_scores(tmp_path))
     for flag in ('paper3_smoke', 'worker_smoke'):
         (tmp_path / 'RUN_SETTINGS.json').write_text(json.dumps({flag: True}))
         with pytest.raises(ValueError, match='crash check'):
@@ -131,7 +208,7 @@ def test_structure_index_checks_real_parts_and_their_folds(tmp_path):
         data = dict(summary, experiment=path.parent.name)
         if name == 'sources':
             data['noise_condition'] = name
-            check.score_file(part, data).write_text('data')
+            check.score_file(part, data).write_text(json.dumps(record()))
         else:
             data.pop('noise_condition')
             data['not_applicable'] = {name: {'absent': 1}}

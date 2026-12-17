@@ -3,7 +3,7 @@
 There are two ledgers, and each has its own jobs, progress table and run folder:
 
 - **Screening sweep (`screen/`)**: scores each candidate dataset's views under its models. Its jobs are named `ks`.
-- **Papers 2 and 3 (`papers/`)**: builds representations, runs the four searches, then runs the experiments. Its jobs are named `kp`.
+- The **Papers 2 and 3 ledger** builds representations and runs searches, comparisons and experiments. Papers jobs use `kp`.
 
 Every job or interactive session does the same thing: it takes the next dataset with work,
 runs its units one at a time and records each one in the ledger. Queued jobs and interactive
@@ -83,6 +83,20 @@ Replace `COUNT` with the requested number of jobs.
 python3 tests/slurm_scripts/queue_ledgers.py submit COUNT --dry-run
 ```
 
+For Papers jobs alone, use the option below after the server checks.
+The submission records the current Papers run folder for each worker.
+Check the folder in the preview against the intended live run before submitting.
+The estimate uses successful comparison times from the same prediction task and model.
+Unmeasured units contribute no hours to the estimate.
+The Papers worker keeps a 20% margin on the longest matching successful time for the prediction task.
+The submission preview lists how many eligible units fit each proposed wall and how many have no matching time.
+An unknown time cannot establish whether a unit will finish before the wall.
+
+```bash
+python3 tests/slurm_scripts/queue_ledgers.py check
+python3 tests/slurm_scripts/queue_ledgers.py submit COUNT --papers-only --dry-run
+```
+
 `--long` compares 47 hours and 59 minutes on medium and long.
 The standard requests use 8 CPUs and 64 GB.
 Check disk capacity separately for pretraining.
@@ -150,7 +164,11 @@ Papers 2 and 3:
 ```
 python tests/experiments/papers/ledger.py status
 python tests/experiments/papers/ledger.py audit --verify
+python tests/experiments/papers/ledger.py search-report
 ```
+
+Use `search-report qm9` to see all budgets and the unpruned comparisons for QM9 HLG.
+Read [the comparison instructions](PAPERS.md#verify-the-best-budget-per-model) before comparing times.
 
 ## Interactive session
 
@@ -201,6 +219,8 @@ python tests/slurm_scripts/see_every_kind.py screen
 
 Papers checks require an isolated folder.
 The source ledger supplies the settings and open steps.
+Check the copy for missing settings before the worker runs.
+An older source may lack `full_check` or the pretraining search.
 Every search starts with an empty results database.
 The commands leave `CURRENT_PAPERS`, the source settings and completed searches unchanged.
 
@@ -211,13 +231,63 @@ python tests/experiments/papers/ledger.py worker-smoke --source "$SOURCE" --run 
 python tests/experiments/papers/ledger.py audit --run "$SMOKE"
 ```
 
+### Search checks from the November run
+
+The November settings predate the comparison at the best budget and the pretraining search.
+Use a fresh folder for each check below.
+`--check-searches` opens only the named searches in the copy.
+The comparison also opens the standard pruned search in the copy.
+The original settings, search results and current run stay unchanged.
+
+For example, the Caco-2 check uses all budgets and outer folds in the plan.
+Read each report before starting the next command.
+
+```bash
+SOURCE=/data/stat-ecr/scat9264/papers/run_2026_11_03
+COMPARE=/data/stat-ecr/scat9264/papers/check_caco2_$(date +%Y%m%d_%H%M%S)
+python tests/experiments/papers/ledger.py worker-smoke --source "$SOURCE" --run "$COMPARE" --datasets caco2 --check-searches full_check search_fast
+python tests/experiments/papers/ledger.py audit --run "$COMPARE"
+python tests/slurm_scripts/see_every_kind.py reps --run "$COMPARE" --dataset caco2
+python tests/slurm_scripts/see_every_kind.py searches --search pruned --run "$COMPARE" --dataset caco2 --unit search_f0
+```
+
+Only a finished pruned fold can supply the best budget for each model.
+If fold 0 finishes, check both Caco-2 comparisons on fold 0.
+
+```bash
+python tests/slurm_scripts/see_every_kind.py full_check --run "$COMPARE" --dataset caco2 --unit full__dnn__f0
+python tests/slurm_scripts/see_every_kind.py full_check --run "$COMPARE" --dataset caco2 --unit full__svm__f0
+python tests/experiments/papers/ledger.py search-report caco2 --run "$COMPARE"
+```
+
+The fast search has no dependency on the pruned fold.
+
+```bash
+python tests/slurm_scripts/see_every_kind.py searches --search fast --run "$COMPARE" --dataset caco2 --unit search_f0
+```
+
+The pretraining search normally waits behind other runnable searches.
+Use a separate folder to test the search with exclusions.
+
+```bash
+EXCLUDED=/data/stat-ecr/scat9264/papers/check_exclusions_$(date +%Y%m%d_%H%M%S)
+python tests/experiments/papers/ledger.py worker-smoke --source "$SOURCE" --run "$EXCLUDED" --datasets caco2 --check-searches search_reps_excluded
+python tests/slurm_scripts/see_every_kind.py reps --run "$EXCLUDED" --dataset caco2
+python tests/slurm_scripts/see_every_kind.py searches --search reps_excluded --run "$EXCLUDED" --dataset caco2 --unit search_f0
+```
+
+### Checks from a run with the required steps open
+
 Run the required checks separately.
 Read the report and unit logs after each command.
 The default Papers check allows 10 minutes per unit and runs one prediction task at a time.
 
 ```bash
 python tests/slurm_scripts/see_every_kind.py reps --run "$SMOKE"
-python tests/slurm_scripts/see_every_kind.py searches --run "$SMOKE"
+python tests/slurm_scripts/see_every_kind.py searches --search pruned --run "$SMOKE"
+python tests/slurm_scripts/see_every_kind.py searches --search fast --run "$SMOKE"
+python tests/slurm_scripts/see_every_kind.py full_check --run "$SMOKE"
+python tests/slurm_scripts/see_every_kind.py searches --search reps_excluded --run "$SMOKE"
 python tests/slurm_scripts/see_every_kind.py paper2 --run "$SMOKE"
 python tests/slurm_scripts/see_every_kind.py pretraining --run "$SMOKE"
 python tests/slurm_scripts/see_every_kind.py paper3 --run "$SMOKE"
@@ -226,6 +296,28 @@ python tests/experiments/papers/ledger.py audit --verify --run "$SMOKE"
 
 Use `--dataset NAME` for one prediction task and `--unit NAME` for one planned unit.
 Only `searches` takes `--search`.
+Each `full_check` needs a completed standard pruned fold in the same isolated folder.
+The comparison unit name includes the model and the outer fold.
+If the pruned search times out, the dependent comparison remains untested.
+Inspect the unit log before allocating more time.
+For example, the Caco-2 comparison uses this log for the first pruned fold.
+
+```bash
+tail -n 60 "$COMPARE/logs/caco2__search_pruned__search_f0.log"
+```
+
+The crash check reports a previous timeout again without starting another attempt.
+If the time limit was the only problem, use the same isolated folder to retain the cached work.
+Check the [available walls and start estimates](SERVER_ENVIRONMENT.md#checking-partitions-and-start-times) before requesting a longer session.
+Use the worker for a single retry after checking the cause.
+The following command needs an allocated session with enough remaining time for the fold.
+Set `COMPARE` to the original isolated folder again if the session changed.
+
+```bash
+python tests/experiments/papers/worker.py --run "${COMPARE:?Set COMPARE to the isolated folder}" --dataset caco2 --stage search_pruned --unit search_f0 --max-units 1
+python tests/slurm_scripts/see_every_kind.py searches --search pruned --run "$COMPARE" --dataset caco2 --unit search_f0
+```
+
 Paper 2 checks include the meta-learner.
 Paper 3 checks include comparisons.
 A separate `ledger.py smoke --source "$SOURCE" --run "$NEW_FOLDER"` creates the Paper 3 fold 0 checks in a new folder.
@@ -242,17 +334,21 @@ Representation builds always run. Every later step is closed until you open it, 
 step never starts. A queued job ends when nothing is left that it may run, so open a step before
 queueing jobs for it. Opening a step does not need a restart: running jobs see it at their next claim.
 
-Open the searches. A dataset still waits until its representations have built without failure.
-The fourth search, `search_reps_excluded`, runs the full search space with no pruning
-(Adelaide, 2026-12-16), the same two values `search_full` runs, so the only difference between the
-two searches is the three representations left out of its candidate list.
+Open each search only after the corresponding checks pass.
+Each prediction task still waits for successful representation builds.
+Use this block only on the verified live plan with all the listed steps.
+The historical `search_full` step stays closed to new claims regardless of the earlier setting.
+The `full_check` step compares one budget per model and fold.
+The separate search for pretraining covers all budgets with 3 representations excluded.
 ```
 python - <<'EOF'
 import json, pathlib
 p = pathlib.Path(open('tests/results/CURRENT_PAPERS').read().strip()) / 'RUN_SETTINGS.json'
 s = json.loads(p.read_text())
-s['open'].update(search_pruned=True, search_fast=True, search_full=True,
-                 search_reps_excluded=True)
+steps = ['search_pruned', 'search_fast', 'full_check', 'search_reps_excluded']
+if s.get('worker_smoke') or s.get('paper3_smoke') or set(steps) - s['open'].keys():
+    raise SystemExit('Check the live run and the extension preview first')
+s['open'].update(dict.fromkeys(steps, True))
 p.write_text(json.dumps(s, indent=1))
 print(s['open'])
 EOF
@@ -322,12 +418,18 @@ All 220 units wait for the corresponding search without the 3 excluded represent
 The [Papers runbook](PAPERS.md) lists both molecule lists, losses, scaling and further training.
 The old `objective` and `molecule_list` fields cannot release the units.
 
-## Papers 2 and 3 only: other commands
-Start the run. This was done once, on the login node, for run_2026_11_03:
+## Additional Papers commands
+
+The November run already exists.
+Use the [November checks](PAPERS.md#check-the-november-run) before choosing a run for new searches.
+The following command creates an independent run with the settings closed and leaves the current run unchanged.
+The new run reuses [verified views](PAPERS.md#the-caches) and starts with empty search caches.
+
 ```
-python tests/experiments/papers/ledger.py init --run /data/stat-ecr/scat9264/papers/run_2026_11_03
+NEW_RUN=/data/stat-ecr/scat9264/papers/run_$(date +%Y%m%d_%H%M%S)
+python tests/experiments/papers/ledger.py init --run "$NEW_RUN" --shared-cache /data/stat-ecr/scat9264/.cache/kirby --no-pointer
 ```
-One dataset's steps and units, the run's settings, and what a worker would run next:
+The following commands inspect the current run.
 ```
 python tests/experiments/papers/ledger.py show herg_ki
 python tests/experiments/papers/ledger.py settings

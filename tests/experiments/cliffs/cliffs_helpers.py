@@ -116,6 +116,8 @@ def _already_done(output_dir, exp_id, dataset_name, fingerprint, force_rerun):
     """
     from experiments._shared import (experiment_result_is_empty,
                                      fingerprint_mismatch)
+    from experiments.cliffs.search_identity import before_resume
+    before_resume(output_dir, exp_id, dataset_name, (fingerprint or {}).get('reduced_search_ids'))
     if force_rerun:
         return None
     path = Path(output_dir) / _experiment_full_name(exp_id) / f'{dataset_name}.json'

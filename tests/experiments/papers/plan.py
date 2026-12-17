@@ -12,7 +12,8 @@ Each prediction task has a separate search and results.
                     (tests/precompute_reps.py DATASET)
     search_pruned   the full search space with calibrated pruning
     search_fast     the engine's fast tier
-    search_full     the full search space with no pruning
+    full_check      one unpruned general search per model and outer fold at
+                    the best budget from the corresponding pruned search
     search_reps_excluded  a search with three representations left out of the
                     candidate list: mordred, graph_kernel and dimenetpp
                     (Adelaide, 2026-12-15). The three names are in
@@ -36,7 +37,7 @@ Each prediction task has a separate search and results.
                     job could start. Adelaide cuts the grid on the fold-0
                     results meanwhile (2026-12-14)
 
-Each search step has one unit per outer fold. A unit runs the three kinds of
+Each main search step has one unit per outer fold. A unit runs the three kinds of
 search the experiments read back (_shared.fold_neighbour_space_recipes:
 predicting the label, the distance-based evaluators, the five nearest
 neighbours). Adelaide, 2026-11-04: all three searches run on most datasets,
@@ -80,6 +81,12 @@ from experiments.papers import model_sweep  # noqa: E402
 REPS_EXCLUDED_SEARCH = 'reps_excluded'
 SEARCHES = ('pruned', 'fast', 'full', REPS_EXCLUDED_SEARCH)
 SEARCH_STEPS = tuple(f'search_{t}' for t in SEARCHES)
+# Preserve the November records for audit. New plans have no all-budget full search.
+LEGACY_FULL_STEP = 'search_full'
+ACTIVE_SEARCH_STEPS = tuple(step for step in SEARCH_STEPS if step != LEGACY_FULL_STEP)
+FULL_CHECK_STEP = 'full_check'
+FULL_CHECK_UNIT = 'full__{model}__f{fold}'
+FULL_CHECK_UNIT_RE = re.compile(r'^full__([a-zA-Z0-9_]+)__f(\d+)$')
 # The names left out of that search's candidate list (Adelaide, 2026-12-15),
 # and the settings key that holds them.
 REPS_EXCLUDED_KEY = 'reps_excluded'
@@ -114,8 +121,7 @@ PRETRAINING_UNIT_RE = re.compile(r'^([a-z_]+)__f(\d+)$')
 PRETRAINING_DIR = 'pretraining'
 # The settings of the pretraining step that have no value from her. A unit is
 # held, not failed, while one of them is null (ledger.pretraining_hold).
-PRETRAINING_SETTINGS_UNDECIDED = ('molecule_lists', 'losses', 'standardize_features',
-                                  'further_training')
+PRETRAINING_SETTINGS_UNDECIDED = ('molecule_lists', 'losses', 'further_training')
 # What the network is trained to predict while it is pretrained. One unit per
 # outer fold per objective, so all four run (Adelaide, 2026-12-16: all four
 # parallels run; the GraphMVP one is dropped, so there is no fifth).
@@ -146,12 +152,14 @@ NOISE_FIRST_FOLDS = (0,)
 # now, and keep it at the bottom so stuff chips away at this massive task").
 # The noise grid's folds 1-4 were already there (2026-12-14).
 BACK_OF_QUEUE = (NOISE_REST_STEP, f'search_{REPS_EXCLUDED_SEARCH}', PRETRAINING_STEP)
-STEPS = ('reps',) + SEARCH_STEPS + ('paper2', PRETRAINING_STEP, 'paper3',
-                                    NOISE_REST_STEP)
+STEPS = ('reps', 'search_pruned', 'search_fast', FULL_CHECK_STEP,
+         f'search_{REPS_EXCLUDED_SEARCH}', 'paper2', PRETRAINING_STEP, 'paper3', NOISE_REST_STEP)
 # Steps the settings file can hold. reps is never held.
-GATED_STEPS = SEARCH_STEPS + ('paper2', PRETRAINING_STEP, 'paper3', model_sweep.STEP)
+GATED_STEPS = ACTIVE_SEARCH_STEPS + (FULL_CHECK_STEP, 'paper2', PRETRAINING_STEP,
+                                     'paper3', model_sweep.STEP)
 # Steps whose units each write one result file the ledger checks.
-RESULT_STEPS = ('paper2', PRETRAINING_STEP, 'paper3', NOISE_REST_STEP, model_sweep.STEP)
+RESULT_STEPS = (FULL_CHECK_STEP, 'paper2', PRETRAINING_STEP, 'paper3',
+                NOISE_REST_STEP, model_sweep.STEP)
 # Steps that read the search experiments_search names and wait for its folds.
 EXPERIMENT_STEPS = ('paper2', 'paper3', NOISE_REST_STEP)
 # The search whose folds a step waits for on its own dataset. None: the one
@@ -548,7 +556,10 @@ def build_row(ds, n_folds=None, settings=None):
     if ds in PAPER3_DATASETS:
         papers.append(3)
     stages = [OP._stage('reps', ['reps'])]
-    for st in SEARCH_STEPS:
+    for st in STEPS[1:STEPS.index('paper2')]:
+        if st == FULL_CHECK_STEP:
+            stages.append(OP._stage(st, full_check_units(ds, n)))
+            continue
         applicable = st != f'search_{REPS_EXCLUDED_SEARCH}' or ds in PRETRAINING_DATASETS
         stages.append(OP._stage(st, [SEARCH_UNIT.format(fold=i) for i in range(n)]
                                 if applicable else []))
@@ -610,10 +621,8 @@ def build_rows(datasets=None):
 _GRID_SEEN = {'mtime': None, 'names': frozenset(), 'models': {}}
 
 
-def models_recorded(ds):
-    """True when decided_grid.json has a row for ds (its two models are
-    recorded). Re-read whenever the file changes, so rebuilding it releases
-    a held dataset at the next claim."""
+def _registered_models(ds):
+    """Re-read the list when the grid changes, including for an isolated plan preview."""
     import json
     from experiments.decided_grid import GRID_FILE, ROW_ALIASES, _table
     try:
@@ -626,19 +635,31 @@ def models_recorded(ds):
             _GRID_SEEN['names'] = frozenset(data)
             _GRID_SEEN['mtime'] = mt
             _table.cache_clear()
-    except Exception:
-        return False
-    return ROW_ALIASES.get(ds, ds) in _GRID_SEEN['names']
+    except (OSError, KeyError, TypeError, ValueError, AttributeError):
+        return ()
+    return _GRID_SEEN['models'].get(ROW_ALIASES.get(ds, ds), ())
+
+
+def models_recorded(ds):
+    return bool(_registered_models(ds))
+
+
+def full_check_units(ds, n):
+    """A separate comparison for every registered model on every outer fold."""
+    models = _registered_models(ds)
+    if (len(set(models)) != len(models)
+            or any(not isinstance(m, str) or not re.fullmatch('[a-zA-Z0-9_]+', m) for m in models)):
+        raise ValueError(f'Invalid model list for {ds}')
+    return [FULL_CHECK_UNIT.format(model=m, fold=i) for i in range(n) for m in models]
 
 
 def model_hold(ds):
     """A worker cannot complete the requested search if an exclusion removes a model."""
     from experiments.dataset_policy import resolve_model_skips
-    from experiments.decided_grid import ROW_ALIASES
 
     if not models_recorded(ds):
         return 'models not recorded in decided_grid.json'
-    requested = _GRID_SEEN['models'].get(ROW_ALIASES.get(ds, ds), ())
+    requested = _registered_models(ds)
     excluded = sorted(set(resolve_model_skips(ds, 'none')).intersection(requested))
     if excluded:
         return f"{ds} requires {', '.join(excluded)} but the dataset policy excludes the model"
@@ -656,6 +677,10 @@ def result_file(run_root, stage_name, ds, unit_key):
     into the cache, not the run)."""
     if stage_name not in RESULT_STEPS:
         return None
+    if stage_name == FULL_CHECK_STEP:
+        if ds not in PAPER2_DATASETS or not FULL_CHECK_UNIT_RE.fullmatch(unit_key):
+            raise ValueError(f'Invalid comparison for {ds} {unit_key}')
+        return Path(run_root) / FULL_CHECK_STEP / ds / f'{unit_key}.json'
     if stage_name == model_sweep.STEP:
         if not ds.startswith(model_sweep.PREFIX):
             raise ValueError('A model sweep needs a separate prediction task entry')

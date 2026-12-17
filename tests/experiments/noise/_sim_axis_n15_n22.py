@@ -521,6 +521,8 @@ def run_signature(data, config, extra=None):
     try:
         fp = input_fingerprint(data, config)
     except Exception:
+        if os.environ.get('KIRBY_PAPERS_RUN'):
+            raise
         fp = {}
     blob = json.dumps({
         'fp': fp,

@@ -5,6 +5,8 @@ import json
 import math
 from pathlib import Path
 
+from experiments.cliffs import search_identity
+
 
 # Benchmark names in thesis_provenance/LITERATURE_SEARCH_TBD7_2026-11-28.md,
 # lines 262–291. A target with both Ki and EC50 contributes two datasets.
@@ -125,13 +127,15 @@ def _recovery(score, expected, models):
              'Incomplete recovery models or inner folds')
 
 
-def _metrics(path, settings):
+def _metrics(path, settings, reduced_search_ids=None):
     from experiments.cliffs import settings as cliff
     from experiments.papers.plan import COMPARISONS
 
     options = settings['paper3']
     folds = range(1 if settings.get('paper3_smoke') else options['metric_folds'])
     datasets = COMPARISONS['hybrid_metric_scores']
+    if reduced_search_ids is not None:
+        _require(set(reduced_search_ids) == set(datasets), 'Missing reduced search IDs for the comparison')
     expected = set(product(datasets, folds))
     repetitions = options.get('metric_repetitions')
     _require(type(repetitions) is int and repetitions > 0, 'missing scores or metric_repetitions')
@@ -149,6 +153,7 @@ def _metrics(path, settings):
     candidates = defaultdict(dict)
     sizes = {}
     for s in _records(path):
+        search_identity.check(s, reduced_search_ids, path)
         ds, fold = s['dataset'], s['fold']
         _require(type(fold) is int and (ds, fold) in expected, 'Unexpected task or fold')
         name = s['hybrid']
@@ -187,7 +192,10 @@ def _metrics(path, settings):
     for ds in datasets:
         refused = path.with_name(f'{ds}__refused.json')
         _require(not refused.exists() or not json.loads(refused.read_text()), f'Refusals in {refused}')
-        counts = json.loads(path.with_name(f'{ds}__counts.json').read_text())
+        counts_path = path.with_name(f'{ds}__counts.json')
+        counts = json.loads(counts_path.read_text())
+        search_identity.check(counts, reduced_search_ids, counts_path)
+        counts.pop('reduced_search_ids', None)
         _require(set(counts) == set(map(str, folds)), f'Wrong fold counts for {ds}')
         # Every molecule belongs to one held-out fold. A smoke test gives
         # only the training count, so size-dependent limits are ambiguous.
@@ -291,7 +299,7 @@ def _moleculeace(key, data, folds):
                  'Missing or duplicate MoleculeACE summary')
 
 
-def _cliffs(path, name, key, data, folds):
+def _cliffs(path, name, key, data, folds, reduced_search_ids=None):
     meta = data['meta']
     _require(meta['dataset'] == name and meta.get('gap_comparison') == '>='
              and meta['definition_scopes_run'] == ['per_fold'], 'Expected inclusive per-fold cliff definitions')
@@ -309,7 +317,9 @@ def _cliffs(path, name, key, data, folds):
         _require(set(keys) == set(folds), 'Missing cliff definitions')
         for suffix, field in [('molecule_flags', 'flags'), ('cliff_pairs', 'pairs')]:
             # Check the small key arrays without loading the large pair lists.
-            with np.load(path.with_name(f'{name}__{suffix}.npz'), allow_pickle=False) as z:
+            saved = path.with_name(f'{name}__{suffix}.npz')
+            with np.load(saved, allow_pickle=False) as z:
+                search_identity.check_arrays(z, reduced_search_ids, saved)
                 _require(z.get('gap_comparison') == '>=', f'Expected inclusive cutoff in {suffix}')
                 for fold in folds:
                     prefix = f'{fold}|per_fold|'
@@ -318,13 +328,17 @@ def _cliffs(path, name, key, data, folds):
         return
     if key == 'definition_agreement':
         pair_count = 0
-        for r in _records(path.with_name(f'{name}__pair_agreement.jsonl')):
+        pairs = path.with_name(f'{name}__pair_agreement.jsonl')
+        for r in _records(pairs):
+            search_identity.check(r, reduced_search_ids, pairs)
             _require(r['dataset'] == name and r['fold'] in folds and r['scope'] == 'per_fold',
                      'Invalid pair comparison')
             pair_count += 1
         _require(pair_count == meta['n_pair_comparisons'], 'Missing pair comparisons')
     counts = Counter()
-    for r in _records(path.with_name(f'{name}__rows.jsonl')):
+    rows_file = path.with_name(f'{name}__rows.jsonl')
+    for r in _records(rows_file):
+        search_identity.check(r, reduced_search_ids, rows_file)
         _require(r['dataset'] == name and r['definition_scope'] == 'per_fold',
                  'Wrong dataset or cliff definition scope')
         counts[r['fold']] += 1
@@ -353,15 +367,17 @@ def _similarity(name, key, data, folds):
     _require(all(r.get(measurements[key]) for r in records), f'No measurements for {key}')
 
 
-def validate_result(path, name, key, data, settings):
+def validate_result(path, name, key, data, settings, *, reduced_search_ids=None):
     """Raise ValueError for incomplete output. Pass None for the streaming scores file."""
     from experiments.papers import plan
 
     path = Path(path)
     try:
         if key == 'hybrid_metric_scores':
-            return _metrics(path, settings)
+            return _metrics(path, settings, reduced_search_ids)
         _require(isinstance(data, dict), 'Expected a result object')
+        if key in plan.CLIFF_EXPERIMENTS:
+            search_identity.check(data.get('input_fingerprint') or {}, reduced_search_ids, path)
         meta = data.get('meta') or {}
         _require(not (meta.get('refused') or data.get('refused')), 'Experiment refused the prediction task')
         if key in plan.CLIFF_EXPERIMENTS or key in plan.PAPER3_EXPERIMENTS['similarity']:
@@ -381,7 +397,7 @@ def validate_result(path, name, key, data, settings):
             for target in CHEMBL_PAIRS:
                 _chembl(target, data[target], folds, settings)
         elif key in plan.CLIFF_EXPERIMENTS:
-            _cliffs(path, name, key, data, folds)
+            _cliffs(path, name, key, data, folds, reduced_search_ids)
         elif key in plan.PAPER3_EXPERIMENTS['similarity']:
             _similarity(name, key, data, folds)
         else:

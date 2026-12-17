@@ -1,0 +1,212 @@
+"""Describe the actual inputs of a Papers search in the unit log."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+from tempfile import NamedTemporaryFile
+
+import numpy as np
+
+PREFIX = 'Papers search inputs '
+
+
+def digest(values):
+    """Hash in sample order with bounded temporary memory, including for a strided view."""
+    if hasattr(values, 'tocsr'):
+        csr = values.tocsr()
+        return hashlib.sha256(json.dumps([csr.shape, digest(csr.indptr), digest(csr.indices),
+                                         digest(csr.data)]).encode()).hexdigest()
+    values = np.asarray(values)
+    h = hashlib.sha256(repr((values.dtype.str, values.shape)).encode())
+    if not values.size:
+        return h.hexdigest()
+    batch = max(1, (4 * 1024 * 1024) // max(1, values.nbytes // len(values)))
+    if values.dtype.hasobject:
+        batch = min(batch, 4096)
+    for i in range(0, len(values), batch):
+        block = values[i:i + batch]
+        if values.dtype.hasobject:
+            # Object array bytes contain addresses, which change across workers.
+            h.update(json.dumps(block.tolist(), default=str, ensure_ascii=True).encode())
+        else:
+            h.update(memoryview(np.ascontiguousarray(block)).cast('B'))
+    return h.hexdigest()
+
+
+def record(name, data, train, heldout, *, fold, n, seed, suffix):
+    from experiments import dataset_policy  # noqa: F401  register prediction tasks
+    from experiments.decided_grid import (decided_search, reps_excluded_env, search_pruning_mode,
+                                          search_space_mode)
+    from experiments.papers import plan
+    from kirby.find_best_hybrid import DEFAULT_N_FOLDS, _canonical_bytes, _hash_bytes
+    from kirby.registry import require
+
+    if name not in plan.PAPER2_DATASETS or data.get('input_kind', 'vector') not in (None, 'vector'):
+        raise ValueError('Expected a Papers vector prediction task')
+    train, heldout = np.asarray(train), np.asarray(heldout)
+    labels = np.asarray(data['labels'])
+    groups = np.asarray(data['groups']) if data.get('groups') is not None else None
+    reps = data['reps']
+    return dict(task=name, fold=int(fold), n_outer_folds=int(n), seed=int(seed),
+                metric=require(name).metric, condition=suffix,
+                space=search_space_mode(), pruning=search_pruning_mode(),
+                excluded=sorted(reps_excluded_env() or ()),
+                general=decided_search(name), distance=decided_search(name, 'general_distance'),
+                labels_hash=str(_hash_bytes(_canonical_bytes(labels[train]))),
+                groups_hash=str(_hash_bytes(_canonical_bytes(groups[train]))) if groups is not None else '',
+                inner_folds=min(DEFAULT_N_FOLDS, len(np.unique(groups[train]))) if groups is not None else None,
+                train_sha256=digest(train), heldout_sha256=digest(heldout),
+                labels_sha256=digest(labels), groups_sha256=digest(groups) if groups is not None else None,
+                widths={k: int(v.shape[-1]) for k, v in reps.items()},
+                views_sha256={k: digest(v) for k, v in reps.items()})
+
+
+def log(*args, **kwargs):
+    details = record(*args, **kwargs)
+    print(PREFIX + json.dumps(details, sort_keys=True, separators=(',', ':')), flush=True)
+    return details
+
+
+def _paths(settings, task, search, fold):
+    from experiments.papers import ledger, plan
+    from experiments.reduction_record import source_path
+    if (task not in plan.PAPER2_DATASETS or 'search_' + search not in plan.ACTIVE_SEARCH_STEPS
+            or type(fold) is not int or not 0 <= fold < 5 or settings.get('n_outer_folds') != 5
+            or settings.get('aug_conditions') != ['none']):
+        raise ValueError('Expected a main search on one of 5 outer folds without augmentation')
+    cache = Path(ledger.search_cache(settings, search)).absolute()
+    db = source_path(cache, task, 5, fold)
+    path = cache / 'papers_inputs' / (db.stem + '.json')
+    if any(p.is_symlink() for p in (cache, db.parent, db, path.parent, path, cache / 'searches')):
+        raise ValueError(f'Linked search results or inputs for {task} fold {fold}')
+    return db, path
+
+
+def expected_grid(task, space):
+    """The worker clears inherited budget and augmentation settings before launch."""
+    from experiments.decided_grid import (_knn_only_distance, fast_space_lists, full_space_lists)
+    from experiments.papers import plan
+    models = list(plan._registered_models(task))
+    if not models:
+        raise ValueError(f'Missing registered models for {task}')
+    lists = fast_space_lists if space == 'fast' else full_space_lists
+    general = dict(lists('general', use_environment=False), models=models)
+    distance = lists('general_distance', use_environment=False)
+    return general, _knn_only_distance(distance, 'general_distance')
+
+
+def _validate(saved, settings, task, search, fold, path):
+    from experiments import dataset_policy  # noqa: F401  register prediction tasks
+    from experiments.papers import full_search_audit
+    from experiments.reduced_search import clean_tier
+    from kirby.find_best_hybrid import DEFAULT_N_FOLDS
+    from kirby.registry import require
+
+    cfg = settings['searches'][search]
+    excluded = sorted(cfg.get('reps_excluded') or ())
+    names = set(full_search_audit._representations(task)).difference(excluded)
+    general, distance = expected_grid(task, cfg['space'])
+    expected = dict(task=task, fold=fold, n_outer_folds=5, seed=42, space=cfg['space'],
+                    pruning=cfg['pruning'], excluded=excluded, metric=require(task).metric,
+                    condition=clean_tier(task).partition('__cond-')[2] or None,
+                    general=general, distance=distance)
+    if not isinstance(saved, dict) or any(k not in saved or saved[k] != v for k, v in expected.items()):
+        raise ValueError(f'Mismatched search inputs at {path}')
+    shape = saved.get('widths')
+    views = saved.get('views_sha256')
+    hashes = [saved.get(k + '_sha256') for k in ('train', 'heldout', 'labels', 'groups')]
+    if (type(saved.get('inner_folds')) is not int or not 2 <= saved['inner_folds'] <= DEFAULT_N_FOLDS
+            or type(saved['fold']) is not int or type(saved['seed']) is not int
+            or not isinstance(shape, dict) or not isinstance(views, dict)
+            or not names or set(shape) != names or set(views) != names
+            or any(type(w) is not int or w <= 0 for w in shape.values())
+            or any(not isinstance(h, str) or not re.fullmatch('[0-9a-f]{64}', h)
+                   for h in [*hashes, *views.values()])
+            or any(not isinstance(saved.get(k), str) or not saved[k].isdigit()
+                   for k in ('labels_hash', 'groups_hash'))):
+        raise ValueError(f'Incomplete search inputs at {path}')
+
+
+def _saved(settings, task, search, fold):
+    db, path = _paths(settings, task, search, fold)
+    if not path.exists():
+        # A database moved to the archive can leave its pruning decisions behind.
+        decisions = db.parent.parent / 'searches'
+        if (db.exists() or any(Path(str(db) + ext).exists() for ext in ('-wal', '-journal'))
+                or decisions.is_dir() and next(decisions.glob(db.stem + '__*'), None)):
+            raise ValueError(f'Unverified earlier search for {task} fold {fold} in {db.parent.parent}')
+        return None, path
+    if path.stat().st_size > 2 ** 20:
+        raise ValueError(f'Unexpected search input file size at {path}')
+    saved = json.loads(path.read_text())
+    _validate(saved, settings, task, search, fold, path)
+    return saved, path
+
+
+def resume_hold(settings, task, search, fold):
+    """Do not spend a worker attempt trying to resume an unidentified partial search."""
+    try:
+        _saved(settings, task, search, fold)
+    except (OSError, KeyError, TypeError, ValueError, RecursionError) as exc:
+        return str(exc)
+    return None
+
+
+def begin(root, details):
+    """Bind a fresh search to the exact inputs before the first fit or any cache reuse."""
+    from experiments.papers import ledger
+    settings = ledger.read_settings(root)
+    task, fold = details['task'], details['fold']
+    search = ('reps_excluded' if details.get('excluded') else
+              'fast' if details.get('space') == 'fast' else 'pruned')
+    why = ledger.search_settings_hold(settings, search)
+    if why:
+        raise ValueError(why)
+    expected_cache = Path(ledger.search_cache(settings, search)).absolute()
+    if Path(os.environ['KIRBY_CACHE_DIR']).absolute() != expected_cache:
+        raise ValueError(f'Wrong search cache for {task} {search}')
+    saved, path = _saved(settings, task, search, fold)
+    payload = json.dumps(details, sort_keys=True, separators=(',', ':'), allow_nan=False)
+    actual = json.loads(payload)
+    _validate(actual, settings, task, search, fold, path)
+    if saved is None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as tmp:
+            try:
+                tmp.write(payload + '\n')
+                tmp.flush()
+                os.fsync(tmp.fileno())
+                tmp.close()
+                # An expired worker can resume after another worker took the unit.
+                # Never replace a competing claim's input identity.
+                with ledger.PapersLedger(root).locked(write=False):
+                    if not path.exists() and not path.is_symlink():
+                        os.replace(tmp.name, path)
+            finally:
+                Path(tmp.name).unlink(missing_ok=True)
+        saved, _ = _saved(settings, task, search, fold)
+    if actual != saved:
+        wrong = sorted(k for k in actual.keys() | saved.keys()
+                       if k not in actual or k not in saved or actual[k] != saved[k])
+        raise ValueError(f'Cannot resume {task} fold {fold}. Search inputs differ in {wrong}')
+    return settings
+
+
+def check_full(details, name, fold, searches, saved):
+    """Check the log against both the current grid and the scores in the named database."""
+    from experiments.reduced_search import clean_tier
+    from kirby.registry import require
+    grids = {title: grid for title, _, grid in searches.values()}
+    suffix = clean_tier(name).partition('__cond-')[2] or None
+    expected = dict(task=name, fold=fold, n_outer_folds=5, seed=42, metric=require(name).metric,
+                    space='full', pruning=None, condition=suffix, excluded=[],
+                    general=grids['general'], distance=grids['distance'], **saved)
+    wrong = [k for k, v in expected.items() if k not in details or details[k] != v]
+    if wrong:
+        raise ValueError(f'Logged search differs in {wrong}')
+    views = details['views_sha256']
+    hashes = [details[k + '_sha256'] for k in ('train', 'heldout', 'labels', 'groups')]
+    if set(views) != set(saved['widths']) or any(
+            not re.fullmatch('[0-9a-f]{64}', h) for h in [*hashes, *views.values()]):
+        raise ValueError('Missing search input hashes')

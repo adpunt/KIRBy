@@ -24,9 +24,11 @@ RESULT_SCHEMA = 'pretraining_on_hybrid_input_2026_12_16'
 
 
 def defaults():
+    # Adelaide, 17 December 2026, on standardizing continuous features
+    # throughout and preserving binary features: "I think this is a good rule".
     return dict(molecule_lists=dict.fromkeys(CORPORA),
                 losses=dict.fromkeys(k for k in CORPUS if k != 'hidden_features'),
-                standardize_features=None, further_training=None)
+                standardize_features=True, further_training=None)
 
 
 def digest(path):
@@ -64,8 +66,8 @@ def options(pt, objective):
             or pt.get('fractions_hidden') != FRACTIONS):
         raise ValueError('Check DNN sizes and all three fractions hidden')
     scaled = pt.get('standardize_features')
-    if type(scaled) is not bool:
-        raise ValueError('pretraining.standardize_features needs true or false')
+    if scaled is not True:
+        raise ValueError('pretraining.standardize_features must be true')
     training = pt.get('further_training')
     if not isinstance(training, dict) or set(training) != {'learning_rate', 'batch_size', 'patience'}:
         raise ValueError('pretraining.further_training needs learning_rate, batch_size and patience')

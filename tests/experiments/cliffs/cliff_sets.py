@@ -57,6 +57,7 @@ from experiments.noise import noise_timing                          # noqa: E402
 from experiments.noise.cliff_census import _spread, own_repeat_spread  # noqa: E402
 from experiments.cliffs import definitions as D                     # noqa: E402
 from experiments.cliffs import settings as S                        # noqa: E402
+from experiments.cliffs import search_identity
 
 EXP_ID = 'cliff_sets'
 
@@ -90,7 +91,7 @@ def mask_file(output_dir, dataset_name):
 def pack_masks(masks):
     """{block name: array} for np.savez_compressed, from
     {(fold, scope): {definition key: flag}}."""
-    out = {'gap_comparison': cr.GAP_COMPARISON}
+    out = {'gap_comparison': cr.GAP_COMPARISON, **search_identity.arrays()}
     for (fold, scope), here in masks.items():
         if not here:
             continue
@@ -115,6 +116,7 @@ def load_masks(output_dir, dataset_name):
         return None
     out = {}
     with np.load(p, allow_pickle=False) as z:
+        search_identity.check_arrays(z, search_identity.dispatched_ids(), p)
         if z.get('gap_comparison') != cr.GAP_COMPARISON:
             raise ValueError(f'{p} predates inclusive gaps. Rerun cliff_sets.')
         stems = sorted({k.rsplit('|', 1)[0] for k in z.files
@@ -174,7 +176,7 @@ def prepare_matched_pairs(data, output_dir, dataset_name):
 def pack_pairs(pairs):
     """{block name: array} from {(fold, scope): {definition key: (the
     criterion's gap-ordered pair array, n cliff pairs)}}."""
-    out = {'gap_comparison': cr.GAP_COMPARISON}
+    out = {'gap_comparison': cr.GAP_COMPARISON, **search_identity.arrays()}
     for (fold, scope), here in pairs.items():
         if not here:
             continue
@@ -207,6 +209,7 @@ def load_pairs(output_dir, dataset_name):
         return None
     out = {}
     with np.load(p, allow_pickle=False) as z:
+        search_identity.check_arrays(z, search_identity.dispatched_ids(), p)
         if z.get('gap_comparison') != cr.GAP_COMPARISON:
             raise ValueError(f'{p} predates inclusive gaps. Rerun cliff_sets.')
         stems = sorted({k.rsplit('|', 1)[0] for k in z.files

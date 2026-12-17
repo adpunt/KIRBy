@@ -156,6 +156,21 @@ _FAMILY_TO_EVALUATOR = {
 # (DECISIONS.md through decided_grid.decided_search), rule R3.
 
 
+def _capacity_grid(grid, dataset_name):
+    """Apply the reduced lists before resolving 'match' to a model family."""
+    from experiments.papers import additional_search, reduced_nested
+    grid = dict(grid)
+    if os.environ.get(additional_search.EXTRA):
+        with additional_search.reduced():
+            reduced_nested.apply(grid, dataset_name, 'c06')
+    return grid
+
+
+def _namespace(grid, k, n_outer):
+    name = nested_cv_cache_namespace(k, n_outer, _SEED)
+    return name + '__' + grid['cache_namespace'] if grid.get('cache_namespace') else name
+
+
 def _family_evaluators(fam_name, base):
     """Internal evaluator names searched for one family, 'match' resolved here.
 
@@ -522,6 +537,7 @@ def _run_variant_on_fold(*, reps, labels, groups, tr, va, k, n_outer,
             n_outer_folds=n_outer, dataset_name=dataset_name,
             augmentations=aug_for_search, task_type=task_type,
             metric=metric_name, seed=_SEED, verbose=False,
+            cache_namespace=_namespace(grid, k, n_outer),
             condition_suffix=(f"{_result_identity(task_type)}_{fam_name}_"
                               f"{var_name}"),
             fixed_grid=fixed)
@@ -692,7 +708,7 @@ def run(data, config, output_dir, dataset_name, families=None):
 
     # The decided general-search grid (R1, R3). Budgets are config['budgets']
     # (decided_config already set them) narrowed to the decided list.
-    grid = decided_search(dataset_name, 'general')
+    grid = _capacity_grid(decided_search(dataset_name, 'general'), dataset_name)
     decided_models = list(grid['models'])
     budgets = [b for b in config['budgets'] if b in grid['budgets']]
     if not budgets:
@@ -793,9 +809,12 @@ def run(data, config, output_dir, dataset_name, families=None):
                       f"dropped {[v[0] for v in _vs if v not in _kept]}")
                 run_families[_fam] = _kept
 
+    from experiments.papers.additional_search import metadata
+    reduction = metadata(dataset_name)
     fam_evaluators = {f: _family_evaluators(f, grid['internal_evaluators'])
                       for f in run_families}
     grid_record = convert_numpy({
+        **reduction,
         'budgets': grid['budgets'],
         'importance_methods': grid['importance_methods'],
         'allocation_methods': grid['allocation_methods'],
@@ -806,6 +825,7 @@ def run(data, config, output_dir, dataset_name, families=None):
     })
 
     results = {
+        **reduction,
         'experiment_identity': identity,
         'task_type': task_type,
         'selection_scope': 'fold_train_rows',
@@ -854,8 +874,7 @@ def run(data, config, output_dir, dataset_name, families=None):
         print(f"\n  Outer fold {k + 1}/{n_outer}: {len(tr)} training rows, "
               f"{len(va)} held-out rows")
         fold_rec = {'fold': k, 'n_train': int(len(tr)), 'n_val': int(len(va)),
-                    'cache_namespace': nested_cv_cache_namespace(
-                        k, n_outer, _SEED),
+                    'cache_namespace': _namespace(grid, k, n_outer),
                     'selection_scope': 'fold_train_rows', 'families': {}}
         for fam_name, variants in run_families.items():
             print(f"\n    Family: {fam_name} ({len(variants)} settings, "

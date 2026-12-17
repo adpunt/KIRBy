@@ -2,6 +2,7 @@
 
 Run: python -m pytest tests/test_queue_ledgers.py -q
 """
+import json
 import os
 import re
 import subprocess
@@ -128,6 +129,125 @@ def test_submit_splits_clusters_and_names_no_dataset_or_account(tmp_path):
         assert c.endswith('ledgers_worker.sh')
 
 
+def papers_fixture(tmp_path, gates):
+    sys.path.insert(0, str(REPO / 'tests'))
+    from experiments.papers import plan, ledger
+
+    root = tmp_path / 'tests/results/live'
+    root.mkdir(parents=True, exist_ok=True)
+    # The standalone launcher lives in a temporary checkout with a private pointer.
+    source = tmp_path / 'tests/experiments'
+    if not source.exists():
+        source.symlink_to(REPO / 'tests/experiments', target_is_directory=True)
+    (root.parent / 'CURRENT_PAPERS').write_text('tests/results/live\n')
+    settings = ledger.default_settings(root / 'cache', None)
+    settings['open'].update(gates)
+    (root / 'RUN_SETTINGS.json').write_text(json.dumps(settings))
+    rows = plan.build_rows(['logd'])
+    steps = {s['name']: s for s in rows['logd']['stages']}
+    steps['reps']['status'] = 'done'
+    steps['reps']['units']['reps']['status'] = 'ok'
+    rows['logd']['stages'].append(plan.OP._stage('search_full', ['search_f0']))
+    for i, status, attempts in [(1, 'running', 3), (2, 'failed', 1),
+                                (3, 'failed', 2), (4, 'running', 4)]:
+        steps['search_pruned']['units'][f'search_f{i}'].update(status=status, attempts=attempts)
+    (root / 'ledger.json').write_text(json.dumps(dict(kind='papers', rows=rows)))
+    return root
+
+
+def test_papers_only_uses_measured_starts_without_sleep(tmp_path):
+    root = papers_fixture(tmp_path, {'search_pruned': True, 'search_full': True})
+    out, calls = fake(tmp_path, 'submit', '4', '--papers-only')
+    assert '4 jobs requested for 2 eligible units' in out
+    assert 'Excluded 2 units marked running' in out and 'audit --jobs' in out
+    assert all('--exclude=htc-g011' in c and '--account' not in c for c in calls)
+    jobs = [c for c in calls if '--test-only' not in c]
+    assert len(jobs) == 4
+    for index, job in enumerate(jobs):
+        assert job.endswith(f'papers_worker.sh --run {root}')
+        assert 'KW_SLEEP=0' in job and 'ledgers_worker.sh' not in job
+        assert ('--begin=' not in job if not index else f'--begin=now+{10 * index}seconds' in job)
+        assert ('-p short --time=11:59:00' if index < 2 else '-p medium --time=47:59:00') in job
+
+
+def test_papers_only_no_work_or_unverified_delay_submits_nothing(tmp_path):
+    args = ('submit', '2', '--papers-only', '--long')
+    root = papers_fixture(tmp_path, {'search_pruned': 1, 'search_full': True})
+    out, calls = fake(tmp_path, *args, expect=1)
+    assert 'No eligible' in out and not calls
+    papers_fixture(tmp_path, {'full_check': True, 'paper3': True})
+    out, calls = fake(tmp_path, *args, expect=1)
+    assert 'No eligible' in out and not calls
+    papers_fixture(tmp_path, {'search_pruned': True, 'full_check': True, 'paper3': True})
+    out, calls = fake(tmp_path, *args, '--dry-run')
+    assert '2 eligible units' in out and f'papers_worker.sh --run {root}' in out
+    assert calls and all('--test-only' in c for c in calls)
+    assert not (tmp_path / 'logs').exists()
+    rejected = FAKE_SBATCH.replace('*--test-only*)', '*--begin=*) exit 1 ;;\n  *--test-only*)')
+    out, calls = fake(tmp_path, *args, sbatch=rejected, expect=1)
+    assert 'Cannot verify delayed starts' in out and all('--test-only' in c for c in calls)
+    _, calls = fake(tmp_path, *args, '--paper3-smoke', str(root), expect=2)
+    assert not calls
+
+
+def test_papers_only_rejects_ineligible_or_outdated_runs_before_slurm(tmp_path):
+    root = papers_fixture(tmp_path, {'search_pruned': True})
+    path = root / 'ledger.json'
+    original = path.read_text()
+    for change in ('memory', 'running', 'missing', 'unknown', 'old'):
+        state = json.loads(original)
+        row = state['rows']['logd']
+        if change == 'memory':
+            row['mem'] = 'big'
+        elif change == 'running':
+            units = next(s for s in row['stages'] if s['name'] == 'search_pruned')['units']
+            for u in units.values():
+                u.update(status='running', attempts=1)
+        elif change == 'missing':
+            row['stages'] = [s for s in row['stages'] if s['name'] != 'full_check']
+        elif change == 'unknown':
+            state['rows']['unknown'] = None
+        else:
+            del row['claim']
+        path.write_text(json.dumps(state))
+        before = path.read_bytes()
+        out, calls = fake(tmp_path, 'submit', '2', '--papers-only', expect=1)
+        assert 'Nothing submitted' in out and not calls and path.read_bytes() == before
+        if change == 'running':
+            assert 'Excluded 5 units marked running' in out and 'audit --jobs' in out
+        if change == 'unknown':
+            assert 'Unregistered Papers' in out
+
+
+def test_papers_only_matches_measured_walls_to_successful_folds(tmp_path):
+    root = papers_fixture(tmp_path, {'search_pruned': True})
+    path = root / 'ledger.json'
+    state = json.loads(path.read_text())
+    steps = {s['name']: s['units'] for s in state['rows']['logd']['stages']}
+    search = steps['search_pruned']
+    # A different search and a failed attempt must have no effect on wall selection.
+    search['search_f2'].update(seconds=999999)
+    steps['search_full']['search_f0'].update(status='ok', seconds=999999)
+    args = ('submit', '2', '--papers-only')
+    path.write_text(json.dumps(state))
+    _, calls = fake(tmp_path, *args)
+    jobs = [c for c in calls if '--test-only' not in c]
+    assert len(jobs) == 2 and '--time=11:59:00' in jobs[0]
+
+    # The existing 20% allowance for 11 hours excludes the earlier short partition.
+    search['search_f1'].update(status='ok', seconds=11 * 3600)
+    path.write_text(json.dumps(state))
+    _, calls = fake(tmp_path, *args)
+    jobs = [c for c in calls if '--test-only' not in c]
+    assert len(jobs) == 2 and all('-p medium' in c for c in jobs)
+
+    # The longest successful fold requires at least 48 hours, above the requested wall.
+    search['search_f4'].update(status='ok', seconds=40 * 3600)
+    path.write_text(json.dumps(state))
+    out, calls = fake(tmp_path, *args, '--long', expect=1)
+    assert 'No requested wall' in out and calls and all('--test-only' in c for c in calls)
+
+
 def test_release_takes_only_the_number_asked_and_touches_only_old_names(tmp_path):
     _, calls = fake(tmp_path, 'release', '2')
     cmds = [c for c in calls if c.startswith('scontrol')]
@@ -230,17 +350,49 @@ def ledger_row(stage, **units):
 def test_estimate_prefers_this_run_then_the_old_run_and_ignores_other_datasets():
     sys.path.insert(0, str(SCRIPT.parent))
     import queue_ledgers as Q
-    rows = {'a': ledger_row('search_full', search_f0=('ok', 3600), search_f1=('pending', None)),
-            'b': ledger_row('search_full', search_f0=('pending', None)),
+    rows = {'a': ledger_row('search_pruned', search_f0=('ok', 3600), search_f1=('pending', None)),
+            'b': ledger_row('search_pruned', search_f0=('pending', None)),
             'c': ledger_row('paper2', c01=('pending', None), c02=('pending', None), c03=('skipped', None))}
     old = {'b': ledger_row('complexity', search_f0=('ok', 7200)),
            'c': ledger_row('complexity', c01=('ok', 1800)),
            'other': ledger_row('complexity', c02=('ok', 999999))}
     steps = Q.estimate_steps(rows, old)
-    # a's fold from a's own finished fold, b's from the old run.
-    assert steps['search_full'] == {'left': 2, 'seconds': 10800.0, 'no_time': 0, 'longest': 7200}
+    # Only a has a matching successful pruned fold. The old search had different settings.
+    assert steps['search_pruned'] == {'left': 2, 'seconds': 3600.0, 'no_time': 1, 'longest': 3600}
     # c01 from the old run, c02 only ran on a dataset not in this ledger, c03 is done.
     assert steps['paper2'] == {'left': 2, 'seconds': 1800.0, 'no_time': 1, 'longest': 1800}
+
+
+def test_full_check_uses_only_successful_folds_of_the_same_task_and_model():
+    sys.path.insert(0, str(SCRIPT.parent))
+    import queue_ledgers as Q
+    rows = {
+        'a': ledger_row('full_check', full__svm__f0=('ok', 1800), full__svm__f1=('ok', 5400),
+                        full__svm__f2=('pending', None), full__rf__f0=('pending', None),
+                        full__rf__f1=('failed', 200), full__dnn_small__f0=('ok', 120),
+                        full__dnn_small__f1=('pending', None)),
+        'b': ledger_row('full_check', full__svm__f0=('pending', None), full__rf__f1=('ok', 180)),
+        'c': ledger_row('search_full', search_f0=('ok', 90000), search_f1=('pending', None)),
+    }
+    old = {'b': ledger_row('complexity', full__svm__f0=('ok', 36000))}
+    assert Q.estimate_steps(rows, old) == {
+        'full_check': {'left': 4, 'seconds': 3720, 'no_time': 2, 'longest': 5400}}
+    assert Q.estimate_group('search_full', {'open': {'search_full': True}}) == 'historical'
+
+
+def test_estimate_reports_history_separately_even_when_previously_open(tmp_path):
+    root = papers_fixture(tmp_path, {'search_full': True, 'full_check': True})
+    row = ledger_row('search_full', search_f0=('ok', 72000), search_f1=('pending', None),
+                     search_f2=('failed', 3600))
+    row['stages'].extend(ledger_row('full_check', full__rf__f0=('ok', 3600),
+                                    full__rf__f1=('pending', None))['stages'])
+    (root / 'ledger.json').write_text(json.dumps(dict(kind='papers', rows={'task': row})))
+    out, calls = fake(tmp_path, 'estimate')
+    assert not calls
+    assert 'Historical search_full units excluded from estimates. 1 failed, 1 ok, 1 pending' in out
+    assert 'full_check task rf  fold 0 took 3600 seconds' in out
+    assert 'open steps have 1.0 estimated hours' in out
+    assert '21.0 estimated hours' not in out
 
 
 def test_submit_long_uses_measured_starts_and_excludes_node_on_both_clusters(tmp_path):
@@ -324,6 +476,8 @@ def test_estimate_distinguishes_missing_and_closed_steps_and_retries():
     settings = {'open': {'paper3': True}}
     assert Q.estimate_group('paper3', settings) == 'search unset'
     settings['experiments_search'] = 'full'
+    assert Q.estimate_group('paper3_noise_rest', settings) == 'historical search'
+    settings['experiments_search'] = 'pruned'
     assert Q.estimate_group('paper3_noise_rest', settings) == 'after fold 0'
 
 
@@ -358,12 +512,20 @@ def test_live_limits_and_wait(monkeypatch):
     assert all(p == 'long' and Q.wall_seconds(t) <= 120 * 3600 for p, t in options)
 
 
-def test_smoke_submission_uses_isolated_run(tmp_path):
+def test_smoke_submission_uses_isolated_run(tmp_path, monkeypatch):
     root = tmp_path / 'smoke'
     root.mkdir()
     (root / 'RUN_SETTINGS.json').write_text('{"paper3_smoke":true}')
     (root / 'ledger.json').write_text('{}')
-    _, calls = fake(tmp_path, 'submit', '1', '--paper3-smoke', str(root), '--timeout', '120')
+    monkeypatch.setenv('KIRBY_REPO', 'wrong')
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', 'wrong')
+    monkeypatch.setenv('KW_RUNNER_CMD', 'wrong')
+    sbatch = FAKE_SBATCH.replace('*) echo 555 ;;', '''*)
+        [ "$KIRBY_REPO" = "$PWD" ] && [ "$KIRBY_PAPERS_RUN" = "$PWD/smoke" ] &&
+          [ -z "${KW_RUNNER_CMD:-}" ] || exit 1
+        echo 555 ;;''')
+    _, calls = fake(tmp_path, 'submit', '1', '--paper3-smoke', str(root), '--timeout', '120',
+                    sbatch=sbatch)
     jobs = [c for c in calls if '--test-only' not in c]
     assert len(jobs) == 1
     assert jobs[0].endswith(f'papers_worker.sh --run {root} --unit-timeout 120')

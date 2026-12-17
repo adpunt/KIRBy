@@ -39,6 +39,7 @@ def test_every_production_fold_required_before_any_database_access(tmp_path, mon
     monkeypatch.setattr(check.records, 'source_path', forbidden)
     monkeypatch.setattr(check.worker, 'prepared_command', forbidden)
     monkeypatch.setattr(check.audit, 'verify_search_scores', forbidden)
+    monkeypatch.setattr(check.pruned_winners, 'load', forbidden)
     rows = _rows()
     for setting in ({'worker_smoke': True}, {'paper3_smoke': True}, {'n_outer_folds': 4},
                     {'experiments_search': 'fast'}):
@@ -60,45 +61,108 @@ def test_every_production_fold_required_before_any_database_access(tmp_path, mon
     assert check.run(tmp_path) == 1
 
 
-@pytest.fixture
-def production(tmp_path, monkeypatch):
-    # Keep the real cross-task comparison, a third model and a Paper 2-only task.
-    paper3 = P.CHECKPOINT + ('chembl_qsar_fxa',)
-    monkeypatch.setattr(P, 'PAPER3_DATASETS', paper3)
-    monkeypatch.setattr(P, 'PAPER2_DATASETS', paper3 + ('buchwald_hartwig',))
+def _completed(tmp_path, monkeypatch):
     monkeypatch.setenv('KIRBY_SEARCH_SPACE', 'full')
     monkeypatch.delenv('KIRBY_SEARCH_BUDGETS', raising=False)
+    monkeypatch.delenv('KIRBY_SEARCH_REPS_EXCLUDE', raising=False)
     rows = _rows()
     _save(tmp_path, rows)
     for ds in P.PAPER2_DATASETS:
         for i in range(5):
-            write_scores(tmp_path, ds, 'pruned', i, labels_hash=i + 1,
-                         importance_method='deeplift', allocation_method='power_2',
-                         internal_evaluator='match', rep_count=None)
+            write_scores(tmp_path, ds, 'pruned', i, labels_hash=i + 1, winners=True)
     return rows
+
+
+@pytest.fixture
+def production(tmp_path, monkeypatch):
+    # Include the cross-task comparison, a third model, molecule means and a Paper 2-only task.
+    paper3 = P.CHECKPOINT + ('chembl_qsar_fxa', 'herg_ic50')
+    monkeypatch.setattr(P, 'PAPER3_DATASETS', paper3)
+    monkeypatch.setattr(P, 'PAPER2_DATASETS', paper3 + ('buchwald_hartwig',))
+    return _completed(tmp_path, monkeypatch)
 
 
 def test_actual_worker_records_and_comparison_without_writes(tmp_path, production, monkeypatch, capsys):
     from experiments.decided_grid import decided_models
 
     original = check.worker.prepared_command
-    calls = []
+    load = check.pruned_winners.load
+    verified = []
+    calls = {}
+
+    def inspect_winners(root, settings, ds, fold, *, verify=False):
+        if verify:
+            verified.append((ds, fold))
+        return load(root, settings, ds, fold, verify=verify)
 
     def inspect(name, row, step, key, root, *, verify_only):
         assert verify_only
         result = original(name, row, step, key, root, verify_only=True)
-        calls.append((name, step, key))
+        calls[name, step, key] = set(result[1]) & {'KIRBY_REDUCED_SEARCH', 'KIRBY_PAPERS_EXTRA_SEARCH'}
         return result
 
     monkeypatch.setattr(check.worker, 'prepared_command', inspect)
+    monkeypatch.setattr(check.pruned_winners, 'load', inspect_winners)
     before = _snapshot(tmp_path)
     assert check.run(tmp_path) == 0
     assert _snapshot(tmp_path) == before
+    assert verified == [(ds, i) for ds in P.PAPER2_DATASETS for i in range(5)]
     winners = 5 * sum(len(decided_models(ds)) for ds in P.PAPER2_DATASETS)
     assert f'{winners} best model scores' in capsys.readouterr().out
     assert ('cross:hybrid_metric_scores', 'paper3', 'hybrid_metric_scores') in calls
     assert any(step == P.NOISE_REST_STEP for _, step, _ in calls)
     assert any(key in P.CLIFF_EXPERIMENTS for _, _, key in calls)
+    assert calls['herg_ic50', 'paper3', 's08'] == {'KIRBY_REDUCED_SEARCH'}
+    assert calls[P.CHECKPOINT[0], 'paper3', 's08'] == {'KIRBY_PAPERS_EXTRA_SEARCH'}
+    for unit in ('c06', 'c24', 'meta_f0', 'c23', 'c33'):
+        expected = 'KIRBY_REDUCED_SEARCH' if unit in ('c23', 'c33') else 'KIRBY_PAPERS_EXTRA_SEARCH'
+        assert any(key == unit and modes == {expected} for (_, _, key), modes in calls.items())
+
+
+def test_mixed_worker_must_keep_the_main_search_calibrated(tmp_path, production, monkeypatch, capsys):
+    original = check.worker.prepared_command
+
+    def wrong(*args, **kwargs):
+        argv, env, out = original(*args, **kwargs)
+        if 'KIRBY_PAPERS_EXTRA_SEARCH' in env:
+            env['KIRBY_SEARCH_PRUNING'] = 'none'
+        return argv, env, out
+
+    monkeypatch.setattr(check.worker, 'prepared_command', wrong)
+    assert check.run(tmp_path) == 1
+    assert 'wrong reduced search settings' in capsys.readouterr().err
+
+
+def test_changed_inputs_or_winner_report_block_verification(tmp_path, production, capsys):
+    ds = P.CHECKPOINT[0]
+    settings = ledger.read_settings(tmp_path)
+    _, inputs = check.search_inputs._paths(settings, ds, 'pruned', 0)
+    original = inputs.read_bytes()
+    inputs.write_text(json.dumps(dict(json.loads(original), train_sha256='f' * 64)))
+    before = _snapshot(tmp_path)
+    assert check.run(tmp_path) == 1
+    assert 'different inputs' in capsys.readouterr().err
+    assert _snapshot(tmp_path) == before
+    inputs.write_bytes(original)
+    path = check.pruned_winners._file(tmp_path, ds, 0)
+    path.write_text(json.dumps(dict(json.loads(path.read_text()), sha256='f' * 64)))
+    before = _snapshot(tmp_path)
+    assert check.run(tmp_path) == 1
+    assert 'Changed pruned search or report' in capsys.readouterr().err
+    assert _snapshot(tmp_path) == before
+
+
+def test_exact_ties_and_matching_evaluator():
+    choice = dict(allocation_method='performance_weighted', importance_method='treeshap',
+                  rep_count=None, internal_evaluator='match')
+    lists = {k + 's': [v] for k, v in choice.items()}
+    lists['internal_evaluators'] = ['svm']
+    selected = dict(score=0.5, top_budgets=[10, 50], budgets={
+        '10': dict(winners=[dict(choice, importance_method='deeplift')]),
+        '50': dict(winners=[choice])})
+    assert check._winner_retained('svm', selected, lists)
+    selected['top_budgets'] = [10]
+    assert not check._winner_retained('svm', selected, lists)
 
 
 def test_wrong_cross_task_list_or_reduced_pruning_fails(tmp_path, production, monkeypatch, capsys):
@@ -160,14 +224,7 @@ def test_existing_record_is_compared_and_never_replaced(tmp_path, production, ca
 def test_all_registered_tasks_through_ledger_cli(tmp_path, monkeypatch, capsys):
     from experiments.decided_grid import decided_models
 
-    rows = _rows()
-    _save(tmp_path, rows)
-    monkeypatch.setenv('KIRBY_SEARCH_SPACE', 'full')
-    for ds in P.PAPER2_DATASETS:
-        for i in range(5):
-            write_scores(tmp_path, ds, 'pruned', i, labels_hash=i + 1,
-                         importance_method='deeplift', allocation_method='power_2',
-                         internal_evaluator='match', rep_count=None)
+    _completed(tmp_path, monkeypatch)
     before = _snapshot(tmp_path)
     with pytest.raises(SystemExit) as result:
         ledger.main(['audit', '--run', str(tmp_path), '--verify-reduced'])

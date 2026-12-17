@@ -888,6 +888,8 @@ def _run_one_dataset(ds, args, override, config, t0, ck):
 
     # Recreate the final result even when all folds came from the checkpoint.
     if os.environ.get('KIRBY_PAPER2_TASK') == ds:
+        from experiments.papers.additional_search import metadata
+        block.update(metadata(ds))
         block['prediction_task'] = ds
         block['result_status'] = ('failed' if any(
             fold['search_failures'] for fold in block['per_fold']) else 'ok')

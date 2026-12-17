@@ -1,0 +1,226 @@
+"""Synthetic saved folds only. No data loader or estimator is used."""
+from importlib import import_module
+import json
+import pickle
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from experiments import _shared, reduced_search
+from experiments.papers import audit, clean_read, ledger, pruned_winners, search_inputs
+from experiments.papers import full_search_audit as full
+from kirby.hybrid import RANKING_METRICS, internal_holdout_split
+from kirby.result_cache import ResultCache
+
+engine = import_module('kirby.find_best_hybrid')
+
+
+def _allocations(namespace, data, train, evaluators, spec):
+    metrics = tuple(sorted(k for k, (fn, _) in engine.BUILTIN_METRICS.items()
+                           if fn is not engine._sac_not_a_prediction_metric
+                           and k not in engine._PERIOD_AWARE_METRIC_NAMES))
+    reps = {k: x[train] for k, x in data['reps'].items()}
+    y, g = data['labels'][train], data['groups'][train]
+    splitter, _ = engine._make_cv_splitter(g, 5, 42, task_type=spec.task_type, shrink_to_fit=True)
+    for i, (tr, _) in enumerate(splitter.split(next(iter(reps.values())), y, g)):
+        carve = internal_holdout_split(len(tr), y[tr], g[tr], dataset_name=namespace)
+        key = engine._fold_input_hash({k: x[tr] for k, x in reps.items()}, y[tr], *carve)
+        for ev in evaluators:
+            path = engine._fold_score_cache_path(namespace, 'alloc', i, ev, key)
+            meta = dict(kind='fold_alloc', evaluator=ev, fold_idx=i, input_hash=key,
+                        metrics=metrics, ranking_metrics_graded=tuple(RANKING_METRICS))
+            values = {k: dict.fromkeys(reps, -.75) for k in metrics}
+            if i == 0:
+                values[spec.metric][next(iter(reps))] = np.nan
+            assert engine._save_cache_with_meta(path, meta, dict(
+                default_scores=dict.fromkeys(reps, .5), metric_scores=values))
+
+
+@pytest.fixture
+def fold(tmp_path, monkeypatch):
+    task = 'herg_ic50'
+    spec = full.require(task)
+    settings = ledger.default_settings(tmp_path / 'cache', None)
+    (tmp_path / ledger.SETTINGS_NAME).write_text(json.dumps(settings))
+    for k, v in ledger.settings_env(settings, 'pruned').items():
+        monkeypatch.setenv(k, v)
+    for k in ('KIRBY_SEARCH_BUDGETS', 'KIRBY_SEARCH_REPS_EXCLUDE', 'KIRBY_REDUCED_SEARCH'):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
+    monkeypatch.setenv('KIRBY_PAPERS_CLEAN_READ', '1')
+    monkeypatch.setenv('KIRBY_PAPER2_TASK', task)
+    monkeypatch.setattr(_shared, '_FOLD_SEARCH_MEMO', {})
+    data = dict(labels=np.arange(30, dtype=float), groups=np.arange(30),
+                reps={k: np.full((30, 4), i, dtype=float)
+                      for i, k in enumerate(full._representations(task))})
+    tr, va = engine.nested_cv_outer_folds(data['reps'], data['labels'], data['groups'],
+                                          5, 42, spec.task_type)[0]
+    suffix = reduced_search.clean_tier(task).partition('__cond-')[2]
+    inputs = search_inputs.record(task, data, tr, va, fold=0, n=5, seed=42, suffix=suffix)
+    _, marker = search_inputs._paths(settings, task, 'pruned', 0)
+    marker.parent.mkdir(parents=True)
+    marker.write_text(json.dumps(inputs))
+    path = pruned_winners._database(settings, task, 0)
+    entries = []
+    for (tier, objective), (_, metric, grid) in full._searches(task).items():
+        for model in grid['models']:
+            for name, x in data['reps'].items():
+                base = engine._baseline_cache_path(path.stem, name, model, metric, 5, 42,
+                                                   objective=objective)
+                meta = engine._make_baseline_meta(path.stem, name, x[tr].shape, model,
+                                                  metric, 5, 42, data['labels'][tr],
+                                                  data['groups'][tr], objective=objective)
+                meta['rep_hash'] = engine._hash_array(x[tr])
+                assert engine._save_cache_with_meta(base, meta, dict(
+                    score=1., fold_scores=[1.]*5, dimension=x.shape[1], secondary={}))
+            for b in grid['budgets']:
+                ev = next(v for v in grid['internal_evaluators'] if v != 'match')
+                bp = engine.Blueprint(list(data['reps']), 'performance_weighted', 'deeplift', b,
+                                      internal_evaluator=ev, augmentation_strategy='none',
+                                      n_folds=5, metric=metric, objective=objective,
+                                      lower_is_better=objective == 'predictive' and spec.lower_is_better)
+                entries.append(dict(full._constants(task), model=model, tier=tier, objective=objective,
+                                    allocation_method=bp.allocation_method, importance_method=bp.importance_method,
+                                    budget=b, metric=metric, ranking_metric=metric, blueprint=bp,
+                                    internal_evaluator=ev, rep_count=None, score_mean=.25, score_std=0.,
+                                    n_features=b, fold_scores=[.25]*5, labels_hash=inputs['labels_hash'],
+                                    groups_hash=inputs['groups_hash'], rep_pool=repr(tuple(sorted(inputs['widths'].items())))))
+                entries.append(dict(entries[-1], allocation_method='power_2',
+                                    blueprint=replace(bp, allocation_method='power_2')))
+    _allocations(path.stem, data, tr, {r['internal_evaluator'] for r in entries}, spec)
+    with ResultCache(path.stem, path.parent.parent) as db:
+        db.upsert_rows(entries[::-1])
+        db.conn.execute('DROP INDEX ix_identity')
+        db.conn.commit()
+    pruned_winners.save(tmp_path, settings, task, 0, inputs)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('Opened a writable search database or started a fit')
+
+    monkeypatch.setattr(engine, 'find_best_hybrid', forbidden)
+    monkeypatch.setattr(engine, 'get_model', forbidden)
+    monkeypatch.setattr(ResultCache, '__init__', forbidden)
+    return path, dict(data, train_idx=tr, dataset_name=task, task_type=spec.task_type,
+                      fold_i=0, n_outer_folds=5,
+                      condition_suffix=suffix)
+
+
+@pytest.mark.parametrize('tier,objective', [('general', 'predictive'),
+                                           ('general_distance', 'predictive'),
+                                           ('general', 'similarity')])
+def test_only_read_saved_scores(fold, tier, objective):
+    path, args = fold
+    before = audit._stamp(path), path.read_bytes(), set(path.parent.iterdir())
+    result = _shared.fold_searches(**args, tier=tier, objective=objective)['none']
+    assert _shared.search_on_fold(**args, tier=tier, objective=objective)['none'] is result
+    assert result.fold0_pruned and result.best_by_model and result.baseline_fold_scores
+    if tier == 'general_distance':
+        assert set(result.best_by_model) == {'knn'}
+    if objective == 'similarity':
+        assert result.metric_name == engine._objective_metric_name('similarity')
+        assert not result.alloc_cache
+    else:
+        assert result.metric_name == full.require(args['dataset_name']).metric
+        assert result.all_results[0]['blueprint'].rep_scores == dict.fromkeys(args['reps'], -.75)
+    assert before == (audit._stamp(path), path.read_bytes(), set(path.parent.iterdir()))
+
+
+def test_ties_follow_search_order_and_undefined_views_remain_visible(fold, capsys):
+    _, args = fold
+    search = _shared.fold_searches(**args)['none']
+    grid = pruned_winners.standard_grid(args['dataset_name'])
+    assert [(r['allocation_method'], r['model'], r['budget']) for r in search.all_results] == [
+        (a, m, b) for a in ('performance_weighted', 'power_2')
+        for m in grid['models'] for b in grid['budgets']]
+    assert all(r['allocation_method'] == 'performance_weighted' for r in search.best_by_model.values())
+    bp = search.all_results[0]['blueprint']
+    view = next(iter(args['reps']))
+    assert np.isnan(search.alloc_cache[0, bp.internal_evaluator, search.metric_name][view])
+    assert search.alloc_cache[0, bp.internal_evaluator][view] == .5
+    assert bp.rep_scores[view] == -.75
+    assert f'undefined {search.metric_name} allocation scores for {view}' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('missing', ['metrics', 'ranking_metrics_graded'])
+def test_allocation_metadata_is_required(fold, missing):
+    path, args = fold
+    for file in (path.parent.parent / 'fold_scores' / path.stem).glob('alloc__f0__*.pkl'):
+        stored = pickle.loads(file.read_bytes())
+        del stored['_cache_meta'][missing]
+        file.write_bytes(pickle.dumps(stored))
+    with pytest.raises(SystemExit, match='incompatible allocation scores'):
+        _shared.fold_searches(**args)
+
+
+@pytest.mark.parametrize('objective', ['predictive', 'similarity'])
+def test_baseline_dimension_and_rounded_mean(fold, objective):
+    path, args = fold
+    task = args['dataset_name']
+    spec = full.require(task)
+    model = pruned_winners.standard_grid(task)['models'][0]
+    name = next(iter(args['reps']))
+    metric = engine._objective_metric_name(objective) if objective == 'similarity' else spec.metric
+    file = engine._baseline_cache_path(path.stem, name, model, metric, 5, 42, objective=objective)
+    stored = pickle.loads(file.read_bytes())
+    values = [np.nan if objective == 'similarity' else .123456] + [.123456]*4
+    for invalid in (dict(dimension=8), dict(score=.123456)):
+        stored['payload'] = dict(dict(score=.1235, fold_scores=values, dimension=4, secondary={}), **invalid)
+        file.write_bytes(pickle.dumps(stored))
+        with pytest.raises(SystemExit, match='baseline'):
+            _shared.fold_searches(**args, objective=objective)
+    stored['payload'].update(score=.1235)
+    file.write_bytes(pickle.dumps(stored))
+    result = _shared.fold_searches(**args, objective=objective)['none']
+    assert result.baselines[name][model] == .1235
+    stored['payload'].update(score=np.nan, fold_scores=[np.nan]*5)
+    file.write_bytes(pickle.dumps(stored))
+    with pytest.raises(SystemExit, match='scores changed'):
+        _shared.fold_searches(**args, objective=objective)
+    if objective == 'similarity':
+        _shared._FOLD_SEARCH_MEMO.clear()
+        result = _shared.fold_searches(**args, objective=objective)['none']
+        assert np.isnan(result.baselines[name][model])
+
+
+def test_warm_results_cannot_hide_changed_inputs_or_database(fold):
+    path, args = fold
+    _shared.fold_searches(**args)
+    for wrong in (dict(cache_namespace='other'), dict(train_idx=args['train_idx'][::-1]),
+                  dict(condition_suffix=None), dict(budgets=[10]), dict(fixed_grid={}),
+                  dict(train_labels=args['labels']), dict(fold_i=1)):
+        with pytest.raises(SystemExit, match='cannot read'):
+            _shared.fold_searches(**dict(args, **wrong))
+    for array in (args['groups'], args['labels'], next(iter(args['reps'].values()))):
+        array[0] += 1
+        with pytest.raises(SystemExit, match='cannot read'):
+            _shared.fold_searches(**args)
+        array[0] -= 1
+    path.rename(path.with_suffix('.old'))
+    with pytest.raises(SystemExit, match='cannot read'):
+        _shared.fold_searches(**args)
+    assert not path.exists()
+
+
+def test_missing_scores_cannot_start_a_search(fold, monkeypatch):
+    path, args = fold
+    before = audit._stamp(path)
+    monkeypatch.setattr(clean_read._ReadOnly, 'fetch_rows', lambda *args: [])
+    with pytest.raises(SystemExit, match='Incomplete general predictive'):
+        _shared.fold_searches(**args)
+    assert audit._stamp(path) == before
+
+
+def test_additional_search_has_a_separate_namespace(fold, monkeypatch):
+    _, args = fold
+    original = _shared.fold_searches(**args)['none']
+    monkeypatch.setenv('KIRBY_REDUCED_SEARCH', '{}')
+    monkeypatch.setenv('KIRBY_SEARCH_PRUNING', 'none')
+    monkeypatch.setattr(reduced_search, 'reduce_search', lambda *a: 'abc')
+    monkeypatch.setattr(engine, 'find_best_hybrid', lambda **kw: kw['cache_namespace'])
+    assert _shared.fold_searches(**args)['none'] == 'reduced_abc_ocv5f0s42'
+    with pytest.raises(SystemExit, match='override'):
+        _shared.search_on_fold(**args, fixed_grid={'cache_namespace': 'ocv5f0s42'})
+    monkeypatch.delenv('KIRBY_REDUCED_SEARCH')
+    monkeypatch.setenv('KIRBY_SEARCH_PRUNING', 'calibrated')
+    assert _shared.fold_searches(**args)['none'] is original

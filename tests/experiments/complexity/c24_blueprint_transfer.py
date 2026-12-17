@@ -114,6 +114,7 @@ Usage:
 """
 import sys
 import os
+from contextlib import nullcontext
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
@@ -416,6 +417,14 @@ def _features_by_rep(fi):
 
 def run(data, config, output_dir, dataset_name):
     """C24: Blueprint transfer test."""
+    from experiments.orchestrate.plan import MOLECULE_MEAN_SEARCH_DATASETS
+    from experiments.papers.additional_search import reduced, record_id
+
+    reduction = record_id(dataset_name)
+    # The ledger's clean IC50 search uses molecule means. This experiment
+    # keeps the original measurements, even when leaving out just one fold.
+    measurement_search = dataset_name in MOLECULE_MEAN_SEARCH_DATASETS
+    prefix = f'reduced_{reduction}_' if reduction else ''
     print("\n" + "=" * 70)
     print("EXPERIMENT 24: BLUEPRINT TRANSFER TEST")
     print("=" * 70)
@@ -454,7 +463,7 @@ def run(data, config, output_dir, dataset_name):
               f"leak-free grouped CV, but got {n_distinct_groups}.")
         return {'skipped': True, 'reason': 'insufficient_groups',
                 'n_distinct_groups': n_distinct_groups,
-                'result_identity': RESULT_IDENTITY}
+                'result_identity': RESULT_IDENTITY, 'reduced_search_id': reduction}
 
     # The outer fold count is the run's setting and nothing else (handoff 2.4
     # step 14). Fewer groups than folds reduces the count to the group count,
@@ -573,7 +582,7 @@ def run(data, config, output_dir, dataset_name):
         fold_rec = {
             'fold': int(fold_i),
             'n_train': int(len(train_idx)), 'n_val': int(len(val_idx)),
-            'cache_namespace': ns,
+            'cache_namespace': prefix + ns if measurement_search else ns,
             'selection_scope': 'fold_train_rows',
             'metric': metric_name,
             'lower_is_better': bool(lower_is_better),
@@ -584,11 +593,12 @@ def run(data, config, output_dir, dataset_name):
             'models': {},
         }
         _ts = _time.time()
-        searches = fold_searches(
-            reps, labels, groups, train_idx=train_idx, fold_i=fold_i,
-            n_outer_folds=n_outer, dataset_name=dataset_name,
-            augmentations=augs, task_type=task_type, metric=metric_name,
-            seed=SEED)
+        with reduced() if measurement_search else nullcontext():
+            searches = fold_searches(
+                reps, labels, groups, train_idx=train_idx, fold_i=fold_i,
+                n_outer_folds=n_outer, dataset_name=dataset_name,
+                augmentations=augs, task_type=task_type, metric=metric_name,
+                seed=SEED)
         fold_search_by_fold[fold_i] = searches
         fails = _search_failures(searches, {'fold': int(fold_i),
                                             'rows': 'fold_train_rows'})
@@ -690,11 +700,12 @@ def run(data, config, output_dir, dataset_name):
                 # training rows, so the search must not be filed under one.
                 pair_ns = f'c24_ocv{n_outer}drop{a}_{b}s{SEED}'
                 _tp = _time.time()
-                pair_searches = fold_searches(
-                    reps, labels, groups, train_idx=pair_idx, fold_i=a,
-                    n_outer_folds=n_outer, dataset_name=dataset_name,
-                    augmentations=augs, task_type=task_type,
-                    metric=metric_name, seed=SEED, cache_namespace=pair_ns)
+                with reduced():
+                    pair_searches = fold_searches(
+                        reps, labels, groups, train_idx=pair_idx, fold_i=a,
+                        n_outer_folds=n_outer, dataset_name=dataset_name,
+                        augmentations=augs, task_type=task_type,
+                        metric=metric_name, seed=SEED, cache_namespace=pair_ns)
                 search_failures.extend(_search_failures(pair_searches, where))
                 print(f"    [t={_el():.0f}s] pair search dropping folds "
                       f"[{a}, {b}] done in {_time.time() - _tp:.0f}s")
@@ -740,7 +751,7 @@ def run(data, config, output_dir, dataset_name):
                             'rows_selection_saw': int(len(pair_idx)),
                             'rows_model_fitted_on': int(len(pair_idx)),
                             'folds_excluded_from_selection': [int(a), int(b)],
-                            'cache_namespace': pair_ns,
+                            'cache_namespace': prefix + pair_ns,
                             'selection_scope': 'fold_train_rows',
                             'selection_rows': ('every fold except the target '
                                                'and the source'),
@@ -1003,11 +1014,12 @@ def run(data, config, output_dir, dataset_name):
                 'n_folds_succeeded': 0,
                 'fold_diagnostics': fold_errors,
                 'search_failures': search_failures,
-                'result_identity': RESULT_IDENTITY}
+                'result_identity': RESULT_IDENTITY, 'reduced_search_id': reduction}
 
     # --- Compile results ---
     results = {
         'result_identity': RESULT_IDENTITY,
+        'reduced_search_id': reduction,
         'n_folds': int(n_outer),
         'n_folds_requested': n_folds_requested,
         'models': models,
@@ -1015,7 +1027,7 @@ def run(data, config, output_dir, dataset_name):
         'metric': metric_name,
         'lower_is_better': bool(lower_is_better),
         'selection_scope': 'fold_train_rows',
-        # The grid every c24 search ran on, stored beside its numbers.
+        # Additional searches apply the recorded reduction to this grid.
         'decided_grid': decided_search(dataset_name, 'general'),
         'outer_split': {'splitter': 'nested_cv_outer_folds', 'seed': SEED,
                         'n_folds': int(n_outer)},

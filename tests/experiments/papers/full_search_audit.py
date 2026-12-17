@@ -5,6 +5,7 @@ the stored widths and names cannot establish unchanged feature values.
 """
 import ast
 from contextlib import closing
+from datetime import datetime
 import inspect
 import json
 import math
@@ -16,7 +17,7 @@ import sys
 
 import numpy as np
 
-from experiments.papers import audit, ledger, plan as P, saved_search
+from experiments.papers import audit, ledger, plan as P, saved_search, search_inputs
 from experiments.orchestrate.runner import log_path
 from experiments.reduced_search import clean_tier
 from experiments.reduction_record import source_path, standard_grid
@@ -45,7 +46,8 @@ def _searches(name):
         (tier.replace('general', 'general_distance', 1), 'predictive'): ('distance', metric, distance),
     }
     if similarity_objective_undefined(name) is None:
-        searches[tier, 'similarity'] = ('similarity', _objective_metric_name('similarity'), general)
+        searches[audit.similarity_tier(name), 'similarity'] = (
+            'similarity', _objective_metric_name('similarity'), general)
     return searches
 
 
@@ -141,9 +143,10 @@ def _read(db, name, searches, issues):
             best[model] = choose(best.get(model, score), score)
     if not identity:
         raise ValueError('no matching configurations')
-    if inner != {DEFAULT_N_FOLDS}:
-        # Grouped splits may legitimately have fewer folds. No data are loaded to check.
+    if len(inner) != 1:
         issues.add(f'check inner fold counts {sorted(inner)}')
+    saved = dict(labels_hash=identity[0], groups_hash=identity[1], widths=dict(reps),
+                 inner_folds=next(iter(inner)) if len(inner) == 1 else None)
     counts = []
     for key, (title, _, plan) in searches.items():
         if observed[key] != set(plan['models']):
@@ -153,14 +156,16 @@ def _read(db, name, searches, issues):
         if seen[key] != expected[key]:
             issues.add(f'{title} missing {len(expected[key] - seen[key])} configurations, '
                        f'unexpected {len(seen[key] - expected[key])} configurations')
-    return ', '.join(counts), best, [len(expected[k]) for k in searches]
+    return ', '.join(counts), best, [len(expected[k]) for k in searches], saved
 
 
-def _log(path, name, fold, searches, counts, issues):
+def _log(path, name, fold, searches, counts, issues, saved):
     before = audit._stamp(path)
     attempted = 0
     totals, evaluated, models = [], [], []
     header = summary = False
+    log_start = None
+    inputs = []
     expected_models = [sorted(grid['models']) for _, _, grid in searches.values()]
     with path.open(errors='replace') as stream:
         for line in stream:
@@ -168,8 +173,18 @@ def _log(path, name, fold, searches, counts, issues):
             if re.match(r'^=== \d{4}-\d\d-\d\d ', line):
                 attempted += 1
                 totals, evaluated, models = [], [], []
+                inputs = []
                 summary = False
                 header = line.endswith(f'/orchestrate/search_unit.py {name} --fold {fold} --n-folds {OUTER}')
+                log_start = datetime.fromisoformat(line[4:23]) if header else None
+            elif line.startswith(search_inputs.PREFIX):
+                inputs.append(json.loads(line[len(search_inputs.PREFIX):]))
+            elif line.startswith('Representations: ') and '(dims: ' in line:
+                names, _, dims = line[len('Representations: '):].partition(' (dims: ')
+                keys, widths = ast.literal_eval(names), ast.literal_eval(dims.removesuffix(')'))
+                if (len(keys) != len(widths) or len(keys) != len(saved['widths'])
+                        or dict(zip(keys, widths)) != saved['widths']):
+                    issues.add('logged representation names or widths differ from the database')
             elif line.startswith('Models: '):
                 models.append(sorted(ast.literal_eval(line[len('Models: '):])))
             elif match := re.match(r'Searching (\d+) unique configurations', line):
@@ -188,6 +203,12 @@ def _log(path, name, fold, searches, counts, issues):
                 issues.add('log contains an exception')
     if attempted != 1:
         issues.add(f'check {attempted} log attempts')
+    if len(inputs) == 1:
+        search_inputs.check_full(inputs[0], name, fold, searches, saved)
+    elif inputs:
+        issues.add('multiple input records in one attempt')
+    elif saved['inner_folds'] != DEFAULT_N_FOLDS:
+        issues.add(f"check inner fold counts {[saved['inner_folds']]}")
     if not header or not summary:
         issues.add('missing Papers command or successful final summary')
     if models != expected_models:
@@ -196,16 +217,71 @@ def _log(path, name, fold, searches, counts, issues):
         issues.add(f'logged search counts {totals} and evaluations {evaluated} need checking')
     if before != audit._stamp(path):
         issues.add('log changed during check')
+    return log_start
 
 
-def _fold(root, cache, name, key, unit, searches, files):
+def _plain(path, *, directory=False):
+    if any(p.is_symlink() for p in (*reversed(path.absolute().parents), path)):
+        raise ValueError(f'linked path {path}')
+    if directory:
+        if not path.is_dir():
+            raise ValueError(f'expected a directory at {path}')
+    elif not path.is_file() or path.stat().st_nlink != 1:
+        raise ValueError(f'missing, shared or irregular file {path}')
+
+
+def _stamp(path):
+    _plain(path)
+    for suffix in ('-wal', '-shm', '-journal'):
+        side = Path(str(path) + suffix)
+        if side.is_symlink() or side.exists():
+            raise ValueError(f'SQLite side file present at {side}')
+    return audit._search_stamp(path)
+
+
+def _times(db):
+    if 'created_at' not in {r[1] for r in db.execute('PRAGMA table_info(results)')}:
+        return None
+    n, valid, first, last = db.execute(
+        "SELECT count(*),sum(typeof(created_at) IN ('real','integer')),min(created_at),"
+        "max(created_at) FROM results").fetchone()
+    if not n or valid != n or not all(math.isfinite(t) for t in (first, last)):
+        return None
+    return first, last
+
+
+def _timing(times, unit, log_start, issues):
+    # created_at is Unix time. Ledger and runner times have second precision
+    # and no UTC offset. Compare on the reader's local clock and say so.
+    started, ended = unit.get('started'), unit.get('ended')
+    evidence = f'ledger {started} to {ended}, log {log_start}'
+    if not times:
+        issues.add('missing or invalid database times')
+    else:
+        first, last = (datetime.fromtimestamp(t) for t in times)
+        evidence += f', database {first} to {last} (reader local time)'
+    if not started or not ended or log_start is None:
+        issues.add('incomplete attempt times')
+        return evidence
+    start, end = datetime.fromisoformat(started), datetime.fromisoformat(ended)
+    if not start <= log_start <= end:
+        issues.add('log time outside the ledger attempt')
+    if times:
+        if first < max(start, log_start):
+            issues.add('database times before attempt')
+        if last.replace(microsecond=0) > end:
+            issues.add('database times after attempt')
+    return evidence
+
+
+def _fold(root, cache, name, key, unit, searches, files, *, archive=None):
     fold = int(P.SEARCH_UNIT_RE.fullmatch(key)[1])
     path = source_path(cache, name, OUTER, fold)
+    if archive is not None:
+        path = archive / path.name
     log = log_path(root, name, STEP, key)
-    if any(p.is_symlink() for p in (path, path.parent, Path(cache), log, log.parent)):
-        raise ValueError('linked log or search file')
-    before = audit._search_stamp(path)
-    if before[:2] in files or path.stat().st_nlink != 1:
+    before = _stamp(path)
+    if before[:2] in files:
         raise ValueError('shared search database')
     files.add(before[:2])
     issues = set()
@@ -213,32 +289,47 @@ def _fold(root, cache, name, key, unit, searches, files):
     conflict = set(resolve_model_skips(name, 'none')) & set(next(iter(searches.values()))[2]['models'])
     if conflict:
         issues.add(f'model exclusions disagree with the full grid for {sorted(conflict)}')
-    if unit.get('rc') != 0 or unit.get('attempts') != 1 or unit.get('log') != str(log):
-        issues.add('check ledger exit status, attempts or log path')
-    if next((Path(cache) / 'searches').glob(path.stem + '__*.pruning.json'), None):
-        issues.add('pruning record found')
+    if archive is None:
+        directory = Path(cache) / 'searches'
+        if directory.is_symlink():
+            raise ValueError('linked search directory')
+        if next(directory.glob(path.stem + '__*.pruning.json'), None):
+            issues.add('pruning record found')
     with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
         db.row_factory = sqlite3.Row
-        counts, best, totals = _read(db, name, searches, issues)
+        db.execute('PRAGMA trusted_schema=OFF')
+        db.execute('PRAGMA query_only=ON')
+        times = _times(db)
+        counts, best, totals, saved = _read(db, name, searches, issues)
+    log_start = None
     try:
-        _log(log, name, fold, searches, totals, issues)
+        if unit.get('rc') != 0 or unit.get('log') != str(log):
+            issues.add('check ledger exit status or log path')
+        else:
+            _plain(log)
+            log_start = _log(log, name, fold, searches, totals, issues, saved)
+        if unit.get('attempts') != 1:
+            issues.add('multiple or unrecorded attempts')
     except (OSError, SyntaxError, TypeError, ValueError) as exc:
         issues.add(f'cannot check log {exc}')
-    if audit._search_stamp(path) != before:
+    evidence = _timing(times, unit, log_start, issues)
+    if _stamp(path) != before:
         issues.add('database changed during check')
-    print(f"{name} fold {fold} | matching configurations {counts} | "
-          + (', '.join(sorted(issues)) if issues else 'scores and log agree with the grid'))
-    return {} if issues else best
+    source = 'archive' if archive is not None else 'live'
+    print(f"{source} | {name} fold {fold} | matching configurations {counts} | "
+          + (', '.join(sorted(issues)) if issues else 'scores and log agree with the grid')
+          + (f' | {evidence}' if issues or archive is not None else ''))
+    return {} if issues or archive is not None else best
 
 
-def run(root):
+def run(root, *, archive=None):
     """Only inspect completed full units. Even a clean report cannot prove unchanged inputs."""
     if not root:
         print('Specify a Papers run with --run.', file=sys.stderr)
         return 2
     current = audit.Snapshot(root)
     settings_path = current.root / ledger.SETTINGS_NAME
-    checked = passed = 0
+    checked = passed = archived = 0
     files = set()
     try:
         before = audit._stamp(settings_path)
@@ -252,8 +343,25 @@ def run(root):
                 for k, v in os.environ.items()) or os.environ.get('KIRBY_SEARCH_AUG', 'none') != 'none'):
             raise ValueError('Check local search overrides before comparing the full grid')
         cache = ledger.search_cache(settings, 'full')
+        if archive is not None:
+            if not archive:
+                raise ValueError('Specify the archive directory')
+            archive = Path(archive).absolute()
+            _plain(archive, directory=True)
+            if any(archive.resolve() == (Path(ledger.search_cache(settings, search)) / 'result_db').resolve()
+                   for search in P.SEARCHES):
+                raise ValueError('Archive is a live search directory')
+            print(f'Archive evidence only at {archive}. No archive file replaces a live search.')
+        missing = sorted(set(P.PAPER2_DATASETS) - state['rows'].keys())
+        complete_plan = not missing
+        if missing:
+            print('Missing prediction tasks | ' + ', '.join(missing))
+        expected = {P.SEARCH_UNIT.format(fold=i) for i in range(OUTER)}
         for name, row in state['rows'].items():
             step = current.stage_of(row, STEP)
+            if name in P.PAPER2_DATASETS and (not step or step['units'].keys() != expected):
+                complete_plan = False
+                print(f'{name} | expected 5 full search folds')
             if not step:
                 continue
             if name not in P.PAPER2_DATASETS or name != row['dataset']:
@@ -271,13 +379,23 @@ def run(root):
                         searches = _searches(name)
                         print(f"{name} | general models {next(iter(searches.values()))[2]['models']} "
                               f"| distance model knn | metric {require(name).metric}")
-                    best = _fold(current.root, cache, name, key, unit, searches, files)
-                    if best:
-                        passed += 1
-                        scores.extend(best.values())
                 except (OSError, ValueError, TypeError, SyntaxError, KeyError, OverflowError,
                         AttributeError, sqlite3.Error) as exc:
                     print(f'{name} {key} | cannot verify | {exc}')
+                    continue
+                for directory in ([None, archive] if archive is not None else [None]):
+                    try:
+                        best = _fold(current.root, cache, name, key, unit, searches, files,
+                                     archive=directory)
+                        if directory is not None:
+                            archived += 1
+                        elif best:
+                            passed += 1
+                            scores.extend(best.values())
+                    except (OSError, ValueError, TypeError, SyntaxError, KeyError, OverflowError,
+                            AttributeError, sqlite3.Error) as exc:
+                        label = 'archive' if directory is not None else 'live'
+                        print(f'{label} | {name} {key} | cannot verify | {exc}')
             if scores:
                 print(f'{name} best general search scores per model and fold | '
                       f'{min(scores):.6g} to {max(scores):.6g} {require(name).metric}')
@@ -286,7 +404,9 @@ def run(root):
     except (OSError, KeyError, ValueError, TypeError, AttributeError) as exc:
         print(f'Cannot read the full search. {exc}', file=sys.stderr)
         return 2
-    print(f'{passed} of {checked} completed search_full folds matched the grid and logs.')
+    print(f'Live searches | {passed} of {checked} completed search_full folds matched the grid and logs.')
+    if archive is not None:
+        print(f'Archive | inspected {archived} of {checked} named folds. Origin unverified.')
     print('Search scores only. Unchanged inputs and historical settings remain unverified. '
           'No reuse approved.')
-    return int(not checked or passed != checked)
+    return int(not complete_plan or not checked or passed != checked)

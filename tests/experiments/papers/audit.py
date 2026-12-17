@@ -71,6 +71,13 @@ class Snapshot(ledger.PapersLedger):
             self._ready = super().checkpoint_ready()
         return self._ready
 
+    def reduced_search_ids(self, name):
+        if not hasattr(self, '_ids'):
+            self._ids = {}
+        if name not in self._ids:
+            self._ids[name] = super().reduced_search_ids(name)
+        return self._ids[name]
+
     def reduction_hold(self, request):
         # All units for these prediction tasks use the same settings and folds
         # in this snapshot. Check each shared set of files once.
@@ -119,6 +126,13 @@ def _search_stamp(path):
     return _stamp(path)
 
 
+def similarity_tier(name):
+    """The writer adds the objective before the optional condition suffix."""
+    from experiments.reduced_search import clean_tier
+    from kirby.find_best_hybrid import _objective_cache_token
+    return clean_tier(name).replace('general', 'general__obj-' + _objective_cache_token('similarity'), 1)
+
+
 def verify_search_scores(settings, name, step, key):
     """Inspect the clean search in place, without schema updates or blueprint loading."""
     from experiments._shared import DISTANCE_BUDGETS, FULL_BUDGETS
@@ -153,10 +167,11 @@ def verify_search_scores(settings, name, step, key):
         ('kNN', distance, 'predictive', metric, ['knn'], DISTANCE_BUDGETS),
     ]
     if similarity_objective_undefined(name) is None:
-        searches.append(('similarity', general, 'similarity',
+        searches.append(('similarity', similarity_tier(name), 'similarity',
                          _objective_metric_name('similarity'), [None], FULL_BUDGETS))
     # mode=ro alone can create SQLite shared memory files beside a WAL database.
     uri = path.resolve().as_uri() + '?mode=ro&immutable=1'
+    recorded = []
     with closing(sqlite3.connect(uri, uri=True)) as db:
         actual = {r[1] for r in db.execute('PRAGMA table_info(results)')}
         missing = sorted(set(ALL_COLS).difference(actual))
@@ -187,6 +202,7 @@ def verify_search_scores(settings, name, step, key):
                     representations = dict(ast.literal_eval(identity[1]))
                     if not representations:
                         raise ValueError(f'Missing representation names in {path}')
+                    recorded.append((title, representations, tuple(map(str, identity[2:4]))))
                     if step == f'search_{P.REPS_EXCLUDED_SEARCH}':
                         unexpected = sorted(set(P.REPS_EXCLUDED_REPS).intersection(representations))
                         if unexpected:
@@ -204,8 +220,80 @@ def verify_search_scores(settings, name, step, key):
                            else sorted(expected - seen))
                 raise ValueError(f'Missing {title} search scores at budgets in features '
                                  f'{missing} with {metric_name} in {path}')
+    if step in P.ACTIVE_SEARCH_STEPS:
+        from experiments.papers import search_inputs
+        saved, marker = search_inputs._saved(settings, name, step[len('search_'):], int(match[1]))
+        if not saved:
+            raise ValueError(f'Missing search inputs at {marker}')
+        for title, widths, hashes in recorded:
+            if widths != saved['widths'] or hashes != (saved['labels_hash'], saved['groups_hash']):
+                raise ValueError(f'{title} scores disagree with the saved search inputs at {marker}')
     if _search_stamp(path) != before:
         raise ValueError('Search changed during verification')
+
+
+def complete_general(settings, task, step, key):
+    """Require the entire unpruned general grid before accepting a completed fold."""
+    from experiments.papers import saved_search
+    from experiments.reduction_record import source_path, standard_grid, standard_search
+    from experiments.reduced_search import clean_tier
+    from experiments.noise.noise_helpers import DATASET_REPS, REP_LIST_FROM
+    from kirby.registry import require
+    from kirby.find_best_hybrid import DEFAULT_N_FOLDS, _distance_identity_token
+
+    if step not in ('search_full', 'search_' + P.REPS_EXCLUDED_SEARCH):
+        raise ValueError('Expected an unpruned full search')
+    search = step[len('search_'):]
+    why = ledger.search_settings_hold(settings, search)
+    if why:
+        raise ValueError(why)
+    fold = P.SEARCH_UNIT_RE.fullmatch(key)
+    if task not in P.PAPER2_DATASETS or not fold or not 0 <= int(fold[1]) < settings['n_outer_folds']:
+        raise ValueError('Invalid prediction task or fold')
+    cache = ledger.search_cache(settings, search)
+    path = source_path(cache, task, settings['n_outer_folds'], int(fold[1]))
+    if any(p.is_symlink() for p in (path, path.parent, path.parent.parent)):
+        raise ValueError(f'Linked search database at {path}')
+    revision = _search_stamp(path)
+    verify_search_scores(settings, task, step, key)
+    grid = standard_grid(task)
+    source = standard_search(path, task, grid, verify_only=True)
+    task_spec = require(task)
+    expected = dict(task_type=task_spec.task_type, metric=task_spec.metric, seed='42',
+                    n_folds=str(DEFAULT_N_FOLDS), input_kind='V', cv_splitter_id='',
+                    rep_factories_id='', aug_names='()', distance_metric=_distance_identity_token())
+    wrong = [k for k, v in expected.items() if source.identity.get(k) != v]
+    if wrong:
+        raise ValueError(f'Unexpected search settings {wrong}')
+    reps = ast.literal_eval(source.identity['rep_pool'])
+    names = set(DATASET_REPS[REP_LIST_FROM.get(task, task)]['general'])
+    if search == P.REPS_EXCLUDED_SEARCH:
+        names.difference_update(P.REPS_EXCLUDED_REPS)
+    if (not names or set(dict(reps)) != names or len(reps) != len(names)
+            or any(type(width) is not int or width <= 0 for _, width in reps)):
+        raise ValueError('Search views differ from the plan')
+    saved_search._check_grid(source, grid, reps, path)
+    # Read the scores and lengths without unpickling stored networks.
+    records = defaultdict(list)
+    with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
+        db.execute('PRAGMA trusted_schema=OFF')
+        db.execute('PRAGMA query_only=ON')
+        query = ("SELECT model, score_mean, budget, allocation_method, importance_method, "
+                 "length(blueprint), fold_scores_json FROM results WHERE tier=? "
+                 "AND objective='predictive' AND rep_subset='all' AND aug_strategy='none' AND tune=''")
+        for model, value, budget, allocation, importance, size, scores in db.execute(query, (clean_tier(task),)):
+            if not size:
+                raise ValueError(f'Missing {model} blueprint')
+            values = json.loads(scores)
+            if not math.isclose(value, math.fsum(values) / len(values), abs_tol=1e-14):
+                raise ValueError(f'Inconsistent {model} mean and inner scores')
+            records[model].append((value, int(budget), allocation, importance))
+    if set(records) != set(grid['models']) or _search_stamp(path) != revision:
+        raise ValueError(f'Unexpected models or changed search in {path}')
+    choose = min if task_spec.lower_is_better else max
+    best = {model: choose(r[0] for r in scores) for model, scores in records.items()}
+    return {m: frozenset(r for r in scores if r[0] == best[m])
+            for m, scores in records.items()}, frozenset(names)
 
 
 def _expected(row, settings):
@@ -275,8 +363,21 @@ def _verify_plan(current, tasks, settings, errors):
 
 
 def _verify_unit(current, name, step, key):
-    if step in P.SEARCH_STEPS:
+    if step == f'search_{P.REPS_EXCLUDED_SEARCH}':
+        from experiments.papers.pretraining_ready import inspect_fold
+        match = P.SEARCH_UNIT_RE.fullmatch(key)
+        if not match:
+            raise ValueError(f'Unexpected search key {key}')
+        inspect_fold(current.settings(False), name, int(match[1]))
+    elif step == 'search_full':
+        complete_general(current.settings(False), name, step, key)
+    elif step in P.SEARCH_STEPS:
         verify_search_scores(current.settings(False), name, step, key)
+        if step == 'search_pruned':
+            from experiments.papers import pruned_winners
+            fold = int(P.SEARCH_UNIT_RE.fullmatch(key)[1])
+            pruned_winners.bound_inputs(current.root, current.settings(False), name, fold)
+            pruned_winners.load(current.root, current.settings(False), name, fold, verify=True)
     elif step in P.RESULT_STEPS:
         path = P.result_file(current.root, step, name, key)
         before = _stamp(path)
@@ -356,6 +457,7 @@ def _report(current, verify, errors):
             keys = P._paper3_noise_units(name, P.PAPER3_FULL_GRID_NOISE)
             saved = (current.stage_of(rows[name], 'paper3') or {}).get('units', {})
             done = sum(saved.get(k, {}).get('status') == 'ok' and bool(saved[k].get('verified_fold0'))
+                       and bool(saved[k].get('reduced_search_id'))
                        and (name, 'paper3', k) not in invalid for k in keys)
             print(f'  {name} fold 0 has {done} of {len(keys)} verified units.')
     if verify:

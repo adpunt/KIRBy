@@ -1959,6 +1959,10 @@ def run_all(dataset_name: str, output_dir: str,
         # A file that will not parse is recomputed for the same reason: no
         # measurement can be read out of it.
         paper3_settings = None
+        reduction = {}
+        if os.getenv('KIRBY_PAPER2_TASK') or os.getenv('KIRBY_PAPER3') == '1':
+            from experiments.papers.additional_search import metadata
+            reduction = metadata(dataset_name)
         if os.getenv('KIRBY_PAPER3') == '1':
             paper3_settings = {key: os.getenv(key) for key in (
                 'KIRBY_PAPER3_SMOKE', 'KIRBY_IMPORTANCE_EXPONENT',
@@ -1981,6 +1985,9 @@ def run_all(dataset_name: str, output_dir: str,
                 if _prev.get('paper3_settings') != paper3_settings:
                     _prev_empty = True
                     _why = 'Paper 3 settings changed'
+                if _prev.get('reduced_search_id') != reduction.get('reduced_search_id'):
+                    _prev_empty = True
+                    _why = 'Reduced search settings changed'
             except (ValueError, OSError) as _e:
                 _prev_empty = True
                 _why = f'could not be read ({_e})'
@@ -2076,6 +2083,8 @@ def run_all(dataset_name: str, output_dir: str,
             exp_result = mod.run(data, config, output_dir, dataset_name, **kwargs)
             if paper3_settings is not None:
                 exp_result['paper3_settings'] = paper3_settings
+            if reduction:
+                exp_result.update(reduction)
             results[exp_id] = exp_result
 
             # Save per-experiment JSON

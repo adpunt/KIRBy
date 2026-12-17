@@ -2303,9 +2303,12 @@ class RowSink:
 
     def __init__(self, output_dir, exp_full_name, dataset_name, condition=None):
         from experiments.noise.d_vs_dprime import done_keys
+        from experiments.noise.noise_identity import bind_scores, expected_ids
         self.path = (None if output_dir is None else
                      rows_path(output_dir, exp_full_name, dataset_name,
                                condition))
+        if self.path:
+            bind_scores(self.path, expected_ids(exp_full_name, dataset_name))
         self.done = done_keys(self.path) if self.path else set()
         self.n_on_disk_at_start = len(self.done)
         self.n_written = 0
@@ -2527,19 +2530,12 @@ class FoldCheckpoint:
         self.entries = {}
         self.n_resumed = 0
         if self.path and os.path.exists(self.path):
-            with open(self.path) as fh:
-                for line in fh:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        rec = json.loads(line)
-                    except ValueError:
-                        continue
-                    if json.dumps(rec.get('fingerprint'), sort_keys=True,
-                                  default=str) != self._fp:
-                        continue
-                    self.entries[self._k(rec.get('ckpt_key'))] = rec.get('value')
+            from experiments.noise.d_vs_dprime import jsonl_records
+            for rec in jsonl_records(self.path):
+                if json.dumps(rec.get('fingerprint'), sort_keys=True,
+                              default=str) != self._fp:
+                    continue
+                self.entries[self._k(rec.get('ckpt_key'))] = rec.get('value')
 
     @staticmethod
     def _k(key):
@@ -2554,7 +2550,7 @@ class FoldCheckpoint:
 
     def put(self, key, value):
         import json
-        from experiments.noise.d_vs_dprime import _jsonable
+        from experiments.noise.d_vs_dprime import _jsonable, append_jsonl
         self.entries[self._k(key)] = value
         if not self.path:
             return
@@ -2566,12 +2562,10 @@ class FoldCheckpoint:
             if isinstance(v, (list, tuple)):
                 return [_clean(x) for x in v]
             return _jsonable(v)
-        with open(self.path, 'a') as fh:
+        with append_jsonl(self.path) as fh:
             fh.write(json.dumps({'ckpt_key': key, 'fingerprint':
                                  json.loads(self._fp), 'value': _clean(value)},
-                                allow_nan=True, default=str) + '\n')
-            fh.flush()
-            os.fsync(fh.fileno())
+                                allow_nan=True, default=str).encode() + b'\n')
 
     def cached(self, key, compute):
         """The stored value for `key`, or compute(), stored. A None result is

@@ -9,7 +9,7 @@ each one, go on until nothing is left for this job or the job ends.
     python tests/experiments/papers/worker.py --dataset herg_ki --stage search_pruned --unit search_f2
     python tests/experiments/papers/worker.py --dry-run
 
-The steps are plan.py's: reps, search_pruned, search_fast, search_full,
+The steps are plan.py's: reps, search_pruned, search_fast, full_check,
 search_reps_excluded (the search with three representations left out of the
 candidate list), paper2, pretraining (one unit per objective per outer fold),
 paper3 and paper3_noise_rest.
@@ -38,10 +38,9 @@ for p in (REPO / 'src', TESTS, TESTS / 'experiments'):
 from experiments import worker as exp_worker                  # noqa: E402
 from experiments.orchestrate import ledger as L_mod, runner   # noqa: E402
 from experiments.papers import plan as P                      # noqa: E402
-from experiments.papers import paper2, pretraining_inputs     # noqa: E402
+from experiments.papers import additional_search, paper2, pretraining_inputs  # noqa: E402
 from experiments.papers.ledger import (PapersLedger, resolve_run,   # noqa: E402
-                                       read_settings, settings_env, reduction_request,
-                                       uses_reduced_search)
+                                       read_settings, settings_env, reduction_request)
 
 
 def verify_search(run_root, name, step, unit, log):
@@ -66,7 +65,16 @@ def verify_search(run_root, name, step, unit, log):
         if line.startswith(marker):
             if not expected or not line.endswith(f'; models {expected}; failed []'):
                 raise ValueError(f'Incomplete search for {expected}. {line}')
-            audit.verify_search_scores(read_settings(run_root), name, step, unit)
+            if step == f'search_{P.REPS_EXCLUDED_SEARCH}':
+                from experiments.papers.pretraining_ready import inspect_fold
+                inspect_fold(read_settings(run_root), name, int(match[1]))
+            elif step == 'search_full':
+                audit.complete_general(read_settings(run_root), name, step, unit)
+            else:
+                audit.verify_search_scores(read_settings(run_root), name, step, unit)
+                if step == 'search_pruned':
+                    from experiments.papers import pruned_winners
+                    pruned_winners.bound_inputs(run_root, read_settings(run_root), name, int(match[1]))
             return
     raise ValueError(f'Missing search summary for {name} {step} {unit} in the latest attempt')
 
@@ -84,6 +92,8 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
             row_name not in P.PRETRAINING_DATASETS):
         raise ValueError(f'{row_name} is outside the pretraining prediction tasks')
     search = None
+    if stage_name == P.LEGACY_FULL_STEP:
+        raise ValueError('The November full searches are for inspection only. Use full_check.')
     if stage_name in P.SEARCH_STEPS:
         search = stage_name[len('search_'):]
     elif stage_name == P.PRETRAINING_STEP:
@@ -93,13 +103,19 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
         search = P.STEP_SEARCH[P.PRETRAINING_STEP]
     elif stage_name in P.EXPERIMENT_STEPS:
         search = st.get('experiments_search')
+        if search == 'full':
+            raise ValueError('The November full searches are for inspection only')
         if not search:
             raise ValueError('experiments_search is not set in RUN_SETTINGS.json')
     # Interactive sessions can still have settings from a different search.
     for key in list(env):
-        if key.startswith(('KIRBY_LOCAL_', 'KIRBY_SMOKE_')):
+        if key.startswith(('KIRBY_LOCAL_', 'KIRBY_SMOKE_', 'KIRBY_C21_')):
             del env[key]
-    for variable in ('KIRBY_REDUCED_SEARCH', 'KIRBY_STANDARD_PRUNED', 'KIRBY_TUNE',
+    for variable in (additional_search.REDUCED, additional_search.EXTRA, 'KIRBY_STANDARD_PRUNED', 'KIRBY_TUNE',
+                     'KIRBY_PAPERS_CLEAN_READ',
+                     'KIRBY_FULL_CHECK_CACHE', 'KIRBY_C06_FAMILIES', 'KIRBY_C06_VARIANTS_PER_FAMILY',
+                     'KIRBY_C23_CONDITIONS', 'KIRBY_C23_BUDGETS', 'KIRBY_PAPER2_META_LEARNERS',
+                     'KIRBY_C33_INTERPOLATION_RATIOS', 'KIRBY_C33_EXTRA_BUDGETS',
                      'KIRBY_NOISE_CONTROLS', 'KIRBY_NOISE_N_FOLDS', 'KIRBY_NOISE_LIGHT_ESTIMATORS',
                      'KIRBY_NOISE_CACHE', 'KIRBY_NOISE_CHECKPOINT', 'KIRBY_NOISE_SCREEN_TOP',
                      'KIRBY_COLD_SEARCH_MAX_CONFIGS', 'KIRBY_N45_SMOKE_DETECTORS', 'KIRBY_FIRST_FOLDS',
@@ -112,13 +128,34 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
                      'KIRBY_N44_CUTOFF_SWEEP', 'KIRBY_NOISE_HYBRID_ROLES'):
         env.pop(variable, None)
     env.update(settings_env(st, search))
+    if stage_name in P.ACTIVE_SEARCH_STEPS:
+        env.update(KIRBY_TUNE='0', KIRBY_RESULT_DB='1')
+        env.pop('KIRBY_SEARCH_REVERSE', None)
     if stage_name == 'search_pruned':
         env.update(KIRBY_STANDARD_PRUNED='1', KIRBY_TUNE='0')
-    if uses_reduced_search(stage_name, unit_key):
-        env.update(KIRBY_REDUCED_SEARCH=json.dumps(reduction_request(st, row)),
-                   KIRBY_SEARCH_PRUNING='none', KIRBY_TUNE='0')
+    if stage_name in P.EXPERIMENT_STEPS and search == 'pruned':
+        env.update(KIRBY_PAPERS_CLEAN_READ='1', KIRBY_TUNE='0')
+    mode = additional_search.mode(stage_name, unit_key, row['dataset'])
+    if mode:
+        env[mode] = json.dumps(reduction_request(st, row))
+        env.update(KIRBY_TUNE='0', KIRBY_RESULT_DB='1')
+        if mode == additional_search.REDUCED:
+            env['KIRBY_SEARCH_PRUNING'] = 'none'
     py = sys.executable
     ds = row['dataset']
+    if stage_name == P.FULL_CHECK_STEP:
+        from experiments.papers import full_check
+        if (row['kind'] != 'dataset' or st.get('paper3_smoke')
+                or st.get('open', {}).get(stage_name) is not True
+                or unit_key not in P.full_check_units(ds, 5)):
+            raise ValueError('Comparison closed or outside the registered task, model and fold')
+        why = PapersLedger(run_root).comparison_wait(row, unit_key)
+        if why:
+            raise ValueError(why)
+        env.update(full_check.environment(run_root, st, ds, unit_key))
+        output = P.result_file(run_root, stage_name, ds, unit_key).parent
+        return ([py, '-u', str(HERE / 'full_check.py'), '--run', str(run_root),
+                 '--dataset', ds, '--unit', unit_key], env, output)
     if stage_name == P.model_sweep.STEP:
         sweep = P.model_sweep
         if (row['kind'] != sweep.STEP or row_name != sweep.PREFIX + ds
@@ -169,7 +206,8 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
         if m is None:
             raise ValueError(f'{unit_key!r} is not a unit of the '
                              f'{P.PRETRAINING_STEP} step')
-        pt = st.get('pretraining') or {}
+        from experiments.papers.pretraining_files import normalized
+        pt = normalized(st.get('pretraining') or {})
         # The objective comes from the unit's own name, not from the settings
         # file: there is one unit per outer fold per objective, so all four run.
         objective, fold = m.group(1), m.group(2)
@@ -286,13 +324,21 @@ def prepared_command(row_name, row, stage_name, unit_key, run_root, *, verify_on
     argv, env, directory = command_for(row_name, row, stage_name, unit_key, run_root,
                                        verify_only=verify_only)
     if stage_name == P.PRETRAINING_STEP:
-        from experiments.papers.audit import verify_search_scores
-        fold = P.PRETRAINING_UNIT_RE.fullmatch(unit_key)[2]
-        verify_search_scores(read_settings(run_root), row_name,
-                             f'search_{P.REPS_EXCLUDED_SEARCH}', P.SEARCH_UNIT.format(fold=fold))
-    if 'KIRBY_REDUCED_SEARCH' in env:
+        from experiments.papers.pretraining_ready import inspect_fold
+        fold = int(P.PRETRAINING_UNIT_RE.fullmatch(unit_key)[2])
+        inspect_fold(read_settings(run_root), row_name, fold)
+    if (env.get('KIRBY_PAPERS_CLEAN_READ') and not env.get(additional_search.REDUCED)
+            and not env.get(additional_search.EXTRA) and (row['kind'] == 'dataset' or row.get('datasets'))):
+        current = PapersLedger(run_root)
+        current.load()
+        why = current.reduction_hold(reduction_request(current.settings(), row))
+        if why:
+            raise ValueError(why)
+    for mode in (additional_search.REDUCED, additional_search.EXTRA):
+        if not env.get(mode):
+            continue
         from experiments.reduction_record import reduced_record
-        request = json.loads(env['KIRBY_REDUCED_SEARCH'])
+        request = json.loads(env[mode])
         ledger = PapersLedger(run_root)
         ledger.load()
         why = ledger.reduction_hold(request)
@@ -300,7 +346,7 @@ def prepared_command(row_name, row, stage_name, unit_key, run_root, *, verify_on
             raise ValueError(why)
         request['records'] = {ds: reduced_record(ds, request, verify_only=verify_only)['id']
                               for ds in request['datasets']}
-        env['KIRBY_REDUCED_SEARCH'] = json.dumps(request)
+        env[mode] = json.dumps(request)
     return argv, env, directory
 
 
@@ -308,8 +354,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--run', default=None)
     ap.add_argument('--dataset', default=None)
-    ap.add_argument('--stage', default=None, choices=P.STEPS + (P.model_sweep.STEP,),
-                    help='reps, search_pruned, search_fast, search_full, '
+    ap.add_argument('--stage', default=None, choices=P.STEPS + (P.model_sweep.STEP, P.LEGACY_FULL_STEP),
+                    help='reps, search_pruned, search_fast, full_check, '
                          'search_reps_excluded, paper2, pretraining, '
                          'paper3 or paper3_noise_rest')
     ap.add_argument('--unit', default=None, help='only this unit, preserving earlier attempts')
@@ -374,7 +420,7 @@ def main(argv=None):
                   f"{': ' + ', '.join(units[:4]) if units else ''}"
                   f"{'  (held: ' + why + ')' if why and not units else ''}")
             for k in units[:2]:
-                argv_, _, _ = command_for(name, r, s['name'], k, root, verify_only=True)
+                argv_, _, _ = prepared_command(name, r, s['name'], k, root, verify_only=True)
                 print(f"    {k}: {' '.join(argv_)}")
         return
 
@@ -389,10 +435,13 @@ def main(argv=None):
     n_rows = 0
     while True:
         found = {}
+        L.load()
         if not a.no_sync:
-            L.load()
             found = L.scan_disk()
         L_mod.refresh_live_jobs(force=True)
+        if not a.stage or a.stage == P.PRETRAINING_STEP:
+            from experiments.papers.pretraining_ready import prepare
+            prepare(L, dataset=a.dataset)
         L.set_remaining_wall(exp_worker.remaining_wall_s())
         with exp_worker.locked_patiently(L):
             if found:

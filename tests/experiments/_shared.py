@@ -255,14 +255,9 @@ def _rep_cache_dir() -> Path:
 
 
 def _rep_cache_name(dataset_name: str) -> str:
-    """The rep-cache folder a dataset reads. A QM9 property dataset
-    ('qm9_<property>', 2026-10-30) is the same 10,000 molecules as 'qm9' with a
-    different label, so it reads qm9's representations. The identity file in
-    that folder still checks the SMILES row by row, so a different sample is
-    refused, not paired."""
-    if dataset_name.startswith('qm9_'):
-        return 'qm9'
-    return dataset_name
+    """Different QM9 labels share a single sample order and representation directory."""
+    from experiments.papers.representation_cache import folder_name
+    return folder_name(dataset_name)
 
 
 def _ab_row_identity(heavy_seqs, light_seqs):
@@ -356,6 +351,12 @@ def _check_or_write_rep_identity(cache_dir: Path, items) -> None:
     missing, marked as such: it is evidence about THIS load, not about the run
     that built the arrays.
     """
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        from experiments.papers.representation_cache import build_order
+        order = build_order(cache_dir, _rep_identity(items) if items is not None else None)
+        if order is not None and items is None:
+            raise ValueError(f'Missing sample order for the cached views in {cache_dir}')
+        return
     if items is None:
         return
     import json as _json
@@ -393,6 +394,19 @@ def _write_rep_identity_now(cache_dir: Path, items) -> None:
     import json as _json
     ident = _rep_identity(items)
     ident['stamped_by'] = 'the run that built the arrays'
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        import tempfile
+        from experiments.papers.representation_cache import build_order
+        if build_order(cache_dir, ident) is not None:
+            return
+        with tempfile.NamedTemporaryFile(mode='w', dir=cache_dir, delete=False) as tmp:
+            try:
+                _json.dump(ident, tmp, indent=2)
+                tmp.close()
+                os.replace(tmp.name, _rep_identity_path(cache_dir))
+            finally:
+                Path(tmp.name).unlink(missing_ok=True)
+        return
     _rep_identity_path(cache_dir).write_text(_json.dumps(ident, indent=2))
 
 
@@ -1503,7 +1517,7 @@ def search_on_fold(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
                    cache_namespace=None, condition_suffix=None,
         adaptive_pruning=None, fixed_grid=None, train_labels=None,
         noise_groups=None, run_pruning=False,
-        input_kind=None, label_horizon=None):
+        input_kind=None, label_horizon=None, require_complete_search=False):
     """Search hybrid recipes on ONE outer fold's TRAINING rows.
 
     run_pruning: with fixed_grid, still use the pruning mode the run's settings
@@ -1574,8 +1588,31 @@ def search_on_fold(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
             dict(tier=tier, budgets=budgets, models=models,
                  internal_evaluators=internal_evaluators), dataset_name)
 
+    if _papers_clean_read():
+        from experiments.papers import additional_search, clean_read
+        try:
+            if any(v is not None for v in (train_labels, noise_groups, label_noise)):
+                raise ValueError('Additional searches require a separate reduced search')
+            if fixed_grid is None:
+                return clean_read.read(
+                    dataset_name, reps, labels, groups, train_idx, fold_i, n_outer_folds,
+                    seed, condition_suffix, cache_namespace, tier, objective, metric,
+                    task_type, input_kind, label_horizon, _grid_kw)
+            if run_pruning or not additional_search.prepared_capacity(
+                    dataset_name, _grid_kw, cache_namespace,
+                    nested_cv_cache_namespace(fold_i, n_outer_folds, seed)):
+                raise ValueError('Additional searches require a separate reduced search')
+        except Exception as exc:
+            # Experiment helpers catch Exception to skip unavailable conditions.
+            # A mismatched clean fold must stop the unit before any such fallback.
+            raise SystemExit(f'{dataset_name} fold {fold_i}: cannot read the saved '
+                             f'pruned search. {exc}') from exc
+
     if os.environ.get('KIRBY_REDUCED_SEARCH'):
         from experiments.reduced_search import reduce_search
+        if (os.environ.get('KIRBY_PAPERS_CLEAN_READ') == '1'
+                and {'cache_namespace', 'cache_dir', 'dataset_name'}.intersection(_grid_kw)):
+            raise SystemExit('A reduced search cannot override its cache or prediction task')
         request = json.loads(os.environ['KIRBY_REDUCED_SEARCH'])
         record_id = reduce_search(_grid_kw, dataset_name, request)
         # Keep later searches out of the standard search's result database.
@@ -1667,16 +1704,31 @@ def search_on_fold(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
                 _kw['noise_groups'] = np.asarray(noise_groups)[train_idx]
             if objective is not None:
                 _kw['objective'] = objective
+            if require_complete_search:
+                _kw['require_complete_search'] = True
             results[aug_cond] = find_best_hybrid(**_kw)
+            if require_complete_search:
+                failures = getattr(results[aug_cond], 'config_failures', None)
+                if failures or results[aug_cond] is None:
+                    why = failures[0] if failures else 'no result'
+                    raise ValueError(f'{dataset_name} fold {fold_i} {tier} '
+                                     f'{objective or "predictive"}: failed configuration {why}')
         except _StaleResultDB:
             # Same reason as the other three. See result_cache.StaleResultDB.
             raise
         except Exception as e:
+            if require_complete_search:
+                raise
             results[aug_cond] = None
             rec = results.record_failure(e, tier=tier, dataset=dataset_name,
                                          aug_condition=aug_cond)
             rec['fold'] = int(fold_i)
     return results
+
+
+def _papers_clean_read():
+    return (os.environ.get('KIRBY_PAPERS_CLEAN_READ') == '1'
+            and not os.environ.get('KIRBY_REDUCED_SEARCH'))
 
 
 def fold_searches(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
@@ -1687,7 +1739,7 @@ def fold_searches(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
                   adaptive_pruning_schedule=None,
                   model_pruning_aggressiveness=None, cache_namespace=None, condition_suffix=None,
         adaptive_pruning=None, train_labels=None, noise_groups=None,
-        fixed_grid=None, input_kind=None, label_horizon=None):
+        fixed_grid=None, input_kind=None, label_horizon=None, require_complete_search=False):
     """search_on_fold, memoised in-process: {aug_condition: SearchResult}.
 
     get_fold_best_search and fold_standard_selection both read through this,
@@ -1696,6 +1748,7 @@ def fold_searches(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
     """
     memo_key = (
         os.environ.get("KIRBY_REDUCED_SEARCH"), dataset_name, tier, cache_namespace,
+        require_complete_search,
         int(fold_i), int(n_outer_folds), int(seed),
         tuple(budgets) if budgets is not None else None,
         tuple(internal_evaluators) if internal_evaluators is not None else None,
@@ -1738,7 +1791,9 @@ def fold_searches(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
             dataset_name=dataset_name, input_kind=input_kind,
             label_horizon=label_horizon).items())),
     )
-    searches = _FOLD_SEARCH_MEMO.get(memo_key)
+    # The Papers reader checks the saved inputs and file revision even on a hit.
+    clean = _papers_clean_read()
+    searches = None if clean else _FOLD_SEARCH_MEMO.get(memo_key)
     if searches is None:
         searches = search_on_fold(
             reps, labels, groups,
@@ -1756,12 +1811,14 @@ def fold_searches(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
             adaptive_pruning=adaptive_pruning,
             train_labels=train_labels, noise_groups=noise_groups,
             fixed_grid=fixed_grid,
+            require_complete_search=require_complete_search,
             input_kind=input_kind, label_horizon=label_horizon,
         )
-        for _s in searches.values():
-            if _s is not None:
-                _attach_evaluator_rep_scores(_s)
-        _FOLD_SEARCH_MEMO[memo_key] = searches
+        if not clean:
+            for _s in searches.values():
+                if _s is not None:
+                    _attach_evaluator_rep_scores(_s)
+            _FOLD_SEARCH_MEMO[memo_key] = searches
 
     return searches
 
@@ -1934,7 +1991,7 @@ def fold_standard_selection(reps, labels, groups, *, train_idx, fold_i,
                             cache_namespace=None, condition_suffix=None,
         adaptive_pruning=None, distinct_features=True, budget=None,
         train_labels=None, noise_groups=None,
-        input_kind=None, label_horizon=None):
+        input_kind=None, label_horizon=None, require_complete_search=False):
     """The 2 best base representations and 2 best hybrids per model, one fold.
 
     budget: when given, the hybrids are the best at that budget (features)
@@ -1983,6 +2040,7 @@ def fold_standard_selection(reps, labels, groups, *, train_idx, fold_i,
         cache_namespace=cache_namespace,
         condition_suffix=condition_suffix, adaptive_pruning=adaptive_pruning,
         train_labels=train_labels, noise_groups=noise_groups,
+        require_complete_search=require_complete_search,
         input_kind=input_kind, label_horizon=label_horizon)
     base_search = searches.get('none')
     if base_search is None:
@@ -2044,7 +2102,7 @@ def fold_neighbour_space_recipes(reps, labels, groups, *, train_idx, fold_i,
                                  label_noise=None, verbose=False,
                                  condition_suffix=None, train_labels=None,
                                  noise_groups=None,
-                                 input_kind=None, label_horizon=None):
+                                 input_kind=None, label_horizon=None, require_complete_search=False):
     """Per outer fold: each decided model's 2 base representations, 2 general
     hybrids, and the recipes for the hybrid neighbour spaces.
 
@@ -2089,6 +2147,7 @@ def fold_neighbour_space_recipes(reps, labels, groups, *, train_idx, fold_i,
         domain=domain, seed=seed, label_noise=label_noise, verbose=verbose,
         condition_suffix=condition_suffix, train_labels=train_labels,
         noise_groups=noise_groups,
+        require_complete_search=require_complete_search,
         input_kind=input_kind, label_horizon=label_horizon)
     common = dict(train_idx=train_idx, fold_i=fold_i,
                   n_outer_folds=n_outer_folds, dataset_name=dataset_name,
@@ -2097,6 +2156,7 @@ def fold_neighbour_space_recipes(reps, labels, groups, *, train_idx, fold_i,
                   label_noise=label_noise, verbose=verbose,
                   condition_suffix=condition_suffix, train_labels=train_labels,
                   noise_groups=noise_groups,
+                  require_complete_search=require_complete_search,
                   input_kind=input_kind, label_horizon=label_horizon)
 
     dist_search, dist_why, dist_searches = None, None, {}
@@ -2111,6 +2171,8 @@ def fold_neighbour_space_recipes(reps, labels, groups, *, train_idx, fold_i,
             if dist_search is None:
                 dist_why = 'the per-fold distance search failed'
         except Exception as exc:
+            if require_complete_search:
+                raise
             dist_why = (f'the per-fold distance search raised '
                         f'{type(exc).__name__}: {exc}')
     else:
@@ -2150,6 +2212,8 @@ def fold_neighbour_space_recipes(reps, labels, groups, *, train_idx, fold_i,
     except _SimilaritySkipped as exc:
         sim_why = f'not run on this dataset: {exc}'
     except Exception as exc:
+        if require_complete_search:
+            raise
         sim_why = (f'the per-fold similarity search raised '
                    f'{type(exc).__name__}: {exc}')
 
@@ -10285,6 +10349,11 @@ def input_fingerprint(data, config=None):
         # A representation with no whole-dataset matrix, listed by name only.
         'fold_fitted_reps': sorted(data.get('fold_fitted_reps') or []),
     }
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        from experiments.papers.additional_search import dispatched_ids
+        reduced_ids = dispatched_ids()
+        if reduced_ids:
+            fp['reduced_search_ids'] = reduced_ids
     # The pairwise distance every neighbour, cliff, applicability-domain,
     # noise-score and retrieval quantity is computed under. Without it, a run
     # under a second coefficient reads the first coefficient's file, sees no
@@ -10346,6 +10415,8 @@ def fingerprint_mismatch(stored, current):
         return 'the file records nothing about the data it was computed from'
     if not current:
         return None  # nothing to compare against; leave the file alone
+    if stored.get('reduced_search_ids') != current.get('reduced_search_ids'):
+        return 'the reduced search settings changed'
     for key in ('n_samples', 'labels_hash', 'groups_hash', 'n_groups',
                 'n_splits', 'distance_metric', 'metric', 'task_type',
                 'noise_grid'):

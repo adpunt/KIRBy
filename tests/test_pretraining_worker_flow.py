@@ -133,7 +133,9 @@ def test_pretraining_unit_restart(tmp_path, monkeypatch, objective):
     first = run()
     files = [Path(first['feature_choice'])]
     files.extend(Path(r['checkpoint']) for r in first['per_fraction'].values())
-    files.extend(p for p in (tmp_path / 'inputs').rglob('*') if p.suffix in ('.npz', '.f32'))
+    # AppleDouble metadata on an external drive has the same suffix as the array.
+    files.extend(p for p in (tmp_path / 'inputs').rglob('*')
+                 if p.suffix in ('.npz', '.f32') and not p.name.startswith('._'))
     assert len(files) == 5 + int(objective.startswith('rdkit_'))
     saved = {p: (p.stat().st_mtime_ns, inputs.digest(p)) for p in files}
     def unexpected(*args, **kwargs):

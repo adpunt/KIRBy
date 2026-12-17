@@ -131,7 +131,7 @@ def paper_groups(current, args):
     tasks = current.state['rows']
     if args.dataset and args.dataset not in tasks:
         raise ValueError(f'Unknown prediction task {args.dataset}')
-    steps = {'searches': plan.SEARCH_STEPS, 'comparisons': ('paper3',)}.get(args.what, (args.what,))
+    steps = {'searches': plan.ACTIVE_SEARCH_STEPS, 'comparisons': ('paper3',)}.get(args.what, (args.what,))
     if args.search:
         steps = ('search_' + args.search,)
     groups = []
@@ -350,11 +350,11 @@ def cmd_screen(args):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('what', choices=('screen', 'reps', 'searches', 'paper2', 'paper3',
-                                     'comparisons', 'pretraining'))
+                                     'comparisons', 'pretraining', 'full_check'))
     ap.add_argument('--run', type=Path, help='isolated Papers run folder')
     ap.add_argument('--dataset', help='one prediction task or comparison name in the ledger')
     ap.add_argument('--unit', help='one planned Papers unit')
-    ap.add_argument('--search', choices=('pruned', 'fast', 'full', 'reps_excluded'),
+    ap.add_argument('--search', choices=('pruned', 'fast', 'reps_excluded'),
                     help='limit searches to one search')
     duration = ap.add_mutually_exclusive_group()
     duration.add_argument('--box', type=float, help='minutes per unit')

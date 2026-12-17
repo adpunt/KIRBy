@@ -98,6 +98,7 @@ from experiments._shared import (
     fold_standard_selection, fold_searches, top_hybrids_across_models,
 )
 from experiments.decided_grid import decided_search, decided_models, is_decided, s08_budgets
+from experiments.papers.additional_search import record_id, reduced
 from experiments.similarity.similarity_helpers import (
     experiment_folds, sim_outer_folds, fold_spread_note, knn_axes, scale_fold, knn_lists,
     knn_from_lists, score_prediction, fold_similarity_selection,
@@ -306,6 +307,23 @@ def _fit_score(factory, A, B, y_tr, y_va, metric_fn):
 # One outer fold
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _at_budget(gen_budgets, dist_budgets, *args, **kwargs):
+    """Read the standard fold search unless s08 needs a different budget list."""
+    distance = kwargs.get('distance')
+    tier = 'general_distance' if distance else 'general'
+    if gen_budgets == dist_budgets and gen_budgets != sorted(
+            decided_search(kwargs['dataset_name'], tier)['budgets']):
+        suffix = 's08_' + '_'.join(map(str, gen_budgets))
+        with s08_budgets(gen_budgets):
+            # The Papers general search already covers the union. Only the
+            # second kNN search needs to include 1,000 and 2,000 features.
+            if distance:
+                with reduced():
+                    return fold_standard_selection(*args, condition_suffix=suffix, **kwargs)
+            return fold_standard_selection(*args, condition_suffix=suffix, **kwargs)
+    return fold_standard_selection(*args, **kwargs)
+
+
 def _run_fold(data, dataset_name, *, fold_i, n_folds, train_idx, val_idx,
               models, factories, knn_factory, gen_budgets, dist_budgets, axes,
               metric_name, metric_fn, lower_is_better, is_clf, n_sample,
@@ -414,18 +432,10 @@ def _run_fold(data, dataset_name, *, fold_i, n_folds, train_idx, val_idx,
                   dataset_name=dataset_name,
                   augmentations=data.get('augmentations'),
                   task_type=task_type, seed=SIM_FOLD_SEED)
-    def at_budget(*args, **kwargs):
-        tier = 'general_distance' if kwargs.get('distance') else 'general'
-        if gen_budgets == dist_budgets and gen_budgets != sorted(
-                decided_search(dataset_name, tier)['budgets']):
-            suffix = 's08_' + '_'.join(map(str, gen_budgets))
-            with s08_budgets(gen_budgets):
-                return fold_standard_selection(*args, condition_suffix=suffix, **kwargs)
-        return fold_standard_selection(*args, **kwargs)
 
     for b in gen_budgets if live_models else []:
         try:
-            sel_b = at_budget(
+            sel_b = _at_budget(gen_budgets, dist_budgets,
                 reps, labels, data.get('groups'), models=live_models,
                 budget=b, **common)
         except Exception as e:
@@ -487,7 +497,7 @@ def _run_fold(data, dataset_name, *, fold_i, n_folds, train_idx, val_idx,
             try:
                 # n_hybrids=1: the top hybrid only, so there is no second one
                 # to compare features with.
-                sd = at_budget(
+                sd = _at_budget(gen_budgets, dist_budgets,
                     reps, labels, data.get('groups'), distance=True,
                     models=['knn'], n_hybrids=1, budget=b,
                     distinct_features=False, **common)
@@ -892,14 +902,18 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     dist_budgets = (sorted(int(b) for b in decided_search(
         dataset_name, 'general_distance')['budgets'])
         if is_decided(dataset_name, 'general_distance') else [])
+    reduced_id = record_id(dataset_name)
+    identity = {'reduced_search_id': reduced_id} if reduced_id is not None else {}
     requested = kwargs.get('budgets')
     if isinstance(requested, str):
         requested = requested.split(',')
-    if requested is not None or os.getenv('KIRBY_PAPER3') == '1':
+    if requested is not None or os.getenv('KIRBY_PAPER3') == '1' or identity:
         shared = sorted(set(map(int, requested)) if requested is not None
                         else set(gen_budgets) | set(dist_budgets))
         if not shared or min(shared) <= 0:
             raise ValueError('s08 requires positive feature budgets')
+        if identity and shared != sorted(set(gen_budgets) | set(dist_budgets)):
+            raise ValueError('s08 needs every general and distance budget')
         gen_budgets = dist_budgets = shared
     # knn's factory is used only to rebuild knn's distance-search recipe the
     # way the search scored it; no kNN number in the result comes from it.
@@ -925,7 +939,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         'knn_axes': axes, 'general_budgets': gen_budgets,
         'distance_budgets': dist_budgets, 'n_sample_pairs': n_sample,
         'single_rep_importance': SINGLE_REP_IMPORTANCE,
-        'unit_version': UNIT_VERSION, 'folds': [],
+        'unit_version': UNIT_VERSION, 'folds': [], **identity,
     }
 
     from experiments._checkpoint import (
@@ -935,7 +949,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         run_identity('s08_optimal_dimension', dataset_name, data, config,
                      n_sample=n_sample, models=models,
                      general_budgets=gen_budgets, distance_budgets=dist_budgets,
-                     knn_axes=axes, unit_version=UNIT_VERSION))
+                     knn_axes=axes, unit_version=UNIT_VERSION, **identity))
 
     for fold_i, (tr, va) in enumerate(experiment_folds(folds)):
         print(f"\n  Fold {fold_i + 1}/{n_folds}: {len(tr)} training, "
@@ -950,8 +964,13 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                 dist_budgets=dist_budgets, axes=axes, metric_name=metric_name,
                 metric_fn=metric_fn, lower_is_better=lower_is_better,
                 is_clf=is_clf, n_sample=n_sample, full_reps=full_reps))
-            # A fold whose selection raised carries 'error' and is not saved,
-            # so the next attempt retries it.
+            if identity:
+                distance = _family_cells(rec, 'distance_family')
+                missing = [b for b in dist_budgets if not distance.get(str(b), {}).get('neighbour')]
+                if missing:
+                    reason = rec.get('error') or rec.get('distance_family', {}).get('unavailable')
+                    reason = reason or distance.get(str(missing[0]))
+                    raise ValueError(f's08 fold {fold_i} lacks kNN budgets {missing}. {reason}')
             _ck.put(rec, fold=fold_i)
         results['folds'].append(rec)
         for m in models:

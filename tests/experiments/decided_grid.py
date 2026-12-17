@@ -116,7 +116,7 @@ def _budgets_env(budgets):
     return kept
 
 
-def full_space_lists(kind='general') -> dict:
+def full_space_lists(kind='general', *, use_environment=True) -> dict:
     """Every axis but models at the code's complete list. 'general': budgets
     _shared.FULL_BUDGETS, internal evaluators find_best_hybrid's
     DEFAULT_INTERNAL_EVALUATORS. 'general_distance': _shared.DISTANCE_BUDGETS
@@ -128,12 +128,13 @@ def full_space_lists(kind='general') -> dict:
     from experiments._shared import (FULL_BUDGETS, DISTANCE_BUDGETS,
                                      DISTANCE_EVALUATORS)
     dist = kind == 'general_distance'
-    aug = [a.strip() for a in (os.environ.get('KIRBY_SEARCH_AUG') or 'none').split(',')
-           if a.strip()]
+    budgets = DISTANCE_BUDGETS if dist else FULL_BUDGETS
+    raw = os.environ.get('KIRBY_SEARCH_AUG') if use_environment else None
+    aug = [a.strip() for a in (raw or 'none').split(',') if a.strip()]
     if 'none' not in aug:
         aug = ['none'] + aug
     return {
-        'budgets': _budgets_env(DISTANCE_BUDGETS if dist else FULL_BUDGETS),
+        'budgets': _budgets_env(budgets) if use_environment else list(budgets),
         'importance_methods': list(DEFAULT_IMPORTANCE_METHODS),
         'allocation_methods': list(DEFAULT_ALLOCATION_METHODS),
         'internal_evaluators': list(DISTANCE_EVALUATORS if dist
@@ -144,7 +145,7 @@ def full_space_lists(kind='general') -> dict:
     }
 
 
-def fast_space_lists(kind='general') -> dict:
+def fast_space_lists(kind='general', *, use_environment=True) -> dict:
     """The engine's fast tier, written out: FAST_ALLOCATION_METHODS,
     FAST_IMPORTANCE_METHODS, FAST_REP_COUNTS, and for the standard search
     FAST_INTERNAL_EVALUATORS. Budgets are the same as full_space_lists. The
@@ -155,7 +156,7 @@ def fast_space_lists(kind='general') -> dict:
     from kirby.find_best_hybrid import (
         FAST_ALLOCATION_METHODS, FAST_IMPORTANCE_METHODS,
         FAST_INTERNAL_EVALUATORS, FAST_REP_COUNTS)
-    out = full_space_lists(kind)
+    out = full_space_lists(kind, use_environment=use_environment)
     out.update(allocation_methods=list(FAST_ALLOCATION_METHODS),
                importance_methods=list(FAST_IMPORTANCE_METHODS),
                rep_counts=list(FAST_REP_COUNTS), speed='fast')

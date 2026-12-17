@@ -319,6 +319,7 @@ def search_candidates(data, labels, tr, fold, n_outer, dataset, candidates,
     """{model: {'entry': best recipe or None, 'score', 'seconds', 'why_none'}}."""
     from experiments._shared import (_attach_evaluator_rep_scores, search_on_fold,
                                      top_base_reps, top_hybrids)
+    from experiments.papers.additional_search import reduced
     out = {}
     common = dict(train_idx=np.asarray(tr), fold_i=fold, n_outer_folds=n_outer,
                   dataset_name=dataset, augmentations=data.get('augmentations'),
@@ -337,10 +338,11 @@ def search_candidates(data, labels, tr, fold, n_outer, dataset, candidates,
                         condition_suffix=base_suffix, **common)
                 srch = recorded_search
             else:
-                srch = search_on_fold(
-                    data['reps'], labels, data.get('groups'),
-                    fixed_grid=candidate_grid(model), run_pruning=True,
-                    condition_suffix=candidate_suffix(model, base_suffix), **common)
+                with reduced():
+                    srch = search_on_fold(
+                        data['reps'], labels, data.get('groups'),
+                        fixed_grid=candidate_grid(model), run_pruning=True,
+                        condition_suffix=candidate_suffix(model, base_suffix), **common)
             s = srch.get('none')
             if s is None:
                 fails = getattr(srch, 'failures', None) or []
@@ -497,6 +499,7 @@ def run(a):
     from experiments.noise.noise_helpers import (MOLECULE_MEAN_SEARCH_SUFFIX,
                                                  load_noise_data, molecule_mean_data)
     from experiments.orchestrate.plan import MOLECULE_MEAN_SEARCH_DATASETS
+    from experiments.papers.additional_search import record_id
 
     ds, fold = a.dataset, a.fold
     n_outer = int(a.n_folds or DEFAULT_N_FOLDS)
@@ -507,6 +510,11 @@ def run(a):
                 top_n_models=TOP_N_MODELS, seed=SEED,
                 search_space=os.environ.get('KIRBY_SEARCH_SPACE'),
                 search_pruning=os.environ.get('KIRBY_SEARCH_PRUNING'))
+    # The prediction checkpoint uses these same fields. Preserve standalone
+    # checkpoint names when the worker has supplied no additional search.
+    reduction = record_id(ds)
+    if reduction is not None:
+        base['reduced_search_id'] = reduction
 
     requested = json.loads(os.environ.get('KIRBY_PAPER2_META_LEARNERS', 'null'))
     if not isinstance(requested, list) or not requested or set(requested).difference(META_LEARNERS):

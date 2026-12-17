@@ -1,8 +1,63 @@
 # Papers 2 and 3 ledger plan · 16 December 2026
 
-**The first open choice for [f44](tests/experiments/framework/F44.md) is the prediction tasks and views.** No model defaults or queue priorities have changed in this work.
+See [current decisions and open questions](PAPERS_LEDGER_STATUS.md) for the new full search comparison and the queue.
+
+**Check the November run before opening any work.** The [read-only commands](tests/slurm_scripts/runbook/PAPERS.md#check-the-november-run) cover the worker claims, full searches and planned extension.
 
 > “each prediction task requires its own search + whole process”
+
+## Ledger update, 17 December 2026
+
+Adelaide supplied the November ledger and Slurm accounting summaries.
+All 41 jobs still marked running ended at the wall.
+ARC had 3 short jobs, 9 medium jobs and 17 long jobs.
+HTC had 12 long jobs.
+The pruned search for `adme_hlm` fold 2 used 2 attempts.
+Each of the other 40 units used 1 attempt.
+
+| Step | Completed units in the ledger | Timed-out units still marked running | Pending units |
+|---|---:|---:|---:|
+| Representations | 39 | 0 | 0 |
+| Standard pruned search | 85 | 34 | 76 |
+| Fast search | 75 | 0 | 120 |
+| Full search | 66 | 7 | 122 |
+| Paper 2 | 0 | 0 | 852 |
+| Paper 3 | 0 | 0 | 1,196 |
+| Noise folds 1 to 4 | 0 | 0 | 799 |
+
+The 226 completed search records still need verification.
+The [pretraining handoff](PRETRAINING_LEDGER_HANDOFF_2026-12-17.md) reports 1,710 databases moved to `_stale_input_kind_2026_12_16/`.
+The archive location and overlap with the November run remain unverified.
+The [full search audit](tests/experiments/papers/full_search_audit.py) reports current and archived files separately.
+No earlier search has approval for reuse.
+The reduced search check on ARC waits for all 195 standard pruned folds.
+
+The [search log](tests/experiments/papers/search_inputs.py) records the full grid, fold, training and held-out indices, labels, groups and hashes of the views.
+New full searches with exclusions use the same record.
+The earlier logs lack the view hashes.
+The worker checks the complete general grid and saved blueprints for the pretraining search with exclusions.
+The [best budget comparison](tests/slurm_scripts/runbook/PAPERS.md#verify-the-best-budget-per-model) covers one model and one budget on an outer fold.
+The November `search_full` step stays available for inspection only.
+The worker refuses new claims on the November full search.
+The [pretraining report](tests/experiments/papers/pretraining_ready.py) checks the counts, files and exclusions against each build.
+The [updated handoff](PRETRAINING_LEDGER_HANDOFF_2026-12-17.md) specifies no fixed count after exclusions.
+The server check of a real pretraining unit belongs to the pretraining chat.
+
+The [extension check](tests/test_papers_pretraining_extension.py) uses 39 synthetic prediction tasks with the November search counts.
+The extension preserves the existing gates, attempts, priorities and claims.
+The test adds 55 search units with exclusions and 220 pretraining units.
+Both steps stay closed.
+An earlier plan reconstructed from commit `2bce829a` projects 877 Paper 2 units, 1,039 Paper 3 units and 800 later noise units.
+The projections exclude initial model sweeps.
+The real November plan and logs still need a direct comparison.
+
+The [initial model sweep](tests/experiments/papers/model_sweep.py) has no registered prediction tasks yet.
+Each finalized task needs its own settings and an implementation for the requested models.
+Default model testing and [f44](tests/experiments/framework/F44.md) remain outside the ledger.
+The October model pair for `nt_promoter_tata` includes SVM.
+The December nucleotide exclusion removes SVM.
+The ledger holds the prediction task for Adelaide's second model.
+No model defaults or queue priorities have changed.
 
 ## Paper 2 additions since the thesis
 
@@ -137,8 +192,12 @@ Check vector prediction tasks independently of pretraining and sequence experime
 
 ## Paper 2 pretraining
 
-- [ ] Compare the [pretraining handoff](PRETRAINING_IMPLEMENTATION_HANDOFF_2026-12-15.md) with each worker input and output for 11 prediction tasks, 4 objectives and 5 folds.
-- [ ] Check exclusions across all 11 prediction tasks before building either molecule list. Verify the lists of 2,084,472 molecules and 11,000,000 molecules separately.
+- [x] Compare the [pretraining handoff](PRETRAINING_IMPLEMENTATION_HANDOFF_2026-12-15.md) with each worker input and output for 11 prediction tasks, 4 objectives and 5 folds.
+- [x] Check missing inputs, changed exclusions and incomplete saved searches before a claim. Verify the scores against the current DNN search on restart.
+- [ ] Check exclusions across all 11 prediction tasks before building either molecule list. Verify both list lengths and the pActivity labels on the server.
+- [x] Apply Adelaide’s 17 December decision to standardize continuous features throughout and preserve binary features.
+- [ ] Confirm the source files, losses and further training settings with Adelaide. Leave both steps closed.
+- [ ] Read the separate server check from the pretraining chat. Confirm the saved blueprint uses the matching outer fold.
 - [x] Trace pActivity labels from source to training. Check which objectives can use a list containing only SMILES.
 - [x] Check the search without `mordred`, `graph_kernel` and `dimenetpp` against the intended prediction tasks.
 - [ ] Check saved selections, checkpoints, memory, disk space and restarts. Compare training from scratch with published checkpoints where specified.
@@ -238,7 +297,7 @@ The [server instructions](tests/slurm_scripts/runbook/RUN_BOTH_LEDGERS.md) need 
 - The ChEMBL comparison now reads each prediction task’s registered search. D2 uses DNN and SVM. Factor Xa uses SVM, LightGBM and DNN. Mpro uses LightGBM, RF and DNN.
 - Reuse requires the same folds, molecules in order, labels, groups, representations and RMSE. Earlier generic results fail validation. The cliff definition includes a gap of exactly 2.000 log units.
 - Pretraining builds representations and targets in batches. The 11,000,000-molecule list at 2,000 selected features needs 88 GB for one matrix alone. Server disk space needs a fresh check.
-- Pretraining still needs verified molecule lists, losses, feature standardization and further training settings. The comparison with training from scratch remains open.
+- Pretraining still needs verified molecule lists, losses and further training settings. The comparison with training from scratch remains open.
 - The CPU and GPU session checks require a measured start time. Simulated checks passed. No live queue information is available here.
 - The reduced search chat recorded the selected expansion to at most 3 configurations in [clean_cutoffs.md](PAPER3_IMPLEMENTATION/clean_cutoffs.md). The fold 0 decision on the noise grid remains separate.
 - The worker and the crash check require every registered model to finish the latest search attempt. Saved general scores must cover all 8 budgets for each model.

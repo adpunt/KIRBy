@@ -36,28 +36,23 @@ def expected_passes(summary):
 
 def _check_variant_folds(path, summary, spec, folds):
     """The summary names the definitions. Only the fold records include the chosen methods."""
+    from experiments.noise.d_vs_dprime import jsonl_records
     saved = score_file(path, summary).with_suffix('').with_suffix('.folds.jsonl')
     missing = {(f, level, rep) for f in folds for level, rep in expected_passes(summary)}
     if not saved.is_file():
         raise ValueError(f'{path}: missing variant fold records')
-    with saved.open() as stream:
-        for line in stream:
-            try:
-                record = json.loads(line)
-            except ValueError:
-                continue  # n07.FoldCheckpoint skips an interrupted write on resume.
-            fp = record.get('fingerprint') or {}
-            if (fp.get('second_run') == spec and fp.get('cutoff') is None
-                    and fp.get('input') == summary['input_fingerprint']
-                    and fp.get('layout') == summary['result_layout']
-                    and fp.get('condition') == summary['noise_condition']):
-                missing.discard(tuple(record['ckpt_key']))
-            if not missing:
-                return
-    raise ValueError(f'{path}: missing or stale variant fold records')
+    for record in jsonl_records(saved):
+        fp = record.get('fingerprint') or {}
+        if (fp.get('second_run') == spec and fp.get('cutoff') is None
+                and fp.get('input') == summary['input_fingerprint']
+                and fp.get('layout') == summary['result_layout']
+                and fp.get('condition') == summary['noise_condition']):
+            missing.discard(tuple(record['ckpt_key']))
+    if missing:
+        raise ValueError(f'{path}: missing or stale variant fold records')
 
 
-def validate_result(path, dataset, unit_key, expected_folds, summary, *, options=None):
+def validate_result(path, dataset, unit_key, expected_folds, summary, *, options=None, reduced_search_ids=None):
     """Check the summary and companion files without reading millions of scores under the ledger lock."""
     path = Path(path)
     exp, _, condition = unit_key.partition('__')
@@ -90,6 +85,10 @@ def validate_result(path, dataset, unit_key, expected_folds, summary, *, options
     require(not summary.get('skipped') and summary.get('result_status') == 'ok',
             'missing measurements')
     fp = summary.get('input_fingerprint') or {}
+    if reduced_search_ids is not None:
+        from experiments.noise.noise_identity import check_ids
+        require(set(reduced_search_ids) == {dataset} and fp.get('reduced_search_ids') == reduced_search_ids,
+                'missing or changed reduced search settings')
     require(fp.get('labels_hash') is not None and fp.get('n_splits') == 5,
             'missing training data identity or wrong outer split')
     if not condition and exp == 'n46':
@@ -100,7 +99,7 @@ def validate_result(path, dataset, unit_key, expected_folds, summary, *, options
             detail = json.loads(part.read_text())
             require(detail.get('input_fingerprint', {}).get('labels_hash') == fp['labels_hash'],
                     'inconsistent training labels')
-            validate_result(part, dataset, f'n46__{name}', folds, detail)
+            validate_result(part, dataset, f'n46__{name}', folds, detail, reduced_search_ids=reduced_search_ids)
         return
     require(fp.get('only_folds') == folds, 'wrong requested folds')
     require(summary.get('experiment') == path.parent.name and path.parent.name.startswith(exp + '_'),
@@ -162,6 +161,8 @@ def validate_result(path, dataset, unit_key, expected_folds, summary, *, options
                         and real.get('per_row_scores_keys')
                         and path.with_name(f'{dataset}__real_noise_per_row.npz').is_file(),
                         'incomplete real-noise detector grades')
+                if reduced_search_ids is not None:
+                    check_ids(path.with_name(f'{dataset}__real_noise_per_row.npz'), reduced_search_ids)
         if condition in ('outlier_p05', 'outlier_only_p05', 'shift_only_p10', 'censoring'):
             require(score_count(summary) > 0, 'missing flags of known content')
         if not score_count(summary):
@@ -169,10 +170,15 @@ def validate_result(path, dataset, unit_key, expected_folds, summary, *, options
             return
     if exp == 'n47' and condition == 'gaussian':
         part = path.with_name(f'{dataset}__labels_as_delivered.json')
-        validate_result(part, dataset, 'n47__labels_as_delivered', folds, json.loads(part.read_text()))
+        validate_result(part, dataset, 'n47__labels_as_delivered', folds, json.loads(part.read_text()),
+                        reduced_search_ids=reduced_search_ids)
     scores = score_file(path, summary)
     require(score_count(summary) > 0 and scores.is_file() and scores.stat().st_size,
             'missing held-out scores')
+    if reduced_search_ids is not None:
+        check_ids(scores, reduced_search_ids)
+    from experiments.noise.d_vs_dprime import check_jsonl_tail
+    check_jsonl_tail(scores)
 
 
 def main():

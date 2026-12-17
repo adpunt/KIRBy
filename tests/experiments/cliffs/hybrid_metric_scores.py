@@ -73,6 +73,7 @@ from experiments.similarity_metrics import simeval as SE            # noqa: E402
 from experiments.noise import noise_timing as NT                    # noqa: E402
 
 from experiments.cliffs import settings as S
+from experiments.cliffs import search_identity
 
 EXP_ID = 'hybrid_metric_scores'
 
@@ -111,31 +112,42 @@ def _row_key(row):
 
 
 def read_done(path):
-    """Every row key already written. A truncated last line (a session killed
-    mid-write) is dropped, not treated as a finished row."""
+    """Return completed keys. A Papers worker refuses to append to a truncated file."""
     done = set()
+    expected = search_identity.dispatched_ids()
     if not Path(path).exists():
         return done
     with open(path) as fh:
         for line in fh:
+            if expected and not line.endswith('\n'):
+                raise ValueError(f'Cannot append after an incomplete line in {path}')
             line = line.strip()
             if not line:
                 continue
             try:
-                done.add(_row_key(json.loads(line)))
+                row = json.loads(line)
+                search_identity.check(row, expected, path)
+                done.add(_row_key(row))
             except (json.JSONDecodeError, KeyError):
+                if expected:
+                    raise ValueError(f'Cannot resume an incomplete score in {path}')
                 continue
     return done
 
 
-def append_rows(path, rows):
+def append_rows(path, rows, *, checked=False):
     """Write and flush to the file descriptor, so a kill between hybrids
     cannot lose a row that was reported as written."""
     path = Path(path)
+    identity = search_identity.stamp()
+    if identity and not checked:
+        read_done(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, 'a') as fh:
         for r in rows:
-            fh.write(json.dumps(r, default=str, separators=(',', ':')) + '\n')
+            if identity and 'reduced_search_ids' in r:
+                search_identity.check(r, identity['reduced_search_ids'], path)
+            fh.write(json.dumps(dict(r, **identity), default=str, separators=(',', ':')) + '\n')
         fh.flush()
         os.fsync(fh.fileno())
 
@@ -568,6 +580,10 @@ def run_dataset(dataset_name, *, n_folds, repetitions, conditions, level,
     recovery_settings = {k: stored.get(k) for k in (
         'recovery_inner_folds', 'outlier_detection_methods', 'label_handling_methods')}
     done = read_done(scores_path)
+    identity = search_identity.stamp()
+    counts_path = out_dir / f'{dataset_name}__counts.json'
+    if identity and counts_path.exists():
+        search_identity.check(json.loads(counts_path.read_text()), identity['reduced_search_ids'], counts_path)
     if recovery and scores_path.exists():
         with scores_path.open() as source:
             for line in source:
@@ -624,7 +640,7 @@ def run_dataset(dataset_name, *, n_folds, repetitions, conditions, level,
             'hybrids': sum(not p.get('single') for x, p in built.values()),
             'single': sum(bool(p.get('single')) for x, p in built.values())}
         out_dir.mkdir(parents=True, exist_ok=True)
-        (out_dir / f'{dataset_name}__counts.json').write_text(json.dumps(counts))
+        counts_path.write_text(json.dumps(dict(counts, **identity)))
         for k, v in (refused or {}).items():
             refusals[f'fold {fold_i}: {k}'] = v
             print(f'    no {k}: {v}', flush=True)
@@ -695,7 +711,7 @@ def run_dataset(dataset_name, *, n_folds, repetitions, conditions, level,
 
             if rows:
                 with NT.timed('result', hybrid=name, fold=int(fold_i)):
-                    append_rows(scores_path, rows)
+                    append_rows(scores_path, rows, checked=True)
                 written += len(rows)
                 done.update(_row_key(r) for r in rows)
                 print(f'      {name}: {len(rows)} rows written '

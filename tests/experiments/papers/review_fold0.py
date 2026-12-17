@@ -176,6 +176,7 @@ def scores(records, spreads, database=':memory:'):
 
 def _records(path, ds, exp, condition, summary):
     """Check the identity and coverage of scores in a completed result."""
+    from experiments.noise.d_vs_dprime import decode_record
     from experiments.papers.check_noise import STRUCTURE, expected_passes, score_count, score_file
     if not score_count(summary):
         return
@@ -190,9 +191,11 @@ def _records(path, ds, exp, condition, summary):
         from experiments.noise.n39_correlated_sources import NOISE_DRAWS
     seen = set()
     count = 0
-    with source.open() as stream:
+    offset = 0
+    with source.open('rb') as stream:
         for count, line in enumerate(stream, 1):
-            r = json.loads(line)
+            r = decode_record(source, offset, line)
+            offset += len(line)
             if (r['dataset'] != ds or r['fold'] != 0 or r['experiment'] not in (exp, summary['experiment'])
                     or r['metric'] != summary['metric'] or r['lower_is_better'] != summary['lower_is_better']):
                 raise ValueError(f'{source} line {count}: wrong dataset, fold, experiment or metric')
@@ -255,11 +258,15 @@ def _complete_results(root, state):
     """Check every checkpoint dataset before reporting any recommendation."""
     from experiments.papers import plan
     from experiments.papers.check_noise import STRUCTURE, validate_result
+    from experiments.papers.ledger import PapersLedger
     from experiments.dataset_policy import DATASET_REGISTRY_DATA
 
     settings = json.loads((root / 'RUN_SETTINGS.json').read_text())
     if settings.get('paper3_smoke') or settings.get('worker_smoke'):
         raise ValueError('A crash check cannot supply results for the fold 0 review')
+    current_run = PapersLedger(root)
+    current_run.state = state
+    current_run._settings = settings
     results = []
     for ds in dict.fromkeys((*plan.CHECKPOINT, *plan.PAPER3_DATASETS)):
         entry = state['rows'].get(ds, {})
@@ -274,12 +281,16 @@ def _complete_results(root, state):
             if units:
                 print(f'{ds}: omitted pending complete fold 0 results for {missing}', file=sys.stderr)
             continue
+        reduced_ids = current_run.reduced_search_ids(ds)
         identity = None
         for key in expected:
+            if (not units[key].get('reduced_search_id')
+                    or units[key]['reduced_search_id'] != reduced_ids[ds]):
+                raise ValueError(f'{ds} {key}: missing or changed reduced search settings in the ledger')
             exp, _, condition = key.partition('__')
             path = plan.result_file(root, 'paper3', ds, key)
             summary = json.loads(path.read_text())
-            validate_result(path, ds, key, [0], summary)
+            validate_result(path, ds, key, [0], summary, reduced_search_ids=reduced_ids)
             if summary.get('skipped'):
                 raise ValueError(f'{path}: ledger and result disagree about a skipped unit')
             fp = summary['input_fingerprint']

@@ -96,14 +96,17 @@ def test_production_coverage_and_missing_comparisons(tmp_path, capsys):
     assert 'Missing comparison cross:hybrid_metric_scores' in out
 
 
-def test_verify_missing_result_stale_cliff_and_unverified_noise(tmp_path, capsys):
+def test_verify_missing_result_stale_cliff_and_unverified_noise(tmp_path, capsys, monkeypatch):
     rows = make(tmp_path)
     step = units(rows, 'logd', 'paper3')
     step['n44__gaussian']['status'] = 'ok'
     step['cliff_sets']['status'] = 'ok'
     path = P.result_file(tmp_path, 'paper3', 'logd', 'cliff_sets')
     path.parent.mkdir(parents=True)
-    path.write_text(json.dumps({'meta': {'dataset': 'logd', 'gap_comparison': '>'}}))
+    ids = {'logd': 'verified'}
+    monkeypatch.setattr(audit.Snapshot, 'reduced_search_ids', lambda self, name: ids)
+    path.write_text(json.dumps({'meta': {'dataset': 'logd', 'gap_comparison': '>', 'reduced_search_ids': ids},
+                                'reduced_search_ids': ids, 'input_fingerprint': {'reduced_search_ids': ids}}))
     save(tmp_path, rows)
     before = snapshot(tmp_path)
     assert audit.run(tmp_path, verify=True) == 1
@@ -126,6 +129,7 @@ def test_search_database_read_only_and_no_reuse_of_another_fold(tmp_path, capsys
     from _papers_search_fixture import write_scores
     from experiments.reduction_record import source_path
     rows = make(tmp_path)
+    rows['logd']['stages'].append(P.OP._stage('search_full', [f'search_f{i}' for i in range(5)]))
     step = units(rows, 'logd', 'search_full')
     step['search_f0']['status'] = 'ok'
     save(tmp_path, rows)
@@ -138,7 +142,7 @@ def test_search_database_read_only_and_no_reuse_of_another_fold(tmp_path, capsys
     assert 'not a database' in capsys.readouterr().out
     assert snapshot(tmp_path) == before
     db.write_bytes(b'')
-    write_scores(tmp_path, 'logd', 'full', 0)
+    write_scores(tmp_path, 'logd', 'full', 0, complete_general=True)
     before = snapshot(tmp_path)
     assert audit.run(tmp_path, verify=True) == 0
     assert snapshot(tmp_path) == before
@@ -168,6 +172,26 @@ def test_all_searches_check_every_model_and_budget(tmp_path, name, search):
     before = snapshot(tmp_path)
     audit.verify_search_scores(*args)
     assert snapshot(tmp_path) == before
+
+
+@pytest.mark.parametrize('search', ['pruned', 'fast', 'reps_excluded'])
+def test_completed_search_needs_original_inputs(tmp_path, search):
+    from _papers_search_fixture import write_scores
+    from experiments.papers import search_inputs
+    make(tmp_path, tasks=('logd',))
+    settings = ledger.read_settings(tmp_path)
+    args = settings, 'logd', 'search_' + search, 'search_f0'
+    write_scores(tmp_path, 'logd', search, 0)
+    _, marker = search_inputs._paths(settings, 'logd', search, 0)
+    audit.verify_search_scores(*args)
+    saved = json.loads(marker.read_text())
+    saved['labels_hash'] = '910'
+    marker.write_text(json.dumps(saved))
+    with pytest.raises(ValueError, match='disagree'):
+        audit.verify_search_scores(*args)
+    marker.unlink()
+    with pytest.raises(ValueError, match='Unverified earlier search'):
+        audit.verify_search_scores(*args)
 
 
 @pytest.mark.parametrize('change,reason', [
@@ -206,6 +230,28 @@ def test_other_searches_have_scores_when_applicable(tmp_path, name, distance, si
         with pytest.raises(ValueError, match=f'Missing {missing} search'):
             audit.verify_search_scores(*args)
     else:
+        audit.verify_search_scores(*args)
+
+
+@pytest.mark.parametrize('name, tier', [
+    ('logd', 'general__obj-similarity'),
+    ('herg_ic50', 'general__obj-similarity__cond-one_row_per_molecule_mean_label'),
+])
+def test_similarity_objective_precedes_condition(tmp_path, name, tier):
+    from contextlib import closing
+    import sqlite3
+    from _papers_search_fixture import write_scores
+    from experiments.papers import full_search_audit
+    make(tmp_path, tasks=(name,))
+    args = ledger.read_settings(tmp_path), name, 'search_pruned', 'search_f0'
+    path = write_scores(tmp_path, name, 'pruned', 0)
+    assert (tier, 'similarity') in full_search_audit._searches(name)
+    audit.verify_search_scores(*args)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT DISTINCT tier FROM results WHERE objective='similarity'").fetchall() == [(tier,)]
+        db.execute("UPDATE results SET tier=replace(tier,'__obj-similarity','') WHERE objective='similarity'")
+        db.commit()
+    with pytest.raises(ValueError, match='Missing similarity search'):
         audit.verify_search_scores(*args)
 
 
@@ -276,5 +322,10 @@ def test_held_counts_use_unit_dependencies_and_do_not_query_slurm(tmp_path, caps
     units(rows, 'logd', 'paper2')['c02']['status'] = 'running'
     save(tmp_path, rows)
     monkeypatch.setattr(ledger.L_mod, 'job_alive', lambda *_: pytest.fail('Slurm check'))
+    assert audit.run(tmp_path) == 0
+    assert 'waiting for standard pruned scores' in capsys.readouterr().out
+    from _papers_search_fixture import write_scores
+    for i in range(5):
+        write_scores(tmp_path, 'logd', 'pruned', i, winners=True)
     assert audit.run(tmp_path) == 0
     assert 'waiting on required units' in capsys.readouterr().out

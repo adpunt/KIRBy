@@ -221,6 +221,9 @@ def _search_kwargs(dataset_name, model_name, evaluators, budgets):
     kw = apply_decided_grid(
         dict(tier='general', models=[model_name], budgets=list(budgets)),
         dataset_name)
+    from experiments.papers import reduced_nested
+    reduced_nested.apply(kw, dataset_name, 'c23')
+    # Each condition tests its own evaluator list, including the entire list for E.
     kw['internal_evaluators'] = list(evaluators)
     return kw
 
@@ -504,11 +507,13 @@ def run(data, config, output_dir, dataset_name, **kwargs):
               f"(KIRBY_C23_CONDITIONS)")
     sign = -1 if lower_is_better else 1
 
-    # One unit per arm (model x condition), written as it finishes.
+    from experiments.papers import reduced_nested
+    reduction = reduced_nested.apply(decided_search(dataset_name, 'general'), dataset_name, 'c23')
+    # One unit per model and condition, written as each finishes.
     ck = Checkpoint(
         experiment_sidecar(output_dir, EXPERIMENT_DIR, dataset_name),
         run_identity(EXPERIMENT_DIR, dataset_name, data, config,
-                     result_version=RESULT_VERSION))
+                     result_version=RESULT_VERSION, **reduction))
 
     def _arm(model_name, cond_name, evaluators, suffix):
         if ck.done(model=model_name, condition=cond_name):
@@ -692,6 +697,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         print(f"\n  arms with no result: {failures}")
 
     return convert_numpy({
+        **reduction,
         'metric': metric_name,
         'lower_is_better': lower_is_better,
         'n_samples': n_samples,

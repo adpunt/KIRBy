@@ -66,7 +66,7 @@ FRESH_CACHE_ENTRIES = (
     'result_db', 'searches', 'baselines', 'fold_scores', 'folds',
     'hybrid_evals', 'hybrid_fold_cache', 'hybrid_search',
     'create_hybrid_cache', 'hybrid_registry.json', 'noise_cache',
-    'fed_autoresearch', 'reduced_search',
+    'fed_autoresearch', 'reduced_search', 'papers_inputs',
 )
 # Never linked at all: patient data (CLAUDE.md), and leftovers no search reads
 # (old checkpoints at the top of the cache, stale or trashed copies, one-off
@@ -151,15 +151,40 @@ def meta_learner_hold(settings, dataset):
 
 
 def excluded_search_hold(settings):
-    cfg = settings.get('searches', {}).get(P.REPS_EXCLUDED_SEARCH) or {}
-    if (cfg.get('space') != 'full' or 'pruning' not in cfg
+    if type(settings.get('n_outer_folds')) is not int or settings['n_outer_folds'] != 5:
+        return 'pretraining requires 5 outer folds'
+    if settings.get('aug_conditions') != ['none']:
+        return 'pretraining requires the unaugmented search'
+    searches = settings.get('searches')
+    cfg = searches.get(P.REPS_EXCLUDED_SEARCH) if isinstance(searches, dict) else None
+    if (not isinstance(cfg, dict) or cfg.get('space') != 'full' or 'pruning' not in cfg
             or cfg['pruning'] is not None
-            or set(cfg.get(P.REPS_EXCLUDED_KEY) or ()) != set(P.REPS_EXCLUDED_REPS)):
+            or not isinstance(cfg.get(P.REPS_EXCLUDED_KEY), list)
+            or any(not isinstance(k, str) for k in cfg[P.REPS_EXCLUDED_KEY])
+            or sorted(cfg[P.REPS_EXCLUDED_KEY]) != sorted(P.REPS_EXCLUDED_REPS)):
         return 'pretraining requires the full search without pruning and the three specified exclusions'
     return None
 
 
+def search_settings_hold(settings, search):
+    """A hand-cut grid must never be filed under the full search name."""
+    if search == P.REPS_EXCLUDED_SEARCH:
+        return excluded_search_hold(settings)
+    searches = settings.get('searches')
+    cfg = searches.get(search) if isinstance(searches, dict) else None
+    expected = {'pruned': ('full', 'calibrated'), 'fast': ('fast', None), 'full': ('full', None)}
+    if (search not in expected or not isinstance(cfg, dict) or 'pruning' not in cfg
+            or (cfg.get('space'), cfg['pruning']) != expected[search]
+            or cfg.get(P.REPS_EXCLUDED_KEY)):
+        return f'Check searches.{search} in {SETTINGS_NAME} before using this search'
+    return None
+
+
 def resolve_run(run=None):
+    # An unset shell variable in a named smoke command must never select
+    # CURRENT_PAPERS. Omitting --run still selects the normal live run.
+    if run is not None and not str(run).strip():
+        raise SystemExit('The supplied Papers run path is empty. Check --run or --source.')
     cand = run or os.environ.get('KIRBY_PAPERS_RUN')
     if not cand and CURRENT_PAPERS_FILE.exists():
         cand = CURRENT_PAPERS_FILE.read_text().strip() or None
@@ -173,7 +198,7 @@ def read_settings(root):
     return json.loads((Path(root) / SETTINGS_NAME).read_text())
 
 
-def backfill_settings(root):
+def backfill_settings(root, *, expected=None):
     """Add to an older run's settings file the blocks a newer plan.py needs.
 
     `extend` adds a step's units to a run that was started before that step
@@ -182,13 +207,14 @@ def backfill_settings(root):
     `pretraining` block, and the fourth search's units would reach
     `settings_env` and fail on a missing key instead of being held by a name.
 
-    Only keys the file does not have are written, and only inside the three
-    blocks that hold one entry per step or per search. A value already in the
+    Only keys the file does not have are written. A value already in the
     file is never changed, because the values are Adelaide's. Returns the list
     of keys written, written as they appear in the file.
     """
     sp = Path(root) / SETTINGS_NAME
     st = json.loads(sp.read_text())
+    if expected is not None and st != expected:
+        raise ValueError('RUN_SETTINGS.json changed during extension. Check the preview again.')
     wrote = fill_missing_settings(st)
     if wrote:
         temp = sp.with_suffix(f'.json.tmp.{os.getpid()}')
@@ -219,12 +245,9 @@ def search_cache(settings, search):
     return f"{settings['cache_dir']}_{search}"
 
 
-def uses_reduced_search(stage, key):
-    if stage not in ('paper3', P.NOISE_REST_STEP):
-        return False
-    return (key.split('__', 1)[0] in P.PAPER3_FULL_GRID_NOISE
-            or key.startswith('n44_') or key in P.CLIFF_EXPERIMENTS
-            or key == 'hybrid_metric_scores')
+def uses_reduced_search(stage, key, dataset=None):
+    from experiments.papers.additional_search import mode
+    return mode(stage, key, dataset) is not None
 
 
 def reduction_request(settings, row):
@@ -260,10 +283,9 @@ def settings_env(settings, search=None):
             if cfg.get(key) is None:
                 raise ValueError(f'searches.{search}.{key} has no value in '
                                  f'{SETTINGS_NAME}: write one, then run this unit')
-        if search == P.REPS_EXCLUDED_SEARCH:
-            why = excluded_search_hold(settings)
-            if why:
-                raise ValueError(why)
+        why = search_settings_hold(settings, search)
+        if why:
+            raise ValueError(why)
         env.update(KIRBY_CACHE_DIR=search_cache(settings, search),
                    KIRBY_SEARCH_SPACE=cfg['space'],
                    KIRBY_SEARCH_PRUNING=cfg.get('pruning') or 'none')
@@ -275,28 +297,62 @@ def settings_env(settings, search=None):
     return env
 
 
+def check_cache(cache_dir, shared_cache):
+    """Check an extension destination before changing the run or creating links."""
+    dest = Path(cache_dir)
+    if dest.is_symlink() or (dest.exists() and not dest.is_dir()):
+        raise ValueError(f'Expected a dedicated cache directory at {dest}')
+    for key in FRESH_CACHE_ENTRIES:
+        if (dest / key).is_symlink():
+            raise ValueError(f'Linked search output at {dest / key}')
+    if shared_cache:
+        source = Path(shared_cache)
+        if not source.is_dir():
+            raise SystemExit(f'shared cache {source} is not a folder')
+        if source.resolve() == dest.resolve():
+            raise SystemExit('the run cache must not be the shared cache')
+
+
+def check_extension_caches(settings):
+    if not settings.get('cache_dir'):
+        raise ValueError('Missing cache_dir in RUN_SETTINGS.json')
+    for search in P.SEARCHES:
+        check_cache(search_cache(settings, search), settings.get('shared_cache'))
+        _search_reps(settings, search, create=False)
+
+
+def _search_reps(settings, search, *, create):
+    """Searches in a new run use the same verified views as its build step."""
+    reps = Path(settings['cache_dir']) / 'rep_cache'
+    dest = Path(search_cache(settings, search)) / 'rep_cache'
+    if dest.is_symlink() or dest.exists():
+        if reps.is_dir() and dest.resolve() != reps.resolve():
+            raise ValueError(f'Search and build use different representation directories at {dest}')
+    elif create and reps.is_dir():
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.symlink_to(reps.absolute(), target_is_directory=True)
+
+
 def prepare_cache(cache_dir, shared_cache):
     """Make the run's cache: an empty folder per FRESH_CACHE_ENTRIES name
     (created by the code when first written), a link for every other entry
     of the shared cache. Never removes or overwrites anything. Returns
     (linked, left_fresh)."""
     cache_dir = Path(cache_dir)
+    check_cache(cache_dir, shared_cache)
     cache_dir.mkdir(parents=True, exist_ok=True)
     linked, fresh = [], []
     if not shared_cache:
         return linked, fresh
     shared = Path(shared_cache)
-    if not shared.is_dir():
-        raise SystemExit(f'shared cache {shared} is not a folder')
-    if shared.resolve() == cache_dir.resolve():
-        raise SystemExit('the run cache must not be the shared cache')
     for entry in sorted(shared.iterdir()):
         dest = cache_dir / entry.name
         if entry.name in FRESH_CACHE_ENTRIES:
             fresh.append(entry.name)
             continue
         low = entry.name.lower()
-        if (low.startswith(NEVER_LINK_PREFIXES) or entry.name.endswith(NEVER_LINK_SUFFIXES)
+        if (low.startswith(NEVER_LINK_PREFIXES + ('_stale_input_kind_',))
+                or entry.name.endswith(NEVER_LINK_SUFFIXES)
                 or entry.name in NEVER_LINK_NAMES):
             continue
         if dest.exists() or dest.is_symlink():
@@ -317,26 +373,36 @@ class PapersLedger(L_mod.Ledger):
     def set_remaining_wall(self, seconds):
         self._wall_end = None if seconds is None else time.monotonic() + seconds
 
+    def required_wall(self, row, step, unit):
+        """Seconds required by the existing worker rule for this task and unit."""
+        import math
+
+        def measurement(key):
+            # The model or objective remains part of the key across folds.
+            stem, marker, number = key.rpartition('_f')
+            if marker and number.isdigit():
+                return stem
+            return self.unit_exp(key) if step in ('paper3', P.NOISE_REST_STEP) else key
+
+        longest = 0
+        wanted = measurement(unit)
+        if row:
+            for key, work in self.stage_of(row, step)['units'].items():
+                seconds = work.get('seconds')
+                if (work['status'] != 'ok' or type(seconds) not in (float, int)
+                        or not math.isfinite(seconds) or seconds <= longest or measurement(key) != wanted):
+                    continue
+                if (step == 'paper3' and self.unit_exp(key) in P.PAPER3_FULL_GRID_NOISE
+                        and not work.get('verified_fold0')):
+                    continue
+                longest = seconds
+        return max(self.unit_timeout or 0, longest * 1.2)
+
     def fits_wall(self, step, unit, *, row=None):
         """Use the worker's timing rule without starting a known overrun."""
         if self._wall_end is None:
             return True
-        left = self._wall_end - time.monotonic()
-        if left <= 0:
-            return False
-        if self.unit_timeout is not None and self.unit_timeout >= left:
-            return False
-        if row and step in P.SEARCH_STEPS:
-            # A finished fold on this task is more informative than fold 0 on
-            # a different task. Never use a failed attempt as a completed time.
-            work = self.stage_of(row, step)['units']
-            seconds = [u['seconds'] for u in work.values()
-                       if u['status'] == 'ok' and u.get('seconds')]
-            if seconds:
-                return max(seconds) * 1.2 < left
-        from experiments.worker import unit_estimate
-        seconds = unit_estimate(self.state, step, unit)
-        return seconds is None or seconds * 1.2 < left
+        return self.required_wall(row, step, unit) < self._wall_end - time.monotonic()
 
     def reset_unit(self, name, unit_key, stage_name=None):
         matches = [s for s in self.row(name)['stages'] if unit_key in s['units']
@@ -373,8 +439,20 @@ class PapersLedger(L_mod.Ledger):
         reps = self.stage_of(row, 'reps')
         if name != 'reps' and reps and reps['status'] == 'done_with_failures':
             return 'its representation files failed to build (see Failed units)'
-        if name in P.GATED_STEPS and not (st.get('open') or {}).get(name):
+        if name in P.GATED_STEPS and (not isinstance(st.get('open'), dict)
+                                      or st['open'].get(name) is not True):
             return f'step {name} is not open in RUN_SETTINGS.json'
+        if row['kind'] == 'dataset' and name != P.LEGACY_FULL_STEP:
+            from experiments.papers.representation_cache import build_order, folder_name
+            try:
+                folder = folder_name(row['dataset'])
+                build_order(Path(st['cache_dir']) / 'rep_cache' / folder)
+                if name in P.ACTIVE_SEARCH_STEPS:
+                    search = name[len('search_'):]
+                    _search_reps(st, search, create=False)
+                    build_order(Path(search_cache(st, search)) / 'rep_cache' / folder)
+            except (ValueError, OSError) as exc:
+                return str(exc)
         if name == model_sweep.STEP:
             if row['kind'] != name or st.get('worker_smoke') or st.get('paper3_smoke'):
                 return 'Initial model sweep outside the approved run'
@@ -385,15 +463,34 @@ class PapersLedger(L_mod.Ledger):
             if not fits or set(fits) != stage['units'].keys():
                 return 'Initial model sweep changed. Check the settings before extend --all.'
             return None
-        if name in (P.PRETRAINING_STEP, f'search_{P.REPS_EXCLUDED_SEARCH}'):
-            why = excluded_search_hold(st)
+        if name in P.SEARCH_STEPS or name == P.PRETRAINING_STEP:
+            search = P.REPS_EXCLUDED_SEARCH if name == P.PRETRAINING_STEP else name[len('search_'):]
+            why = search_settings_hold(st, search)
             if why:
                 return why
+        if name == P.LEGACY_FULL_STEP:
+            return 'November full searches are for inspection only. Use full_check for the best budget.'
+        if name == P.FULL_CHECK_STEP:
+            if row['kind'] != 'dataset' or st.get('paper3_smoke'):
+                return 'Comparison requires a main prediction task'
+            if st.get('n_outer_folds') != 5 or st.get('aug_conditions') != ['none']:
+                return 'Comparison requires the standard 5 outer folds without augmentation'
+            why = search_settings_hold(st, 'pruned')
+            if why:
+                return why
+            if set(P.full_check_units(row['dataset'], 5)) != stage['units'].keys():
+                return 'Comparison models changed. Review extend --all before starting.'
         if name in P.EXPERIMENT_STEPS and not st.get('experiments_search'):
             return 'experiments_search is not set in RUN_SETTINGS.json'
         if name in P.EXPERIMENT_STEPS and st['experiments_search'] not in (
                 'pruned', 'fast', 'full'):
             return 'experiments_search must name pruned, fast or full'
+        if name in P.EXPERIMENT_STEPS:
+            why = search_settings_hold(st, st['experiments_search'])
+            if why:
+                return why
+            if st['experiments_search'] == 'full':
+                return 'The November full searches are for inspection only'
         if any(ds in (st.get('future_work') or []) for ds in row.get('datasets', ())):
             return 'a required prediction task is in future_work'
         if row['kind'] != 'dataset':
@@ -402,7 +499,7 @@ class PapersLedger(L_mod.Ledger):
                     if self.stage_of(self.row(key), step)['status'] != 'done':
                         return f'waiting for {key}'
             return None
-        if name == P.NOISE_REST_STEP and not st['open'].get('paper3'):
+        if name == P.NOISE_REST_STEP and (st.get('open') or {}).get('paper3') is not True:
             return 'paper3 is closed'
         if name != 'reps':
             why = P.model_hold(row['dataset'])
@@ -486,6 +583,7 @@ class PapersLedger(L_mod.Ledger):
                    for i in folds)
 
     def checkpoint_ready(self):
+        recorded = {}
         for ds in P.CHECKPOINT:
             row = self.state['rows'].get(ds)
             stage = self.stage_of(row, 'paper3') if row else None
@@ -493,9 +591,14 @@ class PapersLedger(L_mod.Ledger):
                 return False
             for key in P._paper3_noise_units(ds, P.PAPER3_FULL_GRID_NOISE):
                 unit = stage['units'].get(key, {})
-                if unit.get('status') != 'ok' or not unit.get('verified_fold0'):
+                saved_id = unit.get('reduced_search_id')
+                if (unit.get('status') != 'ok' or not unit.get('verified_fold0') or not saved_id
+                        or recorded.setdefault(ds, saved_id) != saved_id):
                     return False
-        return True
+        try:
+            return all(self.reduced_search_ids(ds) == {ds: recorded[ds]} for ds in P.CHECKPOINT)
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+            return False
 
     def claim(self, job, host, dataset=None, mem_gb=None, stage_name=None, only_unit=None):
         st = self.settings()
@@ -564,35 +667,67 @@ class PapersLedger(L_mod.Ledger):
         # A worker naming a step bypasses open_stages. A worker naming a unit
         # must still meet the same prerequisites and memory requirement.
         reps = self.stage_of(row, 'reps')
-        if stage['name'] != 'reps' and reps and reps['status'] != 'done':
+        if (row['kind'] == 'dataset' and stage['name'] != 'reps'
+                and (not reps or reps['status'] != 'done')):
             return []
         if stage['name'] in P.STEP_SEARCH and not self.searches_ready(row, stage['name']):
             return []
         units = super().runnable_units(row, stage, mem_gb)
         if only_unit:
             units = [only_unit] if only_unit in units else []
-        units = [k for k in units if not self.unit_hold_reason(row, stage, k)]
+        # All units for a task use the same clean folds. Stat each source
+        # once while listing this step, even when the noise grid is large.
+        checked = self.needs_clean_folds(row, stage['name'])
+        if units and checked:
+            try:
+                if self.reduction_hold(reduction_request(self._settings, row)):
+                    return []
+            except (KeyError, TypeError, ValueError):
+                return []
+        later_id = None
+        if units and stage['name'] == P.NOISE_REST_STEP:
+            if not self.checkpoint_ready():
+                return []
+            try:
+                later_id = self.reduced_search_ids(row['dataset'])[row['dataset']]
+            except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+                return []
+        units = [k for k in units if not self.unit_hold_reason(
+            row, stage, k, clean_checked=checked, later_id=later_id)]
         units = [k for k in units if self.fits_wall(stage['name'], k, row=row)]
         if stage['name'] == 'paper3' and row['dataset'] in P.CHECKPOINT:
             first = [k for k in units if self.unit_exp(k) in P.PAPER3_FULL_GRID_NOISE]
             return first or units
         return units
 
+    def needs_clean_folds(self, row, step):
+        return (step in P.EXPERIMENT_STEPS and self.settings(False).get('experiments_search') == 'pruned'
+                and (row['kind'] == 'dataset' or bool(row.get('datasets'))))
+
     def reduction_hold(self, request):
         """Only the named standard searches can release a reduced unit."""
+        from experiments.papers import pruned_winners
         from experiments.reduction_record import source_path
         for ds in request['datasets']:
             step = self.stage_of(self.row(ds), 'search_pruned')
             if not step or any(step['units'].get(P.SEARCH_UNIT.format(fold=i), {}).get(
                     'status') != 'ok' for i in request['folds']):
                 return f'waiting for all standard pruned searches on {ds}'
+            identity = None
             for i in request['folds']:
                 path = source_path(request['cache'], ds, request['n'], i)
                 if not path.is_file():
                     return f'waiting for standard pruned scores on {ds}, fold {i}'
+                try:
+                    fingerprint = pruned_winners.bound_inputs(self.root, self.settings(False), ds, i)
+                except (OSError, KeyError, TypeError, ValueError, RecursionError) as exc:
+                    return f'Unverified standard pruned inputs for {ds} fold {i}. {exc}'
+                if identity is not None and fingerprint != identity:
+                    return f'Different labels, groups or views across standard pruned folds for {ds}'
+                identity = fingerprint
         return None
 
-    def unit_hold_reason(self, row, stage, unit_key):
+    def unit_hold_reason(self, row, stage, unit_key, *, clean_checked=False, later_id=None):
         """Why this ONE unit may not start now, or None.
 
         Added 2026-11-04 for the activity-cliff units. Two of their settings
@@ -605,6 +740,17 @@ class PapersLedger(L_mod.Ledger):
         releases a dataset.
         """
         options = self.settings(reload=False).get('paper3', {})
+        if stage['name'] in P.ACTIVE_SEARCH_STEPS:
+            from experiments.papers import search_inputs
+            match = P.SEARCH_UNIT_RE.fullmatch(unit_key)
+            if not match:
+                return f'Unexpected search unit {unit_key}'
+            return search_inputs.resume_hold(self._settings, row['dataset'],
+                                             stage['name'][len('search_'):], int(match[1]))
+        if stage['name'] == P.FULL_CHECK_STEP:
+            from experiments.papers import full_check
+            why = self.comparison_wait(row, unit_key)
+            return why or full_check.hold(self.root, self._settings, row['dataset'], unit_key)
         if stage['name'] in ('paper3', P.NOISE_REST_STEP):
             if unit_key.startswith('n44_') and not unit_key.startswith('n44__'):
                 try:
@@ -616,8 +762,15 @@ class PapersLedger(L_mod.Ledger):
                 first = self.stage_of(row, 'paper3')['units'].get(unit_key)
                 if not first or first['status'] != 'ok' or not first.get('verified_fold0'):
                     return 'waiting for fold 0'
-                if not self.checkpoint_ready():
-                    return 'waiting for fold 0 on the representative prediction tasks'
+                if later_id is None:
+                    if not self.checkpoint_ready():
+                        return 'waiting for fold 0 on the representative prediction tasks'
+                    try:
+                        later_id = self.reduced_search_ids(row['dataset'])[row['dataset']]
+                    except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+                        return f'Cannot verify the reduced search from fold 0. {exc}'
+                if first.get('reduced_search_id') != later_id:
+                    return 'waiting for fold 0 with the current reduced search'
             if unit_key.startswith('n44_variant_cleanups__'):
                 key = 'n44__' + unit_key.split('__')[1]
                 if stage['units'].get(key, {}).get('status') != 'ok':
@@ -641,7 +794,16 @@ class PapersLedger(L_mod.Ledger):
                 selected = options.get('cliff_experiments') or []
                 if unit_key not in selected and not (unit_key == 'cliff_sets' and 'definition_agreement' in selected):
                     return 'not selected in paper3.cliff_experiments'
-        if uses_reduced_search(stage['name'], unit_key):
+        if stage['name'] == 'paper2':
+            why = paper2.hold(self._settings, row, stage, unit_key)
+            if why:
+                return why
+            if P.META_UNIT_RE.fullmatch(unit_key):
+                why = meta_learner_hold(self._settings, row['dataset'])
+                if why:
+                    return why
+        if not clean_checked and (self.needs_clean_folds(row, stage['name'])
+                                  or uses_reduced_search(stage['name'], unit_key, row['dataset'])):
             try:
                 request = reduction_request(self._settings, row)
             except ValueError as exc:
@@ -649,17 +811,13 @@ class PapersLedger(L_mod.Ledger):
             why = self.reduction_hold(request)
             if why:
                 return why
-        if stage['name'] == 'paper2':
-            why = paper2.hold(self._settings, row, stage, unit_key)
-            if why:
-                return why
-        if P.META_UNIT_RE.match(unit_key):
-            return meta_learner_hold(self.settings(reload=False), row['dataset'])
         if stage['name'] == P.PRETRAINING_STEP:
+            from experiments.papers import pretraining_ready
             m = P.PRETRAINING_UNIT_RE.fullmatch(unit_key)
-            if not m or m[1] not in P.PRETRAINING_OBJECTIVES:
+            if (not m or m[1] not in P.PRETRAINING_OBJECTIVES or
+                    unit_key not in P.pretraining_units(row['dataset'])):
                 return 'earlier pretraining unit, use extend --all'
-            return pretraining_inputs.hold(self._settings.get('pretraining') or {}, m[1])
+            return pretraining_ready.hold(self, row, m[1], int(m[2]))
         # By the unit's own name, not by its category: unit_category reads
         # the first letter for the older suites and raises on 'reps'.
         from experiments.cliffs.settings import read
@@ -684,6 +842,16 @@ class PapersLedger(L_mod.Ledger):
                     f'cliffs/CLIFF_SETTINGS.json')
         return None
 
+    def comparison_wait(self, row, key):
+        match = P.FULL_CHECK_UNIT_RE.fullmatch(key)
+        if not match or int(match[2]) not in range(5):
+            return f'Invalid model comparison {key}'
+        step = self.stage_of(row, 'search_pruned')
+        search = P.SEARCH_UNIT.format(fold=int(match[2]))
+        if not step or step['units'].get(search, {}).get('status') != 'ok':
+            return f'waiting for the standard pruned search on fold {match[2]}'
+        return None
+
     def deps_state(self, row, stage, unit_key):
         state = 'ok'
         for d in P.unit_deps(stage['name'], unit_key):
@@ -698,6 +866,20 @@ class PapersLedger(L_mod.Ledger):
                 state = 'waiting'
         return state
 
+    def reduced_search_ids(self, name):
+        """Verify the saved reduction against the same clean folds used at dispatch."""
+        from experiments.reduction_record import reduced_record
+        import sqlite3
+        request = reduction_request(self.settings(False), self.row(name))
+        why = self.reduction_hold(request)
+        if why:
+            raise ValueError(why)
+        try:
+            return {task: reduced_record(task, request, verify_only=True)['id']
+                    for task in request['datasets']}
+        except (sqlite3.Error, RecursionError, OverflowError, SyntaxError) as exc:
+            raise ValueError(f'Cannot verify reduced search for {name}. {exc}') from exc
+
     def validate_result(self, path, name, step, key, data):
         """Apply the same prediction task and fold checks at finish and on restart."""
         settings = self.settings(reload=False)
@@ -707,20 +889,37 @@ class PapersLedger(L_mod.Ledger):
             return model_sweep.validate(data, name[len(model_sweep.PREFIX):], key, settings)
         if key == 'hybrid_metric_scores':
             from experiments.papers import paper3_results
-            return paper3_results.validate_result(path, name, key, None, settings)
+            return paper3_results.validate_result(
+                path, name, key, None, settings, reduced_search_ids=self.reduced_search_ids(name))
         if not isinstance(data, dict):
             raise ValueError('Expected a result object')
         if 'prediction_task' in data and data['prediction_task'] != name:
             raise ValueError(f'Expected prediction task {name}')
-        if step == 'paper2':
+        reduced_ids = None
+        if (not data.get('skipped') and data.get('result_status') != 'skipped'
+                and uses_reduced_search(step, key, name)):
+            reduced_ids = self.reduced_search_ids(name)
+            if step == 'paper2' or key in P.PAPER3_EXPERIMENTS['similarity']:
+                if data.get('reduced_search_id') != reduced_ids[name]:
+                    raise ValueError(f'{name} {key} has missing or changed reduced search settings')
+        if step == P.FULL_CHECK_STEP:
+            from experiments.papers import full_check
+            why = self.comparison_wait(self.row(name), key)
+            if why:
+                raise ValueError(why)
+            full_check.validate(self.root, settings, name, key, data)
+        elif step == 'paper2':
             paper2.validate(data, name, key, settings)
         elif step == P.PRETRAINING_STEP:
+            from experiments.papers import pretraining_ready
+            from experiments.papers.pretraining_files import normalized
             m = P.PRETRAINING_UNIT_RE.fullmatch(key)
             if not m or m[1] not in P.PRETRAINING_OBJECTIVES:
                 raise ValueError(f'Unknown pretraining unit {key}')
             pretraining_inputs.validate_result(
-                data, settings['pretraining'], name, m[1], int(m[2]), settings['n_outer_folds'],
+                data, normalized(settings['pretraining']), name, m[1], int(m[2]), settings['n_outer_folds'],
                 result_path=path)
+            pretraining_ready.verify_result(self, name, m[1], int(m[2]), data)
         elif self.unit_exp(key) in P.PAPER3_FULL_GRID_NOISE or key.startswith('n44_'):
             from experiments.papers.check_noise import validate_result
             folds = (P.NOISE_FIRST_FOLDS if step == 'paper3'
@@ -731,10 +930,10 @@ class PapersLedger(L_mod.Ledger):
                     raise ValueError('The requested cleanup settings changed')
                 if key.startswith('n44_cutoff_sweep__'):
                     folds = [options['cutoff_sweep']['fold']]
-            validate_result(path, name, key, folds, data, options=options)
+            validate_result(path, name, key, folds, data, options=options, reduced_search_ids=reduced_ids)
         elif step == 'paper3':
             from experiments.papers import paper3_results
-            paper3_results.validate_result(path, name, key, data, settings)
+            paper3_results.validate_result(path, name, key, data, settings, reduced_search_ids=reduced_ids)
         else:
             raise ValueError(f'Unknown result for {step} {key}')
 
@@ -754,6 +953,8 @@ class PapersLedger(L_mod.Ledger):
                 try:
                     d = self.read_result(f, name, stage_name, unit_key)
                     rs = d.get('result_status')
+                    if rs == 'ok' and d.get('skipped'):
+                        raise ValueError(f'Conflicting completion and skip markers in {f}')
                     if rs == 'skipped' or (rs is None and d.get('skipped')):
                         status, error = 'skipped', d.get('reason') or 'the experiment skipped itself'
                     elif rs not in (None, 'ok'):
@@ -769,6 +970,10 @@ class PapersLedger(L_mod.Ledger):
         if stage_name == 'paper3' and (self.unit_exp(unit_key) in P.PAPER3_FULL_GRID_NOISE
                                        or unit_key.startswith('n44_variant_cleanups__')):
             u['verified_fold0'] = status == 'ok'
+            if status == 'ok':
+                u['reduced_search_id'] = d['input_fingerprint']['reduced_search_ids'][name]
+            else:
+                u.pop('reduced_search_id', None)
             if name in P.CHECKPOINT and status != 'ok' and not self.checkpoint_ready():
                 self.state.pop('checkpoint', None)
         if seconds is not None:
@@ -778,7 +983,10 @@ class PapersLedger(L_mod.Ledger):
         self.event(what='finish', row=name, stage=stage_name, unit=unit_key,
                    status=status, seconds=u['seconds'], rc=rc)
         self.close_stage_if_done(name, stage)
-        if (stage_name == 'paper3' and name in P.CHECKPOINT and not self.state.get('checkpoint')
+        # Re-verifying a reset pruned fold can restore the exact sources of
+        # all the completed noise units without another paper3 finish.
+        if (stage_name in ('paper3', 'search_pruned') and name in P.CHECKPOINT
+                and not self.state.get('checkpoint')
                 and not self.settings(reload=False).get('paper3_smoke')
                 and not self._settings.get('worker_smoke') and self.checkpoint_ready()):
             self.state['checkpoint'] = now()
@@ -930,37 +1138,25 @@ def _smoke_settings(source, root):
 
 def _smoke_caches(st, root, names, searches):
     """Share existing representation arrays. Keep new arrays and identity files local."""
+    from experiments.papers.representation_cache import link_verified
+
     shared = st.get('shared_cache')
     if shared and not Path(shared).is_dir():
         raise ValueError(f'Missing shared cache {shared}')
     root.mkdir(parents=True, exist_ok=False)
     cache = Path(st['cache_dir'])
-    reps = cache / 'rep_cache'
-    reps.mkdir(parents=True)
-    if shared:
-        from experiments._shared import _rep_cache_name
-        for task in sorted({_rep_cache_name(ds) for ds in names}):
-            folder = Path(shared) / 'rep_cache' / task
-            if not folder.is_dir():
-                continue
-            dest = reps / task
-            dest.mkdir()
-            for f in folder.glob('*.npy'):
-                if not f.name.endswith('.tmp.npy') and f.is_file():
-                    (dest / f.name).symlink_to(f.absolute())
-            identity = folder / '_identity.json'
-            if identity.is_file():
-                (dest / identity.name).write_bytes(identity.read_bytes())
+    link_verified(cache, shared, names)
     prepare_cache(cache, shared)
     for name in searches:
-        directory = Path(search_cache(st, name))
-        directory.mkdir()
-        (directory / 'rep_cache').symlink_to(reps.absolute(), target_is_directory=True)
-        prepare_cache(directory, shared)
+        _search_reps(st, name, create=True)
+        prepare_cache(search_cache(st, name), shared)
 
 
-def make_worker_smoke(source, root, datasets=None):
-    """Build a separate run with all folds, the same open steps and no live pointer."""
+SMOKE_SEARCH_STEPS = (*P.ACTIVE_SEARCH_STEPS, P.FULL_CHECK_STEP)
+
+
+def make_worker_smoke(source, root, datasets=None, *, check_searches=None):
+    """Use all folds and a separate cache. A caller can name the isolated search steps."""
     st = _smoke_settings(source, root)
     original = PapersLedger(source)
     original.load()
@@ -970,6 +1166,24 @@ def make_worker_smoke(source, root, datasets=None):
     names = list(tasks if datasets is None else datasets)
     if not names or len(set(names)) != len(names) or set(names).difference(tasks):
         raise ValueError('Supply distinct prediction tasks from the source run')
+    if set(names).difference(P.PAPER2_DATASETS):
+        raise ValueError('Use registered Papers prediction tasks for the worker checks')
+    if check_searches is not None:
+        requested = set(check_searches)
+        if not requested or requested.difference(SMOKE_SEARCH_STEPS):
+            raise ValueError('Name the search steps for this isolated check')
+        if P.FULL_CHECK_STEP in requested:
+            requested.add('search_pruned')
+        # An older source can predate a search. Complete the schema only in
+        # memory, preserving the actual scientific settings on the source.
+        fill_missing_settings(st)
+        if st.get('aug_conditions') != ['none']:
+            raise ValueError('Check the source search settings before using the worker')
+        for step in sorted(requested - {P.FULL_CHECK_STEP}):
+            why = search_settings_hold(st, step[len('search_'):])
+            if why:
+                raise ValueError(why)
+        st['open'] = {step: step in requested for step in st['open']}
     st['worker_smoke'] = True
     rows = {ds: P.build_row(ds, settings=st) for ds in names}
     rows.update(P.comparison_rows(names))
@@ -985,7 +1199,7 @@ def make_worker_smoke(source, root, datasets=None):
 def make_smoke(source, root, datasets=None):
     st = _smoke_settings(source, root)
     chosen = st['experiments_search']
-    if chosen not in ('pruned', 'full', 'fast'):
+    if chosen not in ('pruned', 'fast'):
         raise ValueError('Set experiments_search in the source run')
     st.update(paper3_smoke=True)
     search = f'search_{chosen}'
@@ -1039,9 +1253,10 @@ def _cell(stage, hold):
 
 
 def report_steps(rows):
-    if any(row['kind'] == model_sweep.STEP for row in rows.values()):
-        return P.STEPS + (model_sweep.STEP,)
-    return P.STEPS
+    present = {s['name'] for row in rows.values() for s in row['stages']}
+    steps = list(P.STEPS) + [model_sweep.STEP]
+    steps.insert(steps.index(P.FULL_CHECK_STEP), P.LEGACY_FULL_STEP)
+    return tuple(step for step in steps if step in present)
 
 
 def render_progress(state):
@@ -1160,6 +1375,8 @@ def main(argv=None):
     p = sub.add_parser('worker-smoke', help='copy settings to a separate run with all 5 folds')
     p.add_argument('--source', required=True)
     p.add_argument('--datasets', nargs='+', default=None)
+    p.add_argument('--check-searches', nargs='+', choices=SMOKE_SEARCH_STEPS,
+                   help='open only the named search steps in this isolated run. full_check includes search_pruned')
     p = sub.add_parser('extend', help='add datasets, or new units and steps to existing ones; '
                                       'changes no setting and no finished unit')
     p.add_argument('--datasets', nargs='+', default=None)
@@ -1168,6 +1385,8 @@ def main(argv=None):
                    help='show new and retired units without changing any files')
     sub.add_parser('replan', help='rebuild rows and settings from the current code; no worker may be running')
     sub.add_parser('progress')
+    p = sub.add_parser('search-report', help='check pruned budgets and unpruned comparisons')
+    p.add_argument('task', nargs='?', help='one prediction task, with scores for every budget')
     p = sub.add_parser('sweep-report', help='show the initial model comparison for a prediction task')
     p.add_argument('task', help='prediction task name without the sweep prefix')
     p = sub.add_parser('audit', help='read counts, holds and failures without changing the run')
@@ -1175,8 +1394,14 @@ def main(argv=None):
     checks.add_argument('--verify', action='store_true', help='also verify the saved outputs')
     checks.add_argument('--jobs', action='store_true',
                         help='compare running units with Slurm allocations and wall timeouts')
+    checks.add_argument('--representations', action='store_true',
+                        help='check original build records and array headers without loading datasets')
+    checks.add_argument('--pretraining', action='store_true',
+                        help='check pretraining coverage, inputs and completed search folds')
     checks.add_argument('--full-searches', action='store_true',
                         help='check completed full searches for missing configurations and provenance')
+    p.add_argument('--full-search-archive', type=Path, metavar='DIR',
+                   help='also check named databases in this archive separately from current files')
     checks.add_argument('--verify-reduced', action='store_true',
                         help='check the reduced search after all standard pruned folds finish')
     sub.add_parser('status')
@@ -1199,22 +1424,31 @@ def main(argv=None):
         if not a.run:
             sys.exit(f'{a.cmd} requires a new --run directory')
         if a.cmd == 'worker-smoke':
-            made = make_worker_smoke(resolve_run(a.source), resolve_run(a.run), a.datasets)
+            made = make_worker_smoke(resolve_run(a.source), resolve_run(a.run), a.datasets,
+                                     check_searches=a.check_searches)
         else:
             made = make_smoke(resolve_run(a.source), resolve_run(a.run))
         print(f'Isolated Papers run {made.root}. CURRENT_PAPERS unchanged.')
         return
     if a.cmd == 'init':
+        from experiments.papers.representation_cache import link_verified
+
         if not a.run:
             sys.exit('init needs --run PATH')
         root = resolve_run(a.run)
+        L = PapersLedger(root)
+        if L.path.exists() and not a.force:
+            raise FileExistsError(f'{L.path} exists. Use extend to add prediction tasks.')
         cache = Path(a.cache_dir) if a.cache_dir else root / 'cache'
         settings = default_settings(cache, a.shared_cache)
+        rows = P.build_rows(a.datasets)
+        check_cache(cache, a.shared_cache)
+        check_extension_caches(settings)
+        link_verified(cache, a.shared_cache, [name for name, row in rows.items() if row['kind'] == 'dataset'])
         linked, fresh = prepare_cache(cache, a.shared_cache)
         for t in P.SEARCHES:
+            _search_reps(settings, t, create=True)
             prepare_cache(search_cache(settings, t), a.shared_cache)
-        rows = P.build_rows(a.datasets)
-        L = PapersLedger(root)
         L.init(rows, settings, force=a.force, pointer=not a.no_pointer)
         tasks = sum(r['kind'] == 'dataset' for r in rows.values())
         print(f'Papers run {root} with {tasks} prediction tasks and {len(rows) - tasks} comparisons')
@@ -1228,7 +1462,18 @@ def main(argv=None):
     root = resolve_run(a.run)
     if root is None:
         sys.exit('no papers run: pass --run, set KIRBY_PAPERS_RUN, or run init')
+    if a.cmd == 'search-report':
+        from experiments.papers import search_report
+        raise SystemExit(search_report.run(root, a.task))
     if a.cmd == 'audit':
+        if a.full_search_archive is not None and not a.full_searches:
+            sys.exit('--full-search-archive requires --full-searches')
+        if a.representations:
+            from experiments.papers.representation_cache import report
+            raise SystemExit(report(root))
+        if a.pretraining:
+            from experiments.papers.pretraining_ready import report
+            raise SystemExit(report(root))
         if a.jobs:
             from experiments.papers.job_status import report
             state = PapersLedger(root).load()
@@ -1237,7 +1482,7 @@ def main(argv=None):
             raise SystemExit(report(state))
         if a.full_searches:
             from experiments.papers.full_search_audit import run
-            raise SystemExit(run(root))
+            raise SystemExit(run(root, archive=a.full_search_archive))
         if a.verify_reduced:
             from experiments.papers.verify_reduced import run
             raise SystemExit(run(root))
@@ -1308,18 +1553,25 @@ def main(argv=None):
         if a.dry_run:
             from experiments.papers.preview_extend import preview
             print(preview(root, a.datasets))
+            check_extension_caches(L.settings())
             return
+        from experiments.papers.preview_extend import project
         with L.locked():
-            wrote = backfill_settings(root)
-            settings = L.settings()
+            original = L.settings()
+            projected, _ = project(L, a.datasets)
+            settings = projected.settings(False)
+            check_extension_caches(settings)
             for search in P.SEARCHES:
+                _search_reps(settings, search, create=True)
                 prepare_cache(search_cache(settings, search), settings.get('shared_cache'))
-            names = a.datasets or list(L.state['rows'])
-            print(f'added: {L.extend(names, include_sweeps=a.all) or "nothing"}')
-        print(f'{SETTINGS_NAME}: ' + (f'added {", ".join(wrote)} (every value '
-              'the new blocks need from you is null)' if wrote
+            (root / P.META_DIR).mkdir(exist_ok=True)
+            wrote = backfill_settings(root, expected=original)
+            L._settings = settings
+            L.state = projected.state
+            L.event(what='extend', added=projected.extension_added)
+        print(f'added: {projected.extension_added or "nothing"}')
+        print(f'{SETTINGS_NAME}: ' + (f'added {", ".join(wrote)}' if wrote
               else 'already holds every block this plan needs'))
-        (root / P.META_DIR).mkdir(exist_ok=True)
     elif a.cmd == 'reset':
         with L.locked():
             L.reset_unit(a.dataset, a.unit, a.stage)

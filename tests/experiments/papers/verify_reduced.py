@@ -4,7 +4,8 @@ import sqlite3
 import sys
 
 from experiments import reduced_search, reduction_record as records
-from experiments.papers import audit, ledger, plan as P, worker
+from experiments.papers import (additional_search, audit, ledger, plan as P,
+                                pruned_winners, search_inputs, worker)
 
 
 FOLDS = range(5)
@@ -38,7 +39,7 @@ def _progress(state, settings):
     return done, len(tasks) * len(keys)
 
 
-def _sources(settings):
+def _sources(root, settings):
     cache = ledger.search_cache(settings, 'pruned')
     stamps = {}
     identities = set()
@@ -50,7 +51,38 @@ def _sources(settings):
                 raise ValueError(f'Expected a separate standard search database for {ds} fold {i}')
             stamps[path] = stamp
             identities.add(stamp[:2])
+            for report in (pruned_winners._file(root, ds, i),
+                           search_inputs._paths(settings, ds, 'pruned', i)[1]):
+                stamps[report] = audit._stamp(report)
     return stamps
+
+
+def _winners(root, settings, ds):
+    """Verify the posted winners against both the database and the pre-fit input record."""
+    common = None
+    for fold in FOLDS:
+        audit.verify_search_scores(settings, ds, STEP, P.SEARCH_UNIT.format(fold=fold))
+        source = pruned_winners.load(root, settings, ds, fold, verify=True)
+        inputs, _ = search_inputs._saved(settings, ds, 'pruned', fold)
+        if not inputs or source['input_record'] != inputs:
+            raise ValueError(f'{ds} fold {fold} has different inputs from the pruned winners')
+        fingerprint = tuple(inputs[k] for k in ('labels_sha256', 'groups_sha256', 'views_sha256'))
+        if common is not None and fingerprint != common:
+            raise ValueError(f'{ds} changed labels, groups or representations between folds')
+        common = fingerprint
+        yield source['models']
+
+
+def _winner_retained(model, selected, lists):
+    """Check exact stored winners even if the replay's arithmetic mean rounds differently."""
+    for budget in selected['top_budgets']:
+        for choice in selected['budgets'][str(budget)]['winners']:
+            if choice['internal_evaluator'] == 'match':
+                choice = dict(choice, internal_evaluator=model)
+            values = tuple(choice[k] for k in reduced_search.FIELDS)
+            if reduced_search.Score(model, budget, values, selected['score'], (), None).inside(lists):
+                return True
+    return False
 
 
 def _record(ds, request):
@@ -82,14 +114,21 @@ def _apply(ds, request, record):
         raise ValueError(f'{ds} did not receive the shared lists, models and budgets')
 
 
-def _worker(root, rows, settings, checked, name, stage, key):
+def _worker(root, rows, settings, checked, name, stage, key, mode=additional_search.REDUCED):
     row = rows[name]
+    if additional_search.mode(stage, key, row['dataset']) != mode:
+        raise ValueError(f'{name} {stage} {key} uses the wrong search')
     expected = ledger.reduction_request(settings, row)
     expected['records'] = {ds: checked[ds]['id'] for ds in expected['datasets']}
     argv, env, _ = worker.prepared_command(name, row, stage, key, root, verify_only=True)
-    request = json.loads(env['KIRBY_REDUCED_SEARCH'])
-    if (request != expected or env['KIRBY_CACHE_DIR'] != expected['cache']
-            or env['KIRBY_SEARCH_SPACE'] != 'full' or env['KIRBY_SEARCH_PRUNING'] != 'none'
+    # A mixed experiment must still read the calibrated search outside reduced().
+    pruning = 'calibrated' if mode == additional_search.EXTRA else 'none'
+    modes = {additional_search.REDUCED, additional_search.EXTRA}
+    request = json.loads(env.get(mode, '{}'))
+    if (modes.intersection(env) != {mode} or request != expected
+            or env['KIRBY_CACHE_DIR'] != expected['cache'] or env['KIRBY_SEARCH_AUG'] != 'none'
+            or env['KIRBY_SEARCH_SPACE'] != 'full' or env['KIRBY_SEARCH_PRUNING'] != pruning
+            or env.get('KIRBY_RESULT_DB') != '1' or env.get('KIRBY_PAPERS_CLEAN_READ') != '1'
             or env['KIRBY_TUNE'] != '0' or any(k in env for k in (
                 'KIRBY_STANDARD_PRUNED', 'KIRBY_SEARCH_BUDGETS', 'KIRBY_SEARCH_REPS_EXCLUDE'))):
         raise ValueError(f'{name} {stage} {key} has the wrong reduced search settings')
@@ -102,24 +141,60 @@ def _worker(root, rows, settings, checked, name, stage, key):
         _apply(ds, request, checked[ds])
 
 
+def _additional(root, rows, settings, checked):
+    """Exercise each distinct command once. Avoid repeated ledger reads for identical routes."""
+    from experiments.orchestrate.plan import MOLECULE_MEAN_SEARCH_DATASETS
+
+    seen = set()
+    for ds in P.PAPER2_DATASETS:
+        special = ds in MOLECULE_MEAN_SEARCH_DATASETS
+        for paper in ((2, 3) if ds in P.PAPER3_DATASETS else (2,)):
+            stage = f'paper{paper}'
+            units = _units(rows[ds], stage)
+            keys = (P.PAPER3_EXPERIMENTS['similarity'] if paper == 3 else
+                    (key for key, _ in P.paper_units(2, ds, len(FOLDS))))
+            for key in keys:
+                mode = additional_search.mode(stage, key, ds)
+                if mode is None:
+                    continue
+                if key not in units:
+                    raise ValueError(f'{ds} is missing {stage} {key}')
+                route = stage, 'meta' if P.META_UNIT_RE.fullmatch(key) else key, mode, special
+                if route not in seen:
+                    _worker(root, rows, settings, checked, ds, stage, key, mode)
+                    seen.add(route)
+    if not all(any(r[0] == stage and r[2] == mode for r in seen)
+               for stage, mode in [('paper2', additional_search.REDUCED),
+                                   ('paper2', additional_search.EXTRA),
+                                   ('paper3', additional_search.EXTRA)]):
+        raise ValueError('Missing direct or mixed reduced search commands for Papers 2 and 3')
+
+
 def _verify(root, rows, settings):
     requests = {ds: ledger.reduction_request(settings, rows[ds]) for ds in P.PAPER2_DATASETS}
     ds = P.PAPER2_DATASETS[0]
     _, env, _ = worker.prepared_command(ds, rows[ds], STEP, P.SEARCH_UNIT.format(fold=0),
                                         root, verify_only=True)
-    if (env.get('KIRBY_STANDARD_PRUNED') != '1' or 'KIRBY_REDUCED_SEARCH' in env
+    if (env.get('KIRBY_STANDARD_PRUNED') != '1'
+            or env.get('KIRBY_RESULT_DB') != '1' or env.get('KIRBY_SEARCH_AUG') != 'none'
+            or 'KIRBY_PAPERS_CLEAN_READ' in env
+            or {additional_search.REDUCED, additional_search.EXTRA}.intersection(env)
             or env['KIRBY_SEARCH_PRUNING'] != 'calibrated' or env['KIRBY_TUNE'] != '0'
             or env['KIRBY_SEARCH_SPACE'] != 'full' or env['KIRBY_CACHE_DIR'] != requests[ds]['cache']):
         raise ValueError('The standard pruned worker has different search settings')
-    stamps = _sources(settings)
+    stamps = _sources(root, settings)
     checked = {}
     for ds, request in requests.items():
-        for i in FOLDS:
-            audit.verify_search_scores(settings, ds, STEP, P.SEARCH_UNIT.format(fold=i))
+        winners = list(_winners(root, settings, ds))
         checked[ds] = _record(ds, request)
+        for fold, models in enumerate(winners):
+            for model, selected in models.items():
+                if not _winner_retained(model, selected, checked[ds]['lists']):
+                    raise ValueError(f'{ds} fold {fold} lost the stored best score for {model}')
         if ds not in P.PAPER3_DATASETS:
             _apply(ds, request, checked[ds])
 
+    _additional(root, rows, settings, checked)
     # Every condition on a task uses the same request. Exercise each task,
     # the later folds, a cliff unit when present, and the shared comparison.
     cliff_checked = False
@@ -143,7 +218,7 @@ def _verify(root, rows, settings):
             or row['datasets'] != list(P.COMPARISONS[key])):
         raise ValueError(f'{key} needs the representative prediction tasks')
     _worker(root, rows, settings, checked, name, 'paper3', key)
-    if stamps != _sources(settings):
+    if stamps != _sources(root, settings):
         raise ValueError('Standard search files changed during verification')
     return sum(len(f['models']) for record in checked.values() for f in record['folds'])
 
@@ -173,5 +248,5 @@ def run(root):
         return 1
     print(f'{records.RULE} preserved {winners} best model scores across '
           f'{len(P.PAPER2_DATASETS)} prediction tasks with 8 budgets. '
-          'The worker supplied the shared lists for Paper 3 and the hybrid metric comparison.')
+          'The worker supplied the shared lists for direct and mixed searches in Papers 2 and 3.')
     return 0

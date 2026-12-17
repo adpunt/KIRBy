@@ -4,6 +4,7 @@ Read the original scores, single views and allocation scores for a specific
 training fold. Missing evidence cannot trigger a new search or a schema change.
 """
 import os
+from pathlib import Path
 import sqlite3
 from types import SimpleNamespace
 
@@ -200,6 +201,26 @@ def get_fold_best_search(reps, labels, groups, *, train_idx, fold_i, n_outer_fol
         raise ValueError('The training data contain an excluded representation')
     if task_type != plan.dataset_info(dataset_name)[1] or groups is None:
         raise ValueError(f'Check the task and groups for {dataset_name}')
+    # A stored training matrix alone cannot prove which samples were held out.
+    # The Papers pretraining worker also has the pre-fit record of the whole fold.
+    root = os.environ.get('KIRBY_PAPERS_RUN')
+    if root and os.environ.get('KIRBY_SEARCH_REPS_EXCLUDE'):
+        from experiments.papers import ledger, search_inputs
+        from kirby.find_best_hybrid import nested_cv_outer_folds
+
+        settings = ledger.read_settings(Path(root))
+        search = plan.REPS_EXCLUDED_SEARCH
+        if Path(ledger.search_cache(settings, search)).absolute() != Path(os.environ['KIRBY_CACHE_DIR']).absolute():
+            raise ValueError('The pretraining search uses a different run cache')
+        saved, _ = search_inputs._saved(settings, dataset_name, search, fold_i)
+        expected, heldout = nested_cv_outer_folds(reps, labels, groups, n_outer_folds, seed, task_type)[fold_i]
+        if not np.array_equal(expected, train_idx):
+            raise ValueError(f'{dataset_name} fold {fold_i} has different training samples')
+        data = dict(reps=reps, labels=labels, groups=groups)
+        actual = search_inputs.record(dataset_name, data, train_idx, heldout, fold=fold_i,
+                                      n=n_outer_folds, seed=seed, suffix=condition_suffix)
+        if actual != saved:
+            raise ValueError(f'{dataset_name} fold {fold_i} has different pretraining search inputs')
     train = {k: np.asarray(x)[train_idx] for k, x in reps.items()}
     search = read_search(dataset_name, fold_i, n_outer_folds, train,
                          np.asarray(labels)[train_idx], np.asarray(groups)[train_idx],

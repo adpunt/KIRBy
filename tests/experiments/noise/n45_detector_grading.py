@@ -158,6 +158,7 @@ from kirby.noise_spec import GROUPED_STRATEGIES
 from kirby.utils.noise_estimation import ESTIMATOR_REGISTRY
 
 from experiments.noise import noise_cache as nc
+from experiments.noise.noise_identity import bind_scores, expected_ids, guard_summary
 from experiments.noise import n07_remediation as n07
 from experiments.noise import n31_regime_and_breakeven as n31
 from experiments.noise import n32_iterative_and_dual_selection as n32
@@ -652,6 +653,9 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         groups_needed=GROUPED_STRATEGIES, cut_conditions=PAPER3_CUT_CONDITIONS)
     if all(c and not runs_level0(data, c) for c in named):
         return index
+    if output_dir is not None:
+        guard_summary(os.path.join(output_dir, EXP_ID, f'{dataset_name}__{REAL_NOISE_SUFFIX}.json'),
+                      expected_ids(EXP_ID, dataset_name))
     try:
         real = run_real_noise(data, config, output_dir, dataset_name,
                               models=models_asked, force_rerun=force,
@@ -1152,6 +1156,7 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
           "CURATOR FLAGS")
     print("=" * 70)
     t_start = time.time()
+    ids = expected_ids(EXP_ID, dataset_name)
     labels = np.asarray(data['labels'], dtype=np.float64)
     n = len(labels)
     task_type = data['task_type']
@@ -1217,6 +1222,8 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
                    'models': list(models_), 'inputs': list(MODEL_INPUTS),
                    'detectors': list(SCORE_DETECTORS + NEIGHBOUR_DETECTORS),
                    'settings': [s.name for s in settings]}
+    if ids:
+        fingerprint['reduced_search_ids'] = ids
     fp_tag = nc.array_hash(np.frombuffer(json.dumps(
         fingerprint, sort_keys=True).encode(), dtype=np.uint8))[:12]
     ckpt = n07.FoldCheckpoint(output_dir, EXP_ID, dataset_name,
@@ -1375,6 +1382,7 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
     if output_dir is not None and scores:
         path = os.path.join(str(output_dir), EXP_ID,
                             f'{dataset_name}__{REAL_NOISE_SUFFIX}_per_row.npz')
+        bind_scores(path, ids)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         pay = {'labels': labels, 'exclusion_group': exclusion}
         if molecule_of_row is not None:

@@ -1247,7 +1247,9 @@ def write_output(path, rows, per_dataset, per_fold, *, complete=False):
     with open(tmp, 'w') as f:
         stamp = {}
         if complete and os.environ.get('KIRBY_PAPER2_TASK'):
+            from experiments.papers.additional_search import metadata
             stamp = dict(result_status='ok', prediction_task=os.environ['KIRBY_PAPER2_TASK'])
+            stamp.update(metadata(stamp['prediction_task']))
         json.dump(convert_numpy({**stamp, 'result_layout': RESULT_LAYOUT,
                                  'rows': rows, 'per_dataset': per_dataset,
                                  'per_fold': per_fold}), f, indent=1)

@@ -26,7 +26,8 @@ def project(current, names=None):
     copy.state = deepcopy(current.state)
     copy._settings = deepcopy(settings)
     additions = ledger.fill_missing_settings(copy._settings)
-    copy.extend(names or list(copy.state['rows']), preview=True, include_sweeps=names is None)
+    copy.extension_added = copy.extend(names or list(copy.state['rows']), preview=True,
+                                       include_sweeps=names is None)
     before, after = _units(current.state), _units(copy.state)
     common = before.keys() & after.keys()
     for name, old in current.state['rows'].items():

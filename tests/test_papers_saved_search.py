@@ -13,7 +13,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from experiments import _shared, decided_grid
 from experiments.noise import noise_helpers
-from experiments.papers import ledger, plan, saved_search, show_fold_blueprint
+from experiments.papers import ledger, plan, saved_search, search_inputs, show_fold_blueprint
 from experiments.reduced_search import clean_tier
 from kirby.hybrid import internal_holdout_split
 from kirby.result_cache import ResultCache
@@ -100,11 +100,33 @@ def _lookup(ds, data, tr, fold=0):
         seed=42, condition_suffix=suffix)
 
 
+def test_worker_rejects_a_different_heldout_view_before_reading_scores(tmp_path, run, monkeypatch):
+    cache, data, tr = run
+    ds = 'logd'
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
+    monkeypatch.setitem(noise_helpers.DATASET_REPS, ds,
+                        dict(general=[*data['reps'], *plan.REPS_EXCLUDED_REPS]))
+    _, va = engine.nested_cv_outer_folds(data['reps'], data['labels'], data['groups'],
+                                         5, 42, 'regression')[0]
+    details = search_inputs.record(ds, data, tr, va, fold=0, n=5, seed=42, suffix=None)
+    _, marker = search_inputs._paths(ledger.read_settings(tmp_path), ds, plan.REPS_EXCLUDED_SEARCH, 0)
+    marker.parent.mkdir(parents=True)
+    marker.write_text(json.dumps(details))
+    path = _stored(cache, ds, data, tr)
+    original = marker.read_bytes(), path.read_bytes()
+    _lookup(ds, data, tr)
+    monkeypatch.setattr(saved_search, 'read_search', lambda *a, **k: pytest.fail('read changed search'))
+    data['reps']['view0'][va[0], 0] += 1
+    with pytest.raises(ValueError, match='different pretraining search inputs'):
+        _lookup(ds, data, tr)
+    assert original == (marker.read_bytes(), path.read_bytes())
+
+
 @pytest.mark.parametrize('ds', ['herg_ic50', 'chembl_qsar_fxa'])
 def test_only_saved_dnn_blueprint_and_all_untuned_configurations(run, ds):
     cache, data, tr = run
     path = _stored(cache, ds, data, tr)
-    before = path.read_bytes()
+    before = path.read_bytes(), set(path.parent.iterdir())
     search, meta = _lookup(ds, data, tr)
     bp = meta['best_config']['blueprint']
     assert meta['best_config']['model'] == 'dnn' and meta['score_mean'] == 0.75
@@ -116,7 +138,7 @@ def test_only_saved_dnn_blueprint_and_all_untuned_configurations(run, ds):
         _lookup(ds, data, tr[::-1])
     with pytest.raises(ValueError, match='Missing saved search'):
         _lookup(ds, data, tr, fold=1)
-    assert path.read_bytes() == before and list(path.parent.iterdir()) == [path]
+    assert (path.read_bytes(), set(path.parent.iterdir())) == before
     with closing(sqlite3.connect(path)) as db:
         db.execute('DELETE FROM results WHERE rowid IN (SELECT rowid FROM results LIMIT 1)')
         db.commit()

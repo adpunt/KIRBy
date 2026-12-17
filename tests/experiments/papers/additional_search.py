@@ -1,0 +1,105 @@
+"""Keep reads of the main pruned folds separate from additional hybrid searches."""
+from contextlib import contextmanager
+import json
+import os
+
+
+EXTRA = 'KIRBY_PAPERS_EXTRA_SEARCH'
+REDUCED = 'KIRBY_REDUCED_SEARCH'
+
+
+def mode(step, unit, task):
+    """Only a new search uses the learned settings in an experiment with both kinds."""
+    from experiments.orchestrate.plan import MOLECULE_MEAN_SEARCH_DATASETS
+    from experiments.papers import paper2, plan
+
+    if step == 'paper2':
+        if unit in ('c23', 'c33', paper2.SCAFFOLD, paper2.REMEDY):
+            return REDUCED
+        if unit in ('c06', 'c24') or plan.META_UNIT_RE.fullmatch(unit):
+            return EXTRA
+        if task in MOLECULE_MEAN_SEARCH_DATASETS and unit in (
+                'c02', 'c08', 'c09', 'c11', 'c16', 'c17', 'c18', 'c19', 'c22',
+                's03', paper2.CENSUS):
+            return REDUCED
+    if step in ('paper3', plan.NOISE_REST_STEP):
+        if (unit.split('__', 1)[0] in plan.PAPER3_FULL_GRID_NOISE
+                or unit.startswith('n44_') or unit in plan.CLIFF_EXPERIMENTS
+                or unit == 'hybrid_metric_scores'):
+            return REDUCED
+        if task in MOLECULE_MEAN_SEARCH_DATASETS and unit in ('s02', 's05', 's08', 's10'):
+            return REDUCED
+        if unit == 's08':
+            return EXTRA
+    return None
+
+
+def record_id(task):
+    raw = os.environ.get(EXTRA) or os.environ.get(REDUCED)
+    if not raw:
+        return None
+    request = json.loads(raw)
+    value = request.get('records', {}).get(task)
+    if not isinstance(value, str) or not value:
+        raise ValueError(f'{task} has no verified reduced search')
+    return value
+
+
+def metadata(task):
+    value = record_id(task)
+    return {'reduced_search_id': value} if value is not None else {}
+
+
+def prepared_capacity(task, grid, namespace, outer):
+    """c06 reduces the grid before replacing 'match' with the family name.
+
+    The setting name (e.g. SVM:C=1) is not an evaluator. Reducing a second
+    time would compare that setting name with 'svm'. Only accept the exact
+    database name from _capacity_grid for this outer fold and verified task.
+    """
+    return (bool(os.environ.get(EXTRA))
+            and grid.get('tier') == 'c06_variant'
+            and set(grid) == {'tier', 'models', 'budgets', 'importance_methods',
+                              'allocation_methods', 'internal_evaluators', 'rep_counts', 'speed'}
+            and namespace == f'{outer}__reduced_{record_id(task)}_c06')
+
+
+def dispatched_ids():
+    """Capture exactly the task identities prepared by the Papers worker."""
+    if not os.environ.get('KIRBY_PAPERS_RUN'):
+        return None
+    active = {os.environ.get(key) for key in (EXTRA, REDUCED) if os.environ.get(key)}
+    if not active:
+        return None
+    if len(active) != 1:
+        raise ValueError('Conflicting reduced search settings')
+    request = json.loads(active.pop())
+    tasks = request.get('datasets')
+    ids = request.get('records')
+    if (not isinstance(tasks, list) or not tasks or not isinstance(ids, dict)
+            or set(tasks) != set(ids) or len(tasks) != len(ids)
+            or any(not isinstance(v, str) or not v for v in ids.values())):
+        raise ValueError('Expected the verified reduced searches for every requested prediction task')
+    return {task: ids[task] for task in sorted(ids)}
+
+
+@contextmanager
+def reduced():
+    """The worker runs one experiment in a separate process. Restore settings on error."""
+    raw = os.environ.get(EXTRA)
+    if not raw:
+        yield
+        return
+    if os.environ.get(REDUCED) and os.environ[REDUCED] != raw:
+        raise ValueError('Conflicting reduced search settings')
+    changes = {REDUCED: raw, 'KIRBY_SEARCH_PRUNING': 'none', 'KIRBY_TUNE': '0'}
+    previous = {key: os.environ.get(key) for key in changes}
+    try:
+        os.environ.update(changes)
+        yield
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value

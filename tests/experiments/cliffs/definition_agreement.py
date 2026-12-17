@@ -184,6 +184,8 @@ def match_predictions(smiles, matches, train_idx, predictions):
 
 
 def compare_external_pairs(output_dir, dataset_name, smiles, folds, scopes):
+    from experiments.cliffs.search_identity import stamp
+    identity = stamp()
     sources = [read_external_pairs(dataset_name, name) for name in EXTERNAL_SOURCES]
     records = [record for _, record in sources]
     path = Path(output_dir) / EXP_ID / f'{dataset_name}__pair_agreement.jsonl'
@@ -222,7 +224,7 @@ def compare_external_pairs(output_dir, dataset_name, smiles, folds, scopes):
                                       definition=key[len(prefix):],
                                       comparison_set=record['source'],
                                       jaccard=cr.agreement(ours, flags)['jaccard'])
-                        sink.write(json.dumps(result) + '\n')
+                        sink.write(json.dumps(dict(result, **identity)) + '\n')
                         n += 1
     for record in records:
         print(f"  {record['source']}: "
@@ -267,6 +269,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         output_dir, dataset_name, smiles, folds, scopes)
 
     jsonl = Path(output_dir) / EXP_ID / f'{dataset_name}__rows.jsonl'
+    from experiments.cliffs.search_identity import stamp
+    identity = stamp()
     jsonl.parent.mkdir(parents=True, exist_ok=True)
     if jsonl.exists():
         jsonl.unlink()
@@ -300,7 +304,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                         row.update({'dataset': dataset_name, 'fold': int(fold_i),
                                     'scope': scope, 'definition_scope': scope,
                                     'definition': key, 'comparison_set': cname})
-                        sink.write(json.dumps(row, default=float) + '\n')
+                        sink.write(json.dumps(dict(row, **identity), default=float) + '\n')
                         rows_written += 1
                         bucket = by_comparison.setdefault(cname, [])
                         bucket.append(row)
@@ -316,7 +320,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                                     'scope': scope, 'definition_scope': scope,
                                     'definition': a, 'comparison_set': b,
                                     'both_are_comparison_sets': True})
-                        sink.write(json.dumps(row, default=float) + '\n')
+                        sink.write(json.dumps(dict(row, **identity), default=float) + '\n')
                         rows_written += 1
                 print(f'  fold {fold_i}, scope {scope}: '
                       f'{len(here)} definitions against {len(refs)} '

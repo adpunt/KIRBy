@@ -75,6 +75,18 @@ def worker(ledger, name, step, unit, memory=128):
     return code
 
 
+def test_blank_smoke_run_cannot_start_the_live_worker(run, monkeypatch):
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', str(run.root))
+    assert L.resolve_run() == run.root
+    before = run.path.read_bytes()
+    for value in ('', '   '):
+        with pytest.raises(SystemExit, match='path is empty'):
+            W.main(['--run', value, '--dataset', 'qm9', '--stage', 'reps', '--max-units', '1'])
+        with pytest.raises(SystemExit, match='path is empty'):
+            L.main(['--run', value, 'show', 'qm9'])
+    assert run.path.read_bytes() == before
+
+
 def test_tasks_keep_distinct_search_folds_on_restart(run):
     logs = set()
     for i, name in enumerate(TASKS):
@@ -204,8 +216,11 @@ def test_wall_guard_leaves_attempt_for_later_worker(run, monkeypatch):
     write_scores(run.root, 'qm9_mu', 'fast', 1)
     close(run, 'qm9', 'reps', 'search_fast')
     close(run, 'qm9_mu', 'reps')
-    work(run, 'qm9', 'search_fast', 'search_f1')['seconds'] = 100
+    work(run, 'qm9', 'search_fast', 'search_f1')['seconds'] = 10000
     job = ('qm9_mu', 'search_fast', 'search_f1')
+    run.set_remaining_wall(110)
+    assert run.fits_wall(*job[1:], row=run.row(job[0]))
+    work(run, 'qm9_mu', 'search_fast', 'search_f0').update(status='ok', seconds=100)
     monkeypatch.setattr(W.exp_worker, 'remaining_wall_s', lambda: 110)
     worker(run, *job)
     assert work(run, *job)['attempts'] == 0
@@ -242,6 +257,8 @@ def test_shared_representation_cache_excludes_unfinished_arrays(run):
     shared = run.root.parent / 'shared'
     directory = shared / 'rep_cache/qm9'
     directory.mkdir(parents=True)
+    (directory / '_identity.json').write_text(json.dumps(dict(
+        n_rows=2, sha1='a' * 40, stamped_by='the run that built the arrays')))
     (directory / 'ready.npy').write_bytes(b'old')
     (directory / 'building.tmp.npy').write_bytes(b'partial')
     st = L.default_settings(root / 'cache', shared)
@@ -252,3 +269,14 @@ def test_shared_representation_cache_excludes_unfinished_arrays(run):
         assert not (target / 'building.tmp.npy').is_symlink()
     (root / 'cache/rep_cache/qm9/building.tmp.npy').write_bytes(b'new')
     assert (directory / 'building.tmp.npy').read_bytes() == b'partial'
+
+
+def test_missing_build_order_holds_all_qm9_tasks_before_attempt(run):
+    directory = run.root / 'cache/rep_cache/qm9'
+    directory.mkdir(parents=True)
+    (directory / 'view.npy').write_bytes(b'earlier')
+    for task in TASKS[:3]:
+        why = run.hold_reason(run.row(task), stage(run, task, 'reps'))
+        assert 'Unverified representation' in why
+        assert not work(run, task, 'reps', 'reps')['attempts']
+    assert not (directory / '_identity.json').exists()

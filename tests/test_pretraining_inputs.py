@@ -101,6 +101,11 @@ def test_no_legacy_fallback_and_missing_values(pt):
     assert inp.hold({'molecule_list': 'legacy'}, 'hidden_features')
     for key in ('further_training', 'standardize_features'):
         assert inp.hold(dict(pt, **{key: None}), 'hidden_features')
+    for objective in inp.CORPUS:
+        legacy = dict(pt, standardize_features=False)
+        assert 'standardize_features must be true' in inp.hold(legacy, objective)
+        with pytest.raises(ValueError, match='standardize_features must be true'):
+            inp.arguments(legacy, objective)
     activity = Path(pt['molecule_lists']['chembl'] + '.pActivity')
     activity.write_text('1\n0.5\n')
     assert inp.hold(pt, 'chembl_activity')

@@ -7733,6 +7733,7 @@ def _run_search(
     # The number of epochs a per-series or per-time-step network trains for,
     # per dataset. None leaves each model at its own table value.
     epochs: Optional[int] = None,
+    require_complete_search: bool = False,
 ) -> Tuple[List[dict], Dict, Dict]:
     """Main search loop over all configurations.
 
@@ -8610,6 +8611,9 @@ def _run_search(
             internal_evaluator=eval_name, fold_indices=fold_indices,
             rep_count=n_rep, **_common_kwargs,
         )
+        if require_complete_search and (result.get('score_mean') is None
+                                        or not np.isfinite(result['score_mean'])):
+            raise ValueError(f'No finite score for {model_name}/{alloc}/{imp}/b={bgt}/ev={eval_name}')
         if rep_set_name != 'all':
             result['rep_subset'] = rep_set_name
         result['rep_count'] = n_rep
@@ -8759,6 +8763,16 @@ def _run_search(
         from .result_cache import ResultCache as _ResultCache, cfg_key as _rc_key
         _rc = _ResultCache(result_db_dataset, cache_dir=result_db_cache_dir)
         _rc_rows = list(_rc.fetch_rows(result_db_identity))
+
+    def _finish_store():
+        """Keep earlier scores on an interrupted search and release the database."""
+        if _rc is not None:
+            try:
+                if _rc_new_rows:
+                    _rc.upsert_rows(_rc_new_rows)
+                    _rc_new_rows.clear()
+            finally:
+                _rc.close()
 
     def _rc_key_for(cfg, step=None):
         return _blank_step(_rc_key(_rc_cfg_dict(
@@ -8968,6 +8982,11 @@ def _run_search(
                         print(f"  !! fold-0 eval FAILED [{cfg[5]}/{cfg[2]}/"
                               f"{cfg[4]}/b={cfg[3]}/ev={cfg[7]}]: "
                               f"{type(_f0_err).__name__}: {_f0_err}")
+                        if require_complete_search:
+                            # A missing score would change the vote and every
+                            # later checkpoint. Leave the last good one alone.
+                            _finish_store()
+                            raise
 
                 # Mid-flight pruning: fires on transition out of a checkpoint budget.
                 # Each per-model schedule with tail_drop>0 can fire at its OWN
@@ -9397,6 +9416,11 @@ def _run_search(
                 )
 
         except Exception as e:
+            if require_complete_search:
+                _finish_store()
+                raise RuntimeError(
+                    f'Incomplete search at {model_name}/{alloc}/{imp}/b={bgt}/ev={eval_name}: {e}'
+                ) from e
             _reraise_if_environment(
                 e, f"search configuration {model_name}/{alloc}/{imp}/b={bgt}")
             # Always printed, never verbose-gated. A configuration that raises
@@ -9422,13 +9446,7 @@ def _run_search(
 
     # Final flush of any buffered rows + ALWAYS close the DB handle (a flush
     # failure must not leak the connection / -journal).
-    if _rc is not None:
-        try:
-            if _rc_new_rows:
-                _rc.upsert_rows(_rc_new_rows)
-                _rc_new_rows.clear()
-        finally:
-            _rc.close()
+    _finish_store()
 
     if failure_sink is not None:
         failure_sink.extend(_config_failures)
@@ -10239,6 +10257,9 @@ def _find_best_hybrid_inner(
     # targets and the calendar variables are computed from. Read only with the
     # flag on.
     transformation_settings: Optional[Dict[str, Any]] = None,
+    # A caller publishing the winners must stop before any unsuccessful
+    # configuration can affect pruning or disappear from the final comparison.
+    require_complete_search: bool = False,
 ) -> SearchResult:
     """
     Find the best hybrid representation configuration.
@@ -11505,6 +11526,7 @@ def _find_best_hybrid_inner(
         noise_id=_noise_id,
         score_on_noisy_labels=score_on_noisy_labels,
         failure_sink=_config_failures,
+        require_complete_search=require_complete_search,
         input_kind=input_kind,
         tabular_transformation=tabular_transformation,
         label_horizon=label_horizon,

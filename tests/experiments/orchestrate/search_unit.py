@@ -153,6 +153,12 @@ def main(argv=None):
                                   input_kind=input_kind,
                                   label_horizon=label_horizon)
     tr, va = folds[a.fold]
+    papers = os.environ.get('KIRBY_PAPERS_RUN')
+    if input_kind == 'vector' and papers:
+        from experiments.papers import search_inputs
+        inputs = search_inputs.log(a.dataset, data, tr, va, fold=a.fold, n=n,
+                                   seed=a.seed, suffix=suffix)
+        settings = search_inputs.begin(papers, inputs)
     _period_unit = data.get('period_unit')
     print(f"\n{a.dataset}: per-fold searches, fold {a.fold} of {n} "
           f"(train {len(tr)}, held out {len(va)}, {len(rep_names)} representations)")
@@ -170,6 +176,7 @@ def main(argv=None):
         dataset_name=a.dataset, augmentations=data.get('augmentations'),
         task_type=data.get('task_type') or 'auto', seed=a.seed, verbose=True,
         condition_suffix=suffix,
+        require_complete_search=bool(papers and input_kind == 'vector'),
         input_kind=input_kind, label_horizon=label_horizon)
     failed = [m for m, e in out.items() if e is None]
     print(f"\n{a.dataset} fold {a.fold}: searches stored in "
@@ -185,6 +192,9 @@ def main(argv=None):
         if failed or not out or a.n_sequences is not None or a.seed != 42:
             sys.exit(f'{a.dataset}: standard pruned search incomplete, failed {failed}')
         pruned_gaps(os.environ['KIRBY_CACHE_DIR'], a.dataset, n, a.fold)
+        if input_kind == 'vector' and papers:
+            from experiments.papers import pruned_winners
+            pruned_winners.save(papers, settings, a.dataset, a.fold, inputs)
     if failed and len(failed) == len(out):
         sys.exit(1)
 

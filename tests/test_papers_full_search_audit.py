@@ -1,10 +1,15 @@
 """Synthetic saved scores only. No experiment commands or data loaders."""
 from contextlib import closing
+from datetime import datetime
 import json
+import os
 from pathlib import Path
+import shutil
 import sqlite3
+import stat
 import sys
 
+import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -27,11 +32,17 @@ def _write(root, name='logd'):
     (root / ledger.SETTINGS_NAME).write_text(json.dumps(settings))
     log = audit.log_path(root, name, 'search_full', 'search_f0')
     log.parent.mkdir()
-    units = {'search_f0': dict(status='ok', attempts=1, log=str(log), rc=0),
+    units = {'search_f0': dict(status='ok', attempts=1, log=str(log), rc=0,
+                               started='2026-11-21T10:00:00', ended='2026-11-21T10:01:00'),
              'search_f1': dict(status='running')}
     steps = [dict(name='search_full', units=units),
              dict(name='search_pruned', units={'search_f0': dict(status='ok')})]
-    state = dict(kind='papers', rows={name: dict(kind='dataset', dataset=name, stages=steps)})
+    units.update({f'search_f{i}': dict(status='pending') for i in range(2, 5)})
+    rows = {task: dict(kind='dataset', dataset=task, stages=[
+        dict(name='search_full', units={k: dict(status='pending') for k in units})])
+            for task in audit.P.PAPER2_DATASETS}
+    rows[name]['stages'] = steps
+    state = dict(kind='papers', rows=rows)
     (root / 'ledger.json').write_text(json.dumps(state))
     cache = ledger.search_cache(settings, 'full')
     path = audit.source_path(cache, name, 5, 0)
@@ -58,6 +69,9 @@ def _write(root, name='logd'):
             db.upsert_rows(entries)
             lines.extend([f'Models: {models}', f'Searching {len(entries)} unique configurations...',
                           f'Evaluating {len(entries)} configs (all 5 folds)...'])
+        db.conn.execute('UPDATE results SET created_at=?',
+                        (datetime.fromisoformat('2026-11-21T10:01:00.500').timestamp(),))
+        db.conn.commit()
     expected = sorted(next(iter(searches.values()))[2]['models'])
     lines.append(f'{name} fold 0: searches stored in 1s; models {expected}; failed []')
     log.write_text('\n'.join(lines) + '\n')
@@ -129,3 +143,180 @@ def test_log_evidence_matters(tmp_path, change, reason, capsys):
     log.write_text(change(log.read_text()))
     assert audit.run(tmp_path) == 1
     assert reason in capsys.readouterr().out
+
+
+def test_archive_only_never_replaces_missing_live_file(tmp_path, capsys, monkeypatch):
+    path, _ = _write(tmp_path)
+    archive = path.parent / 'archive'
+    archive.mkdir()
+    saved = path.rename(archive / path.name)
+    (archive / path.name.replace('5f0', '5f1')).write_bytes(b'running')
+    (archive / 'irrelevant.db').write_bytes(b'not a database')
+    before = _snapshot(tmp_path)
+    connect = sqlite3.connect
+    opened = []
+
+    def record(database, **kwargs):
+        opened.append(database)
+        return connect(database, **kwargs)
+
+    monkeypatch.setattr(sqlite3, 'connect', record)
+    assert audit.run(tmp_path) == 1
+    assert opened == []
+    assert audit.run(tmp_path, archive=archive) == 1
+    assert opened == [saved.as_uri() + '?mode=ro&immutable=1']
+    text = capsys.readouterr().out
+    assert 'Archive | inspected 1 of 1' in text and 'Origin unverified' in text
+    assert '0 of 1 completed' in text and 'best general search scores' not in text
+    assert _snapshot(tmp_path) == before
+
+
+def test_live_and_archive_report_different_times_without_merging(tmp_path, capsys):
+    path, _ = _write(tmp_path)
+    archive = tmp_path / 'archive'
+    archive.mkdir()
+    saved = shutil.copyfile(path, archive / path.name)
+    with closing(sqlite3.connect(saved)) as db:
+        db.execute("UPDATE results SET created_at=created_at-120 WHERE tier='general_distance'")
+        db.execute("UPDATE results SET created_at=created_at+120 WHERE objective='similarity'")
+        db.commit()
+    before = _snapshot(tmp_path)
+    assert audit.run(tmp_path, archive=str(archive)) == 0
+    text = capsys.readouterr().out
+    assert 'Live searches | 1 of 1' in text
+    assert 'database times before attempt' in text and 'database times after attempt' in text
+    assert '2026-11-21 09:59:00.500000' in text and '2026-11-21 10:03:00.500000' in text
+    assert text.count('best general search scores') == 1
+    assert _snapshot(tmp_path) == before
+
+
+@pytest.mark.parametrize('suffix', ['-wal', '-shm', '-journal', 'symlink', 'hardlink'])
+def test_refuse_unsafe_archive_files(tmp_path, suffix, capsys, monkeypatch):
+    path, _ = _write(tmp_path)
+    archive = tmp_path / 'archive'
+    archive.mkdir()
+    saved = path.rename(archive / path.name)
+    if suffix == 'symlink':
+        saved.symlink_to(saved.rename(tmp_path / 'other'))
+    elif suffix == 'hardlink':
+        # The external test drive cannot create hard links.
+        original = Path.stat
+
+        def linked(p, *args, **kwargs):
+            info = original(p, *args, **kwargs)
+            if p != saved:
+                return info
+            values = list(info)
+            values[stat.ST_NLINK] = 2
+            return os.stat_result(values)
+
+        monkeypatch.setattr(Path, 'stat', linked)
+    else:
+        Path(str(saved) + suffix).touch()
+    monkeypatch.setattr(sqlite3, 'connect', lambda *a, **kw: pytest.fail('unsafe database opened'))
+    assert audit.run(tmp_path, archive=archive) == 1
+    assert 'Archive | inspected 0 of 1' in capsys.readouterr().out
+
+
+def test_no_archive_discovery_or_linked_directories(tmp_path, monkeypatch):
+    path, _ = _write(tmp_path)
+    archive = tmp_path / 'archive'
+    archive.symlink_to(tmp_path, target_is_directory=True)
+    monkeypatch.setattr(sqlite3, 'connect', lambda *a, **kw: pytest.fail('unexpected read'))
+    for directory in (path.parent, archive, archive / 'logs', tmp_path / 'absent'):
+        assert audit.run(tmp_path, archive=directory) == 2
+
+
+def test_ledger_log_must_be_the_one_named_for_the_unit(tmp_path, monkeypatch, capsys):
+    _write(tmp_path)
+    ledger_path = tmp_path / 'ledger.json'
+    state = json.loads(ledger_path.read_text())
+    state['rows']['logd']['stages'][0]['units']['search_f0']['log'] = str(tmp_path / 'other')
+    ledger_path.write_text(json.dumps(state))
+    monkeypatch.setattr(audit, '_log', lambda *a, **kw: pytest.fail('unassociated log opened'))
+    assert audit.run(tmp_path) == 1
+    assert 'check ledger exit status or log path' in capsys.readouterr().out
+
+
+def test_archive_argument_is_explicit_and_read_only(tmp_path, monkeypatch):
+    _write(tmp_path)
+    folder = tmp_path / 'archive'
+    folder.mkdir()
+    calls = []
+    before = _snapshot(tmp_path)
+    monkeypatch.setattr(audit, 'run', lambda root, *, archive=None: calls.append((root, archive)))
+    cmd = ['audit', '--run', str(tmp_path), '--full-search-archive', str(folder)]
+    with pytest.raises(SystemExit, match='--full-searches'):
+        ledger.main(cmd)
+    assert not calls
+    with pytest.raises(SystemExit):
+        ledger.main(cmd + ['--full-searches'])
+    assert calls == [(tmp_path, folder)]
+    assert before == _snapshot(tmp_path)
+
+
+@pytest.mark.parametrize('missing', ['task', 'step', 'fold'])
+def test_complete_log_cannot_hide_an_incomplete_plan(tmp_path, missing, capsys):
+    _write(tmp_path)
+    path = tmp_path / 'ledger.json'
+    state = json.loads(path.read_text())
+    if missing == 'task':
+        del state['rows']['caco2']
+    elif missing == 'step':
+        state['rows']['caco2']['stages'].clear()
+    else:
+        del state['rows']['logd']['stages'][0]['units']['search_f4']
+    path.write_text(json.dumps(state))
+    assert audit.run(tmp_path) == 1
+    assert ('Missing prediction tasks' if missing == 'task' else 'expected 5 full search folds') in (
+        capsys.readouterr().out)
+
+
+def _record(monkeypatch, *, n_groups=5):
+    monkeypatch.setenv('KIRBY_SEARCH_SPACE', 'full')
+    monkeypatch.setenv('KIRBY_SEARCH_PRUNING', 'none')
+    monkeypatch.delenv('KIRBY_SEARCH_REPS_EXCLUDE', raising=False)
+    data = dict(labels=np.arange(16), groups=np.arange(16) % n_groups,
+                reps=dict(a=np.zeros((16, 50)), b=np.zeros((16, 100))))
+    args = 'logd', data, np.arange(12), np.arange(12, 16)
+    kwargs = dict(fold=0, n=5, seed=42, suffix=None)
+    return args, kwargs, audit.search_inputs.record(*args, **kwargs)
+
+
+def test_input_hashes_follow_values_and_order(monkeypatch):
+    args, kw, original = _record(monkeypatch)
+    data = args[1]
+    data['reps']['a'][0, 4] = 2
+    changed = audit.search_inputs.record(*args, **kw)
+    assert changed['views_sha256']['a'] != original['views_sha256']['a']
+    assert changed['views_sha256']['b'] == original['views_sha256']['b']
+    assert original['train_sha256'] != audit.search_inputs.digest(args[2][::-1])
+    for values in (np.arange(32).reshape(4, 8)[:, ::2], np.asarray(['group1', 'group2'], dtype=object)):
+        assert audit.search_inputs.digest(values) == audit.search_inputs.digest(values.copy())
+        assert audit.search_inputs.digest(values) != audit.search_inputs.digest(values[::-1])
+
+
+@pytest.mark.parametrize('field', ['space', 'general', 'labels_hash', 'fold', 'widths', None])
+def test_log_matches_real_grid_and_inner_group_count(tmp_path, monkeypatch, field, capsys):
+    db, path = _write(tmp_path)
+    _, _, proof = _record(monkeypatch, n_groups=4)
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("UPDATE results SET labels_hash=?, groups_hash=?, "
+                     "fold_scores_json='[0.25,0.25,0.25,0.25]'",
+                     (proof['labels_hash'], proof['groups_hash']))
+        conn.commit()
+    if field:
+        proof[field] = 'changed'
+    text = path.read_text().splitlines()
+    text.insert(1, audit.search_inputs.PREFIX + json.dumps(proof))
+    text.insert(2, "Representations: ['a', 'b'] (dims: [50, 100])")
+    path.write_text('\n'.join(text) + '\n')
+    result = audit.run(tmp_path)
+    out = capsys.readouterr().out
+    assert result == int(field is not None), out
+    if field:
+        assert 'Logged search differs' in out and field in out
+    else:
+        path.write_text(path.read_text().replace('dims: [50, 100]', 'dims: [51, 100]'))
+        assert audit.run(tmp_path) == 1
+        assert 'logged representation names or widths differ' in capsys.readouterr().out

@@ -203,7 +203,8 @@ def test_smoke_builder_cache_and_fold_contract(run, monkeypatch, paper3):
     new = run.parent / 'isolated'
     shared = run.parent / 'shared'
     task = shared / 'rep_cache/logd'
-    put(task / '_identity.json', {'example': True})
+    put(task / '_identity.json', dict(n_rows=3, sha1='1' * 40,
+                                      stamped_by='the run that built the arrays'))
     (task / 'view.npy').write_bytes(b'synthetic')
     put(shared / 'result_db/unrelated.db', {})
     st = L.read_settings(run)

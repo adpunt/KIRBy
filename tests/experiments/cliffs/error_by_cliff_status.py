@@ -226,6 +226,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         return out
 
     jsonl = Path(output_dir) / EXP_ID / f'{dataset_name}__rows.jsonl'
+    from experiments.cliffs.search_identity import stamp
+    identity = stamp()
     jsonl.parent.mkdir(parents=True, exist_ok=True)
     if jsonl.exists():
         jsonl.unlink()
@@ -343,7 +345,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                                 **_score_split(labels[val_idx], pred, flag,
                                                metric_fn, metric_name),
                             }
-                            sink.write(json.dumps(row, default=float) + '\n')
+                            sink.write(json.dumps(dict(row, **identity), default=float) + '\n')
                             n_rows += 1
                 whole.forget_similarities()
                 sink.flush()

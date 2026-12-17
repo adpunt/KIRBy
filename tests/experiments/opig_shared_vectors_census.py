@@ -1394,7 +1394,9 @@ def main():
                   f"{str(f.get('error'))[:200]}", flush=True)
     jpath = os.path.join(args.output_dir, 'opig_shared_vectors_census.json')
     if not _failed and not all_failures and os.environ.get('KIRBY_PAPER2_TASK'):
+        from experiments.papers.additional_search import metadata
         payload.update(result_status='ok', prediction_task=os.environ['KIRBY_PAPER2_TASK'])
+        payload.update(metadata(payload['prediction_task']))
     with open(jpath, 'w') as f:
         json.dump(convert_numpy(payload), f, indent=1)
     print(f'\nwrote {jpath}')

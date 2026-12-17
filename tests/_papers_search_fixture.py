@@ -9,8 +9,8 @@ from experiments.reduction_record import source_path
 from kirby.result_cache import ResultCache
 
 
-def write_scores(root, name, search, fold, *, models=None, budgets=None,
-                 distance=True, similarity=True, **changes):
+def write_scores(root, name, search, fold, *, models=None, budgets=None, input_record=None,
+                 distance=True, similarity=True, complete_general=False, winners=False, **changes):
     from experiments._shared import DISTANCE_BUDGETS, FULL_BUDGETS
     from kirby.find_best_hybrid import _objective_metric_name
     from kirby.registry import require
@@ -27,18 +27,64 @@ def write_scores(root, name, search, fold, *, models=None, budgets=None,
                 input_kind='V', metric=require(name).metric, n_folds=5, labels_hash=7, groups_hash=8,
                 rep_pool=repr((('synthetic', 2048),)))
     base.update(changes)
+    if 'search_' + search in plan.ACTIVE_SEARCH_STEPS:
+        from experiments.papers import full_search_audit, search_inputs
+        cfg = settings['searches'][search]
+        excluded = sorted(cfg.get('reps_excluded') or ())
+        widths = {k: 2048 for k in full_search_audit._representations(name) if k not in excluded}
+        general, knn = search_inputs.expected_grid(name, cfg['space'])
+        details = input_record or dict(
+            task=name, fold=fold, n_outer_folds=settings['n_outer_folds'], seed=42,
+            space=cfg['space'], pruning=cfg['pruning'], excluded=excluded,
+            metric=base['metric'], general=general, widths=widths, distance=knn,
+            condition=clean_tier(name).partition('__cond-')[2] or None, inner_folds=5,
+            labels_hash=str(base['labels_hash']), groups_hash=str(base['groups_hash']),
+            views_sha256=dict.fromkeys(widths, '0' * 64),
+            **{k + '_sha256': '0' * 64 for k in ('train', 'heldout', 'labels', 'groups')})
+        inputs = path.parent.parent / 'papers_inputs' / (path.stem + '.json')
+        inputs.parent.mkdir(exist_ok=True, parents=True)
+        inputs.write_text(json.dumps(details))
+        if 'rep_pool' not in changes:
+            base['rep_pool'] = repr(tuple(sorted(details['widths'].items())))
     with ResultCache(path.stem, cache_dir=cache) as store:
         assert store.path == path
-        store.upsert_rows([dict(base, model=model, budget=budget)
-                           for model in models for budget in budgets])
+        if winners:
+            from experiments.papers import pruned_winners
+            widths = details['widths']
+            base.update(full_search_audit._constants(name), ranking_metric=base['metric'],
+                        rep_pool=repr(tuple(sorted(widths.items()))), score_std=0.,
+                        blueprint={'synthetic': True}, allocation_method='performance_weighted',
+                        importance_method='treeshap' if fold == 1 else 'deeplift',
+                        internal_evaluator='rf', rep_count=None)
+        if complete_general:
+            from experiments.noise.noise_helpers import DATASET_REPS, REP_LIST_FROM
+            from experiments.papers.saved_search import _order
+            from experiments.reduction_record import standard_grid
+            from kirby.find_best_hybrid import _distance_identity_token
+            grid = standard_grid(name)
+            reps = [(key, 2048) for key in DATASET_REPS[REP_LIST_FROM.get(name, name)]['general']
+                    if search != plan.REPS_EXCLUDED_SEARCH or key not in plan.REPS_EXCLUDED_REPS]
+            base.update(rep_pool=repr(tuple(reps)), aug_names='()', cv_splitter_id='',
+                        rep_factories_id='', distance_metric=_distance_identity_token())
+            store.upsert_rows([
+                dict(base, model=m, allocation_method=a, budget=b, importance_method=i,
+                     internal_evaluator=ev, rep_count=n, blueprint={'synthetic': True})
+                for m in grid['models'] for a, b, i, ev, n in _order(grid, reps, m)])
+        else:
+            store.upsert_rows([dict(base, model=model, budget=budget)
+                               for model in models for budget in budgets])
         if distance:
             tier = base['tier'].replace('general', 'general_distance', 1)
             store.upsert_rows([dict(base, model='knn', tier=tier, budget=b)
                                for b in DISTANCE_BUDGETS])
         if similarity:
-            store.upsert_rows([dict(base, model=models[0], objective='similarity', budget=b,
+            tier = base['tier'].replace('general', 'general__obj-similarity', 1)
+            store.upsert_rows([dict(base, model=models[0], tier=tier, objective='similarity', budget=b,
+                                    ranking_metric=_objective_metric_name('similarity'),
                                     metric=_objective_metric_name('similarity'))
                                for b in FULL_BUDGETS])
+    if winners:
+        pruned_winners.save(root, settings, name, fold, details)
     return path
 
 

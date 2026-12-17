@@ -461,6 +461,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     n_sets, how = cleaned_set_count(detectors, cleanups, is_clf,
                                     n_models=len(models))
     jsonl = Path(output_dir) / EXP_ID / f'{dataset_name}__rows.jsonl'
+    from experiments.cliffs import search_identity
+    identity = search_identity.stamp()
     jsonl.parent.mkdir(parents=True, exist_ok=True)
     if jsonl.exists():
         jsonl.unlink()
@@ -625,7 +627,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                             row.update(stamp)
                             row['unchanged_by_cliff_put_back'] = (
                                 row['n_cliff_molecules_the_cleanup_would_have_touched'] == 0)
-                            sink.write(json.dumps(row, default=float) + '\n')
+                            sink.write(json.dumps(dict(row, **identity), default=float) + '\n')
                             n_rows += 1
                 sink.flush()
                 fold_records.append({

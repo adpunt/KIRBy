@@ -940,6 +940,8 @@ def run(data, config, output_dir, dataset_name):
                                   ratios) if ratios else []
     budgets = sorted(set(budgets) | set(extra))
     search_kw['budgets'] = list(budgets)
+    from experiments.papers import reduced_nested
+    reduction = reduced_nested.apply(search_kw, dataset_name, 'c33')
     budgets_outside_decided = [b for b in budgets if b not in decided_budgets]
 
     print(f"  dataset:        {dataset_name}")
@@ -1015,16 +1017,8 @@ def run(data, config, output_dir, dataset_name):
     # would drop every budget c33 adds. Every other axis is already the
     # decided one (own_search_kwargs above). own_search=True, so
     # KIRBY_NO_COLD_SEARCH never refuses it (R6).
-    # 2026-10-05: no condition_suffix, on purpose. The stored search file
-    # (<ds>__ocv<n>f<i>s<seed>__general__none.pkl) is the same one the other
-    # complexity experiments' per-fold searches write with the decided budgets
-    # only, so the two lists replace each other's file. A condition_suffix would
-    # stop that, but it also rides on the result store's tier
-    # (find_best_hybrid.py, "condition_suffix reached the search-pickle
-    # FILENAME"), so c33 would then re-fit every configuration at the decided
-    # budgets instead of reading the stored rows. With the shared name, the
-    # stored rows are read back by configuration whatever the budget list
-    # (_run_search seeds from the result database).
+    # Reduced c33 searches have a separate namespace for every fold and record.
+    # The extra budgets must never enter the standard search database.
     result = nested_cv_evaluate(
         base_reps=reps,
         labels=labels,
@@ -1066,6 +1060,8 @@ def run(data, config, output_dir, dataset_name):
             baselines_by_model=getattr(result, 'baselines_by_model', None))
         rec['cache_namespace'] = nested_cv_cache_namespace(i, n_outer_folds,
                                                            seed)
+        if reduction:
+            rec['cache_namespace'] += '__' + search_kw['cache_namespace']
         if rec['search_failed']:
             missing.append(f'outer fold {i}: {rec["search_failed"]}')
         for m, mr in (rec.get('models') or {}).items():
@@ -1264,6 +1260,7 @@ def run(data, config, output_dir, dataset_name):
               f"condition under two budget labels): {_same_any}")
 
     results = {
+        **reduction,
         'experiment': 'c33_budget_overfitting',
         'result_identity': RESULT_IDENTITY,
         'dataset': dataset_name,

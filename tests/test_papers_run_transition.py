@@ -17,13 +17,16 @@ def earlier(root):
         del cfg['open'][name]
     del cfg['searches']['reps_excluded']
     del cfg['open']['search_reps_excluded']
+    del cfg['open'][P.FULL_CHECK_STEP]
     cfg['open'].update(search_pruned=True, search_full=True, search_fast=True)
     run._settings = cfg
     run.state = dict(kind='papers', run='test', root=str(root), created='earlier',
                      rows=P.build_rows(['logd', 'flab_binding_adams']))
     for row in run.state['rows'].values():
         row['stages'] = [s for s in row['stages']
-                         if s['name'] not in ('search_reps_excluded', 'pretraining')]
+                         if s['name'] not in ('search_reps_excluded', 'pretraining', P.FULL_CHECK_STEP)]
+        if row['kind'] == 'dataset':
+            row['stages'].insert(3, P.OP._stage('search_full', [f'search_f{i}' for i in range(5)]))
         if row['dataset'] == 'flab_binding_adams':
             row['papers'] = [2]
             for name in ('paper3', 'paper3_noise_rest'):
@@ -51,6 +54,8 @@ def test_project_keeps_claims_attempts_results_priorities_and_gates():
     assert new.row('logd')['claim'] == run.row('logd')['claim']
     assert new.row('logd')['priority'] == 417
     assert new.stage_of(new.row('logd'), 'search_full') == run.stage_of(run.row('logd'), 'search_full')
+    assert not new._settings['open'][P.FULL_CHECK_STEP]
+    assert 'inspection only' in new.hold_reason(new.row('logd'), new.stage_of(new.row('logd'), 'search_full'))
     assert len(new.stage_of(new.row('logd'), 'pretraining')['units']) == 20
     assert new.row('flab_binding_adams')['papers'] == [2, 3]
     assert new.stage_of(new.row('flab_binding_adams'), 'paper3')['units']
@@ -137,6 +142,28 @@ def test_no_sweep_in_an_isolated_run(settings, tmp_path):
         preview_extend.project(run)
 
 
+@pytest.mark.parametrize('name,change', [
+    ('full', dict(space='decided')), ('full', dict(pruning='calibrated')),
+    ('full', dict(reps_excluded=['mordred'])), ('fast', dict(space='full')),
+    ('pruned', dict(pruning=None)),
+])
+def test_search_label_must_match_settings_before_a_claim(tmp_path, name, change):
+    run = earlier(tmp_path)
+    st = run.settings(False)
+    st['searches'][name].update(change)
+    st['open']['paper2'] = True
+    st['experiments_search'] = name
+    (tmp_path / L.SETTINGS_NAME).write_text(json.dumps(st))
+    row = run.row('logd')
+    step = run.stage_of(row, f'search_{name}')
+    reason = 'searches.' + name
+    assert reason in run.hold_reason(row, step)
+    assert reason in run.hold_reason(row, run.stage_of(row, 'paper2'))
+    assert not run.runnable_units(row, step)
+    with pytest.raises(ValueError, match=reason):
+        L.settings_env(st, name)
+
+
 def test_checks_the_whole_timed_attempt_and_same_task_folds():
     run = earlier(Path('unused'))
     row = run.row('logd')
@@ -160,7 +187,8 @@ def test_excluded_model_does_not_cost_a_search_attempt(monkeypatch):
     run.stage_of(row, 'reps')['status'] = 'done'
     monkeypatch.setattr(P, 'models_recorded', lambda name: True)
     monkeypatch.setitem(P._GRID_SEEN, 'models', {task: ('lightgbm', 'svm')})
-    for name in ('search_pruned', 'search_full', 'search_fast'):
+    cfg['open'][P.FULL_CHECK_STEP] = True
+    for name in ('search_pruned', P.FULL_CHECK_STEP, 'search_fast'):
         step = run.stage_of(row, name)
         assert 'svm' in run.hold_reason(row, step)
         assert not run.runnable_units(row, step)

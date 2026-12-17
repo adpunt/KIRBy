@@ -1182,7 +1182,10 @@ def run_all(dataset_name: str, output_dir: str,
                     _prev.get('input_fingerprint'), _fingerprint)
                 if not _stale and os.environ.get('KIRBY_PAPER2_TASK'):
                     from experiments.papers.paper2 import validate
+                    from experiments.papers.additional_search import record_id
                     try:
+                        if _prev.get('reduced_search_id') != record_id(dataset_name):
+                            raise ValueError('Different reduced search settings')
                         validate(_prev, dataset_name, exp_id, {
                             'n_outer_folds': config['n_splits'],
                             'paper2': {'c16_sweeps': json.loads(os.environ.get('KIRBY_C16_SWEEPS', '{}')),
@@ -1270,6 +1273,8 @@ def run_all(dataset_name: str, output_dir: str,
             if isinstance(exp_result, dict):
                 exp_result['complexity_alignment'] = COMPLEXITY_ALIGNMENT
                 if os.environ.get('KIRBY_PAPER2_TASK'):
+                    from experiments.papers.additional_search import metadata
+                    exp_result.update(metadata(dataset_name))
                     exp_result.setdefault('dataset', dataset_name)
 
             # Save per-experiment JSON

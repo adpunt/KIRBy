@@ -123,6 +123,9 @@ def on_disk(dataset, names):
     on_load = built_on_load(dataset, names)
     rest = [r for r in names if r not in on_load]
     cached = [r for r in rest if (d / f'{r}.npy').exists()]
+    if cached and os.environ.get('KIRBY_PAPERS_RUN'):
+        from experiments.papers.representation_cache import check_arrays
+        check_arrays(d, cached)
     missing = [r for r in rest if r not in cached]
     return cached, missing, on_load
 
