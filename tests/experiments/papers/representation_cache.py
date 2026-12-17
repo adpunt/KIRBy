@@ -25,14 +25,9 @@ def _stamp(path):
 
 
 @lru_cache(maxsize=512)
-def _read(folder, directory_stamp, stamp):
-    if directory_stamp is None or next(arrays(folder), None) is None:
-        return None
-    path = folder / '_identity.json'
+def _read(path, contents):
     try:
-        if stamp is None or stamp[2] > 65536 or not path.is_file():
-            raise ValueError('missing or invalid file')
-        record = json.loads(path.read_text())
+        record = json.loads(contents)
         if (not isinstance(record, dict)
                 or type(record.get('n_rows')) is not int or record['n_rows'] <= 0
                 or not isinstance(record.get('sha1'), str)
@@ -44,37 +39,89 @@ def _read(folder, directory_stamp, stamp):
         raise ValueError(f'Unverified representation cache at {path}. {err}') from err
 
 
+def _stored_order(folder):
+    path = folder / '_identity.json'
+    stamp = _stamp(path)
+    if stamp is None or stamp[2] > 65536 or not path.is_file():
+        raise ValueError(f'Unverified representation cache at {path}. missing or invalid file')
+    # A changed sample hash has the same size and can share the earlier file timestamps.
+    return _read(path, path.read_bytes())
+
+
 def build_order(folder, expected=None):
     """An empty folder can be built. Never infer the original order from a later load."""
     folder = Path(folder)
-    order = _read(folder, _stamp(folder), _stamp(folder / '_identity.json'))
-    if order is not None and expected is not None and order != (expected['n_rows'], expected['sha1']):
+    if next(arrays(folder), None) is None:
+        return None
+    order = _stored_order(folder)
+    if expected is not None and order != (expected['n_rows'], expected['sha1']):
         raise ValueError(f'The original sample order at {folder} differs from the current samples')
     return order
 
 
-def check_arrays(folder, names):
-    """Read the array headers. The actual sample order is checked when loading."""
+def check_vector(path, values, n_samples):
+    """The Papers vector tasks store a matrix of samples by features."""
     import numpy as np
 
-    order = build_order(folder)
-    missing = [f'{key}.npy' for key in names if not (folder / f'{key}.npy').is_file()]
+    if not isinstance(values, np.ndarray) or values.ndim != 2 or not values.shape[1]:
+        raise ValueError(f'Expected a vector view with at least one feature at {path}')
+    if not n_samples or values.shape[0] != n_samples:
+        raise ValueError(f'Cached sample count disagrees with the original build at {path}')
+    if values.dtype.kind not in 'biuf':
+        raise ValueError(f'Expected numeric or binary features at {path}')
+
+
+@lru_cache(maxsize=4096)
+def _header(path, stamp, samples):
+    """Avoid reopening unchanged arrays on each claim. Never retain the mapping."""
+    import numpy as np
+
+    values = np.load(path, mmap_mode='r', allow_pickle=False)
+    check_vector(path, values, samples)
+    if _stamp(path) != stamp:
+        raise ValueError(f'View changed during verification at {path}')
+
+
+def check_arrays(folder, names):
+    """Read the array headers. The actual sample order is checked when loading."""
+    files = [(folder / f'{name}.npy') for name in names]
+    stamps = [(path, _stamp(path)) for path in files]
+    # A requested view proves the folder contains arrays without listing the directory.
+    order = _stored_order(folder) if any(stamp for _, stamp in stamps) else build_order(folder)
+    missing = [path.name for path, stamp in stamps if stamp is None]
     if missing:
         raise ValueError(f'Missing views in {folder} | {", ".join(missing)}')
-    for name in names:
-        path = folder / f'{name}.npy'
-        values = np.load(path, mmap_mode='r', allow_pickle=False)
-        if (not order or not isinstance(values, np.ndarray) or not values.ndim
-                or values.shape[0] != order[0]):
-            raise ValueError(f'Cached sample count disagrees with the original build at {path}')
-        del values
+    for path, stamp in stamps:
+        _header(path, stamp, order[0] if order else None)
     return order
+
+
+def _check_link(reps, search_cache):
+    actual = Path(search_cache) / 'rep_cache'
+    if not actual.is_dir() or actual.resolve() != reps.resolve():
+        raise ValueError(f'Missing or mismatched representation directory at {actual}')
+
+
+def check_complete(cache, task, search_cache=None):
+    """A recorded build can outlive a file or the link used by the search."""
+    reps = Path(cache) / 'rep_cache'
+    if search_cache is not None:
+        _check_link(reps, search_cache)
+    return check_arrays(reps / folder_name(task), required_views(task))
+
+
+def required_views(task):
+    """Use the same general and augmentation lists as load_noise_data."""
+    from experiments.noise.noise_helpers import DATASET_REPS, REP_LIST_FROM
+
+    views = DATASET_REPS[REP_LIST_FROM.get(task, task)]
+    if not views['general']:
+        raise ValueError(f'No registered general views for {task}')
+    return list(dict.fromkeys([*views['general'], *views.get('augmentation', [])]))
 
 
 def report(root):
     """Check only the registered vector tasks in this run, without launching a loader."""
-    from experiments.complexity.complexity_helpers import DATASET_REPS
-    from experiments.noise.noise_helpers import REP_LIST_FROM
     from experiments.papers import ledger, plan
 
     current = ledger.PapersLedger(root)
@@ -88,18 +135,17 @@ def report(root):
         raise ValueError('No registered vector prediction tasks in this run')
     passed = 0
     for task in requests:
-        folder = Path(settings['cache_dir']) / 'rep_cache' / folder_name(task)
         try:
-            views = DATASET_REPS[REP_LIST_FROM.get(task, task)]
-            names = list(views['general'])
-            if task not in REP_LIST_FROM:
-                names.extend(k for k in views.get('augmentation', []) if k not in names)
-            if not names:
-                raise ValueError('No registered views')
-            for search in plan.ACTIVE_SEARCH_STEPS:
-                ledger._search_reps(settings, search[len('search_'):], create=False)
-            order = check_arrays(folder, names)
-        except (OSError, ValueError, KeyError, EOFError) as exc:
+            reps = Path(settings['cache_dir']) / 'rep_cache'
+            names = required_views(task)
+            order = check_arrays(reps / folder_name(task), names)
+            for stage in state['rows'][task]['stages']:
+                name = stage['name']
+                if name == 'reps' and stage['status'] != 'done':
+                    raise ValueError(f"Representation build is {stage['status']}")
+                if name in plan.ACTIVE_SEARCH_STEPS and stage['units']:
+                    _check_link(reps, ledger.search_cache(settings, name[len('search_'):]))
+        except (OSError, ValueError, KeyError, EOFError, OverflowError) as exc:
             print(f'{task} | check required | {exc}')
             continue
         passed += 1
@@ -107,6 +153,88 @@ def report(root):
     print(f'{passed} of {len(requests)} prediction tasks passed the build record and header checks.')
     print('The loader checks the sample order before fitting.')
     return int(passed != len(requests))
+
+
+def _replace_conflict(folder, source, name, smiles):
+    """Use the current calculation in a new run. Never pick one of two differing files."""
+    import os
+    from experiments._shared import _publish_papers_view, as_rep_dtype
+    from experiments.papers import ledger
+    from find_best_hybrid_molecular import get_representations
+
+    settings = ledger.read_settings(os.environ['KIRBY_PAPERS_RUN'])
+    private = Path(settings['cache_dir'])
+    shared = Path(settings['shared_cache'])
+    dest = folder / f'{name}.npy'
+    if (folder != private / 'rep_cache' / folder.name or private.is_symlink()
+            or folder.is_symlink() or folder.parent.is_symlink()
+            or private.resolve().is_relative_to(shared.resolve())
+            or source != shared.absolute() / 'rep_cache' / folder.name / dest.name
+            or not dest.is_symlink() or not dest.samefile(source)):
+        raise ValueError(f'Cannot rebuild outside a private Papers cache at {dest}')
+    print(f'  Earlier copies disagree for {name}. Rebuilding in {folder}.', flush=True)
+    values = get_representations(smiles, name, cache=False)
+    if name not in values:
+        raise ValueError(f'Failed to rebuild {name} for {folder.name}')
+    return _publish_papers_view(dest, as_rep_dtype(values[name]), smiles, replace_link=source)
+
+
+def verify_loaded(folder, names, data, *, rebuild=False):
+    """Check the current loader, including the all-cached path of precompute_reps."""
+    import hashlib
+    import os
+    import numpy as np
+    from experiments._shared import as_rep_dtype
+
+    missing = set(names).difference(data['reps'])
+    if missing:
+        raise ValueError(f'The loader omitted requested views at {folder} | {sorted(missing)}')
+    # The nucleotide loader has already checked the complete sequence order,
+    # before the selection of 5,000. Only molecular tasks have this second
+    # cache keyed by the entire ordered list of input SMILES.
+    if data.get('domain') != 'molecular' or data.get('smiles') is None:
+        return
+    smiles = list(data['smiles'])
+    key = hashlib.sha256('\n'.join(smiles).encode()).hexdigest()[:16]
+    matched, unavailable = [], []
+    for name in names:
+        linked = folder / f'{name}.npy'
+        if not linked.is_symlink():
+            continue
+        source = Path(os.readlink(linked))
+        if not source.is_absolute() or source.parent.parent.name != 'rep_cache':
+            raise ValueError(f'Check linked view source at {linked}')
+        original = 'graph_kernel_filtered' if name == 'graph_kernel' else name
+        other = source.parents[2] / 'reps' / key / f'{original}.npy'
+        before = _stamp(other)
+        if before is None or other.samefile(linked):
+            unavailable.append(name)
+            continue
+        values = data['reps'][name]
+        stored = np.load(other, mmap_mode='r', allow_pickle=False)
+        check_vector(other, stored, len(smiles))
+        batch = max(1, (4 * 1024 * 1024) // max(1, stored.nbytes // len(stored)))
+        difference = None
+        if values.shape != stored.shape:
+            difference = 'widths'
+        else:
+            for start in range(0, len(stored), batch):
+                block = slice(start, start + batch)
+                if not np.array_equal(values[block], as_rep_dtype(stored[block]), equal_nan=True):
+                    difference = 'feature values'
+                    break
+        if before != _stamp(other):
+            raise ValueError(f'View changed during verification at {other}')
+        if difference:
+            if not rebuild:
+                raise ValueError(f'Different {difference} in {linked} and {other}')
+            data['reps'][name] = _replace_conflict(folder, source, name, smiles)
+            continue
+        matched.append(name)
+    print(f'  Ordered SMILES cache matches {len(matched)} linked view' +
+          ('s.' if len(matched) != 1 else '.'))
+    if unavailable:
+        print(f'  No independent ordered SMILES cache for {", ".join(unavailable)}.')
 
 
 def link_verified(cache, shared, names):
@@ -124,15 +252,28 @@ def link_verified(cache, shared, names):
             continue
         try:
             order = build_order(folder)
-        except ValueError as exc:
+        except (ValueError, OSError) as exc:
             print(f'{exc}. Build the views in {dest} before searching.')
             continue
         if order is None:
             continue
-        dest.mkdir()
         for file in arrays(folder):
-            if file.is_file():
-                (dest / file.name).symlink_to(file.absolute())
+            if not file.is_file():
+                continue
+            # Older pdv files in both caches could contain whole-dataset
+            # scaling. Reaction SMILES do not bind the component names.
+            # Build these two views from their inputs in the new run only.
+            if file.stem in ('pdv', 'onehot_components'):
+                continue
+            try:
+                check_arrays(folder, [file.stem])
+            except (ValueError, OSError, EOFError, OverflowError) as exc:
+                print(f'{file} failed the view check ({exc}). Build the view in {dest}.')
+                continue
+            dest.mkdir(exist_ok=True)
+            (dest / file.name).symlink_to(file.absolute())
+        if not dest.exists():
+            continue
         (dest / '_identity.json').write_bytes((folder / '_identity.json').read_bytes())
         if build_order(dest) != order:
             raise ValueError(f'Sample order changed while linking {folder}')

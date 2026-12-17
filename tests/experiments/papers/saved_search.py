@@ -212,8 +212,9 @@ def get_fold_best_search(reps, labels, groups, *, train_idx, fold_i, n_outer_fol
     # A stored training matrix alone cannot prove which samples were held out.
     # The Papers pretraining worker also has the pre-fit record of the whole fold.
     root = os.environ.get('KIRBY_PAPERS_RUN')
+    provenance = {}
     if root and os.environ.get('KIRBY_SEARCH_REPS_EXCLUDE'):
-        from experiments.papers import ledger, search_inputs
+        from experiments.papers import ledger, pretraining_artifacts, search_inputs
         from kirby.find_best_hybrid import nested_cv_outer_folds
 
         settings = ledger.read_settings(Path(root))
@@ -229,6 +230,7 @@ def get_fold_best_search(reps, labels, groups, *, train_idx, fold_i, n_outer_fol
                                       n=n_outer_folds, seed=seed, suffix=condition_suffix)
         if actual != saved:
             raise ValueError(f'{dataset_name} fold {fold_i} has different pretraining search inputs')
+        provenance['search_inputs_sha256'] = pretraining_artifacts.fingerprint(saved)
     train = {k: np.asarray(x)[train_idx] for k, x in reps.items()}
     search = read_search(dataset_name, fold_i, n_outer_folds, train,
                          np.asarray(labels)[train_idx], np.asarray(groups)[train_idx],
@@ -247,4 +249,4 @@ def get_fold_best_search(reps, labels, groups, *, train_idx, fold_i, n_outer_fol
         raise ValueError(f'Missing {downstream_model} blueprint on {dataset_name}')
     return search, dict(tier='general', aug_condition='none', score_mean=entry['score_mean'],
                         model=downstream_model, budget=None, best_config=entry,
-                        fold=int(fold_i), n_outer_folds=int(n_outer_folds))
+                        fold=int(fold_i), n_outer_folds=int(n_outer_folds), **provenance)

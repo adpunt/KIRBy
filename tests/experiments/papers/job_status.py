@@ -68,8 +68,8 @@ def _covers(started, start, end=None):
         return False
 
 
-def report(state):
-    """Return 1 for an ended or unconfirmed allocation, otherwise 0."""
+def _checked_claims(state, *, report_errors=False):
+    """Match each saved claim to the allocation on its own cluster."""
     claims = defaultdict(list)
     for name, row in state['rows'].items():
         for step in row['stages']:
@@ -82,31 +82,45 @@ def report(state):
                 if cluster not in ('arc', 'htc') or not re.fullmatch('[0-9]+', job):
                     cluster = 'local' if cluster == 'local' else 'unknown'
                 claims[cluster].append((step['name'], name, key, job, unit))
-    if not claims:
-        print('No running units in the Papers ledger.')
-        return 0
-
-    totals = defaultdict(Counter)
-    problem = False
     for cluster, records in sorted(claims.items()):
         ids = {r[3] for r in records} if cluster in ('arc', 'htc') else set()
         live = _read(cluster, ids)
         history = _read(cluster, ids.difference(live or {}), accounting=True)
-        if live is None:
+        if live is None and report_errors:
             print(f'Queue unavailable on {cluster}. Only matching final accounting records count.')
         for step, name, key, job, unit in records:
             status, reason, partition = (_classify(job, unit.get('started'), live, history)
                                          if ids else ('unconfirmed', 'no Slurm cluster and job ID', '?'))
-            attempts = unit.get('attempts') or 0
-            exhausted = status in ('timeout', 'other final') and attempts >= MAX_ATTEMPTS_STALE
-            counts = totals[step, cluster]
-            counts[status] += 1
-            counts['exhausted'] += int(exhausted)
-            problem |= status != 'active'
-            detail = (f" | log {unit.get('log') or 'unknown'}" if status != 'active' else '')
-            print(f"{step} | {name} | {key} | {cluster} {partition} | job {unit.get('job') or 'unknown'}"
-                  f" | {status} | {reason} | {attempts} of {MAX_ATTEMPTS_STALE} attempts"
-                  f"{' exhausted' if exhausted else ''}{detail}")
+            yield cluster, step, name, key, unit, status, reason, partition
+
+
+def timeout_retries(state):
+    """An absent job alone never qualifies a running unit for the queue estimate."""
+    for _, step, name, key, unit, status, _, _ in _checked_claims(state):
+        attempts = unit.get('attempts')
+        if status == 'timeout' and type(attempts) is int and 0 < attempts < MAX_ATTEMPTS_STALE:
+            yield name, step, key
+
+
+def report(state):
+    """Return 1 for an ended or unconfirmed allocation, otherwise 0."""
+    totals = defaultdict(Counter)
+    problem = False
+    for cluster, step, name, key, unit, status, reason, partition in _checked_claims(
+            state, report_errors=True):
+        attempts = unit.get('attempts') or 0
+        exhausted = status in ('timeout', 'other final') and attempts >= MAX_ATTEMPTS_STALE
+        counts = totals[step, cluster]
+        counts[status] += 1
+        counts['exhausted'] += int(exhausted)
+        problem |= status != 'active'
+        detail = (f" | log {unit.get('log') or 'unknown'}" if status != 'active' else '')
+        print(f"{step} | {name} | {key} | {cluster} {partition} | job {unit.get('job') or 'unknown'}"
+              f" | {status} | {reason} | {attempts} of {MAX_ATTEMPTS_STALE} attempts"
+              f"{' exhausted' if exhausted else ''}{detail}")
+    if not totals:
+        print('No running units in the Papers ledger.')
+        return 0
     print('Step | cluster | active units | wall timeouts | other final units | '
           'unconfirmed units | ended units with exhausted attempts')
     for (step, cluster), n in sorted(totals.items()):

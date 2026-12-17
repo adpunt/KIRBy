@@ -197,7 +197,7 @@ def test_completed_search_needs_original_inputs(tmp_path, search):
 @pytest.mark.parametrize('change,reason', [
     ({'tier': 'general'}, 'Missing general'),
     ({'input_kind': 'S'}, 'Missing general'),
-    ({'metric': 'wrong'}, 'Missing general'),
+    ({'metric': 'wrong'}, 'Mismatched search inputs'),
     ({'tune': 'tuned10'}, 'Missing general'),
     ({'fold_scores': [1, None]}, 'Missing general'),
     ({'rep_pool': "(('mordred', 10),)"}, 'Excluded representations'),
@@ -215,6 +215,20 @@ def test_invalid_search_cannot_complete_another(tmp_path, change, reason):
         write_scores(tmp_path, name, 'reps_excluded', 1, budgets=FULL_BUDGETS[-1:])
     with pytest.raises(ValueError, match=reason):
         audit.verify_search_scores(settings, name, 'search_reps_excluded', 'search_f1')
+
+
+def test_correct_input_record_cannot_hide_a_different_search_metric(tmp_path):
+    from contextlib import closing
+    import sqlite3
+    from _papers_search_fixture import write_scores
+
+    make(tmp_path, tasks=('logd',))
+    path = write_scores(tmp_path, 'logd', 'reps_excluded', 1)
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("UPDATE results SET metric='wrong' WHERE tier='general'")
+        db.commit()
+    with pytest.raises(ValueError, match='Missing general'):
+        audit.verify_search_scores(ledger.read_settings(tmp_path), 'logd', 'search_reps_excluded', 'search_f1')
 
 
 @pytest.mark.parametrize('name, distance, similarity, missing', [
@@ -292,6 +306,7 @@ def test_missing_run_never_creates_folders(tmp_path):
 
 
 def test_held_counts_include_prerequisites(tmp_path, capsys):
+    from _papers_search_fixture import write_views
     rows = make(tmp_path)
     settings = ledger.read_settings(tmp_path)
     settings['open'].update(search_pruned=True, paper2=True, paper3=True)
@@ -302,6 +317,7 @@ def test_held_counts_include_prerequisites(tmp_path, capsys):
     reps = ledger.PapersLedger.stage_of(rows['logd'], 'reps')
     reps['status'] = 'done'
     reps['units']['reps']['status'] = 'ok'
+    write_views(settings, 'logd')
     save(tmp_path, rows)
     assert audit.run(tmp_path) == 0
     out = capsys.readouterr().out

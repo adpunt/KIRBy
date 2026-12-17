@@ -22,6 +22,62 @@ def synthetic_exclusions(keys):
         dict(datasets=tasks, unique_inchikeys_across_all=1)))
 
 
+def test_builder_and_ledger_keep_measurements_in_molecule_order(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from scripts import build_pretraining_molecule_list as builder
+    from experiments.papers import pretraining_files
+
+    keys = tmp_path / 'exclude'
+    synthetic_exclusions(keys)
+    paths = [tmp_path / code for code in inp.CORPORA]
+    common = ['--has-header', 'true', '--sep', 'comma', '--smiles-field', 'smiles',
+              '--processes', '1', '--exclude', str(keys), '--source', 'synthetic']
+
+    def identify(names):
+        return [None if name == 'unreadable' else name for name in names]
+
+    monkeypatch.setattr(builder, '_keys', identify)
+    monkeypatch.setattr(builder.mp, 'Pool', lambda n: nullcontext(SimpleNamespace(imap=map)))
+    for i, (code, path) in enumerate(zip(inp.CORPORA, paths)):
+        source = tmp_path / f'{code}.csv'
+        source.write_text('smiles,pActivity\nC,1\nexcluded,2\nCC,3\nunreadable,4\nCCC,5\n'
+                          'CCCC,6\nCCCCC,7\nCCCCCC,8\n' + ('CCCCCCC,9\n' if i else ''))
+        args = [*common, '--molecules', str(source), '--out', str(path), '--corpus', code]
+        if code == 'chembl':
+            args += ['--activity-field', 'pActivity']
+        assert builder.main(args) == 0
+        with pytest.raises(FileExistsError):
+            builder.main(args)
+    assert paths[0].read_text().splitlines() == ['C', 'CC', 'CCC', 'CCCC', 'CCCCC', 'CCCCCC']
+    labels = Path(str(paths[0]) + '.pActivity')
+    assert list(map(float, labels.read_text().splitlines())) == [1, 3, 5, 6, 7, 8]
+    assert pretraining_files.report_lists(*paths) == 0
+
+
+def test_two_builders_cannot_mix_molecules_records_and_labels(tmp_path, monkeypatch):
+    from scripts import build_pretraining_molecule_list as builder
+
+    out = tmp_path / 'new.list'
+    args = ['--corpus', 'chembl', '--activity-field', 'pActivity',
+            '--molecules', 'unused', '--smiles-field', 'smiles', '--sep', 'comma',
+            '--has-header', 'true', '--exclude', 'unused', '--out', str(out),
+            '--source', 'synthetic', '--processes', '1']
+    with monkeypatch.context() as patch:
+        def while_locked(*_):
+            with pytest.raises(FileExistsError, match='Another job'):
+                builder.main(args)
+            return 0
+        patch.setattr(builder, '_build', while_locked)
+        assert builder.main(args) == 0
+    assert not out.exists()
+    record = Path(str(out) + '.record.json')
+    record.symlink_to(tmp_path / 'absent')
+    with pytest.raises(FileExistsError, match='record.json'):
+        builder.main(args)
+    assert record.is_symlink() and not record.exists()
+
+
 # Synthetic list lengths. Nothing in production fixes a length: a list is as
 # long as its build produced, and the build file records it.
 SYNTHETIC_COUNTS = {'chembl': 2, 'chembl_zinc15': 3}

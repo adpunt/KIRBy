@@ -84,17 +84,32 @@ python3 tests/slurm_scripts/queue_ledgers.py submit COUNT --dry-run
 ```
 
 For Papers jobs alone, use the option below after the server checks.
-The submission records the current Papers run folder for each worker.
+The submission records the selected Papers run folder for each worker.
+Name the new run explicitly while `CURRENT_PAPERS` points to November.
+The short check groups jobs by their existing billing account, partition, state and reason.
+Slurm still selects the default account for new jobs.
 Check the folder in the preview against the intended live run before submitting.
 The estimate uses successful comparison times from the same prediction task and model.
 Unmeasured units contribute no hours to the estimate.
 The Papers worker keeps a 20% margin on the longest matching successful time for the prediction task.
 The submission preview lists how many eligible units fit each proposed wall and how many have no matching time.
 An unknown time cannot establish whether a unit will finish before the wall.
+For a unit still marked running, the preview requires a matching Slurm timeout with fewer than 4 attempts.
+The worker checks job status again before claiming a unit.
+The preview leaves all claims and attempts intact.
+The earlier full searches stay closed.
+
+The preview matches each short wall to a separate eligible unit.
+When the usual split leaves too few matching units, the remaining jobs need a longer wall with a verified start.
+The same cluster can supply both walls.
+Insufficient verified walls stop the submission before the first job.
+An explicit request exceeding the number of eligible units still produces a warning.
+The extra jobs need a wall covering the longest measured requirement among the eligible units.
+These checks leave prediction task priorities unchanged.
 
 ```bash
-python3 tests/slurm_scripts/queue_ledgers.py check
-python3 tests/slurm_scripts/queue_ledgers.py submit COUNT --papers-only --dry-run
+python3 tests/slurm_scripts/queue_ledgers.py check --summary --run "${NEW_RUN:?Set NEW_RUN to the new Papers folder}"
+python3 tests/slurm_scripts/queue_ledgers.py submit COUNT --papers-only --run "$NEW_RUN" --dry-run
 ```
 
 `--long` compares 47 hours and 59 minutes on medium and long.
@@ -276,6 +291,47 @@ python tests/slurm_scripts/see_every_kind.py reps --run "$EXCLUDED" --dataset ca
 python tests/slurm_scripts/see_every_kind.py searches --search reps_excluded --run "$EXCLUDED" --dataset caco2 --unit search_f0
 ```
 
+### Batch check of one worker unit
+
+Use a fresh isolated folder for a batch check of representations.
+If the interactive check already verified the representations, keep the existing folder and proceed to the search check below.
+The following commands preview one check on the batch partitions without submitting a job.
+The second command also verifies eligibility and the exact batch script.
+The 600 seconds apply to the worker check only.
+The preliminary batch wall includes a further 300 seconds for setup and verification.
+
+```bash
+SOURCE=/data/stat-ecr/scat9264/papers/run_2026_11_03
+COMPARE=/data/stat-ecr/scat9264/papers/batch_caco2_$(date +%Y%m%d_%H%M%S)
+python3 tests/experiments/papers/ledger.py worker-smoke --source "$SOURCE" --run "$COMPARE" --datasets caco2 --check-searches full_check search_fast
+python3 tests/slurm_scripts/queue_ledgers.py check
+python3 tests/slurm_scripts/queue_ledgers.py smoke --run "${COMPARE:?Set COMPARE to the isolated run}" --dataset caco2 --step reps --unit reps --timeout 600
+```
+
+The command selects the earliest verified start with enough time for the check.
+Use `--time HH:MM:SS` to check a specific wall.
+The check rejects live ledgers, existing attempts and claimed tasks.
+Only one check for a prediction task in the same run may wait in the queue.
+The [batch script](../papers_smoke.sh) runs [the same check](../see_every_kind.py) as an interactive session.
+
+After reviewing the preview, add `--submit` to the same check.
+The command checks starts, memory and prerequisites again.
+The normal Slurm output is `slurm-<jobid>.out` in the repository.
+Check the saved result and both logs before another request.
+
+```bash
+python3 tests/experiments/papers/ledger.py --run "${COMPARE:?Set COMPARE to the isolated run}" audit --representations
+tail -n 25 "$COMPARE/logs/caco2__reps__reps.log"
+tail -n 25 "$COMPARE/logs/see_every_kind/caco2__reps__reps.log"
+```
+
+Use `--step search_pruned --unit search_f0` for the main search after the representation check finishes.
+Allow time for all models and budgets.
+The worker timeout stops the check and costs an attempt in the isolated run.
+A timed-out search cannot release the comparison.
+Read the log before any retry.
+The earlier comparison instructions give the two model names for Caco-2.
+
 ### Checks from a run with the required steps open
 
 Run the required checks separately.
@@ -309,18 +365,24 @@ tail -n 60 "$COMPARE/logs/caco2__search_pruned__search_f0.log"
 The crash check reports a previous timeout again without starting another attempt.
 If the time limit was the only problem, use the same isolated folder to retain the cached work.
 Check the [available walls and start estimates](SERVER_ENVIRONMENT.md#checking-partitions-and-start-times) before requesting a longer session.
-Use the worker for a single retry after checking the cause.
+Use `--retry-timeout` only after reading the search log.
+The retry requires an isolated worker check, a previous timeout and a remaining attempt.
+The retry preserves the earlier attempts and uses the same search cache.
 The following command needs an allocated session with enough remaining time for the fold.
 Set `COMPARE` to the original isolated folder again if the session changed.
+Set `RETRY_SECONDS` to the worker time limit in seconds after checking the measured fold times.
 
 ```bash
-python tests/experiments/papers/worker.py --run "${COMPARE:?Set COMPARE to the isolated folder}" --dataset caco2 --stage search_pruned --unit search_f0 --max-units 1
-python tests/slurm_scripts/see_every_kind.py searches --search pruned --run "$COMPARE" --dataset caco2 --unit search_f0
+python3 tests/slurm_scripts/see_every_kind.py searches --search pruned --run "${COMPARE:?Set COMPARE to the isolated folder}" --dataset caco2 --unit search_f0 --retry-timeout --unit-timeout "${RETRY_SECONDS:?Set the retry time limit in seconds}"
 ```
 
 Paper 2 checks include the meta-learner.
 Paper 3 checks include comparisons.
 A separate `ledger.py smoke --source "$SOURCE" --run "$NEW_FOLDER"` creates the Paper 3 fold 0 checks in a new folder.
+The separate `submit --paper3-smoke` option checks the isolated plan and cache before probing the queue.
+The worker repeats the check on allocation.
+The check accepts only representation building, fold 0 of the selected search and the planned Paper 3 checks.
+Use `queue_ledgers.py smoke` for a single named search check.
 
 Only `FINISHED` passes.
 A timeout uses an attempt in the isolated ledger.
@@ -341,9 +403,11 @@ The historical `search_full` step stays closed to new claims regardless of the e
 The `full_check` step compares one budget per model and fold.
 The separate search for pretraining covers all budgets with 3 representations excluded.
 ```
-python - <<'EOF'
-import json, pathlib
-p = pathlib.Path(open('tests/results/CURRENT_PAPERS').read().strip()) / 'RUN_SETTINGS.json'
+python - "${NEW_RUN:?Set NEW_RUN to the new Papers folder}" <<'EOF'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1]).resolve() / 'RUN_SETTINGS.json'
+if p.parent.name == 'run_2026_11_03' or p.is_symlink():
+    raise SystemExit('Use the new Papers run and its own settings')
 s = json.loads(p.read_text())
 steps = ['search_pruned', 'search_fast', 'full_check', 'search_reps_excluded']
 if s.get('worker_smoke') or s.get('paper3_smoke') or set(steps) - s['open'].keys():
@@ -358,9 +422,11 @@ Check all settings and the server smoke results before opening Paper 2.
 Each prediction task waits for all 5 pruned search folds.
 
 ```
-python - <<'EOF'
-import json, pathlib
-p = pathlib.Path(open('tests/results/CURRENT_PAPERS').read().strip()) / 'RUN_SETTINGS.json'
+python - "${NEW_RUN:?Set NEW_RUN to the new Papers folder}" <<'EOF'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1]).resolve() / 'RUN_SETTINGS.json'
+if p.parent.name == 'run_2026_11_03' or p.is_symlink():
+    raise SystemExit('Use the new Papers run and its own settings')
 s = json.loads(p.read_text())
 s['experiments_search'] = 'pruned'
 s['open'].update(paper2=True)
@@ -372,7 +438,7 @@ EOF
 For the meta-learner, first read each c02 score and the hours per prediction task.
 
 ```bash
-python tests/experiments/papers/meta_learner_summary.py --c02
+python tests/experiments/papers/meta_learner_summary.py --run "${NEW_RUN:?Set NEW_RUN to the new Papers folder}" --c02
 ```
 
 Adelaide chooses the prediction tasks and meta-learners.
@@ -384,9 +450,11 @@ Open Paper 3. It also needs `experiments_search` set, as in the Paper 2 block ab
 dataset's experiments then wait for that search's folds on that dataset. Some activity-cliff units
 also wait until the settings they need have a value in `tests/experiments/cliffs/CLIFF_SETTINGS.json`.
 ```
-python - <<'EOF'
-import json, pathlib
-p = pathlib.Path(open('tests/results/CURRENT_PAPERS').read().strip()) / 'RUN_SETTINGS.json'
+python - "${NEW_RUN:?Set NEW_RUN to the new Papers folder}" <<'EOF'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1]).resolve() / 'RUN_SETTINGS.json'
+if p.parent.name == 'run_2026_11_03' or p.is_symlink():
+    raise SystemExit('Use the new Papers run and its own settings')
 s = json.loads(p.read_text())
 s['open'].update(paper3=True)
 p.write_text(json.dumps(s, indent=1))
@@ -405,7 +473,7 @@ python tests/experiments/screen/ledger.py reset DATASET UNIT
 ```
 Papers 2 and 3:
 ```
-python tests/experiments/papers/ledger.py reset DATASET UNIT --stage STEP
+python tests/experiments/papers/ledger.py --run "${NEW_RUN:?Set NEW_RUN to the new Papers folder}" reset DATASET UNIT --stage STEP
 ```
 Always name the step for a unit shared by several steps.
 Naming a unit in the worker preserves earlier attempts.
@@ -420,8 +488,8 @@ The old `objective` and `molecule_list` fields cannot release the units.
 
 ## Additional Papers commands
 
-The November run already exists.
-Use the [November checks](PAPERS.md#check-the-november-run) before choosing a run for new searches.
+The November run remains available for inspection.
+Use the [November checks](PAPERS.md#check-the-november-run) before creating the new run.
 The following command creates an independent run with the settings closed and leaves the current run unchanged.
 The new run reuses [verified views](PAPERS.md#the-caches) and starts with empty search caches.
 
@@ -429,27 +497,27 @@ The new run reuses [verified views](PAPERS.md#the-caches) and starts with empty 
 NEW_RUN=/data/stat-ecr/scat9264/papers/run_$(date +%Y%m%d_%H%M%S)
 python tests/experiments/papers/ledger.py init --run "$NEW_RUN" --shared-cache /data/stat-ecr/scat9264/.cache/kirby --no-pointer
 ```
-The following commands inspect the current run.
+The following commands inspect the new run.
 ```
-python tests/experiments/papers/ledger.py show herg_ki
-python tests/experiments/papers/ledger.py settings
-python tests/experiments/papers/worker.py --dry-run
+python tests/experiments/papers/ledger.py --run "${NEW_RUN:?Set NEW_RUN to the new Papers folder}" show herg_ki
+python tests/experiments/papers/ledger.py --run "$NEW_RUN" settings
+python tests/experiments/papers/worker.py --run "$NEW_RUN" --dry-run
 ```
 For a Papers-only submission, check the proposed cluster, partition and wall with `queue_ledgers.py check`.
 `DRY=1` before `bash tests/slurm_scripts/submit_papers_workers.sh` prints the commands without submitting.
 The script accepts a job count, worker arguments and then Slurm arguments after `--`.
-Every job excludes `htc-g011`.
+HTC jobs exclude `htc-g011`. ARC jobs omit the HTC node name.
 
 For one unit, name the prediction task, step and unit inside the session.
 The same prerequisites apply to every worker.
 
 ```bash
-python tests/experiments/papers/worker.py --dataset herg_ki --stage search_pruned --unit search_f2
+python tests/experiments/papers/worker.py --run "${NEW_RUN:?Set NEW_RUN to the new Papers folder}" --dataset herg_ki --stage search_pruned --unit search_f2
 ```
 Free a dataset a dead job still holds. Mark units ok from result files written outside the
 ledger. Add a dataset once its loader and `DATASET_REPS` entry exist:
 ```
-python tests/experiments/papers/ledger.py release-claim herg_ki
-python tests/experiments/papers/ledger.py sync
-python tests/experiments/papers/ledger.py extend --datasets NAME
+python tests/experiments/papers/ledger.py --run "${NEW_RUN:?Set NEW_RUN to the new Papers folder}" release-claim herg_ki
+python tests/experiments/papers/ledger.py --run "${NEW_RUN:?Set NEW_RUN to the new Papers folder}" sync
+python tests/experiments/papers/ledger.py --run "${NEW_RUN:?Set NEW_RUN to the new Papers folder}" extend --datasets NAME
 ```

@@ -112,7 +112,22 @@ def test_preview_matches_extension_and_repeat(earlier, capsys):
     out = capsys.readouterr().out
     assert 'search_reps_excluded | 0 | 55 | 0 | 55' in out
     assert 'pretraining | 0 | 220 | 0 | 220' in out
+    assert 'search_reps_excluded | closed after extension' in out
+    assert 'pretraining | closed after extension' in out
+    assert '"learning_rates": [0.001, 0.0001]' in out
+    assert '"standardize_features": true' in out
+    assert 'cache_reps_excluded' in out
     assert 'full_check | 0 | 400 | 0 | 400' in out
+    assert 'full_check | closed after extension' in out
+    assert 'search_pruned | open after extension' in out
+    assert 'search_fast | open after extension' in out
+    assert 'Paper 3 | 30 of 30 prediction tasks | 150 main pruned folds | experiments_search unset' in out
+    assert '124 standard noise units planned on 4 of 4 representative prediction tasks' in out
+    assert '30 units | paper3.s05_selection is unset' in out
+    assert '30 units | paper3.importance_exponent is unset' in out
+    assert '56 units | not selected in paper3.cliff_experiments' in out
+    assert '1 unit | paper3.metric_folds is unset' in out
+    assert 'Paper 3 model checks required' not in out
     assert run.load() == original
     assert 'pretraining' not in run.settings()
     ledger.main(args)
@@ -126,8 +141,11 @@ def test_preview_matches_extension_and_repeat(earlier, capsys):
     assert settings['experiments_search'] is None and settings['model_sweep'] == {}
     pt = settings['pretraining']
     assert pt['molecule_lists'] == dict.fromkeys(('chembl', 'chembl_zinc15'))
-    assert pt['losses'] == dict.fromkeys(set(plan.PRETRAINING_OBJECTIVES) - {'hidden_features'})
-    assert pt['standardize_features'] is True and pt['further_training'] is None
+    assert pt['losses'] == dict(chembl_activity='mean_squared_error', rdkit_descriptors='mean_squared_error',
+                                rdkit_functional_groups='binary_cross_entropy')
+    assert pt['standardize_features'] is True
+    assert pt['further_training'] == dict(learning_rates=[0.001, 0.0001], batch_size=256, patience=20,
+                                         frozen_layers=0, compare_from_scratch=True)
     assert 'checkpoint' not in saved
     counts = Counter()
     assert len(plan.PRETRAINING_DATASETS) == 11
@@ -166,11 +184,33 @@ def test_pretraining_report_names_all_open_inputs_without_editing_settings(earli
     output = capsys.readouterr().out
     assert '11 pretraining prediction tasks' in output
     assert 'pretraining | closed | 220 units' in output
+    assert '0 of 55 required search folds verified' in output
     assert 'search_reps_excluded | closed | 55 units' in output
-    assert 'losses.chembl_activity' in output and 'losses.hidden_features' not in output
+    assert 'losses.chembl_activity' not in output and 'losses.hidden_features' not in output
+    assert 'losses.rdkit_functional_groups' not in output
     assert 'molecule_lists.chembl_zinc15' in output and 'standardize_features' not in output
-    assert 'further_training' in output
+    assert 'further_training.patience' not in output
+    assert 'learning rates 0.001 and 0.0001 | 256 samples per batch | patience 20 epochs' in output
     assert before == (run.path.read_bytes(), path.read_bytes())
+
+
+def test_audit_reports_incompatible_saved_loss_before_list_selection(earlier, capsys):
+    path = earlier.root / ledger.SETTINGS_NAME
+    st = json.loads(path.read_text())
+    st['pretraining'] = dict(losses=dict(rdkit_functional_groups='mean_squared_error'))
+    path.write_text(json.dumps(st))
+    args = ['--run', str(earlier.root)]
+    ledger.main([*args, 'extend', '--all'])
+    saved = path.read_bytes()
+    assert json.loads(saved)['pretraining']['losses']['rdkit_functional_groups'] == 'mean_squared_error'
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as error:
+        ledger.main([*args, 'audit', '--pretraining'])
+    assert error.value.code == 1
+    output = capsys.readouterr().out
+    assert 'pretraining.losses.rdkit_functional_groups must be binary_cross_entropy' in output
+    assert 'molecule_lists.chembl_zinc15' in output
+    assert path.read_bytes() == saved
 
 
 @pytest.mark.parametrize('saved', [False, None])
@@ -213,3 +253,64 @@ def test_rejected_extension_keeps_settings_and_work(earlier, problem):
         assert any(word in str(exc.value).lower() for word in expected)
         assert (path.read_bytes(), run.path.read_bytes()) == before
         assert not ledger.CURRENT_PAPERS_FILE.exists()
+
+
+@pytest.mark.parametrize('contents', [
+    None, '{', '{"datasets": {}}', '{"datasets":{"logd":{"general":{"models":"rf"}}}}',
+], ids=['missing', 'truncated', 'empty', 'string'])
+def test_unavailable_model_grid_preserves_november_work(earlier, monkeypatch, contents):
+    from experiments import decided_grid
+
+    grid = earlier.root / 'decided_grid.json'
+    if contents is not None:
+        grid.write_text(contents)
+    monkeypatch.setattr(decided_grid, 'GRID_FILE', grid)
+    assert 'decided_grid.json' in plan.model_hold('logd')
+    files = earlier.path, earlier.root / ledger.SETTINGS_NAME
+    original = [file.read_bytes() for file in files]
+    for extra in (['--dry-run'], []):
+        with pytest.raises(ValueError, match='Cannot read model lists'):
+            ledger.main(['--run', str(earlier.root), 'extend', '--all', *extra])
+        assert [file.read_bytes() for file in files] == original
+        assert not earlier.events.exists()
+    assert not (earlier.root / 'cache_reps_excluded').exists()
+
+
+def test_missing_task_cannot_retire_existing_comparisons(earlier, monkeypatch):
+    from experiments import decided_grid
+
+    args = ['--run', str(earlier.root), 'extend', '--all']
+    ledger.main(args)
+    files = earlier.path, earlier.root / ledger.SETTINGS_NAME, earlier.events
+    original = [file.read_bytes() for file in files]
+    data = {'datasets': {decided_grid.ROW_ALIASES.get(ds, ds): {
+        'general': {'models': plan._registered_models(ds)}}
+        for ds in plan.PAPER2_DATASETS if ds != 'logd'}}
+    grid = earlier.root / 'decided_grid.json'
+    grid.write_text(json.dumps(data))
+    monkeypatch.setattr(decided_grid, 'GRID_FILE', grid)
+    # Still allow an unselected task to be represented and held in a fresh plan.
+    assert plan.model_hold('logd') == 'models not recorded in decided_grid.json'
+    assert not earlier.stage_of(plan.build_row('logd'), plan.FULL_CHECK_STEP)['units']
+    for extra in (['--dry-run'], []):
+        with pytest.raises(ValueError, match='Missing model list for logd'):
+            ledger.main([*args, *extra])
+        assert [file.read_bytes() for file in files] == original
+
+
+@pytest.mark.parametrize('existing', [None, dict(learning_rate=.001, batch_size=256, patience=20)])
+def test_extension_never_substitutes_settings_for_saved_null_or_single_rate(earlier, existing, capsys):
+    path = earlier.root / ledger.SETTINGS_NAME
+    settings = json.loads(path.read_text())
+    settings['pretraining'] = dict(further_training=existing)
+    path.write_text(json.dumps(settings))
+    args = ['--run', str(earlier.root)]
+    ledger.main([*args, 'extend', '--all'])
+    settings = json.loads(path.read_text())
+    assert settings['pretraining']['further_training'] == existing
+    assert settings['open']['pretraining'] is False
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as problem:
+        ledger.main([*args, 'audit', '--pretraining'])
+    assert problem.value.code == 1
+    assert 'further_training.learning_rates' in capsys.readouterr().out

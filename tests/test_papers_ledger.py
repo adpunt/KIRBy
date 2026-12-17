@@ -70,6 +70,31 @@ def test_plan_steps(env):
     assert r['papers'] == [2, 3]
 
 
+def test_show_can_print_one_search_step_without_changing_the_run(env, capsys):
+    run = make(env)
+    before = run.path.read_bytes()
+    args = ['--run', str(run.root), 'show', 'logd', '--step']
+    PL.main([*args, 'search_pruned'])
+    out = capsys.readouterr().out
+    assert '== search_pruned:' in out and 'search_fast' not in out
+    assert out.count('search_f') == 5
+    with pytest.raises(SystemExit, match='has no step'):
+        PL.main([*args, 'unknown'])
+    assert run.path.read_bytes() == before
+
+
+def test_show_allows_a_reader_to_close_the_pipe_early(env):
+    run = make(env)
+    reader, writer = os.pipe()
+    os.close(reader)
+    with os.fdopen(writer, 'wb') as pipe:
+        result = subprocess.run([sys.executable, '-u', PL.__file__, '--run', str(run.root),
+                                 'show', 'logd'], stdout=pipe, stderr=subprocess.PIPE,
+                                timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert b'BrokenPipeError' not in result.stderr
+
+
 def test_full_comparison_wall_uses_only_completed_folds_of_this_task_and_model(env, monkeypatch):
     from experiments import worker
     monkeypatch.setattr(worker, 'unit_estimate', lambda *a: pytest.fail('unrelated timing'))
@@ -112,6 +137,9 @@ def set_field(L, **kw):
 
 
 def close_step(L, ds, name):
+    if name == 'reps':
+        from _papers_search_fixture import write_views
+        write_views(L.settings(), ds)
     for u in stage(L, ds, name)['units'].values():
         u['status'] = 'ok'
     L.close_stage_if_done(ds, stage(L, ds, name))
@@ -293,8 +321,9 @@ def test_three_workers_drain_reps_and_searches(env):
     L = make(env)
     set_open(L, search_pruned=True, search_fast=True, search_full=True,
              search_reps_excluded=True)
-    from _papers_search_fixture import search_stub, write_scores
+    from _papers_search_fixture import search_stub, write_scores, write_views
     for ds in DS:
+        write_views(L.settings(), ds)
         for step in SEARCH_STEPS_WITH_VALUES:
             for i in range(5):
                 write_scores(L.root, ds, step.removeprefix('search_'), i,
@@ -884,7 +913,7 @@ def synthetic_pretraining(env):
         path.write_text('C\n')
         paths[code] = str(path)
     return dict(molecule_lists=paths, standardize_features=True,
-                further_training=dict(learning_rate=0.01, batch_size=4, patience=2),
+                further_training=PI.defaults()['further_training'],
                 losses=dict(chembl_activity='mean_squared_error',
                             rdkit_descriptors='mean_squared_error',
                             rdkit_functional_groups='binary_cross_entropy'))
@@ -895,10 +924,13 @@ def test_a_pretraining_unit_waits_for_the_molecule_list(env, monkeypatch, synthe
     monkeypatch.setattr(P, 'models_recorded', lambda ds: True)
     L = make(env)
     pt = L.settings()['pretraining']
-    assert set(P.PRETRAINING_SETTINGS_UNDECIDED) == set(synthetic_pretraining) - {'standardize_features'}
+    assert set(P.PRETRAINING_SETTINGS_UNDECIDED) == {'molecule_lists'}
     assert pt['molecule_lists'] == {'chembl': None, 'chembl_zinc15': None}
-    assert pt['losses'] == dict.fromkeys(synthetic_pretraining['losses'])
-    assert pt['standardize_features'] is True and pt['further_training'] is None
+    assert pt['losses'] == dict(chembl_activity='mean_squared_error', rdkit_descriptors='mean_squared_error',
+                                rdkit_functional_groups='binary_cross_entropy')
+    assert pt['standardize_features'] is True
+    assert pt['further_training'] == dict(learning_rates=[0.001, 0.0001], batch_size=256, patience=20,
+                                         frozen_layers=0, compare_from_scratch=True)
     assert 'objective' not in pt
     assert pt['fractions_hidden'] == [0.15, 0.30, 0.60]
     assert pt['model'] == 'dnn' and pt['hidden_sizes'] == [256, 128, 64]
@@ -913,7 +945,7 @@ def test_a_pretraining_unit_waits_for_the_molecule_list(env, monkeypatch, synthe
             assert f'pretraining.molecule_lists.{corpus}' in L.unit_hold_reason(
                 row, s, f'{objective}__f0')
         assert L.runnable_units(row, s) == []
-    set_pretraining(L, molecule_lists=synthetic_pretraining['molecule_lists'])
+    set_pretraining(L, molecule_lists=synthetic_pretraining['molecule_lists'], further_training=None)
     L.settings()
     assert 'further_training' in L.unit_hold_reason(row, s, 'hidden_features__f4')
     set_pretraining(L, **synthetic_pretraining)

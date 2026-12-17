@@ -55,6 +55,9 @@ def work(ledger, name, step, unit):
 
 
 def close(ledger, name, *steps):
+    if 'reps' in steps:
+        from _papers_search_fixture import write_views
+        write_views(ledger.settings(), name)
     for step in steps:
         s = stage(ledger, name, step)
         s['status'] = 'done'
@@ -253,13 +256,14 @@ def test_command_error_records_one_attempt_and_releases_claim(run, monkeypatch):
 
 
 def test_shared_representation_cache_excludes_unfinished_arrays(run):
+    import numpy as np
     root = run.root.parent / 'isolated'
     shared = run.root.parent / 'shared'
     directory = shared / 'rep_cache/qm9'
     directory.mkdir(parents=True)
     (directory / '_identity.json').write_text(json.dumps(dict(
         n_rows=2, sha1='a' * 40, stamped_by='the run that built the arrays')))
-    (directory / 'ready.npy').write_bytes(b'old')
+    np.save(directory / 'ready.npy', np.ones((2, 1)))
     (directory / 'building.tmp.npy').write_bytes(b'partial')
     st = L.default_settings(root / 'cache', shared)
     L._smoke_caches(st, root, TASKS, P.SEARCHES)

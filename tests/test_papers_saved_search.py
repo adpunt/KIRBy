@@ -17,6 +17,7 @@ from experiments.papers import ledger, plan, saved_search, search_inputs, show_f
 from experiments.reduced_search import clean_tier
 from kirby.hybrid import internal_holdout_split
 from kirby.result_cache import ResultCache
+from test_papers_pretraining_files import prepared  # noqa: F401
 
 engine = import_module('kirby.find_best_hybrid')
 
@@ -72,6 +73,7 @@ def _stored(cache, ds, data, tr):
 
 @pytest.fixture
 def run(tmp_path, monkeypatch):
+    monkeypatch.delenv('KIRBY_PAPERS_RUN', raising=False)
     settings = ledger.default_settings(tmp_path / 'cache', None)
     (tmp_path / ledger.SETTINGS_NAME).write_text(json.dumps(settings))
     for k, v in ledger.settings_env(settings, plan.REPS_EXCLUDED_SEARCH).items():
@@ -100,7 +102,102 @@ def _lookup(ds, data, tr, fold=0):
         seed=42, condition_suffix=suffix)
 
 
+def test_pretraining_worker_uses_the_verified_fold_and_keeps_the_search(
+        tmp_path, run, prepared, monkeypatch, capsys):
+    """Use the real ledger, stored blueprints, worker arguments, Adam and result reader."""
+    from types import SimpleNamespace
+    from _papers_search_fixture import write_scores
+    from experiments.papers import audit, pretraining, pretraining_features, worker
+    from experiments.papers.pretraining_artifacts import fingerprint
+    from kirby.hybrid import apply_feature_selection
+
+    cache, data, train = run
+    pt, repo = prepared
+    ds, step, key = 'logd', plan.PRETRAINING_STEP, 'chembl_activity__f0'
+    data.update(dataset_name=ds, domain='molecular')
+    monkeypatch.setitem(noise_helpers.DATASET_REPS, ds,
+                        dict(general=[*data['reps'], *plan.REPS_EXCLUDED_REPS]))
+    monkeypatch.setattr(noise_helpers, 'load_noise_data', lambda _: (data, list(data['reps'])))
+    cfg = ledger.read_settings(tmp_path)
+    cfg['open'][step] = True
+    cfg['pretraining'] = pt
+    pt['molecule_lists'] = {k: str(repo / v) for k, v in pt['molecule_lists'].items()}
+    (tmp_path / ledger.SETTINGS_NAME).write_text(json.dumps(cfg))
+    _, held = engine.nested_cv_outer_folds(data['reps'], data['labels'], data['groups'],
+                                           5, 42, 'regression')[0]
+    details = search_inputs.record(ds, data, train, held, fold=0, n=5, seed=42, suffix=None)
+    db = _stored(cache, ds, data, train)
+    # Only supply distance and similarity here. _stored wrote every general configuration.
+    assert write_scores(tmp_path, ds, plan.REPS_EXCLUDED_SEARCH, 0, budgets=[],
+                        input_record=details, labels_hash=details['labels_hash'],
+                        groups_hash=details['groups_hash']) == db
+    _, marker = search_inputs._paths(cfg, ds, plan.REPS_EXCLUDED_SEARCH, 0)
+    initial = db.read_bytes(), marker.read_bytes()
+    current = ledger.PapersLedger(tmp_path)
+    current.state = dict(kind='papers', rows=plan.build_rows([ds]))
+    row = current.row(ds)
+    for name in ('reps', 'search_' + plan.REPS_EXCLUDED_SEARCH):
+        previous = current.stage_of(row, name)
+        previous['status'] = 'done'
+        for unit in previous['units'].values():
+            unit['status'] = 'ok'
+    current.path.write_text(json.dumps(current.state))
+    current.settings()
+    assert current.runnable_units(row, current.stage_of(row, step), only_unit=key) == [key]
+    argv, env, output = worker.prepared_command(ds, row, step, key, tmp_path)
+    for name, value in env.items():
+        if name.startswith('KIRBY_'):
+            monkeypatch.setenv(name, value)
+
+    def select(reps, blueprint, **kwargs):
+        np.testing.assert_array_equal(kwargs['labels'], data['labels'][train])
+        assert blueprint.budget == 10 and blueprint.rep_count == 2
+        info = {name: dict(selected_indices=np.arange(5)) for name in blueprint.reps[:2]}
+        return apply_feature_selection(reps, info), info
+
+    monkeypatch.setattr(engine, 'get_model', lambda *a, **kw: object())
+    monkeypatch.setattr(engine, 'apply_blueprint', select)
+    monkeypatch.setitem(sys.modules, 'find_best_hybrid_molecular', SimpleNamespace(FACTORY_REPS=set()))
+    monkeypatch.setattr(pretraining_features, '_builder_hash', lambda: 'synthetic')
+    monkeypatch.setattr(pretraining_features, '_build',
+                        lambda names, name: np.arange(len(names)*400, dtype='f4').reshape(-1, 400))
+    assert Path(argv[2]).name == 'pretraining.py'
+    pretraining.main(argv[3:])
+    result = plan.result_file(tmp_path, step, ds, key)
+    assert result.parent == output and audit._verify_unit(current, ds, step, key)
+    saved = current.read_result(result, ds, step, key)
+    assert saved['search_inputs_sha256'] == fingerprint(details)
+    assert set(saved['from_scratch_by_learning_rate']) == {'0.001', '0.0001'}
+    assert initial == (db.read_bytes(), marker.read_bytes())
+    current.stage_of(row, step)['units'][key].update(status='ok', attempts=1)
+    current.path.write_text(json.dumps(current.state))
+    unchanged = current.path.read_bytes(), result.read_bytes(), db.read_bytes()
+    capsys.readouterr()
+    report_args = ['--run', str(tmp_path), 'pretraining-report', ds]
+    with pytest.raises(SystemExit) as status:
+        ledger.main(report_args)
+    assert status.value.code == 0
+    output = capsys.readouterr().out
+    assert '1 of 20 pretraining units verified' in output
+    assert 'Before fine-tuning' in output and output.count('Learning rate ') == 2
+    for rate, comparison in saved['from_scratch_by_learning_rate'].items():
+        assert f"Learning rate {rate} | from scratch {comparison['heldout_score']} rmse" in output
+    assert unchanged == (current.path.read_bytes(), result.read_bytes(), db.read_bytes())
+    details['heldout_sha256'] = '1' * 64
+    marker.write_text(json.dumps(details))
+    with pytest.raises(ValueError, match='search inputs differ'):
+        audit._verify_unit(current, ds, step, key)
+    with pytest.raises(SystemExit) as status:
+        ledger.main(report_args)
+    assert status.value.code == 1
+    output = capsys.readouterr().out
+    assert 'unverified result' in output and 'Learning rate' not in output
+    assert unchanged == (current.path.read_bytes(), result.read_bytes(), db.read_bytes())
+
+
 def test_worker_rejects_a_different_heldout_view_before_reading_scores(tmp_path, run, monkeypatch):
+    from experiments.papers.pretraining_artifacts import fingerprint
+
     cache, data, tr = run
     ds = 'logd'
     monkeypatch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
@@ -114,12 +211,46 @@ def test_worker_rejects_a_different_heldout_view_before_reading_scores(tmp_path,
     marker.write_text(json.dumps(details))
     path = _stored(cache, ds, data, tr)
     original = marker.read_bytes(), path.read_bytes()
-    _lookup(ds, data, tr)
+    _, meta = _lookup(ds, data, tr)
+    assert meta['search_inputs_sha256'] == fingerprint(details)
     monkeypatch.setattr(saved_search, 'read_search', lambda *a, **k: pytest.fail('read changed search'))
     data['reps']['view0'][va[0], 0] += 1
     with pytest.raises(ValueError, match='different pretraining search inputs'):
         _lookup(ds, data, tr)
     assert original == (marker.read_bytes(), path.read_bytes())
+
+
+def test_search_catches_missing_baselines_and_allocations_before_pretraining(
+        tmp_path, run, monkeypatch, capsys):
+    from experiments.orchestrate import search_unit
+
+    cache, data, tr = run
+    ds = 'logd'
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
+    monkeypatch.delenv('KIRBY_STANDARD_PRUNED', raising=False)
+    monkeypatch.setitem(noise_helpers.DATASET_REPS, ds,
+                        dict(general=[*data['reps'], *plan.REPS_EXCLUDED_REPS]))
+    monkeypatch.setattr(noise_helpers, 'load_noise_data', lambda _: (data, list(data['reps'])))
+    monkeypatch.setattr(_shared, 'fold_neighbour_space_recipes',
+                        lambda *a, **kw: {m: {} for m in decided_grid.decided_models(ds)})
+    _, held = engine.nested_cv_outer_folds(data['reps'], data['labels'], data['groups'],
+                                           5, 42, 'regression')[0]
+    details = search_inputs.record(ds, data, tr, held, fold=0, n=5, seed=42, suffix=None)
+    _, marker = search_inputs._paths(ledger.read_settings(tmp_path), ds, plan.REPS_EXCLUDED_SEARCH, 0)
+    marker.parent.mkdir(parents=True)
+    marker.write_text(json.dumps(details))
+    db = _stored(cache, ds, data, tr)
+    original = db.read_bytes()
+    args = [ds, '--fold', '0', '--n-folds', '5']
+    search_unit.main(args)
+    assert 'searches stored' in capsys.readouterr().out
+    for fn, reason in [('_baseline_cache_path', 'baseline'), ('_fold_score_cache_path', 'allocation')]:
+        with monkeypatch.context() as patch:
+            patch.setattr(engine, fn, lambda *a, **kw: tmp_path / 'absent')
+            with pytest.raises(ValueError, match=reason):
+                search_unit.main(args)
+            assert 'searches stored' not in capsys.readouterr().out
+    assert db.read_bytes() == original
 
 
 @pytest.mark.parametrize('ds', ['herg_ic50', 'chembl_qsar_fxa'])
@@ -128,6 +259,7 @@ def test_only_saved_dnn_blueprint_and_all_untuned_configurations(run, ds):
     path = _stored(cache, ds, data, tr)
     before = path.read_bytes(), set(path.parent.iterdir())
     search, meta = _lookup(ds, data, tr)
+    assert 'search_inputs_sha256' not in meta
     bp = meta['best_config']['blueprint']
     assert meta['best_config']['model'] == 'dnn' and meta['score_mean'] == 0.75
     assert bp.budget == 10 and bp.rep_count == 2 and bp.internal_evaluator == 'rf'

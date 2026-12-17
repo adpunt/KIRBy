@@ -9,6 +9,25 @@ from experiments.reduction_record import source_path
 from kirby.result_cache import ResultCache
 
 
+def write_views(settings, task):
+    """Supply the checked view files for a synthetic completed representation step."""
+    from pathlib import Path
+    import numpy as np
+    from experiments.papers import representation_cache as cache
+
+    folder = Path(settings['cache_dir']) / 'rep_cache' / cache.folder_name(task)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / '_identity.json').write_text(json.dumps(dict(
+        n_rows=2, sha1='a' * 40, stamped_by='the run that built the arrays')))
+    for name in cache.required_views(task):
+        path = folder / f'{name}.npy'
+        if not path.exists():
+            np.save(path, np.ones((2, 1)))
+    for search in plan.SEARCHES:
+        ledger._search_reps(settings, search, create=True)
+    return folder
+
+
 def write_scores(root, name, search, fold, *, models=None, budgets=None, input_record=None,
                  distance=True, similarity=True, complete_general=False, winners=False, **changes):
     from experiments._shared import DISTANCE_BUDGETS, FULL_BUDGETS
@@ -60,11 +79,11 @@ def write_scores(root, name, search, fold, *, models=None, budgets=None, input_r
             from experiments.noise.noise_helpers import DATASET_REPS, REP_LIST_FROM
             from experiments.papers.saved_search import _order
             from experiments.reduction_record import standard_grid
-            from kirby.find_best_hybrid import _distance_identity_token
+            from kirby.find_best_hybrid import _distance_identity_token, _rep_pool_key
             grid = standard_grid(name)
             reps = [(key, 2048) for key in DATASET_REPS[REP_LIST_FROM.get(name, name)]['general']
                     if search != plan.REPS_EXCLUDED_SEARCH or key not in plan.REPS_EXCLUDED_REPS]
-            base.update(rep_pool=repr(tuple(reps)), aug_names='()', cv_splitter_id='',
+            base.update(rep_pool=_rep_pool_key([(k, (w,)) for k, w in reps]), aug_names='()', cv_splitter_id='',
                         rep_factories_id='', distance_metric=_distance_identity_token())
             store.upsert_rows([
                 dict(base, model=m, allocation_method=a, budget=b, importance_method=i,

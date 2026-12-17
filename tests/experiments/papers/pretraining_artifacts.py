@@ -117,18 +117,78 @@ def verify_selection(path, d, expected, pairs):
             'Saved selection differs from the current blueprint')
 
 
+def _paired_results(results):
+    """Each starting point must use both rates and the same initial weights."""
+    rates = inputs.FINE_TUNING_RATES
+    require(isinstance(results, dict) and results.keys() == {f'{rate:g}' for rate in rates},
+            'Expected both learning rates')
+    paired = []
+    for rate in rates:
+        score = results[f'{rate:g}']
+        require(isinstance(score, dict) and score.get('learning_rate') == rate
+                and type(score.get('frozen_layers')) is int and score['frozen_layers'] == 0,
+                'Wrong learning rate or frozen layer count')
+        paired.append(score)
+    split = paired[0].get('early_stopping_split')
+    require(isinstance(split, str) and split and all(score.get('early_stopping_split') == split
+                                                     for score in paired),
+            'Inconsistent early stopping split')
+    for key in ('initial_weights_sha256', 'early_stopping_split_sha256'):
+        digest = paired[0].get(key)
+        require(isinstance(digest, str) and re.fullmatch('[0-9a-f]{64}', digest)
+                and all(score.get(key) == digest for score in paired),
+                f'Paired training requires a shared {key}')
+    return paired
+
+
+def _training_results(d, entry):
+    """Every fraction uses the single pair trained from scratch on this fold."""
+    training = d['training_options']['further_training']
+    inputs.check_further_training(training, ledger=False)
+    field = 'trained_further_by_learning_rate'
+    baseline = 'from_scratch_by_learning_rate'
+    require(baseline not in entry and field not in d and 'trained_further' not in d,
+            'Compare one training pair from scratch with fine-tuning per fraction')
+    if 'learning_rates' not in training:
+        score = entry.get('trained_further')
+        paired_keys = {'learning_rate', 'frozen_layers', 'initial_weights_sha256', 'early_stopping_split_sha256'}
+        require(field not in entry and baseline not in d
+                and isinstance(score, dict) and paired_keys.isdisjoint(score),
+                'Expected a single training result')
+        return [score], []
+    require('trained_further' not in entry, 'Unexpected single training result')
+    further = _paired_results(entry.get(field))
+    scratch = _paired_results(d.get(baseline))
+    for key in ('early_stopping_split', 'early_stopping_split_sha256'):
+        require(further[0][key] == scratch[0][key], 'Training from scratch used a different split')
+    return further, scratch
+
+
 def verify_scores(d, fraction):
     entry = d['per_fraction'][f'{fraction:g}']
     activity = d['objective'] == 'chembl_activity'
-    names = list(shapes(2*d['n_features'], d['hidden_sizes'], d['output_width']))
+    names = list(shapes(2*d['n_features'], d['hidden_sizes'], 1))
     carried, fresh = (names, []) if activity else (names[:-2], names[-2:])
-    further = entry['trained_further']
-    for result in ([further, entry['no_further_training']] if activity else [further]):
-        require(result['carried_parameters'] == carried and result['parameters_left_as_initialised'] == fresh
-                and result['scored'] is True and finite(result['heldout_score']),
+    further, scratch = _training_results(d, entry)
+
+    def check_score(result, carried, fresh):
+        require(result.get('carried_parameters') == carried
+                and result.get('parameters_left_as_initialised') == fresh
+                and result.get('scored') is True and finite(result.get('heldout_score')),
                 'Wrong parameter transfer or held-out score')
-    for epochs, loss in ((entry['pretraining_epochs_run'], entry['pretraining_best_holdout_loss']),
-                         (further['epochs_run'], further['best_holdout_loss'])):
+        require(finite(result.get('seconds')) and result['seconds'] >= 0, 'Invalid scoring duration')
+
+    if activity:
+        check_score(entry['no_further_training'], carried, fresh)
+    for result in further:
+        check_score(result, carried, fresh)
+    for result in scratch:
+        check_score(result, [], names)
+    require(finite(entry.get('pretraining_seconds')) and entry['pretraining_seconds'] >= 0,
+            'Invalid pretraining duration')
+    histories = [(entry['pretraining_epochs_run'], entry['pretraining_best_holdout_loss'])]
+    histories.extend((result.get('epochs_run'), result.get('best_holdout_loss')) for result in further + scratch)
+    for epochs, loss in histories:
         require(type(epochs) is int and 0 < epochs <= d['training_settings']['epochs']
                 and finite(loss) and loss >= 0, 'Invalid training history')
 
@@ -138,6 +198,10 @@ def verify_result(d, result_path, *, publish=False):
     from experiments.papers import pretraining as pt
 
     require(result_path is not None, 'Missing pretraining result path')
+    require(d['result_schema'] == inputs.result_schema(d['training_options']),
+            'Pretraining result schema differs from training options')
+    for name in ('seconds', 'feature_build_seconds'):
+        require(finite(d.get(name)) and d[name] >= 0, f'Invalid duration for {name}')
     path = Path(result_path)
     stem = f"{d['dataset']}__{d['objective']}__f{d['fold']}"
     require(path.name == stem + '.json' and not path.is_symlink() and not path.parent.is_symlink(),
@@ -151,7 +215,8 @@ def verify_result(d, result_path, *, publish=False):
             'Different selection for this fold')
     target, objective = d['target'], d['objective']
     n = d['n_pretraining_molecules']
-    cut = int(round((1. - pt.PRETRAIN_HOLDOUT_SHARE) * n))
+    cut = pt.training_count(n)
+    require(0 < cut < n, 'No pretraining samples or early stopping holdout')
     require(d['seed'] == pt.SEED and d['training_settings'] == pt.training_settings()
             and d['n_pretraining_training_part'] == cut and d['n_pretraining_holdout'] == n - cut
             and d['n_train'] > 0 and d['n_heldout'] > 0

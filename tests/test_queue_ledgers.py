@@ -9,6 +9,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / 'tests/slurm_scripts/queue_ledgers.py'
 
@@ -57,10 +59,10 @@ FAKE_SCONTROL = '#!/bin/bash\necho "scontrol $*" >> "$CALLS"\n'
 
 
 def fake(tmp_path, *args, sinfo=FAKE_SINFO, sbatch=FAKE_SBATCH, scontrol=FAKE_SCONTROL,
-         shell=False, papers=False, expect=0):
+         squeue=FAKE_SQUEUE, sacct='#!/bin/bash\nexit 1', shell=False, papers=False, expect=0):
     bin_dir = tmp_path / 'bin'
     bin_dir.mkdir(exist_ok=True)
-    for name, body in (('sbatch', sbatch), ('squeue', FAKE_SQUEUE), ('scontrol', scontrol),
+    for name, body in (('sbatch', sbatch), ('squeue', squeue), ('sacct', sacct), ('scontrol', scontrol),
                        ('sinfo', sinfo), ('sshare', '#!/bin/bash\nexit 0'),
                        ('sacctmgr', '#!/bin/bash\nexit 0')):
         (bin_dir / name).write_text(body)
@@ -78,15 +80,57 @@ def fake(tmp_path, *args, sinfo=FAKE_SINFO, sbatch=FAKE_SBATCH, scontrol=FAKE_SC
         cmd = ['bash', str(scripts / 'submit_papers_workers.sh')]
     r = subprocess.run([*cmd, *args], capture_output=True, text=True, env=env, cwd=tmp_path)
     assert r.returncode == expect, r.stderr
-    return r.stdout + r.stderr, calls.read_text().splitlines()
+    logged = calls.read_text().splitlines()
+    for request in logged + r.stdout.splitlines():
+        if not request.startswith(('sbatch ', 'srun ')):
+            continue
+        parts = request.split()
+        assert ('--clusters=arc' in parts) != ('--clusters=htc' in parts)
+        assert request.count('htc-g011') == int('--clusters=htc' in parts)
+        assert not any(k.startswith(('--account', '--nodelist', '-w')) for k in parts)
+    return r.stdout + r.stderr, logged
 
 
 def test_check_submits_nothing_and_shows_estimates(tmp_path):
     out, calls = fake(tmp_path, 'check')
-    assert calls and all('--test-only' in c and '--exclude=htc-g011' in c for c in calls)
+    assert calls and all('--test-only' in c for c in calls)
     assert 'htc long job 201 kp_qm9 PD Priority' in out
     assert '2026-11-06 10:00:00' in out and 'invalid partition' in out
     assert 'arc: 1 running, 1 waiting, 3 held' in out
+
+
+def test_short_account_report_has_no_effect_on_job_selection(tmp_path):
+    queue = '''#!/bin/bash
+case "$*" in *"%P|%a"*) ;; *) exit 3 ;; esac
+case "$*" in
+*clusters=htc*)
+    echo "201|kp_1|PD|Priority|64G|(null)|short|stat-ecr"
+    echo "202|kp_2|PD|Priority|64G|(null)|short|stat-ecr"
+    echo "203|something|R|None|64G|(null)|long|stat-cadd";;
+esac
+'''
+    out, calls = fake(tmp_path, 'check', '--summary', squeue=queue)
+    assert 'htc stat-ecr short PD Priority 2 jobs' in out
+    assert 'htc stat-cadd long R None 1 job' in out
+    assert 'kp_1' not in out
+    assert out.count('takes this') == 2
+    full, normal = fake(tmp_path, 'check', squeue=queue)
+    assert 'kp_1 PD Priority account stat-ecr' in full
+    assert calls == normal
+    assert calls and all('--test-only' in c and '--account' not in c for c in calls)
+
+
+def test_probes_and_jobs_ignore_inherited_batch_requests(tmp_path, monkeypatch):
+    monkeypatch.setenv('SBATCH_ACCOUNT', 'other')
+    monkeypatch.setenv('SBATCH_HOLD', '1')
+    monkeypatch.setenv('SBATCH_CONSTRAINT', 'other')
+    sbatch = FAKE_SBATCH.replace('case "$*" in', '''
+        [ -z "${SBATCH_ACCOUNT:-}${SBATCH_HOLD:-}${SBATCH_CONSTRAINT:-}" ] || exit 1
+        case "$*" in''', 1)
+    out, calls = fake(tmp_path, 'submit', '1', sbatch=sbatch)
+    assert 'submitted 555' in out
+    assert any('--test-only' in c for c in calls)
+    assert len([c for c in calls if '--test-only' not in c]) == 1
 
 
 def test_papers_only_dry_run_exclusion_and_association(tmp_path):
@@ -94,21 +138,45 @@ def test_papers_only_dry_run_exclusion_and_association(tmp_path):
     env = dict(os.environ, DRY='1')
     for cluster in ('arc', 'htc'):
         cmd = ['bash', str(script), '2', '--dataset', 'logd', '--', f'--clusters={cluster}']
-        for extra in ([], ['--exclude=htc-g011'], ['--exclude', 'other'], ['-xother']):
+        for extra in ([], ['--exclude=htc-g011'], ['--exclude', 'other'], ['-xother'],
+                      ['--exclude=other,htc-g011'], ['-xhtc-g011,other']):
             result = subprocess.run(cmd + extra, env=env, cwd=tmp_path, text=True,
                                     capture_output=True, check=True)
             lines = result.stdout.splitlines()
             assert len(lines) == 2
             for line in lines:
-                assert line.count('--exclude=htc-g011') == 1
+                assert line.count('htc-g011') == int(cluster == 'htc')
                 assert '--account' not in line
+                excluded = ['htc-g011'] if cluster == 'htc' else []
                 if 'other' in ' '.join(extra):
-                    assert '--exclude=htc-g011,other ' in line
+                    excluded.append('other')
+                assert [k for k in line.split() if k.startswith('--exclude')] == (
+                    ['--exclude=' + ','.join(excluded)] if excluded else [])
         for flag in ('--account=test', '-Atest'):
             blocked = subprocess.run(cmd + [flag], env=env, cwd=tmp_path, text=True,
                                      capture_output=True)
             assert blocked.returncode == 2 and not blocked.stdout
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize('arguments, cluster', [
+    (['-Mhtc'], 'htc'), (['--clusters', 'arc'], 'arc'), (['-M', 'htc'], 'htc'),
+    ([], 'arc'),
+])
+def test_papers_launcher_uses_only_the_selected_cluster(tmp_path, monkeypatch, arguments, cluster):
+    monkeypatch.delenv('SLURM_CLUSTERS', raising=False)
+    monkeypatch.delenv('SLURM_CLUSTER_NAME', raising=False)
+    monkeypatch.setenv('SBATCH_NODELIST', 'old_node')
+    monkeypatch.setenv('SBATCH_EXCLUDE', 'htc-g011')
+    sbatch = FAKE_SBATCH.replace('case "$*" in', '''
+        [ -z "${SBATCH_NODELIST:-}${SBATCH_EXCLUDE:-}" ] || exit 1
+        case "$*" in''', 1)
+    out, calls = fake(tmp_path, '1', '--', *arguments, '-p', 'medium', papers=True,
+                      scontrol='#!/bin/bash\necho "ClusterName = arc"', sbatch=sbatch)
+    assert 'submitted 555' in out
+    assert len(calls) == 2
+    assert all(f'--clusters={cluster}' in c for c in calls)
+    assert calls[0].replace('--test-only', '--parsable') == calls[1]
 
 
 def test_submit_splits_clusters_and_names_no_dataset_or_account(tmp_path):
@@ -122,7 +190,7 @@ def test_submit_splits_clusters_and_names_no_dataset_or_account(tmp_path):
     assert all('-p short --time=11:59:00' in c for c in arc)
     # htc: 23:59:00 starts only 1 hour sooner than the full wall, so the full wall.
     assert all('-p medium --time=47:59:00' in c and '--exclude=htc-g011' in c for c in htc)
-    assert all('--exclude=htc-g011' in c and '--account' not in c for c in calls)
+    assert all('htc-g011' not in c for c in arc)
     for c in jobs:
         assert '--account' not in c and '--dataset' not in c
         assert '--cpus-per-task=8' in c and '--mem=64G' in c and '--job-name=kl' in c
@@ -141,6 +209,8 @@ def papers_fixture(tmp_path, gates):
         source.symlink_to(REPO / 'tests/experiments', target_is_directory=True)
     (root.parent / 'CURRENT_PAPERS').write_text('tests/results/live\n')
     settings = ledger.default_settings(root / 'cache', None)
+    from _papers_search_fixture import write_views
+    write_views(settings, 'logd')
     settings['open'].update(gates)
     (root / 'RUN_SETTINGS.json').write_text(json.dumps(settings))
     rows = plan.build_rows(['logd'])
@@ -155,12 +225,34 @@ def papers_fixture(tmp_path, gates):
     return root
 
 
+def test_named_run_never_falls_back_to_older_pointer(tmp_path):
+    root = papers_fixture(tmp_path, {'search_pruned': True})
+    pointer = root.parent / 'CURRENT_PAPERS'
+    pointer.write_text('does-not-exist\n')
+    before = {p: p.read_bytes() for p in (pointer, root / 'ledger.json', root / 'RUN_SETTINGS.json')}
+    args = ('--run', str(root))
+    out, calls = fake(tmp_path, 'submit', '1', '--papers-only', *args, '--dry-run')
+    assert f'papers_worker.sh --run {root}' in out
+    assert calls and all('--test-only' in c for c in calls)
+    out, _ = fake(tmp_path, 'check', *args, '--summary')
+    assert str(root) in out and 'could not read' not in out
+    out, calls = fake(tmp_path, 'estimate', *args)
+    assert 'search_pruned' in out and str(root) in out and 'screening ledger' not in out and not calls
+    assert before == {p: p.read_bytes() for p in before}
+    pointer.write_text('tests/results/live\n')
+    for command, code in [(('submit', '1', *args), 2), (('submit', '1', '--papers-only', '--run', ''), 2),
+                          (('submit', '1', '--papers-only', '--run', 'missing'), 1),
+                          (('estimate', '--run', 'missing'), 1), (('check', '--run', 'missing'), 1)]:
+        _, calls = fake(tmp_path, *command, expect=code)
+        assert not calls
+
+
 def test_papers_only_uses_measured_starts_without_sleep(tmp_path):
     root = papers_fixture(tmp_path, {'search_pruned': True, 'search_full': True})
     out, calls = fake(tmp_path, 'submit', '4', '--papers-only')
     assert '4 jobs requested for 2 eligible units' in out
     assert 'Excluded 2 units marked running' in out and 'audit --jobs' in out
-    assert all('--exclude=htc-g011' in c and '--account' not in c for c in calls)
+    assert all(('htc-g011' in c) == ('--clusters=htc' in c) for c in calls)
     jobs = [c for c in calls if '--test-only' not in c]
     assert len(jobs) == 4
     for index, job in enumerate(jobs):
@@ -248,6 +340,63 @@ def test_papers_only_matches_measured_walls_to_successful_folds(tmp_path):
     assert 'No requested wall' in out and calls and all('--test-only' in c for c in calls)
 
 
+def test_papers_only_can_retry_confirmed_timeouts_without_releasing_claims(tmp_path):
+    root = papers_fixture(tmp_path, {'search_pruned': True, 'search_full': True})
+    path = root / 'ledger.json'
+    state = json.loads(path.read_text())
+    steps = {s['name']: s['units'] for s in state['rows']['logd']['stages']}
+    for i, unit in enumerate(steps['search_pruned'].values()):
+        unit.update(status='running', attempts=4 if i == 4 else 1, job=f'htc:{100+i}',
+                    started='2026-11-07T22:20:04')
+    steps['search_full']['search_f0'].update(
+        status='running', attempts=1, job='htc:105', started='2026-11-07T22:20:04')
+    path.write_text(json.dumps(state))
+    original = path.read_bytes()
+    args = 'submit', '1', '--papers-only', '--dry-run'
+    queue = '#!/bin/bash\necho "101|RUNNING|long|2026-11-06T00:00:00"'
+    history = ('#!/bin/bash\n' + ''.join(
+        f'echo "{job}|{reason}|long|2026-11-06T00:00:00|2026-11-08T00:00:00"\n'
+        for job, reason in [(100, 'TIMEOUT'), (102, 'FAILED'), (104, 'TIMEOUT'), (105, 'TIMEOUT')]))
+    out, calls = fake(tmp_path, *args, squeue=queue, expect=1)
+    assert 'No eligible' in out and not calls
+    out, calls = fake(tmp_path, *args, squeue=queue, sacct=history)
+    assert '1 eligible' in out and 'confirmed timeouts' in out
+    assert 'Excluded 5 units marked running' in out
+    assert calls and all('--test-only' in c for c in calls)
+    assert path.read_bytes() == original
+
+
+def test_one_short_search_cannot_justify_two_short_jobs(tmp_path):
+    root = papers_fixture(tmp_path, {'search_pruned': True, 'search_fast': True})
+    path = root / 'ledger.json'
+    state = json.loads(path.read_text())
+    steps = {s['name']: s['units'] for s in state['rows']['logd']['stages']}
+    steps['search_pruned']['search_f4'].update(status='ok', seconds=13 * 3600)
+    for i in range(4):
+        steps['search_fast'][f'search_f{i}'].update(status='ok', seconds=3600)
+    path.write_text(json.dumps(state))
+    before = path.read_bytes()
+    args = 'submit', '3', '--papers-only'
+    out, calls = fake(tmp_path, *args)
+    jobs = [c for c in calls if '--test-only' not in c]
+    assert len(jobs) == 3 and '3 eligible units' in out
+    assert sum('--time=11:59:00' in c for c in jobs) == 1
+    assert sum('--clusters=htc -p medium --time=47:59:00' in c for c in jobs) == 2
+    assert '--begin=now+20seconds' in jobs[-1]
+    # A single cluster can supply distinct, measured walls.
+    arc_only = FAKE_SBATCH.replace('*--test-only*)', '*clusters=htc*) exit 1 ;;\n  *--test-only*)')
+    _, calls = fake(tmp_path, *args, sbatch=arc_only)
+    jobs = [c for c in calls if '--test-only' not in c]
+    assert len(jobs) == 3 and all('clusters=arc' in c for c in jobs)
+    assert sum('-p short' in c for c in jobs) == 1 and sum('-p medium' in c for c in jobs) == 2
+    short_only = arc_only.replace('*--test-only*)',
+                                    '*medium*|*long*) exit 1 ;;\n  *--test-only*)')
+    out, calls = fake(tmp_path, *args, sbatch=short_only, expect=1)
+    assert 'only 1 of 3 Papers jobs' in out
+    assert calls and all('--test-only' in c for c in calls)
+    assert path.read_bytes() == before
+
+
 def test_release_takes_only_the_number_asked_and_touches_only_old_names(tmp_path):
     _, calls = fake(tmp_path, 'release', '2')
     cmds = [c for c in calls if c.startswith('scontrol')]
@@ -287,7 +436,7 @@ def test_papers_launcher_verifies_requested_wall_and_reports_rejection(tmp_path)
     _, calls = fake(tmp_path, *args, papers=True)
     assert len(calls) == 3
     assert calls[0].replace('--test-only', '--parsable') == calls[1]
-    assert all('-t 47:59:00' in c and '--time=' not in c and '--exclude=htc-g011' in c for c in calls)
+    assert all('-t 47:59:00' in c and '--time=' not in c and '--exclude' not in c for c in calls)
     unknown = FAKE_SBATCH.replace('to start at', 'no estimate')
     out, calls = fake(tmp_path, *args, papers=True, sbatch=unknown, expect=1)
     assert 'Nothing submitted' in out and len(calls) == 1 and '--test-only' in calls[0]
@@ -395,12 +544,12 @@ def test_estimate_reports_history_separately_even_when_previously_open(tmp_path)
     assert '21.0 estimated hours' not in out
 
 
-def test_submit_long_uses_measured_starts_and_excludes_node_on_both_clusters(tmp_path):
+def test_submit_long_uses_measured_starts_and_excludes_node_on_htc_only(tmp_path):
     _, calls = fake(tmp_path, 'submit', '4', '--long')
     probes = [c for c in calls if '--test-only' in c]
     jobs = [c for c in calls if '--test-only' not in c]
     assert len(probes) == 4 and len(jobs) == 4
-    assert all('--time=47:59:00' in c and '--exclude=htc-g011' in c for c in calls)
+    assert all('--time=47:59:00' in c for c in calls)
     assert all('-p medium ' in c for c in jobs)
     assert sum('clusters=arc' in c for c in jobs) == 2
     assert sum('clusters=htc' in c for c in jobs) == 2
@@ -422,7 +571,7 @@ def test_interactive_shell_uses_a_measured_start_and_requests_identical_resource
     assert len(printed) == 1 and printed[0].endswith('--pty /bin/bash')
     requested = printed[0].split('srun ')[1].split(' --pty')[0]
     assert any(f'--test-only {requested} --wrap' in c for c in calls)
-    assert all('-p interactive --time=01:30:00 --cpus-per-task=12 --mem=96G --exclude=htc-g011' in c
+    assert all('-p interactive --time=01:30:00 --cpus-per-task=12 --mem=96G' in c
                and '--test-only' in c and '--account' not in c for c in calls)
     out, calls = fake(tmp_path, '--interactive', '12', '256G', '01:30:00', shell=True)
     assert not calls and 'srun ' not in out
@@ -512,11 +661,20 @@ def test_live_limits_and_wait(monkeypatch):
     assert all(p == 'long' and Q.wall_seconds(t) <= 120 * 3600 for p, t in options)
 
 
-def test_smoke_submission_uses_isolated_run(tmp_path, monkeypatch):
+def paper3_smoke_fixture(tmp_path):
+    source = papers_fixture(tmp_path, {'search_pruned': True, 'paper3': True})
+    from experiments.papers import ledger
+
+    settings = ledger.read_settings(source)
+    settings['experiments_search'] = 'pruned'
+    (source / ledger.SETTINGS_NAME).write_text(json.dumps(settings))
     root = tmp_path / 'smoke'
-    root.mkdir()
-    (root / 'RUN_SETTINGS.json').write_text('{"paper3_smoke":true}')
-    (root / 'ledger.json').write_text('{}')
+    ledger.make_smoke(source, root, ['logd'])
+    return root
+
+
+def test_smoke_submission_uses_isolated_run(tmp_path, monkeypatch):
+    root = paper3_smoke_fixture(tmp_path)
     monkeypatch.setenv('KIRBY_REPO', 'wrong')
     monkeypatch.setenv('KIRBY_PAPERS_RUN', 'wrong')
     monkeypatch.setenv('KW_RUNNER_CMD', 'wrong')
@@ -528,7 +686,48 @@ def test_smoke_submission_uses_isolated_run(tmp_path, monkeypatch):
                     sbatch=sbatch)
     jobs = [c for c in calls if '--test-only' not in c]
     assert len(jobs) == 1
-    assert jobs[0].endswith(f'papers_worker.sh --run {root} --unit-timeout 120')
+    assert jobs[0].endswith(f'papers_worker.sh --run {root} --require-paper3-smoke '
+                            '--no-sync --unit-timeout 120')
+
+
+def test_fold_zero_smoke_checks_isolation_and_work_before_probing(tmp_path):
+    root = paper3_smoke_fixture(tmp_path)
+    settings = root / 'RUN_SETTINGS.json'
+    old = settings.read_text()
+    saved = json.loads(old)
+    saved['cache_dir'] = str(tmp_path / 'tests/results/live/cache')
+    settings.write_text(json.dumps(saved))
+    args = ['submit', '1', '--paper3-smoke', str(root), '--timeout', '120']
+    out, calls = fake(tmp_path, *args, expect=1)
+    assert 'isolated Paper 3' in out and not calls
+    settings.write_text(old)
+    path = root / 'ledger.json'
+    state = json.loads(path.read_text())
+    steps = {s['name']: s for s in state['rows']['logd']['stages']}
+    steps['search_pruned']['units']['search_f1'] = steps['search_pruned']['units']['search_f0']
+    path.write_text(json.dumps(state))
+    out, calls = fake(tmp_path, *args, expect=1)
+    assert 'fold 0 plan' in out and not calls
+    del steps['search_pruned']['units']['search_f1']
+    state['rows']['logd']['claim'] = {'job': 'existing'}
+    path.write_text(json.dumps(state))
+    out, calls = fake(tmp_path, *args, expect=1)
+    assert 'No eligible' in out and not calls
+
+
+def test_fold_zero_worker_rechecks_the_allocated_run(tmp_path, monkeypatch):
+    root = paper3_smoke_fixture(tmp_path)
+    from experiments.papers import ledger, worker
+
+    ledger.check_paper3_smoke(root)
+    path = root / ledger.SETTINGS_NAME
+    settings = ledger.read_settings(root)
+    settings['open']['paper2'] = True
+    path.write_text(json.dumps(settings))
+    monkeypatch.setattr(ledger.PapersLedger, 'scan_disk', lambda *args: pytest.fail('Unexpected sync'))
+    monkeypatch.setattr(ledger.PapersLedger, 'claim', lambda *args: pytest.fail('Unexpected claim'))
+    with pytest.raises(ValueError, match='Unexpected open steps'):
+        worker.main(['--run', str(root), '--require-paper3-smoke', '--unit-timeout', '120'])
 
 
 def test_smoke_refuses_live_pointer_before_probing(tmp_path):
@@ -567,5 +766,5 @@ def test_default_where_to_submit_is_read_only(tmp_path):
     out, calls = fake(tmp_path, shell=True)
     assert 'srun --clusters=arc -p interactive --time=04:00:00' in out
     assert 'pending jobs across users by partition' in out
-    assert calls and all('--test-only' in c and '--exclude=htc-g011' in c for c in calls)
+    assert calls and all('--test-only' in c for c in calls)
     assert '--account' not in out

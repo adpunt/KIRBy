@@ -32,6 +32,8 @@ def run(tmp_path, monkeypatch):
     settings['worker_smoke'] = True
     settings['open'].update(search_pruned=True, full_check=True)
     current.init(plan.build_rows([TASK]), settings, pointer=False)
+    from _papers_search_fixture import write_views
+    write_views(settings, TASK)
     with current.locked():
         reps = current.stage_of(current.row(TASK), 'reps')
         for unit in reps['units'].values():
@@ -67,7 +69,7 @@ def _pruned(run, data, engine):
     os.environ.update(env)
     assert env['KIRBY_STANDARD_PRUNED'] == '1'
     cache = Path(env['KIRBY_CACHE_DIR'])
-    (cache / 'rep_cache').mkdir(parents=True)
+    assert (cache / 'rep_cache').samefile(run.root / 'cache/rep_cache')
     train, test = engine.nested_cv_outer_folds(data['reps'], data['labels'], data['groups'],
                                                5, 42, data['task_type'])[FOLD]
     suffix = full_budget.clean_tier(TASK).partition('__cond-')[2] or None

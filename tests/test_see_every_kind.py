@@ -120,6 +120,8 @@ def test_incomplete_keeps_attempts(run, status, rc, word):
 
 
 def test_worker_command_and_recheck_on_restart(run, monkeypatch):
+    import numpy as np
+    from experiments.papers import representation_cache
     rep = run / 'cache/rep_cache/logd/view.npy'
     log = run / 'logs/logd__reps__reps.log'
     calls = []
@@ -128,15 +130,14 @@ def test_worker_command_and_recheck_on_restart(run, monkeypatch):
         assert 'timeout' not in kw
         assert kw['env']['KIRBY_PAPERS_RUN'] == str(run)
         rep.parent.mkdir(parents=True)
-        rep.write_bytes(b'view')
+        np.save(rep, np.ones((2, 3)))
+        put(rep.parent / '_identity.json', dict(n_rows=2, sha1='d' * 40,
+                                               stamped_by='the run that built the arrays'))
         log.write_text('  logd    1/ 1  COMPLETE\n')
         change(run, 'reps', status='ok', attempts=1, log=str(log))
         return SimpleNamespace(returncode=0)
     monkeypatch.setattr(K.subprocess, 'run', stub)
-    monkeypatch.setitem(sys.modules, 'precompute_reps', SimpleNamespace(
-        wanted_reps=lambda *a, **kw: ['view', 'raw'], built_on_load=lambda *a: ['raw'],
-        _rep_cache_name=lambda ds: ds))
-    monkeypatch.setitem(sys.modules, 'experiments.noise.noise_helpers', SimpleNamespace(REP_LIST_FROM={}))
+    monkeypatch.setattr(representation_cache, 'required_views', lambda task: ['view'])
     args = ['reps', '--run', str(run), '--box', '2']
     assert K.main(args) == 0
     assert K.main(args) == 0
@@ -200,12 +201,13 @@ def test_screen_failure_is_not_restarted(run, monkeypatch):
 
 @pytest.mark.parametrize('paper3', [True, False])
 def test_smoke_builder_cache_and_fold_contract(run, monkeypatch, paper3):
+    import numpy as np
     new = run.parent / 'isolated'
     shared = run.parent / 'shared'
     task = shared / 'rep_cache/logd'
     put(task / '_identity.json', dict(n_rows=3, sha1='1' * 40,
                                       stamped_by='the run that built the arrays'))
-    (task / 'view.npy').write_bytes(b'synthetic')
+    np.save(task / 'view.npy', np.ones((3, 1)))
     put(shared / 'result_db/unrelated.db', {})
     st = L.read_settings(run)
     st.pop('worker_smoke')

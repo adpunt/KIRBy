@@ -134,10 +134,10 @@ def similarity_tier(name):
 
 
 def verify_search_scores(settings, name, step, key):
-    """Inspect the clean search in place, without schema updates or blueprint loading."""
+    """Check the scores in place and return any required restriction on views."""
     from experiments._shared import DISTANCE_BUDGETS, FULL_BUDGETS
     from experiments.dataset_policy import similarity_objective_undefined
-    from kirby.find_best_hybrid import _objective_metric_name
+    from kirby.find_best_hybrid import _objective_metric_name, _rep_pool_key
     from experiments.decided_grid import decided_models
     from experiments.reduced_search import clean_tier
     from experiments.reduction_record import source_path
@@ -155,6 +155,16 @@ def verify_search_scores(settings, name, step, key):
     if path.is_symlink() or path.parent.is_symlink():
         raise ValueError(f'Cannot verify a linked result database at {path}')
     before = _search_stamp(path)
+    saved, filters = None, {}
+    if step in P.ACTIVE_SEARCH_STEPS:
+        from experiments.papers import search_inputs
+        saved, marker = search_inputs._saved(settings, name, step[len('search_'):], int(match[1]))
+        if not saved:
+            raise ValueError(f'Missing search inputs at {marker}')
+        if step == f'search_{P.REPS_EXCLUDED_SEARCH}':
+            # The standalone and pretraining searches can share a namespace.
+            # Use the same identity as saved_search.read_search in all three checks.
+            filters['rep_pool'] = _rep_pool_key([(k, (w,)) for k, w in saved['widths'].items()])
     task = P.dataset_info(name)[1]
     metric = require(name).metric
     general = clean_tier(name)
@@ -181,7 +191,9 @@ def verify_search_scores(settings, name, step, key):
         for title, tier, objective, metric_name, names, budgets in searches:
             expected = {(model, int(b)) for model in names for b in budgets}
             seen = set()
+            inner_counts = set()
             identity = None
+            other_views = None
             records = db.execute(
                 "SELECT model, budget, score_mean, fold_scores_json, n_folds, rep_pool, "
                 "labels_hash, groups_hash, cv_splitter_id, rep_factories_id FROM results "
@@ -190,6 +202,9 @@ def verify_search_scores(settings, name, step, key):
                 "AND input_kind='V' AND tune=''",
                 (tier, objective, task, metric_name))
             for model, budget, score, scores, *signature in records:
+                if filters and signature[1] != filters['rep_pool']:
+                    other_views = signature[1]
+                    continue
                 pair = (None if objective == 'similarity' else model), int(budget)
                 if pair not in expected or score is None or not math.isfinite(score):
                     continue
@@ -202,34 +217,38 @@ def verify_search_scores(settings, name, step, key):
                     representations = dict(ast.literal_eval(identity[1]))
                     if not representations:
                         raise ValueError(f'Missing representation names in {path}')
-                    recorded.append((title, representations, tuple(map(str, identity[2:4]))))
-                    if step == f'search_{P.REPS_EXCLUDED_SEARCH}':
-                        unexpected = sorted(set(P.REPS_EXCLUDED_REPS).intersection(representations))
-                        if unexpected:
-                            raise ValueError(f'Excluded representations {unexpected} in {path}')
+                    recorded.append((title, representations, tuple(map(str, identity[2:4])),
+                                     inner_counts))
                 elif identity != signature:
                     raise ValueError(f'Mixed labels, groups, folds or representations in {path}')
-                if pair in seen:
+                if pair in seen and step != f'search_{P.REPS_EXCLUDED_SEARCH}':
                     continue
                 values = json.loads(scores or '[]')
                 if (isinstance(values, list) and 2 <= len(values) <= int(identity[0]) and
                         all(type(v) in (float, int) and math.isfinite(v) for v in values)):
                     seen.add(pair)
+                    inner_counts.add(len(values))
             if not seen or expected - seen:
                 missing = (sorted(b for _, b in expected - seen) if objective == 'similarity'
                            else sorted(expected - seen))
+                detail = ''
+                if not seen and other_views:
+                    other = dict(ast.literal_eval(other_views))
+                    excluded = sorted(set(P.REPS_EXCLUDED_REPS).intersection(other))
+                    if excluded:
+                        detail = f'. Excluded representations {excluded} belong to another search'
                 raise ValueError(f'Missing {title} search scores at budgets in features '
-                                 f'{missing} with {metric_name} in {path}')
-    if step in P.ACTIVE_SEARCH_STEPS:
-        from experiments.papers import search_inputs
-        saved, marker = search_inputs._saved(settings, name, step[len('search_'):], int(match[1]))
-        if not saved:
-            raise ValueError(f'Missing search inputs at {marker}')
-        for title, widths, hashes in recorded:
+                                 f'{missing} with {metric_name} in {path}{detail}')
+    if saved is not None:
+        for title, widths, hashes, inner_counts in recorded:
             if widths != saved['widths'] or hashes != (saved['labels_hash'], saved['groups_hash']):
                 raise ValueError(f'{title} scores disagree with the saved search inputs at {marker}')
+            if inner_counts != {saved['inner_folds']}:
+                raise ValueError(f"{title} scores cover {sorted(inner_counts)} inner folds. "
+                                 f"Expected {saved['inner_folds']} inner folds from {marker}")
     if _search_stamp(path) != before:
         raise ValueError('Search changed during verification')
+    return filters
 
 
 def complete_general(settings, task, step, key):
@@ -255,9 +274,9 @@ def complete_general(settings, task, step, key):
     if any(p.is_symlink() for p in (path, path.parent, path.parent.parent)):
         raise ValueError(f'Linked search database at {path}')
     revision = _search_stamp(path)
-    verify_search_scores(settings, task, step, key)
+    filters = verify_search_scores(settings, task, step, key)
     grid = standard_grid(task)
-    source = standard_search(path, task, grid, verify_only=True)
+    source = standard_search(path, task, grid, verify_only=True, filters=filters)
     task_spec = require(task)
     expected = dict(task_type=task_spec.task_type, metric=task_spec.metric, seed='42',
                     n_folds=str(DEFAULT_N_FOLDS), input_kind='V', cv_splitter_id='',
@@ -281,7 +300,11 @@ def complete_general(settings, task, step, key):
         query = ("SELECT model, score_mean, budget, allocation_method, importance_method, "
                  "length(blueprint), fold_scores_json FROM results WHERE tier=? "
                  "AND objective='predictive' AND rep_subset='all' AND aug_strategy='none' AND tune=''")
-        for model, value, budget, allocation, importance, size, scores in db.execute(query, (clean_tier(task),)):
+        params = [clean_tier(task)]
+        if filters:
+            query += " AND rep_pool=?"
+            params.append(filters['rep_pool'])
+        for model, value, budget, allocation, importance, size, scores in db.execute(query, params):
             if not size:
                 raise ValueError(f'Missing {model} blueprint')
             values = json.loads(scores)
@@ -362,6 +385,18 @@ def _verify_plan(current, tasks, settings, errors):
                 errors.append(f"{name} {step} unexpected {_count(len(extra), 'unit')} including {', '.join(extra[:5])}")
 
 
+def checked_result(current, name, step, key):
+    """Read the exact result accepted by the audit before reporting scores."""
+    path = P.result_file(current.root, step, name, key)
+    before = _stamp(path)
+    result = current.read_result(path, name, step, key)
+    if result.get('result_status') not in (None, 'ok') or result.get('skipped'):
+        raise ValueError('Saved result disagrees with ledger status ok')
+    if before != _stamp(path):
+        raise ValueError('Result changed during verification')
+    return result
+
+
 def _verify_unit(current, name, step, key):
     if step == f'search_{P.REPS_EXCLUDED_SEARCH}':
         from experiments.papers.pretraining_ready import inspect_fold
@@ -379,13 +414,7 @@ def _verify_unit(current, name, step, key):
             pruned_winners.bound_inputs(current.root, current.settings(False), name, fold)
             pruned_winners.load(current.root, current.settings(False), name, fold, verify=True)
     elif step in P.RESULT_STEPS:
-        path = P.result_file(current.root, step, name, key)
-        before = _stamp(path)
-        result = current.read_result(path, name, step, key)
-        if result.get('result_status') not in (None, 'ok') or result.get('skipped'):
-            raise ValueError('Saved result disagrees with ledger status ok')
-        if before != _stamp(path):
-            raise ValueError('Result changed during verification')
+        checked_result(current, name, step, key)
     else:
         return False
     return True

@@ -1,0 +1,374 @@
+"""Synthetic one-unit checks. Never start a worker or query Slurm."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent / 'slurm_scripts'))
+import papers_smoke as smoke
+from experiments.papers import full_check, ledger, plan, search_inputs
+
+
+def write(path, data):
+    path.write_text(json.dumps(data))
+
+
+def change(root, **fields):
+    path = root / 'ledger.json'
+    state = json.loads(path.read_text())
+    row = state['rows']['logd']
+    for key, value in fields.items():
+        if key == 'reps':
+            row['stages'][0]['units']['reps'].update(value)
+        elif key == 'finished':
+            if value == 'reps':
+                from _papers_search_fixture import write_views
+                write_views(ledger.read_settings(root), 'logd')
+            stage = next(s for s in row['stages'] if s['name'] == value)
+            stage['status'] = 'done'
+            for work in stage['units'].values():
+                work.update(status='ok', rc=0)
+        else:
+            row[key] = value
+    write(path, state)
+
+
+@pytest.fixture
+def root(tmp_path, monkeypatch):
+    path = tmp_path / 'smoke'
+    monkeypatch.setattr(ledger, 'CURRENT_PAPERS_FILE', tmp_path / 'CURRENT_PAPERS')
+    monkeypatch.delenv('KW_RUNNER_CMD', raising=False)
+    monkeypatch.setattr(plan, 'model_hold', lambda ds: None)
+    monkeypatch.setattr(plan, '_registered_models', lambda ds: ['dnn'])
+    monkeypatch.setattr(search_inputs, 'resume_hold', lambda *args: None)
+    monkeypatch.setattr(smoke.checks, 'verify_cached', lambda *args: None)
+    monkeypatch.setattr(smoke.checks, 'worker_call', lambda *args: pytest.fail('Unexpected worker'))
+    settings = ledger.default_settings(path / 'cache', None)
+    settings.update(worker_smoke=True)
+    settings['open'].update(search_fast=True, search_pruned=True, full_check=True)
+    ledger._smoke_caches(settings, path, ['logd'], plan.SEARCHES)
+    write(path / ledger.SETTINGS_NAME, settings)
+    stages = [plan.OP._stage('reps', ['reps'])]
+    stages.extend(plan.OP._stage(step, [f'search_f{i}' for i in range(5)])
+                  for step in plan.ACTIVE_SEARCH_STEPS)
+    stages.append(plan.OP._stage('full_check', plan.full_check_units('logd', 5)))
+    row = dict(kind='dataset', dataset='logd', mem='small', claim=None, stages=stages)
+    write(path / 'ledger.json', dict(kind='papers', root=str(path), rows={'logd': row}))
+    return path
+
+
+def request(root, step='reps', unit='reps', seconds=600, mem=64):
+    return smoke.preflight(root, 'logd', step, unit, seconds, mem)
+
+
+def test_all_paper3_tasks_use_the_same_isolated_fold_zero_plan(tmp_path, monkeypatch):
+    source = tmp_path / 'source'
+    source.mkdir()
+    pointer = tmp_path / 'CURRENT_PAPERS'
+    monkeypatch.setattr(ledger, 'CURRENT_PAPERS_FILE', pointer)
+    pointer.write_text(str(source))
+    cfg = ledger.default_settings(source / 'cache', None)
+    cfg['experiments_search'] = 'pruned'
+    write(source / ledger.SETTINGS_NAME, cfg)
+    root = tmp_path / 'paper3'
+    ledger.make_smoke(source, root)
+    before = {p: p.read_bytes() for p in (pointer, source / ledger.SETTINGS_NAME,
+                                          root / 'ledger.json', root / ledger.SETTINGS_NAME)}
+    current = ledger.check_paper3_smoke(root)
+    tasks = {name for name, row in current.state['rows'].items() if row['kind'] == 'dataset'}
+    assert tasks == set(plan.PAPER3_DATASETS) and len(tasks) == 30
+    assert all('cross:' + name in current.state['rows'] for name in plan.MOLECULEACE_CHECKS)
+    for task in tasks:
+        steps = {s['name']: s for s in current.row(task)['stages']}
+        assert steps.keys() == {'reps', 'search_pruned', 'paper3'}
+        assert steps['search_pruned']['units'].keys() == {'search_f0'}
+        assert all(u['status'] == 'pending' and not u['attempts']
+                   for step in steps.values() for u in step['units'].values())
+    assert {p: p.read_bytes() for p in before} == before
+
+
+def test_preflight_reads_only_and_matches_worker_wall(root):
+    def files():
+        return {p: p.read_bytes() if p.is_file() else None for p in root.rglob('*')}
+    before = files()
+    assert request(root) == 600
+    with pytest.raises(ValueError, match='representations'):
+        request(root, 'search_pruned', 'search_f0')
+    assert files() == before
+    change(root, finished='reps')
+    state = json.loads((root / 'ledger.json').read_text())
+    stage = next(s for s in state['rows']['logd']['stages'] if s['name'] == 'search_pruned')
+    stage['units']['search_f1'].update(status='ok', seconds=1000)
+    write(root / 'ledger.json', state)
+    assert request(root, 'search_pruned', 'search_f0') == 1200
+    assert request(root, 'search_fast', 'search_f0') == 600
+    with pytest.raises(ValueError, match='not open'):
+        request(root, 'search_reps_excluded', 'search_f0')
+
+
+def test_comparison_requires_verified_source_and_representations(root, monkeypatch):
+    change(root, finished='reps')
+    with pytest.raises(ValueError, match='standard pruned'):
+        request(root, 'full_check', 'full__dnn__f0')
+    change(root, finished='search_pruned')
+    monkeypatch.setattr(full_check, 'hold', lambda *args: 'Stale source')
+    with pytest.raises(ValueError, match='Stale source'):
+        request(root, 'full_check', 'full__dnn__f0')
+    monkeypatch.setattr(full_check, 'hold', lambda *args: None)
+    assert request(root, 'full_check', 'full__dnn__f0') == 600
+    change(root, reps={'status': 'failed'})
+    with pytest.raises(ValueError, match='Representation check'):
+        request(root, 'full_check', 'full__dnn__f0')
+
+
+@pytest.mark.parametrize('issue', ['live', 'production', 'paper3', 'malformed', 'settings',
+                                   'output', 'cache', 'views', 'report', 'runner'])
+def test_isolation(root, issue, monkeypatch):
+    settings = ledger.read_settings(root)
+    if issue == 'live':
+        ledger.CURRENT_PAPERS_FILE.write_text(str(root))
+    elif issue == 'production':
+        settings.pop('worker_smoke')
+    elif issue == 'paper3':
+        settings['paper3_smoke'] = True
+    elif issue == 'malformed':
+        settings.pop('open')
+    elif issue == 'settings':
+        settings['searches']['pruned']['pruning'] = None
+    elif issue == 'output':
+        (root / 'cache_fast/result_db').symlink_to(root / 'cache')
+    elif issue == 'cache':
+        settings['cache_dir'] = str(root.parent)
+    elif issue == 'views':
+        link = root / 'cache_fast/rep_cache'
+        link.rename(link.with_name('prior'))
+        link.symlink_to(root / 'cache')
+    elif issue == 'report':
+        (root / 'seen_reps.jsonl').symlink_to(root.parent / 'other')
+    elif issue == 'runner':
+        monkeypatch.setenv('KW_RUNNER_CMD', 'stub')
+    write(root / ledger.SETTINGS_NAME, settings)
+    with pytest.raises(ValueError):
+        request(root)
+
+
+@pytest.mark.parametrize('status', ['running', 'failed', 'skipped', 'ok', 'unknown'])
+def test_no_reclaim_or_automatic_retry(root, status):
+    change(root, reps={'status': status})
+    with pytest.raises(ValueError, match='unattempted|claimed'):
+        request(root)
+
+
+def test_exact_selection_and_memory(root):
+    for step, unit in [('search_full', 'search_f0'), ('paper3', 'n43'), ('reps', ''),
+                       ('search_pruned', 'search_f5'), ('full_check', 'full__other__f0')]:
+        with pytest.raises(ValueError):
+            request(root, step, unit)
+    for value in (None, 0, -1, True, float('nan'), float('inf')):
+        with pytest.raises(ValueError):
+            request(root, seconds=value)
+        with pytest.raises(ValueError):
+            request(root, mem=value)
+    change(root, mem='big')
+    with pytest.raises(ValueError, match='64 GB'):
+        request(root)
+    assert request(root, mem=128) == 600
+    change(root, claim={'job': 'another'})
+    with pytest.raises(ValueError, match='claimed'):
+        request(root, mem=128)
+
+
+def _queue(root, monkeypatch, *, pending=False, fail=None, before_submit=None):
+    import queue_ledgers as queue
+    from datetime import datetime
+
+    calls = []
+    def jobs():
+        if pending and calls:
+            name = next(arg.partition('=')[2] for arg in calls[0] if arg.startswith('--job-name='))
+            return [dict(name=name, id='234', cluster='htc')]
+        return []
+
+    def fake_run(cmd, *, env):
+        assert cmd[0] == 'sbatch'
+        assert ('--exclude=htc-g011' in cmd) == ('--clusters=htc' in cmd)
+        assert not any(x.startswith(('--nodelist', '-w')) for x in cmd)
+        assert not any(x.startswith('--account') for x in cmd)
+        assert env['KIRBY_REPO'] == str(queue.REPO)
+        assert not any(k.startswith(('KW_', 'SBATCH_')) for k in env)
+        assert 'KIRBY_PAPERS_RUN' not in env
+        calls.append(cmd)
+        if cmd[1] == fail:
+            return 1, 'invalid request'
+        if cmd[1] == '--test-only':
+            if before_submit:
+                before_submit()
+            return 0, 'Job 1 to start at 2026-12-17T03:10:30'
+        return 0, '234;htc' if '--clusters=htc' in cmd else '234;arc'
+
+    # The earliest verified wall is too short. Of the two good options, HTC
+    # starts first even though ARC appears first in the returned list.
+    def options(*, wall):
+        return [dict(cluster=cluster, partition=part, wall=duration,
+                     start=datetime(2026, 12, 17, hour) if hour else None)
+                for cluster, part, duration, hour in [
+                    ('arc', 'medium', '23:59:00', 8), ('arc', 'short', '00:14:59', 1),
+                    ('htc', 'short', '00:59:00', 3), ('htc', 'long', '47:59:00', None)]
+                if wall is None or wall == duration]
+
+    monkeypatch.setattr(queue, 'run', fake_run)
+    monkeypatch.setattr(queue, 'my_jobs', jobs)
+    monkeypatch.setattr(queue, 'probe', options)
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', 'unrelated')
+    monkeypatch.setenv('SBATCH_PARTITION', 'unrelated')
+    monkeypatch.setenv('KW_SLEEP', '3600')
+    args = ['smoke', '--run', str(root), '--dataset', 'logd', '--step', 'reps',
+            '--unit', 'reps', '--timeout', '600']
+    return queue, args, calls
+
+
+def test_batch_preview_and_submit_use_verified_job_and_earliest_wall(root, monkeypatch, capsys):
+    queue, args, calls = _queue(root, monkeypatch)
+    before = (root / 'ledger.json').read_bytes()
+    queue.main(args)
+    assert len(calls) == 1 and calls[0][1] == '--test-only'
+    out = capsys.readouterr().out
+    assert 'Preview only' in out and 'htc short' in out
+    queue.main([*args, '--submit'])
+    assert 'Submitted 234;htc' in capsys.readouterr().out
+    assert len(calls) == 3 and calls[1] == calls[0]
+    assert calls[2][1] == '--parsable' and calls[2][2:] == calls[0][2:]
+    assert '--time=00:59:00' in calls[2] and '--clusters=htc' in calls[2]
+    assert calls[2][-6].endswith('/papers_smoke.sh')
+    assert calls[2][-5:] == [str(root), 'logd', 'reps', 'reps', '600']
+    assert before == (root / 'ledger.json').read_bytes()
+
+
+def test_isolated_arc_check_omits_the_htc_node(root, monkeypatch):
+    queue, args, calls = _queue(root, monkeypatch)
+    queue.main([*args, '--time', '23:59:00', '--submit'])
+    assert len(calls) == 2 and calls[0][2:] == calls[1][2:]
+    assert all('--clusters=arc' in cmd and '--exclude=htc-g011' not in cmd for cmd in calls)
+
+
+def test_pending_check_blocks_a_second_fold_on_the_same_task(root, monkeypatch):
+    change(root, finished='reps')
+    queue, args, calls = _queue(root, monkeypatch, pending=True)
+    args[args.index('--step') + 1] = 'search_pruned'
+    args[args.index('--unit') + 1] = 'search_f0'
+    queue.main(args)
+    args[args.index('--unit') + 1] = 'search_f1'
+    with pytest.raises(SystemExit, match='Already queued'):
+        queue.main([*args, '--submit'])
+    assert len(calls) == 1 and calls[0][1] == '--test-only'
+
+
+def test_explicit_retry_checks_one_timeout_and_rechecks_output(root, monkeypatch):
+    monkeypatch.setenv('SLURM_JOB_ID', 'synthetic')
+    monkeypatch.setenv('SLURM_MEM_PER_NODE', '65536')
+    change(root, finished='reps')
+    state = json.loads((root / 'ledger.json').read_text())
+    step = next(s for s in state['rows']['logd']['stages'] if s['name'] == 'search_pruned')
+    work = step['units']['search_f0']
+    work.update(status='failed', attempts=1, rc=124, seconds=600)
+    step['status'] = 'running'
+    write(root / 'ledger.json', state)
+    args = ['searches', '--run', str(root), '--dataset', 'logd', '--search', 'pruned',
+            '--unit', 'search_f0', '--unit-timeout', '900']
+    calls = []
+
+    def worker(run, program, job, seconds, log):
+        calls.append((job, seconds))
+        assert work['attempts'] == 1 and work['rc'] == 124
+        work.update(status='ok', attempts=2, rc=0)
+        write(root / 'ledger.json', state)
+        return 0
+
+    monkeypatch.setattr(smoke.checks, 'worker_call', worker)
+    assert smoke.checks.main(args) == 1
+    monkeypatch.setattr(smoke, 'remaining_wall_s', lambda: 900)
+    assert smoke.checks.main([*args, '--retry-timeout']) == 1
+    assert not calls
+    monkeypatch.setattr(smoke, 'remaining_wall_s', lambda: 901)
+    assert smoke.checks.main([*args, '--retry-timeout']) == 0
+    assert smoke.checks.main(args) == 0
+    assert calls == [(('logd', 'search_pruned', 'search_f0'), 900)]
+    assert step['units']['search_f1']['attempts'] == 0
+
+
+@pytest.mark.parametrize('status, attempts, rc', [
+    ('pending', 0, None), ('failed', 1, 1), ('failed', 2, 124), ('running', 1, None)])
+def test_timeout_retry_refuses_other_work(root, status, attempts, rc):
+    change(root, finished='reps')
+    state = json.loads((root / 'ledger.json').read_text())
+    step = next(s for s in state['rows']['logd']['stages'] if s['name'] == 'search_pruned')
+    step['units']['search_f0'].update(status=status, attempts=attempts, rc=rc)
+    write(root / 'ledger.json', state)
+    with pytest.raises(ValueError, match='timeout|claimed'):
+        smoke.preflight(root, 'logd', 'search_pruned', 'search_f0', 900, 64, retry_timeout=True)
+
+
+@pytest.mark.parametrize('case', ['duplicate', 'live', 'started', 'short', 'estimate', 'rejected'])
+def test_smoke_refuses_repeated_changed_or_unverified_checks(root, monkeypatch, case):
+    def update():
+        if case == 'started':
+            change(root, claim={'job': 'abc'})
+
+    queue, args, calls = _queue(root, monkeypatch, pending=case == 'duplicate', before_submit=update,
+                               fail={'estimate': '--test-only', 'rejected': '--parsable'}.get(case))
+    if case == 'live':
+        ledger.CURRENT_PAPERS_FILE.write_text(str(root))
+    if case == 'short':
+        args.extend(['--time', '00:14:59'])
+    with pytest.raises(SystemExit) as error:
+        queue.main([*args, '--submit'])
+    assert ('Nothing submitted' in str(error.value) or 'rejected' in str(error.value))
+    assert sum(c[1] == '--parsable' for c in calls) == int(case == 'rejected')
+    if case in ('live', 'short'):
+        assert calls == []
+
+
+def test_dispatch_rechecks_allocation_and_passes_one_exact_unit(root, monkeypatch):
+    calls = []
+    monkeypatch.setattr(smoke.checks, 'main', lambda args: calls.append(args) or 1)
+    change(root, finished='reps')
+    args = [str(root), 'logd', 'search_pruned', 'search_f0', '600']
+    monkeypatch.delenv('SLURM_JOB_ID', raising=False)
+    with pytest.raises(SystemExit):
+        smoke.main(args)
+    monkeypatch.setenv('SLURM_JOB_ID', 'synthetic')
+    monkeypatch.setenv('SLURM_MEM_PER_NODE', '65536')
+    for remaining in (None, 600):
+        monkeypatch.setattr(smoke, 'remaining_wall_s', lambda: remaining)
+        with pytest.raises(SystemExit):
+            smoke.main(args)
+    assert not calls
+    monkeypatch.setattr(smoke, 'remaining_wall_s', lambda: 900)
+    assert smoke.main(args) == 1
+    assert calls == [['searches', '--search', 'pruned', '--run', str(root),
+                      '--dataset', 'logd', '--unit', 'search_f0', '--unit-timeout', '600.0']]
+    change(root, claim={'job': 'another'})
+    with pytest.raises(SystemExit):
+        smoke.main(args)
+    assert len(calls) == 1
+
+
+def test_batch_shell_clears_overrides_and_keeps_the_exact_request(tmp_path):
+    script = Path(smoke.__file__).with_suffix('.sh')
+    (tmp_path / 'setup.sh').write_text(
+        '[[ "$KIRBY_LEDGER_MANAGED" == 1 && "$KIRBY_SKIP_INSTALLS" == 1 ]] || return 1\n'
+        '[[ -z "${KIRBY_SEARCH_BUDGETS:-}${KW_RUNNER_CMD:-}" ]] || return 1\n'
+        'git() { echo synthetic-commit; }\n')
+    fake = tmp_path / 'python'
+    fake.write_text('#!/bin/bash\nprintf "%s\\n" "$KIRBY_PAPERS_RUN" "$@"\n')
+    fake.chmod(0o755)
+    env = dict(PATH=f'{tmp_path}:/usr/bin:/bin', KIRBY_REPO=str(tmp_path),
+               KW_RUNNER_CMD='fake', KIRBY_SEARCH_BUDGETS='stale', SLURM_JOB_ID='123')
+    args = [str(tmp_path / 'isolated folder'), 'logd', 'reps', 'reps', '600']
+    result = subprocess.run(['bash', str(script), *args], env=env, cwd=tmp_path,
+                            capture_output=True, check=True, text=True)
+    assert 'commit synthetic-commit' in result.stdout
+    assert result.stdout.splitlines()[-8:] == [
+        args[0], '-u', 'tests/slurm_scripts/papers_smoke.py', *args]

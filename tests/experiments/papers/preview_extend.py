@@ -1,6 +1,7 @@
 """Show changes from extend using a private copy of the saved ledger in memory."""
 from collections import Counter
 from copy import deepcopy
+import json
 
 from experiments.papers import ledger, plan
 
@@ -13,6 +14,50 @@ def _units(state):
 
 def _counts(keys):
     return Counter(step for _, step, _ in keys)
+
+
+def _paper3(current):
+    """Show settings hidden by the closed gate without assuming any search has finished."""
+    rows = current.state['rows']
+    tasks = set(plan.PAPER3_DATASETS).intersection(rows)
+    if not tasks:
+        return
+
+    def units(k, step):
+        return (current.stage_of(rows[k], step) or {}).get('units', {})
+
+    main = sum(len(units(k, 'search_pruned')) for k in tasks)
+    checks = set(plan.CHECKPOINT).intersection(tasks)
+    review = sum(key in units(k, 'paper3') for k in checks
+                 for key in plan._paper3_noise_units(k, plan.PAPER3_FULL_GRID_NOISE))
+    selected = current.settings(False).get('experiments_search') or 'unset'
+    yield (f'Paper 3 | {len(tasks)} of {len(plan.PAPER3_DATASETS)} prediction tasks | '
+           f'{main} main pruned folds | experiments_search {selected}')
+    yield (f'Fold 0 review | {review} standard noise units planned on '
+           f'{len(checks)} of {len(plan.CHECKPOINT)} representative prediction tasks')
+    models = [k for k in sorted(tasks) if plan.model_hold(k)]
+    if models:
+        yield 'Paper 3 model checks required | ' + ', '.join(models)
+    reasons = Counter()
+    for name, row in rows.items():
+        if name not in tasks and row.get('dataset') not in plan.COMPARISONS:
+            continue
+        step = current.stage_of(row, 'paper3')
+        if step is None:
+            continue
+        for key, unit in step['units'].items():
+            if unit['status'] != 'pending' or key.startswith('n44_variant_cleanups__'):
+                continue
+            try:
+                why = current.unit_hold_reason(row, step, key, clean_checked=True)
+            except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+                why = f'Check Paper 3 settings. {exc}'
+            if why:
+                reasons[why] += 1
+    if reasons:
+        yield 'Paper 3 settings before search and dependency checks | first hold per pending unit'
+        for why, count in reasons.most_common():
+            yield f"  {count} {'unit' if count == 1 else 'units'} | {why}"
 
 
 def project(current, names=None):
@@ -64,4 +109,15 @@ def preview(root, names=None):
                  f"{searches['running']} running claims with their attempt counts.")
     lines.append('No saved search was approved for reuse. Check claims with audit --jobs.')
     lines.append('Missing settings to add | ' + (', '.join(additions) or 'none'))
+    settings = future.settings(False)
+    for step in plan.GATED_STEPS:
+        value = settings['open'].get(step)
+        gate = 'open' if value is True else 'closed' if value is False else 'invalid'
+        lines.append(f'{step} | {gate} after extension')
+    lines.extend(_paper3(future))
+    pt = settings['pretraining']
+    selected = {k: pt.get(k) for k in ('standardize_features', 'further_training',
+                                       'molecule_lists', 'losses')}
+    lines.append('Pretraining settings after extension | ' + json.dumps(selected, sort_keys=True))
+    lines.append('Pretraining search cache | ' + ledger.search_cache(settings, plan.REPS_EXCLUDED_SEARCH))
     return '\n'.join(lines)

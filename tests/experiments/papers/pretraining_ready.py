@@ -11,6 +11,15 @@ ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, 
           OverflowError, sqlite3.Error)
 
 
+def _input_revision(marker):
+    from experiments.papers import audit, pretraining_artifacts
+
+    stamp = audit._stamp(marker)
+    if stamp[2] > 2 ** 20:
+        raise ValueError(f'Unexpected search input file size at {marker}')
+    return stamp, pretraining_artifacts.fingerprint(json.loads(marker.read_text()))
+
+
 @lru_cache(maxsize=128)
 def _inspect(path, task, fold, search_settings, revision, marker, input_revision):
     """Only small summaries survive between objectives. Never load a pickled blueprint."""
@@ -21,14 +30,16 @@ def _inspect(path, task, fold, search_settings, revision, marker, input_revision
         choices, names = audit.complete_general(settings, task, STEP, plan.SEARCH_UNIT.format(fold=fold))
         if 'dnn' not in choices:
             raise ValueError('Missing DNN blueprint')
-        if audit._search_stamp(path) != revision or audit._stamp(marker) != input_revision:
+        # complete_general checked the record against the scores. Bind every
+        # view, including the held-out molecules, to the same file revision.
+        if audit._search_stamp(path) != revision or _input_revision(marker) != input_revision:
             raise ValueError('Search changed during verification')
-        return None, choices['dnn'], names
+        return None, choices['dnn'], names, input_revision[1]
     except ERRORS as exc:
-        return str(exc), None, None
+        return str(exc), None, None, None
 
 
-def inspect_fold(settings, task, fold):
+def inspect_fold(settings, task, fold, *, with_digest=False):
     from experiments.papers import audit, ledger, search_inputs
     from experiments.reduction_record import source_path
 
@@ -44,11 +55,11 @@ def inspect_fold(settings, task, fold):
     saved = json.dumps({k: settings[k] for k in ('cache_dir', 'n_outer_folds', 'aug_conditions',
                                                 'searches')}, sort_keys=True)
     _, marker = search_inputs._paths(settings, task, plan.REPS_EXCLUDED_SEARCH, fold)
-    why, choices, names = _inspect(path, task, fold, saved, audit._search_stamp(path),
-                                  marker, audit._stamp(marker))
+    why, choices, names, digest = _inspect(path, task, fold, saved, audit._search_stamp(path),
+                                          marker, _input_revision(marker))
     if why is not None:
         raise ValueError(why)
-    return choices, names
+    return (choices, names, digest) if with_digest else (choices, names)
 
 
 def hold(current, row, objective, fold, *, result=None):
@@ -61,8 +72,12 @@ def hold(current, row, objective, fold, *, result=None):
     if not current.searches_ready(row, plan.PRETRAINING_STEP):
         return f'Waiting for all 5 {STEP} folds on {task}'
     try:
-        choices, names = inspect_fold(settings, task, fold)
-        if result is not None:
+        if result is None:
+            inspect_fold(settings, task, fold)
+        else:
+            choices, names, digest = inspect_fold(settings, task, fold, with_digest=True)
+            if result.get('search_inputs_sha256') != digest:
+                raise ValueError('Stored pretraining search inputs differ from the current fold')
             choice = tuple(result[k] for k in ('blueprint_score_mean', 'blueprint_budget',
                                                'blueprint_allocation', 'blueprint_importance'))
             if (choice not in choices or set(result['blueprint_reps']) != names
@@ -120,15 +135,75 @@ def _missing(pt):
         value = pt.get(name)
         if isinstance(fields, dict):
             for field in fields:
-                if not isinstance(value, dict) or not value.get(field):
+                if not isinstance(value, dict) or value.get(field) in (None, ''):
                     yield f'{name}.{field}'
         elif value is None:
             yield name
 
 
+def _score_lines(data):
+    """Show the matched comparisons once per rate, with no choice between rates."""
+    from experiments.papers import pretraining_inputs as inputs
+
+    fractions = inputs.FRACTIONS
+    entries = [data['per_fraction'][f'{f:g}'] for f in fractions]
+    metric = data['metric']
+    yield (f"{data['dataset']} | fold {data['fold']} | {data['objective']} | {metric} | "
+           f"{data['n_features']} features | {data['n_heldout']} held-out molecules | "
+           f"{data['seconds'] / 3600:.4g} hours in this attempt")
+    if data['objective'] == 'rdkit_descriptors':
+        yield (f"Descriptor pretraining used {data['n_pretraining_molecules']:,} ChEMBL and ZINC15 molecules. "
+               "ChemBERTa used 77,000,000 PubChem molecules. "
+               "The comparison cannot separate the effects of source, molecule count and objective.")
+    if data['objective'] == 'chembl_activity':
+        scores = [f"{f:.0%} hidden {entry['no_further_training']['heldout_score']} {metric}"
+                  for f, entry in zip(fractions, entries)]
+        yield 'Before fine-tuning | ' + ' | '.join(scores)
+    for rate in inputs.FINE_TUNING_RATES:
+        key = f'{rate:g}'
+        scratch = data['from_scratch_by_learning_rate'][key]['heldout_score']
+        scores = [f"{f:.0%} hidden {entry['trained_further_by_learning_rate'][key]['heldout_score']} {metric}"
+                  for f, entry in zip(fractions, entries)]
+        yield (f'Learning rate {key} | from scratch {scratch} {metric} | fine-tuned | '
+               + ' | '.join(scores))
+
+
+def score_report(root, task):
+    """Report completed units on one prediction task. Never fit, claim or choose a rate."""
+    from experiments.papers import audit
+
+    current = audit.Snapshot(root)
+    current.load()
+    st = current.settings()
+    if (current.state.get('kind') != 'papers' or st.get('worker_smoke') or st.get('paper3_smoke')
+            or task not in plan.PRETRAINING_DATASETS or task not in current.state['rows']):
+        raise ValueError('Expected a pretraining prediction task in the Papers run')
+    stage = current.stage_of(current.row(task), plan.PRETRAINING_STEP)
+    expected = plan.pretraining_units(task, 5)
+    if not stage or stage['units'].keys() != set(expected):
+        raise ValueError(f'Check the pretraining plan for {task} before reporting scores')
+    counts = Counter(unit['status'] for unit in stage['units'].values())
+    lines, errors = [], []
+    for key in expected:
+        if stage['units'][key]['status'] != 'ok':
+            continue
+        try:
+            data = audit.checked_result(current, task, plan.PRETRAINING_STEP, key)
+            lines.extend(list(_score_lines(data)))
+        except ERRORS as exc:
+            errors.append(f'{task} {key} | unverified result | {exc}')
+    if current.settings() != st:
+        raise ValueError('Settings changed during the score check')
+    print(f"{task} | {counts['ok'] - len(errors)} of {len(expected)} pretraining units verified | "
+          + ' | '.join(f'{counts[k]} {k}' for k in audit.STATUSES))
+    for line in lines + errors:
+        print(line)
+    return int(bool(errors or counts['failed'] or counts['skipped']))
+
+
 def report(root):
     """Report saved units, dependencies and input checks even when both steps are closed."""
-    from experiments.papers import audit, ledger, pretraining_inputs
+    from experiments.papers import audit, ledger, pretraining_inputs, search_inputs
 
     current = audit.Snapshot(root)
     current.load()
@@ -145,9 +220,9 @@ def report(root):
     if not st.get('worker_smoke') and set(tasks) != set(plan.PRETRAINING_DATASETS):
         problems.append('Missing prediction tasks | ' +
                         ', '.join(sorted(set(plan.PRETRAINING_DATASETS) - set(tasks))))
-    why = ledger.excluded_search_hold(st)
-    if why:
-        problems.append(why)
+    search_error = ledger.excluded_search_hold(st)
+    if search_error:
+        problems.append(search_error)
     for ds, row in rows.items():
         if row['kind'] != 'dataset':
             continue
@@ -162,6 +237,12 @@ def report(root):
                                 f'{len(units.keys() - keys)} unexpected units')
             for key, unit in units.items():
                 totals[name][unit['status']] += 1
+                if (name == STEP and key in keys and not search_error
+                        and unit['status'] in ('pending', 'failed')):
+                    fold = int(plan.SEARCH_UNIT_RE.fullmatch(key)[1])
+                    why = search_inputs.resume_hold(st, ds, plan.REPS_EXCLUDED_SEARCH, fold)
+                    if why:
+                        problems.append(f'{ds} {name} {key} | {why}')
                 if key in keys and unit['status'] == 'ok':
                     try:
                         audit._verify_unit(current, ds, name, key)
@@ -169,6 +250,7 @@ def report(root):
                     except ERRORS as exc:
                         problems.append(f'{ds} {name} {key} | {exc}')
     print(f'Run {root} | {len(tasks)} pretraining prediction tasks')
+    print('Pretraining search cache | ' + ledger.search_cache(st, plan.REPS_EXCLUDED_SEARCH))
     for name, counts in totals.items():
         value = (st.get('open') or {}).get(name)
         gate = 'open' if value is True else 'closed' if value is False else 'missing or invalid gate'
@@ -183,6 +265,21 @@ def report(root):
         print('Missing pretraining settings | ' + ', '.join(missing))
     if pt.get('standardize_features') is not None and pt['standardize_features'] is not True:
         problems.append('pretraining.standardize_features must be true')
+    losses = pt.get('losses')
+    if isinstance(losses, dict):
+        for objective, expected in pretraining_inputs.LOSSES.items():
+            if losses.get(objective) is not None and losses[objective] != expected:
+                problems.append(f'pretraining.losses.{objective} must be {expected}')
+    if pt.get('further_training') is not None:
+        try:
+            training = pt['further_training']
+            pretraining_inputs.check_further_training(training, ledger=True)
+            rates = ' and '.join(f'{v:g}' for v in training['learning_rates'])
+            print(f"Fine-tuning and training from scratch | learning rates {rates} "
+                  f"| {training['batch_size']} samples per batch | patience {training['patience']} epochs "
+                  f"| {training['frozen_layers']} frozen layers")
+        except ERRORS as exc:
+            problems.append(str(exc))
     for code in pretraining_inputs.CORPORA:
         if f'molecule_lists.{code}' in missing:
             continue
@@ -197,6 +294,8 @@ def report(root):
         reason = pretraining_files.hold(pt, objective)
         print(f'{objective} | {reason or "input checks passed"}')
         inputs += int(reason is None)
+    print(f'{verified[STEP]} of {len(tasks) * 5} required search folds verified. '
+          'Each prediction task needs all 5 folds before pretraining.')
     for msg in problems:
         print(msg)
     print('Read only. The report cannot open a step or approve search reuse.')

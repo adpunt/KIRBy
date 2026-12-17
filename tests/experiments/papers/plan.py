@@ -121,7 +121,7 @@ PRETRAINING_UNIT_RE = re.compile(r'^([a-z_]+)__f(\d+)$')
 PRETRAINING_DIR = 'pretraining'
 # The settings of the pretraining step that have no value from her. A unit is
 # held, not failed, while one of them is null (ledger.pretraining_hold).
-PRETRAINING_SETTINGS_UNDECIDED = ('molecule_lists', 'losses', 'further_training')
+PRETRAINING_SETTINGS_UNDECIDED = ('molecule_lists',)
 # What the network is trained to predict while it is pretrained. One unit per
 # outer fold per objective, so all four run (Adelaide, 2026-12-16: all four
 # parallels run; the GraphMVP one is dropped, so there is no fifth).
@@ -621,23 +621,41 @@ def build_rows(datasets=None):
 _GRID_SEEN = {'mtime': None, 'names': frozenset(), 'models': {}}
 
 
+def _model_names(entry):
+    """An empty tuple means no choice. None marks an invalid entry for this task."""
+    if not isinstance(entry, dict) or not isinstance(entry.get('general', {}), dict):
+        return None
+    names = entry.get('general', {}).get('models')
+    if names is None:
+        return ()
+    if (not isinstance(names, list)
+            or any(not isinstance(m, str) or not re.fullmatch('[a-zA-Z0-9_]+', m) for m in names)
+            or len(set(names)) != len(names)):
+        return None
+    return tuple(names)
+
+
 def _registered_models(ds):
-    """Re-read the list when the grid changes, including for an isolated plan preview."""
+    """A task may lack a model choice. An unreadable grid cannot define a plan."""
     import json
     from experiments.decided_grid import GRID_FILE, ROW_ALIASES, _table
     try:
         st = os.stat(GRID_FILE)
-        mt = st.st_ino, st.st_mtime_ns, st.st_size
+        mt = st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size
         if mt != _GRID_SEEN['mtime']:
             data = json.loads(Path(GRID_FILE).read_text())['datasets']
-            _GRID_SEEN['models'] = {key: tuple(entry.get('general', {}).get('models') or ())
-                                   for key, entry in data.items()}
+            if not isinstance(data, dict) or not data:
+                raise ValueError('Expected prediction tasks')
+            _GRID_SEEN['models'] = {key: _model_names(entry) for key, entry in data.items()}
             _GRID_SEEN['names'] = frozenset(data)
             _GRID_SEEN['mtime'] = mt
             _table.cache_clear()
-    except (OSError, KeyError, TypeError, ValueError, AttributeError):
-        return ()
-    return _GRID_SEEN['models'].get(ROW_ALIASES.get(ds, ds), ())
+    except (OSError, KeyError, TypeError, ValueError, RecursionError) as exc:
+        raise ValueError(f'Cannot read model lists from {GRID_FILE}. {exc}') from exc
+    requested = _GRID_SEEN['models'].get(ROW_ALIASES.get(ds, ds), ())
+    if requested is None:
+        raise ValueError(f'Cannot read model lists from {GRID_FILE}. Invalid model list for {ds}')
+    return requested
 
 
 def models_recorded(ds):
@@ -647,9 +665,6 @@ def models_recorded(ds):
 def full_check_units(ds, n):
     """A separate comparison for every registered model on every outer fold."""
     models = _registered_models(ds)
-    if (len(set(models)) != len(models)
-            or any(not isinstance(m, str) or not re.fullmatch('[a-zA-Z0-9_]+', m) for m in models)):
-        raise ValueError(f'Invalid model list for {ds}')
     return [FULL_CHECK_UNIT.format(model=m, fold=i) for i in range(n) for m in models]
 
 
@@ -657,9 +672,12 @@ def model_hold(ds):
     """A worker cannot complete the requested search if an exclusion removes a model."""
     from experiments.dataset_policy import resolve_model_skips
 
-    if not models_recorded(ds):
-        return 'models not recorded in decided_grid.json'
-    requested = _registered_models(ds)
+    try:
+        if not models_recorded(ds):
+            return 'models not recorded in decided_grid.json'
+        requested = _registered_models(ds)
+    except ValueError as exc:
+        return str(exc)
     excluded = sorted(set(resolve_model_skips(ds, 'none')).intersection(requested))
     if excluded:
         return f"{ds} requires {', '.join(excluded)} but the dataset policy excludes the model"

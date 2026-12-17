@@ -245,53 +245,162 @@ def print_comparison(summary, show_all=False):
         print('Showing 15 settings by median with neither molecule seen. Use --all-pairs for all.')
 
 
-def pair_sweep(root, show_all=False):
-    out = Path(root) / 'cliff_pair_sweep'
-    partial = out / 'cliff_classifier_sweep.partial.jsonl'
-    finished = out / 'cliff_classifier_sweep.json'
-    attempts = {}
-    identity = None
-    for got in read_attempts(partial):
-        identity = got.get('_identity', {})
-        key = json.dumps(identity, sort_keys=True)
-        attempts.setdefault(key, {})[got['target']] = got
-    if identity is None:
-        print('No completed target in', partial)
-        print('Saved folds', len(list(out.glob('cliff_classifier_sweep.*.fold*.json'))))
-        return
-    results = attempts[key]
-    names = identity.get('targets', [])
-    scopes = identity.get('axes', {}).get('pair_training_scope', ['per_target'])
-    print_comparison(summarise(results.values()), show_all)
+def _pair_attempt(record):
+    """Keep the same target medians as summarise without retaining every fold."""
+    identity = record['_identity']
+    names = identity['targets']
+    scopes = identity['axes']['pair_training_scope']
+    name = record['target']
+    combined = name == 'pooled'
+    scope = 'pooled' if combined else 'per_target'
+    scores = record['rows']
+    errors = record.get('errors', {})
+    if (not isinstance(name, str) or not isinstance(names, list) or not names
+            or not all(isinstance(n, str) and n for n in names)
+            or len(set(names)) != len(names) or (not combined and name not in names)
+            or not isinstance(scopes, list) or scope not in scopes
+            or record.get('pair_training_scope', scope) != scope
+            or not isinstance(scores, list) or not isinstance(errors, dict)
+            or type(identity.get('smoke', False)) is not bool):
+        raise ValueError('Unexpected target or sweep settings')
+    if identity.get('smoke'):
+        return 'smoke'
+    if combined and any(r['target'] == 'pooled' for r in scores):
+        return 'legacy'
+    folds = set()
+    for r in scores:
+        value = r['matthews_correlation']
+        if (r['target'] not in names or (not combined and r['target'] != name)
+                or r['pair_training_scope'] != scope
+                or r['held_out_group'] not in ('neither_seen', 'one_seen', 'both_seen',
+                                               'held_out_molecules')
+                or type(r['fold']) is not int or r['fold'] not in range(5)
+                or (value is not None and (type(value) not in (float, int) or not -1 <= value <= 1))):
+            raise ValueError('Unexpected score or fold')
+        folds.add(r['fold'])
+    if folds == {0}:
+        return 'fold0'
+    if record.get('refused') and scores:
+        raise ValueError('Refused target with scores')
+    summary = summarise([record])
+    return dict(refused=record.get('refused'), summary=summary, folds=sorted(folds), errors=len(errors),
+                first_error=next(iter(errors.values()), None))
+
+
+def _print_attempt(identity, results, show_all):
+    names = identity['targets']
+    scopes = identity['axes']['pair_training_scope']
+    summary = []
     if 'per_target' in scopes:
         refused = [n for n in names if results.get(n, {}).get('refused')]
-        scored = [n for n in names if results.get(n, {}).get('rows')]
+        scored = [n for n in names if results.get(n, {}).get('summary')]
+        # Each individual target contributes one median per setting.
+        summary = summarise(dict(rows=[dict(r, target=n,
+                                            matthews_correlation=r['matthews_median_target'])
+                                       for r in results[n]['summary']]) for n in scored)
         print(f'{len(scored)} of {len(names)} targets with scores, {len(refused)} refused')
         for name in refused:
             print('REFUSED', name, results[name]['refused'])
         print('No result yet', ', '.join(n for n in names if n not in results) or 'none')
     if 'pooled' in scopes:
         combined = results.get('pooled', {})
+        summary.extend(combined.get('summary', []))
         print('Training across targets', combined.get('refused') or (
-            'scores saved' if combined.get('rows') else 'no scores yet'))
-        if any(r['target'] == 'pooled' for r in combined.get('rows', [])):
-            print('Earlier combined scores have no target names. Rerun the combined fit.')
+            'scores saved' if combined.get('summary') else 'no scores yet'))
+    print_comparison(summary, show_all)
     for name, result in results.items():
-        if result.get('errors'):
-            print(name, len(result['errors']), 'errors', next(iter(result['errors'].values())))
+        if not result['refused'] and len(result['folds']) < 5:
+            print(name, 'recorded folds', result['folds'], 'of 5 expected folds')
+        if result['errors']:
+            print(name, result['errors'], 'errors', result['first_error'])
+
+
+def _pair_files(out, partial):
+    folds = sorted(p.name for p in out.glob('cliff_classifier_sweep.*.fold*.json')
+                   if not p.is_symlink() and p.is_file())
+    print(f'Saved fold files = {len(folds)}. Fold files alone do not verify target scores.')
+    if folds:
+        print('Fold files include', ', '.join(folds[:5]))
+    final = out / 'cliff_classifier_sweep.json'
+    if final.is_symlink() or not final.is_file():
+        print('No regular final report at', final)
+        return
+    size = final.stat().st_size
+    print(f'Final report {final} | {size} bytes | {_age_text(_age(final))}')
+    if not size:
+        print('Empty final report.')
+        return
+    if (not partial.is_symlink() and partial.is_file()
+            and final.stat().st_mtime_ns < partial.stat().st_mtime_ns):
+        print('The partial file is newer than the final report.')
+    # The writer puts session timing before per_target, which repeats every score.
+    # A header cannot establish completion or identify a particular attempt.
+    with final.open('rb') as stream:
+        prefix, separator, _ = stream.read(65536).partition(b'"per_target":')
+    if separator:
+        try:
+            seconds = json.loads(prefix.rstrip().removesuffix(b',') + b'}')['seconds']
+            if type(seconds) in (float, int) and 0 <= seconds < float('inf'):
+                print(f'Final report header lists {seconds} seconds for one session.')
+        except (ValueError, TypeError, KeyError, RecursionError):
+            pass
+    print('Final report scores and completion unverified. Check Slurm for elapsed time.')
+
+
+def pair_sweep(root, show_all=False):
+    out = Path(root) / 'cliff_pair_sweep'
+    partial = out / 'cliff_classifier_sweep.partial.jsonl'
+    if out.is_symlink():
+        print('Use the parent of the actual pair classifier output folder.', out)
+        return
+    if not out.is_dir():
+        print('Missing pair classifier output folder', out)
+        return
+    _pair_files(out, partial)
+    if partial.is_symlink() or not partial.is_file():
+        print('No regular partial file at', partial)
+        return
     print(partial, _age_text(_age(partial)))
-    if not finished.exists() or finished.stat().st_mtime_ns < partial.stat().st_mtime_ns:
-        print('No current final file. Check Slurm for the time limit.')
-        return
-    try:
-        payload = json.loads(finished.read_bytes())
-    except (ValueError, UnicodeDecodeError):
-        print('Final file incomplete.')
-        return
-    seconds = payload['seconds']
-    print('Latest session until summary', seconds, 'seconds. Allocation limit 43140 seconds.')
-    if 'resumed' not in payload or payload['resumed']:
-        print('Earlier work may be included. Check Slurm for total elapsed time.')
+    attempts = {}
+    unversioned = set()
+    ignored = dict(smoke=0, legacy=0, fold0=0, invalid=0)
+    with partial.open('rb') as stream:
+        for line in stream:
+            if line.isspace():
+                continue
+            record = None  # Release the previous target before decoding the next one.
+            try:
+                record = json.loads(line)
+                if (isinstance(record, dict) and '_identity' not in record
+                        and isinstance(record.get('target'), str) and record.get('target')
+                        and (record.get('rows') or record.get('refused'))):
+                    unversioned.add(record['target'])
+                    continue
+                result = _pair_attempt(record)
+                if isinstance(result, str):
+                    ignored[result] += 1
+                    continue
+                key = json.dumps(record['_identity'], sort_keys=True, allow_nan=False)
+                attempts.setdefault(key, {})[record['target']] = result
+            except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+                ignored['invalid'] += 1
+    if unversioned:
+        print('Earlier target records without saved settings, excluded from scores |',
+              ', '.join(sorted(unversioned)))
+    if not attempts and not unversioned and not any(ignored.values()):
+        print('Empty partial file.')
+    for reason, text in [('invalid', 'invalid or incomplete records'),
+                         ('smoke', 'smoke records'),
+                         ('fold0', 'records with only fold 0'),
+                         ('legacy', 'earlier combined records without target names')]:
+        if ignored[reason]:
+            print(f"Excluded {text} = {ignored[reason]}.")
+    if not attempts:
+        print('No verified target records in', partial)
+    for index, (key, results) in enumerate(attempts.items(), 1):
+        if len(attempts) > 1:
+            print(f'Separate sweep settings {index} of {len(attempts)} | {key}')
+        _print_attempt(json.loads(key), results, show_all)
 
 
 def main(argv=None):

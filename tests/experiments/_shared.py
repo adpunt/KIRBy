@@ -266,6 +266,54 @@ def _ab_row_identity(heavy_seqs, light_seqs):
     return [f'{h}|{l}' for h, l in zip(heavy_seqs, light)]
 
 
+def _load_rep_array(path, identity):
+    values = np.load(path, allow_pickle=False)
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        from experiments.papers.representation_cache import check_vector
+        check_vector(path, values, len(identity))
+    return as_rep_dtype(values)
+
+
+def _publish_papers_view(path, values, identity, *, replace_link=None):
+    """Publish one complete view. QM9 tasks can finish the same view together."""
+    import fcntl
+    import tempfile
+    from experiments.papers.representation_cache import check_vector
+
+    if identity is None:
+        raise ValueError(f'Missing sample order for {path}')
+    check_vector(path, values, len(identity))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, suffix='.tmp.npy', delete=False) as tmp:
+        try:
+            np.save(tmp, values, allow_pickle=False)
+            tmp.close()
+            with (path.parent / '.build.lock').open('a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                _write_rep_identity_now(path.parent, identity)
+                if replace_link is not None and path.is_symlink():
+                    # Replace only the verified link inside the new run.
+                    # The source and its second cache remain untouched.
+                    if (Path(os.readlink(path)) != replace_link or path.parent.is_symlink()
+                            or path.parent.parent.is_symlink() or path.parent == replace_link.parent):
+                        raise ValueError(f'Linked representation changed at {path}')
+                elif path.exists():
+                    return _load_rep_array(path, identity)
+                elif replace_link is not None:
+                    raise ValueError(f'Missing linked representation at {path}')
+                os.replace(tmp.name, path)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+    return values
+
+
+def _build_views(builder, items, preset):
+    """A Papers run checks sample order before reusing any saved view."""
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        return builder(items, preset, cache=False)
+    return builder(items, preset)
+
+
 def _cache_rep(dataset_name: str, rep_name: str, compute_fn,
                identity=None) -> np.ndarray:
     """Load rep from cache if available, otherwise compute and save.
@@ -279,11 +327,13 @@ def _cache_rep(dataset_name: str, rep_name: str, compute_fn,
     cache_file = cache_dir / f'{rep_name}.npy'
 
     if cache_file.exists():
-        arr = as_rep_dtype(np.load(cache_file))
+        arr = _load_rep_array(cache_file, identity)
         print(f"    {rep_name}: cached ({arr.shape[1]}D)")
         return arr
 
     arr = as_rep_dtype(compute_fn())
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        return _publish_papers_view(cache_file, arr, identity)
     cache_dir.mkdir(parents=True, exist_ok=True)
     _write_rep_identity_now(cache_dir, identity)
     tmp_path = cache_file.with_suffix('.tmp.npy')
@@ -447,7 +497,7 @@ def _cache_rep_dict(dataset_name: str, compute_all_fn,
         for rn in wanted:
             cache_file = cache_dir / f'{rn}.npy'
             if cache_file.exists():
-                reps[rn] = as_rep_dtype(np.load(cache_file))
+                reps[rn] = _load_rep_array(cache_file, identity)
                 print(f"    {rn}: cached ({reps[rn].shape[1]}D)")
             else:
                 missing.append(rn)
@@ -484,11 +534,7 @@ def _cache_rep_dict(dataset_name: str, compute_all_fn,
                       f"{missing} could be generated ({_e}); continuing with "
                       f"the {len(reps)} already cached.")
                 return reps
-            cache_dir.mkdir(parents=True, exist_ok=True)
-            _write_rep_identity_now(cache_dir, identity)
-            for k, v in new_reps.items():
-                _save_rep_npy(cache_dir, k, v)
-                print(f"    {k}: computed + cached ({v.shape[1]}D)")
+            new_reps = _save_views(cache_dir, new_reps, identity)
             # A rep that failed to generate is simply absent — same
             # drop-and-warn contract as the compute_all_fn path.
             reps.update({k: v for k, v in new_reps.items() if k in wanted})
@@ -496,15 +542,22 @@ def _cache_rep_dict(dataset_name: str, compute_all_fn,
 
     # Compute all, cache each, return wanted
     print(f"    Computing representations...")
-    all_reps = compute_all_fn()
+    all_reps = _save_views(cache_dir, compute_all_fn(), identity)
+    if filter_names:
+        return {k: v for k, v in all_reps.items() if k in filter_names}
+    return all_reps
+
+
+def _save_views(cache_dir, all_reps, identity):
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        return {k: _publish_papers_view(cache_dir / f'{k}.npy', as_rep_dtype(v), identity)
+                for k, v in all_reps.items()}
     cache_dir.mkdir(parents=True, exist_ok=True)
     _write_rep_identity_now(cache_dir, identity)
     for k, v in all_reps.items():
         _save_rep_npy(cache_dir, k, v)
         print(f"    {k}: computed + cached ({v.shape[1]}D)")
 
-    if filter_names:
-        return {k: v for k, v in all_reps.items() if k in filter_names}
     return all_reps
 
 
@@ -5424,10 +5477,10 @@ def _load_data_impl(dataset_name: str, rep_preset: str = 'fast',
             _nuc_preset = rep_preset
         reps = _cache_rep_dict(
             dataset_name,
-            lambda: get_nuc_representations(sequences, _nuc_preset),
+            lambda: _build_views(get_nuc_representations, sequences, _nuc_preset),
             filter_names=rep_names,
-            compute_subset_fn=lambda names: get_nuc_representations(
-                sequences, ','.join(names)),
+            compute_subset_fn=lambda names: _build_views(
+                get_nuc_representations, sequences, ','.join(names)),
             identity=list(sequences),
         )
 
@@ -6016,10 +6069,10 @@ def _load_data_impl(dataset_name: str, rep_preset: str = 'fast',
         if _matrix_names is None or _matrix_names:
             reps = _cache_rep_dict(
                 dataset_name,
-                lambda: get_molecular_representations(smiles, rep_preset),
+                lambda: _build_views(get_molecular_representations, smiles, rep_preset),
                 filter_names=_matrix_names,
-                compute_subset_fn=lambda names: get_molecular_representations(
-                    smiles, ','.join(names)),
+                compute_subset_fn=lambda names: _build_views(
+                    get_molecular_representations, smiles, ','.join(names)),
                 identity=list(smiles),
             )
 

@@ -174,19 +174,10 @@ def verify_cached(current, name, step, unit, log):
     """Representations and searches have no result JSON. Check their actual outputs."""
     if step == 'reps':
         st = current.settings(reload=False)
-        import precompute_reps as reps
-        from experiments.noise.noise_helpers import REP_LIST_FROM
-
-        source = REP_LIST_FROM.get(name)
-        override = reps.DATASET_REPS[source]['general'] if source else None
-        wanted = reps.wanted_reps(name, include_augmentation=True, override=override)
-        directory = Path(st['cache_dir']) / 'rep_cache' / reps._rep_cache_name(name)
-        for rep in set(wanted) - set(reps.built_on_load(name, wanted)):
-            path = directory / (rep + '.npy')
-            if not path.is_file() or not path.stat().st_size:
-                raise ValueError(f'Missing representation {path}')
+        from experiments.papers.representation_cache import check_complete
+        check_complete(st['cache_dir'], name)
         summary = last_lines(log, 1).split()
-        if not wanted or not summary or summary[0] != name or summary[-1] != 'COMPLETE':
+        if not summary or summary[0] != name or summary[-1] != 'COMPLETE':
             raise ValueError('Missing representation build summary')
         return
 
@@ -255,7 +246,7 @@ def worker_call(run, worker, job, seconds, log):
         return subprocess.run(cmd, cwd=REPO, env=env, stdout=stream, stderr=subprocess.STDOUT).returncode
 
 
-def check_paper_unit(run, job, seconds):
+def check_paper_unit(run, job, seconds, *, retry_timeout=False):
     from experiments.orchestrate.runner import log_path
 
     worker = TESTS / 'experiments/papers/worker.py'
@@ -265,6 +256,17 @@ def check_paper_unit(run, job, seconds):
     try:
         current = papers_ledger(run)
         word, detail = paper_status(current, *job)
+        if retry_timeout:
+            if __package__:
+                from . import papers_smoke
+            else:
+                import papers_smoke
+            required = papers_smoke.preflight(run, *job, seconds, papers_smoke.base.this_mem_gb(),
+                                              retry_timeout=True)
+            remaining = papers_smoke.remaining_wall_s()
+            if remaining is None or remaining <= required:
+                raise ValueError(f'Cannot verify more than {required:g} seconds remaining')
+            word = 'READY'
         if word == 'READY':
             rc = worker_call(run, worker, job, seconds, log)
             current = papers_ledger(run)
@@ -293,7 +295,7 @@ def cmd_papers(args):
             kind = ' '.join(job)
             print(f'Start {kind}', flush=True)
             start = time.monotonic()
-            word, detail = check_paper_unit(run, job, args.seconds)
+            word, detail = check_paper_unit(run, job, args.seconds, retry_timeout=args.retry_timeout)
             record = dict(kind=kind, word=word, detail=detail, host=socket.gethostname(),
                           time=time.ctime(), seconds=time.monotonic() - start)
             print(f'{word} {kind}  {detail}', flush=True)
@@ -356,6 +358,8 @@ def main(argv=None):
     ap.add_argument('--unit', help='one planned Papers unit')
     ap.add_argument('--search', choices=('pruned', 'fast', 'reps_excluded'),
                     help='limit searches to one search')
+    ap.add_argument('--retry-timeout', action='store_true',
+                    help='retry one timed-out search in an isolated Slurm session')
     duration = ap.add_mutually_exclusive_group()
     duration.add_argument('--box', type=float, help='minutes per unit')
     duration.add_argument('--unit-timeout', type=float, help='seconds per unit')
@@ -377,6 +381,10 @@ def main(argv=None):
         ap.error('Papers checks require --run pointing to an isolated smoke run')
     if args.search and args.what != 'searches':
         ap.error('--search applies to searches only. Paper 2 and Paper 3 read experiments_search.')
+    if args.retry_timeout and (args.what != 'searches' or not args.search or not args.dataset
+                               or not args.unit or args.unit_timeout is None or args.local):
+        ap.error('--retry-timeout requires searches, --search, --dataset, --unit and '
+                 '--unit-timeout in an allocated Slurm session')
     if args.local:
         if sys.platform != 'darwin' or os.environ.get('SLURM_JOB_ID') or args.what == 'screen':
             ap.error('--local is for an isolated Papers check on the Mac')

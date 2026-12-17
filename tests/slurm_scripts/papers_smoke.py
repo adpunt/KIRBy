@@ -1,0 +1,149 @@
+"""One isolated Papers worker check. Preflight never claims a unit or writes a report."""
+import argparse
+from copy import deepcopy
+import math
+import os
+from pathlib import Path
+
+if __package__:
+    from . import see_every_kind as checks
+else:
+    import see_every_kind as checks
+
+from experiments.orchestrate import ledger as base, runner
+from experiments.papers import audit, ledger, plan, representation_cache
+from experiments.worker import remaining_wall_s
+
+
+def _command(step):
+    if step in plan.ACTIVE_SEARCH_STEPS:
+        return ['searches', '--search', step.removeprefix('search_')]
+    if step in ('reps', plan.FULL_CHECK_STEP):
+        return [step]
+    raise ValueError(f'Unsupported worker check {step}')
+
+
+def _isolated(root, dataset, step, unit):
+    current = checks.papers_ledger(Path(root))
+    # Snapshot never asks Slurm to decide whether another unit can be reclaimed.
+    view = audit.Snapshot(current.root)
+    view.state = current.state
+    settings = view.settings()
+    if (settings.get('worker_smoke') is not True or settings.get('paper3_smoke', False) is not False
+            or type(settings.get('n_outer_folds')) is not int or settings['n_outer_folds'] != 5
+            or settings.get('aug_conditions') != ['none']
+            or not isinstance(settings.get('future_work'), list)
+            or ledger.fill_missing_settings(deepcopy(settings))
+            or any(type(settings['open'][s]) is not bool for s in plan.GATED_STEPS)):
+        raise ValueError('Expected current worker-smoke settings with all 5 outer folds')
+    root = view.root
+    cache = Path(settings['cache_dir'])
+    reps = cache / 'rep_cache'
+    views = reps / representation_cache.folder_name(dataset)
+    if (not cache.is_absolute() or cache.resolve() != root / 'cache'
+            or not reps.is_dir() or reps.is_symlink() or views.is_symlink()
+            or (views / '_identity.json').is_symlink()):
+        raise ValueError('Expected the isolated representation cache')
+    ledger.check_cache(cache, settings.get('shared_cache'))
+    ledger.check_extension_caches(settings)
+    for search in plan.SEARCHES:
+        why = ledger.search_settings_hold(settings, search)
+        if why:
+            raise ValueError(why)
+        folder = Path(ledger.search_cache(settings, search))
+        if not (folder / 'rep_cache').is_dir():
+            raise ValueError(f'Missing representation link for {search}')
+    log = runner.log_path(root, dataset, step, unit)
+    paths = (view.events, view.lock_path, view.md, root / f'seen_{_command(step)[0]}.jsonl',
+             log, log.parent / 'see_every_kind', log.parent / 'see_every_kind' / log.name)
+    for path in paths:
+        if path.is_symlink() or (path.is_file() and path.stat().st_nlink != 1):
+            raise ValueError(f'Linked worker output at {path}')
+    return view
+
+
+def _check(root, dataset, step, unit, seconds, mem_gb, *, retry_timeout):
+    _command(step)
+    if os.environ.get('KW_RUNNER_CMD'):
+        raise ValueError('Unset KW_RUNNER_CMD for a worker smoke check')
+    if any(type(x) not in (int, float) or not math.isfinite(x) or x <= 0
+           for x in (seconds, mem_gb)):
+        raise ValueError('Specify a positive timeout and memory request')
+    if dataset not in plan.PAPER2_DATASETS:
+        raise ValueError(f'Unknown prediction task {dataset}')
+    if step == 'reps':
+        expected = {'reps'}
+    elif step == plan.FULL_CHECK_STEP:
+        expected = set(plan.full_check_units(dataset, 5))
+    else:
+        expected = {plan.SEARCH_UNIT.format(fold=i) for i in range(5)}
+    if unit not in expected:
+        raise ValueError(f'Unknown unit {dataset} {step} {unit}')
+    view = _isolated(root, dataset, step, unit)
+    row = view.row(dataset)
+    if (row['kind'] != 'dataset' or row['dataset'] != dataset or row['claim'] is not None
+            or any(work['status'] == 'running'
+                   for stage in row['stages'] for work in stage['units'].values())):
+        raise ValueError(f'Wrong or claimed prediction task {dataset}')
+    stages = [s for s in row['stages'] if s['name'] == step]
+    if (len(stages) != 1 or stages[0]['units'].keys() != expected
+            or stages[0]['status'] not in ('pending', 'running')):
+        raise ValueError(f'Expected an open current plan for {dataset} {step}')
+    stage = stages[0]
+    work = stage['units'][unit]
+    if retry_timeout:
+        if (step not in plan.ACTIVE_SEARCH_STEPS or work['status'] != 'failed'
+                or work.get('rc') != 124 or type(work['attempts']) is not int
+                or not 0 < work['attempts'] < base.MAX_ATTEMPTS_FAILED):
+            raise ValueError(f'Expected an isolated search timeout with an attempt left for {unit}')
+    elif (work['status'] != 'pending' or type(work['attempts']) is not int or work['attempts']
+            or any(work.get(k) is not None for k in ('job', 'started', 'ended', 'rc', 'error'))):
+        raise ValueError(f'Expected an unattempted unit. {unit} is {work["status"]}')
+    why = view.step_hold(row, stage) or view.unit_hold(row, stage, unit)
+    if why:
+        raise ValueError(why)
+    if not view.runnable_units(row, stage, mem_gb, unit):
+        raise ValueError(f'{unit} unavailable for {mem_gb:g} GB')
+    if step != 'reps':
+        word, detail = checks.paper_status(view, dataset, 'reps', 'reps')
+        if word != 'FINISHED':
+            raise ValueError(f'Representation check {word}. {detail}')
+    view.unit_timeout = seconds
+    return view.required_wall(row, step, unit)
+
+
+def preflight(root, dataset, step, unit, seconds, mem_gb, *, retry_timeout=False):
+    """Return the worker's minimum wall in seconds, before dispatch overhead."""
+    try:
+        return _check(root, dataset, step, unit, seconds, mem_gb, retry_timeout=retry_timeout)
+    except (OSError, KeyError, TypeError, AttributeError, RuntimeError, OverflowError,
+            ImportError, SystemExit) as exc:
+        raise ValueError(f'Cannot verify isolated worker check. {exc}') from exc
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('run', type=Path)
+    parser.add_argument('dataset')
+    parser.add_argument('step')
+    parser.add_argument('unit')
+    parser.add_argument('seconds', type=float)
+    args = parser.parse_args(argv)
+    if not os.environ.get('SLURM_JOB_ID'):
+        parser.error('An allocated Slurm job is required')
+    try:
+        required = preflight(args.run, args.dataset, args.step, args.unit,
+                             args.seconds, base.this_mem_gb())
+        remaining = remaining_wall_s()
+        if remaining is None or remaining <= required:
+            raise ValueError(f'Cannot verify more than {required:g} seconds remaining')
+    except ValueError as exc:
+        parser.error(str(exc))
+    log = runner.log_path(args.run, args.dataset, args.step, args.unit)
+    print(f'Unit log {log}\nWorker log {log.parent / "see_every_kind" / log.name}', flush=True)
+    return checks.main([*_command(args.step), '--run', str(args.run), '--dataset', args.dataset,
+                        '--unit', args.unit, '--unit-timeout', str(args.seconds)])
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

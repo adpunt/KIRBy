@@ -4,12 +4,14 @@
     python3 tests/slurm_scripts/queue_ledgers.py check         submits and changes nothing
     python3 tests/slurm_scripts/queue_ledgers.py submit 20     20 jobs
     python3 tests/slurm_scripts/queue_ledgers.py submit 20 --papers-only --dry-run
+    python3 tests/slurm_scripts/queue_ledgers.py smoke --run FOLDER --dataset caco2 --step reps --unit reps --timeout 600
     python3 tests/slurm_scripts/queue_ledgers.py check --interactive --cpus 8 --mem 64G --time 04:00:00
     python3 tests/slurm_scripts/queue_ledgers.py submit 60 --long   check long walls first
     python3 tests/slurm_scripts/queue_ledgers.py release 5     5 held jobs (or: release all)
     python3 tests/slurm_scripts/queue_ledgers.py estimate      how many jobs the remaining units need
 
 Add --dry-run to submit or release to print the commands instead. Jobs normally run both ledgers.
+smoke checks one isolated worker unit and prints a proposal. Only --submit queues the check.
 --papers-only needs the Papers audit environment from setup.sh on the login node.
 The worker runs papers_worker.sh for the selected Papers run. Delayed eligibility
 spaces requests by 10 seconds without charging that wait to a running job.
@@ -25,9 +27,11 @@ Use where_to_submit.sh --fits 8 64G to check the current footprint.
 Slurm selects the default billing association.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import math
@@ -40,8 +44,8 @@ CPUS = 8
 MEM = '64G'
 MEM_MB = 64 * 1024
 OLD_NAMES = ('x_', 'opig_', 'pc_')
-# htc-g011 stops and restarts jobs about every four hours (WORKERS.md (in git history), 2026-11-02).
-EXCLUDE = '--exclude=htc-g011'
+# ARC rejects HTC node names. Slurm chooses among the remaining nodes on HTC.
+HTC_EXCLUDE = '--exclude=htc-g011'
 CLUSTERS = ('arc', 'htc')
 PARTITIONS = ('short', 'medium', 'long', 'legacy')
 FULL_WALL = '47:59:00'
@@ -51,6 +55,10 @@ FULL_CHECK_UNIT = re.compile(r'full__([a-zA-Z0-9_]+)__f(\d+)')
 
 
 def run(cmd, *, env=None):
+    if cmd[0] == 'sbatch':
+        # An inherited hold, account or constraint changes the queue estimate.
+        source = os.environ if env is None else env
+        env = {k: v for k, v in source.items() if not k.startswith('SBATCH_')}
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, env=env)
     except OSError as exc:
@@ -59,8 +67,13 @@ def run(cmd, *, env=None):
 
 
 def shape(cluster, partition, wall, cpus=CPUS, mem=MEM, *, gpu=False):
-    return [f'--clusters={cluster}', '-p', partition, f'--time={wall}',
-            f'--cpus-per-task={cpus}', f'--mem={mem}', EXCLUDE] + (['--gres=gpu:1'] if gpu else [])
+    args = [f'--clusters={cluster}', '-p', partition, f'--time={wall}',
+            f'--cpus-per-task={cpus}', f'--mem={mem}']
+    if cluster == 'htc':
+        args.append(HTC_EXCLUDE)
+    if gpu:
+        args.append('--gres=gpu:1')
+    return args
 
 
 def wall_seconds(value):
@@ -157,21 +170,57 @@ def split(n, clusters):
             for i, c in enumerate(clusters)}
 
 
+def papers_batches(n, requirements, options, chosen):
+    """Match proposed walls to distinct eligible units. Never assign tasks or alter priorities."""
+    from bisect import bisect_left
+
+    needed = sorted(requirements)[:n]
+    # A request beyond today's work is explicit and carries a warning. Give
+    # those future workers enough wall for the longest current requirement.
+    needed.extend([needed[-1]] * (n - len(needed)))
+    batches, covered = [], 0
+
+    def assign(option, count):
+        nonlocal covered
+        fits = bisect_left(needed, wall_seconds(option['wall']))
+        take = min(count, fits - covered)
+        if take > 0:
+            if batches and batches[-1][0] == option:
+                batches[-1][1] += take
+            else:
+                batches.append([option, take])
+            covered += take
+
+    # Preserve the usual cluster split wherever possible. Match short walls
+    # first so one short unit cannot justify several short allocations.
+    counts = split(n, list(chosen))
+    for option in sorted(chosen.values(), key=lambda o: wall_seconds(o['wall'])):
+        assign(option, counts[option['cluster']])
+    while covered < n:
+        longer = choose([o for o in options if wall_seconds(o['wall']) > needed[covered]])
+        if not longer:
+            sys.exit(f'Verified walls cover only {covered} of {n} Papers jobs. Nothing submitted.')
+        assign(min(longer.values(), key=lambda o: o['start']), n - covered)
+    return batches
+
+
 def my_jobs():
     """Current jobs by cluster, partition and reason."""
     jobs = []
     for cluster in CLUSTERS:
         rc, text = run(['squeue', f'--clusters={cluster}', '-u', os.environ.get('USER', ''),
-                        '-h', '-o', '%i|%j|%t|%r|%m|%E|%P'])
+                        '-h', '-o', '%i|%j|%t|%r|%m|%E|%P|%a'])
         if rc:
             sys.exit(f'Could not check jobs on {cluster}. squeue returned {text[:200]}')
         for line in text.splitlines():
             parts = line.split('|')
-            if len(parts) != 7:
+            if len(parts) not in (7, 8):
                 continue            # a "CLUSTER: arc" line
-            jid, name, state, reason, mem, dep, partition = parts
+            jid, name, state, reason, mem, dep, partition = parts[:7]
+            account = parts[7] if len(parts) == 8 and parts[7] else 'unknown'
             jobs.append({'cluster': cluster, 'id': jid, 'name': name, 'state': state,
-                         'reason': reason, 'mem_mb': mem_mb(mem), 'dep': dep, 'partition': partition})
+                         'reason': reason, 'mem_mb': mem_mb(mem), 'dep': dep,
+                         'partition': partition, 'account': account})
     return jobs
 
 
@@ -182,22 +231,29 @@ def mem_mb(text):
     return int(float(m.group(1)) * {'K': 1 / 1024, 'M': 1, '': 1, 'G': 1024, 'T': 1024 ** 2}[m.group(2)])
 
 
-def paper_settings():
+def named_run(value):
+    """Empty variables must never redirect a request to CURRENT_PAPERS."""
+    if not value.strip():
+        raise argparse.ArgumentTypeError('Give a non-empty Papers run path')
+    return (REPO / value).resolve()
+
+
+def paper_settings(root=None):
     """The Papers settings or None if unavailable."""
     try:
-        run_root = (REPO / 'tests/results/CURRENT_PAPERS').read_text().strip()
+        run_root = root if root is not None else (REPO / 'tests/results/CURRENT_PAPERS').read_text().strip()
         return json.loads((REPO / run_root / 'RUN_SETTINGS.json').read_text()) if run_root else None
     except (OSError, ValueError):
         return None
 
 
-def closed_steps():
-    settings = paper_settings()
+def closed_steps(root=None):
+    settings = paper_settings(root)
     return None if settings is None else [k for k, v in settings.get('open', {}).items() if not v]
 
 
-def print_closed():
-    closed = closed_steps()
+def print_closed(root=None):
+    closed = closed_steps(root)
     if closed is None:
         print('Papers steps open or closed: could not read RUN_SETTINGS.json')
     elif closed:
@@ -205,6 +261,10 @@ def print_closed():
 
 
 def cmd_check(a):
+    if a.run is not None:
+        if paper_settings(a.run) is None:
+            sys.exit(f'Cannot read Papers settings at {a.run}')
+        print(f'Papers run {a.run}')
     partitions = ('interactive', 'devel') if a.interactive else PARTITIONS
     if a.interactive and a.gpu:
         partitions = ('interactive', *PARTITIONS)
@@ -215,6 +275,8 @@ def cmd_check(a):
     print(f"{'cluster':8s}{'partition':13s}{'wall':14s}{'estimated start':21s}")
     for o in options:
         mark = 'takes this' if chosen.get(o['cluster']) is o else ''
+        if a.summary and not mark and o['cluster'] in chosen:
+            continue
         start = o['start'].isoformat(sep=' ') if o['start'] else 'no estimate'
         print(f"{o['cluster']:8s}{o['partition']:13s}{o['wall']:14s}{start:21s}{mark}")
         if not o['start']:
@@ -228,11 +290,17 @@ def cmd_check(a):
     for c in CLUSTERS:
         print(f"  {c}: {counts.get((c, 'running'), 0)} running, {counts.get((c, 'waiting'), 0)} waiting, "
               f"{counts.get((c, 'old held'), 0)} held")
-    for j in jobs:
-        if j['state'] != 'R':
-            print(f"  {j['cluster']} {j['partition']} job {j['id']} {j['name']} {j['state']} {j['reason']}")
+    if a.summary:
+        groups = Counter((j['cluster'], j['account'], j['partition'], j['state'], j['reason']) for j in jobs)
+        for (cluster, account, partition, state, reason), count in sorted(groups.items()):
+            print(f'  {cluster} {account} {partition} {state} {reason} {count} job' + ('s' if count != 1 else ''))
+    else:
+        for j in jobs:
+            if j['state'] != 'R':
+                print(f"  {j['cluster']} {j['partition']} job {j['id']} {j['name']} "
+                      f"{j['state']} {j['reason']} account {j['account']}")
     print()
-    print_closed()
+    print_closed(a.run)
     if not chosen:
         print('No verified start time on either cluster.')
     elif a.interactive:
@@ -242,15 +310,23 @@ def cmd_check(a):
 
 
 def papers_available(root):
-    """Read the worker's current plan and holds without claiming work or querying Slurm."""
+    """Check the plan and holds without claiming work. Confirm timeouts through Slurm."""
     from copy import deepcopy
     tests = REPO / 'tests'
     if not (tests / 'experiments/papers/audit.py').is_file():
         raise ValueError('Missing Papers audit in this checkout')
     sys.path.insert(0, str(tests))
-    from experiments.papers import audit, ledger, plan
+    from experiments.papers import audit, job_status, ledger, plan
 
-    current = audit.Snapshot(root)
+    timeouts = set()
+
+    class SubmissionCheck(audit.Snapshot):
+        def unit_runnable(self, unit):
+            # Only the specific saved claim was checked. The worker rechecks
+            # liveness and attempt counts under the lock on allocation.
+            return id(unit) in timeouts or super().unit_runnable(unit)
+
+    current = SubmissionCheck(root)
     state = current.load()
     settings = current.settings()
     if state['kind'] != 'papers' or settings.get('worker_smoke') or settings.get('paper3_smoke'):
@@ -288,25 +364,37 @@ def papers_available(root):
     audit._verify_plan(current, tasks, settings, errors)
     if errors:
         raise ValueError(f'Check the extension preview. {errors[0]}')
-    ready = [current.required_wall(row, step['name'], key)
-             for row in rows.values() for step in row['stages']
-             if step['name'] != plan.LEGACY_FULL_STEP and not current.step_hold(row, step)
-             for key in current.runnable_units(row, step, mem_gb=MEM_MB // 1024)]
+    if running:
+        for name, step, key in job_status.timeout_retries(state):
+            if step != plan.LEGACY_FULL_STEP:
+                timeouts.add(id(current.stage_of(rows[name], step)['units'][key]))
+    ready, retries = [], 0
+    for row in rows.values():
+        for step in row['stages']:
+            if step['name'] == plan.LEGACY_FULL_STEP or current.step_hold(row, step):
+                continue
+            for key in current.runnable_units(row, step, mem_gb=MEM_MB // 1024):
+                ready.append(current.required_wall(row, step['name'], key))
+                retries += id(step['units'][key]) in timeouts
     if current.settings() != settings:
         raise ValueError('Papers settings changed during the check')
-    return ready, running
+    if retries:
+        print(f'Slurm confirmed timeouts for {retries} eligible retries. Attempt counts are unchanged.')
+    return ready, running - retries
 
 
-def papers_run(n):
+def papers_run(n, selected=None):
     """Check eligibility before probing partitions. Workers recheck at claim time."""
     try:
-        pointer = (REPO / 'tests/results/CURRENT_PAPERS').read_text().strip()
-        if not pointer:
-            raise ValueError('empty CURRENT_PAPERS')
-        root = (REPO / pointer).resolve()
+        root = selected
+        if root is None:
+            pointer = (REPO / 'tests/results/CURRENT_PAPERS').read_text().strip()
+            if not pointer:
+                raise ValueError('empty CURRENT_PAPERS')
+            root = (REPO / pointer).resolve()
         requirements, running = papers_available(root)
     except (ImportError, OSError, ValueError, AttributeError, TypeError, KeyError) as exc:
-        sys.exit(f'Cannot check CURRENT_PAPERS. {exc}. Nothing submitted.')
+        sys.exit(f'Cannot check {selected or "CURRENT_PAPERS"}. {exc}. Nothing submitted.')
     if running:
         print(f'Excluded {running} units marked running. Use ledger.py audit --jobs to '
               'distinguish active jobs from stale claims.')
@@ -319,9 +407,72 @@ def papers_run(n):
     return root, requirements
 
 
+def cmd_smoke(a):
+    """Check the actual batch script, resources and isolated ledger before submitting one unit."""
+    if __package__:
+        from . import papers_smoke
+    else:
+        import papers_smoke
+
+    root = a.run.expanduser().resolve()
+    script = REPO / 'tests/slurm_scripts/papers_smoke.sh'
+    if not script.is_file():
+        sys.exit(f'Missing {script}. Nothing submitted.')
+    identity = [str(root), a.dataset, a.step, a.unit]
+    # Every unit for the same prediction task shares one claim.
+    job = 'kp_' + hashlib.sha256(json.dumps(identity[:2]).encode()).hexdigest()[:12]
+
+    def ready():
+        try:
+            seconds = papers_smoke.preflight(root, a.dataset, a.step, a.unit, a.timeout, MEM_MB // 1024)
+        except (OSError, ValueError) as exc:
+            sys.exit(f'Worker check unavailable. {exc}. Nothing submitted.')
+        for other in my_jobs():
+            if other['name'] == job:
+                sys.exit(f"Already queued as {other['cluster']} job {other['id']}. Nothing submitted.")
+        return seconds
+
+    required = ready()
+    # A single check ends after the requested unit. Leave room for setup, the
+    # ledger and output validation in addition to the actual subprocess timeout.
+    overhead = 300
+    options = [o for o in probe(wall=a.time)
+               if o['start'] and wall_seconds(o['wall']) > required + overhead]
+    if not options:
+        sys.exit(f'No measured batch start with more than {required + overhead:g} seconds. Nothing submitted.')
+    chosen = min(options, key=lambda o: (o['start'], wall_seconds(o['wall'])))
+    cluster, part, wall = chosen['cluster'], chosen['partition'], chosen['wall']
+    args = shape(cluster, part, wall) + [
+        f'--job-name={job}', '--export=ALL', f'--chdir={REPO}', str(script), *identity, str(a.timeout)]
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('KIRBY_', 'KW_', 'SBATCH_'))}
+    env['KIRBY_REPO'] = str(REPO)
+    rc, said = run(['sbatch', '--test-only', *args], env=env)
+    match = START_RE.search(said)
+    if rc or not match:
+        sys.exit(f'Cannot verify the isolated batch job. Nothing submitted. {said}')
+    try:
+        start = datetime.fromisoformat(match.group(1))
+    except ValueError:
+        sys.exit(f'Invalid Slurm start estimate. Nothing submitted. {said}')
+    print(f'{a.dataset} {a.step} {a.unit} | {root}')
+    print(f'{cluster} {part} | {CPUS} CPUs | {MEM} | wall {wall} | estimated start {start}')
+    print(f'Worker timeout {a.timeout} seconds. Allow {overhead} seconds for setup and verification.')
+    if not a.submit:
+        print('Preview only. Nothing submitted. Add --submit to check again and submit this unit.')
+        return
+    if ready() + overhead >= wall_seconds(wall):
+        sys.exit('The required time changed. Nothing submitted.')
+    rc, said = run(['sbatch', '--parsable', *args], env=env)
+    if rc:
+        sys.exit(f'Slurm rejected the worker check. {said}')
+    print(f'Submitted {said} | {job}')
+    print('Read the check on completion with ' + shlex.join([
+        'python3', 'tests/experiments/papers/ledger.py', '--run', str(root), 'audit', '--verify']))
+
+
 def cmd_submit(a):
     smoke = getattr(a, 'paper3_smoke', None)
-    papers, requirements = papers_run(a.n) if a.papers_only else (None, [])
+    papers, requirements = papers_run(a.n, a.run) if a.papers_only else (None, [])
     if smoke:
         smoke = Path(smoke).resolve()
         pointer = REPO / 'tests/results/CURRENT_PAPERS'
@@ -329,13 +480,23 @@ def cmd_submit(a):
             current = pointer.read_text().strip()
             if current and (REPO / Path(current).expanduser()).resolve() == smoke:
                 sys.exit('CURRENT_PAPERS names the live run. Use a separate Paper 3 smoke run.')
-        if json.loads((smoke / 'RUN_SETTINGS.json').read_text()).get('paper3_smoke') is not True:
-            sys.exit('Expected a separate Paper 3 smoke run')
-        if not (smoke / 'ledger.json').is_file():
-            sys.exit('Missing smoke ledger')
+        sys.path.insert(0, str(REPO / 'tests'))
+        try:
+            from experiments.papers.ledger import check_paper3_smoke
+            current = check_paper3_smoke(smoke)
+            current.unit_timeout = a.timeout
+            requirements = [current.required_wall(row, step['name'], key)
+                            for row in current.state['rows'].values()
+                            if row.get('claim') is None
+                            for step in row['stages'] if not current.step_hold(row, step)
+                            for key in current.runnable_units(row, step, mem_gb=MEM_MB // 1024)]
+            if not requirements:
+                raise ValueError(f'No eligible Paper 3 smoke work for {MEM} jobs')
+        except (OSError, KeyError, ValueError, AttributeError, TypeError, ImportError) as exc:
+            sys.exit(f'Cannot verify Paper 3 smoke run. {exc}. Nothing submitted.')
     options = probe(wall=FULL_WALL, partitions=('medium', 'long')) if a.long else probe()
     if smoke:
-        options = [o for o in options if wall_seconds(o['wall']) > a.timeout]
+        options = [o for o in options if wall_seconds(o['wall']) > min(requirements)]
     if papers:
         shortest = min(requirements)
         options = [o for o in options if wall_seconds(o['wall']) > shortest]
@@ -345,7 +506,8 @@ def cmd_submit(a):
     if not chosen:
         sys.exit('No verified start time on either cluster. Nothing submitted.')
     log_dir = smoke / 'logs' if smoke else REPO / 'logs/ledger_workers'
-    allocation = split(a.n, list(chosen))
+    batches = (papers_batches(a.n, requirements, options, chosen) if papers else
+               [(chosen[c], n) for c, n in split(a.n, list(chosen)).items() if n])
     if papers or smoke:
         # Match ledgers_worker.sh's clean environment, including the worker's run in its log.
         env = {k: v for k, v in os.environ.items() if not k.startswith(('KIRBY_', 'KW_'))}
@@ -355,10 +517,10 @@ def cmd_submit(a):
         log_dir = REPO / 'logs/papers_workers'
         # Verify delayed eligibility on both clusters before launching the first job.
         last = -1
-        for cluster, n in allocation.items():
+        for o, n in batches:
             last += n
             if n and last > 0:
-                o = chosen[cluster]
+                cluster = o['cluster']
                 probe_cmd = ['sbatch', '--test-only'] + shape(cluster, o['partition'], o['wall'])
                 rc, said = run(probe_cmd + [f'--begin=now+{last * 10}seconds', '--wrap=hostname'])
                 if rc or not START_RE.search(said):
@@ -367,8 +529,8 @@ def cmd_submit(a):
         log_dir.mkdir(parents=True, exist_ok=True)
     stagger = 0
     failures = 0
-    for cluster, n in allocation.items():
-        o = chosen[cluster]
+    for o, n in batches:
+        cluster = o['cluster']
         if papers and n:
             limit = wall_seconds(o['wall'])
             fits = sum(seconds < limit for seconds in requirements)
@@ -390,7 +552,8 @@ def cmd_submit(a):
                             '--run', str(papers)])
             elif smoke:
                 cmd[-1:] = [str(REPO / 'tests/slurm_scripts/papers_worker.sh'),
-                            '--run', str(smoke), '--unit-timeout', str(a.timeout)]
+                            '--run', str(smoke), '--require-paper3-smoke', '--no-sync',
+                            '--unit-timeout', str(a.timeout)]
             stagger += 10
             if a.dry_run:
                 print(' '.join(cmd))
@@ -398,7 +561,7 @@ def cmd_submit(a):
             rc, said = run(cmd, env=env) if papers or smoke else run(cmd)
             failures += int(rc != 0)
             print(f'submitted {said}' if rc == 0 else f"FAILED: {' '.join(cmd)}\n  {said}")
-    print_closed()
+    print_closed(papers or smoke)
     if failures:
         sys.exit(f'Slurm rejected {failures} of {a.n} submissions.')
 
@@ -542,10 +705,22 @@ def estimate_group(step, settings):
     return 'open'
 
 
-def cmd_estimate(_a):
-    old = load_rows('CURRENT_RUN')
-    settings = paper_settings()
-    print('Times use successful units from this run or the earlier run with its own settings.')
+def cmd_estimate(a):
+    settings = paper_settings(a.run)
+    if a.run is None:
+        old = load_rows('CURRENT_RUN')
+        sources = [('screening', 'CURRENT_SCREEN'), ('papers', 'CURRENT_PAPERS')]
+        print('Times use successful units from this run or the earlier run with its own settings.')
+    else:
+        try:
+            saved = json.loads((a.run / 'ledger.json').read_text())
+            if not settings or saved.get('kind') != 'papers' or not isinstance(saved.get('rows'), dict):
+                raise ValueError('Expected a Papers ledger and settings')
+        except (OSError, AttributeError, ValueError) as exc:
+            sys.exit(f'Cannot check {a.run}. {exc}')
+        old = {}
+        sources = [('papers', None)]
+        print(f'Estimated hours use only successful units from {a.run}')
     print('full_check uses measured folds of the same prediction task and model in this run only.')
     print('Only pending units contribute hours. Failed units may still have attempts left.')
     print('Open steps can still have holds on individual units. Folds 1 to 4 require the fold 0 check.')
@@ -555,8 +730,8 @@ def cmd_estimate(_a):
     totals = {}
     history = Counter()
     timings = {}
-    for label, pointer in (('screening', 'CURRENT_SCREEN'), ('papers', 'CURRENT_PAPERS')):
-        rows = load_rows(pointer)
+    for label, pointer in sources:
+        rows = load_rows(pointer) if pointer else saved['rows']
         if not rows:
             print(f'{label} ledger unavailable')
         counts = {}
@@ -606,13 +781,26 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='cmd', required=True)
     check = sub.add_parser('check')
+    check.add_argument('--summary', action='store_true', help='selected walls and job counts by account')
+    check.add_argument('--run', type=named_run, help='show gates for this Papers run')
     check.add_argument('--cpus', type=int, default=CPUS)
     check.add_argument('--mem', default=MEM)
     check.add_argument('--time', help='requested wall in [days-]HH:MM:SS')
     check.add_argument('--interactive', action='store_true', help='check interactive and devel')
     check.add_argument('--gpu', action='store_true', help='check 1 GPU on htc with the same CPU, memory and wall request')
     check.set_defaults(fn=cmd_check)
-    sub.add_parser('estimate').set_defaults(fn=cmd_estimate)
+    smoke = sub.add_parser('smoke', help='check one isolated Papers worker unit on a batch partition')
+    smoke.add_argument('--run', required=True, type=Path, help='existing worker-smoke run')
+    smoke.add_argument('--dataset', required=True)
+    smoke.add_argument('--step', required=True)
+    smoke.add_argument('--unit', required=True)
+    smoke.add_argument('--timeout', required=True, type=int, help='seconds for this unit')
+    smoke.add_argument('--time', help='check a specific batch wall [days-]HH:MM:SS')
+    smoke.add_argument('--submit', action='store_true', help='submit after verifying the actual script')
+    smoke.set_defaults(fn=cmd_smoke)
+    estimate = sub.add_parser('estimate')
+    estimate.add_argument('--run', type=named_run, help='estimate only this Papers run from its own timings')
+    estimate.set_defaults(fn=cmd_estimate)
     p = sub.add_parser('submit')
     p.add_argument('n', type=int)
     p.add_argument('--long', action='store_true', help='compare starts at 47:59:00 on medium and long')
@@ -620,7 +808,8 @@ def main(argv=None):
     scope = p.add_mutually_exclusive_group()
     scope.add_argument('--paper3-smoke', type=Path)
     scope.add_argument('--papers-only', action='store_true',
-                       help='run only the live Papers ledger, without screening')
+                       help='run only the selected Papers ledger, without screening')
+    p.add_argument('--run', type=named_run, help='select a Papers run without changing CURRENT_PAPERS')
     p.add_argument('--timeout', type=int, help='seconds per Paper 3 smoke check')
     p.set_defaults(fn=cmd_submit)
     p = sub.add_parser('release')
@@ -628,15 +817,20 @@ def main(argv=None):
     p.add_argument('--dry-run', action='store_true')
     p.set_defaults(fn=cmd_release)
     a = ap.parse_args(argv)
+    if a.cmd == 'submit' and a.run is not None and not a.papers_only:
+        ap.error('--run requires --papers-only')
     if a.cmd == 'submit' and a.n < 1:
         ap.error('Request a positive number of jobs')
     if a.cmd == 'submit' and a.timeout is not None and not a.paper3_smoke:
         ap.error('--timeout requires --paper3-smoke')
+    if a.cmd == 'smoke' and a.timeout < 1:
+        ap.error('Give a positive worker timeout in seconds')
     if a.cmd == 'check':
         if a.cpus < 1 or not re.fullmatch(r'[1-9]\d*[MGT]?', a.mem):
             ap.error('Use positive CPU and memory counts, for example --cpus 8 --mem 64G')
+    if a.cmd in ('check', 'smoke'):
         try:
-            if (a.interactive or a.time is not None) and (not a.time or not wall_seconds(a.time)):
+            if (getattr(a, 'interactive', False) or a.time is not None) and (not a.time or not wall_seconds(a.time)):
                 raise ValueError
         except ValueError:
             ap.error('Give a positive wall with --time [days-]HH:MM:SS')

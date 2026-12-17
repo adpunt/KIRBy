@@ -87,3 +87,133 @@ def test_objectives_agree_on_the_feature_order(tmp_path):
     with pytest.raises(ValueError):
         artifacts.lock_selection(second, identity, dict(identity, pairs=identity['pairs'][::-1]))
     assert artifacts.selection_path(path, identity).read_text() == digest
+
+
+@pytest.fixture
+def paired():
+    training = dict(learning_rates=[.001, .0001], batch_size=256, patience=20,
+                    frozen_layers=0, compare_from_scratch=True)
+    scores = {}
+    names = list(artifacts.shapes(4, [3, 2], 2))
+    for rate in training['learning_rates']:
+        scores[f'{rate:g}'] = dict(learning_rate=rate, scored=True, heldout_score=.43, frozen_layers=0,
+                                   carried_parameters=names[:-2], parameters_left_as_initialised=names[-2:],
+                                   initial_weights_sha256='a' * 64, early_stopping_split_sha256='b' * 64,
+                                   early_stopping_split='group-aware on the scaffold groups',
+                                   epochs_run=4, best_holdout_loss=.2, seconds=.1)
+    entry = dict(pretraining_seconds=.2, pretraining_epochs_run=2, pretraining_best_holdout_loss=.3,
+                 no_further_training=dict(scored=False, reason='multiple outputs'),
+                 trained_further_by_learning_rate=scores)
+    scratch = {key: dict(score, initial_weights_sha256='d' * 64, carried_parameters=[],
+                         parameters_left_as_initialised=names, heldout_score=.33)
+               for key, score in scores.items()}
+    result = dict(objective='hidden_features', hidden_sizes=[3, 2], n_features=2, output_width=2,
+                  from_scratch_by_learning_rate=scratch,
+                  training_options=dict(further_training=training), training_settings=dict(epochs=5),
+                  per_fraction={'0.15': entry})
+    return result, entry, scores
+
+
+def test_both_rates_may_have_different_scores_and_training_times(paired):
+    result, entry, scores = paired
+    scores['0.001'].update(heldout_score=.12, seconds=0., epochs_run=1, best_holdout_loss=.41)
+    artifacts.verify_scores(result, .15)
+    assert 'trained_further' not in entry
+    assert list(scores) == ['0.001', '0.0001']
+    result['training_options']['further_training']['learning_rates'].reverse()
+    artifacts.verify_scores(result, .15)
+
+
+@pytest.mark.parametrize('change', [
+    dict(learning_rate='0.0001'), dict(learning_rate=.001), dict(scored=False),
+    dict(heldout_score=float('nan')), dict(carried_parameters=[]), dict(parameters_left_as_initialised=[]),
+    dict(epochs_run=0), dict(epochs_run=6), dict(best_holdout_loss=-1.), dict(seconds=-1.),
+    dict(seconds=float('inf')), dict(initial_weights_sha256='c' * 64),
+    dict(early_stopping_split_sha256='c' * 64), dict(early_stopping_split='other'),
+    dict(frozen_layers=False), dict(frozen_layers=1),
+])
+def test_second_training_result_must_be_valid_and_paired(paired, change):
+    result, _, scores = paired
+    scores['0.0001'].update(change)
+    with pytest.raises(ValueError):
+        artifacts.verify_scores(result, .15)
+
+
+@pytest.mark.parametrize('field', ['initial_weights_sha256', 'early_stopping_split_sha256'])
+def test_matching_invalid_digests_are_rejected(paired, field):
+    result, _, scores = paired
+    for score in scores.values():
+        score[field] = 'z' * 64
+    with pytest.raises(ValueError, match=field):
+        artifacts.verify_scores(result, .15)
+
+
+@pytest.mark.parametrize('extra', [None, '0.00010', '0.01'])
+def test_exact_rate_keys_required(paired, extra):
+    result, _, scores = paired
+    score = scores.pop('0.0001')
+    if extra:
+        scores[extra] = score
+    with pytest.raises(ValueError):
+        artifacts.verify_scores(result, .15)
+
+
+def test_scalar_and_paired_results_cannot_substitute_for_each_other(paired):
+    result, entry, scores = paired
+    entry['trained_further'] = scores['0.001']
+    with pytest.raises(ValueError):
+        artifacts.verify_scores(result, .15)
+    training = result['training_options']['further_training']
+    training['learning_rate'] = training.pop('learning_rates')[0]
+    del training['frozen_layers'], training['compare_from_scratch']
+    with pytest.raises(ValueError):
+        artifacts.verify_scores(result, .15)
+    del entry['trained_further_by_learning_rate']
+    for key in ('learning_rate', 'initial_weights_sha256', 'early_stopping_split_sha256', 'frozen_layers'):
+        del entry['trained_further'][key]
+    with pytest.raises(ValueError):
+        artifacts.verify_scores(result, .15)
+    del result['from_scratch_by_learning_rate']
+    artifacts.verify_scores(result, .15)
+
+
+@pytest.mark.parametrize('change', [
+    dict(carried_parameters=['0.weight']), dict(parameters_left_as_initialised=['0.bias']),
+    dict(initial_weights_sha256='a' * 64), dict(heldout_score=float('nan')),
+    dict(frozen_layers=1), dict(frozen_layers=0.), dict(learning_rate=.0001),
+    dict(epochs_run=0), dict(best_holdout_loss=-.1), dict(seconds=-.1),
+])
+def test_from_scratch_requires_fresh_weights_and_valid_scores(paired, change):
+    result, _, _ = paired
+    result['from_scratch_by_learning_rate']['0.001'].update(change)
+    with pytest.raises(ValueError):
+        artifacts.verify_scores(result, .15)
+
+
+@pytest.mark.parametrize('damage', ['missing', 'per_fraction', 'one_rate', 'missing_frozen_layers'])
+def test_one_pair_from_scratch_required_per_unit(paired, damage):
+    result, entry, _ = paired
+    scratch = result['from_scratch_by_learning_rate']
+    if damage == 'missing':
+        del result['from_scratch_by_learning_rate']
+    elif damage == 'per_fraction':
+        entry['from_scratch_by_learning_rate'] = scratch
+    elif damage == 'one_rate':
+        del scratch['0.0001']
+    else:
+        del scratch['0.0001']['frozen_layers']
+    with pytest.raises(ValueError):
+        artifacts.verify_scores(result, .15)
+
+
+def test_every_fraction_matches_the_same_early_stopping_split(paired):
+    from copy import deepcopy
+
+    result, entry, _ = paired
+    for fraction in (.3, .6):
+        result['per_fraction'][str(fraction)] = deepcopy(entry)
+        artifacts.verify_scores(result, fraction)
+    for score in result['per_fraction']['0.6']['trained_further_by_learning_rate'].values():
+        score['early_stopping_split_sha256'] = 'e' * 64
+    with pytest.raises(ValueError, match='different split'):
+        artifacts.verify_scores(result, .6)

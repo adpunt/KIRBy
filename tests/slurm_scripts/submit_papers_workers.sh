@@ -5,11 +5,11 @@
 #
 # Check starts with queue_ledgers.py check before choosing a partition and wall.
 # The launcher verifies the exact request with sbatch --test-only before submitting.
-# Use --stage search_pruned, search_fast, search_full or search_reps_excluded
+# Use --stage search_pruned, search_fast or search_reps_excluded
 # when requesting one search.
 #
 # Defaults when the sbatch flags leave them out: --time=47:59:00
-# --cpus-per-task=8 --mem=64G --exclude=htc-g011 --job-name=kp. Pass --mem=128G (and
+# --cpus-per-task=8 --mem=64G --job-name=kp. HTC also excludes htc-g011. Pass --mem=128G (and
 # --cpus-per-task=12 on htc at 10 GB/core, 16 on arc at 8 GB/core) for a
 # batch meant for the big datasets; a 64G worker never takes one of those.
 # Slurm uses the default billing association. Read where_to_submit.sh --fits first.
@@ -20,32 +20,55 @@ N="${1:?usage: submit_papers_workers.sh N [worker args] -- [sbatch flags]}"; shi
 [[ "$N" =~ ^[1-9][0-9]*$ ]] || { echo "Request a positive number of jobs." >&2; exit 2; }
 WARGS=(); SFLAGS=()
 seen=0
-exclude=htc-g011
-read_exclude=0
+cluster="${SLURM_CLUSTERS:-${SLURM_CLUSTER_NAME:-}}"
+exclude=
+pending=
+add_exclusions() {
+    local node
+    local -a nodes
+    IFS=, read -r -a nodes <<< "$1"
+    for node in "${nodes[@]}"; do
+        if [ -n "$node" ] && [ "$node" != htc-g011 ]; then
+            exclude="${exclude:+$exclude,}$node"
+        fi
+    done
+}
 for x in "$@"; do
-    if [ "$read_exclude" = 1 ]; then
-        [ "$x" = htc-g011 ] || exclude="$exclude,$x"
-        read_exclude=0
+    if [ -n "$pending" ]; then
+        if [ "$pending" = cluster ]; then cluster="$x"; else add_exclusions "$x"; fi
+        pending=
         continue
     fi
     if [ "$x" = "--" ]; then seen=1; continue; fi
     if [ $seen = 0 ]; then WARGS+=("$x"); continue; fi
     case "$x" in
         --account|--account=*|-A*) echo "Use the default Slurm association." >&2; exit 2;;
-        --exclude=htc-g011|-xhtc-g011) continue;;
-        --exclude|-x) read_exclude=1; continue;;
-        --exclude=*) exclude="$exclude,${x#--exclude=}"; continue;;
-        -x*) exclude="$exclude,${x#-x}"; continue;;
+        --clusters|-M) pending=cluster; continue;;
+        --clusters=*) cluster="${x#--clusters=}"; continue;;
+        -M*) cluster="${x#-M}"; continue;;
+        --exclude|-x) pending=exclude; continue;;
+        --exclude=*) add_exclusions "${x#--exclude=}"; continue;;
+        -x*) add_exclusions "${x#-x}"; continue;;
     esac
     SFLAGS+=("$x")
 done
-if [ "$read_exclude" = 1 ]; then echo "Missing nodes to exclude." >&2; exit 2; fi
+if [ -n "$pending" ]; then echo "Missing value for $pending." >&2; exit 2; fi
+# Match queue_ledgers.py. A stale submission environment can pin a job to a node.
+for option in ${!SBATCH_@}; do unset "$option"; done
+if [ -z "$cluster" ]; then
+    cluster=$(scontrol show config 2>/dev/null | awk '$1=="ClusterName" {print $3; exit}')
+fi
+case "$cluster" in
+    arc) ;;
+    htc) exclude="htc-g011${exclude:+,$exclude}";;
+    *) echo "Choose one measured cluster with --clusters=arc or --clusters=htc." >&2; exit 2;;
+esac
+SFLAGS=("--clusters=$cluster" ${SFLAGS[@]+"${SFLAGS[@]}"})
 has() { for f in "${SFLAGS[@]:-}"; do case "$f" in "$1"*) return 0;; esac; done; return 1; }
 has --time || has -t || SFLAGS+=(--time=47:59:00)
 has --cpus-per-task || has -c || SFLAGS+=(--cpus-per-task=8)
 has --mem || SFLAGS+=(--mem=64G)
-# htc-g011 stops and restarts jobs about every four hours (WORKERS.md (in git history), 2026-11-02).
-SFLAGS+=("--exclude=$exclude")
+if [ -n "$exclude" ]; then SFLAGS+=("--exclude=$exclude"); fi
 NAME=kp
 set +u; NW=${#WARGS[@]}; set -u        # an empty array trips set -u on older bash
 for ((i = 0; i < NW; i++)); do

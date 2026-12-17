@@ -25,12 +25,32 @@ def run(tmp_path, monkeypatch):
     settings['open'].update(search_pruned=True, search_fast=True, search_reps_excluded=True,
                             paper2=True, paper3=True, full_check=True)
     current.init(plan.build_rows(['logd']), settings, pointer=False)
+    from _papers_search_fixture import write_views
+    write_views(settings, 'logd')
     current.settings()
     with current.locked():
         reps = current.stage_of(current.row('logd'), 'reps')
         reps['units']['reps']['status'] = 'ok'
         current.close_stage_if_done('logd', reps)
     return current
+
+
+@pytest.mark.parametrize('bad_models', ['rf', ['rf', 'rf'], ['rf', {}], ['bad model']])
+def test_broken_model_list_costs_no_attempt_and_spares_other_tasks(run, monkeypatch, bad_models):
+    from experiments import decided_grid
+
+    other = plan._registered_models('caco2')
+    grid = run.root / 'decided_grid.json'
+    grid.write_text(json.dumps({'datasets': {'caco2': {'general': {'models': other}},
+                                            'logd': {'general': {'models': bad_models}}}}))
+    monkeypatch.setattr(decided_grid, 'GRID_FILE', grid)
+    assert plan._registered_models('caco2') == other and other
+    row = run.row('logd')
+    for step in (*plan.ACTIVE_SEARCH_STEPS, plan.FULL_CHECK_STEP):
+        current = run.stage_of(row, step)
+        assert 'Invalid model list for logd' in run.hold_reason(row, current)
+        assert not run.runnable_units(row, current)
+        assert not any(unit['attempts'] for unit in current['units'].values())
 
 
 @pytest.mark.parametrize('search', ['fast', 'pruned', 'reps_excluded'])
@@ -57,6 +77,43 @@ def test_worker_rejects_changed_inputs_without_overwriting_first_search(search, 
     assert (path.read_bytes(), path.stat().st_mtime_ns) == original
     with pytest.raises(ValueError, match='Mismatched'):
         inputs.begin(run.root, dict(first, seed=99))
+
+
+@pytest.mark.parametrize('other', ['pruned', 'fast', 'reps_excluded'])
+def test_searches_share_inputs_and_only_the_same_fold_shares_splits(other, run, monkeypatch):
+    cfg = run.settings()
+
+    def record(search, fold):
+        monkeypatch.delenv('KIRBY_SEARCH_REPS_EXCLUDE', raising=False)
+        for key, value in ledger.settings_env(cfg, search).items():
+            monkeypatch.setenv(key, value)
+        names = set(full._representations('logd')).difference(
+            cfg['searches'][search].get('reps_excluded', []))
+        data = dict(labels=np.arange(15), groups=np.arange(15),
+                    reps={k: np.arange(30).reshape((15, 2)) for k in sorted(names)})
+        order = np.roll(np.arange(15), 3 * fold)
+        return inputs.record('logd', data, order[:12], order[12:],
+                             fold=fold, n=5, seed=42, suffix=None)
+
+    first = record('pruned', 0)
+    inputs.begin(run.root, first)
+    fold = 1 if other == 'pruned' else 0
+    candidate = record(other, fold)
+    _, path = inputs._paths(cfg, 'logd', other, fold)
+    view = sorted(candidate['views_sha256'])[0]
+    changes = dict(labels_sha256='a' * 64, groups_sha256='b' * 64,
+                   views_sha256={**candidate['views_sha256'], view: 'c' * 64},
+                   widths={**candidate['widths'], view: 3})
+    if fold == 0:
+        changes.update(train_sha256='d' * 64, heldout_sha256='e' * 64, inner_folds=2)
+    for field, value in changes.items():
+        with pytest.raises(ValueError, match='differs from pruned fold 0'):
+            inputs.begin(run.root, {**candidate, field: value})
+        assert not path.exists()
+    assert inputs.begin(run.root, candidate) == cfg
+    assert inputs.begin(run.root, candidate) == cfg
+    with pytest.raises(ValueError, match='Cannot resume'):
+        inputs.begin(run.root, dict(candidate, labels_sha256='a' * 64))
 
 
 @pytest.mark.parametrize('problem', ['missing', 'linked', 'header', 'small_grid', 'wrong_view',
@@ -97,17 +154,22 @@ def test_unknown_partial_does_not_consume_an_attempt(problem, run):
     assert step['units']['search_f0']['attempts'] == 0
 
 
-def _complete_pruned(run):
+def _complete_initial_searches(run):
     with run.locked():
         step = run.stage_of(run.row('logd'), 'search_pruned')
         for fold, unit in enumerate(step['units'].values()):
             write_scores(run.root, 'logd', 'pruned', fold, labels_hash=fold + 1, winners=True)
             unit['status'] = 'ok'
         run.close_stage_if_done('logd', step)
+        # Isolate the input checks from the wait for unpruned comparisons.
+        comparisons = run.stage_of(run.row('logd'), plan.FULL_CHECK_STEP)
+        for unit in comparisons['units'].values():
+            unit['status'] = 'ok'
+        run.close_stage_if_done('logd', comparisons)
 
 
 def test_ordinary_and_additional_searches_hold_on_changed_source_after_warm_read(run):
-    _complete_pruned(run)
+    _complete_initial_searches(run)
     row = run.row('logd')
     step = run.stage_of(row, 'paper2')
     assert 'c02' in run.runnable_units(row, step)
@@ -127,7 +189,7 @@ def test_ordinary_and_additional_searches_hold_on_changed_source_after_warm_read
 
 
 def test_mixed_reduced_inputs_survive_exception_and_reject_unrelated_scores(run, monkeypatch):
-    _complete_pruned(run)
+    _complete_initial_searches(run)
     row = run.row('logd')
     _, env, _ = worker.prepared_command('logd', row, 'paper2', 'c06', run.root)
     for key in ('KIRBY_PAPERS_RUN', 'KIRBY_SEARCH_PRUNING', extra.EXTRA):

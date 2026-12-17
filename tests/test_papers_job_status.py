@@ -90,6 +90,22 @@ def test_matching_final_record_when_queue_query_fails(monkeypatch, capsys):
     assert 'other final | CANCELLED' in output and '789' not in output
 
 
+def test_only_a_matching_timeout_with_attempts_left_can_help_the_queue(monkeypatch):
+    state = snapshot('htc:11', 'htc:12', 'htc:13', 'htc:14', 'arc:15')
+    state['rows']['logd']['stages'][0]['units']['search_f4']['attempts'] = 1
+    original = deepcopy(state)
+    fake_slurm(monkeypatch, {
+        ('squeue', '--clusters=arc', '--jobs=15'): f'15|RUNNING|long|{START}',
+        ('squeue', '--clusters=htc', '--jobs=11,12,13,14'): '',
+        ('sacct', '--clusters=htc', '--jobs=11,12,13,14'): (
+            f'11|TIMEOUT|long|{START}|{END}\n'
+            f'12|TIMEOUT|long|{END}|2026-12-17T18:00:00\n'
+            f'13|OUT_OF_MEMORY|long|{START}|{END}\n'
+            f'14|TIMEOUT|long|{START}|{END}')})
+    assert list(jobs.timeout_retries(state)) == [('logd', 'search_pruned', 'search_f0')]
+    assert state == original
+
+
 def test_only_active_allocations(monkeypatch, capsys):
     fake_slurm(monkeypatch, {('squeue', '--clusters=arc', '--jobs=22'):
                               f'CLUSTER: arc\n22|RUNNING|short|{START}'})

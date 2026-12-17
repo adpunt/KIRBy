@@ -169,15 +169,8 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
             folder.mkdir(parents=True, exist_ok=True)
         return argv, env, folder
     if stage_name == 'reps':
-        # The general pool and the augmentation representations: the search
-        # loads both (noise_helpers.load_noise_data). A dataset that borrows
-        # another's pool (noise_helpers.REP_LIST_FROM: herg_ic50 uses
-        # herg_ki's) is built from that list by name.
-        argv = [py, '-u', str(TESTS / 'precompute_reps.py'), ds, '--include-augmentation']
-        from experiments.noise.noise_helpers import REP_LIST_FROM
-        if ds in REP_LIST_FROM:
-            from experiments.complexity.complexity_helpers import DATASET_REPS
-            argv = argv[:4] + ['--reps', ','.join(DATASET_REPS[REP_LIST_FROM[ds]]['general'])]
+        from experiments.papers.representation_cache import required_views
+        argv = [py, '-u', str(TESTS / 'precompute_reps.py'), ds, '--reps', ','.join(required_views(ds))]
         return argv, env, None
     if stage_name in P.SEARCH_STEPS:
         m = P.SEARCH_UNIT_RE.match(unit_key)
@@ -206,14 +199,14 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
         if m is None:
             raise ValueError(f'{unit_key!r} is not a unit of the '
                              f'{P.PRETRAINING_STEP} step')
-        from experiments.papers.pretraining_files import normalized
-        pt = normalized(st.get('pretraining') or {})
+        from experiments.papers.pretraining_files import ledger_settings
         # The objective comes from the unit's own name, not from the settings
         # file: there is one unit per outer fold per objective, so all four run.
         objective, fold = m.group(1), m.group(2)
         if objective not in P.PRETRAINING_OBJECTIVES:
             raise ValueError(f'{unit_key!r} names the objective {objective!r}, '
                              f'which is not one of {P.PRETRAINING_OBJECTIVES}')
+        pt = ledger_settings(st.get('pretraining') or {}, objective)
         out = run_root / P.PRETRAINING_DIR
         return ([py, '-u', str(HERE / 'pretraining.py'), ds,
                  '--fold', fold,
@@ -363,6 +356,8 @@ def main(argv=None):
     ap.add_argument('--sleep', type=float, default=0)
     ap.add_argument('--mem-gb', type=float, default=None)
     ap.add_argument('--no-sync', action='store_true')
+    ap.add_argument('--require-paper3-smoke', action='store_true',
+                    help='verify the isolated Paper 3 fold 0 plan again on allocation')
     ap.add_argument('--unit-timeout', type=float, default=None)
     ap.add_argument('--dry-run', action='store_true')
     a = ap.parse_args(argv)
@@ -427,6 +422,11 @@ def main(argv=None):
     if a.sleep:
         print(f'sleeping {a.sleep:.0f}s before the first claim', flush=True)
         time.sleep(a.sleep)
+
+    if a.require_paper3_smoke:
+        from experiments.papers.ledger import check_paper3_smoke
+        check_paper3_smoke(root)
+        a.no_sync = True
 
     wa = argparse.Namespace(dataset=a.dataset, stage=a.stage, experiment=a.unit,
                             command_builder=prepared_command, result_verifier=verify_search,

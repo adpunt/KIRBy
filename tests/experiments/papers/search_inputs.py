@@ -153,6 +153,39 @@ def resume_hold(settings, task, search, fold):
     return None
 
 
+def _compare_task_inputs(settings, search, actual):
+    """Reject changed task data before another fold or search spends hours fitting."""
+    from experiments.papers import ledger, plan
+
+    task = actual['task']
+    for step in plan.ACTIVE_SEARCH_STEPS:
+        other = step[len('search_'):]
+        if other == plan.REPS_EXCLUDED_SEARCH and task not in plan.PRETRAINING_DATASETS:
+            continue
+        if not (Path(ledger.search_cache(settings, other)) / 'papers_inputs').is_dir():
+            continue
+        for fold in range(settings['n_outer_folds']):
+            if other == search and fold == actual['fold']:
+                continue
+            _, path = _paths(settings, task, other, fold)
+            if not path.is_file():
+                continue
+            prior, _ = _saved(settings, task, other, fold)
+            if prior is None:
+                raise ValueError(f'Search inputs disappeared at {path}')
+            keys = ['labels_sha256', 'groups_sha256']
+            if fold == actual['fold']:
+                keys.extend(('train_sha256', 'heldout_sha256', 'inner_folds'))
+            wrong = [key for key in keys if actual[key] != prior[key]]
+            for name in sorted(actual['views_sha256'].keys() & prior['views_sha256'].keys()):
+                if (actual['views_sha256'][name] != prior['views_sha256'][name]
+                        or actual['widths'][name] != prior['widths'][name]):
+                    wrong.append(name)
+            if wrong:
+                raise ValueError(f'{task} {search} fold {actual["fold"]} differs from {other} '
+                                 f'fold {fold} in {", ".join(wrong)}. Check the original inputs.')
+
+
 def begin(root, details):
     """Bind a fresh search to the exact inputs before the first fit or any cache reuse."""
     from experiments.papers import ledger
@@ -170,6 +203,7 @@ def begin(root, details):
     payload = json.dumps(details, sort_keys=True, separators=(',', ':'), allow_nan=False)
     actual = json.loads(payload)
     _validate(actual, settings, task, search, fold, path)
+    needs_comparison = True
     if saved is None:
         path.parent.mkdir(parents=True, exist_ok=True)
         with NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as tmp:
@@ -182,6 +216,8 @@ def begin(root, details):
                 # Never replace a competing claim's input identity.
                 with ledger.PapersLedger(root).locked(write=False):
                     if not path.exists() and not path.is_symlink():
+                        _compare_task_inputs(settings, search, actual)
+                        needs_comparison = False
                         os.replace(tmp.name, path)
             finally:
                 Path(tmp.name).unlink(missing_ok=True)
@@ -190,6 +226,8 @@ def begin(root, details):
         wrong = sorted(k for k in actual.keys() | saved.keys()
                        if k not in actual or k not in saved or actual[k] != saved[k])
         raise ValueError(f'Cannot resume {task} fold {fold}. Search inputs differ in {wrong}')
+    if needs_comparison:
+        _compare_task_inputs(settings, search, actual)
     return settings
 
 

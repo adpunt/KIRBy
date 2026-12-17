@@ -29,9 +29,10 @@ separate fair share.
 - **htc**: GPUs, high memory, and small CPU jobs. About 10 GB per core (dated 2026-10-06).
 - **A GPU job sent to arc fails with `Invalid feature specification`.** The message names neither
   the GPU nor the cluster, so it looks like a partition problem. It is not; add `--clusters=htc`.
-- **Never use node htc-g011.** Every job and interactive session carries `--exclude=htc-g011`. Jobs on that
-  node are stopped and restarted about every four hours. Two antibody searches never finished in
-  36 hours there. `queue_ledgers.py` includes the exclusion in batch and interactive requests on both clusters.
+- **Never use node htc-g011.** Every HTC job and interactive session carries `--exclude=htc-g011`.
+  Jobs on the excluded node stopped and restarted about every 4 hours.
+  ARC rejects the HTC node name. Adelaide approved omitting the exclusion on ARC on 17 December 2026.
+  The queue check lets Slurm choose the node on each cluster.
 - Jobs cannot be chained across clusters: an `afterany` dependency on arc cannot wait for an htc job.
 
 ## Partitions and time limits
@@ -125,7 +126,7 @@ squeue --clusters=htc -u "$USER"
 ```
 
 Use the single session command printed after a start estimate. No start estimate means no session recommendation.
-All requests exclude `htc-g011`.
+Only HTC requests include `--exclude=htc-g011`.
 
 ## Before every submission or srun line: the check
 

@@ -1,5 +1,6 @@
-"""Exercise the pretraining unit, its stored inputs and its result without fitting a model."""
+"""Exercise pretraining, restart and matched task fits on synthetic inputs."""
 import copy
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -15,7 +16,8 @@ from kirby import pretraining_targets as targets
 from kirby.hybrid import apply_feature_selection
 from experiments import decided_grid
 from experiments.noise import noise_helpers
-from experiments.papers import plan, pretraining, pretraining_features, pretraining_inputs as inputs, saved_search
+from experiments.papers import (plan, pretraining, pretraining_artifacts as artifacts,
+                                pretraining_features, pretraining_inputs as inputs, saved_search)
 
 
 def _settings(tmp_path, objective, monkeypatch):
@@ -42,10 +44,15 @@ def _settings(tmp_path, objective, monkeypatch):
                 further_training=dict(batch_size=8, learning_rate=.01, patience=2))
 
 
-@pytest.mark.parametrize('objective', sorted(pretraining.OBJECTIVES))
-def test_pretraining_unit_restart(tmp_path, monkeypatch, objective):
+def _synthetic_fold(tmp_path, monkeypatch, objective, compare):
     dataset = 'chembl_qsar_d2'
     pt = _settings(tmp_path, objective, monkeypatch)
+    if compare:
+        assert set(inputs.FINE_TUNING_RATES) == {0.001, 0.0001}
+        assert inputs.FINE_TUNING_BATCH_SIZE == 256
+        pt['further_training'] = dict(learning_rates=list(inputs.FINE_TUNING_RATES),
+                                      batch_size=inputs.FINE_TUNING_BATCH_SIZE, patience=20,
+                                      frozen_layers=0, compare_from_scratch=True)
     monkeypatch.setenv('KIRBY_CACHE_DIR', str(tmp_path / 'cache'))
     monkeypatch.setenv('KIRBY_NO_COLD_SEARCH', '1')
     monkeypatch.setenv('KIRBY_SEARCH_SPACE', 'full')
@@ -83,7 +90,98 @@ def test_pretraining_unit_restart(tmp_path, monkeypatch, objective):
         shape = len(rows), len(names)
         return np.arange(np.prod(shape), dtype='f4').reshape(shape), np.zeros(len(rows), bool), np.zeros(shape, bool)
     monkeypatch.setattr(targets, '_compute_block', compute)
+    return dataset, data, pt
+
+
+def test_only_hidden_binary_and_continuous_entries_contribute_to_one_mse(monkeypatch):
+    import torch
+
+    features = np.array([[0., 2., 9.], [1., 7., 1.]], dtype='f4')
+    hidden = np.array([[True, True, False], [True, False, False]])
+    predicted = torch.tensor([[1., 4., 40.], [-2., 80., 90.]], requires_grad=True)
+    # The three hidden entries have squared errors of 1, 4 and 9.
+    monkeypatch.setattr(pretraining, 'batch_input', lambda *args: (features, features, hidden))
+    loss, count = pretraining.batch_loss(lambda _: predicted, 'hidden_features',
+                                        features, None, np.arange(2), 0.30, None)
+    assert count == 3 and loss.item() == pytest.approx(14 / 3)
+    loss.backward()
+    np.testing.assert_allclose(predicted.grad.numpy()[~hidden], 0.)
+    np.testing.assert_allclose(predicted.grad.numpy()[hidden], [2/3, 4/3, -2])
+
+
+@pytest.mark.parametrize('objective', sorted(pretraining.OBJECTIVES))
+def test_task_fits_with_real_adam_and_approved_settings(tmp_path, monkeypatch, objective):
+    """Run the same two learning rates through the real training and prediction code."""
+    from experiments.papers.pretraining_ready import _score_lines
+    dataset, data, pt = _synthetic_fold(tmp_path, monkeypatch, objective, True)
+    # Repeated scaffolds make an accidental sample-wise split visible.
+    groups = data['groups'] = np.array([13, 26, 41, 52, 13, 26, 41, 52, 85, 85])
+    pt['further_training'] = inputs.defaults()['further_training']
+    pt['losses'] = inputs.defaults()['losses']
+    args = pretraining.build_parser().parse_args(
+        [dataset, '--fold', '0', '--n-folds', '5', '--objective', objective,
+         *inputs.arguments(pt, objective), '--output', str(tmp_path)])
     calls = []
+    train_network = pretraining.train_network
+
+    def record_fit(*args, **kwargs):
+        calls.append((kwargs['fraction_hidden'], kwargs.get('learning_rate')))
+        if not kwargs['fraction_hidden']:
+            train, holdout = args[4:6]
+            assert sorted([*train, *holdout]) == list(range(8))
+            assert set(groups[train]).isdisjoint(groups[holdout])
+            assert set(groups[8:]).isdisjoint(groups[np.r_[train, holdout]])
+        return train_network(*args, **kwargs)
+
+    monkeypatch.setattr(pretraining, 'train_network', record_fit)
+    pretraining.run(args)
+    output = tmp_path / f'{dataset}__{objective}__f0.json'
+    result = json.loads(output.read_text())
+    inputs.validate_result(result, pt, dataset, objective, 0, 5, result_path=output)
+    report = '\n'.join(_score_lines(result))
+    assert ('Before fine-tuning' in report) == (objective == 'chembl_activity')
+    assert ('77,000,000 PubChem molecules' in report) == (objective == 'rdkit_descriptors')
+    if objective == 'rdkit_descriptors':
+        assert '12 ChEMBL and ZINC15 molecules' in report
+    assert report.count('from scratch') == 2
+    assert [f for f, _ in calls if f] == inputs.FRACTIONS
+    assert {rate for f, rate in calls if not f} == {0.001, 0.0001}
+    for rate in inputs.FINE_TUNING_RATES:
+        assert calls.count((0., rate)) == 4
+        key = f'{rate:g}'
+        scratch = result['from_scratch_by_learning_rate'][key]
+        for entry in result['per_fraction'].values():
+            fit = entry['trained_further_by_learning_rate'][key]
+            assert f"{entry['fraction_hidden']:.0%} hidden {fit['heldout_score']} {result['metric']}" in report
+            assert fit['early_stopping_split_sha256'] == scratch['early_stopping_split_sha256']
+            assert fit['initial_weights_sha256'] != scratch['initial_weights_sha256']
+
+
+@pytest.mark.parametrize('objective', sorted(pretraining.OBJECTIVES))
+@pytest.mark.parametrize('compare', [False, True], ids=['standalone', 'both_rates'])
+def test_pretraining_unit_restart(tmp_path, monkeypatch, objective, compare):
+    dataset, data, pt = _synthetic_fold(tmp_path, monkeypatch, objective, compare)
+    settings = pt['further_training']
+    rates = settings['learning_rates'] if compare else [settings['learning_rate']]
+    calls, further_calls, scratch_calls = [], [], []
+    def weights(net):
+        return {name: tensor.detach().contiguous().numpy().tobytes()
+                for name, tensor in net.state_dict().items()}
+    fresh = weights(pretraining.build_network(20, 1, inputs.SIZES))
+    task_inputs = []
+    heldout_inputs = []
+    predict = pretraining.predict_in_batches
+    def check_predict(net, matrix):
+        assert matrix.shape == (2, 10)
+        if not heldout_inputs:
+            heldout_inputs.append(matrix.copy())
+        np.testing.assert_array_equal(matrix, heldout_inputs[0])
+        return predict(net, matrix)
+    monkeypatch.setattr(pretraining, 'predict_in_batches', check_predict)
+    labels = data['labels'][:8].astype('f4')
+    scaled = (labels - labels.mean()) / labels.std()
+    def prediction_bias(rate, scratch):
+        return rate * 1000 * (-1 if scratch else 1)
     expected_width = dict(hidden_features=10, chembl_activity=1, rdkit_descriptors=3,
                           rdkit_functional_groups=2)[objective]
     def fake_train(net, kind, matrix, target, train, held, *, fraction_hidden, **kw):
@@ -100,6 +198,19 @@ def test_pretraining_unit_restart(tmp_path, monkeypatch, objective):
                 assert target.shape == (12,)
         else:
             assert (net[0].in_features, net[-1].out_features) == (20, 1) and len(matrix) == 8
+            assert net.training and all(p.grad is None or not p.grad.count_nonzero() for p in net.parameters())
+            assert all(p.requires_grad for p in net.parameters())
+            assert kw['patience'] == settings['patience'] and kw['batch_size'] == settings['batch_size']
+            assert kind == pretraining.MEAN_SQUARED_ERROR
+            np.testing.assert_allclose(target, scaled)
+            if not task_inputs:
+                task_inputs.append((matrix.copy(), target.copy(), train.copy(), held.copy()))
+            for actual, reference in zip((matrix, target, train, held), task_inputs[0]):
+                np.testing.assert_array_equal(actual, reference)
+            state = weights(net)
+            scratch = state == fresh
+            recorded = scratch_calls if scratch else further_calls
+            recorded.append((kw['learning_rate'], state, train.tolist(), held.tolist()))
         # Check the real loss, output width and gradients. No optimizer step.
         import torch
         loss, n = pretraining.batch_loss(net, kind, matrix, target, train,
@@ -107,6 +218,14 @@ def test_pretraining_unit_restart(tmp_path, monkeypatch, objective):
         assert n > 0 and torch.isfinite(loss)
         loss.backward()
         assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in net.parameters())
+        # Distinguish checkpoints and make an accidental continuation of the first fit visible.
+        with torch.no_grad():
+            if fraction_hidden:
+                net[0].bias.fill_(fraction_hidden)
+            else:
+                net[0].bias.add_(1.)
+                net[-1].weight.zero_()
+                net[-1].bias.fill_(prediction_bias(kw['learning_rate'], scratch))
         return dict(state_dict=net.state_dict(), best_holdout_loss=float(loss.item()), epochs_run=1,
                     seconds=.1, history=[dict(epoch=1, train_loss=float(loss.item()),
                                              holdout_loss=float(loss.item()))])
@@ -115,22 +234,76 @@ def test_pretraining_unit_restart(tmp_path, monkeypatch, objective):
         [dataset, '--fold', '0', '--n-folds', '5', '--objective', objective,
          *inputs.arguments(pt, objective), '--output', str(tmp_path)])
     output = tmp_path / f'{dataset}__{objective}__f0.json'
+    def check_fit(trained, call, *, scratch):
+        rate, state, tr, ho = call
+        assert trained['scored'] is True
+        # Independent predictions distinguish both rates and both starting points.
+        prediction = prediction_bias(rate, scratch) * labels.std() + labels.mean()
+        expected = np.sqrt(np.mean((data['labels'][8:] - prediction)**2))
+        assert trained['heldout_score'] == pytest.approx(expected)
+        if compare:
+            assert trained['learning_rate'] == rate and trained['frozen_layers'] == 0
+            assert trained['initial_weights_sha256'] == hashlib.sha256(b''.join(state.values())).hexdigest()
+            assert trained['early_stopping_split_sha256'] == artifacts.fingerprint(
+                dict(train=tr, holdout=ho))
     def run():
+        import torch
+        further_calls.clear()
+        scratch_calls.clear()
         pretraining.run(args)
         result = json.loads(output.read_text())
         inputs.validate_result(result, pt, dataset, objective, 0, 5, result_path=output)
-        assert result['result_schema'] == pretraining.RESULT_SCHEMA
+        assert result['result_schema'] == inputs.result_schema(args.training_options)
+        assert result['training_options']['further_training'] == settings
         assert result['target']['kind'] == pretraining.OBJECTIVES[objective]
         assert result['target']['width'] == result['output_width'] == expected_width
         assert result['n_features'] == 10 and result['metric'] == 'rmse'
-        for outcome in result['per_fraction'].values():
-            trained = outcome['trained_further']
-            assert np.isfinite(trained['heldout_score'])
-            assert len(trained['carried_parameters']) == (8 if expected_width == 1 else 6)
-            assert len(trained['parameters_left_as_initialised']) == (0 if expected_width == 1 else 2)
         assert set(result['per_fraction']) == {f'{f:g}' for f in inputs.FRACTIONS}
+        assert len(further_calls) == len(inputs.FRACTIONS) * len(rates)
+        if compare:
+            scratch = result['from_scratch_by_learning_rate']
+            assert set(scratch) == {f'{rate:g}' for rate in rates}
+            assert len(scratch_calls) == len(rates)
+            assert {call[0] for call in scratch_calls} == set(rates)
+            for call in scratch_calls:
+                trained = scratch[f'{call[0]:g}']
+                assert trained['carried_parameters'] == []
+                assert trained['parameters_left_as_initialised'] == list(fresh)
+                check_fit(trained, call, scratch=True)
+        else:
+            assert 'from_scratch_by_learning_rate' not in result and not scratch_calls
+        for i, fraction in enumerate(inputs.FRACTIONS):
+            outcome = result['per_fraction'][f'{fraction:g}']
+            assert 'from_scratch_by_learning_rate' not in outcome
+            assert outcome['no_further_training']['scored'] is (objective == 'chembl_activity')
+            if compare:
+                assert 'trained_further' not in outcome
+                scores = outcome['trained_further_by_learning_rate']
+                assert set(scores) == {f'{r:g}' for r in rates}
+            else:
+                assert 'trained_further_by_learning_rate' not in outcome
+                scores = {f'{rates[0]:g}': outcome['trained_further']}
+            calls_for_fraction = further_calls[i*len(rates):(i+1)*len(rates)]
+            assert {call[0] for call in calls_for_fraction} == set(rates)
+            initial, train, held = calls_for_fraction[0][1:]
+            assert sorted(train + held) == list(range(8)) and train and held
+            checkpoint = torch.load(outcome['checkpoint'], map_location='cpu', weights_only=True)
+            assert checkpoint['fraction_hidden'] == fraction
+            for call in calls_for_fraction:
+                rate, state, tr, ho = call
+                assert (state, tr, ho) == (initial, train, held)
+                trained = scores[f'{rate:g}']
+                check_fit(trained, call, scratch=False)
+                assert len(trained['carried_parameters']) == (8 if expected_width == 1 else 6)
+                assert len(trained['parameters_left_as_initialised']) == (0 if expected_width == 1 else 2)
+                for name in trained['carried_parameters']:
+                    assert state[name] == checkpoint['state_dict'][name].numpy().tobytes()
+                for name in trained['parameters_left_as_initialised']:
+                    assert state[name] == fresh[name]
         return result
     first = run()
+    first_calls = list(further_calls)
+    first_scratch = list(scratch_calls)
     files = [Path(first['feature_choice'])]
     files.extend(Path(r['checkpoint']) for r in first['per_fraction'].values())
     # AppleDouble metadata on an external drive has the same suffix as the array.
@@ -144,6 +317,8 @@ def test_pretraining_unit_restart(tmp_path, monkeypatch, objective):
     monkeypatch.setattr(targets, '_compute_block', unexpected)
     second = run()
     assert calls == inputs.FRACTIONS
+    assert further_calls == first_calls
+    assert scratch_calls == first_scratch
     assert second['pretraining_features_sha256'] == first['pretraining_features_sha256']
     assert {p: (p.stat().st_mtime_ns, inputs.digest(p)) for p in files} == saved
     def invalid(d, name=dataset, fold=0):
@@ -163,10 +338,44 @@ def test_pretraining_unit_restart(tmp_path, monkeypatch, objective):
     a, b = changed['per_fraction']['0.15'], changed['per_fraction']['0.3']
     a.update(checkpoint=b['checkpoint'], checkpoint_sha256=b['checkpoint_sha256'])
     invalid(changed)
+    if compare:
+        for field, value in [('learning_rates', [rates[0]]), ('batch_size', 8), ('patience', 3),
+                             ('frozen_layers', 1), ('compare_from_scratch', False)]:
+            changed = copy.deepcopy(second)
+            changed['training_options']['further_training'][field] = value
+            invalid(changed)
+        for rate in rates:
+            key = f'{rate:g}'
+            changed = copy.deepcopy(second)
+            changed['from_scratch_by_learning_rate'].pop(key)
+            invalid(changed)
+            for field, value in [('carried_parameters', list(fresh)), ('parameters_left_as_initialised', []),
+                                 ('heldout_score', float('nan'))]:
+                changed = copy.deepcopy(second)
+                changed['from_scratch_by_learning_rate'][key][field] = value
+                invalid(changed)
+            changed = copy.deepcopy(second)
+            entry = changed['per_fraction']['0.6']
+            entry['trained_further'] = entry['trained_further_by_learning_rate'].pop(key)
+            invalid(changed)
+            entry.pop('trained_further')
+            invalid(changed)
+            for field, value in [('learning_rate', 0.01), ('frozen_layers', 1), ('initial_weights_sha256', '0'*64),
+                                 ('early_stopping_split_sha256', '0'*64)]:
+                changed = copy.deepcopy(second)
+                changed['per_fraction']['0.6']['trained_further_by_learning_rate'][key][field] = value
+                invalid(changed)
+                changed = copy.deepcopy(second)
+                changed['from_scratch_by_learning_rate'][key][field] = value
+                invalid(changed)
     for change in (dict(heldout_score=float('nan')), dict(heldout_score=42.),
                    dict(carried_parameters=[]), dict(epochs_run=0)):
         changed = copy.deepcopy(second)
-        changed['per_fraction']['0.6']['trained_further'].update(change)
+        entry = changed['per_fraction']['0.6']
+        if compare:
+            entry['trained_further_by_learning_rate'][f'{rates[-1]:g}'].update(change)
+        else:
+            entry['trained_further'].update(change)
         invalid(changed)
     files[1].write_bytes(b'broken')
     invalid(second)

@@ -17,6 +17,10 @@ after further training. For the other 3 objectives the original network has
 multiple outputs per molecule. Record why the original network has no score
 and score the single output after further training.
 
+The ledger compares both learning rates after pretraining and from scratch.
+The fits from scratch use the same scaled features once per task, objective
+and fold, independent of the fraction hidden during pretraining.
+
 The settings and data checks are in pretraining_inputs.py. The ledger holds
 each objective until the required settings and files are present.
 """
@@ -379,6 +383,11 @@ def on_the_pretraining_scale(X, scaler):
     return np.nan_to_num(values, nan=0.0, posinf=0.0, neginf=0.0)
 
 
+def training_count(n):
+    """Number of molecules before the early stopping holdout."""
+    return int(round((1.0 - PRETRAIN_HOLDOUT_SHARE) * n))
+
+
 def run(a):
     t_start = time.time()
     from kirby.find_best_hybrid import (BUILTIN_METRICS, DEFAULT_N_FOLDS,
@@ -406,7 +415,7 @@ def run(a):
     unit = P.PRETRAINING_UNIT.format(objective=a.objective, fold=fold)
     out_file = Path(a.output) / f'{ds}__{unit}.json'
     nets_dir = Path(a.output) / f'{ds}__{unit}.networks'
-    base = dict(result_schema=RESULT_SCHEMA, dataset=ds, fold=fold,
+    base = dict(result_schema=inputs.result_schema(a.training_options), dataset=ds, fold=fold,
                 n_outer_folds=n_outer, objective=a.objective,
                 objective_is=OBJECTIVES[a.objective],
                 dropped_objective=DROPPED_OBJECTIVE,
@@ -483,6 +492,8 @@ def run(a):
     if search is None:
         return stop(f'the stored {P.REPS_EXCLUDED_SEARCH} search holds no '
                     f'blueprint for model {a.model_name!r} on this fold')
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        base['search_inputs_sha256'] = meta['search_inputs_sha256']
     blueprint = meta['best_config']['blueprint']
     if _is_geometry_objective(getattr(blueprint, 'objective', 'predictive')):
         return stop(f'this fold\'s best blueprint was searched under objective '
@@ -539,6 +550,8 @@ def run(a):
     identity = {k: base[k] for k in ('dataset', 'fold', 'n_outer_folds', 'objective',
                                      'seed', 'hidden_sizes', 'training_options',
                                      'input_manifest', 'training_settings')}
+    if 'search_inputs_sha256' in base:
+        identity['search_inputs_sha256'] = base['search_inputs_sha256']
     identity.update(input_width=2 * len(pairs),
                     fold_sha256=hashlib.sha256(train_idx.tobytes()).hexdigest(),
                     heldout_sha256=hashlib.sha256(held_out.tobytes()).hexdigest(),
@@ -600,7 +613,7 @@ def run(a):
     t_build = time.time()
     rng = np.random.RandomState(SEED)
     order = rng.permutation(len(smiles))
-    cut = int(round((1.0 - PRETRAIN_HOLDOUT_SHARE) * len(order)))
+    cut = training_count(len(order))
     pre_train_rows, pre_holdout_rows = order[:cut], order[cut:]
     training_part = np.zeros(len(smiles), dtype=bool)
     training_part[pre_train_rows] = True
@@ -656,6 +669,21 @@ def run(a):
     X_held_her_scaled = on_the_pretraining_scale(X_held_her, scaler)
     y_train_her = np.asarray(labels[train_idx], dtype=np.float32)
     y_held_her = np.asarray(labels[held_out])
+    y_mean = float(y_train_her.mean())
+    y_spread = float(y_train_her.std())
+    y_spread = y_spread if y_spread > 1e-8 else 1.0
+    y_fit = ((y_train_her - y_mean) / y_spread).astype(np.float32)
+    inner_train, inner_holdout = early_stopping_split(len(y_fit), train_groups)
+    further = dict(a.training_options['further_training'])
+    compare_rates = 'learning_rates' in further
+    if compare_rates:
+        rates = further.pop('learning_rates')
+        if further.pop('frozen_layers') != 0 or further.pop('compare_from_scratch') is not True:
+            raise ValueError('Compare both starting points with all layers trainable')
+        split_hash = artifacts.fingerprint(dict(train=inner_train.tolist(),
+                                                holdout=inner_holdout.tolist()))
+    else:
+        rates = [further.pop('learning_rate')]
 
     # ── One network per fraction of features hidden ───────────────────────
     import torch
@@ -665,6 +693,56 @@ def run(a):
     identity.update(feature_choice_sha256=base['feature_choice_sha256'],
                     feat_mean=scaler.mean_.tolist() if scaler is not None else [0.] * width,
                     feat_scale=scaler.scale_.tolist() if scaler is not None else [1.] * width)
+
+    def fit_task(label, starting_weights=None):
+        """Use the same task inputs and split for both starting points."""
+        net = build_network(identity['input_width'], 1, a.hidden_sizes)
+        if starting_weights is None:
+            carried, fresh = [], list(net.state_dict())
+        else:
+            carried, fresh = carry_weights(net, starting_weights)
+        scores = {}
+        if compare_rates:
+            # Preserve the freshly initialised output layer as well as all carried weights.
+            initial = {name: value.detach().clone() for name, value in net.state_dict().items()}
+            expected = artifacts.shapes(identity['input_width'], a.hidden_sizes, 1)
+        for rate in rates:
+            if compare_rates:
+                net.load_state_dict(initial)
+                net.zero_grad()
+                net.train()
+                if any(not param.requires_grad for param in net.parameters()):
+                    raise ValueError('Every layer must train at both learning rates')
+                torch.manual_seed(SEED)
+                initial_hash = artifacts.check_weights(net.state_dict(), expected)
+            # train_network starts Adam, the scheduler and the seeded batch order afresh.
+            trained = train_network(
+                net, MEAN_SQUARED_ERROR, X_train_her_scaled, y_fit,
+                inner_train, inner_holdout, fraction_hidden=0.0,
+                label=f'{label} at {rate:g} ', learning_rate=rate, **further)
+            pred = predict_in_batches(net, X_held_her_scaled).reshape(-1)
+            pred = pred * y_spread + y_mean
+            score = {
+                'scored': True,
+                'heldout_score': float(metric_fn(y_held_her, pred)),
+                'carried_parameters': carried,
+                'parameters_left_as_initialised': fresh,
+                'epochs_run': trained['epochs_run'],
+                'best_holdout_loss': trained['best_holdout_loss'],
+                'early_stopping_split': ('group-aware on the scaffold groups'
+                                         if train_groups is not None
+                                         else 'a seeded permutation; this dataset '
+                                              'has no groups'),
+                'seconds': trained['seconds']}
+            if compare_rates:
+                score.update(learning_rate=rate, frozen_layers=0,
+                             initial_weights_sha256=initial_hash,
+                             early_stopping_split_sha256=split_hash)
+            scores[f'{rate:g}'] = score
+            print(f'  {label} at {rate:g}: {metric_name} '
+                  f'{score["heldout_score"]:.4f} in {trained["seconds"]} s', flush=True)
+        return scores if compare_rates else scores[f'{rates[0]:g}']
+
     per_fraction = {}
     for fraction in a.fractions_hidden:
         key = f'{fraction:g}'
@@ -763,39 +841,12 @@ def run(a):
                   f'{record["no_further_training"]["heldout_score"]:.4f}',
                   flush=True)
 
-        # Scenario two: the same weights trained further on her dataset.
-        net = build_network(ckpt['input_width'], 1, ckpt['hidden_sizes'])
-        carried, fresh = carry_weights(net, ckpt['state_dict'])
-        y_mean = float(y_train_her.mean())
-        y_spread = float(y_train_her.std())
-        y_spread = y_spread if y_spread > 1e-8 else 1.0
-        y_fit = ((y_train_her - y_mean) / y_spread).astype(np.float32)
-        inner_train, inner_holdout = early_stopping_split(
-            len(y_fit), train_groups)
-        # Nothing is hidden in the further training on her dataset: the flags
-        # beside her features are all 0, the way scoring_input builds them.
-        trained = train_network(
-            net, MEAN_SQUARED_ERROR, X_train_her_scaled, y_fit,
-            inner_train, inner_holdout, fraction_hidden=0.0,
-            label=f'fraction {key} further ', **a.training_options['further_training'])
-        pred = predict_in_batches(net, X_held_her_scaled).reshape(-1)
-        pred = pred * y_spread + y_mean
-        record['trained_further'] = {
-            'scored': True,
-            'heldout_score': float(metric_fn(y_held_her, pred)),
-            'carried_parameters': carried,
-            'parameters_left_as_initialised': fresh,
-            'epochs_run': trained['epochs_run'],
-            'best_holdout_loss': trained['best_holdout_loss'],
-            'early_stopping_split': ('group-aware on the scaffold groups'
-                                     if train_groups is not None
-                                     else 'a seeded permutation; this dataset '
-                                          'has no groups'),
-            'seconds': trained['seconds']}
-        print(f'  trained further: {metric_name} '
-              f'{record["trained_further"]["heldout_score"]:.4f} in '
-              f'{trained["seconds"]} s', flush=True)
+        field = 'trained_further_by_learning_rate' if compare_rates else 'trained_further'
+        record[field] = fit_task(f'fraction {key} further', ckpt['state_dict'])
         per_fraction[key] = record
+
+    if compare_rates:
+        base['from_scratch_by_learning_rate'] = fit_task('from scratch')
 
     completed = dict(
         base, result_status='ok', per_fraction=per_fraction,

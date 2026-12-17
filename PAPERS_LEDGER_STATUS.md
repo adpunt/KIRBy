@@ -1,17 +1,45 @@
 # Papers 2 and 3 ledger · 17 December 2026
 
-**Next on ARC** · [Read the November run and check the proposed extension](tests/slurm_scripts/runbook/PAPERS.md#check-the-november-run).
-No new submission has been made here.
-Keep the November run and all earlier search caches.
+**Next on ARC** · Read the saved classifier scores and the LogD error log.
+Keep the November run, settings, claims, pointer and caches unchanged.
+Use a new folder for the Papers run after the [read-only checks](tests/slurm_scripts/runbook/PAPERS.md#check-the-november-run).
+
+## Work waiting on server output
+
+| Work | Latest evidence on 17 December | Next check |
+|---|---|---|
+| Caco-2 representations | HTC job `9699879` uses `stat-ecr`, short, 59-minute wall, waiting for priority. Slurm no longer shows a start time. | The reduced search chat owns the isolated check. Read the result before another request. |
+| LogD fold 0 | Standalone HTC job `9699619`, long, failed after 4 seconds with exit code 1. | Read the error log in the submission folder. Check the saved search location. |
+| Pair classifier sweep | [ARC launch](PAPER3_IMPLEMENTATION/10_check_these_against_the_code.md) on 30 MoleculeACE targets with an 11-hour 59-minute wall. ARC reported 0 saved fold files under `results/cliff_pair_sweep`. | Check output paths and Slurm accounting. This chat checks all 3 held-out groups, refused targets, combined training, elapsed time and saved scores. |
+| November views | The original audit checked folder records and headers. A partial build can replace a folder record. | Compare worker revisions and the original build logs with the current arrays. |
+| November searches | No earlier search approved. No completed Paper 3 units reported. | Fresh searches in a separate run. Keep the earlier files for inspection. |
+| Pretraining | All loss and further training decisions recorded below. | Verify both production molecule lists and the separate server test. |
+| Sequence models | Adelaide reported 72 queued framework jobs. The 12 possible interval model jobs remain unidentified. | Leave all jobs unchanged. Check the results before selecting defaults. |
+| Slurm account | Adelaide is considering `stat-cadd`. Slurm confirmed `stat-ecr` for job `9699879`. | Keep Slurm's default account selection. Check each cluster separately using `queue_ledgers.py check --summary`. |
+
+The [classifier sweep](tests/experiments/cliffs/cliff_classifier_sweep.py) varies 6 settings independently of the coefficient comparison.
+The matched molecular pair kernel uses Tanimoto throughout.
+The classifier scores cannot rank coefficients.
+The separate [coefficient comparison](tests/experiments/cliffs/hybrid_metric_scores.py) belongs to the cliff settings work.
+The original script in `933a8511` wrote only completed targets.
+Fold files arrived with `e84cf5f5`.
+The absence of fold files alone cannot identify a failure.
+
+The reported fair-share scores were 0.044 for `stat-ecr` and 0.087 for `stat-cadd` on a scale from 0 to 1.
+The reported effective usage under `stat-ecr` was 0.669.
+The [server runbook](tests/slurm_scripts/runbook/SERVER_ENVIRONMENT.md#accounts-and-fair-share) separates billing from access to the project files.
+The [Oxford storage guide](https://arc-user-guide.readthedocs.io/en/latest/arc-storage.html) describes access and quotas for each project.
+No account, priority or GPU request has changed.
+This Slurm installation rejected `sacct` fields `StdOut` and `SubmitLine` and the request `--gres=none`.
+Use absolute paths from the login prompt and direct file checks with time limits.
 
 ## Questions waiting for Adelaide
 
 | Choice | Evidence | Work waiting |
 |---|---|---|
 | Second model for `nt_promoter_tata` | [October results](scratchpad/precompute_cuts/DECISIONS.md) include LightGBM at 0.7173 MCC, SVM at 0.7104 MCC and DNN at 0.6995 MCC. The [December policy](tests/experiments/dataset_policy.py) excludes SVM. | Searches on one prediction task |
-| Losses and further training | Local report `PRETRAINING_ANSWERS_FOR_LEDGER.md` and [earlier measurements](#pretraining-evidence). | 55 units per objective, 220 units across 11 prediction tasks |
 | First models to test on each new prediction task | [Intake](INTAKE_TAKE2.md) and [ledger checks](tests/experiments/papers/model_sweep.py). No new task has been opened here. | Initial sweep, then selection of 2 models per prediction task |
-| Default models and importance methods for sequence classification and sequence labelling | The default model tests and the importance method tests are separate framework experiments. | Future per-series and per-time-step searches |
+| Default models and importance methods for sequence classification and sequence labelling | The default model tests and the [importance method tests](tests/experiments/framework/F44.md) are separate framework experiments. | Future per-series and per-time-step searches |
 | Tasks for the meta-learner with separate hybrids | Selection uses results and runtime. | Corresponding Paper 2 units |
 | Noise grid cuts | Review fold 0 on hERG Ki, Caco-2, QM9 HLG and LogD. | Selection after the representative results arrive |
 
@@ -29,22 +57,134 @@ Keep the November run and all earlier search caches.
 
 ## Queue and checks
 
+### ARC report on 17 December
+
+The November [extension preview](tests/slurm_scripts/runbook/PAPERS.md#check-the-november-run) preserved 226 completed records and 41 claims.
+Slurm confirmed 34 pruned search timeouts and 7 full search timeouts.
+No affected unit had exhausted all 4 attempts.
+The November run still records all 41 claims as running.
+The live extension has not run.
+The [worker](tests/experiments/orchestrate/ledger.py) checks job liveness before retrying a lost unit.
+Releasing the prediction task claim leaves the unit status and attempt count unchanged.
+The submission preview counts a timed-out unit only after Slurm confirms the allocation and the ledger checks the remaining attempts and prerequisites.
+The earlier 7 full searches remain closed to new work.
+
+The [historical full search audit](tests/experiments/papers/full_search_audit.py) found 0 of 66 completed full searches matching the grid and logs.
+For hERG Ki, the original distance search evaluated SVM, DNN and kNN.
+The current distance search uses kNN alone.
+Each original fold included 5,040 extra distance configurations alongside the 360 expected configurations.
+The general and similarity searches each matched 3,360 of 3,360 configurations per fold.
+The earlier files lacked `input_kind` and the original feature hashes needed for verification.
+No original files were changed.
+
+| Cluster | Pruned search timeouts | Full search timeouts | Running jobs across all work | Waiting jobs | Held jobs |
+|---|---:|---:|---:|---:|---:|
+| ARC | 24 | 5 | 3 | 0 | 85 |
+| HTC | 10 | 2 | 7 | 121 | 0 |
+
+The first representation audit passed 29 of 39 prediction tasks.
+The hERG IC50 check covered only 10 general views.
+The updated check also requires 5 augmentation views from the hERG Ki list, built on the IC50 samples.
+The other 10 tasks lack the sample order from the original build.
+
+| Source | Prediction tasks needing a separate build |
+|---|---|
+| FLAb | Expression and binding for Adams and Koenig |
+| Trastuzumab–HER2 | Multiclass |
+| Nucleotide Transformer | H3K27me3, H3K4me3, H3K9ac and H3K9me3 |
+| Genomic Benchmarks | Human enhancers Cohn |
+
+The 4 November representation folders all link to `/data/stat-ecr/scat9264/.cache/kirby/rep_cache`.
+No earlier inputs or scores have been moved by these checks.
+The full search database folder exists.
+The two checked `result_db` directories contained no `_stale_input_kind*` subfolder.
+The archive location remains unknown.
+The `stat-ecr` share reported 658 GB available.
+The home folder reported 19,011 MB used against a 15,360 MB soft quota and a 20,480 MB limit.
+
+The 4-hour HTC interactive estimate was 23 December at 00:20:22.
+The earliest HTC batch estimate was 19 December at 19:22:08 for a 59-minute short job.
+The 12-hour short job was 2 seconds later.
+ARC rejected the HTC node name.
+The separate node queries found `htc-g011` on HTC only.
+Every new submission needs current estimates.
+
+The November Caco-2 pruned search took 12.4 hours on fold 0, 13.0 hours on fold 1 and 12.0 hours on fold 2.
+The 12-hour HTC short partition cannot cover the longest measured fold.
+The [wall check](tests/experiments/papers/ledger.py) requires more than 15.6 hours for the next fold using the displayed 13.0 hours and the existing 20% allowance.
+Job `14243347` was an ARC interactive shell with 8 CPUs and 64 GB.
+The [step report](tests/experiments/papers/ledger.py) now accepts `show caco2 --step search_pruned` without a pipe.
+
+### Changes since the November ledger
+
+The first ledger commit was `c94f0adb`.
+The [cache history report](tests/experiments/papers/cache_history.py) checks each worker's logged revision separately.
+Worker revisions and cached view creation dates can differ.
+
+| Change in Git | Implication for the new run |
+|---|---|
+| `2bc27720` changed the folds for both Adams prediction tasks. | Compare fold indices before considering saved scores. |
+| `f4d2c829`, `dd290033` and `06e65da8` changed the QM9 sample count twice after the first reduction. | Check the full ordered list of 4,995 distinct molecules across all 3 prediction tasks. |
+| `9c53a6a7` remapped matched pairs after removing duplicate molecules. | Check the pair list separately from molecular view values. |
+| `29bff7b7` introduced the 5,000-sequence selection after loading the nucleotide views. | Verify the original complete sequence order before selecting samples. Recheck all 6 prediction tasks. |
+| `a8e60b32` restricted the distance search to kNN. `9207cef4` introduced input kind. | Earlier search scores need separate evidence of the full grid and inputs. |
+| `42e97499`, `7cea5aad` and `2e11abd9` changed cliff definitions, shuffled controls and the second hybrid in noise experiments. | Start with empty noise scores and computations. |
+| `2bce829a`, `ab60be32` and `ee0f5c75` changed fold 0, damaged-label searches and reduced search verification. | Earlier noise files cannot release the remaining folds. |
+
+The [September audit](tests/tools/pdv_cache_audit.py) found standardized descriptors in both molecular caches.
+The September finding alone cannot establish the contents of the November files.
+The current list includes `pdv` on 9 prediction tasks.
+Both reaction tasks use `onehot_components`, which depends on the component names.
+Reaction SMILES alone cannot verify the component names.
+
+### Caco-2 view checks on the Mac
+
+The local worker loaded 15 views for 2,158 molecules.
+The local `pdv` matrices in both caches matched each other exactly.
+The current raw calculation differed on all 2,158 molecules.
+All 165 varying descriptors in the earlier copy had means within 0.000001 standardized units of zero.
+Their standard deviations were within 0.000001 standardized units of one.
+The independent build took 46.1 seconds on the Mac.
+The two GROVER copies differed by at most 0.00000143 per feature.
+The local worker rebuilt the raw descriptors and started rebuilding GROVER.
+The next attempt reused the new descriptors.
+GROVER alone exceeded the 180-second limit on the Mac.
+Both original copies remain unchanged.
+The pending HTC check uses an earlier version of the worker.
+The current rebuild still needs a server check.
+The earlier local copy lacks independent files for `mhg_gnn`, `smited` and `molformer`.
+The other 10 linked views matched the files indexed by the ordered SMILES.
+No server score follows from the local checks.
+
+The [representation step](tests/precompute_reps.py) checks the actual sample order even when every view is already cached.
+New runs build raw `pdv` and `onehot_components` under the new run folder.
+When files in the two molecular caches disagree, the [worker](tests/experiments/papers/representation_cache.py) requests the current calculation for the whole prediction task.
+Only the new run's link can be replaced.
+The original files stay in both caches.
+The search waits if a required view cannot be built.
+
+### Current plan
+
 The [November summary](PAPERS_LEDGER_PLAN_2026-12-16.md#ledger-update-17-december-2026) covers 39 vector prediction tasks.
 Paper 3 shares 30 prediction tasks with Paper 2.
 MoleculeACE has a separate benchmark.
 Slurm reported timeouts for all 41 jobs still marked running.
 The November ledger records 226 completed search units.
-The 226 records still need verification.
+The 85 pruned and 75 fast search records still need verification.
 
 The new plan has 80 model and prediction task combinations across 39 prediction tasks.
 The main search records 3,200 best scores across 8 budgets and 5 outer folds.
 The plan has 400 [unpruned comparisons](tests/slurm_scripts/runbook/PAPERS.md#verify-the-best-budget-per-model).
-The second model decision for `nt_promoter_tata` holds 10 comparisons.
+The separate search chat's local changes add 400 reduced comparisons across all 8 budgets.
+The second model decision for `nt_promoter_tata` holds 10 comparisons in each step.
 These counts describe planned work.
 The time saved across all budgets remains unmeasured.
 
-The isolated plan on 17 December contains 3,820 units.
+The ledger changes alone cover 3,820 units.
+The isolated local plan on 17 December includes the separate search chat's changes and contains 4,220 units.
 Every unit remains pending in the isolated copy.
+The audit found 39 eligible representation builds and 4,181 units on hold.
+The audit left the settings, ledger, progress and events unchanged.
 The initial model sweep has no finalized prediction tasks yet.
 
 | Step | Planned units |
@@ -53,16 +193,45 @@ The initial model sweep has no finalized prediction tasks yet.
 | Main pruned search | 195 |
 | Fast search | 195 |
 | Unpruned comparison at the best budget | 400 |
+| Reduced comparison across all 8 budgets | 400 |
 | Pretraining search with exclusions | 55 |
 | Paper 2 experiments | 877 |
 | Pretraining | 220 |
 | Paper 3 experiments including noise fold 0 | 1,039 |
 | Noise folds 1 to 4 | 800 |
 
+### Paper 3 before opening the gate
+
+The [extension preview](tests/experiments/papers/preview_extend.py) checks Paper 3 settings even with the gate closed.
+The separate [Papers settings](tests/slurm_scripts/runbook/PAPERS.md#settings-and-holds) describe the fields.
+All 30 Paper 3 prediction tasks have registered models.
+The 24 regression tasks and 6 classification tasks need 150 main pruned folds.
+Paper 3 requires no sequence task, pretraining result or Paper 2 model selection.
+The approved main search is `pruned`.
+The November setting `experiments_search` remains unset after extension.
+
+The local plan has 117 direct holds for settings before checking searches and dependencies.
+Each unit contributes only the first hold to the preview.
+
+| Work | Units | Required settings |
+|---|---:|---|
+| `s05` | 30 | `s05_selection` and `s05_options` for equal weighting |
+| `s10` | 30 | `importance_exponent` and `weight_convention` |
+| Cliff experiments | 56 | Selection in `cliff_experiments` across 14 prediction tasks. Selected units also need their corresponding [cliff settings](tests/experiments/cliffs/required.py). |
+| Hybrid metric comparison | 1 | `metric_folds`, `metric_repetitions` and the coefficients |
+
+The 30 `s09` summaries also wait for `s02`, `s05`, `s08` and `s10`.
+The noise grid has 800 standard fold 0 units.
+The [review](tests/experiments/papers/review_fold0.py) needs 124 verified units on the 4 representative prediction tasks.
+The [16 December decision](OPEN_ITEMS_BEFORE_IMPLEMENTATION_2026-12-15.md) replaced the earlier percentage.
+
+### Checks by step
+
 | Check | Status |
 |---|---|
 | Main search | The worker records labels, groups, fold indices, views and search settings. Missing evidence holds dependent work. |
 | Unpruned comparison | A synthetic worker run verified the selected model, fold, budget and saved results. Server testing remains open. |
+| Reduced comparison | Each model and outer fold needs all 5 verified standard pruned folds on the prediction task. The comparison uses all 8 budgets. |
 | Additional searches | The reduced settings come from the same prediction task. Verification on ARC waits for 195 completed standard pruned folds. |
 | Legacy full search across all budgets | Keep results and attempts available for inspection. No further claims under the new instruction. |
 | Fast tier | Separate comparison in the [Paper 2 outline](PAPER_2_OUTLINE.md). |
@@ -94,26 +263,49 @@ The [worker checks on ARC](tests/slurm_scripts/runbook/RUN_BOTH_LEDGERS.md#check
 
 | Coverage | Passed checks |
 |---|---:|
-| Experiments, pretraining, cached views and pruning | 281 |
-| Ledger, inputs, comparisons, reports and fold 0 review | 366 |
-| Queues, workers and historical searches | 120 |
-| Total | 767 |
+| Experiments, pretraining, cached views and pruning | 470 |
+| Ledger, inputs, comparisons, reports and fold 0 review | 383 |
+| Queues, workers and historical searches | 126 |
+| Molecule files, representation exclusions, feature choices, hidden features and noise folds | 89 |
+| Total | 1,068 |
 
-The ledger rewrite test and the known Mac LightGBM crash test were excluded.
+The separate local copy used commit `6e296231` with the ledger changes and excluded the other chat's uncommitted reduced comparison.
+The separate copy passed 540 checks across queues, workers, searches, extension, representations and pretraining.
+The shared checkout total excludes repeat runs in the separate copy.
+The later cache, search and cliff checks passed all 87 tests in the separate copy.
+The shared checkout passed 166 checks and held one synthetic LogD comparison.
+The synthetic test had left the unpruned comparisons unfinished.
+All 28 related tests passed after completing the comparisons in the test.
+The separate chat's section ordering remains outside the ledger commit.
+The ledger rewrite test and both known Mac LightGBM crash tests were excluded.
 The synthetic Gaussian process test produced 9 convergence warnings.
 Jupyter produced 1 warning about its path names.
+One standalone network test omitted scaffold groups and produced 1 warning.
+The [worker tests](tests/test_pretraining_worker_flow.py) placed each repeated scaffold on one side of the early stopping split in all 32 synthetic task fits.
 The isolated plan passed verification with 0 completed results.
 The representation audit reported 34 prediction tasks missing at least one verified view on the Mac.
 Both checks preserved the ledger, progress document, events and settings.
 
 ### Checks before another attempt
 
+- An unreadable `decided_grid.json` stops the extension before any settings or units change.
+- A missing model list for a prediction task cannot retire all saved comparisons for the prediction task.
+- In the synthetic worker checks, an invalid LogD model list used 0 attempts and left the Caco-2 model list unchanged.
 - A failed configuration stops the search before a pruning vote can use an incomplete comparison.
 - A missing input record or a changed score database holds the comparison before the worker claims the unit.
+- The worker compares labels, groups and shared views across the prediction task's searches before fitting.
+- The pruned, fast and representation exclusion searches must agree on the training and held-out samples for the same outer fold.
 - The pretraining worker checks the held-out samples and views against the search with exclusions.
+- Pretraining results and checkpoints carry the hash of the original search inputs. A changed view blocks reuse even when the winning score stays the same.
+- The checks reject identical molecule lists, missing source names, inconsistent build records and lists without an early stopping holdout.
 - A damaged noise score file stops the review with the path and byte offset.
 - The fold 0 review and later noise folds require the same verified reduced searches as the saved scores.
 - The queue uses successful timings from the same prediction task and matching work when checking a wall.
+- The queue matches short walls against separate eligible units before proposing longer walls for the remaining jobs.
+- An isolated batch check reserves 300 seconds beyond the worker timeout for setup and verification. Setup time on HTC remains unmeasured.
+- A simulated queue with 1 short search and 2 longer searches received 1 short job and 2 longer jobs.
+- The queue refuses a second isolated check for the same prediction task while the earlier job is waiting or running.
+- The separate Paper 3 batch worker checks isolation before submission and on allocation.
 - An empty `--run` value stops a worker before a missing shell variable can send an isolated retry to the live run.
 
 ### Representation records
@@ -130,6 +322,18 @@ The hours required to rebuild any unverified views on ARC are unmeasured.
 
 ## Pretraining evidence
 
+The [late handoff](PRETRAINING_LEDGER_HANDOFF_2026-12-17.md) reported 725 of 1,824 configurations for LogD fold 0.
+The standalone HTC job `9699619` failed after 4 seconds.
+The [shared cache](setup.sh) and [ledger search cache](tests/experiments/papers/ledger.py) normally use different folders.
+The standalone job's error and actual cache path remain unverified.
+The ledger requires the original search inputs and all recorded inner folds.
+No standalone result has been accepted.
+The [audit](tests/experiments/papers/audit.py) only counts configurations for the views and widths recorded before fitting.
+The [search worker](tests/experiments/orchestrate/search_unit.py) checks the saved DNN blueprint, allocation scores and single-view scores before reporting success.
+The [synthetic LogD check](tests/test_papers_saved_search.py) passed the saved search through the pretraining worker arguments, optimizer and ledger result checks.
+Changing the held-out sample record prevented reuse.
+The [pretraining report](tests/slurm_scripts/runbook/PAPERS.md#pretraining) compares each verified fold against training from scratch at the same learning rate in the prediction task's metric.
+
 On 17 December Adelaide approved standardizing continuous features throughout and preserving binary features.
 Adelaide wrote “I think this is a good rule”.
 The [ledger](tests/experiments/papers/pretraining_inputs.py) requires `pretraining.standardize_features=true`.
@@ -141,7 +345,30 @@ Together the files contain 35,737 distinct InChIKeys.
 The local ChEMBL list lacks 5 required build fields and activity labels.
 The combined list was absent from the local input directory.
 Neither ARC list has been verified.
-The current worker accepts fixed further training settings and has no matched fit from scratch.
+The 979-molecule server test list is excluded from both ledger inputs.
+The ChEMBL build needs the measured pActivity field and a new output path.
+Both builds need the exclusion files at their final server location.
+The [builder](scripts/build_pretraining_molecule_list.py) prevents two jobs writing different molecules and labels to the same path.
+The [candidate list check](tests/slurm_scripts/runbook/PAPERS.md#pretraining) verifies both builds and the activity labels before either path is selected.
+
+Adelaide wrote “Sure test both learning rates” for fine-tuning.
+She answered “yep” to testing both learning rates from scratch.
+She answered “sure” to 256 samples per batch and 20 epochs of patience for both starting points.
+She answered “yep” to 0 frozen layers.
+She answered “yep” to MSE for ChEMBL activity.
+She answered “yep that sounds good” to MSE on standardized RDKit descriptor targets.
+The [descriptor transform](tests/experiments/papers/pretraining_targets_disk.py) excludes the early stopping samples when fitting each mean and standard deviation.
+She answered “sure” to binary cross-entropy for functional group presence.
+She answered “yes” to scoring only hidden entries.
+She answered “yes” to one MSE across hidden binary and continuous features together.
+The [reconstruction loss](src/kirby/feature_hiding.py) excludes visible entries.
+The [worker](tests/experiments/papers/pretraining.py) records both 0.001 and 0.0001 for each starting point.
+One unit fits 3 pretrained networks, 6 fine-tuned networks and 2 networks from scratch.
+The 2 fits from scratch use the same task inputs and split across all 3 fractions of features hidden.
+The time for the matched comparison on ARC remains unmeasured.
+The real Adam optimizer completed 44 fits across all 4 objectives on synthetic inputs with the approved settings.
+The standalone server test remains separate.
+
 The 4 saved full files for the [f29 survey](tests/experiments/framework/f29_model_and_tuning_survey.py) contain no tuned scores for any model.
 Both [September timing runs](PRECOMPUTE_RUN_PLAN_2026_09_14.md#L929) used the same DNN settings.
 The cost of tuning further training remains unmeasured.

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import fcntl
 import math
 import json
 import multiprocessing as mp
@@ -74,7 +75,7 @@ def read_source(path, field, sep, header, activity):
     return smiles, labels
 
 
-def main() -> int:
+def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument('--corpus', required=True, choices=sorted(inputs.CORPORA))
     ap.add_argument('--activity-field', help='Source field containing measured pActivity')
@@ -86,18 +87,31 @@ def main() -> int:
     ap.add_argument('--out', required=True)
     ap.add_argument('--source', required=True)
     ap.add_argument('--processes', type=int, required=True)
-    args = ap.parse_args()
-
-    from kirby.datasets.molecule_download import write_molecule_list
+    args = ap.parse_args(argv)
 
     if args.activity_field and args.corpus != 'chembl':
         ap.error('Measured activities belong to the ChEMBL list')
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    # Keep one writer for the molecule order, activity labels and both records.
+    # The OS releases the lock if a job reaches its wall during the build.
+    with out.with_name(f'.{out.name}.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise FileExistsError(f'Another job is building {out}') from exc
+        return _build(args, out)
+
+
+def _build(args, out):
+    for suffix in ('', '.build.json', '.record.json', '.pActivity'):
+        destination = Path(str(out) + suffix)
+        if destination.is_symlink() or destination.exists():
+            raise FileExistsError(destination)
+    from kirby.datasets.molecule_download import write_molecule_list
+
     excluded = inputs.exclusions(args.exclude)
     exclusion_hash = inputs.digest(args.exclude)
-    out = Path(args.out)
-    for suffix in ('', '.build.json', '.record.json', '.pActivity'):
-        if Path(str(out) + suffix).exists():
-            raise FileExistsError(str(out) + suffix)
     sep = {'tab': '\t', 'comma': ',', 'space': ' ', 'none': ''}.get(
         args.sep.lower(), args.sep)
 

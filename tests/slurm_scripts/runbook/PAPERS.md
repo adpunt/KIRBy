@@ -38,6 +38,7 @@ The audit reports skipped units separately.
 
 ## Check the November run
 
+Leave the November folder, caches and `CURRENT_PAPERS` unchanged.
 Run the read-only checks on ARC once the server checkout includes the commands.
 The job check uses Slurm accounting on ARC and HTC.
 The extension preview shows every step's added and retired units.
@@ -45,15 +46,22 @@ The preview keeps the saved work, attempt counts, claims, settings and prioritie
 
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy
-RUN=/data/stat-ecr/scat9264/papers/run_2026_11_03
-python3 tests/experiments/papers/ledger.py --run "$RUN" audit --jobs
-python3 tests/experiments/papers/ledger.py --run "$RUN" audit --representations
-python3 tests/experiments/papers/ledger.py --run "$RUN" extend --all --dry-run
-python3 tests/experiments/papers/ledger.py --run "$RUN" audit --pretraining
-python3 tests/experiments/papers/ledger.py --run "$RUN" audit --full-searches
+NOVEMBER=/data/stat-ecr/scat9264/papers/run_2026_11_03
+timeout 30s python3 tests/experiments/papers/ledger.py --run "$NOVEMBER" audit --cache-history
+python3 tests/experiments/papers/ledger.py --run "$NOVEMBER" audit --jobs
+python3 tests/experiments/papers/ledger.py --run "$NOVEMBER" audit --representations
+python3 tests/experiments/papers/ledger.py --run "$NOVEMBER" extend --all --dry-run
+python3 tests/experiments/papers/ledger.py --run "$NOVEMBER" audit --pretraining
+python3 tests/experiments/papers/ledger.py --run "$NOVEMBER" audit --full-searches
 ```
 
 The November run predates pretraining.
+The history check reads the first 16 KiB of named logs, build records and file metadata.
+The worker revision identifies the job which requested the views.
+Existing views may have been built by an earlier job.
+A partial build could replace the record for the entire folder.
+Dates indicate which views need further checks.
+Dates alone cannot verify any view.
 The representation audit checks saved build records and array headers for each prediction task.
 The audit leaves the live run unchanged.
 The loader compares the recorded sample order against the actual order before fitting.
@@ -70,10 +78,43 @@ Neither source grants automatic approval for reuse.
 
 Only use `extend --all` on a live run after checking the preview and the saved work.
 The extension preserves earlier settings, attempts and completed searches.
+An unreadable `tests/experiments/decided_grid.json` stops the preview and the extension.
+The extension also stops if a missing model list would retire every comparison on a prediction task.
 The earlier `search_full` step remains available for inspection only, even with an open setting.
 The new `full_check` step starts closed.
+The preview reports every gate and the resulting pretraining settings.
+The preview also counts Paper 3 prediction tasks, main pruned folds and the standard noise units required for the review.
+The first missing setting per pending Paper 3 unit appears even while the gate is closed.
+The preview skips the separate cleanup variants when checking settings.
+The main search for experiments is `pruned`.
+An extension preserves a saved `null` value for `experiments_search`.
 An extension alone cannot make a missing or incompatible database usable.
 Keep every original search cache intact.
+
+The 17 December accounting report confirmed 41 timed-out units and 0 active claims.
+Releasing a prediction task's claim leaves each unit's recorded status and attempts unchanged.
+The worker checks Slurm before retrying a lost unit.
+The 7 earlier full searches remain for inspection.
+No claim release or job submission is part of an extension.
+
+### Separate run for new results
+
+Keep the November run for inspection.
+Use a new directory for the Papers results after reviewing the checks above.
+The [new run command](RUN_BOTH_LEDGERS.md#additional-papers-commands) leaves the pointer unchanged.
+Use the new directory for all subsequent updates.
+The following checks change neither directory.
+
+```bash
+python3 tests/experiments/papers/ledger.py --run "${NEW_RUN:?Set NEW_RUN to the new Papers folder}" extend --all --dry-run
+python3 tests/experiments/papers/ledger.py --run "$NEW_RUN" audit --pretraining
+python3 tests/slurm_scripts/queue_ledgers.py estimate --run "$NEW_RUN"
+```
+
+Check for 400 closed unpruned comparisons.
+Check for 55 closed searches with exclusions and 220 closed pretraining units.
+Missing inputs produce a nonzero audit status while the steps stay closed.
+To read one step without a pipe, use `ledger.py --run "$RUN" show caco2 --step search_pruned`.
 
 ## The caches
 
@@ -84,11 +125,18 @@ Each comparison uses a separate folder in `cache_full_check` for the prediction 
 The elapsed hours per search unit cover all applicable searches for one prediction task and outer fold.
 
 - The representation step uses `<run>/cache`.
-- Each new search cache starts without search results, baselines, fold scores or checkpoints.
+- Each new search cache starts without search results, baselines, fold scores, fine-tuned representations or checkpoints.
+- Initialisation checks for earlier files in the run directory and every cache before creating links.
+- Use a separate empty directory for any explicit cache path. Relative cache paths are saved as absolute paths.
 - New runs share downloaded data and link existing representation arrays with a verified build record.
 - The build record must include the sample count and sample order from the original build.
 - An identity recorded during a later load cannot confirm the sample order at build time.
 - A new run builds any missing or unverified representations under its own `cache/rep_cache/`.
+- New runs rebuild `pdv` from raw descriptors and `onehot_components` from reaction components.
+- The worker checks current sample order even when all requested views exist.
+- For molecular views the worker compares linked values with available files indexed by ordered SMILES.
+- A disagreement triggers a fresh calculation inside the new run. Neither earlier file changes.
+- A missing independent copy appears in the log. The earlier build record and sample order checks still apply.
 - The searches and comparisons share the same representation files within the run.
 - An existing run with unverified arrays reports a hold before the worker can claim a unit.
 - Keep the earlier files in place. Check the reported `_identity.json` and the original build before reusing the views.
@@ -294,25 +342,86 @@ Every unit runs all 3 fractions of features hidden, 15%, 30% and 60%.
 | `chembl_zinc15` | `rdkit_descriptors`, `rdkit_functional_groups` |
 
 The [builder](../../../scripts/build_pretraining_molecule_list.py) checks the exclusion list across all 11 tasks.
+Build each list at a new output path on the server.
+Use the exclusion files at their final location because each build records the absolute path.
+The ChEMBL list needs `--activity-field` with the measured pActivity field from the source file.
+The combined ChEMBL and ZINC15 build omits this argument.
+The builder keeps only one writer per output path until both the list and its records are complete.
+The operating system releases the lock when the job ends.
+An interrupted build can leave partial files at the original path.
+Check the existing files before choosing a new output path.
 The current input check uses the count recorded by the builder after exclusions and unreadable molecules.
 Compare each recorded count with the intended source and list size before opening the step.
 Each molecule list needs the matching `.build.json` file.
 The activity objective also requires matching `.pActivity` labels in molecule order.
 The [input checks](../../experiments/papers/pretraining_inputs.py) compare file hashes before a claim.
 The [ledger checks](../../experiments/papers/pretraining_files.py) also require the 11 individual exclusion files and `eleven_datasets.record.json`.
+The ledger rejects identical files and matching molecule hashes across the 2 lists.
+A saved `.record.json` must agree with the build on source and molecule count.
+Each list must leave samples for both training and early stopping.
+Use the two completed builds to check both candidate lists before adding either path to the settings.
+The check needs neither training settings nor an open gate.
+The first argument is the ChEMBL list with measured activities.
+The second argument is the ChEMBL and ZINC15 list.
+
+```bash
+python3 tests/experiments/papers/ledger.py audit --pretraining-lists "${CHEMBL_LIST:?Set the ChEMBL list path}" "${CHEMBL_ZINC15_LIST:?Set the combined list path}"
+```
+
+`smoke_api_1000.list` belongs to the separate server test.
+The ledger rejects the test filename, links to the known file and build records naming the test source.
+The original test build record also identifies a renamed copy through the molecule file hash.
+The 979 molecules in the test list do not define a length requirement.
+Check the recorded sources against the downloads separately.
+
 The [fold check](../../experiments/papers/pretraining_ready.py) requires the full unpruned general search with the specified exclusions.
 A saved pretraining result must agree with the best DNN score and feature settings for the current prediction task and fold.
+The result and saved network also record the search input hash for the entire fold.
+Any change to a view, sample order, label, group or fold prevents reuse.
+The ledger checks `cache_reps_excluded/result_db` and the corresponding `cache_reps_excluded/papers_inputs` record.
+A matching database filename in the shared cache cannot establish the training and held-out samples.
+When two searches share a database, only scores from the recorded view names and widths count.
+The restriction applies to the general, distance and similarity scores and the DNN comparison.
+The search worker reads the saved DNN blueprint, single-view scores and allocation scores before reporting a completed search.
+The audit also reports an unidentified partial search before a worker takes an attempt.
 
-Set `pretraining.losses` for each objective except `hidden_features`.
-The hidden feature objective scores hidden entries only.
+The extension adds the approved losses when absent.
+
+| Objective | Loss |
+|---|---|
+| ChEMBL activity | Mean squared error |
+| RDKit descriptors | Mean squared error on targets standardized using only the training samples |
+| RDKit functional groups | Binary cross-entropy |
+| Hidden features | One mean squared error across hidden binary and continuous entries together |
+
+The first 3 objectives use `pretraining.losses`.
+The [worker](../../experiments/papers/pretraining.py) specifies the hidden feature loss directly.
+Visible entries never contribute to the reconstruction loss.
+
 Adelaide approved `pretraining.standardize_features=true` on 17 December 2026.
 The worker fits the transform on pretraining training samples only.
 Continuous features use the same transform during further training and held-out scoring.
 Binary features keep their values.
 An extension adds the setting only when absent.
 An existing `false` or `null` keeps pretraining on hold.
-`pretraining.further_training` needs `learning_rate`, `batch_size` and `patience`.
-Missing settings hold the affected units.
+Adelaide wrote “Sure test both learning rates” for fine-tuning.
+She answered “yep” to testing the same learning rates from scratch.
+Each objective and fold shares 2 fits from scratch across the 3 fractions of features hidden.
+Each fraction uses the same saved network for both fine-tuning rates.
+Both starting points use the same scaled inputs, task labels, early stopping split and held-out samples.
+
+| Field under `pretraining.further_training` | Value |
+|---|---|
+| `learning_rates` | 0.001 and 0.0001 |
+| `batch_size` | 256 samples |
+| `patience` | 20 epochs without improvement |
+| `frozen_layers` | 0 layers |
+| `compare_from_scratch` | `true` |
+
+The ledger retains both scores for each comparison.
+The earlier single-rate command remains available for the standalone server test.
+The ledger holds an earlier single-rate setting or a saved null value.
+The pretraining optimizer and learning rate schedule remain unchanged.
 
 Each unit writes `pretraining/<task>__<objective>__f<fold>.json`.
 Each subfolder under the matching `.networks/` folder stores `feature_choice.npz` and the checkpoints for one set of inputs.
@@ -329,6 +438,21 @@ Otherwise each batch checks the remaining space.
 The activity objective gives held-out scores before and after further training.
 The other 3 objectives give held-out scores after further training.
 The result records why the original output width prevents the earlier score.
+The result stores `from_scratch_by_learning_rate` once per unit and `trained_further_by_learning_rate` once per fraction.
+Each pair records the initial weight hashes and the early stopping split hash.
+
+After the first completed pretraining unit, check the saved scores for the corresponding prediction task.
+For LogD, use the following command inside the allocated session.
+
+```bash
+python3 tests/experiments/papers/ledger.py --run "${RUN:?Set RUN to the Papers folder}" pretraining-report logd
+```
+
+The report verifies the saved result, source search and network records before printing the held-out scores.
+Each learning rate has a matching score from scratch and 3 fine-tuning scores.
+Only the activity objective also reports scores before fine-tuning.
+An unverified unit contributes no scores.
+The report leaves both rates available for comparison.
 
 Every report of descriptor pretraining must state the difference in training set size from ChemBERTa.
 ChemBERTa used 77,000,000 molecules.
@@ -336,9 +460,11 @@ Use `n_pretraining_molecules` from the saved descriptor result for the compariso
 
 ## Never on htc-g011 (2026-11-02)
 
-Every batch job and interactive session carries `--exclude=htc-g011`.
+Every HTC batch job and interactive session carries `--exclude=htc-g011`.
 Jobs on the excluded node were stopped and restarted about every 4 hours.
-The Papers submission scripts and the session commands printed by the queue check include the exclusion on both clusters.
+ARC rejects the HTC node name.
+The queue check and the Papers submission scripts omit the exclusion on ARC.
+Slurm chooses the node within the selected partition on each cluster.
 
 ## The commands
 

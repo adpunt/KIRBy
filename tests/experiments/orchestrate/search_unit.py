@@ -179,6 +179,15 @@ def main(argv=None):
         require_complete_search=bool(papers and input_kind == 'vector'),
         input_kind=input_kind, label_horizon=label_horizon)
     failed = [m for m, e in out.items() if e is None]
+    if papers and input_kind == 'vector' and inputs['excluded'] and out and not failed:
+        # A complete database alone cannot rebuild the winning blueprint. Check
+        # the baseline and allocation files now, while the fold is still loaded.
+        from experiments.papers import saved_search
+        saved_search.get_fold_best_search(
+            data['reps'], labels, data.get('groups'), train_idx=tr, fold_i=a.fold,
+            n_outer_folds=n, downstream_model='dnn', dataset_name=a.dataset,
+            task_type=data.get('task_type') or 'regression', seed=a.seed,
+            condition_suffix=suffix)
     print(f"\n{a.dataset} fold {a.fold}: searches stored in "
           f"{time.time() - t0:.0f}s; models {sorted(out)}; failed {failed}")
     for m, e in out.items():

@@ -171,10 +171,12 @@ def run(dataset, include_augmentation=False, dry_run=False, override=None):
     if missing:
         print(f"  to build: {', '.join(missing)}", flush=True)
 
-    if dry_run or not missing:
+    if dry_run:
         return missing
-
-    build(dataset, missing)
+    if missing:
+        build(dataset, missing)
+    elif not os.environ.get('KIRBY_PAPERS_RUN'):
+        return []
 
     # Ask the disk, not the return value: load_data drops a representation that
     # raised inside the builder without raising itself.
@@ -183,6 +185,12 @@ def run(dataset, include_augmentation=False, dry_run=False, override=None):
         print(f"  {dataset}: MISSING {len(still_missing)} of {len(names)}: "
               f"{', '.join(still_missing)}", flush=True)
     else:
+        if os.environ.get('KIRBY_PAPERS_RUN') and not on_load:
+            # An array header cannot prove the loader still produces the
+            # same ordered samples. Check before releasing any search folds.
+            from experiments.papers.representation_cache import verify_loaded
+            data = load_data(dataset, rep_preset='all', rep_names=names)
+            verify_loaded(_rep_cache_dir() / _rep_cache_name(dataset), names, data, rebuild=True)
         print(f"  {dataset}: all {len(names)} on disk", flush=True)
     return still_missing
 
@@ -244,11 +252,16 @@ def main():
     print(f"KIRBY_CACHE_DIR={os.environ.get('KIRBY_CACHE_DIR', '(unset)')}")
 
     incomplete = {}
+    failed = {}
     for ds in datasets:
         try:
             still_missing = run(ds, args.include_augmentation, args.dry_run,
                                 override)
-        except Exception:
+        except Exception as error:
+            if os.environ.get('KIRBY_PAPERS_RUN'):
+                failed[ds] = f'{type(error).__name__} {error}'
+                traceback.print_exc()
+                continue
             print(f"  {ds}: the dataset itself did not load", flush=True)
             traceback.print_exc()
             still_missing = wanted_reps(ds, args.include_augmentation, override)
@@ -257,11 +270,16 @@ def main():
 
     print("\n=== summary")
     for ds in datasets:
+        if ds in failed:
+            print(f"  {ds:28s} FAILED during load or verification | {failed[ds]}")
+            continue
         names = wanted_reps(ds, args.include_augmentation, override)
         gap = incomplete.get(ds, [])
         state = 'COMPLETE' if not gap else f"MISSING {len(gap)}: {', '.join(gap)}"
         print(f"  {ds:28s} {len(names) - len(gap):2d}/{len(names):2d}  {state}")
 
+    if failed:
+        return 1
     if args.dry_run:
         return 0
     return 1 if incomplete else 0
