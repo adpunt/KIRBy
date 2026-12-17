@@ -20,9 +20,13 @@ export KIRBY_SKIP_INSTALLS=1
 export KIRBY_LEDGER_MANAGED=1      # setup.sh must not send this job here a second time
 if (( ${SLURM_JOB_ID:-0} % 2 )); then ORDER="screen papers"; else ORDER="papers screen"; fi
 echo "ledgers job ${SLURM_JOB_ID:-local} name ${SLURM_JOB_NAME:-?} order: $ORDER  $(date)"
+status=0
 for L in $ORDER; do
     echo "=== $L ledger  $(date)"
     bash "$REPO/tests/slurm_scripts/${L}_worker.sh"
-    echo "=== $L ledger ended with exit code $?  $(date)"
+    rc=$?
+    echo "=== $L ledger ended with exit code $rc  $(date)"
+    if (( rc != 0 && status == 0 )); then status=$rc; fi
     export KW_SLEEP=0
 done
+exit "$status"

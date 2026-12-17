@@ -216,6 +216,10 @@ def test_job_script_drops_stale_settings_and_runs_both_ledgers(tmp_path):
     env['SLURM_JOB_ID'] = '9'
     out = subprocess.run(['bash', str(scripts / 'ledgers_worker.sh')], capture_output=True, text=True, env=env).stdout
     assert out.index('RAN_screen') < out.index('RAN_papers')
+    (scripts / 'screen_worker.sh').write_text('echo RAN_screen\nexit 7\n')
+    attempt = subprocess.run(['bash', str(scripts / 'ledgers_worker.sh')],
+                             capture_output=True, text=True, env=env)
+    assert attempt.returncode == 7 and 'RAN_papers' in attempt.stdout
 
 
 def ledger_row(stage, **units):

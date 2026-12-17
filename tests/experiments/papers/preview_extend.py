@@ -11,6 +11,10 @@ def _units(state):
             for key, unit in step['units'].items()}
 
 
+def _counts(keys):
+    return Counter(step for _, step, _ in keys)
+
+
 def project(current, names=None):
     """Do not save, create cache links, write events, or inspect live jobs."""
     if current.state.get('kind') != 'papers':
@@ -46,10 +50,9 @@ def preview(root, names=None):
     current.settings()
     future, additions = project(current, names)
     before, after = _units(current.state), _units(future.state)
-    counts = lambda keys: Counter(step for _, step, _ in keys)
-    old, new = counts(before), counts(after)
-    added = counts(after.keys() - before.keys())
-    retired = counts(before.keys() - after.keys())
+    old, new = _counts(before), _counts(after)
+    added = _counts(after.keys() - before.keys())
+    retired = _counts(before.keys() - after.keys())
     lines = ['Preview only. No settings, units, logs or caches changed.',
              'Step | saved units | added | retired | planned units']
     for step in dict.fromkeys((*plan.STEPS, *old, *new)):

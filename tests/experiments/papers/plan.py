@@ -607,7 +607,7 @@ def build_rows(datasets=None):
 
 # ── Holds ──────────────────────────────────────────────────────────────────
 
-_GRID_SEEN = {'mtime': None, 'names': frozenset()}
+_GRID_SEEN = {'mtime': None, 'names': frozenset(), 'models': {}}
 
 
 def models_recorded(ds):
@@ -615,15 +615,34 @@ def models_recorded(ds):
     recorded). Re-read whenever the file changes, so rebuilding it releases
     a held dataset at the next claim."""
     import json
-    from experiments.decided_grid import GRID_FILE, ROW_ALIASES
+    from experiments.decided_grid import GRID_FILE, ROW_ALIASES, _table
     try:
-        mt = os.path.getmtime(GRID_FILE)
+        st = os.stat(GRID_FILE)
+        mt = st.st_ino, st.st_mtime_ns, st.st_size
         if mt != _GRID_SEEN['mtime']:
-            _GRID_SEEN['names'] = frozenset(json.loads(Path(GRID_FILE).read_text())['datasets'])
+            data = json.loads(Path(GRID_FILE).read_text())['datasets']
+            _GRID_SEEN['models'] = {key: tuple(entry.get('general', {}).get('models') or ())
+                                   for key, entry in data.items()}
+            _GRID_SEEN['names'] = frozenset(data)
             _GRID_SEEN['mtime'] = mt
+            _table.cache_clear()
     except Exception:
         return False
     return ROW_ALIASES.get(ds, ds) in _GRID_SEEN['names']
+
+
+def model_hold(ds):
+    """A worker cannot complete the requested search if an exclusion removes a model."""
+    from experiments.dataset_policy import resolve_model_skips
+    from experiments.decided_grid import ROW_ALIASES
+
+    if not models_recorded(ds):
+        return 'models not recorded in decided_grid.json'
+    requested = _GRID_SEEN['models'].get(ROW_ALIASES.get(ds, ds), ())
+    excluded = sorted(set(resolve_model_skips(ds, 'none')).intersection(requested))
+    if excluded:
+        return f"{ds} requires {', '.join(excluded)} but the dataset policy excludes the model"
+    return None
 
 
 def unit_deps(stage_name, unit_key):

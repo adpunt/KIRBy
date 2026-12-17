@@ -296,6 +296,12 @@ def work_row(L, row_name, job, host, mem_gb, a):
                 return
             L.finish_unit(row_name, stage['name'], unit, res['status'],
                           seconds=res['seconds'], rc=res['rc'], error=res['error'], log=res['log'])
+            if hasattr(a, 'failed_units'):
+                identity = (row_name, stage['name'], unit)
+                if current['status'] == 'failed':
+                    a.failed_units.add(identity)
+                else:
+                    a.failed_units.discard(identity)
             if current['status'] == 'failed':
                 print(f"{row_name} {unit} failed: {current.get('error')}  log {log}", flush=True)
             closed = L.stage_of(L.row(row_name), stage['name'])['status']

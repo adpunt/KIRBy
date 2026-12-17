@@ -1,0 +1,117 @@
+# Handoff: put the pretraining step into the live papers run
+
+Written 2026-12-17. For the chat that does the ledger wiring. The server test is
+being done separately and is not part of this.
+
+## What this step is
+
+One network pretrained per prediction task, per outer fold, per objective, then
+scored on that fold's held-out molecules both as it comes off pretraining and
+after further training on the task's own molecules.
+
+11 prediction tasks x 4 objectives x 5 outer folds = 220 units.
+`tests/slurm_scripts/runbook/PAPERS.md` lines 197-237 describe the step in full.
+
+## What is already written
+
+All of it is in the working tree. Nothing is committed; the files are on disk.
+
+| File | State |
+|---|---|
+| `tests/experiments/papers/pretraining.py` | modified, the unit itself |
+| `tests/experiments/papers/pretraining_inputs.py` | modified, the input and result checks |
+| `tests/experiments/papers/pretraining_features.py` | untracked, builds the features on the pretraining molecules |
+| `tests/experiments/papers/pretraining_targets_disk.py` | untracked, the RDKit targets |
+| `tests/experiments/papers/pretraining_artifacts.py` | untracked, the stored networks and feature choice |
+| `tests/experiments/papers/pretraining_scale.py` | untracked, the feature scaler |
+| `tests/experiments/papers/pretraining_smited.py` | untracked, the SMI-TED batches |
+| `tests/experiments/papers/plan.py` | modified, lines 111-161: the step, its units, its queue position |
+| `tests/experiments/papers/ledger.py` | modified, lines 124-131, 648-649, 707-709: the settings block, the hold and the result check |
+
+The step's wiring in `plan.py`:
+
+- `PRETRAINING_STEP = 'pretraining'` (line 111), unit name `{objective}__f{fold}` (line 112)
+- `BACK_OF_QUEUE` (line 148) holds it behind every other runnable piece of work,
+  alongside the noise grid's folds 1-4 and `search_reps_excluded`
+- `STEP_SEARCH` (line 162) makes it wait for `search_reps_excluded` on its own
+  task and fold, whatever `experiments_search` says
+- it is in `GATED_STEPS` (line 152), so it is closed until the `open` block says
+  otherwise, and in `RESULT_STEPS` (line 154), so every unit's result file is
+  checked
+
+## What is verified and what is not
+
+Verified by tests, locally, 2026-12-17. 172 pass across
+`tests/test_pretrain*.py` and `tests/test_papers_ledger.py`, including:
+
+- `tests/test_pretraining_worker_flow.py` — the whole unit for all four
+  objectives, its result file, a restart, and the result checks rejecting a
+  changed field. The loader, the search, the blueprint, the feature builder and
+  the optimizer step are stand-ins.
+- `tests/test_pretraining_train_network.py` (new) — the real training loop on 64
+  synthetic molecules, all four objectives.
+- `tests/test_pretraining_features_real_build.py` (new) — real SMILES through
+  the real representation builder, 20 molecules, `ecfp4` and `top_torsion`.
+
+Not verified: the unit has never run on real data. No real blueprint from a real
+`search_reps_excluded` store has ever reached it, on any task or fold. That is
+the server test, running separately.
+
+## What the ledger wiring needs
+
+### 1. `ledger.py extend --all` on the live run
+
+The step and its 220 units are in `plan.py` but not in the existing plan file.
+`PAPERS.md:31` — `extend --all` is what adds them. Nothing in the plan is
+rewritten; the queue position keeps them behind everything else.
+
+### 2. Four settings values, which are hers and are null
+
+`plan.py:117` — `PRETRAINING_SETTINGS_UNDECIDED`. While any is null the affected
+units are held, not failed (`ledger.py:648-649`):
+
+| Setting | What it needs | Her value |
+|---|---|---|
+| `pretraining.molecule_lists` | a path for `chembl` and for `chembl_zinc15` | not written |
+| `pretraining.losses` | one loss per objective except `hidden_features` | not written |
+| `pretraining.standardize_features` | `true` or `false` | not written |
+| `pretraining.further_training` | `learning_rate`, `batch_size`, `patience` | not written |
+
+`pretraining_inputs.options` (line 52) is what checks them. `losses` accepts
+`mean_squared_error` for every objective, and `binary_cross_entropy` as well for
+`rdkit_functional_groups`.
+
+### 3. The gate
+
+`pretraining` is in `GATED_STEPS`. The `open` block of `RUN_SETTINGS.json` is
+hers alone to edit. Nothing starts until she opens it.
+
+### 4. The two molecule lists
+
+Neither exists. Counts the input check requires, from
+`pretraining_inputs.COUNTS` (line 8), after exclusions:
+
+| Field | Molecules | Objectives |
+|---|---:|---|
+| `chembl` | 2,084,472 | `chembl_activity`, `hidden_features` |
+| `chembl_zinc15` | 11,000,000 | `rdkit_descriptors`, `rdkit_functional_groups` |
+
+`scripts/build_pretraining_molecule_list.py` builds one. It needs the exclusion
+list across all 11 tasks, which needs `eleven_datasets.record.json` and one
+`<task>.inchikeys.txt` per task beside it (`pretraining_inputs.exclusions`, line
+31). `write_molecule_list` refuses to overwrite a list that exists.
+
+The count is checked exactly: a list of any other length is refused
+(`pretraining_inputs.manifest`, line 92). There is no short-list mode.
+
+## Two things that will bite
+
+**Disk.** Each active worker holds one temporary feature matrix. At a 2,000
+feature budget that is 16.68 GB for the ChEMBL list and 88 GB for the combined
+one, before representations, targets and checkpoints. `PAPERS.md:225-227`.
+
+**The result cache.** Every `result_db/*.db` written before 2026-12-16 is
+refused, because commit `56693826` added `input_kind` as a key column and there
+is no migration. The 1,710 databases on the server were moved to
+`_stale_input_kind_2026_12_16/` on 2026-12-16. They are not deleted. Every
+search a pretraining unit waits for has to be run again.

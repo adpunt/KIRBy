@@ -538,8 +538,9 @@ Adelaide 2026-11-20: "I agree with your proposal in 4".
 
 Yes. Adelaide, 2026-12-01: "yes".
 - Laptop re-runs, one run each, accuracy / macro-F1 on 1,404 test curves: Yao 0.6802 /
-  0.6019, Furfaro 0.6346 / 0.5366, Allworth 0.6161 / 0.5124. Each is within 0.02 of the
-  authors' own 10 runs.
+  0.6019, Furfaro 0.6346 / 0.5366, Allworth 0.6161 / 0.5124. Yao and Furfaro are within
+  0.02 of the authors' own 10 runs; Allworth is 0.057 accuracy and 0.034 macro-F1 above
+  the published 0.559 / 0.478 (corrected 2026-12-17).
 - ResNet20 and Astroconformer need a GPU: one epoch took 372 s and 765 s on the laptop
   CPU, about 5 and 11 hours per 50-epoch run.
 - Random forest, 500 trees, 3 seeds, the published split, on the stored rotation period

@@ -330,6 +330,7 @@ def main(argv=None):
     if root is None:
         sys.exit('no papers run: pass --run, set KIRBY_PAPERS_RUN, or run ledger.py init')
     L = PapersLedger(root)
+    L.unit_timeout = a.unit_timeout
     if a.dataset or a.unit:
         L.load()
         rows = [L.row(a.dataset)] if a.dataset else L.state['rows'].values()
@@ -383,6 +384,7 @@ def main(argv=None):
 
     wa = argparse.Namespace(dataset=a.dataset, stage=a.stage, experiment=a.unit,
                             command_builder=prepared_command, result_verifier=verify_search,
+                            failed_units=set(),
                             max_units=a.max_units, one_stage=False, unit_timeout=a.unit_timeout)
     n_rows = 0
     while True:
@@ -414,11 +416,12 @@ def main(argv=None):
         if a.dataset or (a.max_units and exp_worker._DONE[0] >= a.max_units):
             break
     print(f'papers worker {job} finished: {n_rows} dataset(s), {exp_worker._DONE[0]} unit(s)', flush=True)
+    return int(bool(wa.failed_units))
 
 
 if __name__ == '__main__':
     try:
-        main()
+        sys.exit(main())
     except BrokenPipeError:
         try:
             sys.stdout.close()

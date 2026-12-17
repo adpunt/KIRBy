@@ -70,8 +70,9 @@ def worker(ledger, name, step, unit, memory=128):
         args.extend(['--stage', step])
     if unit:
         args.extend(['--unit', unit])
-    W.main(args)
+    code = W.main(args)
     ledger.load()
+    return code
 
 
 def test_tasks_keep_distinct_search_folds_on_restart(run):
@@ -229,7 +230,7 @@ def test_command_error_records_one_attempt_and_releases_claim(run, monkeypatch):
         raise ValueError('synthetic command error')
     monkeypatch.setattr(W, 'prepared_command', fail)
     job = ('flab_expression_adams', 'search_fast', 'search_f1')
-    worker(run, *job)
+    assert worker(run, *job) == 1
     saved = work(run, *job)
     assert (saved['status'], saved['attempts']) == ('failed', 1)
     assert 'synthetic command error' in Path(saved['log']).read_text()

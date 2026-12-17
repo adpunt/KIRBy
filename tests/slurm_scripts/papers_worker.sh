@@ -3,7 +3,7 @@
 # Same shape as worker.sh: the sbatch line gives cluster, partition, time,
 # CPUs and memory; any arguments go to tests/experiments/papers/worker.py.
 #
-#   sbatch --clusters=htc -p medium,long --time=47:59:00 --cpus-per-task=8 --mem=64G \
+#   sbatch --clusters=htc --exclude=htc-g011 -p medium,long --time=47:59:00 --cpus-per-task=8 --mem=64G \
 #          --job-name=kp tests/slurm_scripts/papers_worker.sh
 #
 # KW_SLEEP      seconds to wait before the first claim (submit_papers_workers.sh sets it)

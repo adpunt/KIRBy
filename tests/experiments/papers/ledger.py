@@ -312,17 +312,28 @@ class PapersLedger(L_mod.Ledger):
         self.md = self.root / 'PAPERS.md'
         self._settings = None
         self._wall_end = None
+        self.unit_timeout = None
 
     def set_remaining_wall(self, seconds):
         self._wall_end = None if seconds is None else time.monotonic() + seconds
 
-    def fits_wall(self, step, unit):
+    def fits_wall(self, step, unit, *, row=None):
         """Use the worker's timing rule without starting a known overrun."""
         if self._wall_end is None:
             return True
         left = self._wall_end - time.monotonic()
         if left <= 0:
             return False
+        if self.unit_timeout is not None and self.unit_timeout >= left:
+            return False
+        if row and step in P.SEARCH_STEPS:
+            # A finished fold on this task is more informative than fold 0 on
+            # a different task. Never use a failed attempt as a completed time.
+            work = self.stage_of(row, step)['units']
+            seconds = [u['seconds'] for u in work.values()
+                       if u['status'] == 'ok' and u.get('seconds')]
+            if seconds:
+                return max(seconds) * 1.2 < left
         from experiments.worker import unit_estimate
         seconds = unit_estimate(self.state, step, unit)
         return seconds is None or seconds * 1.2 < left
@@ -393,8 +404,10 @@ class PapersLedger(L_mod.Ledger):
             return None
         if name == P.NOISE_REST_STEP and not st['open'].get('paper3'):
             return 'paper3 is closed'
-        if name != 'reps' and not P.models_recorded(row['dataset']):
-            return 'models not recorded in decided_grid.json'
+        if name != 'reps':
+            why = P.model_hold(row['dataset'])
+            if why:
+                return why
         if name in P.BACK_OF_QUEUE and self.front_of_queue_left():
             return ('back of the queue: other work is still queued '
                     '(noise grid folds 1-4, the search with representations '
@@ -559,7 +572,7 @@ class PapersLedger(L_mod.Ledger):
         if only_unit:
             units = [only_unit] if only_unit in units else []
         units = [k for k in units if not self.unit_hold_reason(row, stage, k)]
-        units = [k for k in units if self.fits_wall(stage['name'], k)]
+        units = [k for k in units if self.fits_wall(stage['name'], k, row=row)]
         if stage['name'] == 'paper3' and row['dataset'] in P.CHECKPOINT:
             first = [k for k in units if self.unit_exp(k) in P.PAPER3_FULL_GRID_NOISE]
             return first or units
@@ -1155,6 +1168,8 @@ def main(argv=None):
                    help='show new and retired units without changing any files')
     sub.add_parser('replan', help='rebuild rows and settings from the current code; no worker may be running')
     sub.add_parser('progress')
+    p = sub.add_parser('sweep-report', help='show the initial model comparison for a prediction task')
+    p.add_argument('task', help='prediction task name without the sweep prefix')
     p = sub.add_parser('audit', help='read counts, holds and failures without changing the run')
     checks = p.add_mutually_exclusive_group()
     checks.add_argument('--verify', action='store_true', help='also verify the saved outputs')
@@ -1232,6 +1247,19 @@ def main(argv=None):
     if a.cmd == 'progress':
         L.load()
         print(render_progress(L.state))
+    elif a.cmd == 'sweep-report':
+        L.load()
+        name = model_sweep.PREFIX + a.task
+        if name not in L.state['rows'] or L.row(name)['kind'] != model_sweep.STEP:
+            sys.exit(f'No initial model sweep in this run for {a.task}')
+        step = L.stage_of(L.row(name), model_sweep.STEP)
+        results = model_sweep.comparison(root, a.task, L.settings())
+        if not results or set(step['units']) != {r['unit'] for r in results}:
+            sys.exit('Sweep settings differ from the ledger. Check extend --all --dry-run.')
+        for item in results:
+            unit = step['units'][item['unit']]
+            print(json.dumps(dict(item, ledger_status=unit['status'], log=unit.get('log')),
+                             sort_keys=True, allow_nan=False))
     elif a.cmd == 'status':
         L.load()
         print(render_md(L.state, L))

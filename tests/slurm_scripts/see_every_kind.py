@@ -269,7 +269,7 @@ def check_paper_unit(run, job, seconds):
             rc = worker_call(run, worker, job, seconds, log)
             current = papers_ledger(run)
             word, detail = paper_status(current, *job)
-            if rc:
+            if rc and word not in ('FAILED', 'TIMEOUT'):
                 word, detail = 'FAILED', f'Worker exit {rc}. {last_lines(log, 2)}'
             elif word == 'READY':
                 word, detail = 'WAITING', last_lines(log, 2) or 'Worker did not start the unit'
