@@ -1,4 +1,10 @@
 """Read clean scores, apply the shared lists and support framework comparisons."""
+# `float | None` in the Score annotation below is evaluated when the class body
+# runs, and that syntax needs Python 3.10. The server's interpreter is older, so
+# without this the import fails before anything runs (seen 2026-12-17 on
+# arc-c296, from pretraining.py).
+from __future__ import annotations
+
 import json
 import math
 import sqlite3
