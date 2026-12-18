@@ -861,7 +861,7 @@ def this_mem_gb():
 
 
 _ALIVE_CACHE = {}
-_LIVE = {'t': 0.0, 'jobs': None}      # {'arc': {'123', ...}, 'htc': {...}} or None
+_LIVE = {'t': 0.0, 'queried': None, 'jobs': None}  # {'arc': {'123', ...}, 'htc': {...}} or None
 LIVE_TTL_S = 20
 
 
@@ -873,6 +873,9 @@ def refresh_live_jobs(force=False):
         return _LIVE['jobs']
     user = os.environ.get('USER') or os.environ.get('LOGNAME') or ''
     cmd = ['squeue', '-h', '-u', user, '-o', '%i %T', '-M', 'arc,htc']
+    # A worker can claim a unit while squeue runs or before we take the
+    # ledger lock. Heartbeats have one-second precision, so include ties.
+    queried = int(time.time())
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.TimeoutExpired):
@@ -899,7 +902,7 @@ def refresh_live_jobs(force=False):
         jid, _, state = ln.partition(' ')
         if state.strip() in ('RUNNING', 'PENDING', 'CONFIGURING', 'COMPLETING', 'SUSPENDED', 'REQUEUED'):
             jobs.setdefault(cluster, set()).add(jid.split('_')[0])
-    _LIVE.update(t=time.time(), jobs=jobs)
+    _LIVE.update(t=time.time(), queried=queried, jobs=jobs)
     _ALIVE_CACHE.clear()
     return jobs
 
@@ -911,22 +914,24 @@ def job_alive(job, heartbeat=None, ttl=LIVE_TTL_S):
     heartbeat decides."""
     if not job:
         return False
-    hit = _ALIVE_CACHE.get(job)
+    # An earlier lookup of the same Slurm job may predate a new heartbeat.
+    key = job if job.startswith('local:') else (job, heartbeat if isinstance(heartbeat, str) else None)
+    hit = _ALIVE_CACHE.get(key)
     if hit and time.time() - hit[0] < ttl:
         return hit[1]
     alive = _job_alive(job, heartbeat)
-    _ALIVE_CACHE[job] = (time.time(), alive)
+    _ALIVE_CACHE[key] = (time.time(), alive)
     return alive
 
 
-def _heartbeat_fresh(heartbeat):
+def _heartbeat_fresh(heartbeat, *, since=None):
     if not heartbeat:
         return False
     try:
-        age = time.time() - datetime.fromisoformat(heartbeat).timestamp()
+        stamp = datetime.fromisoformat(heartbeat).timestamp()
     except Exception:
         return False
-    return age < HEARTBEAT_STALE_S
+    return stamp >= since if since is not None else time.time() - stamp < HEARTBEAT_STALE_S
 
 
 def _pid_alive_here(host, pid):
@@ -956,10 +961,13 @@ def _job_alive(job, heartbeat):
     if live is None:
         return _heartbeat_fresh(heartbeat)
     if cluster in live:
-        return jid in live[cluster]
-    if cluster == 'slurm':                       # cluster name unknown at stamp time
-        return any(jid in s for s in live.values())
-    return _heartbeat_fresh(heartbeat)           # a cluster squeue did not list
+        listed = jid in live[cluster]
+    elif cluster == 'slurm':                     # cluster name unknown at stamp time
+        listed = any(jid in s for s in live.values())
+    else:
+        return _heartbeat_fresh(heartbeat)       # a cluster squeue did not list
+    # Only a query started after the heartbeat can establish absence.
+    return listed or _heartbeat_fresh(heartbeat, since=_LIVE['queried'])
 
 
 # ── The document ───────────────────────────────────────────────────────────
