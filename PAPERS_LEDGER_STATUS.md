@@ -126,6 +126,13 @@ The Mac preview listed 37 available first builds and 2 tasks waiting for shared 
 One simulated HTC reservation left 36 distinct builds available on ARC.
 The server needs its own count.
 
+Generic workers need the view reservations from both clusters before claiming a build.
+If one listing is missing, the worker can still take eligible searches.
+The [queue check and worker](tests/experiments/papers/job_status.py) both require a matching Slurm timeout before retrying a unit still marked running.
+The worker checks the job, start time, heartbeat and attempt again under the ledger lock.
+An out-of-memory job needs a log check before another request.
+Use `ledger.py --run "$NEW_RUN" audit --jobs` to see the affected units and their logs.
+
 ### Short checks on an allocated node
 
 The [dependency check](tests/experiments/papers/check_paper3_dependencies.py) uses the worker's noise package and matched pair code.

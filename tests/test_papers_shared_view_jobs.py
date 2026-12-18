@@ -111,16 +111,24 @@ def test_delayed_job_rechecks_on_allocation_and_under_lock(current, monkeypatch,
         assert current.stage_of(current.row(task), 'reps')['units']['reps']['attempts'] == 0
 
 
-def test_confirmed_timeout_can_retry_without_two_builders(current):
+def test_confirmed_timeout_can_retry_without_two_builders(current, monkeypatch):
+    from experiments.papers import job_status
+
     row = current.row('qm9_mu')
     row['claim'] = {'job': 'htc:2'}
     step = current.stage_of(row, 'reps')
     step['status'] = 'running'
     unit = step['units']['reps']
-    unit.update(status='running', job='htc:2', attempts=1)
+    unit.update(status='running', job='htc:2', attempts=1, started='2026-12-16T11:00:00')
     assert not resources.view_candidates(current, current.settings(), ['qm9'], set())
     assert resources.view_candidates(current, current.settings(), TASKS, set()) == {'qm9_mu'}
     current.worker_device = 'cpu'
+    assert not current.work_stage(row, 64, 'reps')[1]
+    assert not current.work_stage(current.row('qm9'), 64, 'reps')[1]
+    records = {'2': {('TIMEOUT', 'short', '2026-12-16T10:00:00', '2026-12-16T14:00:00')}}
+    monkeypatch.setattr(job_status, '_read',
+                        lambda cluster, ids, *, accounting=False: records if accounting else {})
+    current.check_ended_workers({'arc': {'1'}, 'htc': set()})
     assert current.work_stage(row, 64, 'reps')[1] == ['reps']
     assert unit['attempts'] == 1
 

@@ -68,7 +68,7 @@ def _building(current, task, *, worker=False, retry=False):
         # Only the submission check can pass a Slurm-confirmed retry here.
         if retry and (not claim or claim['job'] == unit.get('job')):
             return False
-        if not worker or job_alive(unit.get('job'), unit.get('heartbeat')):
+        if not worker or not current.unit_runnable(unit):
             return True
     return bool(claim and (not worker or job_alive(claim['job'], claim.get('heartbeat'))))
 
@@ -135,6 +135,9 @@ def start_worker(ledger, env):
         env['CUDA_VISIBLE_DEVICES'] = ''
         env['KIRBY_DNN_DEVICE'] = 'cpu'
     if ledger.worker_device:
+        # Direct interactive workers can supply --run without exporting the
+        # directory. Use the same cross-cluster listing as a batch worker.
+        env['KIRBY_PAPERS_RUN'] = str(ledger.root)
         print(f'Papers worker | {env.get("SLURM_CLUSTER_NAME", "Slurm")} | '
               f'{ledger.worker_device.upper()}', flush=True)
 
@@ -145,6 +148,11 @@ def worker_allows(ledger, row, step, settings, occupied):
         return ledger.worker_device != 'gpu'
     task = row['dataset']
     targeted = bool(os.environ.get('KIRBY_VIEW_REQUEST'))
+    # A missing cluster may hold this task's named job. Isolated runs
+    # cannot be targeted by production view submissions.
+    if (occupied is None and not targeted
+            and not settings.get('worker_smoke') and not settings.get('paper3_smoke')):
+        return False
     if occupied and not targeted and view_job_name(ledger.root, task) in occupied:
         return False
     if row['kind'] == 'dataset':

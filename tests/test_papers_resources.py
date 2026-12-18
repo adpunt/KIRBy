@@ -23,8 +23,9 @@ def test_gpu_zero_and_number_of_allocated_devices(key, value):
 def test_inherited_device_settings_do_not_establish_an_allocation():
     env = dict(SLURM_JOB_ID='10', SLURM_CLUSTER_NAME='arc', SLURM_GPUS_ON_NODE='0',
                CUDA_VISIBLE_DEVICES='0', KIRBY_DNN_DEVICE='cuda')
-    worker = SimpleNamespace()
+    worker = SimpleNamespace(root='/private/check')
     resources.start_worker(worker, env)
+    assert env['KIRBY_PAPERS_RUN'] == '/private/check'
     assert worker.worker_device == 'cpu'
     assert env['CUDA_VISIBLE_DEVICES'] == '' and env['KIRBY_DNN_DEVICE'] == 'cpu'
     assert resources.allocation({}) is None

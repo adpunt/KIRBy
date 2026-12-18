@@ -384,6 +384,39 @@ class PapersLedger(L_mod.Ledger):
         self._wall_end = None
         self.unit_timeout = None
         self.worker_device = None
+        self._ended_workers = {}
+
+    def check_ended_workers(self, listed):
+        """Query accounting before taking the lock. First builds never retry."""
+        if self.worker_device and 'KIRBY_VIEW_REQUEST' not in os.environ:
+            from experiments.papers import job_status
+            self._ended_workers = job_status.ended_workers(self.state, listed)
+
+    def _confirmed_end(self, unit):
+        # The lock reloads the ledger. Another worker may already have
+        # started a replacement since the accounting check.
+        for name, step, key, saved, reason in self._ended_workers.get(unit.get('job'), ()):
+            row = self.state['rows'].get(name)
+            stage = self.stage_of(row, step) if row else None
+            if stage and stage['units'].get(key) is unit and saved == unit:
+                return reason
+        return None
+
+    def unit_runnable(self, unit):
+        if self.worker_device and unit['status'] == 'running':
+            attempts = unit.get('attempts')
+            if (type(attempts) is not int or not 0 < attempts < L_mod.MAX_ATTEMPTS_STALE
+                    or self._confirmed_end(unit) != 'TIMEOUT'):
+                return False
+        return super().unit_runnable(unit)
+
+    def start_unit(self, name, stage_name, unit_key, job, host, log=None):
+        if self.worker_device:
+            stage = self.stage_of(self.row(name), stage_name)
+            unit = stage and stage['units'].get(unit_key)
+            if not unit or not self.unit_runnable(unit):
+                return False
+        return super().start_unit(name, stage_name, unit_key, job, host, log)
 
     def set_remaining_wall(self, seconds):
         self._wall_end = None if seconds is None else time.monotonic() + seconds
@@ -654,6 +687,7 @@ class PapersLedger(L_mod.Ledger):
             for step in row['stages']:
                 for key, work in step['units'].items():
                     if (work['status'] == 'running' and work['attempts'] >= L_mod.MAX_ATTEMPTS_STALE
+                            and (not self.worker_device or self._confirmed_end(work))
                             and not L_mod.job_alive(work.get('job'), work.get('heartbeat'))):
                         self.finish_unit(name, step['name'], key, 'failed',
                                          error='worker ended before completion, attempts exhausted')

@@ -463,7 +463,8 @@ def main(argv=None):
         L.load()
         if not a.no_sync:
             found = L.scan_disk()
-        L_mod.refresh_live_jobs(force=True)
+        listed = L_mod.refresh_live_jobs(force=True)
+        L.check_ended_workers(listed)
         if not a.stage or a.stage == P.PRETRAINING_STEP:
             from experiments.papers.pretraining_ready import prepare
             prepare(L, dataset=a.dataset)

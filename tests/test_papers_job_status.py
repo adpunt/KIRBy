@@ -119,3 +119,89 @@ def test_no_slurm_for_unknown_clusters_or_local_workers(monkeypatch, capsys):
     assert jobs.report(snapshot('local:host:42', 'slurm:15:h:2', None, 'arc:12,13:h:4')) == 1
     assert not calls
     assert 'unconfirmed' in capsys.readouterr().out
+
+
+@pytest.fixture
+def claims(tmp_path, monkeypatch):
+    from experiments.papers import ledger, plan
+
+    monkeypatch.delenv('KIRBY_VIEW_REQUEST', raising=False)
+    monkeypatch.setattr(ledger.L_mod, 'queued_view_jobs', lambda: set())
+    monkeypatch.setattr(ledger.L_mod, 'job_alive', lambda *args: False)
+    current = ledger.PapersLedger(tmp_path / 'new')
+    rows = plan.build_rows(['caco2', 'logd'])
+    rows['caco2']['priority'], rows['logd']['priority'] = 1, 2
+    step = current.stage_of(rows['caco2'], 'reps')
+    step['status'] = 'running'
+    step['units']['reps'].update(status='running', job='htc:11:node:17', attempts=1,
+                                 started=START, heartbeat=START)
+    current.init(rows, ledger.default_settings(current.root / 'cache', None), pointer=False)
+    current.worker_device = 'cpu'
+    return current
+
+
+def check_missing(current, monkeypatch, state):
+    calls = fake_slurm(monkeypatch, {
+        ('squeue', '--clusters=htc', '--jobs=11'): '',
+        ('sacct', '--clusters=htc', '--jobs=11'): (
+            f'11|{state}|long|{START}|{END}' if state else None)})
+    current.check_ended_workers({'arc': {'22'}, 'htc': set()})
+    assert len(calls) == 2
+    monkeypatch.setattr(jobs, '_read', lambda *a, **k: pytest.fail('lookup under lock'))
+
+
+def saved_view(current):
+    return current.stage_of(current.row('caco2'), 'reps')['units']['reps']
+
+
+@pytest.mark.parametrize('end', ['OUT_OF_MEMORY', 'COMPLETED', 'FAILED', 'CANCELLED', None])
+def test_worker_skips_non_timeouts_and_keeps_next_task(claims, monkeypatch, end):
+    check_missing(claims, monkeypatch, end)
+    before = saved_view(claims).copy()
+    with claims.locked():
+        assert claims.claim('arc:22', 'host', mem_gb=64) == 'logd'
+        assert claims.claim('arc:22', 'host', 'caco2', 64, 'reps', 'reps') is None
+        assert not claims.start_unit('caco2', 'reps', 'reps', 'arc:22', 'host')
+        assert saved_view(claims) == before
+
+
+def test_timeout_retry_preserves_attempts_and_cannot_be_taken_twice(claims, monkeypatch):
+    check_missing(claims, monkeypatch, 'TIMEOUT')
+    with claims.locked():
+        assert claims.claim('arc:22', 'host', mem_gb=64) == 'caco2'
+    with claims.locked():
+        assert claims.start_unit('caco2', 'reps', 'reps', 'arc:22', 'host')
+        assert not claims.start_unit('caco2', 'reps', 'reps', 'arc:23', 'host')
+        assert saved_view(claims)['attempts'] == 2
+
+
+@pytest.mark.parametrize('change', [
+    {'attempts': 2}, {'job': 'arc:11:node:17'}, {'started': END}, {'heartbeat': END}])
+def test_worker_rechecks_claim_after_accounting(claims, monkeypatch, change):
+    check_missing(claims, monkeypatch, 'TIMEOUT')
+    with claims.locked():
+        saved_view(claims).update(change)
+    with claims.locked():
+        assert claims.claim('arc:22', 'host', mem_gb=64) == 'logd'
+        assert not claims.start_unit('caco2', 'reps', 'reps', 'arc:22', 'host')
+
+
+@pytest.mark.parametrize('end,expected', [(None, 'running'), ('TIMEOUT', 'failed'),
+                                         ('OUT_OF_MEMORY', 'failed')])
+def test_worker_confirms_end_before_marking_exhausted(claims, monkeypatch, end, expected):
+    with claims.locked():
+        saved_view(claims)['attempts'] = 4
+    check_missing(claims, monkeypatch, end)
+    with claims.locked():
+        assert claims.claim('arc:22', 'host', mem_gb=64) == 'logd'
+        assert saved_view(claims)['status'] == expected
+        assert saved_view(claims)['attempts'] == 4
+
+
+def test_listing_active_jobs_or_first_build_needs_no_accounting(claims, monkeypatch):
+    calls = fake_slurm(monkeypatch, {})
+    claims.check_ended_workers({'arc': set(), 'htc': {'11'}})
+    assert not claims.unit_runnable(saved_view(claims))
+    monkeypatch.setenv('KIRBY_VIEW_REQUEST', 'first')
+    claims.check_ended_workers(None)
+    assert not calls

@@ -68,7 +68,7 @@ def _covers(started, start, end=None):
         return False
 
 
-def _checked_claims(state, *, report_errors=False):
+def _checked_claims(state, *, report_errors=False, listed=None):
     """Match each saved claim to the allocation on its own cluster."""
     claims = defaultdict(list)
     for name, row in state['rows'].items():
@@ -81,6 +81,10 @@ def _checked_claims(state, *, report_errors=False):
                 job = suffix.partition(':')[0]
                 if cluster not in ('arc', 'htc') or not re.fullmatch('[0-9]+', job):
                     cluster = 'local' if cluster == 'local' else 'unknown'
+                if listed is not None and job in listed.get(cluster, ()):
+                    # A worker already saw this allocation before taking the
+                    # ledger lock. It cannot reclaim any of its units.
+                    continue
                 claims[cluster].append((step['name'], name, key, job, unit))
     for cluster, records in sorted(claims.items()):
         ids = {r[3] for r in records} if cluster in ('arc', 'htc') else set()
@@ -100,6 +104,15 @@ def timeout_retries(state):
         attempts = unit.get('attempts')
         if status == 'timeout' and type(attempts) is int and 0 < attempts < MAX_ATTEMPTS_STALE:
             yield name, step, key
+
+
+def ended_workers(state, listed):
+    """Confirm missing allocations outside the lock. Keep the exact attempts checked."""
+    ended = defaultdict(list)
+    for _, step, name, key, unit, status, reason, _ in _checked_claims(state, listed=listed):
+        if status in ('timeout', 'other final'):
+            ended[unit['job']].append((name, step, key, unit.copy(), reason))
+    return ended
 
 
 def report(state):

@@ -869,29 +869,38 @@ def refresh_live_jobs(force=False):
     """Every SLURM job of this user on both clusters, one squeue call, cached
     LIVE_TTL_S seconds. None when squeue is unusable (the heartbeat decides
     then). Call it BEFORE taking the ledger lock."""
-    if not force and _LIVE['jobs'] is not None and time.time() - _LIVE['t'] < LIVE_TTL_S:
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN') and os.environ.get('SLURM_JOB_ID'))
+    # On a failed Papers lookup, use the existing heartbeat fallback for
+    # this pass. Do not retry squeue for every claim under the worker lock.
+    if (not force and (_LIVE['jobs'] is not None or papers and _LIVE.get('papers_failed'))
+            and time.time() - _LIVE['t'] < LIVE_TTL_S):
         return _LIVE['jobs']
     user = os.environ.get('USER') or os.environ.get('LOGNAME') or ''
     cmd = ['squeue', '-h', '-u', user, '-o', '%i %T %j', '-M', 'arc,htc']
+    if papers:
+        # A cluster with no jobs must still identify itself in the report.
+        cmd.remove('-h')
     # A worker can claim a unit while squeue runs or before we take the
     # ledger lock. Heartbeats have one-second precision, so include ties.
     queried = int(time.time())
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.TimeoutExpired):
-        _LIVE.update(t=time.time(), jobs=None)
+        _LIVE.update(t=time.time(), jobs=None, view_jobs=None, papers_failed=papers)
         return None
-    if r.returncode != 0:
+    combined = r.returncode == 0
+    if not combined:
         # -M may be refused where only one cluster is known: try without it
         try:
             r = subprocess.run(cmd[:-2], capture_output=True, text=True, timeout=120)
         except (OSError, subprocess.TimeoutExpired):
             r = None
         if r is None or r.returncode != 0:
-            _LIVE.update(t=time.time(), jobs=None)
+            _LIVE.update(t=time.time(), jobs=None, view_jobs=None, papers_failed=papers)
             return None
     jobs, cluster = {}, 'slurm'
     view_jobs = set()
+    complete = combined and not getattr(r, 'stderr', '').strip()
     for ln in r.stdout.splitlines():
         ln = ln.strip()
         if not ln:
@@ -901,21 +910,31 @@ def refresh_live_jobs(force=False):
             jobs.setdefault(cluster, set())
             continue
         fields = ln.split(None, 2)
+        if fields == ['JOBID', 'STATE', 'NAME']:
+            continue
+        if cluster not in ('arc', 'htc') or len(fields) != 3:
+            complete = False
         if len(fields) < 2:
             continue
         jid, state = fields[:2]
         if state in ('RUNNING', 'PENDING', 'CONFIGURING', 'COMPLETING', 'SUSPENDED', 'REQUEUED'):
             jobs.setdefault(cluster, set()).add(jid.split('_')[0])
-            if len(fields) == 3 and fields[2].startswith('kpv_'):
-                view_jobs.add(fields[2])
-    _LIVE.update(t=time.time(), queried=queried, jobs=jobs, view_jobs=view_jobs)
+        # Match the submission check, which reserves every listed view name.
+        # A held requeue can reserve a view without being a live worker.
+        if len(fields) == 3 and fields[2].startswith('kpv_'):
+            view_jobs.add(fields[2])
+    # Partial reports still supply job IDs for liveness. Missing reservations
+    # can only be ruled out if both clusters returned their job names.
+    complete = complete and 'arc' in jobs and 'htc' in jobs
+    _LIVE.update(t=time.time(), queried=queried, jobs=jobs, papers_failed=False,
+                 view_jobs=view_jobs if complete else None)
     _ALIVE_CACHE.clear()
     return jobs
 
 
 def queued_view_jobs():
-    """Read the name reservations collected before the ledger lock."""
-    return _LIVE.get('view_jobs', ()) if _LIVE.get('jobs') is not None else ()
+    """Return named reservations, or None when the cross-cluster check failed."""
+    return _LIVE.get('view_jobs') if _LIVE.get('jobs') is not None else None
 
 
 def job_alive(job, heartbeat=None, ttl=LIVE_TTL_S):
