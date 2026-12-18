@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 import os
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -35,6 +36,68 @@ def expected_passes(summary):
             or summary['experiment'].startswith(('n46_', 'n47_'))):
         passes.add((0, 0))
     return passes
+
+
+def _revision(path):
+    # ARC and HTC can mount the same shared files under different device IDs.
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f'Expected a regular noise result file at {path}')
+    return [info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+
+
+def _record(files, path, *, reduced=False):
+    if files is None:
+        return
+    revision = _revision(path)
+    if files.setdefault(path.name, revision) != revision:
+        raise ValueError(f'{path} changed during verification')
+    if reduced:
+        from experiments.noise.noise_identity import _marker
+        _record(files, _marker(path))
+
+
+def files_current(path, files):
+    """Check the exact files verified at completion without rereading the scores."""
+    if not isinstance(files, dict) or path.name not in files:
+        return False
+    try:
+        return all(path.with_name(name).name == name and _revision(path.with_name(name)) == saved
+                   for name, saved in files.items())
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def training_identity(summary):
+    """Compare labels, groups and split counts within each prediction task."""
+    fp = summary['input_fingerprint']
+    return [fp['labels_hash'], fp.get('groups_hash'), fp['n_splits']]
+
+
+_verified_scores = OrderedDict()
+
+
+def _check_first_scores(path, dataset, exp, condition, summary, scores, files):
+    """Run the fold 0 review checks once, before the worker takes the ledger lock."""
+    from experiments.noise.d_vs_dprime import KEY_FIELDS
+    from experiments.papers.review_fold0 import _records
+
+    key = (path.absolute(), dataset, exp, condition, tuple(files[path.name]), tuple(files[scores.name]))
+    if key in _verified_scores:
+        return
+    # Match the writer's full key. Keep just its digest for large cleanup files.
+    seen = set()
+    for number, record in enumerate(_records(path, dataset, exp, condition, summary), 1):
+        identity = json.dumps([record[k] for k in KEY_FIELDS], sort_keys=True)
+        digest = hashlib.sha256(identity.encode()).digest()
+        if digest in seen:
+            raise ValueError(f'{scores} line {number}: duplicate fold 0 score for {identity}')
+        seen.add(digest)
+    if not files_current(path, files):
+        raise ValueError(f'{path}: fold 0 files changed during verification')
+    _verified_scores[key] = True
+    if len(_verified_scores) > 16:
+        _verified_scores.popitem(last=False)
 
 
 def _check_variant_folds(saved, summary, spec, passes):
@@ -213,8 +276,9 @@ def _check_variant(scores, dataset, summary, spec, folds, options, reduced_searc
         _verified_variants.popitem(last=False)
 
 
-def validate_result(path, dataset, unit_key, expected_folds, summary, *, options=None, reduced_search_ids=None):
-    """Check the summary and companion files. Precheck variants before taking the ledger lock."""
+def validate_result(path, dataset, unit_key, expected_folds, summary, *, options=None,
+                    reduced_search_ids=None, first_files=None):
+    """Check the summary and companions. Record every dependency for the fold 0 gate."""
     path = Path(path)
     exp, _, condition = unit_key.partition('__')
     folds = list(expected_folds)
@@ -260,11 +324,12 @@ def validate_result(path, dataset, unit_key, expected_folds, summary, *, options
                 'missing structure results')
         for name in STRUCTURE:
             part = path.with_name(f'{dataset}__{name}.json')
+            _record(first_files, part)
             detail = json.loads(part.read_text())
             require(detail.get('input_fingerprint', {}).get('labels_hash') == fp['labels_hash'],
                     'inconsistent training labels')
             validate_result(part, dataset, f'n46__{name}', folds, detail, options=options,
-                            reduced_search_ids=reduced_search_ids)
+                            reduced_search_ids=reduced_search_ids, first_files=first_files)
         return
     require(fp.get('only_folds') == folds, 'wrong requested folds')
     require(summary.get('experiment') == path.parent.name and path.parent.name.startswith(exp + '_'),
@@ -272,6 +337,11 @@ def validate_result(path, dataset, unit_key, expected_folds, summary, *, options
     if (condition in ('repeat_measurements', 'real_censoring') and summary.get('not_applicable')
             and 'noise_condition' not in summary):
         return
+    if first_files is not None:
+        from experiments.dataset_policy import DATASET_REGISTRY_DATA
+        info = DATASET_REGISTRY_DATA[dataset]
+        require(summary.get('metric') == info.metric and summary.get('lower_is_better') is info.lower_is_better,
+                f'expected {info.metric} for {dataset}')
     require(summary.get('noise_condition', summary.get('part')) == condition, 'wrong noise condition')
     require(summary.get('n_folds') == 5, 'wrong outer fold count')
     if condition != 'real_censoring':
@@ -314,7 +384,9 @@ def validate_result(path, dataset, unit_key, expected_folds, summary, *, options
         require(set(graded.get('ceiling', {})) == {f'{lv:g}' for lv, _ in expected_passes(summary)},
                 'incomplete detector grading')
         if condition in ('gaussian', 'uniform'):
-            real = json.loads(path.with_name(f'{dataset}__real_noise.json').read_text())
+            real_path = path.with_name(f'{dataset}__real_noise.json')
+            _record(first_files, real_path)
+            real = json.loads(real_path.read_text())
             require(real.get('experiment') == summary['experiment'] and
                     real.get('input_fingerprint') == fp and 'database_disagreement' in real and
                     'curator_flag' in real, 'missing or stale grading of the labels as delivered')
@@ -326,8 +398,9 @@ def validate_result(path, dataset, unit_key, expected_folds, summary, *, options
                         and path.with_name(f'{dataset}__real_noise_per_row.npz').is_file(),
                         'incomplete real-noise detector grades')
                 if reduced_search_ids is not None:
-                    check_ids(path.with_name(f'{dataset}__real_noise_per_row.npz'), reduced_search_ids,
-                              inputs=inputs)
+                    delivered = path.with_name(f'{dataset}__real_noise_per_row.npz')
+                    _record(first_files, delivered, reduced=True)
+                    check_ids(delivered, reduced_search_ids, inputs=inputs)
         if condition in ('outlier_p05', 'outlier_only_p05', 'shift_only_p10', 'censoring'):
             require(score_count(summary) > 0, 'missing flags of known content')
         if not score_count(summary):
@@ -335,17 +408,22 @@ def validate_result(path, dataset, unit_key, expected_folds, summary, *, options
             return
     if exp == 'n47' and condition == 'gaussian':
         part = path.with_name(f'{dataset}__labels_as_delivered.json')
+        _record(first_files, part)
         validate_result(part, dataset, 'n47__labels_as_delivered', folds, json.loads(part.read_text()), options=options,
-                        reduced_search_ids=reduced_search_ids)
+                        reduced_search_ids=reduced_search_ids, first_files=first_files)
     scores = score_file(path, summary)
     require(score_count(summary) > 0 and scores.is_file() and scores.stat().st_size,
             'missing held-out scores')
+    _record(first_files, scores, reduced=reduced_search_ids is not None)
     if reduced_search_ids is not None:
         check_ids(scores, reduced_search_ids, inputs=inputs)
     from experiments.noise.d_vs_dprime import check_jsonl_tail
     check_jsonl_tail(scores)
     if spec is not None:
+        _record(first_files, scores.with_suffix('').with_suffix('.folds.jsonl'))
         _check_variant(scores, dataset, summary, spec, folds, options, reduced_search_ids)
+    elif first_files is not None:
+        _check_first_scores(path, dataset, exp, condition, summary, scores, first_files)
 
 
 def main():

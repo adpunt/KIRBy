@@ -20,17 +20,20 @@ def selected(env, monkeypatch):
         current.extend(P.CHECKPOINT)
     key, = P.cleanup_requests('logd', current.settings())
     monkeypatch.setattr(current, 'reduced_search_ids', lambda ds: {ds: 'current-' + ds})
+    monkeypatch.setattr(current, 'first_files_current', lambda *a: True)
     for ds in P.CHECKPOINT:
         units = stage(current, ds, 'paper3')['units']
         for name in P._paper3_noise_units(ds, ('n44',)):
             units[name].update(status='ok', verified_fold0=True, reduced_search_id='current-' + ds,
+                               noise_training=[100, 101, 5],
                                noise_hybrid_roles=hybrid_roles(ds, {}))
     return current, key
 
 
 @pytest.mark.parametrize('change', [dict(status='pending'), dict(verified_fold0=False),
                                     dict(reduced_search_id=None), dict(reduced_search_id='old'),
-                                    dict(noise_hybrid_roles={})])
+                                    dict(noise_hybrid_roles={}), dict(noise_training=None),
+                                    dict(noise_training=[999, 101, 5]), dict(noise_training=[100, 999, 5])])
 def test_variant_waits_for_standard_cleanups_on_every_representative_task(selected, change):
     current, key = selected
     row, step = current.row('logd'), stage(current, 'logd', 'paper3')

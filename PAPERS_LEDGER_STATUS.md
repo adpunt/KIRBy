@@ -422,6 +422,22 @@ The `c21` worker still needs the selected view and a separate check of the augme
 The cost of each choice remains unmeasured.
 
 The [noise review](tests/experiments/papers/ledger.py) requires 124 verified fold 0 units across 4 representative prediction tasks.
+The earlier worker accepted a score file missing a complete line.
+The [worker](tests/experiments/papers/worker.py) now reads every standard fold 0 score before taking the ledger lock.
+The checks cover task, metric, condition, level, repetition, model, score count and duplicate fits.
+Equal scores from different fits remain separate.
+Each prediction task needs matching labels, groups and split counts across the standard conditions.
+The ledger records the verified summaries, scores, reduced search records and companion files.
+Missing or changed files hold later folds.
+Older units without these records need verification.
+
+A synthetic check stayed closed through 123 units and opened at 124 units.
+The check covered 31 units each on hERG Ki, Caco-2, QM9 HLG and LogD.
+The review read 918 synthetic scores from 354 comparisons.
+Removing each of 16 companion files in turn stopped later folds.
+The local checks passed 291 tests on the ledger changes and 176 tests with the other local changes present.
+No server scores entered the check.
+
 The [variant cleanups](PAPER_3_NOISE_EXPERIMENTS.md) have a separate prerequisite.
 Every standard cleanup on the 4 representative tasks must pass on fold 0 with the current reduced search.
 The chosen condition also needs the matching standard cleanup on the requested task.

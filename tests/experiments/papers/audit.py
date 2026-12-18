@@ -595,6 +595,7 @@ def _report(current, verify, errors):
     failed, invalid = [], set()
     checked = 0
     for name, row in rows.items():
+        first_data = None
         for step in row['stages']:
             title = step['name']
             counts = totals[title]
@@ -618,10 +619,19 @@ def _report(current, verify, errors):
                                   f"{unit.get('error') or 'no saved reason'} | log {unit.get('log') or 'unknown'}")
                 elif status == 'ok':
                     label = f'{name} {title} {key}'
-                    if (title == 'paper3' and (current.unit_exp(key) in P.PAPER3_FULL_GRID_NOISE
-                            or key.startswith('n44_variant_cleanups__')) and not unit.get('verified_fold0')):
-                        errors.append(f'{label} unverified fold 0')
-                    if verify:
+                    if current.first_noise(title, key):
+                        training = unit.get('noise_training')
+                        if (not unit.get('verified_fold0') or not training or not current.first_files_current(name, key, unit)):
+                            path = P.result_file(current.root, title, name, key)
+                            errors.append(f'{label} unverified fold 0 or changed files for {path}')
+                            invalid.add((name, title, key))
+                        elif current.unit_exp(key) in P.PAPER3_FULL_GRID_NOISE:
+                            if first_data is None:
+                                first_data = (key, training)
+                            elif first_data[1] != training:
+                                errors.append(f'{label} labels, groups or split count disagree with {first_data[0]}')
+                                invalid.update(((name, title, first_data[0]), (name, title, key)))
+                    if verify and (name, title, key) not in invalid:
                         try:
                             checked += int(_verify_unit(current, name, title, key))
                         except Exception as exc:

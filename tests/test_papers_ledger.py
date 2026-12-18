@@ -1210,7 +1210,7 @@ def test_paper3_coverage_and_dispatch(env):
         assert P.result_file(L.root, 'paper3', name, key).is_relative_to(out)
 
 
-def test_paper3_checkpoint_and_smoke(env):
+def test_paper3_checkpoint_and_smoke(env, monkeypatch):
     from experiments.papers.worker import command_for
     names = (*P.CHECKPOINT, 'herg')
     L = make(env, names)
@@ -1245,10 +1245,16 @@ def test_paper3_checkpoint_and_smoke(env):
         identity = smoke.reduced_search_ids(ds)[ds]
         for k, u in stage(smoke, ds, 'paper3')['units'].items():
             if k.split('__')[0] in P.PAPER3_FULL_GRID_NOISE:
-                u.update(verified_fold0=True, reduced_search_id=identity,
+                u.update(verified_fold0=True, reduced_search_id=identity, noise_training=[13, 19, 5],
                          noise_hybrid_roles=PL.hybrid_roles(ds, {}))
+    assert not smoke.checkpoint_ready()
+    # File verification has separate tests with real temporary score files.
+    monkeypatch.setattr(smoke, 'first_files_current', lambda *a: True)
     assert smoke.checkpoint_ready()
     changed = stage(smoke, ds, 'paper3')['units']['n44__gaussian']
+    changed['noise_training'] = [13, 123, 5]
+    assert not smoke.checkpoint_ready()
+    changed['noise_training'] = [13, 19, 5]
     changed['reduced_search_id'] = 'old'
     assert not smoke.checkpoint_ready()
     changed['reduced_search_id'] = identity
@@ -1260,7 +1266,7 @@ def test_reverified_pruned_fold_restores_only_the_same_noise_checkpoint(env, mon
     ledger = make(env, ('logd',))
     first = stage(ledger, 'logd', 'paper3')['units']
     for key in P.noise_rest_units('logd'):
-        first[key].update(status='ok', verified_fold0=True, reduced_search_id='original',
+        first[key].update(status='ok', verified_fold0=True, reduced_search_id='original', noise_training=[13, 19, 5],
                           noise_hybrid_roles=PL.hybrid_roles('logd', {}))
     close_step(ledger, 'logd', 'search_pruned')
     work = stage(ledger, 'logd', 'search_pruned')['units']['search_f0']
@@ -1272,6 +1278,7 @@ def test_reverified_pruned_fold_restores_only_the_same_noise_checkpoint(env, mon
         return ids
 
     monkeypatch.setattr(ledger, 'reduced_search_ids', verified)
+    monkeypatch.setattr(ledger, 'first_files_current', lambda *a: True)
     assert work['status'] == 'ok' and ledger.checkpoint_ready()
     ledger.state['checkpoint'] = PL.now()
     for restored in ('changed', 'original'):

@@ -172,6 +172,11 @@ def test_checkpoint_rechecked_and_review_reads_only_current_scores(tmp_path, mon
     with pytest.raises(ValueError, match='hybrid roles'):
         list(review.current_scores(tmp_path))
     sidecar.write_text(json.dumps(dict(reduced_search_ids=ids, only_folds=[0], noise_hybrid_roles=roles)))
+    with pytest.raises(ValueError, match='changed fold 0 files'):
+        list(review.current_scores(tmp_path))
+    unit['noise_files'] = {p.name: check._revision(p) for p in (path, check.score_file(path, summary), sidecar)}
+    unit['noise_training'] = [10, 91, 5]
+    ledger.write_text(json.dumps(state))
     assert len(list(review.current_scores(tmp_path))) == 4
     (tmp_path / 'RUN_SETTINGS.json').write_text(json.dumps(dict(
         paper3=dict(hybrid_roles={'logd': dict(roles, hybrid_bits='both')}))))
@@ -200,6 +205,8 @@ def test_gaussian_detector_grading_requires_real_noise_file(tmp_path):
                     database_disagreement={'skipped': True}, curator_flag={'skipped': True})
     real.write_text(json.dumps(metadata))
     check.validate_result(path, 'logd', 'n45__gaussian', [0], summary)
+    with pytest.raises(ValueError, match='expected rmse'):
+        check.validate_result(path, 'logd', 'n45__gaussian', [0], dict(summary, metric='mae'), first_files={})
     metadata['database_disagreement'] = {}
     real.write_text(json.dumps(metadata))
     with pytest.raises(ValueError, match='incomplete real-noise'):

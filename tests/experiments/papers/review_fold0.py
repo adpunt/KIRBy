@@ -196,9 +196,17 @@ def _records(path, ds, exp, condition, summary):
         for count, line in enumerate(stream, 1):
             r = decode_record(source, offset, line)
             offset += len(line)
-            if (r['dataset'] != ds or r['fold'] != 0 or r['experiment'] not in (exp, summary['experiment'])
-                    or r['metric'] != summary['metric'] or r['lower_is_better'] != summary['lower_is_better']):
+            if (r.get('dataset') != ds or type(r.get('fold')) is not int or r['fold'] != 0
+                    or r.get('experiment') not in (exp, summary['experiment'])
+                    or r.get('metric') != summary['metric'] or r.get('lower_is_better') is not summary['lower_is_better']):
                 raise ValueError(f'{source} line {count}: wrong dataset, fold, experiment or metric')
+            if (type(r.get('draw')) is not int or 'level' not in r
+                    or (r['level'] is not None and not _finite(r['level']))
+                    or not all(isinstance(r.get(k), str) for k in ('method', 'method_setting', 'similarity_setting',
+                                                                  'model_input', 'model', 'noise_condition'))
+                    or any(k not in r or (r[k] is not None and (type(r[k]) not in (int, float) or math.isinf(r[k])))
+                           for k in ('score_D', 'score_Dprime'))):
+                raise ValueError(f'{source} line {count}: invalid or missing setting or score')
             name = r['noise_condition']
             if condition == 'sources':
                 matches = name.startswith('sources|')
@@ -211,7 +219,7 @@ def _records(path, ds, exp, condition, summary):
             pair = (r['level'], r['draw'])
             if expected is not None and pair not in expected:
                 raise ValueError(f'{source} line {count}: unexpected noise level or repetition')
-            if r.get('score_D') is not None and math.isfinite(r['score_D']):
+            if _finite(r['score_D']):
                 seen.add(pair)
             r['_training'] = training
             # A single file can interleave simulated source conditions and
@@ -257,7 +265,7 @@ def _records(path, ds, exp, condition, summary):
 def _complete_results(root, state):
     """Check every checkpoint dataset before reporting any recommendation."""
     from experiments.papers import plan
-    from experiments.papers.check_noise import STRUCTURE, validate_result
+    from experiments.papers.check_noise import STRUCTURE, training_identity, validate_result
     from experiments.papers.ledger import PapersLedger
     from experiments.dataset_policy import DATASET_REGISTRY_DATA
 
@@ -294,9 +302,10 @@ def _complete_results(root, state):
                             reduced_search_ids=reduced_ids)
             if summary.get('skipped'):
                 raise ValueError(f'{path}: ledger and result disagree about a skipped unit')
-            fp = summary['input_fingerprint']
-            current = (fp['labels_hash'], fp.get('groups_hash'), fp['n_splits'])
-            if identity is not None and current != identity:
+            if not current_run.first_files_current(ds, key, units[key]):
+                raise ValueError(f'{path}: missing or changed fold 0 files since verification')
+            current = training_identity(summary)
+            if current != units[key].get('noise_training') or (identity is not None and current != identity):
                 raise ValueError(f'{path}: inconsistent labels, groups or split count')
             identity = current
             parts = [condition] if condition else list(STRUCTURE)
@@ -309,9 +318,11 @@ def _complete_results(root, state):
                     continue
                 if (detail['metric'], detail['lower_is_better']) != (info.metric, info.lower_is_better):
                     raise ValueError(f'{part}: expected {info.metric} for {ds}')
-                results.append((ds, name, exp, part))
-    for ds, name, exp, part in sorted(results):
+                results.append((ds, name, exp, part, key, units[key]))
+    for ds, name, exp, part, key, unit in sorted(results, key=lambda item: item[:4]):
         yield from _records(part, ds, exp, name, json.loads(part.read_text()))
+        if not current_run.first_files_current(ds, key, unit):
+            raise ValueError(f'{part}: fold 0 files changed during review')
 
 
 def current_scores(root, *, strict=True):

@@ -656,9 +656,20 @@ class PapersLedger(L_mod.Ledger):
     def checkpoint_ready(self):
         return self._verified_first_folds(P.PAPER3_FULL_GRID_NOISE)
 
+    @staticmethod
+    def first_noise(step, key):
+        return step == 'paper3' and (PapersLedger.unit_exp(key) in P.PAPER3_FULL_GRID_NOISE
+                                     or key.startswith('n44_variant_cleanups__'))
+
+    def first_files_current(self, task, key, unit):
+        from experiments.papers.check_noise import files_current
+        return files_current(P.result_file(self.root, 'paper3', task, key), unit.get('noise_files'))
+
     def _verified_first_folds(self, experiments):
         """Use the matching standard results on all four representative tasks."""
         recorded = {}
+        training = {}
+        completed = []
         options = self.settings(reload=False).get('paper3')
         for ds in P.CHECKPOINT:
             row = self.state['rows'].get(ds)
@@ -672,12 +683,17 @@ class PapersLedger(L_mod.Ledger):
             for key in P._paper3_noise_units(ds, experiments):
                 unit = stage['units'].get(key, {})
                 saved_id = unit.get('reduced_search_id')
+                data = unit.get('noise_training')
                 if (unit.get('status') != 'ok' or not unit.get('verified_fold0') or not saved_id
                         or unit.get('noise_hybrid_roles') != roles
+                        or not isinstance(data, list) or len(data) != 3 or data[0] is None or data[2] != 5
+                        or training.setdefault(ds, data) != data
                         or recorded.setdefault(ds, saved_id) != saved_id):
                     return False
+                completed.append((ds, key, unit))
         try:
-            return all(self.reduced_search_ids(ds) == {ds: recorded[ds]} for ds in P.CHECKPOINT)
+            return (all(self.reduced_search_ids(ds) == {ds: recorded[ds]} for ds in P.CHECKPOINT)
+                    and all(self.first_files_current(*item) for item in completed))
         except (OSError, ValueError, TypeError, KeyError, RuntimeError):
             return False
 
@@ -883,13 +899,16 @@ class PapersLedger(L_mod.Ledger):
                     return 'waiting for fold 0 with the current reduced search'
                 if first.get('noise_hybrid_roles') != roles:
                     return 'waiting for fold 0 with the current hybrid roles'
+                if not self.first_files_current(row['dataset'], unit_key, first):
+                    return 'waiting for the verified fold 0 score files'
             if unit_key.startswith('n44_variant_cleanups__'):
                 key = 'n44__' + unit_key.split('__')[1]
                 standard = stage['units'].get(key, {})
                 if standard.get('status') != 'ok':
                     return f'waiting for the standard cleanup run on {key}'
                 if stage['name'] == 'paper3':
-                    if not standard.get('verified_fold0') or not self._verified_first_folds(('n44',)):
+                    if (not standard.get('verified_fold0') or not self._verified_first_folds(('n44',))
+                            or not self.first_files_current(row['dataset'], key, standard)):
                         return 'waiting for verified standard cleanups on fold 0 of the representative prediction tasks'
                     try:
                         later_id = self.reduced_search_ids(row['dataset'])[row['dataset']]
@@ -1020,7 +1039,7 @@ class PapersLedger(L_mod.Ledger):
         except (sqlite3.Error, RecursionError, OverflowError, SyntaxError) as exc:
             raise ValueError(f'Cannot verify reduced search for {name}. {exc}') from exc
 
-    def validate_result(self, path, name, step, key, data):
+    def validate_result(self, path, name, step, key, data, *, first_files=None):
         """Apply the same prediction task and fold checks at finish and on restart."""
         settings = self.settings(reload=False)
         if step == model_sweep.STEP:
@@ -1070,14 +1089,25 @@ class PapersLedger(L_mod.Ledger):
                     raise ValueError('The requested cleanup settings changed')
                 if key.startswith('n44_cutoff_sweep__'):
                     folds = [options['cutoff_sweep']['fold']]
-            validate_result(path, name, key, folds, data, options=options, reduced_search_ids=reduced_ids)
+            validate_result(path, name, key, folds, data, options=options, reduced_search_ids=reduced_ids,
+                            first_files=first_files)
         elif step == 'paper3':
             from experiments.papers import paper3_results
             paper3_results.validate_result(path, name, key, data, settings, reduced_search_ids=reduced_ids)
         else:
             raise ValueError(f'Unknown result for {step} {key}')
 
-    def read_result(self, path, name, step, key):
+    def read_result(self, path, name, step, key, *, first_files=None):
+        if self.first_noise(step, key):
+            from experiments.papers import check_noise
+            if first_files is None:
+                first_files = {}
+            check_noise._record(first_files, path)
+            data = json.loads(path.read_text())
+            self.validate_result(path, name, step, key, data, first_files=first_files)
+            if not check_noise.files_current(path, first_files):
+                raise ValueError(f'{path}: fold 0 files changed during verification')
+            return data
         data = {} if key == 'hybrid_metric_scores' else json.loads(path.read_text())
         self.validate_result(path, name, step, key, data)
         return data
@@ -1085,13 +1115,18 @@ class PapersLedger(L_mod.Ledger):
     def finish_unit(self, name, stage_name, unit_key, status, seconds=None,
                     rc=None, error=None, log=None):
         row = self.row(name)
+        first = self.first_noise(stage_name, unit_key)
+        files = {}
         if status == 'ok' and stage_name in P.RESULT_STEPS:
             f = P.result_file(self.root, stage_name, name, unit_key)
             if f is None or not f.exists():
                 status, error = 'failed', f'exited 0 but wrote no result file {f}'
             else:
                 try:
-                    d = self.read_result(f, name, stage_name, unit_key)
+                    if first:
+                        d = self.read_result(f, name, stage_name, unit_key, first_files=files)
+                    else:
+                        d = self.read_result(f, name, stage_name, unit_key)
                     rs = d.get('result_status')
                     if rs == 'ok' and d.get('skipped'):
                         raise ValueError(f'Conflicting completion and skip markers in {f}')
@@ -1109,8 +1144,6 @@ class PapersLedger(L_mod.Ledger):
         u.update(status=status, ended=now(), rc=rc, error=error)
         if self.worker_device and stage_name == 'reps' and seconds:
             self._previous_build_seconds = max(self._previous_build_seconds, float(seconds))
-        first = stage_name == 'paper3' and (self.unit_exp(unit_key) in P.PAPER3_FULL_GRID_NOISE
-                                             or unit_key.startswith('n44_variant_cleanups__'))
         if first or (stage_name == P.NOISE_REST_STEP and unit_key.startswith('n44__')):
             if status == 'ok':
                 u['reduced_search_id'] = d['input_fingerprint']['reduced_search_ids'][name]
@@ -1120,6 +1153,13 @@ class PapersLedger(L_mod.Ledger):
                 u.pop('noise_hybrid_roles', None)
         if first:
             u['verified_fold0'] = status == 'ok'
+            if status == 'ok':
+                from experiments.papers.check_noise import training_identity
+                u['noise_files'] = files
+                u['noise_training'] = training_identity(d)
+            else:
+                u.pop('noise_files', None)
+                u.pop('noise_training', None)
             if name in P.CHECKPOINT and status != 'ok' and not self.checkpoint_ready():
                 self.state.pop('checkpoint', None)
         if seconds is not None:
