@@ -75,11 +75,15 @@ def _representations(name):
 
 
 def _scores(row, metric):
-    values = json.loads(row['fold_scores_json'] or '[]')
+    return _checked_scores(row, metric, json.loads(row['fold_scores_json'] or '[]'), row['has_blueprint'])
+
+
+def _checked_scores(row, metric, values, has_blueprint):
+    """Apply the same checks before claiming a unit and before fitting from its blueprint."""
     if (not isinstance(values, list) or not 2 <= len(values) <= DEFAULT_N_FOLDS
             or not all(type(x) in (int, float) and math.isfinite(x) for x in values)
             or row['ranking_metric'] != metric or row['metric'] != metric
-            or not row['has_blueprint']
+            or not has_blueprint
             or not all(isinstance(row[k], (float, int)) and math.isfinite(row[k])
                        for k in ('score_mean', 'score_std'))
             or row['score_mean'] != float(np.mean(values))

@@ -9,6 +9,34 @@ from experiments.reduction_record import source_path
 from kirby.result_cache import ResultCache
 
 
+def write_pretraining_choice(root, choice, names):
+    """Write a LogD fold 0 selection using the same NPZ writer as the worker."""
+    import numpy as np
+    from experiments.papers import pretraining_inputs
+    from kirby.find_best_hybrid import Blueprint, nested_cv_cache_namespace
+    from kirby.stored_feature_choice import write_feature_choice
+
+    score, budget, allocation, importance, evaluator, count = choice
+    reps = sorted(names)
+    blueprint = Blueprint(reps, allocation, importance, budget, internal_evaluator=evaluator,
+                          augmentation_strategy='none', metric='rmse', rep_count=count,
+                          n_folds=5, lower_is_better=True)
+    network_id = '1' * 64
+    report = plan.result_file(root, plan.PRETRAINING_STEP, 'logd', 'hidden_features__f0')
+    path = report.with_suffix('.networks') / network_id / 'feature_choice.npz'
+    write_feature_choice(
+        path, feature_info={reps[0]: dict(selected_indices=np.arange(budget))}, matrix_width=budget,
+        dataset='logd', fold=0, n_outer_folds=5, seed=42, search_namespace=nested_cv_cache_namespace(0, 5, 42),
+        tier='general', aug_condition='none', model='dnn', score_mean=score, score_metric='rmse',
+        lower_is_better=True, blueprint=blueprint, n_train_molecules=10,
+        extra={'step': plan.PRETRAINING_STEP, 'objective': 'hidden_features'})
+    return dict(network_id=network_id, feature_choice=str(path),
+                feature_choice_sha256=pretraining_inputs.digest(path), metric='rmse',
+                lower_is_better=True, n_train=10, blueprint_score_mean=score, blueprint_reps=reps,
+                blueprint_budget=budget, blueprint_allocation=allocation,
+                blueprint_importance=importance, aug_condition='none')
+
+
 def write_views(settings, task):
     """Supply the checked view files for a synthetic completed representation step."""
     from pathlib import Path
@@ -120,7 +148,7 @@ def write_scores(root, name, search, fold, *, models=None, budgets=None, input_r
 
         if search == 'pruned':
             _pruned_scores(store, name, details, base, models, budgets, distance, similarity)
-        elif search == 'fast':
+        elif search == 'fast' or (search == plan.REPS_EXCLUDED_SEARCH and complete_general):
             grid = dict(details['general'], models=models, budgets=budgets)
             write_grid(grid, base['tier'], 'predictive', base['metric'])
         elif complete_general:
@@ -129,8 +157,7 @@ def write_scores(root, name, search, fold, *, models=None, budgets=None, input_r
             from experiments.reduction_record import standard_grid
             from kirby.find_best_hybrid import _distance_identity_token, _rep_pool_key
             grid = standard_grid(name)
-            reps = [(key, 2048) for key in DATASET_REPS[REP_LIST_FROM.get(name, name)]['general']
-                    if search != plan.REPS_EXCLUDED_SEARCH or key not in plan.REPS_EXCLUDED_REPS]
+            reps = [(key, 2048) for key in DATASET_REPS[REP_LIST_FROM.get(name, name)]['general']]
             base.update(rep_pool=_rep_pool_key([(k, (w,)) for k, w in reps]), aug_names='()', cv_splitter_id='',
                         rep_factories_id='', distance_metric=_distance_identity_token())
             store.upsert_rows([

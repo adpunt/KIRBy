@@ -47,11 +47,14 @@ def _stored(cache, ds, data, tr):
             bp = engine.Blueprint(list(reps), alloc, method, budget, internal_evaluator=ev,
                                   augmentation_strategy='none', metric='rmse', rep_count=count,
                                   n_folds=5, lower_is_better=True)
-            record = dict(blueprint=bp, model=model, score_mean=score, fold_scores=[score]*5,
+            record = dict(blueprint=bp, model=model, score_mean=score, score_std=0., fold_scores=[score]*5,
                           allocation_method=alloc, importance_method=method, budget=budget,
                           internal_evaluator=ev, rep_count=count, step_size=5, n_features=budget)
-            results.append(engine._result_to_db_row(identity, record, 'rmse',
-                                                    dict(aug_strategy='none', aug_names='()')))
+            constants = dict(aug_strategy='none', aug_names='()', aug_budget=bp.augmentation_budget,
+                             aug_threshold=bp.augmentation_threshold, candidate_ranking=bp.candidate_ranking,
+                             greedy_tolerance=0., augmentation_margin=bp.augmentation_margin,
+                             augmentation_fraction=bp.augmentation_fraction)
+            results.append(engine._result_to_db_row(identity, record, 'rmse', constants))
         for name, x in reps.items():
             path = engine._baseline_cache_path(namespace, name, model, 'rmse', 5, 42)
             meta = engine._make_baseline_meta(namespace, name, x.shape, model, 'rmse', 5, 42, y, g)
@@ -100,6 +103,40 @@ def _lookup(ds, data, tr, fold=0):
         data['reps'], data['labels'], data['groups'], train_idx=tr, fold_i=fold,
         n_outer_folds=5, downstream_model='dnn', dataset_name=ds, task_type='regression',
         seed=42, condition_suffix=suffix)
+
+
+@pytest.mark.parametrize('change, reason', [
+    ("greedy_tolerance='0.25'", 'wrong search settings'),
+    ("candidate_ranking='other'", 'wrong search settings'),
+    ("aug_budget='999'", 'wrong search settings'),
+    ('score_std=1.', 'inconsistent metric'),
+    ('score_mean=score_mean+0.0000000001', 'inconsistent metric'),
+])
+def test_lookup_checks_all_general_settings_and_scores_without_a_worker(run, change, reason):
+    cache, data, tr = run
+    path = _stored(cache, 'logd', data, tr)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute(f"UPDATE results SET {change} WHERE tier='general'").rowcount
+        db.commit()
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match=reason):
+        _lookup('logd', data, tr)
+    assert path.read_bytes() == before
+
+
+def test_lookup_checks_the_blueprint_it_will_apply(run, monkeypatch):
+    cache, data, tr = run
+    _stored(cache, 'logd', data, tr)
+    read = ResultCache.fetch_rows
+
+    def changed(store, identity):
+        saved = read(store, identity)
+        saved[0]['blueprint'].candidate_ranking = 'other'
+        return saved
+
+    monkeypatch.setattr(ResultCache, 'fetch_rows', changed)
+    with pytest.raises(ValueError, match='blueprint differs from the search settings'):
+        _lookup('logd', data, tr)
 
 
 def test_pretraining_worker_uses_the_verified_fold_and_keeps_the_search(

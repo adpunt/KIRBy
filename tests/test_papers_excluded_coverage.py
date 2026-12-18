@@ -8,7 +8,7 @@ import sys
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _papers_search_fixture import write_scores
+from _papers_search_fixture import write_pretraining_choice, write_scores
 from experiments.papers import ledger, plan, pretraining_ready as ready, worker
 from test_papers_pretraining_ready import current, prepared  # noqa: F401
 
@@ -48,6 +48,99 @@ def test_logd_worker_accepts_all_three_grids(tmp_path):
     }
     before = path.read_bytes()
     worker.verify_search(tmp_path, 'logd', ready.STEP, 'search_f0', log)
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize('field', ['internal_evaluator', 'rep_count'])
+def test_exact_tie_on_other_evaluator_or_count_cannot_replace_the_saved_winner(current, monkeypatch, field):
+    from experiments.noise.noise_helpers import DATASET_REPS
+
+    run, path = current
+    # Three candidate views give both a request for two and a request for all.
+    monkeypatch.setitem(DATASET_REPS, 'logd', dict(general=['a', 'b', 'c', *plan.REPS_EXCLUDED_REPS]))
+    path.rename(path.with_suffix('.original'))
+    assert write_scores(run.root, 'logd', plan.REPS_EXCLUDED_SEARCH, 0, complete_general=True) == path
+    choices, names, digest = ready.inspect_fold(run.settings(), 'logd', 0, with_digest=True)
+    winner = next(c for c in choices if c[4:] == ('rf', 2))
+    other = next(c for c in choices if c[:4] == winner[:4] and
+                 (c[4] != 'rf' and c[5] == 2 if field == 'internal_evaluator' else c[4:] == ('rf', None)))
+    args = run, 'logd', 'hidden_features', 0
+    result = write_pretraining_choice(run.root, winner, names)
+    result['search_inputs_sha256'] = digest
+    ready.verify_result(*args, result)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute(f"UPDATE results SET score_mean=.5, fold_scores_json=? "
+                          f"WHERE model='dnn' AND tier='general' AND {field}=?",
+                          (json.dumps([.5] * 5), 'rf' if field == 'internal_evaluator' else '2')).rowcount
+        db.commit()
+    current_choices, _ = ready.inspect_fold(run.settings(), 'logd', 0)
+    assert winner not in current_choices and other in current_choices
+    with pytest.raises(ValueError, match='differ'):
+        ready.verify_result(*args, result)
+    replacement = write_pretraining_choice(run.root, other, names)
+    ready.verify_result(*args, dict(replacement, search_inputs_sha256=digest))
+
+
+def test_winner_requires_the_checked_selection_file_and_one_bounded_metadata_string(current, monkeypatch):
+    from zipfile import ZipFile
+    import numpy as np
+    from experiments.papers import pretraining_inputs
+
+    run, _ = current
+    choices, names, digest = ready.inspect_fold(run.settings(), 'logd', 0, with_digest=True)
+    result = write_pretraining_choice(run.root, next(iter(choices)), names)
+    result['search_inputs_sha256'] = digest
+    args = run, 'logd', 'hidden_features', 0
+    path = Path(result['feature_choice'])
+    # Reading the winner must not deserialize the entire selection or any pickle.
+    monkeypatch.setattr(np, 'load', lambda *a, **kw: pytest.fail('unexpected array read'))
+    ready.verify_result(*args, result)
+    for field, value in [('feature_choice_sha256', '0' * 64), ('network_id', '../other')]:
+        with pytest.raises(ValueError):
+            ready.verify_result(*args, dict(result, **{field: value}))
+    original = path.rename(path.with_suffix('.other'))
+    for claimed in (original, path):
+        with pytest.raises(ValueError, match='stored feature choice'):
+            ready.verify_result(*args, dict(result, feature_choice=str(claimed)))
+    path.symlink_to(original)
+    with pytest.raises(ValueError, match='stored feature choice'):
+        ready.verify_result(*args, result)
+    path.unlink()
+    with ZipFile(original) as archive:
+        valid = archive.read('meta.npy')
+    # The unmodified header alone is also incomplete without its index entries.
+    for payload in (None, b'bad array', bytes(2 ** 20 + 1), valid[:-1], valid):
+        with ZipFile(path, 'w') as archive:
+            if payload is not None:
+                archive.writestr('meta.npy', payload)
+        with pytest.raises(ValueError):
+            ready.verify_result(*args, dict(result, feature_choice_sha256=pretraining_inputs.digest(path)))
+
+
+@pytest.mark.parametrize('change, reason', [
+    ("greedy_tolerance='0.25'", 'missing configurations'),
+    ("candidate_ranking='other'", 'missing configurations'),
+    ("step_size='7'", 'missing configurations'),
+    ("aug_threshold='0.1'", 'missing configurations'),
+    ("ranking_metric='wrong'", 'invalid scores'),
+    ('score_std=1.', 'invalid scores'),
+    ('score_mean=score_mean+0.0000000001', 'invalid scores'),
+])
+def test_changed_general_settings_or_scores_hold_an_already_checked_fold(current, change, reason):
+    run, path = current
+    settings = run.settings()
+    ready.inspect_fold(settings, 'logd', 0)
+    with closing(sqlite3.connect(path)) as db:
+        # Even a uniform change leaves all budgets and models present.
+        assert db.execute(f"UPDATE results SET {change} WHERE tier='general'").rowcount
+        db.commit()
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match=f'general search.*{reason}'):
+        ready.inspect_fold(settings, 'logd', 0)
+    row = run.row('logd')
+    step = run.stage_of(row, plan.PRETRAINING_STEP)
+    assert not run.runnable_units(row, step, only_unit='hidden_features__f0')
+    assert step['units']['hidden_features__f0']['attempts'] == 0
     assert path.read_bytes() == before
 
 

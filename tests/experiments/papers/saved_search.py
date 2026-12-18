@@ -72,7 +72,7 @@ def read_search(ds, fold, n_outer, reps, labels, groups, models, *, complete_gri
                                         nested_cv_cache_namespace)
     from kirby.registry import require
     from experiments import dataset_policy  # noqa: F401  register prediction tasks
-    from experiments.papers import plan
+    from experiments.papers import full_search_audit, plan
     from experiments.papers.audit import _search_stamp
     from experiments.reduced_search import clean_tier
     from experiments._shared import _attach_evaluator_rep_scores
@@ -119,6 +119,7 @@ def read_search(ds, fold, n_outer, reps, labels, groups, models, *, complete_gri
     scored = len(source.scores[0].folds)
     if complete_grid:
         _check_grid(source, grid, reps, path)
+        constants = full_search_audit._constants(ds)
     mismatch = [k for k, v in expected.items() if source.identity.get(k) != v]
     if mismatch:
         raise ValueError(f'{path}: wrong search identity {mismatch}')
@@ -130,6 +131,20 @@ def read_search(ds, fold, n_outer, reps, labels, groups, models, *, complete_gri
             continue
         r = dict(_db_row_to_result(row), tune=False)
         bp = r['blueprint']
+        if complete_grid:
+            # Pretraining can read the saved search directly, without the
+            # ledger's check of all three searches. Check the general scores
+            # and the actual blueprint used to select the features here too.
+            changed = [k for k, v in constants.items() if row[k] != v]
+            if changed:
+                raise ValueError(f'{path}: wrong search settings {changed}')
+            full_search_audit._checked_scores(row, task.metric, r['fold_scores'], bp is not None)
+            if (bp.aug_per_source_budget or bp.candidate_ranking != row['candidate_ranking']
+                    or result_cache.canon(bp.augmentation_threshold) != row['aug_threshold']
+                    or result_cache.canon(bp.augmentation_budget) != row['aug_budget']
+                    or result_cache.canon(bp.augmentation_margin) != row['augmentation_margin']
+                    or result_cache.canon(bp.augmentation_fraction) != row['augmentation_fraction']):
+                raise ValueError(f'{path}: blueprint differs from the search settings')
         if (bp is None or list(bp.reps) != list(reps)
                 or bp.metric != task.metric or row['ranking_metric'] != task.metric
                 or bp.lower_is_better != task.lower_is_better

@@ -2,7 +2,11 @@
 from collections import Counter
 from functools import lru_cache
 import json
+from pathlib import Path
+import re
 import sqlite3
+from tokenize import TokenError
+from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
 from experiments.papers import plan, pretraining_files
 
@@ -62,6 +66,78 @@ def inspect_fold(settings, task, fold, *, with_digest=False):
     return (choices, names, digest) if with_digest else (choices, names)
 
 
+def _choice_metadata(path):
+    """Read only the scalar unicode metadata written by write_feature_choice."""
+    import numpy as np
+    from kirby.stored_feature_choice import _REP_PREFIX
+    from numpy.lib import format as npy
+
+    try:
+        with ZipFile(path) as archive:
+            entries = [item for item in archive.infolist() if item.filename == 'meta.npy']
+            if (len(entries) != 1 or entries[0].compress_type != ZIP_STORED
+                    or not 0 < entries[0].file_size <= 2 ** 20):
+                raise ValueError('Missing, duplicate or oversized feature choice metadata')
+            with archive.open(entries[0]) as stream:
+                if npy.read_magic(stream) != (1, 0):
+                    raise ValueError('Unexpected feature choice metadata format')
+                shape, _, dtype = npy.read_array_header_1_0(stream)
+                # Check the declared shape and bytes before allocating anything
+                # from an array header. No indices, networks or pickles are read.
+                if (shape != () or dtype.kind != 'U' or not dtype.itemsize
+                        or dtype.itemsize != entries[0].file_size - stream.tell()):
+                    raise ValueError('Expected one feature choice metadata string')
+                meta = json.loads(np.frombuffer(stream.read(dtype.itemsize), dtype=dtype, count=1).item())
+            counts = meta['n_features_per_rep']
+            expected = ['meta.npy', *(f'{_REP_PREFIX}{name}.npy' for name in counts)]
+            if (Counter(archive.namelist()) != Counter(expected)
+                    or Counter(meta['rep_order']) != Counter(counts.keys())
+                    or sum(counts.values()) != meta['width']):
+                raise ValueError('Incomplete stored feature choice')
+            return meta
+    except (BadZipFile, EOFError, RuntimeError, TokenError) as exc:
+        raise ValueError('Invalid feature choice metadata') from exc
+
+
+def _stored_choice(root, task, objective, fold, result):
+    from experiments.papers import audit, pretraining_artifacts, pretraining_inputs
+    from experiments.reduced_search import clean_tier
+    from kirby.find_best_hybrid import nested_cv_cache_namespace
+    from kirby.stored_feature_choice import FORMAT
+
+    if objective not in plan.PRETRAINING_OBJECTIVES or not re.fullmatch('[a-f0-9]{64}', result['network_id']):
+        raise ValueError('Invalid pretraining objective or network')
+    unit = plan.PRETRAINING_UNIT.format(objective=objective, fold=fold)
+    report = plan.result_file(root, plan.PRETRAINING_STEP, task, unit)
+    folder = report.with_suffix('.networks') / result['network_id']
+    pretraining_artifacts.check_folder(folder)
+    path = folder / 'feature_choice.npz'
+    if Path(result['feature_choice']) != path or path.is_symlink() or not path.is_file():
+        raise ValueError('Missing or unexpected stored feature choice')
+    revision = audit._stamp(path)
+    if pretraining_inputs.checked_digest(path) != result['feature_choice_sha256']:
+        raise ValueError('Stored feature choice changed')
+    meta = _choice_metadata(path)
+    expected = dict(format=FORMAT, dataset=task, fold=fold, n_outer_folds=5, seed=42,
+                    search_namespace=nested_cv_cache_namespace(fold, 5, 42), tier='general',
+                    condition_suffix=clean_tier(task).partition('__cond-')[2] or None,
+                    model='dnn', aug_condition='none', aug_order=[], width=result['blueprint_budget'],
+                    score_mean=result['blueprint_score_mean'], score_metric=result['metric'],
+                    lower_is_better=result['lower_is_better'], n_train_molecules=result['n_train'],
+                    extra={'step': plan.PRETRAINING_STEP, 'objective': objective})
+    bp = meta['blueprint']
+    fields = dict(reps=result['blueprint_reps'], budget=result['blueprint_budget'],
+                  allocation_method=result['blueprint_allocation'], importance_method=result['blueprint_importance'])
+    if (audit._stamp(path) != revision or any(meta[k] != v for k, v in expected.items())
+            or any(bp[k] != v for k, v in fields.items())
+            or ('rep_count' in bp and type(bp['rep_count']) is not int)):
+        raise ValueError('Stored features differ from the pretraining report')
+    # The writer omits rep_count when all views compete. The number of views
+    # receiving features can be smaller and cannot identify this setting.
+    return (meta['score_mean'], bp['budget'], bp['allocation_method'], bp['importance_method'],
+            bp['internal_evaluator'], bp.get('rep_count'))
+
+
 def hold(current, row, objective, fold, *, result=None):
     """Check a specific outer fold separately from the step's five-fold dependency."""
     settings = current.settings(False)
@@ -78,8 +154,7 @@ def hold(current, row, objective, fold, *, result=None):
             choices, names, digest = inspect_fold(settings, task, fold, with_digest=True)
             if result.get('search_inputs_sha256') != digest:
                 raise ValueError('Stored pretraining search inputs differ from the current fold')
-            choice = tuple(result[k] for k in ('blueprint_score_mean', 'blueprint_budget',
-                                               'blueprint_allocation', 'blueprint_importance'))
+            choice = _stored_choice(current.root, task, objective, fold, result)
             if (choice not in choices or set(result['blueprint_reps']) != names
                     or result['aug_condition'] != 'none'):
                 raise ValueError('Stored features or DNN score differ from the current search')

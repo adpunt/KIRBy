@@ -193,16 +193,14 @@ def test_inputs_use_worker_directory_even_if_ledger_started_elsewhere(current, m
 
 
 def test_old_result_needs_the_current_search_and_settings(current):
+    from _papers_search_fixture import write_pretraining_choice
     from experiments.papers.pretraining_artifacts import fingerprint
 
     run, path = current
     choices, names = ready.inspect_fold(run.settings(), 'logd', 0)
     _, marker = search_inputs._paths(run.settings(), 'logd', plan.REPS_EXCLUDED_SEARCH, 0)
     saved = json.loads(marker.read_text())
-    value, budget, allocation, importance = next(iter(choices))
-    result = dict(blueprint_score_mean=value, blueprint_budget=budget, aug_condition='none',
-                  blueprint_allocation=allocation, blueprint_importance=importance,
-                  blueprint_reps=sorted(names))
+    result = write_pretraining_choice(run.root, next(iter(choices)), names)
     args = run, 'logd', 'hidden_features', 0
     with pytest.raises(ValueError, match='search inputs differ'):
         ready.verify_result(*args, result)

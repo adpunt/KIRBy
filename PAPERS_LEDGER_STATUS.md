@@ -683,6 +683,12 @@ The ledger requires the original search inputs and all recorded inner folds.
 No standalone result has been accepted.
 The [audit](tests/experiments/papers/audit.py) only counts configurations for the views and widths recorded before fitting.
 The [search worker](tests/experiments/orchestrate/search_unit.py) checks the saved DNN blueprint, allocation scores and single-view scores before reporting success.
+The first check of the general search accepted changed ranking settings and inconsistent spreads in a synthetic LogD database.
+The [current check](tests/experiments/papers/saved_search.py) compares configuration settings, the ranking metric, inner scores, mean and spread before fitting.
+The [ledger](tests/experiments/papers/pretraining_ready.py) also reads the evaluator and requested view count from the saved feature choice.
+The recorded DNN settings must match one complete winning configuration, including when several configurations share the best score.
+All 149 local checks across the search audit, saved searches and pretraining requirements passed.
+All 11 pretraining prediction tasks had synthetic search coverage.
 The [synthetic LogD check](tests/test_papers_saved_search.py) passed the saved search through the pretraining worker arguments, optimizer and ledger result checks.
 Changing the held-out sample record prevented reuse.
 The [pretraining report](tests/slurm_scripts/runbook/PAPERS.md#pretraining) compares each verified fold against training from scratch at the same learning rate in the prediction task's metric.

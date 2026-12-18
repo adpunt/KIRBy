@@ -363,7 +363,7 @@ def verify_search_scores(settings, name, step, key):
 
 
 def _check_excluded_searches(db, task, source, reps):
-    """Check the two other unpruned searches against the same training fold."""
+    """Require the same settings and complete inner scores in all three searches."""
     from experiments.dataset_policy import similarity_objective_undefined
     from experiments.papers import full_search_audit, saved_search, search_inputs
     from experiments.reduced_search import clean_tier
@@ -371,7 +371,8 @@ def _check_excluded_searches(db, task, source, reps):
     from kirby.result_cache import canon
 
     general, distance = search_inputs.expected_grid(task, 'full')
-    searches = [('kNN', clean_tier(task).replace('general', 'general_distance', 1),
+    searches = [('general', clean_tier(task), 'predictive', source.metric, general),
+                ('kNN', clean_tier(task).replace('general', 'general_distance', 1),
                  'predictive', source.metric, distance)]
     if similarity_objective_undefined(task) is None:
         # _run_search keeps the model and evaluator in each key even though
@@ -456,19 +457,24 @@ def complete_general(settings, task, step, key):
         if search == P.REPS_EXCLUDED_SEARCH:
             _check_excluded_searches(db, task, source, reps)
         query = ("SELECT model, score_mean, budget, allocation_method, importance_method, "
-                 "length(blueprint), fold_scores_json FROM results WHERE tier=? "
+                 "internal_evaluator, rep_count, length(blueprint), fold_scores_json FROM results WHERE tier=? "
                  "AND objective='predictive' AND rep_subset='all' AND aug_strategy='none' AND tune=''")
         params = [clean_tier(task)]
         if filters:
             query += " AND rep_pool=?"
             params.append(filters['rep_pool'])
-        for model, value, budget, allocation, importance, size, scores in db.execute(query, params):
+        for model, value, budget, allocation, importance, evaluator, count, size, scores in db.execute(query, params):
             if not size:
                 raise ValueError(f'Missing {model} blueprint')
             values = json.loads(scores)
             if not math.isclose(value, math.fsum(values) / len(values), abs_tol=1e-14):
                 raise ValueError(f'Inconsistent {model} mean and inner scores')
-            records[model].append((value, int(budget), allocation, importance))
+            choice = (value, int(budget), allocation, importance)
+            if search == P.REPS_EXCLUDED_SEARCH:
+                # Pretraining must match the whole winning configuration, including
+                # the evaluator and the number of views requested before selection.
+                choice += (evaluator, int(count) if count else None)
+            records[model].append(choice)
     if set(records) != set(grid['models']) or _search_stamp(path) != revision:
         raise ValueError(f'Unexpected models or changed search in {path}')
     choose = min if task_spec.lower_is_better else max
