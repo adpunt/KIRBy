@@ -22,6 +22,75 @@ def view_job_name(root, task):
     return 'kpv_' + hashlib.sha256(identity.encode()).hexdigest()[:12]
 
 
+def _view_groups(current):
+    from experiments.papers.representation_cache import folder_name
+
+    groups = {}
+    for task, row in current.state['rows'].items():
+        if row['kind'] == 'dataset':
+            groups.setdefault(folder_name(task), []).append(task)
+    return groups
+
+
+def _first_task(current, tasks):
+    return min(tasks, key=lambda task: (current.row(task)['priority'], task))
+
+
+def _checks_only(settings, folder, tasks):
+    """A linked view can still require a private rebuild after loading."""
+    from experiments.papers.representation_cache import check_arrays, required_views
+
+    dest = Path(settings['cache_dir']) / 'rep_cache' / folder
+    names = dict.fromkeys(name for task in tasks for name in required_views(task))
+    try:
+        if dest.is_symlink() or dest.parent.is_symlink() or not dest.is_dir():
+            return False
+        for path in [dest / '_identity.json', *(dest / f'{name}.npy' for name in names)]:
+            if path.is_symlink() or path.stat().st_nlink != 1:
+                return False
+        return check_arrays(dest, names) is not None
+    except (OSError, ValueError, OverflowError, EOFError):
+        return False
+
+
+def _building(current, task, *, worker=False, retry=False):
+    """Cover the interval between a claim and start_unit, too."""
+    from experiments.orchestrate.ledger import job_alive
+    from experiments.papers.ledger import CLOSED
+
+    row = current.row(task)
+    stage = current.stage_of(row, 'reps')
+    if not stage or stage['status'] in CLOSED:
+        return False
+    unit = stage['units']['reps']
+    claim = row.get('claim')
+    if unit['status'] == 'running':
+        # Only the submission check can pass a Slurm-confirmed retry here.
+        if retry and (not claim or claim['job'] == unit.get('job')):
+            return False
+        if not worker or job_alive(unit.get('job'), unit.get('heartbeat')):
+            return True
+    return bool(claim and (not worker or job_alive(claim['job'], claim.get('heartbeat'))))
+
+
+def view_candidates(current, settings, ready_tasks, queued):
+    """Reserve one builder per incomplete folder, keeping each task's own check."""
+    ready = set(ready_tasks)
+    allowed = set()
+    for folder, tasks in _view_groups(current).items():
+        if ready.isdisjoint(tasks):
+            continue
+        reserved = {task for task in tasks if view_job_name(current.root, task) in queued}
+        candidates = ready.intersection(tasks) - reserved
+        if not candidates:
+            continue
+        if len(tasks) == 1 or _checks_only(settings, folder, tasks):
+            allowed.update(candidates)
+        elif not reserved and not any(_building(current, t, retry=t in ready) for t in tasks):
+            allowed.add(_first_task(current, candidates))
+    return allowed
+
+
 def missing_cuda_views(settings, task):
     """Only missing views can use a GPU. Comparing even a large cache is CPU work."""
     from experiments.papers.representation_cache import folder_name, required_views
@@ -75,9 +144,23 @@ def worker_allows(ledger, row, step, settings, occupied):
     if step != 'reps':
         return ledger.worker_device != 'gpu'
     task = row['dataset']
-    if (occupied and not os.environ.get('KIRBY_VIEW_REQUEST')
-            and view_job_name(ledger.root, task) in occupied):
+    targeted = bool(os.environ.get('KIRBY_VIEW_REQUEST'))
+    if occupied and not targeted and view_job_name(ledger.root, task) in occupied:
         return False
+    if row['kind'] == 'dataset':
+        from experiments.papers.representation_cache import folder_name
+
+        folder = folder_name(task)
+        tasks = _view_groups(ledger)[folder]
+        if len(tasks) > 1 and not _checks_only(settings, folder, tasks):
+            # Older named submissions can overlap. Respect their priority
+            # without interrupting a named worker that already has a claim.
+            if occupied and not (targeted and row.get('claim')):
+                reserved = [t for t in tasks if view_job_name(ledger.root, t) in occupied]
+                if reserved and (not targeted or task != _first_task(ledger, reserved)):
+                    return False
+            if any(_building(ledger, t, worker=True) for t in tasks if t != task):
+                return False
     if ledger.worker_device == 'gpu':
         return row['kind'] == 'dataset' and bool(missing_cuda_views(settings, task))
     return True

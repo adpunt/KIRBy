@@ -21,9 +21,13 @@ AUGMENTATIONS (supplementary features):
 - Sequence complexity: Entropy, repeat content, linguistic complexity
 """
 
-import numpy as np
-from typing import List, Optional, Dict, Union
+import os
+import sys
 from collections import Counter
+from functools import lru_cache
+from typing import List, Optional, Dict, Union
+
+import numpy as np
 
 
 # =============================================================================
@@ -173,6 +177,74 @@ def create_nucleotide_transformer(
     return np.vstack(all_embeddings).astype(np.float32)
 
 
+def _verify_papers_dnabert2(model, info):
+    """Reject partial loads and ordinary BERT, which also outputs 768 features."""
+    # The upstream masked-language model omits the pooler. Its prediction head
+    # and the base model's pooler are both unused for token mean pooling.
+    if not isinstance(info, dict) or not all(
+        isinstance(info.get(field), (list, tuple))
+        for field in ('missing_keys', 'unexpected_keys', 'mismatched_keys', 'error_msgs')
+    ):
+        raise ValueError('DNABERT-2 did not report checkpoint loading information')
+    pooler = {'pooler.dense.weight', 'pooler.dense.bias'}
+    missing = set(info['missing_keys']) - pooler - {'bert.' + key for key in pooler}
+    unexpected = [key for key in info['unexpected_keys'] if not key.startswith('cls.predictions.')]
+    if missing or unexpected or info['mismatched_keys'] or info['error_msgs']:
+        raise ValueError(f'DNABERT-2 checkpoint did not load cleanly | {info}')
+
+    # zhihan1996/DNABERT-2-117M's bert_layers.py uses fused attention
+    # projections and a gated MLP in each of its 12 encoder layers.
+    if (type(model).__module__.split('.')[-1] != 'bert_layers'
+            or type(model).__name__ != 'BertModel'
+            or model.config.num_hidden_layers != 12 or model.config.num_attention_heads != 12):
+        raise ValueError('Expected the pretrained DNABERT-2 encoder from bert_layers.BertModel')
+    shapes = {name: tuple(param.shape) for name, param in model.named_parameters()}
+    expected = {'embeddings.word_embeddings.weight': (4096, 768)}
+    for i in range(12):
+        prefix = f'encoder.layer.{i}.'
+        expected[prefix + 'attention.self.Wqkv.weight'] = (2304, 768)
+        expected[prefix + 'mlp.gated_layers.weight'] = (6144, 768)
+        expected[prefix + 'mlp.wo.weight'] = (768, 3072)
+        expected[prefix + 'mlp.layernorm.weight'] = (768,)
+    for name, shape in expected.items():
+        if shapes.get(name) != shape:
+            raise ValueError(f'DNABERT-2 expected {name} of shape {shape}, got {shapes.get(name)}')
+
+
+@lru_cache(maxsize=1)
+def _papers_dnabert2(device):
+    """Keep verified weights separate from the legacy model cache."""
+    from transformers import AutoModel, AutoTokenizer, BertConfig
+
+    name = 'zhihan1996/DNABERT-2-117M'
+    # The authors' loader for Transformers >4.28 supplies a BertConfig to
+    # AutoModel so the checkpoint's custom encoder is selected.
+    config = BertConfig.from_pretrained(name)
+    model, info = AutoModel.from_pretrained(
+        name, config=config, trust_remote_code=True, output_loading_info=True,
+    )
+    _verify_papers_dnabert2(model, info)
+    tokenizer = AutoTokenizer.from_pretrained(name, trust_remote_code=True)
+    return model.to(device).eval(), tokenizer
+
+
+def _papers_dnabert2_forward(model, input_ids, attention_mask):
+    """On a CPU allocation use the checkpoint's native PyTorch attention path.
+
+    The checkpoint tests whether Triton imports, even when the input is on CPU.
+    A CUDA-enabled installation on a CPU node otherwise calls a GPU-only kernel.
+    """
+    module = sys.modules.get(type(model).__module__)
+    kernel = getattr(module, 'flash_attn_qkvpacked_func', None)
+    if kernel is None or input_ids.device.type != 'cpu':
+        return model(input_ids=input_ids, attention_mask=attention_mask)
+    module.flash_attn_qkvpacked_func = None
+    try:
+        return model(input_ids=input_ids, attention_mask=attention_mask)
+    finally:
+        module.flash_attn_qkvpacked_func = kernel
+
+
 def create_dnabert2(
     sequences: List[str],
     batch_size: int = 16,
@@ -207,7 +279,10 @@ def create_dnabert2(
         device = 'cuda' if torch.cuda.is_available() else 'cpu'
 
     # Load model once
-    if _DNABERT2_MODEL is None:
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    if papers:
+        model, tokenizer = _papers_dnabert2(device)
+    elif _DNABERT2_MODEL is None:
         print("Loading DNABERT-2 (117M)...")
         model_name = "zhihan1996/DNABERT-2-117M"
 
@@ -249,8 +324,9 @@ def create_dnabert2(
         _DNABERT2_MODEL = _DNABERT2_MODEL.to(device).eval()
         print(f"  Loaded on {device}")
 
-    model = _DNABERT2_MODEL
-    tokenizer = _DNABERT2_TOKENIZER
+    if not papers:
+        model = _DNABERT2_MODEL
+        tokenizer = _DNABERT2_TOKENIZER
 
     print(f"Encoding {len(sequences)} sequences with DNABERT-2...")
 
@@ -275,18 +351,28 @@ def create_dnabert2(
             input_ids = encoded['input_ids'].to(device)
             attention_mask = encoded['attention_mask'].to(device)
 
-            # Get embeddings
-            outputs = model(input_ids=input_ids, attention_mask=attention_mask)
-
             # Mean pooling over sequence (excluding padding)
-            hidden_states = outputs.last_hidden_state
+            if papers:
+                outputs = _papers_dnabert2_forward(model, input_ids, attention_mask)
+                # The native encoder returns (token states, pooled output).
+                if (not isinstance(outputs, tuple) or len(outputs) != 2
+                        or not torch.is_tensor(outputs[0]) or not outputs[0].is_floating_point()
+                        or outputs[0].shape != (*input_ids.shape, 768)):
+                    raise ValueError('Expected DNABERT-2 token states with 768 features per token')
+                hidden_states = outputs[0]
+            else:
+                outputs = model(input_ids=input_ids, attention_mask=attention_mask)
+                hidden_states = outputs.last_hidden_state
             mask = attention_mask.unsqueeze(-1).float()
             masked_hidden = hidden_states * mask
             summed = masked_hidden.sum(dim=1)
             counts = mask.sum(dim=1)
             embeddings = summed / counts.clamp(min=1)
 
-            all_embeddings.append(embeddings.cpu().numpy())
+            values = embeddings.cpu().numpy()
+            if papers and not np.isfinite(values).all():
+                raise ValueError(f'DNABERT-2 returned nonfinite features in the batch starting at row {i}')
+            all_embeddings.append(values)
 
             if (i + batch_size) % 200 == 0:
                 print(f"  Progress: {min(i + batch_size, len(sequences))}/{len(sequences)}")

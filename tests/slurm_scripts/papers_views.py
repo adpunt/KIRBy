@@ -66,32 +66,39 @@ def _snapshot(queue, root, *, gpu=False):
         pending[task] = views.first_build_request(root, settings, task)
     if settings != current.settings():
         raise ValueError('Settings changed during the check')
-    return pending
+    return current, settings, pending
 
 
 def _requests(queue, root, n, *, gpu=False):
-    pending = _snapshot(queue, root, gpu=gpu)
+    current, settings, pending = _snapshot(queue, root, gpu=gpu)
+    from experiments.papers.resources import view_candidates
+
     queued = {job['name'] for job in queue.my_jobs(strict=True)}
-    eligible = {task: key for task, key in pending.items() if job_name(root, task) not in queued}
+    available = view_candidates(current, settings, pending, queued)
+    eligible = {task: key for task, key in pending.items() if task in available}
     if len(eligible) < n:
         raise ValueError(f'{len(eligible)} first builds available for {n} jobs. '
-                         f'{len(pending) - len(eligible)} already queued or running.')
+                         f'{len(pending) - len(eligible)} already queued or waiting for shared views.')
     return list(eligible.items())[:n]
 
 
 def report(queue, root, jobs):
     """Report the current options without reserving a job or moving a priority."""
-    pending = _snapshot(queue, root)
-    from experiments.papers import ledger, resources
+    current, settings, pending = _snapshot(queue, root)
+    from experiments.papers import resources
 
-    settings = ledger.read_settings(root)
     queued = {job['name'] for job in jobs}
-    available = [task for task in pending if job_name(root, task) not in queued]
+    reserved = sum(job_name(root, task) in queued for task in pending)
+    candidates = resources.view_candidates(current, settings, pending, queued)
+    available = [task for task in pending if task in candidates]
     missing = {task: resources.missing_cuda_views(settings, task) for task in available}
     optional = [task for task in available if missing[task]]
     print(f'First view builds | {len(available)} available on ARC CPU | '
-          f'{len(pending) - len(available)} already queued | '
+          f'{reserved} already queued | '
           f'{len(optional)} of the available builds can use HTC GPU')
+    waiting = len(pending) - reserved - len(available)
+    if waiting:
+        print(f'{waiting} prediction tasks waiting for shared views')
     for task in optional:
         print(f'{task} | missing GPU-capable views | {", ".join(missing[task])}')
     print('An earlier view can still require a private rebuild after the order and value checks.')
@@ -166,9 +173,17 @@ def check_on_allocation(args, queue, expected):
     if len(args) < 4 or args != worker_args(Path(args[1]), args[3]):
         raise ValueError('Unexpected arguments for a first view build')
     root, task = Path(args[1]), args[3]
-    if (not root.is_absolute() or root != root.resolve() or not expected
-            or _snapshot(queue, root, gpu=os.environ.get('KIRBY_PAPERS_GPU') == '1').get(task) != expected):
-        raise ValueError(f'Check the plan and prior attempts for {task}. No work claimed.')
+    if root.is_absolute() and root == root.resolve() and expected:
+        current, settings, pending = _snapshot(queue, root, gpu=os.environ.get('KIRBY_PAPERS_GPU') == '1')
+        from experiments.papers.resources import view_candidates
+
+        if pending.get(task) == expected and task in view_candidates(current, settings, [task], set()):
+            from experiments.papers import check_numbering, representation_cache as views
+            folder = Path(settings['cache_dir']) / 'rep_cache' / views.folder_name(task)
+            check_numbering.require_for(name for name in views.required_views(task)
+                                        if not (folder / f'{name}.npy').is_file())
+            return
+    raise ValueError(f'Check the plan and prior attempts for {task}. No work claimed.')
 
 
 if __name__ == '__main__':

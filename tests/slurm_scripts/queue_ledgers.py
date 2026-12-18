@@ -385,26 +385,28 @@ def papers_available(root, *, view_snapshot=False):
     if view_snapshot:
         # A first build accepts no retries or existing claims.
         return current
-    reserved = set()
-    if any(row['kind'] == 'dataset' and (s := current.stage_of(row, 'reps'))
-           and s['status'] not in ledger.CLOSED for row in rows.values()):
-        from experiments.papers.resources import view_job_name
-        queued = {job['name'] for job in my_jobs(strict=True)}
-        reserved = {name for name in tasks if view_job_name(root, name) in queued}
     if running:
         for name, step, key in job_status.timeout_retries(state):
             if step != plan.LEGACY_FULL_STEP:
                 timeouts.add(id(current.stage_of(rows[name], step)['units'][key]))
-    ready, retries = [], 0
+    eligible = []
     for row in rows.values():
         for step in row['stages']:
-            if step['name'] == 'reps' and row['dataset'] in reserved:
-                continue
             if step['name'] == plan.LEGACY_FULL_STEP or current.step_hold(row, step):
                 continue
             for key in current.runnable_units(row, step, mem_gb=MEM_MB // 1024):
-                ready.append(current.required_wall(row, step['name'], key))
-                retries += id(step['units'][key]) in timeouts
+                eligible.append((row, step, key))
+    builds = [row['dataset'] for row, step, _ in eligible if step['name'] == 'reps']
+    if builds:
+        from experiments.papers.resources import view_candidates
+        queued = {job['name'] for job in my_jobs(strict=True)}
+        builds = view_candidates(current, settings, builds, queued)
+    ready, retries = [], 0
+    for row, step, key in eligible:
+        if step['name'] == 'reps' and row['dataset'] not in builds:
+            continue
+        ready.append(current.required_wall(row, step['name'], key))
+        retries += id(step['units'][key]) in timeouts
     if current.settings() != settings:
         raise ValueError('Papers settings changed during the check')
     if retries:

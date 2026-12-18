@@ -9,6 +9,10 @@ from tempfile import NamedTemporaryFile
 
 
 COMPONENT_VIEWS = frozenset(('onehot_components', 'component_descriptors', 'ligand_descriptors'))
+# An ordinary BERT fallback and the native encoder both return 768 features.
+# A sample order or a successful read cannot distinguish the two.
+DNABERT2_ENCODER = hashlib.sha256(
+    b'zhihan1996/DNABERT-2-117M|verified native encoder|masked mean|v1').hexdigest()
 
 
 def _write_record(path, contents):
@@ -36,6 +40,8 @@ def component_identity(components, count):
 
 def check_view_inputs(path, signature, *, publishing=False):
     """Bind a private view to extra inputs missing from the folder's order record."""
+    if path.stem == 'dnabert2':
+        signature = DNABERT2_ENCODER
     if signature is None:
         return
     if (not re.fullmatch('[0-9a-f]{64}', signature) or path.is_symlink()
@@ -82,6 +88,8 @@ def _source_record(path):
 
 def check_linked_array(path):
     """Reject a changed source on every subsequent read, including resumed searches."""
+    if path.stem == 'dnabert2':
+        check_view_inputs(path, None)
     if not path.is_symlink():
         return
     record = path.parent / '_linked_views.json'
@@ -301,6 +309,8 @@ def _verify_antibody(folder, names, data, rebuild):
             continue
         if not rebuild or name not in ANTIBODY_REPS or name == 'esm2_entropy_top20':
             raise ValueError(f'Unverified ordered antibody inputs at {linked}')
+        from experiments.papers.check_numbering import require_for
+        require_for([name])
         data['reps'][name] = _replace_conflict(
             folder, source, name, _ab_row_identity(heavy, light),
             lambda: ANTIBODY_REPS[name](heavy, light), reason or 'no matching ordered survey copy')
@@ -422,7 +432,7 @@ def link_verified(cache, shared, names):
             # Older pdv files in both caches could contain whole-dataset
             # scaling. The original order record omits reaction components
             # and mutation annotations. Build these views privately.
-            if (file.stem == 'pdv' or file.stem in COMPONENT_VIEWS
+            if (file.stem in ('pdv', 'dnabert2') or file.stem in COMPONENT_VIEWS
                     or (domain == 'antibody' and file.stem in MUTATION_REPS)):
                 continue
             # Only molecules and antibodies have a second array keyed by the

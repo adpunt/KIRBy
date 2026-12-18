@@ -174,6 +174,9 @@ def run(dataset, include_augmentation=False, dry_run=False, override=None):
     if dry_run:
         return missing
     if missing:
+        if os.environ.get('KIRBY_PAPERS_RUN'):
+            from experiments.papers.check_numbering import require_for
+            require_for(missing)
         build(dataset, missing)
     elif not os.environ.get('KIRBY_PAPERS_RUN'):
         return []
