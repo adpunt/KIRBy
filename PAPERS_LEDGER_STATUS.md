@@ -201,6 +201,20 @@ Removing one configuration from any search failed verification.
 The fold 0 check covered 24,876 synthetic scores across all 39 prediction tasks.
 No November score was approved.
 
+The earlier [search records](tests/experiments/papers/search_inputs.py) omitted the order of the views and the distance used to find neighbours.
+The worker now records both inputs before fitting.
+Searches with exclusions must preserve the relative order of all shared views.
+Older records missing either input cannot release a search or a pretraining fit.
+The original ARC check folder remains unchanged.
+The local checks passed 94 tests of search inputs and best budgets, then 194 tests of search and pretraining.
+
+A fresh local LogD worker verified 13 linked views in 76 seconds.
+The fast search reached baseline fitting before the 160-second check ended.
+The fold 0 record contained 10 general views, 8 general budgets and 6 kNN budgets.
+The loader returned 3 additional augmentation views.
+The worker recorded Manhattan distance for the check.
+No fold score was available.
+
 The [pruned search](src/kirby/find_best_hybrid.py) records each set of configurations selected for all inner folds before reading saved scores.
 The [audit](tests/experiments/papers/audit.py) checks every selected configuration, blueprint, metric and inner score against the corresponding record.
 The [budget report](tests/experiments/papers/pruned_winners.py) requires the same verified files when loading the winners or starting a comparison.
@@ -688,6 +702,7 @@ The [current check](tests/experiments/papers/saved_search.py) compares configura
 The [ledger](tests/experiments/papers/pretraining_ready.py) also reads the evaluator and requested view count from the saved feature choice.
 The recorded DNN settings must match one complete winning configuration, including when several configurations share the best score.
 All 149 local checks across the search audit, saved searches and pretraining requirements passed.
+The shared checkout passed 248 checks including the other search changes in progress.
 All 11 pretraining prediction tasks had synthetic search coverage.
 The [synthetic LogD check](tests/test_papers_saved_search.py) passed the saved search through the pretraining worker arguments, optimizer and ledger result checks.
 Changing the held-out sample record prevented reuse.

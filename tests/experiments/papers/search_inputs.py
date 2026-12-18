@@ -39,7 +39,7 @@ def record(name, data, train, heldout, *, fold, n, seed, suffix):
     from experiments.decided_grid import (decided_search, reps_excluded_env, search_pruning_mode,
                                           search_space_mode)
     from experiments.papers import plan
-    from kirby.find_best_hybrid import DEFAULT_N_FOLDS, _canonical_bytes, _hash_bytes
+    from kirby.find_best_hybrid import DEFAULT_N_FOLDS, _canonical_bytes, _distance_identity_token, _hash_bytes
     from kirby.registry import require
 
     if name not in plan.PAPER2_DATASETS or data.get('input_kind', 'vector') not in (None, 'vector'):
@@ -58,6 +58,7 @@ def record(name, data, train, heldout, *, fold, n, seed, suffix):
                 inner_folds=min(DEFAULT_N_FOLDS, len(np.unique(groups[train]))) if groups is not None else None,
                 train_sha256=digest(train), heldout_sha256=digest(heldout),
                 labels_sha256=digest(labels), groups_sha256=digest(groups) if groups is not None else None,
+                view_order=list(reps), distance_metric=_distance_identity_token(),
                 widths={k: int(v.shape[-1]) for k, v in reps.items()},
                 views_sha256={k: digest(v) for k, v in reps.items()})
 
@@ -96,6 +97,18 @@ def expected_grid(task, space):
     return general, _knn_only_distance(distance, 'general_distance')
 
 
+def check_view_order_and_distance(saved, names, description):
+    """JSON key ordering cannot identify the order used to break ties between views."""
+    from kirby.find_best_hybrid import _distance_identity_token
+
+    order = saved.get('view_order')
+    if (not isinstance(order, list) or len(order) != len(names)
+            or any(not isinstance(name, str) for name in order) or set(order) != set(names)):
+        raise ValueError(f'Missing or different view_order for {description}')
+    if saved.get('distance_metric') != _distance_identity_token():
+        raise ValueError(f'Missing or different distance_metric for {description}')
+
+
 def _validate(saved, settings, task, search, fold, path):
     from experiments import dataset_policy  # noqa: F401  register prediction tasks
     from experiments.papers import full_search_audit
@@ -113,6 +126,7 @@ def _validate(saved, settings, task, search, fold, path):
                     general=general, distance=distance)
     if not isinstance(saved, dict) or any(k not in saved or saved[k] != v for k, v in expected.items()):
         raise ValueError(f'Mismatched search inputs at {path}')
+    check_view_order_and_distance(saved, names, path)
     shape = saved.get('widths')
     views = saved.get('views_sha256')
     hashes = [saved.get(k + '_sha256') for k in ('train', 'heldout', 'labels', 'groups')]
@@ -177,7 +191,13 @@ def _compare_task_inputs(settings, search, actual):
             if fold == actual['fold']:
                 keys.extend(('train_sha256', 'heldout_sha256', 'inner_folds'))
             wrong = [key for key in keys if actual[key] != prior[key]]
-            for name in sorted(actual['views_sha256'].keys() & prior['views_sha256'].keys()):
+            shared = actual['views_sha256'].keys() & prior['views_sha256'].keys()
+            # The pretraining search leaves out three views. Compare only
+            # the relative order of the views common to both searches.
+            if ([name for name in actual['view_order'] if name in shared] !=
+                    [name for name in prior['view_order'] if name in shared]):
+                wrong.append('view_order')
+            for name in sorted(shared):
                 if (actual['views_sha256'][name] != prior['views_sha256'][name]
                         or actual['widths'][name] != prior['widths'][name]):
                     wrong.append(name)

@@ -71,6 +71,10 @@ def test_worker_rejects_changed_inputs_without_overwriting_first_search(search, 
     assert not db.exists()
     original = path.read_bytes(), path.stat().st_mtime_ns
     assert inputs.begin(run.root, record()) == cfg
+    data['reps'] = dict(reversed(data['reps'].items()))
+    with pytest.raises(ValueError, match='view_order'):
+        inputs.begin(run.root, record())
+    data['reps'] = dict(reversed(data['reps'].items()))
     data['reps'][sorted(names)[0]][0, 0] += 1
     with pytest.raises(ValueError, match='views_sha256'):
         inputs.begin(run.root, record())
@@ -103,6 +107,7 @@ def test_searches_share_inputs_and_only_the_same_fold_shares_splits(other, run, 
     view = sorted(candidate['views_sha256'])[0]
     changes = dict(labels_sha256='a' * 64, groups_sha256='b' * 64,
                    views_sha256={**candidate['views_sha256'], view: 'c' * 64},
+                   view_order=list(reversed(sorted(candidate['views_sha256']))),
                    widths={**candidate['widths'], view: 3})
     if fold == 0:
         changes.update(train_sha256='d' * 64, heldout_sha256='e' * 64, inner_folds=2)
@@ -116,7 +121,38 @@ def test_searches_share_inputs_and_only_the_same_fold_shares_splits(other, run, 
         inputs.begin(run.root, dict(candidate, labels_sha256='a' * 64))
 
 
+@pytest.mark.parametrize('search', ['fast', 'pruned', 'reps_excluded'])
+def test_changed_distance_does_not_reuse_folds_or_start_a_new_one(run, monkeypatch, search):
+    from kirby.similarity import distance_config
+
+    cfg = run.settings()
+    for key, value in ledger.settings_env(cfg, search).items():
+        monkeypatch.setenv(key, value)
+    names = [k for k in full._representations('logd')
+             if k not in cfg['searches'][search].get('reps_excluded', [])]
+    data = dict(labels=np.arange(15), groups=np.arange(15),
+                reps={k: np.arange(30).reshape((15, 2)) for k in names})
+
+    def record(fold):
+        order = np.roll(np.arange(15), 3 * fold)
+        return inputs.record('logd', data, order[:12], order[12:],
+                             fold=fold, n=5, seed=42, suffix=None)
+
+    monkeypatch.setattr(distance_config, '_current', 'cosine')
+    inputs.begin(run.root, record(0))
+    _, saved = inputs._paths(cfg, 'logd', search, 0)
+    original = saved.read_bytes()
+    monkeypatch.setattr(distance_config, '_current', 'manhattan')
+    assert inputs.resume_hold(cfg, 'logd', search, 0)
+    for fold in (0, 1):
+        with pytest.raises(ValueError, match='distance_metric'):
+            inputs.begin(run.root, record(fold))
+    assert saved.read_bytes() == original
+    assert not inputs._paths(cfg, 'logd', search, 1)[1].exists()
+
+
 @pytest.mark.parametrize('problem', ['missing', 'linked', 'header', 'small_grid', 'wrong_view',
+                                     'view_order', 'distance_metric', 'repeated_view',
                                      'missing_hash', 'pruning_only', 'wrong_task'])
 def test_unknown_partial_does_not_consume_an_attempt(problem, run):
     name = 'logd'
@@ -143,6 +179,10 @@ def test_unknown_partial_does_not_consume_an_attempt(problem, run):
             saved['widths']['extra'] = 1
         if problem == 'missing_hash':
             del saved['train_sha256']
+        if problem in ('view_order', 'distance_metric'):
+            del saved[problem]
+        if problem == 'repeated_view':
+            saved['view_order'][1] = saved['view_order'][0]
         if problem == 'wrong_task':
             saved['task'] = 'caco2'
         path.write_text(json.dumps(saved))

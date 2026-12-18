@@ -187,7 +187,7 @@ def test_worker_grid_is_independent_of_shell_overrides(tmp_path, inputs, monkeyp
     ('task', 'herg_ki'), ('fold', 3), ('pruning', None), ('seed', 43),
     ('labels_hash', '123'), ('groups_hash', '12'), ('train_sha256', 'invalid'),
     ('inner_folds', 4), ('general', {}), ('distance', {}), ('views_sha256', {}),
-    ('widths', {}), ('excluded', ['a']),
+    ('widths', {}), ('excluded', ['a']), ('view_order', []), ('distance_metric', 'wrong'),
 ])
 def test_wrong_search_inputs_never_replace_a_verified_report(tmp_path, inputs, field, value):
     cfg, _, details, report = inputs

@@ -25,7 +25,7 @@ def _input_revision(marker):
 
 
 @lru_cache(maxsize=128)
-def _inspect(path, task, fold, search_settings, revision, marker, input_revision):
+def _inspect(path, task, fold, search_settings, revision, marker, input_revision, distance):
     """Only small summaries survive between objectives. Never load a pickled blueprint."""
     from experiments.papers import audit
 
@@ -46,6 +46,7 @@ def _inspect(path, task, fold, search_settings, revision, marker, input_revision
 def inspect_fold(settings, task, fold, *, with_digest=False):
     from experiments.papers import audit, ledger, search_inputs
     from experiments.reduction_record import source_path
+    from kirby.find_best_hybrid import _distance_identity_token
 
     why = ledger.excluded_search_hold(settings)
     if why:
@@ -60,7 +61,7 @@ def inspect_fold(settings, task, fold, *, with_digest=False):
                                                 'searches')}, sort_keys=True)
     _, marker = search_inputs._paths(settings, task, plan.REPS_EXCLUDED_SEARCH, fold)
     why, choices, names, digest = _inspect(path, task, fold, saved, audit._search_stamp(path),
-                                          marker, _input_revision(marker))
+                                          marker, _input_revision(marker), _distance_identity_token())
     if why is not None:
         raise ValueError(why)
     return (choices, names, digest) if with_digest else (choices, names)

@@ -116,6 +116,7 @@ def write_scores(root, name, search, fold, *, models=None, budgets=None, input_r
     base.update(changes)
     if 'search_' + search in plan.ACTIVE_SEARCH_STEPS:
         from experiments.papers import full_search_audit, search_inputs
+        from kirby.find_best_hybrid import _distance_identity_token
         cfg = settings['searches'][search]
         excluded = sorted(cfg.get('reps_excluded') or ())
         widths = {k: 2048 for k in full_search_audit._representations(name) if k not in excluded}
@@ -126,6 +127,7 @@ def write_scores(root, name, search, fold, *, models=None, budgets=None, input_r
             metric=base['metric'], general=general, widths=widths, distance=knn,
             condition=clean_tier(name).partition('__cond-')[2] or None, inner_folds=5,
             labels_hash=str(base['labels_hash']), groups_hash=str(base['groups_hash']),
+            view_order=list(widths), distance_metric=_distance_identity_token(),
             views_sha256=dict.fromkeys(widths, '0' * 64),
             **{k + '_sha256': '0' * 64 for k in ('train', 'heldout', 'labels', 'groups')})
         inputs = path.parent.parent / 'papers_inputs' / (path.stem + '.json')

@@ -162,8 +162,10 @@ def _check(source, task, fold):
                     general=grid, distance=distance, widths=widths,
                     labels_hash=source['labels_hash'], groups_hash=source['groups_hash'])
     views = details['views_sha256']
+    search_inputs.check_view_order_and_distance(details, widths, f'{task} pruned fold {fold}')
     hashes = [details[k + '_sha256'] for k in ('train', 'heldout', 'labels', 'groups')]
     if (set(details) != set(expected) | {'inner_folds', 'views_sha256', 'train_sha256',
+                                       'view_order', 'distance_metric',
                                        'heldout_sha256', 'labels_sha256', 'groups_sha256'}
             or _json({k: details[k] for k in expected}) != _json(expected)
             or type(details['inner_folds']) is not int or not 2 <= details['inner_folds'] <= DEFAULT_N_FOLDS
@@ -276,6 +278,7 @@ def load(root, settings, task, fold, *, verify=False):
 def bound_inputs(root, settings, task, fold):
     """Compare the stored pre-fit inputs with the completed report without reading scores."""
     from experiments.papers import audit, plan, search_inputs
+    from kirby.find_best_hybrid import _distance_identity_token
 
     db, inputs = search_inputs._paths(settings, task, 'pruned', fold)
     report = _file(root, task, fold)
@@ -285,11 +288,11 @@ def bound_inputs(root, settings, task, fold):
                                                 'aug_conditions', 'searches')})
     return _bound(Path(root), saved, task, fold, plan._GRID_SEEN['mtime'],
                   audit._search_stamp(db), audit._stamp(inputs), audit._stamp(report),
-                  audit.pruning_revisions(db, task))
+                  audit.pruning_revisions(db, task), _distance_identity_token())
 
 
 @lru_cache(maxsize=256)
-def _bound(root, saved, task, fold, grid_stamp, db_stamp, input_stamp, report_stamp, pruning):
+def _bound(root, saved, task, fold, grid_stamp, db_stamp, input_stamp, report_stamp, pruning, distance):
     """Keep only a fingerprint per verified revision. Any changed file invalidates the check."""
     from experiments.papers import search_inputs
 
@@ -298,4 +301,5 @@ def _bound(root, saved, task, fold, grid_stamp, db_stamp, input_stamp, report_st
     details, _ = search_inputs._saved(settings, task, 'pruned', fold)
     if not details or source['input_record'] != details:
         raise ValueError(f'{task} fold {fold} has different inputs from the pruned winners')
-    return _json([details[key] for key in ('labels_sha256', 'groups_sha256', 'views_sha256')])
+    return _json([details[key] for key in (
+        'labels_sha256', 'groups_sha256', 'views_sha256', 'view_order', 'distance_metric')])

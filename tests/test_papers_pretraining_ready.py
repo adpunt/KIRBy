@@ -37,6 +37,7 @@ def current(tmp_path, prepared, monkeypatch):
         task='logd', fold=0, n_outer_folds=5, seed=42, metric='rmse', condition=None,
         space='full', pruning=None, excluded=sorted(plan.REPS_EXCLUDED_REPS),
         general=general, distance=knn, labels_hash='1', groups_hash='2', inner_folds=5,
+        view_order=['a', 'b'], distance_metric='manhattan',
         widths=dict(a=50, b=100), views_sha256={'a': 'a' * 64, 'b': 'b' * 64},
         **{k + '_sha256': 'f' * 64 for k in ('train', 'heldout', 'labels', 'groups')})))
     run = ledger.PapersLedger(tmp_path)
@@ -81,6 +82,17 @@ def test_synthetic_grid_and_inputs_release_only_the_matching_fold(current, monke
     assert not run.runnable_units(row, step)
     assert not run.claim('test:1', 'test', 'logd', None, 'pretraining')
     assert all(u['attempts'] == 0 for u in step['units'].values())
+
+
+def test_changed_distance_holds_a_previously_verified_fold(current, monkeypatch):
+    from kirby.similarity import distance_config
+
+    run, _ = current
+    row = run.row('logd')
+    assert ready.hold(run, row, 'hidden_features', 0) is None
+    monkeypatch.setattr(distance_config, '_current', 'cosine')
+    assert 'distance_metric' in ready.hold(run, row, 'hidden_features', 0)
+    assert not run.runnable_units(row, run.stage_of(row, 'pretraining'), only_unit='hidden_features__f0')
 
 
 def test_changed_input_record_holds_a_previously_verified_fold(current):
