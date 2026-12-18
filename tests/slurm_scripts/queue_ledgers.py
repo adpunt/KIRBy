@@ -365,7 +365,7 @@ def papers_available(root, *, view_snapshot=False):
     sys.path.insert(0, str(tests))
     from experiments.papers import audit, job_status, ledger, plan
 
-    timeouts = set()
+    timeouts = {}
 
     class SubmissionCheck(audit.Snapshot):
         def unit_runnable(self, unit):
@@ -414,10 +414,12 @@ def papers_available(root, *, view_snapshot=False):
     if view_snapshot:
         # A first build accepts no retries or existing claims.
         return current
+    elapsed = {}
     if running:
-        for name, step, key in job_status.timeout_retries(state):
+        for name, step, key in job_status.timeout_retries(state, elapsed=elapsed):
             if step != plan.LEGACY_FULL_STEP:
-                timeouts.add(id(current.stage_of(rows[name], step)['units'][key]))
+                work = current.stage_of(rows[name], step)['units'][key]
+                timeouts[id(work)] = name, elapsed[name, step, key]
     eligible = []
     for row in rows.values():
         for step in row['stages']:
@@ -438,11 +440,17 @@ def papers_available(root, *, view_snapshot=False):
         if step['name'] == 'reps' and row['dataset'] not in builds:
             continue
         ready.append(current.required_wall(row, step['name'], key))
-        retries += id(step['units'][key]) in timeouts
+        work = step['units'][key]
+        if id(work) in timeouts:
+            retries += 1
+            task, seconds = timeouts[id(work)]
+            print(f"{task} | {step['name']} | {key} | {seconds:g} seconds from unit start to timeout "
+                  f"on {work['job']} | attempt {work['attempts']} | log {work.get('log') or 'unknown'}")
     if current.settings() != settings:
         raise ValueError('Papers settings changed during the check')
     if retries:
         print(f'Slurm confirmed timeouts for {retries} eligible retries. Attempt counts are unchanged.')
+        print('Check saved progress before retrying. Elapsed time does not measure the work left.')
     return ready, running - retries
 
 
@@ -534,9 +542,19 @@ def cmd_smoke(a):
     if not a.submit:
         print('Preview only. Nothing submitted. Add --submit to check again and submit this unit.')
         return
-    if ready() + overhead >= wall_seconds(wall):
-        sys.exit('The required time changed. Nothing submitted.')
-    rc, said = submit_worker(['sbatch', '--parsable', *args], env=env, label=job)
+    # Two checks on different clusters can both pass the initial queue lookup.
+    # Keep the final lookup and submission together, leaving probes unlocked.
+    from experiments.papers.resources import view_reservations
+    try:
+        with view_reservations(root, submitting=True) as acquired:
+            if not acquired:
+                sys.exit('Another submission is checking this run. Check both queues before retrying. '
+                         'Nothing submitted.')
+            if ready() + overhead >= wall_seconds(wall):
+                sys.exit('The required time changed. Nothing submitted.')
+            rc, said = submit_worker(['sbatch', '--parsable', *args], env=env, label=job)
+    except (OSError, ValueError) as exc:
+        sys.exit(f'Cannot verify the isolated submission. {exc}. Check both queues before retrying.')
     if rc:
         sys.exit(f'Slurm rejected the worker check. {said}')
     print(f'Submitted {said} | {job}')
@@ -553,6 +571,27 @@ def cmd_submit(a):
         return papers_views.submit(a, sys.modules[__name__])
     smoke = getattr(a, 'paper3_smoke', None)
     papers, requirements = papers_run(a.n, a.run) if a.papers_only else (None, [])
+    if not papers:
+        return _submit_batch(a, smoke, None, requirements)
+    from contextlib import nullcontext
+    from experiments.papers import resources, worker_queue
+
+    # Two consecutive batches must not both estimate their walls from
+    # the same short unit. Generic workers never acquire this lock.
+    lock = nullcontext(True) if a.dry_run else resources.worker_submissions(papers)
+    try:
+        with lock as acquired:
+            if not acquired:
+                sys.exit('Another batch is being submitted for this run. Nothing submitted.')
+            workers = worker_queue.pending(papers, my_jobs(strict=True))
+            available = worker_queue.remaining(requirements, workers, a.n)
+            return _submit_batch(a, smoke, papers, available, workers=workers,
+                                 longest=max(requirements))
+    except (OSError, ValueError) as exc:
+        sys.exit(f'Cannot confirm the Papers batch. Check the queue before retrying. {exc}')
+
+
+def _submit_batch(a, smoke, papers, requirements, *, workers=None, longest=0):
     if smoke:
         smoke = Path(smoke).resolve()
         pointer = REPO / 'tests/results/CURRENT_PAPERS'
@@ -579,7 +618,7 @@ def cmd_submit(a):
     if smoke:
         options = [o for o in options if wall_seconds(o['wall']) > min(requirements)]
     if papers:
-        shortest = min(requirements)
+        shortest = min(requirements, default=longest)
         options = [o for o in options if wall_seconds(o['wall']) > shortest]
         if not options:
             sys.exit('No requested wall can fit an eligible Papers unit. Nothing submitted.')
@@ -587,8 +626,14 @@ def cmd_submit(a):
     if not chosen:
         sys.exit('No verified ARC start time. Nothing submitted.')
     log_dir = smoke / 'logs' if smoke else REPO / 'logs/ledger_workers'
-    batches = (papers_batches(a.n, requirements, options, chosen) if papers else
-               [(chosen[c], n) for c, n in split(a.n, list(chosen)).items() if n])
+    if papers:
+        from experiments.papers import worker_queue
+        # Explicit requests for future jobs still use the longest known
+        # requirement, even if waiting jobs cover all long units.
+        requested = requirements + [longest] * max(0, a.n - len(requirements))
+        batches = papers_batches(a.n, requested, options, chosen)
+    else:
+        batches = [(chosen[c], n) for c, n in split(a.n, list(chosen)).items() if n]
     if papers or smoke:
         # Match ledgers_worker.sh's clean environment, including the worker's run in its log.
         env = {k: v for k, v in os.environ.items() if not k.startswith(('KIRBY_', 'KW_'))}
@@ -606,6 +651,8 @@ def cmd_submit(a):
                 rc, said = run(probe_cmd + [f'--begin=now+{last * 10}seconds', '--wrap=hostname'])
                 if rc or not START_RE.search(said):
                     sys.exit(f'Cannot verify delayed starts on {cluster}. Nothing submitted. {said}')
+        if worker_queue.pending(papers, my_jobs(strict=True)) != workers:
+            sys.exit('Waiting workers changed during the start checks. Check the queue again. Nothing submitted.')
     if not a.dry_run:
         log_dir.mkdir(parents=True, exist_ok=True)
     stagger = 0
@@ -629,7 +676,8 @@ def cmd_submit(a):
                 cmd = ['sbatch', '--parsable'] + shape(cluster, o['partition'], o['wall'])
                 if stagger:
                     cmd.append(f'--begin=now+{stagger}seconds')
-                cmd.extend(['--job-name=kp', f'--output={log_dir}/kp_{cluster}_%j.out',
+                name = worker_queue.prefix(papers) + str(limit)
+                cmd.extend([f'--job-name={name}', f'--output={log_dir}/kp_{cluster}_%j.out',
                             '--export=ALL,KW_SLEEP=0', str(REPO / 'tests/slurm_scripts/papers_worker.sh'),
                             '--run', str(papers)])
             elif smoke:
@@ -897,6 +945,7 @@ def main(argv=None):
                        help='run only the selected Papers ledger, without screening')
     p.add_argument('--run', type=named_run, help='select a Papers run without changing CURRENT_PAPERS')
     p.add_argument('--step', choices=['reps'], help='first view builds only, one prediction task per job')
+    p.add_argument('--preview-id', help='submit only the first builds and job requests in this preview')
     p.add_argument('--gpu', action='store_true', help='request 1 HTC GPU for each missing neural view build')
     p.add_argument('--cluster', choices=CLUSTERS, help='measured cluster for the first view builds')
     p.add_argument('--time', help='measured wall for the first view builds in [days-]HH:MM:SS')
@@ -909,6 +958,9 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.cmd == 'submit' and a.run is not None and not a.papers_only:
         ap.error('--run requires --papers-only')
+    if a.cmd == 'submit' and a.preview_id is not None and (
+            a.step != 'reps' or not re.fullmatch('[a-f0-9]{16}', a.preview_id)):
+        ap.error('Use --preview-id with --step reps and the exact ID from the preview')
     if a.cmd == 'smoke' and a.gpu and a.step != 'reps':
         ap.error('GPU checks are for missing neural views. Use --step reps')
     if a.cmd == 'submit' and (a.gpu or any(x is not None for x in (a.step, a.cluster, a.time))):

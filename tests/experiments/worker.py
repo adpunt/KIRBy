@@ -92,7 +92,10 @@ def unit_estimate(state, stage_name, unit_key):
 def pick_unit(state, stage, units, remaining):
     """The first unit in stage order that should fit the time left; when
     none is known to fit, the first (its checkpoints resume next time)."""
-    if remaining is None:
+    # The Papers ledger has already applied the wall to the matching
+    # successful folds on this task. Do not reorder its eligible units
+    # using another dataset or a failed attempt.
+    if remaining is None or state.get('kind') == 'papers':
         return units[0]
     for k in units:
         est = unit_estimate(state, stage['name'], k)

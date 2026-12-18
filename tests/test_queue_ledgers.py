@@ -364,7 +364,12 @@ def test_papers_only_can_retry_confirmed_timeouts_without_releasing_claims(tmp_p
     path.write_text(json.dumps(state))
     original = path.read_bytes()
     args = 'submit', '1', '--papers-only', '--dry-run'
-    queue = '#!/bin/bash\necho "101|RUNNING|long|2026-11-06T00:00:00"'
+    queue = '''#!/bin/bash
+case "$*" in
+  *--jobs=*) echo "101|RUNNING|long|2026-11-06T00:00:00" ;;
+  *clusters=htc*) echo "101|kp|R|None|64G|(null)|long|stat-ecr" ;;
+esac
+'''
     history = ('#!/bin/bash\n' + ''.join(
         f'echo "{job}|{reason}|long|2026-11-06T00:00:00|2026-11-08T00:00:00"\n'
         for job, reason in [(100, 'TIMEOUT'), (102, 'FAILED'), (104, 'TIMEOUT'), (105, 'TIMEOUT')]))
@@ -372,6 +377,7 @@ def test_papers_only_can_retry_confirmed_timeouts_without_releasing_claims(tmp_p
     assert 'No eligible' in out and not calls
     out, calls = fake(tmp_path, *args, squeue=queue, sacct=history)
     assert '1 eligible' in out and 'confirmed timeouts' in out
+    assert 'logd | search_pruned | search_f0 | 5996 seconds from unit start to timeout on htc:100' in out
     assert 'Excluded 5 units marked running' in out
     assert calls and all('--test-only' in c for c in calls)
     assert path.read_bytes() == original

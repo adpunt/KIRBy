@@ -130,7 +130,20 @@ def test_confirmed_timeout_can_retry_without_two_builders(current, monkeypatch):
                         lambda cluster, ids, *, accounting=False: records if accounting else {})
     current.check_ended_workers({'arc': {'1'}, 'htc': set()})
     assert current.work_stage(row, 64, 'reps')[1] == ['reps']
+    current.worker_device = 'gpu'
+    for task in TASKS:
+        assert not current.work_stage(current.row(task), 64, 'reps')[1]
     assert unit['attempts'] == 1
+
+
+def test_gpu_request_cannot_repeat_the_same_missing_qm9_build(current, capsys):
+    with current.locked():
+        step = current.stage_of(current.row('qm9_mu'), 'reps')
+        step['units']['reps'].update(status='failed', attempts=1, job='arc:11')
+    with pytest.raises(ValueError, match='0 first builds available'):
+        papers_views._requests(queue_ledgers, current.root, 1, gpu=True)
+    papers_views.report(queue_ledgers, current.root, [])
+    assert '0 of the available builds can use HTC GPU' in capsys.readouterr().out
 
 
 def test_only_complete_private_views_allow_independent_checks(current):

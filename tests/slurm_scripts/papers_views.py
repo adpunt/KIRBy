@@ -1,6 +1,8 @@
 """First Papers view builds, one pending prediction task per Slurm job."""
 from contextlib import nullcontext
 from datetime import datetime
+import hashlib
+import json
 import os
 from pathlib import Path
 import shlex
@@ -59,7 +61,7 @@ def _snapshot(queue, root, *, gpu=False, only_task=None):
                 or current.step_hold(row, stage)
                 or not current.runnable_units(row, stage, queue.MEM_MB // 1024, 'reps')):
             continue
-        if gpu and not resources.missing_cuda_views(settings, task):
+        if gpu and not resources.first_cuda_views(current, settings, task):
             continue
         dest = reps / views.folder_name(task)
         for path in (dest, dest / '_identity.json', dest / '.build.lock',
@@ -96,7 +98,7 @@ def report(queue, root, jobs):
     reserved = sum(job_name(root, task) in queued for task in pending)
     candidates = resources.view_candidates(current, settings, pending, queued)
     available = [task for task in pending if task in candidates]
-    missing = {task: resources.missing_cuda_views(settings, task) for task in available}
+    missing = {task: resources.first_cuda_views(current, settings, task) for task in available}
     optional = [task for task in available if missing[task]]
     print(f'First view builds | {len(available)} available on ARC CPU | '
           f'{reserved} already queued | '
@@ -151,6 +153,13 @@ def submit(args, queue):
     sent = 0
     try:
         tasks, commands = _checked_commands(queue, args)
+        # A repeated count alone could select the next tasks after the
+        # first batch enters the queue. Bind an optional preview to both
+        # the requested builds and the exact checked Slurm arguments.
+        preview = hashlib.sha256(json.dumps(
+            [tasks, [cmd for cmd, _, _ in commands]]).encode()).hexdigest()[:16]
+        if getattr(args, 'preview_id', None) is not None and args.preview_id != preview:
+            raise ValueError('The tasks, views or job requests differ from the preview. Check both queues.')
         from experiments.papers.resources import view_reservations
         lock = nullcontext(True) if args.dry_run else view_reservations(args.run, submitting=True)
         with lock as acquired:
@@ -163,6 +172,11 @@ def submit(args, queue):
                 for cmd, _, _ in commands:
                     print(shlex.join(cmd))
                 print('Preview only. Nothing submitted.')
+                print('After the server checks pass, submit only these builds with')
+                print(shlex.join(['python3', 'tests/slurm_scripts/queue_ledgers.py',
+                                  'submit', str(args.n), '--papers-only', '--run', str(args.run),
+                                  '--step', 'reps', *(['--gpu'] if args.gpu else []),
+                                  '--time', args.time, '--preview-id', preview]))
                 return
             for index, (cmd, env, task) in enumerate(commands):
                 label = f'{task} ({job_name(args.run, task)})'

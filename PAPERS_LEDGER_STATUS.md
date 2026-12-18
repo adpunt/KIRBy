@@ -159,6 +159,22 @@ The queue requires one job ID for each submission.
 An empty reply, multiple job IDs or a different cluster stops the batch and reports the number of confirmed jobs.
 Check both queues before retrying an unconfirmed submission.
 An incomplete queue listing also blocks another smoke request.
+The final queue check and isolated submission share one lock across ARC and HTC for the same run.
+The [view preview](tests/slurm_scripts/papers_views.py) prints a command ending in `--preview-id` and the preview ID.
+Use the printed command after checking the selected builds.
+The queue refuses the request if the tasks, views, wall or partition change.
+An interactive GPU worker can take a first build with missing neural views.
+An interrupted build stays on CPU, including shared QM9 views.
+
+The [batch check](tests/experiments/papers/worker_queue.py) counts waiting ARC workers by run and by wall before estimating another submission.
+General Papers jobs use `kpw_`, the run identifier and the wall in seconds.
+The log names remain unchanged.
+Waiting jobs have no assigned prediction task until allocation.
+The ledger keeps the existing priority order after checking successful timings for the requested task.
+An earlier failure on another task previously changed the order of eligible folds.
+The [job report](tests/experiments/papers/job_status.py) now separates time from unit start to timeout from time spent on earlier work in the allocation.
+Elapsed time alone cannot predict the cost of resuming saved work.
+
 The local checks passed 74 cases for workers and view requests and 43 cases with simulated Slurm replies.
 The submission checks passed 108 worker tests, 41 named view tests and 43 queue tests in separate runs.
 The shared working tree passed 113 tests.

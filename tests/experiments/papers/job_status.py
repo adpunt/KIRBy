@@ -47,16 +47,18 @@ def _classify(job, started, live, history):
             state, partition, start, _ = next(iter(queued))
             if state in ('RUNNING', 'COMPLETING', 'SUSPENDED'):
                 if _covers(started, start):
-                    return 'active', state, partition
-        return 'unconfirmed', 'queue entry does not confirm this allocation', '?'
+                    return 'active', state, partition, None
+        return 'unconfirmed', 'queue entry does not confirm this allocation', '?', None
     if history is None:
-        return 'unconfirmed', 'accounting unavailable', '?'
-    matches = [(state, partition) for state, partition, start, end in history.get(job, ())
+        return 'unconfirmed', 'accounting unavailable', '?', None
+    matches = [(state, partition, end) for state, partition, start, end in history.get(job, ())
                if _covers(started, start, end)]
     if len(matches) == 1 and matches[0][0] in _FINAL:
-        state, partition = matches[0]
-        return ('timeout' if state == 'TIMEOUT' else 'other final'), state, partition
-    return 'unconfirmed', 'no matching final accounting record', '?'
+        state, partition, end = matches[0]
+        # Earlier units in the same allocation used part of the wall.
+        elapsed = (datetime.fromisoformat(end) - datetime.fromisoformat(started)).total_seconds()
+        return ('timeout' if state == 'TIMEOUT' else 'other final'), state, partition, elapsed
+    return 'unconfirmed', 'no matching final accounting record', '?', None
 
 
 def _covers(started, start, end=None):
@@ -93,23 +95,25 @@ def _checked_claims(state, *, report_errors=False, listed=None):
         if live is None and report_errors:
             print(f'Queue unavailable on {cluster}. Only matching final accounting records count.')
         for step, name, key, job, unit in records:
-            status, reason, partition = (_classify(job, unit.get('started'), live, history)
-                                         if ids else ('unconfirmed', 'no Slurm cluster and job ID', '?'))
-            yield cluster, step, name, key, unit, status, reason, partition
+            details = (_classify(job, unit.get('started'), live, history)
+                       if ids else ('unconfirmed', 'no Slurm cluster and job ID', '?', None))
+            yield cluster, step, name, key, unit, *details
 
 
-def timeout_retries(state):
+def timeout_retries(state, *, elapsed=None):
     """An absent job alone never qualifies a running unit for the queue estimate."""
-    for _, step, name, key, unit, status, _, _ in _checked_claims(state):
+    for _, step, name, key, unit, status, _, _, seconds in _checked_claims(state):
         attempts = unit.get('attempts')
         if status == 'timeout' and type(attempts) is int and 0 < attempts < MAX_ATTEMPTS_STALE:
+            if elapsed is not None:
+                elapsed[name, step, key] = seconds
             yield name, step, key
 
 
 def ended_workers(state, listed):
     """Confirm missing allocations outside the lock. Keep the exact attempts checked."""
     ended = defaultdict(list)
-    for _, step, name, key, unit, status, reason, _ in _checked_claims(state, listed=listed):
+    for _, step, name, key, unit, status, reason, _, _ in _checked_claims(state, listed=listed):
         if status in ('timeout', 'other final'):
             ended[unit['job']].append((name, step, key, unit.copy(), reason))
     return ended
@@ -119,7 +123,7 @@ def report(state):
     """Return 1 for an ended or unconfirmed allocation, otherwise 0."""
     totals = defaultdict(Counter)
     problem = False
-    for cluster, step, name, key, unit, status, reason, partition in _checked_claims(
+    for cluster, step, name, key, unit, status, reason, partition, elapsed in _checked_claims(
             state, report_errors=True):
         attempts = unit.get('attempts') or 0
         exhausted = status in ('timeout', 'other final') and attempts >= MAX_ATTEMPTS_STALE
@@ -128,6 +132,8 @@ def report(state):
         counts['exhausted'] += int(exhausted)
         problem |= status != 'active'
         detail = (f" | log {unit.get('log') or 'unknown'}" if status != 'active' else '')
+        if elapsed is not None:
+            detail += f' | {elapsed:g} seconds from unit start to job end'
         print(f"{step} | {name} | {key} | {cluster} {partition} | job {unit.get('job') or 'unknown'}"
               f" | {status} | {reason} | {attempts} of {MAX_ATTEMPTS_STALE} attempts"
               f"{' exhausted' if exhausted else ''}{detail}")

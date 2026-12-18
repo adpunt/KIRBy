@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import re
+import shlex
 import shutil
 import sys
 
@@ -63,6 +64,39 @@ def submitted(calls):
 
 def job_name(line):
     return re.search(r'--job-name=(kpv_[0-9a-f]{12})(?: |$)', line)[1]
+
+
+@pytest.mark.parametrize('gpu', [False, True])
+def test_repeating_the_preview_cannot_submit_the_next_task(root, monkeypatch, capsys, gpu):
+    from slurm_scripts import queue_ledgers as queue
+
+    cluster = 'htc' if gpu else 'arc'
+    jobs = []
+    monkeypatch.setattr(queue, 'probe', lambda **kw: [])
+    monkeypatch.setattr(queue, 'choose', lambda _: {cluster: dict(partition='medium')})
+    monkeypatch.setattr(queue, 'my_jobs', lambda **kw: jobs)
+
+    def scheduler(cmd, **kwargs):
+        assert cmd[0] == 'sbatch'
+        if '--test-only' in cmd:
+            return 0, 'Job 1 to start at 2026-12-18T12:00:00'
+        assert '--parsable' in cmd
+        jobs.append(dict(name=job_name(' '.join(cmd)), id='8', cluster=cluster, state='PD'))
+        return 0, f'8;{cluster}'
+
+    monkeypatch.setattr(queue, 'run', scheduler)
+    queue.main(args(root, 1, cluster) + ['--dry-run'] + (['--gpu'] if gpu else []))
+    line, = [line for line in capsys.readouterr().out.splitlines() if line.startswith('python3 ')]
+    command = shlex.split(line)[2:]
+    assert '--preview-id' in command and ('--gpu' in command) == gpu
+    with pytest.raises(SystemExit, match='differ from the preview'):
+        queue.main(['00:59:00' if arg == '11:59:00' else arg for arg in command])
+    assert not jobs
+    queue.main(command)
+    assert len(jobs) == 1
+    with pytest.raises(SystemExit, match='differ from the preview'):
+        queue.main(command)
+    assert len(jobs) == 1
 
 
 def test_worker_claims_are_blocked_only_for_final_check_and_submission(root, monkeypatch):

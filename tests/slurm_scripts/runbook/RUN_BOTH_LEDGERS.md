@@ -3,7 +3,7 @@
 There are two ledgers, and each has its own jobs, progress table and run folder:
 
 - **Screening sweep (`screen/`)**: scores each candidate dataset's views under its models. Its jobs are named `ks`.
-- The **Papers 2 and 3 ledger** builds representations and runs searches, comparisons and experiments. Papers jobs use `kp`.
+- The **Papers 2 and 3 ledger** builds representations and runs searches, comparisons and experiments. Papers job names start with `kp`.
 
 Every job or interactive session does the same thing: it takes the next dataset with work,
 runs its units one at a time and records each one in the ledger. Queued jobs and interactive
@@ -141,7 +141,9 @@ python3 tests/slurm_scripts/queue_ledgers.py submit "${CPU_JOBS:?Set the number 
 ```
 
 Previews reserve no work.
-After the server checks pass, remove `--dry-run` only from the approved command.
+After the server checks pass, use the printed command ending in `--preview-id` and the preview's ID.
+If a repeated count would select different tasks, the ID prevents the submission.
+The queue also verifies the wall, partition and view requests again.
 Repeat the first check after each batch before choosing the next job count.
 Each job requests a single first build in the existing priority order.
 The queue checks both clusters for waiting builds for the same run and prediction task.
@@ -152,6 +154,14 @@ Use the run's `logs/` folder to check failures.
 An isolated GPU check uses `queue_ledgers.py smoke` with `--step reps --unit reps --gpu`.
 Use the existing CPU checks for cached views, searches and scoring.
 The GPU worker leaves search units for ARC even when a DNN can run on CUDA.
+Retries of interrupted builds also stay on CPU.
+
+For general Papers batches, new job names use `kpw_`, a run identifier and the requested wall in seconds.
+Each waiting ARC worker counts against one eligible unit when choosing walls for another batch.
+Earlier jobs named `kp` have no run identifier.
+The calculation excludes held jobs and workers on other runs.
+These estimates do not assign tasks or change the priority order.
+The worker checks the saved order and remaining wall when claiming a unit.
 
 `--long` compares 47 hours and 59 minutes on medium and long.
 The standard requests use 8 CPUs and 64 GB.

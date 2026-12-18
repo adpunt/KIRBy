@@ -93,6 +93,22 @@ def test_only_missing_cuda_views_qualify_and_recheck_before_start(run, monkeypat
         assert run.runnable_units(row, step, 64) == ['reps']
 
 
+@pytest.mark.parametrize('status', ['pending', 'failed'])
+def test_interactive_gpu_never_takes_a_cpu_retry(run, monkeypatch, status):
+    monkeypatch.setattr(base, 'job_alive', lambda *a: False)
+    row = run.row('logd')
+    step = run.stage_of(row, 'reps')
+    work = step['units']['reps']
+    work.update(status=status, job='arc:12', attempts=1)
+    run.worker_device = 'gpu'
+    assert resources.missing_cuda_views(run.settings(), 'logd')
+    assert run.runnable_units(row, step, 64) == []
+    assert run.work_stage(run.row('caco2'), 64, 'reps')[1] == ['reps']
+    run.worker_device = 'cpu'
+    assert run.runnable_units(row, step, 64) == ['reps']
+    assert work['attempts'] == 1
+
+
 def test_view_reservation_survives_cluster_listing_without_stealing_another_task(run, monkeypatch):
     reserved = resources.view_job_name(run.root, 'logd')
     reply = SimpleNamespace(returncode=0, stdout=(

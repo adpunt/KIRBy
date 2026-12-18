@@ -107,6 +107,25 @@ def missing_cuda_views(settings, task):
                  if name in CUDA_VIEWS and not (folder / f'{name}.npy').is_file())
 
 
+def first_cuda_views(current, settings, task):
+    """A different prediction task cannot turn a shared retry into a first GPU build."""
+    from experiments.papers.representation_cache import first_build_pending, folder_name
+
+    if not first_build_pending(current.stage_of(current.row(task), 'reps')):
+        return ()
+    missing = missing_cuda_views(settings, task)
+    if not missing:
+        return ()
+    for other in _view_groups(current)[folder_name(task)]:
+        if other == task:
+            continue
+        stage = current.stage_of(current.row(other), 'reps')
+        if (stage and stage['units']['reps'].get('attempts')
+                and set(missing).intersection(missing_cuda_views(settings, other))):
+            return ()
+    return missing
+
+
 def check_view_files(settings, task):
     """Check the same array headers as the loader before reserving compute.
 
@@ -152,16 +171,24 @@ def view_files_ready(settings, task):
     return True
 
 
-@contextmanager
 def view_reservations(root, *, submitting=False, wait=0):
     """Keep the lock independent of replaced settings and ledger files."""
+    return _reservations(Path(root) / 'view_claims.lock', submitting=submitting, wait=wait)
+
+
+def worker_submissions(root):
+    """Serialise generic batches without holding up running workers."""
+    return _reservations(Path(root) / 'worker_submissions.lock', submitting=True, wait=0)
+
+
+@contextmanager
+def _reservations(path, *, submitting, wait):
     import fcntl
 
-    path = Path(root) / 'view_claims.lock'
     fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, 'r+b') as stream:
         if os.fstat(fd).st_nlink != 1:
-            raise ValueError(f'Expected a private view lock at {path}')
+            raise ValueError(f'Expected a private lock at {path}')
         mode = fcntl.LOCK_EX if submitting else fcntl.LOCK_SH
         deadline = time.monotonic() + wait
         while True:
@@ -294,5 +321,5 @@ def worker_allows(ledger, row, step, settings, occupied):
             if any(_building(ledger, t, worker=True) for t in tasks if t != task):
                 return False
     if ledger.worker_device == 'gpu':
-        return row['kind'] == 'dataset' and bool(missing_cuda_views(settings, task))
+        return row['kind'] == 'dataset' and bool(first_cuda_views(ledger, settings, task))
     return True

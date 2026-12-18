@@ -61,6 +61,8 @@ def test_separate_clusters_shared_allocation_and_final_states(monkeypatch, capsy
     assert 'search_full | htc | 0 | 0 | 1 | 0 | 1' in output
     assert 'OUT_OF_MEMORY' in output and 'logs/full.log' in output
     assert 'htc:12:b:4 | timeout | TIMEOUT | 4 of 4 attempts exhausted | log logs/f3.log' in output
+    assert 'log logs/f3.log | 10800 seconds from unit start to job end' in output
+    assert 'log logs/full.log | 14400 seconds from unit start to job end' in output
     assert 'unrelated' not in output and '.batch' not in output
     assert state == original and len(calls) == 3
 
@@ -102,7 +104,9 @@ def test_only_a_matching_timeout_with_attempts_left_can_help_the_queue(monkeypat
             f'12|TIMEOUT|long|{END}|2026-12-17T18:00:00\n'
             f'13|OUT_OF_MEMORY|long|{START}|{END}\n'
             f'14|TIMEOUT|long|{START}|{END}')})
-    assert list(jobs.timeout_retries(state)) == [('logd', 'search_pruned', 'search_f0')]
+    elapsed = {}
+    assert list(jobs.timeout_retries(state, elapsed=elapsed)) == [('logd', 'search_pruned', 'search_f0')]
+    assert elapsed == {('logd', 'search_pruned', 'search_f0'): 10800}
     assert state == original
 
 
