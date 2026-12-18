@@ -193,6 +193,11 @@ def _log(path, name, fold, searches, counts, issues, saved):
                 evaluated.append(tuple(map(int, match.groups())))
             elif line.startswith(f'{name} fold {fold}: searches stored in '):
                 summary = line.endswith(f'; models {expected_models[0]}; failed []')
+            elif 'Results still RECORD' in line or 'Papers refused to replace internal_evaluator=' in line:
+                issues.add('log records a failed internal evaluator')
+            elif ('WARNING: ESM3' in line or 'WARNING: SaProt' in line
+                  or 'WARNING: ProstT5' in line) and 'failed' in line:
+                issues.add('log records a failed neural view')
             elif ('Adaptive pruning:' in line or 'pruning mode ' in line or 'Pruned ' in line
                   or 'configurations produced no result' in line or '[SMOKE]' in line):
                 issues.add('log records pruning, smoke settings or failed configurations')

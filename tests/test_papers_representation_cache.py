@@ -1,5 +1,7 @@
 """Check the original build order using synthetic vector views only."""
+import hashlib
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -172,6 +174,210 @@ def test_recompute_inputs_which_earlier_records_cannot_verify(tmp_path, folder, 
     assert not (dest / old.name).exists()
     assert (dest / 'x.npy').samefile(folder / 'x.npy')
     assert old.read_bytes() == before
+
+
+def _dated_view(tmp_path, task, items, name, *, earlier=True):
+    folder = tmp_path / 'shared' / 'rep_cache' / task
+    folder.mkdir(parents=True, exist_ok=True)
+    _shared._write_rep_identity_now(folder, items)
+    original = folder / '_identity.json'
+    source = folder / f'{name}.npy'
+    np.save(source, np.arange(len(items) * 3, dtype=np.float32).reshape(len(items), 3))
+    # All arrays are older than the private copy. Only some predate the source record.
+    os.utime(original, (1_760_000_010, 1_760_000_010))
+    when = 1_760_000_000 if earlier else 1_760_000_020
+    os.utime(source, (when, when))
+    return source
+
+
+def _private_run(tmp_path, task):
+    root = tmp_path / 'run'
+    settings = ledger.default_settings(root / 'cache', tmp_path / 'shared')
+    dest = cache.link_verified(root / 'cache', tmp_path / 'shared', [task])
+    (root / ledger.SETTINGS_NAME).write_text(json.dumps(settings))
+    return dest / task
+
+
+@pytest.mark.parametrize('other', ['missing', 'same', 'good', 'broken'])
+def test_older_molecular_view_needs_an_independent_copy(tmp_path, folder, monkeypatch, other):
+    import sys
+    from types import SimpleNamespace
+
+    items = ['A', 'B', 'C']
+    source = _dated_view(tmp_path, 'caco2', items, 'grover')
+    _dated_view(tmp_path, 'caco2', items, 'y', earlier=False)
+    dest = _private_run(tmp_path, 'caco2')
+    key = hashlib.sha256('\n'.join(items).encode()).hexdigest()[:16]
+    second = tmp_path / 'shared/reps' / key / source.name
+    second.parent.mkdir(parents=True)
+    if other == 'same':
+        second.symlink_to(source)
+    if other == 'good':
+        second.write_bytes(source.read_bytes())
+    if other == 'broken':
+        second.write_bytes(b'incomplete')
+    before = {p: p.read_bytes() for p in [source, second, folder / '_identity.json'] if p.exists()}
+    data = dict(domain='molecular', smiles=items, reps={
+        k: np.load(dest / f'{k}.npy') for k in ('grover', 'y')})
+    calls = []
+
+    def build(smiles, name, *, cache):
+        calls.append((smiles, name, cache))
+        return {name: np.full((3, 3), 21.)}
+
+    monkeypatch.setitem(sys.modules, 'find_best_hybrid_molecular', SimpleNamespace(get_representations=build))
+    if other != 'good':
+        with pytest.raises((ValueError, EOFError)):
+            cache.verify_loaded(dest, ['grover'], data)
+    cache.verify_loaded(dest, ['grover', 'y'], data, rebuild=True)
+    assert calls == ([] if other == 'good' else [(items, 'grover', False)])
+    assert (dest / source.name).is_symlink() == (other == 'good')
+    assert (dest / 'y.npy').is_symlink()
+    assert np.array_equal(data['reps']['grover'], np.load(dest / source.name))
+    assert all(p.read_bytes() == v for p, v in before.items())
+
+
+@pytest.mark.parametrize('task', ['nt_promoter_tata', 'bh_doyle_plates', 'buchwald_hartwig'])
+def test_reaction_and_nucleotide_build_only_unverified_views(tmp_path, folder, task):
+    items = ['A', 'B']
+    old = _dated_view(tmp_path, task, items, 'x')
+    recent = _dated_view(tmp_path, task, items, 'y', earlier=False)
+    dest = _private_run(tmp_path, task)
+    assert old.is_file() and not (dest / old.name).exists()
+    assert (dest / recent.name).samefile(recent)
+
+
+@pytest.mark.parametrize('task', ['ginkgo_acsins', 'cdr_flexibility_h3', 'cdr_flexibility_l3'])
+@pytest.mark.parametrize('matches', [True, False])
+def test_older_antibody_view_checks_full_order_and_values(tmp_path, folder, monkeypatch, task, matches):
+    from experiments.papers.antibody_cache import survey_path
+    from kirby.representations.antibody import ANTIBODY_REPS
+
+    heavy, light = ['AC', 'CA'], ['DE', 'ED']
+    source = _dated_view(tmp_path, task, _shared._ab_row_identity(heavy, light), 'aac')
+    dest = _private_run(tmp_path, task)
+    other = survey_path(tmp_path / 'shared', heavy, light, 'aac')
+    other.parent.mkdir(parents=True)
+    np.save(other, np.load(source)[::1 if matches else -1])
+    before = {p: p.read_bytes() for p in (other, source, source.parent / '_identity.json')}
+    data = dict(domain='antibody', heavy_seqs=heavy, light_seqs=light, reps={'aac': np.load(source)})
+    calls = []
+
+    def build(h, l):
+        calls.append((h, l))
+        return np.full((2, 3), 5.)
+
+    monkeypatch.setitem(ANTIBODY_REPS, 'aac', build)
+    if not matches:
+        with pytest.raises(ValueError, match='ordered antibody inputs'):
+            cache.verify_loaded(dest, ['aac'], data)
+    cache.verify_loaded(dest, ['aac'], data, rebuild=True)
+    assert calls == ([] if matches else [(heavy, light)])
+    assert (dest / source.name).is_symlink() is matches
+    assert np.array_equal(np.load(dest / source.name), data['reps']['aac'])
+    assert all(p.read_bytes() == v for p, v in before.items())
+
+
+@pytest.mark.parametrize('task, name', [
+    ('flab_binding_adams', 'esm2_mutsite'),
+    ('ddg_combined', 'mutation_features'),
+    *(('buchwald_hartwig', name) for name in sorted(cache.COMPONENT_VIEWS))])
+def test_private_extra_inputs_bind_each_view_and_the_search(tmp_path, folder, monkeypatch, task, name):
+    items = ['A', 'B']
+    source = _dated_view(tmp_path, task, items, name, earlier=False)
+    original = source.read_bytes()
+    dest = _private_run(tmp_path, task)
+    assert not (dest / source.name).exists()
+    monkeypatch.setenv('KIRBY_CACHE_DIR', str(dest.parents[1]))
+    actual = cache.component_identity([{'ligand': 'A'}, {'ligand': 'B'}], 2)
+    other = cache.component_identity([{'ligand': 'B'}, {'ligand': 'A'}], 2)
+    values = _shared._cache_rep(task, name, lambda: np.ones((2, 3)), items, extra_inputs=actual)
+    search = tmp_path / 'run/cache_pruned'
+    search.mkdir()
+    (search / 'rep_cache').symlink_to(dest.parent)
+    monkeypatch.setenv('KIRBY_CACHE_DIR', str(search))
+    reuse = lambda: pytest.fail('unexpected rebuild')
+    assert np.array_equal(_shared._cache_rep(task, name, reuse, items, extra_inputs=actual), values)
+    with pytest.raises(ValueError, match='changed view inputs'):
+        _shared._cache_rep(task, name, reuse, items, extra_inputs=other)
+    (dest / f'{name}.inputs.sha256').write_text('incomplete')
+    with pytest.raises(ValueError, match='changed view inputs'):
+        _shared._cache_rep(task, name, reuse, items, extra_inputs=actual)
+    assert source.read_bytes() == original
+
+
+def test_changed_original_order_fails_even_after_link(tmp_path, folder):
+    source = _dated_view(tmp_path, 'caco2', ['A', 'B'], 'x')
+    dest = _private_run(tmp_path, 'caco2')
+    record = folder / '_identity.json'
+    record.write_text(json.dumps(dict(json.loads(record.read_bytes()), sha1='b'*40)))
+    data = dict(domain='molecular', smiles=['A', 'B'], reps={'x': np.load(source)})
+    with pytest.raises(ValueError, match='Changed source sample order'):
+        cache.verify_loaded(dest, ['x'], data, rebuild=True)
+    assert (dest / source.name).samefile(source)
+
+
+@pytest.mark.parametrize('change', ['source', 'link', 'lost_record'])
+def test_subsequent_search_detects_replaced_array_with_identical_shape(tmp_path, folder, change):
+    items = ['A', 'B']
+    source = _dated_view(tmp_path, 'caco2', items, 'x', earlier=False)
+    dest = _private_run(tmp_path, 'caco2')
+    path = dest / 'x.npy'
+    original = _shared._load_rep_array(path, items)
+    replacement = tmp_path / 'y.npy'
+    np.save(replacement, original[::-1])
+    if change == 'source':
+        replacement.replace(source)
+    elif change == 'link':
+        path.unlink()
+        path.symlink_to(replacement)
+    else:
+        (dest / '_linked_views.json').unlink()
+    with pytest.raises(ValueError, match='linked view'):
+        _shared._load_rep_array(path, items)
+    with pytest.raises(ValueError, match='linked view'):
+        cache.check_arrays(dest, ['x'])
+
+
+def test_partial_load_cannot_drop_a_requested_view(folder, monkeypatch):
+    monkeypatch.setattr(_shared, '_load_data_impl', lambda *a, **kw: {'reps': {'x': np.ones((2, 1))}})
+    monkeypatch.setattr(_shared, '_finalize_load_data', lambda data, name: data)
+    with pytest.raises(ValueError, match='missing requested views.*missing_view'):
+        _shared.load_data('caco2', rep_names=['x', 'missing_view'])
+    assert list(_shared.load_data('caco2', rep_names=['x'])['reps']) == ['x']
+    monkeypatch.delenv('KIRBY_PAPERS_RUN')
+    assert list(_shared.load_data('caco2', rep_names=['x', 'missing_view'])['reps']) == ['x']
+
+
+def test_interrupted_marker_cannot_overwrite_linked_file(folder):
+    old = folder / 'earlier'
+    old.write_text('earlier values')
+    marker = folder / 'x.inputs.sha256'
+    marker.symlink_to(old)
+    path = folder / 'x.npy'
+    with pytest.raises(ValueError, match='Linked input record'):
+        cache.check_view_inputs(path, 'd' * 64, publishing=True)
+    assert old.read_text() == 'earlier values'
+    marker.unlink()
+    marker.write_bytes(b'partial')
+    cache.check_view_inputs(path, 'd' * 64, publishing=True)
+    assert marker.read_text() == 'd' * 64
+
+
+def test_linked_selformer_also_checks_original_conversions(tmp_path, folder, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    items = ['C', 'bad']
+    source = _dated_view(tmp_path, 'caco2', items, 'selformer', earlier=False)
+    dest = _private_run(tmp_path, 'caco2')
+    before = source.read_bytes()
+    data = dict(domain='molecular', smiles=items, reps={'selformer': np.load(source)})
+    monkeypatch.setitem(sys.modules, 'selfies', SimpleNamespace(
+        encoder=lambda smiles: None if smiles == 'bad' else '[C]'))
+    with pytest.raises(ValueError, match='SELFormer.*molecule index 1'):
+        cache.verify_loaded(dest, ['selformer'], data, rebuild=True)
+    assert source.read_bytes() == before
 
 
 @pytest.mark.parametrize('view', ['x', 'graph_kernel'])

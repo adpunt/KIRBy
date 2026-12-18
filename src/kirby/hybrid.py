@@ -402,6 +402,8 @@ def _score_component(component, X_val_scaled, y_val, groups_val, is_clf,
                 from scipy.stats import spearmanr as _sp
                 r, _p = _sp(yv, np.asarray(y_pred))
                 s_ = float(r)
+        except PapersEvaluatorError:
+            raise
         except Exception:
             return -np.inf
         return s_ if np.isfinite(s_) else -np.inf
@@ -1230,8 +1232,12 @@ def _sanitize_baseline_scores(baseline_scores):
 _EVALUATOR_FALLBACKS_SEEN = set()
 
 
+class PapersEvaluatorError(RuntimeError):
+    """A Papers evaluator could not fit in a pool worker."""
+
+
 def _announce_evaluator_fallback(asked, used, err):
-    """Say once that an internal evaluator was substituted, and for what.
+    """Refuse substitutions in Papers. Warn once elsewhere.
 
     An evaluator that cannot fit -- no torch on the node is the usual reason --
     used to be replaced in silence, while every stored result went on recording
@@ -1239,6 +1245,21 @@ def _announce_evaluator_fallback(asked, used, err):
     with a random forest and report itself as dnn throughout. f31 found this on
     2026-09-06 and left it unfixed; said out loud since 2026-09-10.
     """
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        from multiprocessing import current_process
+        from threading import current_thread, main_thread
+
+        message = (f"Papers refused to replace internal_evaluator={asked!r} "
+                   f"with {used!r} after a failed fit. {type(err).__name__}: {err}")
+        # Pool workers must return an exception to the caller so the parent
+        # never waits for a result from a worker that exited.
+        if current_process().name != 'MainProcess' or current_thread() is not main_thread():
+            raise PapersEvaluatorError(message) from err
+        # Each Papers unit runs in a separate process. The search catches
+        # Exception and caches NaN for a failed view. Stop before any write,
+        # even when an earlier non-Papers call already printed the warning.
+        raise SystemExit(message) from err
+
     key = (asked, used)
     if key in _EVALUATOR_FALLBACKS_SEEN:
         return
@@ -1269,8 +1290,8 @@ def _refuse_missing_evaluator_library(asked, module, err):
     Owner decision 2026-09-10: refuse. A node with the wrong environment costs
     a resubmit; a file named lightgbm that does not hold lightgbm costs a
     result nobody can trust. This fires ONLY on a missing library. A fit that
-    fails on one fold's rows is a different thing and still falls back, out
-    loud, through _announce_evaluator_fallback.
+    fails on one fold's rows goes through _announce_evaluator_fallback,
+    which stops Papers and warns before substituting elsewhere.
     """
     raise EvaluatorLibraryMissing(
         f"internal_evaluator={asked!r} needs {module!r}, which cannot be "

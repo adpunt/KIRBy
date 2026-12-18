@@ -24,7 +24,7 @@ import numpy as np
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from kirby.representations.protein import AA_PROPERTIES
+from kirby.representations.protein import AA_PROPERTIES, _papers_prediction_dir, _publish_prediction
 from kirby.paths import data_dir
 
 
@@ -46,6 +46,8 @@ def prediction_failures() -> List[str]:
 
 def _structure_cache_dir() -> Path:
     """Get structure cache directory."""
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        return _papers_prediction_dir('structures')
     return data_dir('structures')
 
 
@@ -60,6 +62,25 @@ def _seq_hash(heavy_seq: str, light_seq: Optional[str] = None) -> str:
 # ============================================================================
 
 _PREDICTOR_CACHE = {}
+
+
+def _check_papers_structure(path, paired):
+    """SASA and confidence need coordinates for each chain supplied to the predictor."""
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f'Invalid Papers structure file at {path}')
+    required = {'H', 'L'} if paired else {'H'}
+    with path.open() as pdb:
+        for line in pdb:
+            if line.startswith('ATOM  ') and line[12:16].strip() == 'CA':
+                # A truncated ATOM line can still contain the chain identifier.
+                # The coordinates and B-factor are used by SASA and confidence.
+                measurements = [float(line[i:i + 8]) for i in (30, 38, 46)]
+                measurements.append(float(line[60:66]))
+                if not np.isfinite(measurements).all():
+                    raise ValueError(f'Non-finite CA coordinates or confidence at {path}')
+                required.discard(line[21:22])
+    if required:
+        raise ValueError(f'Missing CA atoms for chains {sorted(required)} at {path}')
 
 
 def predict_structure(
@@ -77,13 +98,18 @@ def predict_structure(
         light_seq: Light chain sequence (optional, for paired prediction).
 
     Returns:
-        Path to predicted PDB file, or None if prediction failed.
+        Path to predicted PDB file, or None if prediction failed outside Papers.
     """
     cache_dir = _structure_cache_dir()
     cache_key = _seq_hash(heavy_seq, light_seq)
-    cached_pdb = cache_dir / f'{cache_key}.pdb'
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    cached_pdb = cache_dir / (f'checked_{cache_key}.pdb' if papers else f'{cache_key}.pdb')
 
+    if papers and cached_pdb.is_symlink():
+        raise ValueError(f'Linked structure prediction at {cached_pdb}')
     if cached_pdb.exists():
+        if papers:
+            _check_papers_structure(cached_pdb, bool(light_seq))
         return cached_pdb
 
     # ABodyBuilder2 needs both chains and raises KeyError: 'L' on a heavy-only
@@ -98,6 +124,8 @@ def predict_structure(
         else:
             from ImmuneBuilder import NanoBodyBuilder2 as _Builder
     except ImportError:
+        if papers and heavy_seq:
+            raise
         return None
 
     try:
@@ -111,10 +139,20 @@ def predict_structure(
             sequences['L'] = light_seq
 
         structure = predictor.predict(sequences)
-        structure.save(str(cached_pdb))
+        if papers:
+            def save(path):
+                structure.save(str(path))
+                _check_papers_structure(path, paired)
+
+            _publish_prediction(cached_pdb, save)
+            _check_papers_structure(cached_pdb, paired)
+        else:
+            structure.save(str(cached_pdb))
         return cached_pdb
 
     except Exception as e:
+        if papers and heavy_seq:
+            raise
         # PRINTED, not warned. structural_geometry_survey.py sets
         # warnings.filterwarnings('ignore'), so a warning here is discarded and
         # the caller sees an all-zero feature with no reason attached. That is
@@ -219,6 +257,7 @@ def compute_sasa_features(
     sr.compute(model, level='R')  # per-residue SASA
 
     # Collect per-residue SASA by chain
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN') and heavy_seq)
     chain_sasa = {}
     residue_sasa_list = []
 
@@ -228,11 +267,15 @@ def compute_sasa_features(
         for residue in chain.get_residues():
             if residue.get_id()[0] != ' ':
                 continue
+            if papers and not hasattr(residue, 'sasa'):
+                raise ValueError(f'Missing residue SASA at {pdb_path}')
             sasa = residue.sasa if hasattr(residue, 'sasa') else 0.0
             residue_sasas.append(sasa)
             residue_sasa_list.append(sasa)
         chain_sasa[chain_id] = residue_sasas
 
+    if papers and (not chain_sasa.get('H') or (light_seq and not chain_sasa.get('L'))):
+        raise ValueError(f'Missing chain SASA at {pdb_path}')
     total_sasa = sum(residue_sasa_list)
     features[0] = total_sasa
 
@@ -355,6 +398,8 @@ def compute_confidence_features(
                     heavy_bfactors.append((residue_idx, bf))
             residue_idx += 1
 
+    if os.environ.get('KIRBY_PAPERS_RUN') and heavy_seq and not heavy_bfactors:
+        raise ValueError(f'Missing heavy-chain confidence at {pdb_path}')
     if not all_bfactors:
         return features
 
@@ -466,7 +511,7 @@ def compute_structural_features(
     """Compute combined structural features for a batch of antibodies.
 
     Orchestrates: structure prediction → SASA → confidence → paratope.
-    Falls back gracefully: without ImmuneBuilder, only paratope features
+    Outside Papers, without ImmuneBuilder, only paratope features
     are computed (sequence-only, 8D). With structures, full 28D.
 
     Args:
@@ -481,6 +526,7 @@ def compute_structural_features(
     """
     n = len(heavy_seqs)
     features = np.zeros((n, 28), dtype=np.float64)
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
 
     # Check if ImmuneBuilder is available
     has_immunebuilder = False
@@ -490,7 +536,9 @@ def compute_structural_features(
     except ImportError:
         pass
 
-    if has_immunebuilder:
+    if papers:
+        print(f"  Checking or building structures for {n} antibodies...")
+    elif has_immunebuilder:
         print(f"  Computing structural features with ABodyBuilder2 ({n} structures)...")
     else:
         print(f"  ImmuneBuilder not available — computing paratope features only (8D)")
@@ -500,24 +548,36 @@ def compute_structural_features(
         light = light_seqs[i] if light_seqs else None
 
         # Structure prediction + SASA + confidence
-        if has_immunebuilder:
+        strict = papers and bool(heavy)
+        if has_immunebuilder or strict:
             pdb_path = predict_structure(heavy, light)
+            if strict and pdb_path is None:
+                raise RuntimeError(f'Structure prediction failed for sample {i}')
             if pdb_path is not None:
                 try:
                     features[i, :15] = compute_sasa_features(pdb_path, heavy, light)
                 except Exception as e:
+                    if strict:
+                        raise
                     warnings.warn(f"SASA failed for sample {i}: {e}")
 
                 try:
                     features[i, 15:20] = compute_confidence_features(pdb_path, heavy)
                 except Exception as e:
+                    if strict:
+                        raise
                     warnings.warn(f"Confidence failed for sample {i}: {e}")
 
         # Paratope features (always, from sequence)
         try:
             features[i, 20:28] = compute_paratope_features(heavy, light)
         except Exception as e:
+            if strict:
+                raise
             warnings.warn(f"Paratope failed for sample {i}: {e}")
+
+        if strict and not np.isfinite(features[i]).all():
+            raise ValueError(f'Non-finite structural features for sample {i}')
 
         if (i + 1) % 100 == 0 or i == n - 1:
             print(f"    Progress: {i + 1}/{n}")

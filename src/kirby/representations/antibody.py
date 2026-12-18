@@ -17,6 +17,7 @@ Usage:
 """
 
 import functools
+import os
 
 import numpy as np
 from typing import List, Optional
@@ -714,6 +715,14 @@ def embed_esmc_cdr(heavy_seqs: List[str], light_seqs: List[str]) -> np.ndarray:
 # ── ESM3 (multimodal protein LM, 1536D per chain) ────────────────────────────
 
 
+def _checked_embedding(embedding, sequence, model):
+    """Do not let downstream imputation hide a failed prediction on a real chain."""
+    if os.environ.get('KIRBY_PAPERS_RUN') and sequence:
+        if not embedding.size or not np.isfinite(embedding).all():
+            raise ValueError(f'Invalid {model} embedding for a nonempty chain')
+    return embedding
+
+
 def embed_esm3(heavy_seqs: List[str], light_seqs: List[str]) -> np.ndarray:
     """ESM3 embeddings: H+L concatenated → (N, 3072).
 
@@ -745,8 +754,10 @@ def embed_esm3(heavy_seqs: List[str], light_seqs: List[str]) -> np.ndarray:
                     output = model.logits(protein_tensor, config)
                 # output.embeddings: (1, L, 1536) — mean-pool excluding BOS/EOS
                 emb = output.embeddings[:, 1:-1, :].mean(dim=1).squeeze(0).cpu().numpy()
-                all_embs.append(emb)
+                all_embs.append(_checked_embedding(emb, seq, 'ESM3'))
             except Exception as e:
+                if seq and os.environ.get('KIRBY_PAPERS_RUN'):
+                    raise
                 print(f"    WARNING: ESM3 failed on seq (len={len(seq)}): {e}")
                 all_embs.append(np.zeros(1536, dtype=np.float32))
         return np.vstack(all_embs)
@@ -781,8 +792,10 @@ def embed_esm3_cdr(heavy_seqs: List[str], light_seqs: List[str]) -> np.ndarray:
                     output = model.logits(protein_tensor, config)
                 # CDR-pool over embeddings (1, L, 1536)
                 emb = _cdr_pool(output.embeddings, [all_cdr_indices[i]])[0]
-                all_embs.append(emb)
+                all_embs.append(_checked_embedding(emb, seq, 'ESM3 CDR'))
             except Exception as e:
+                if seq and os.environ.get('KIRBY_PAPERS_RUN'):
+                    raise
                 print(f"    WARNING: ESM3 CDR failed on seq (len={len(seq)}): {e}")
                 all_embs.append(np.zeros(1536, dtype=np.float32))
         return np.vstack(all_embs)
@@ -845,8 +858,10 @@ def embed_saprot(heavy_seqs: List[str], light_seqs: List[str]) -> np.ndarray:
                 with torch.no_grad():
                     outputs = model(**inputs)
                 emb = outputs.last_hidden_state[:, 1:-1, :].mean(dim=1)
-                all_embs.append(emb.squeeze(0).cpu().numpy())
+                all_embs.append(_checked_embedding(emb.squeeze(0).cpu().numpy(), sa_seq, 'SaProt'))
             except Exception as e:
+                if sa_seq and os.environ.get('KIRBY_PAPERS_RUN'):
+                    raise
                 print(f"    WARNING: SaProt failed: {e}")
                 all_embs.append(np.zeros(1280, dtype=np.float32))
         return np.vstack(all_embs)
@@ -905,8 +920,10 @@ def embed_saprot_cdr(heavy_seqs: List[str], light_seqs: List[str]) -> np.ndarray
                     outputs = model(**inputs)
                 # CDR-pool: token positions = residue positions for SaProt
                 emb = _cdr_pool(outputs.last_hidden_state, [all_cdr_indices[i]])[0]
-                all_embs.append(emb)
+                all_embs.append(_checked_embedding(emb, orig_seqs[i], 'SaProt CDR'))
             except Exception as e:
+                if orig_seqs[i] and os.environ.get('KIRBY_PAPERS_RUN'):
+                    raise
                 print(f"    WARNING: SaProt CDR failed: {e}")
                 all_embs.append(np.zeros(1280, dtype=np.float32))
         return np.vstack(all_embs)
@@ -1315,7 +1332,7 @@ def embed_structural(heavy_seqs: List[str], light_seqs: List[str]) -> np.ndarray
     """Combined structural features: SASA + confidence + paratope → (N, 28).
 
     Uses ABodyBuilder2 (ImmuneBuilder) for structure prediction.
-    Falls back to paratope-only (8D, zero-padded to 28D) if unavailable.
+    Outside Papers, falls back to paratope-only (8D, zero-padded to 28D) if unavailable.
 
     Requires: pip install ImmuneBuilder biopython
     """

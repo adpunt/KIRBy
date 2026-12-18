@@ -19,6 +19,8 @@ Functions:
 """
 
 import os
+from pathlib import Path
+import tempfile
 import numpy as np
 from typing import List, Optional
 
@@ -1649,6 +1651,8 @@ def create_esm3_protein_embeddings(
                 emb = output.embeddings[:, 1:-1, :].mean(dim=1).squeeze(0).cpu().numpy()
                 all_embeddings.append(emb)
             except Exception as e:
+                if seq and os.environ.get('KIRBY_PAPERS_RUN'):
+                    raise
                 print(f"    WARNING: ESM3 failed on seq {i} (len={len(seq)}): {e}")
                 all_embeddings.append(np.zeros(1536, dtype=np.float32))
 
@@ -1780,13 +1784,57 @@ _PROSST_TOKENIZER = None
 _ESMC6B_MODEL = None
 
 
+def _papers_prediction_dir(name: str) -> Path:
+    """Keep intermediate predictions under the run, independent of shared data roots."""
+    run = Path(os.environ['KIRBY_PAPERS_RUN'])
+    if run.is_symlink() or not run.is_dir():
+        raise ValueError(f'Expected a private Papers run directory at {run}')
+    folder = run / 'cache' / name
+    for path in (folder.parent, folder):
+        if path.is_symlink():
+            raise ValueError(f'Linked Papers prediction directory at {path}')
+        path.mkdir(exist_ok=True)
+    return folder
+
+
+def _publish_prediction(path: Path, write):
+    """Publish a complete prediction once, even when tasks share a chain."""
+    import fcntl
+
+    with tempfile.NamedTemporaryFile(dir=path.parent, suffix=path.suffix, delete=False) as f:
+        pending = Path(f.name)
+    try:
+        write(pending)
+        # Do not require hard links on the cache volume. Only the final
+        # existence check and rename hold the lock, never the prediction.
+        lock = path.parent / '.publish.lock'
+        if lock.is_symlink():
+            raise ValueError(f'Linked prediction lock at {lock}')
+        with lock.open('a') as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX)
+            if path.is_symlink() or (path.exists() and not path.is_file()):
+                raise ValueError(f'Invalid Papers prediction file at {path}')
+            if not path.exists():
+                os.replace(pending, path)
+    finally:
+        pending.unlink(missing_ok=True)
+
+
 def _prostt5_cache_dir() -> 'Path':
     """Return cache directory for ProstT5 3Di predictions."""
-    from pathlib import Path
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        return _papers_prediction_dir('prostt5_3di')
     cache_dir = Path(os.environ.get('KIRBY_CACHE_DIR',
                      str(Path.home() / '.cache' / 'kirby'))) / 'prostt5_3di'
     cache_dir.mkdir(parents=True, exist_ok=True)
     return cache_dir
+
+
+def _check_3di(tokens: str, sequence: str) -> str:
+    """A shortened prediction or padding would change the SaProt input."""
+    if len(tokens) != len(sequence[:1000]) or '#' in tokens or not tokens.isalpha():
+        raise ValueError(f'Incomplete ProstT5 prediction for {len(sequence)} residues')
+    return tokens
 
 
 def _predict_3di_with_prostt5(
@@ -1813,6 +1861,7 @@ def _predict_3di_with_prostt5(
     global _PROSTT5_MODEL, _PROSTT5_TOKENIZER
 
     cache_dir = _prostt5_cache_dir()
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
 
     # Deduplicate: map each input to its canonical form + hash
     canon = [s.upper().strip() for s in sequences]
@@ -1827,9 +1876,17 @@ def _predict_3di_with_prostt5(
     computed = {}  # hash -> 3Di string
     to_compute = {}  # hash -> canonical seq (needs ProstT5)
     for h, s in unique_seqs.items():
-        cache_path = cache_dir / f"{h}.3di"
+        # Older files may contain placeholders written after failed inference.
+        cache_path = cache_dir / (f'checked_{h}.3di' if papers else f'{h}.3di')
+        if papers and not s:
+            computed[h] = ''
+            continue
+        if papers and cache_path.is_symlink():
+            raise ValueError(f'Linked ProstT5 prediction at {cache_path}')
         if cache_path.exists():
             computed[h] = cache_path.read_text()
+            if papers:
+                _check_3di(computed[h], s)
         else:
             to_compute[h] = s
 
@@ -1877,16 +1934,25 @@ def _predict_3di_with_prostt5(
                     )
                     decoded = tokenizer.decode(output[0], skip_special_tokens=True)
                     threedi = decoded.replace(' ', '')
+                    if papers:
+                        _check_3di(threedi[:len(seq_clean)], seq)
                     if len(threedi) < len(seq_clean):
                         threedi = threedi + '#' * (len(seq_clean) - len(threedi))
                     elif len(threedi) > len(seq_clean):
                         threedi = threedi[:len(seq_clean)]
                 except Exception as e:
+                    if papers:
+                        raise
                     print(f"    WARNING: ProstT5 failed on seq (len={len(seq)}): {e}")
                     threedi = '#' * len(seq)
 
                 # Cache to disk
-                (cache_dir / f"{h}.3di").write_text(threedi)
+                if papers:
+                    cache_path = cache_dir / f'checked_{h}.3di'
+                    _publish_prediction(cache_path, lambda path: path.write_text(threedi))
+                    threedi = _check_3di(cache_path.read_text(), seq)
+                else:
+                    (cache_dir / f"{h}.3di").write_text(threedi)
                 computed[h] = threedi
 
                 if (idx + 1) % 20 == 0:
@@ -1991,6 +2057,8 @@ def create_saprot_protein_embeddings(
                     emb = outputs.last_hidden_state[:, 1:-1, :].mean(dim=1)
                     batch_embs.append(emb.squeeze(0).cpu().numpy())
                 except Exception as e:
+                    if sequences[idx] and os.environ.get('KIRBY_PAPERS_RUN'):
+                        raise
                     print(f"    WARNING: SaProt failed on seq {idx}: {e}")
                     batch_embs.append(np.zeros(1280, dtype=np.float32))
             all_embeddings.extend(batch_embs)

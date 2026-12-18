@@ -91,6 +91,22 @@ def test_complete_scores_are_evidence_only(tmp_path, name, monkeypatch, capsys):
     assert _snapshot(tmp_path) == before
 
 
+@pytest.mark.parametrize('warning, reason', [
+    ("internal_evaluator='dnn' could not fit. Results still RECORD 'dnn'.", 'failed internal evaluator'),
+    ('WARNING: ESM3 failed on seq', 'failed neural view'),
+    ('WARNING: SaProt CDR failed', 'failed neural view'),
+    ('WARNING: ProstT5 failed on seq', 'failed neural view')])
+def test_failure_in_historical_log_withholds_scores(tmp_path, warning, reason, capsys):
+    _, log = _write(tmp_path)
+    with log.open('a') as stream:
+        stream.write(warning + '\n')
+    before = _snapshot(tmp_path)
+    assert audit.run(tmp_path) == 1
+    out = capsys.readouterr().out
+    assert reason in out and 'best general search scores' not in out
+    assert before == _snapshot(tmp_path)
+
+
 @pytest.mark.parametrize('sql, reason', [
     ("DELETE FROM results WHERE importance_method='deeplift'", 'missing'),
     ("DELETE FROM results WHERE tier='general_distance' AND budget='500'", 'distance missing'),

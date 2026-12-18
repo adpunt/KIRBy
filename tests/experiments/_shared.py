@@ -269,17 +269,20 @@ def _ab_row_identity(heavy_seqs, light_seqs):
 def _load_rep_array(path, identity):
     values = np.load(path, allow_pickle=False)
     if os.environ.get('KIRBY_PAPERS_RUN'):
-        from experiments.papers.representation_cache import check_vector
+        from experiments.papers.representation_cache import check_linked_array, check_vector
+        check_linked_array(path)
         check_vector(path, values, len(identity))
     return as_rep_dtype(values)
 
 
-def _publish_papers_view(path, values, identity, *, replace_link=None):
+def _publish_papers_view(path, values, identity, *, replace_link=None, extra_inputs=None):
     """Publish one complete view. QM9 tasks can finish the same view together."""
     import fcntl
     import tempfile
-    from experiments.papers.representation_cache import check_vector
+    from experiments.papers.representation_cache import check_vector, check_view_inputs
 
+    if path.parent.is_symlink() or path.parent.parent.is_symlink():
+        raise ValueError(f'Cannot publish a view through a linked directory at {path}')
     if identity is None:
         raise ValueError(f'Missing sample order for {path}')
     check_vector(path, values, len(identity))
@@ -291,6 +294,7 @@ def _publish_papers_view(path, values, identity, *, replace_link=None):
             with (path.parent / '.build.lock').open('a') as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 _write_rep_identity_now(path.parent, identity)
+                check_view_inputs(path, extra_inputs, publishing=True)
                 if replace_link is not None and path.is_symlink():
                     # Replace only the verified link inside the new run.
                     # The source and its second cache remain untouched.
@@ -315,7 +319,7 @@ def _build_views(builder, items, preset):
 
 
 def _cache_rep(dataset_name: str, rep_name: str, compute_fn,
-               identity=None) -> np.ndarray:
+               identity=None, *, extra_inputs=None) -> np.ndarray:
     """Load rep from cache if available, otherwise compute and save.
 
     `identity` is one string per row, in row order — see _cache_rep_dict. It is
@@ -327,13 +331,16 @@ def _cache_rep(dataset_name: str, rep_name: str, compute_fn,
     cache_file = cache_dir / f'{rep_name}.npy'
 
     if cache_file.exists():
+        if extra_inputs is not None:
+            from experiments.papers.representation_cache import check_view_inputs
+            check_view_inputs(cache_file, extra_inputs)
         arr = _load_rep_array(cache_file, identity)
         print(f"    {rep_name}: cached ({arr.shape[1]}D)")
         return arr
 
     arr = as_rep_dtype(compute_fn())
     if os.environ.get('KIRBY_PAPERS_RUN'):
-        return _publish_papers_view(cache_file, arr, identity)
+        return _publish_papers_view(cache_file, arr, identity, extra_inputs=extra_inputs)
     cache_dir.mkdir(parents=True, exist_ok=True)
     _write_rep_identity_now(cache_dir, identity)
     tmp_path = cache_file.with_suffix('.tmp.npy')
@@ -528,7 +535,7 @@ def _cache_rep_dict(dataset_name: str, compute_all_fn,
             try:
                 new_reps = compute_subset_fn(missing)
             except ValueError as _e:
-                if not reps:
+                if not reps or os.environ.get('KIRBY_PAPERS_RUN'):
                     raise
                 print(f"    WARNING: none of the {len(missing)} missing rep(s) "
                       f"{missing} could be generated ({_e}); continuing with "
@@ -5177,6 +5184,10 @@ def load_data(dataset_name: str, rep_preset: str = 'fast',
     data = _load_data_impl(
         dataset_name, rep_preset=rep_preset, delta=delta, augment=augment,
         rep_names=rep_names, finetune=finetune, loader_kwargs=loader_kwargs)
+    if os.environ.get('KIRBY_PAPERS_RUN') and rep_names:
+        missing = set(rep_names).difference(data.get('reps', {}))
+        if missing:
+            raise ValueError(f'{dataset_name} is missing requested views | {sorted(missing)}')
     # KIRBY_LOCAL_MAX_FEATURES_PER_REP: one place, so every experiment that
     # loads through here sees the same matrices. Unset, this is a no-op. The
     # columns kept are the highest-variance ones, chosen without the labels, so
@@ -5396,6 +5407,10 @@ def _load_data_impl(dataset_name: str, rep_preset: str = 'fast',
         # Pass 2: mutation-aware reps (require mutations metadata)
         _has_mutations = mutations and any(len(m) > 0 for m in mutations)
         if _has_mutations:
+            mutation_inputs = None
+            if os.environ.get('KIRBY_PAPERS_RUN') and set(_wanted_reps).intersection(MUTATION_REPS):
+                from experiments.papers.antibody_cache import mutation_identity
+                mutation_inputs = mutation_identity(heavy_seqs, light_seqs, mutations)
             for rn in _wanted_reps:
                 if rn in MUTATION_REPS and rn not in reps:
                     try:
@@ -5403,8 +5418,11 @@ def _load_data_impl(dataset_name: str, rep_preset: str = 'fast',
                         reps[rn] = _cache_rep(
                             dataset_name, rn,
                             lambda _fn=fn: _fn(heavy_seqs, light_seqs, mutations),
-                            identity=_ab_row_identity(heavy_seqs, light_seqs))
+                            identity=_ab_row_identity(heavy_seqs, light_seqs),
+                            extra_inputs=mutation_inputs)
                     except Exception as e:
+                        if os.environ.get('KIRBY_PAPERS_RUN'):
+                            raise
                         print(f"  WARNING: {rn} failed: {e}")
                         _failed_reps.append((rn, str(e)))
 
@@ -5628,11 +5646,18 @@ def _load_data_impl(dataset_name: str, rep_preset: str = 'fast',
             if gen is None:
                 print(f"  WARNING: unknown reaction rep '{name}', skipping")
                 continue
+            component_inputs = None
+            if os.environ.get('KIRBY_PAPERS_RUN'):
+                from experiments.papers.representation_cache import COMPONENT_VIEWS, component_identity
+                if name in COMPONENT_VIEWS:
+                    component_inputs = component_identity(components, len(rxn_smiles))
             try:
                 reps[name] = _cache_rep(dataset_name, name,
                                         lambda _g=gen: _g(),
-                                        identity=list(rxn_smiles))
+                                        identity=list(rxn_smiles), extra_inputs=component_inputs)
             except Exception as e:
+                if os.environ.get('KIRBY_PAPERS_RUN'):
+                    raise
                 print(f"  WARNING: {name} failed: {e}")
                 _failed_reps.append((name, str(e)))
 

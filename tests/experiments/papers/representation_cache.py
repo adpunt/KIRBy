@@ -1,8 +1,58 @@
 """Reuse vector views only with the sample order from the original build."""
 from functools import lru_cache
+import hashlib
 import json
+import os
 from pathlib import Path
 import re
+from tempfile import NamedTemporaryFile
+
+
+COMPONENT_VIEWS = frozenset(('onehot_components', 'component_descriptors', 'ligand_descriptors'))
+
+
+def _write_record(path, contents):
+    """Publish complete private records without writing through a file alias."""
+    if (path.is_symlink() or path.parent.is_symlink() or path.parent.parent.is_symlink()
+            or (path.exists() and (not path.is_file() or path.stat().st_nlink != 1))):
+        raise ValueError(f'Expected a private view record at {path}')
+    with NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        try:
+            tmp.write(contents)
+            tmp.close()
+            os.replace(tmp.name, path)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+
+
+def component_identity(components, count):
+    """Reaction SMILES alone do not identify the ordered component records."""
+    if (not isinstance(components, (list, tuple)) or len(components) != count
+            or not all(isinstance(c, dict) and c for c in components)):
+        raise ValueError('Expected component records for every reaction')
+    payload = json.dumps(components, sort_keys=True, allow_nan=False, separators=(',', ':'))
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def check_view_inputs(path, signature, *, publishing=False):
+    """Bind a private view to extra inputs missing from the folder's order record."""
+    if signature is None:
+        return
+    if (not re.fullmatch('[0-9a-f]{64}', signature) or path.is_symlink()
+            or path.parent.is_symlink() or (publishing and path.parent.parent.is_symlink())):
+        raise ValueError(f'Expected a private view with verified inputs at {path}')
+    marker = path.with_suffix('.inputs.sha256')
+    if (marker.is_symlink() or (marker.exists() and marker.stat().st_nlink != 1)
+            or (path.exists() and path.stat().st_nlink != 1)):
+        raise ValueError(f'Linked input record at {marker}')
+    if path.exists() or not publishing:
+        if (not marker.is_file() or marker.stat().st_size != 64
+                or marker.read_bytes() != signature.encode()):
+            raise ValueError(f'Missing or changed view inputs at {path}')
+        return
+    # The caller holds the same lock used to publish the array. An interrupted
+    # build can leave a marker but cannot leave an array without its marker.
+    _write_record(marker, signature.encode())
 
 
 def folder_name(task):
@@ -22,6 +72,26 @@ def _stamp(path):
     except FileNotFoundError:
         return None
     return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns
+
+
+def _source_record(path):
+    # Mount device numbers can differ across Slurm nodes.
+    stamp = _stamp(path)
+    return [str(path.absolute()), *stamp[1:]] if stamp else None
+
+
+def check_linked_array(path):
+    """Reject a changed source on every subsequent read, including resumed searches."""
+    if not path.is_symlink():
+        return
+    record = path.parent / '_linked_views.json'
+    if (record.is_symlink() or not record.is_file() or record.stat().st_size > 2 ** 20):
+        raise ValueError(f'No original file record for linked view at {path}')
+    sources = json.loads(record.read_bytes())
+    source = Path(os.readlink(path))
+    if (not isinstance(sources, dict) or not source.is_absolute()
+            or not sources.get(path.name) or sources[path.name] != _source_record(source)):
+        raise ValueError(f'Changed linked view at {path}')
 
 
 @lru_cache(maxsize=512)
@@ -92,6 +162,7 @@ def check_arrays(folder, names):
     if missing:
         raise ValueError(f'Missing views in {folder} | {", ".join(missing)}')
     for path, stamp in stamps:
+        check_linked_array(path)
         _header(path, stamp, order[0] if order else None)
     return order
 
@@ -118,6 +189,25 @@ def required_views(task):
     if not views['general']:
         raise ValueError(f'No registered general views for {task}')
     return list(dict.fromkeys([*views['general'], *views.get('augmentation', [])]))
+
+
+def first_build_pending(stage):
+    """A queued first build must never become a retry after a different worker runs."""
+    if (not stage or stage['name'] != 'reps' or stage['status'] != 'pending'
+            or set(stage['units']) != {'reps'}):
+        return False
+    work = stage['units']['reps']
+    return (work['status'] == 'pending' and work['attempts'] == 0
+            and all(work.get(k) is None for k in
+                    ('job', 'host', 'started', 'ended', 'heartbeat', 'log', 'rc', 'error', 'seconds')))
+
+
+def first_build_request(root, settings, task):
+    """Rechecked by the worker under the ledger lock, including the view list."""
+    request = [str(root), task, required_views(task), settings.get('shared_cache'),
+               settings['cache_dir'], settings['n_outer_folds'], settings.get('aug_conditions'),
+               bool(settings.get('worker_smoke')), bool(settings.get('paper3_smoke'))]
+    return hashlib.sha256(json.dumps(request).encode()).hexdigest()
 
 
 def report(root):
@@ -155,12 +245,10 @@ def report(root):
     return int(passed != len(requests))
 
 
-def _replace_conflict(folder, source, name, smiles):
+def _replace_conflict(folder, source, name, identity, generate, reason):
     """Use the current calculation in a new run. Never pick one of two differing files."""
-    import os
     from experiments._shared import _publish_papers_view, as_rep_dtype
     from experiments.papers import ledger
-    from find_best_hybrid_molecular import get_representations
 
     settings = ledger.read_settings(os.environ['KIRBY_PAPERS_RUN'])
     private = Path(settings['cache_dir'])
@@ -172,27 +260,70 @@ def _replace_conflict(folder, source, name, smiles):
             or source != shared.absolute() / 'rep_cache' / folder.name / dest.name
             or not dest.is_symlink() or not dest.samefile(source)):
         raise ValueError(f'Cannot rebuild outside a private Papers cache at {dest}')
-    print(f'  Earlier copies disagree for {name}. Rebuilding in {folder}.', flush=True)
-    values = get_representations(smiles, name, cache=False)
-    if name not in values:
+    print(f'  {name} | {reason}. Rebuilding in {folder}.', flush=True)
+    values = generate()
+    if values is None:
         raise ValueError(f'Failed to rebuild {name} for {folder.name}')
-    return _publish_papers_view(dest, as_rep_dtype(values[name]), smiles, replace_link=source)
+    return _publish_papers_view(dest, as_rep_dtype(values), identity, replace_link=source)
+
+
+def _source(linked):
+    """Use the source record. The private copy gets a new date when the run starts."""
+    check_linked_array(linked)
+    source = Path(os.readlink(linked))
+    if (not source.is_absolute() or source.parent.parent.name != 'rep_cache'
+            or source.name != linked.name or source.parent.name != linked.parent.name):
+        raise ValueError(f'Check linked view source at {linked}')
+    stamp = _stamp(source.parent / '_identity.json')
+    if (stamp is None or _stored_order(source.parent) != _stored_order(linked.parent)
+            or _stamp(source.parent / '_identity.json') != stamp):
+        raise ValueError(f'Changed source sample order for {linked}')
+    return source, source.stat().st_mtime_ns < stamp[3]
+
+
+def _verify_antibody(folder, names, data, rebuild):
+    from experiments._shared import _ab_row_identity
+    from experiments.papers.antibody_cache import matches_survey, rebuild_reason
+    from kirby.representations.antibody import ANTIBODY_REPS
+
+    heavy, light = data['heavy_seqs'], data['light_seqs']
+    matched = []
+    for name in names:
+        linked = folder / f'{name}.npy'
+        if not linked.is_symlink():
+            continue
+        source, older = _source(linked)
+        reason = rebuild_reason(source, data['reps'][name], heavy, light)
+        if not older and not reason:
+            continue
+        if not reason and matches_survey(source.parents[2], linked, data['reps'][name], heavy, light):
+            matched.append(name)
+            continue
+        if not rebuild or name not in ANTIBODY_REPS or name == 'esm2_entropy_top20':
+            raise ValueError(f'Unverified ordered antibody inputs at {linked}')
+        data['reps'][name] = _replace_conflict(
+            folder, source, name, _ab_row_identity(heavy, light),
+            lambda: ANTIBODY_REPS[name](heavy, light), reason or 'no matching ordered survey copy')
+    if matched:
+        print(f'  Ordered antibody survey matches {len(matched)} earlier views.')
 
 
 def verify_loaded(folder, names, data, *, rebuild=False):
     """Check the current loader, including the all-cached path of precompute_reps."""
-    import hashlib
-    import os
     import numpy as np
     from experiments._shared import as_rep_dtype
 
     missing = set(names).difference(data['reps'])
     if missing:
         raise ValueError(f'The loader omitted requested views at {folder} | {sorted(missing)}')
-    # The nucleotide loader has already checked the complete sequence order,
-    # before the selection of 5,000. Only molecular tasks have this second
-    # cache keyed by the entire ordered list of input SMILES.
+    if data.get('domain') == 'antibody':
+        return _verify_antibody(folder, names, data, rebuild)
+    # The nucleotide loader checks all sequences before selecting 5,000.
     if data.get('domain') != 'molecular' or data.get('smiles') is None:
+        for name in names:
+            linked = folder / f'{name}.npy'
+            if linked.is_symlink() and _source(linked)[1]:
+                raise ValueError(f'Unverified sample order for earlier view at {linked}')
         return
     smiles = list(data['smiles'])
     key = hashlib.sha256('\n'.join(smiles).encode()).hexdigest()[:16]
@@ -201,18 +332,36 @@ def verify_loaded(folder, names, data, *, rebuild=False):
         linked = folder / f'{name}.npy'
         if not linked.is_symlink():
             continue
-        source = Path(os.readlink(linked))
-        if not source.is_absolute() or source.parent.parent.name != 'rep_cache':
-            raise ValueError(f'Check linked view source at {linked}')
+        source, older = _source(linked)
+        if name == 'selformer':
+            import selfies
+            from kirby.representations.molecular import _selformer_inputs
+            _selformer_inputs(smiles, selfies.encoder)
         original = 'graph_kernel_filtered' if name == 'graph_kernel' else name
         other = source.parents[2] / 'reps' / key / f'{original}.npy'
         before = _stamp(other)
-        if before is None or other.samefile(linked):
-            unavailable.append(name)
+        def rebuild_molecular(reason):
+            from find_best_hybrid_molecular import get_representations
+            return _replace_conflict(folder, source, name, smiles, lambda: get_representations(
+                smiles, name, cache=False).get(name), reason)
+
+        if before is None or other.is_symlink() or other.samefile(linked):
+            if older:
+                if not rebuild:
+                    raise ValueError(f'No independent sample order for earlier view at {linked}')
+                data['reps'][name] = rebuild_molecular('no independent ordered SMILES copy')
+            else:
+                unavailable.append(name)
             continue
         values = data['reps'][name]
-        stored = np.load(other, mmap_mode='r', allow_pickle=False)
-        check_vector(other, stored, len(smiles))
+        try:
+            stored = np.lib.format.open_memmap(other, mode='r')
+            check_vector(other, stored, len(smiles))
+        except (ValueError, EOFError, OverflowError) as exc:
+            if not rebuild:
+                raise
+            data['reps'][name] = rebuild_molecular(f'invalid ordered copy at {other} ({exc})')
+            continue
         batch = max(1, (4 * 1024 * 1024) // max(1, stored.nbytes // len(stored)))
         difference = None
         if values.shape != stored.shape:
@@ -228,7 +377,7 @@ def verify_loaded(folder, names, data, *, rebuild=False):
         if difference:
             if not rebuild:
                 raise ValueError(f'Different {difference} in {linked} and {other}')
-            data['reps'][name] = _replace_conflict(folder, source, name, smiles)
+            data['reps'][name] = rebuild_molecular(f'different {difference} in ordered copy')
             continue
         matched.append(name)
     print(f'  Ordered SMILES cache matches {len(matched)} linked view' +
@@ -239,6 +388,8 @@ def verify_loaded(folder, names, data, *, rebuild=False):
 
 def link_verified(cache, shared, names):
     """Give new runs a writable directory, preserving all of the earlier files."""
+    from experiments.papers.plan import dataset_info
+
     reps = Path(cache) / 'rep_cache'
     if reps.is_symlink():
         raise ValueError(f'Expected a new representation directory at {reps}')
@@ -257,24 +408,43 @@ def link_verified(cache, shared, names):
             continue
         if order is None:
             continue
+        domain = dataset_info(task)[0]
+        if domain == 'antibody':
+            from kirby.representations.mutation import MUTATION_REPS
+        record = folder / '_identity.json'
+        original = _stamp(record)
+        if original is None:
+            raise ValueError(f'Missing source sample order at {record}')
+        sources = {}
         for file in arrays(folder):
             if not file.is_file():
                 continue
             # Older pdv files in both caches could contain whole-dataset
-            # scaling. Reaction SMILES do not bind the component names.
-            # Build these two views from their inputs in the new run only.
-            if file.stem in ('pdv', 'onehot_components'):
+            # scaling. The original order record omits reaction components
+            # and mutation annotations. Build these views privately.
+            if (file.stem == 'pdv' or file.stem in COMPONENT_VIEWS
+                    or (domain == 'antibody' and file.stem in MUTATION_REPS)):
+                continue
+            # Only molecules and antibodies have a second array keyed by the
+            # complete ordered inputs. Verify those after loading the samples.
+            if (domain not in ('molecular', 'antibody') and file.stat().st_mtime_ns < original[3]):
+                print(f'  {file} predates the order record. Build a private copy.')
                 continue
             try:
+                before = _source_record(file)
                 check_arrays(folder, [file.stem])
+                if not before or before != _source_record(file):
+                    raise ValueError('Changed during the original build check')
             except (ValueError, OSError, EOFError, OverflowError) as exc:
                 print(f'{file} failed the view check ({exc}). Build the view in {dest}.')
                 continue
             dest.mkdir(exist_ok=True)
             (dest / file.name).symlink_to(file.absolute())
+            sources[file.name] = before
         if not dest.exists():
             continue
-        (dest / '_identity.json').write_bytes((folder / '_identity.json').read_bytes())
-        if build_order(dest) != order:
+        _write_record(dest / '_linked_views.json', json.dumps(sources, sort_keys=True).encode())
+        _write_record(dest / '_identity.json', record.read_bytes())
+        if build_order(dest) != order or _stamp(record) != original:
             raise ValueError(f'Sample order changed while linking {folder}')
     return reps

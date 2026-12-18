@@ -2584,6 +2584,31 @@ def create_molformer(smiles_list, batch_size=32, device=None):
 _SELFORMER_MODEL = None
 _SELFORMER_TOKENIZER = None
 
+
+def _selformer_inputs(smiles_list, encode):
+    """Keep the original order. A Papers view requires every conversion to succeed."""
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    encoded, failed = [], []
+    for index, smiles in enumerate(smiles_list):
+        try:
+            text = encode(smiles)
+        except Exception as exc:
+            if papers:
+                raise ValueError(
+                    f"SELFormer SELFIES conversion failed at molecule index {index}. {exc}"
+                ) from exc
+            text = None
+        if papers and (not isinstance(text, str) or not text.strip()):
+            raise ValueError(
+                f"SELFormer SELFIES conversion returned no text at molecule index {index}"
+            )
+        if text is None:
+            failed.append(index)
+            text = ""
+        encoded.append(text)
+    return encoded, failed
+
+
 def create_selformer(smiles_list, batch_size=32, device=None):
     """
     Create SELFormer embeddings (SELFIES-based molecular language model).
@@ -2616,6 +2641,8 @@ def create_selformer(smiles_list, batch_size=32, device=None):
             "selfies package required for SELFormer. Install with: pip install selfies"
         )
 
+    selfies_list, failed_indices = _selformer_inputs(smiles_list, sf.encoder)
+
     import torch
     from transformers import AutoModel, AutoTokenizer
 
@@ -2630,21 +2657,6 @@ def create_selformer(smiles_list, batch_size=32, device=None):
         _SELFORMER_MODEL = AutoModel.from_pretrained("HUBioDataLab/SELFormer")
         _SELFORMER_MODEL = _SELFORMER_MODEL.to(device).eval()
         print(f"  Loaded on {device}")
-
-    # Convert SMILES to SELFIES
-    selfies_list = []
-    failed_indices = []
-    for i, smi in enumerate(smiles_list):
-        try:
-            selfies = sf.encoder(smi)
-            if selfies is None:
-                failed_indices.append(i)
-                selfies_list.append("")  # Placeholder
-            else:
-                selfies_list.append(selfies)
-        except Exception:
-            failed_indices.append(i)
-            selfies_list.append("")  # Placeholder
 
     if failed_indices:
         print(f"  Warning: {len(failed_indices)} molecules failed SELFIES conversion")
