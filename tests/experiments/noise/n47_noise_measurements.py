@@ -126,8 +126,7 @@ from experiments.noise import noise_timing
 from experiments.noise.measurement_scores import check_inputs
 from experiments.noise.d_vs_dprime import score_d_dprime, rows_for
 
-# Without base_2. Adelaide, 2026-11-04: "okay then the cut to all". Whether
-# hybrid__general2 stays is open (PAPER_3_NOISE_EXPERIMENTS.md section 3).
+# Adelaide kept base_1 on 4 November and both distinct hybrids on 1 December.
 CONFIGURATION_SPACES = tuple(s for s in _ALL_SPACES if s != 'base_2') + RESTRICTED_INPUTS
 EXP_ID = 'n47_noise_measurements'
 RUN_ID = 'n47'
@@ -1491,11 +1490,10 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
         'c10': {
             'source': 'c10_noise_robustness; fits written as rows '
                       '(c10_score_drop, no_treatment)',
-            'design': ('per outer fold and decided model: 2 base '
-                       'representations and 2 hybrids chosen by a search on the '
-                       'fold\'s training rows (labels as delivered); each '
-                       'fitted on damaged training labels, hybrids rebuilt on '
-                       'them, scored on the held-out labels as delivered'),
+            'design': ('Each model uses the first base representation and both distinct '
+                       'hybrids from the search on the original training labels. '
+                       'Each fit rebuilds the hybrids on the damaged training labels '
+                       'and uses the original held-out labels for scoring.'),
             'records': records,
             'robustness': robustness_summary(records, condition, levels, draws,
                                              lower_is_better),
@@ -1554,8 +1552,12 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
     try:
         out['n16'] = n16._run_one_condition(data, config, _parts_dir(output_dir),
                                             dataset_name,
-                                            noise_condition=condition)
+                                            noise_condition=condition,
+                                            **({'replicates': len(draws), 'keep_checkpoint': True}
+                                               if papers else {}))
     except Exception as exc:
+        if papers:
+            raise
         out['n16'] = {'error': f'{type(exc).__name__}: {exc}'}
 
     out.update({'rows': sink.summary(), 'errors': errors,

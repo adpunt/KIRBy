@@ -18,12 +18,50 @@ TASK = 'logd'
 KEY = 'n43__gaussian'
 
 
+@pytest.mark.parametrize('key', ['n43__gaussian', 'n44__uniform', 'n45__censoring',
+                                 'n46', 'n47__gaussian'])
+def test_worker_checks_later_noise_scores_before_lock(run, monkeypatch, key):
+    step = plan.NOISE_REST_STEP
+    expected = plan.result_file(run.current.root, step, TASK, key)
+    calls = []
+    monkeypatch.setattr(worker.PapersLedger, 'read_result',
+                        lambda self, *args: calls.append(args))
+    worker.verify_search(run.current.root, TASK, step, key, None)
+    assert calls == [(expected, TASK, step, key)]
+
+
+@pytest.mark.parametrize('exp', ['n43', 'n44', 'n45', 'n47'])
+def test_accepted_group_skip_needs_only_its_unchanged_summary(tmp_path, exp):
+    task = 'ginkgo_titer'
+    directory = tmp_path / 'noise' / (exp + '_test')
+    directory.mkdir(parents=True)
+    path = directory / (task + '__grouped_shifted.json')
+    summary = dict(skipped=True, policy='condition_needs_groups', noise_condition='grouped_shifted')
+    path.write_text(json.dumps(summary))
+    files = {}
+    check_noise._record(files, path)
+    check_noise.validate_result(path, task, exp + '__grouped_shifted', [0], summary, first_files=files)
+    assert check_noise.files_current(path, files)
+    path.write_text(json.dumps(dict(summary, skipped=False)))
+    assert not check_noise.files_current(path, files)
+    files = {}
+    check_noise._record(files, path)
+    assert not check_noise.files_current(path, files)
+    other = directory / 'logd__grouped_shifted.json'
+    other.write_text(json.dumps(summary))
+    with pytest.raises(ValueError, match='unexpected skipped condition'):
+        check_noise.validate_result(other, 'logd', exp + '__grouped_shifted', [0], summary)
+
+
 def save_fits(path, ds, exp, summary, rows):
     """Build synthetic checkpoints including every model input on the requested passes."""
     units = check_noise.score_file(path, summary).with_suffix('').with_suffix('.units.jsonl')
     if exp == 'n43':
-        summary.update(feature_spaces=['hybrid'], lnl_methods=['example'], n33_models=['svm'],
-                       n40_models=['svm'], n33_swaps={}, similarity_settings=['plain'],
+        from experiments.decided_grid import decided_models
+        models = list(decided_models(ds, 'general'))
+        summary.update(feature_spaces=['hybrid'], lnl_methods=['example'], lnl_model='dnn',
+                       n33_models=[m for m in models if m != 'knn'], models_decided=models,
+                       n40_models=models, n33_swaps={}, similarity_settings=['plain'],
                        similarity_ks=[1], similarity_schemes=['example'])
     else:
         models, spaces = model_inputs(ds, summary['input_fingerprint']['noise_hybrid_roles'])
@@ -202,6 +240,14 @@ def test_invalid_n43_fit_blocks_review_with_intact_score_count(run, change):
         run.units.unlink()
     else:
         run.units.write_text(''.join(json.dumps(v) + '\n' for v in records))
+    assert _finish(run)['status'] == 'failed'
+    assert not run.current.checkpoint_ready()
+
+
+def test_failed_model_factory_blocks_n43_even_if_all_remaining_fits_finished(run):
+    summary = json.loads(run.summary.read_text())
+    summary['models_without_factory'] = ['svm']
+    run.summary.write_text(json.dumps(summary))
     assert _finish(run)['status'] == 'failed'
     assert not run.current.checkpoint_ready()
 

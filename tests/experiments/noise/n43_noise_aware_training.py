@@ -150,7 +150,7 @@ from experiments.dataset_policy import noise_groups_for
 from experiments.noise.noise_helpers import pass_configurations, paper3_layout
 from experiments.noise.similarity_space import RESTRICTED_INPUTS
 from experiments.noise.noise_helpers import (
-    sweep_conditions, conditions_for_task, noise_outer_folds, fold_spread,
+    sweep_conditions, conditions_for_task, noise_outer_folds, model_sample_count, fold_spread,
     PAPER3_CUT_CONDITIONS, without_paper3_cuts, runs_level0,
     fold_model_inputs, configuration_record, decided_levels,
     inject_condition, level_unit, draws_for, detection_scores,
@@ -891,15 +891,22 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
     narrowed = [m for m in decided if (not asked or m in asked)]
     n33_models = [] if is_clf else [m for m in narrowed if m != 'knn']
     n40_models = [] if is_clf else list(narrowed)
+    folds, n_folds = noise_outer_folds(data, config)
+    n_train = model_sample_count(folds, len(labels))
     factories = get_model_factories(sorted(set(n33_models + n40_models)),
-                                    task_type=task_type, n_samples=len(labels))
+                                    task_type=task_type, n_samples=n_train)
     no_factory = [m for m in set(n33_models + n40_models) if m not in factories]
+    if papers and (no_factory or narrowed != decided):
+        raise ValueError(f'n43 requires {decided} for {dataset_name} at {n_train} training samples, '
+                         f'received {list(factories)}')
     n33_models = [m for m in n33_models if m in factories]
     n40_models = [m for m in n40_models if m in factories]
     swaps = {k: v for k, v in n33.build_swaps(HUBER_C).items() if v in n33_models}
     swaps_not_run = {}
     if 'rf_l1' in swaps and not get_model_factories(
-            ['rf_l1'], task_type=task_type, n_samples=len(labels)):
+            ['rf_l1'], task_type=task_type, n_samples=n_train):
+        if papers:
+            raise ValueError(f'n43 has no rf_l1 for {dataset_name} at {n_train} training samples')
         swaps_not_run['rf_l1'] = (f'rf_l1 is capped at 5,000 molecules in '
                                   f'DEFAULT_MODELS and this dataset has {len(labels)}')
         swaps.pop('rf_l1')
@@ -924,7 +931,6 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                 raise
             rep_ids = None
 
-    folds, n_folds = noise_outer_folds(data, config)
     draws = tuple(int(d) for d in draws_for(condition, NOISE_DRAWS))
     # level 0 runs once, in level0_owner's file (noise_helpers.level0_rows_path)
     passes = [(lv, int(NOISE_DRAWS[0])) for lv in levels

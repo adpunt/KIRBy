@@ -149,7 +149,7 @@ from experiments.dataset_policy import noise_groups_for
 from experiments.noise.noise_helpers import pass_configurations, paper3_layout
 from experiments.noise.similarity_space import RESTRICTED_INPUTS
 from experiments.noise.noise_helpers import (
-    sweep_conditions, decided_conditions, noise_outer_folds, fold_spread,
+    sweep_conditions, decided_conditions, noise_outer_folds, model_sample_count, fold_spread,
     fold_configurations, fold_model_inputs, configuration_record,
     decided_levels, inject_condition, level_unit, draws_for,
     detection_scores, detection_is_defined, DETECTION_IS_DEFINED,
@@ -158,8 +158,12 @@ from kirby.noise_spec import GROUPED_STRATEGIES
 from kirby.utils.noise_estimation import ESTIMATOR_REGISTRY
 
 from experiments.noise import noise_cache as nc
-from experiments.noise.detector_grades import check_coverage, graded
-from experiments.noise.noise_identity import bind_scores, expected_ids, guard_summary, worker_inputs
+from experiments.noise.detector_grades import (
+    REASON_REGRESSION_ONLY, REASON_NO_FINITE, REASON_NO_SETTING, REASON_NO_LISTS,
+    REASON_NO_NEIGHBOUR_SCORES, check_coverage, check_real_inputs, graded,
+)
+from experiments.noise.noise_identity import (
+    bind_scores, expected_ids, guard_summary, save_arrays, worker_inputs)
 from experiments.noise import n07_remediation as n07
 from experiments.noise import n31_regime_and_breakeven as n31
 from experiments.noise import n32_iterative_and_dual_selection as n32
@@ -208,8 +212,6 @@ OPERATIONS = tuple(n31.OPERATIONS)
 # Operations that read the out-of-fold prediction of a regression label.
 OPERATIONS_NEEDING_P = ('rewrite', 'bayes_shrink')
 
-REASON_REGRESSION_ONLY = ('regression only: it reads a numeric residual or a '
-                          'spread (n44.REGRESSION_ONLY_DETECTORS)')
 REASON_LEVEL_0 = 'level 0: no training label moved, so there is nothing to find'
 REASON_EVERY_LABEL = ('every training label moved under this kind, so no '
                       'molecule is untouched to tell apart')
@@ -388,7 +390,7 @@ def all_scores(u, sp, lists_by_setting, *, ks=None, schemes=None,
             continue
         sc = np.asarray(sc, dtype=float)
         if not np.isfinite(sc).any():
-            reasons[det] = 'every score is nan or infinite'
+            reasons[det] = REASON_NO_FINITE
             continue
         scores[det] = sc
 
@@ -396,13 +398,12 @@ def all_scores(u, sp, lists_by_setting, *, ks=None, schemes=None,
         if want is not None and det not in want:
             continue
         if not lists_by_setting:
-            reasons[det] = 'no neighbour setting was built for this unit'
+            reasons[det] = REASON_NO_SETTING
             continue
         any_scored = False
         for sname, L in lists_by_setting.items():
             if L is None:
-                reasons[f'{det}|{sname}'] = ('the neighbour lists of this '
-                                            'setting were not built')
+                reasons[f'{det}|{sname}'] = REASON_NO_LISTS
                 continue
             for k in sx.ks_held(L, ks):
                 for sch in (schemes if reads_scheme(det) else (None,)):
@@ -422,7 +423,7 @@ def all_scores(u, sp, lists_by_setting, *, ks=None, schemes=None,
                     scores[key] = np.asarray(sc, dtype=float)
                     any_scored = True
         if not any_scored and det not in reasons:
-            reasons[det] = 'no setting and neighbour count gave a score'
+            reasons[det] = REASON_NO_NEIGHBOUR_SCORES
     return scores, flags, reasons
 
 
@@ -671,6 +672,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             k: (v or {}).get('reason') for k, v in real.items()
             if isinstance(v, dict) and v.get('skipped')}
     except Exception as exc:
+        if os.environ.get('KIRBY_PAPERS_RUN'):
+            raise
         index['real_noise_error'] = f'{type(exc).__name__}: {exc}'
         print(f"  real-noise grading failed: {index['real_noise_error']}")
     return index
@@ -680,7 +683,11 @@ def _models_for(dataset_name, task_type, n, asked=None):
     decided = [m for m in decided_models(dataset_name, 'general') if m != 'knn']
     models = [m for m in decided if m in asked] if asked else list(decided)
     factories = get_model_factories(models, task_type=task_type, n_samples=n)
-    return decided, [m for m in models if m in factories], factories
+    models = [m for m in models if m in factories]
+    if os.environ.get('KIRBY_PAPERS_RUN') and (not models or models != decided):
+        raise ValueError(f'n45 requires models {decided} for {dataset_name}, received {models} '
+                         f'for {n} training samples')
+    return decided, models, factories
 
 
 def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
@@ -704,15 +711,13 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
     has_smiles = smiles is not None and len(smiles) > 0
     n_molecules = len(set(smiles)) if has_smiles else len(labels)
 
-    decided, models, factories = _models_for(dataset_name, task_type,
-                                             len(labels), kwargs.get('models'))
     papers = bool(expected_ids(EXP_ID, dataset_name))
-    if papers and (not models or models != decided):
-        raise ValueError(f'n45 requires models {decided} for {dataset_name}, received {models}')
+    folds, n_folds = noise_outer_folds(data, config)
+    decided, models, factories = _models_for(
+        dataset_name, task_type, model_sample_count(folds, len(labels)), kwargs.get('models'))
     takes_weight = {m: bool(nc.fit_takes_sample_weight(factories[m]))
                     for m in models}
 
-    folds, n_folds = noise_outer_folds(data, config)
     settings = n07.sweep_settings(dataset_name, n_molecules, has_smiles)
     ks = n07.sweep_ks()
     schemes = n07.sweep_schemes()
@@ -1163,6 +1168,31 @@ def _injected_ranking(files):
     return {k: float(np.median(v)) for k, v in per.items()}, used
 
 
+def _saved_real_fold(done, path, models, train_idx, val_idx):
+    """A previous fold can name both models while storing scores for only one."""
+    from zipfile import BadZipFile
+
+    try:
+        meta, keys = done['meta'], done['npz_keys']
+        if (path is None or os.path.islink(path) or os.path.abspath(done['npz']) != os.path.abspath(path)
+                or meta['n_train'] != len(train_idx) or meta['n_val'] != len(val_idx)):
+            return None
+        scored = {space for space, key in keys.values()}
+        check_real_inputs(meta, models, MODEL_INPUTS, scored)
+        if sorted(scored) != meta.get('scored_inputs'):
+            return None
+        with np.load(path, allow_pickle=False) as z:
+            if set(z.files) != {'val_idx', *keys} or not np.array_equal(z['val_idx'], val_idx):
+                return None
+            values = {(space, key): z[name] for name, (space, key) in keys.items()}
+        if (len(values) != len(keys) or any(v.shape != val_idx.shape for v in values.values())
+                or {s for (s, _), v in values.items() if np.isfinite(v).any()} != set(meta['scored_inputs'])):
+            return None
+        return meta, values
+    except (AttributeError, KeyError, TypeError, ValueError, OSError, EOFError, BadZipFile):
+        return None
+
+
 def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
                    force_rerun=False, injected_files=None, detectors=None):
     """(b) database disagreement and (c) curator flags. Each row is scored in
@@ -1194,6 +1224,12 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
            + list(NEIGHBOUR_DETECTORS)}
 
     gts, report = collect_ground_truths(data, dataset_name)
+    if ids:
+        # collect_ground_truths records counts (including zero groups) for
+        # every ProviderUnavailable. An unexpected exception has empty counts.
+        for name, details in report.items():
+            if details.get('used') is False and details.get('counts') == {}:
+                raise ValueError(f"n45 real-label provider {name} failed: {details.get('reason')}")
     out['database_disagreement'] = {'providers': convert_numpy(report)}
     if not gts:
         out['database_disagreement'].update({
@@ -1205,6 +1241,8 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
     out['curator_flag'] = {}
     molecule_of_row = None
     if flag is None:
+        if ids and dataset_name == n22.DATASET:
+            raise ValueError(f'n45 {dataset_name} curator flags: {flag_note}')
         out['curator_flag'] = {'skipped': True, 'reason': flag_note}
     elif int(flag.sum()) in (0, n):
         out['curator_flag'] = {'skipped': True, 'reason': (
@@ -1229,8 +1267,9 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
     fold_groups_all = _merge_groups(n, [exclusion] + (
         [np.asarray(_codes(sg))] if sg is not None else []))
 
-    decided, models_, factories = _models_for(dataset_name, task_type, n, models)
     folds, n_folds = noise_outer_folds(data, config)
+    decided, models_, factories = _models_for(
+        dataset_name, task_type, model_sample_count(folds, n), models)
     smiles = data.get('smiles')
     has_smiles = smiles is not None and len(smiles) > 0
     n_molecules = len(set(smiles)) if has_smiles else n
@@ -1262,7 +1301,20 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
     for fold_i, train_idx, val_idx in folds:
         train_idx, val_idx = np.asarray(train_idx), np.asarray(val_idx)
         done = None if force_rerun else ckpt.get(['fold', int(fold_i)])
-        if done is not None and os.path.exists(str(done.get('npz') or '')):
+        npz = (None if output_dir is None else os.path.join(
+            str(output_dir), EXP_ID, f'{dataset_name}__{REAL_NOISE_SUFFIX}.fold{fold_i}.{fp_tag}.npz'))
+        if ids and npz and os.path.islink(npz):
+            raise ValueError(f'Linked real-label fold at {npz}')
+        if ids and done is not None:
+            restored = _saved_real_fold(done, npz, models_, train_idx, val_idx)
+            if restored is not None:
+                per_fold[str(fold_i)], values = restored
+                for (space, key), v in values.items():
+                    _put(space, key, val_idx, v)
+                del values, restored
+                print(f"  fold {fold_i}: read back from {npz}")
+                continue
+        elif done is not None and os.path.exists(str(done.get('npz') or '')):
             z = np.load(done['npz'])
             for jk, (space, key) in (done.get('npz_keys') or {}).items():
                 _put(space, key, z['val_idx'], z[jk])
@@ -1277,6 +1329,8 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
             entries, pass_reps = pass_configurations(
                 data, dataset_name, fold_i, train_idx, n_folds, labels[train_idx])
         except Exception as exc:
+            if ids:
+                raise
             meta['error'] = f'per-fold searches failed: {type(exc).__name__}: {exc}'
             per_fold[str(fold_i)] = meta
             continue
@@ -1290,12 +1344,16 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
         fold_scores = {}
         for m in models_:
             entry = entries.get(m)
+            if ids and entry is None:
+                raise ValueError(f'n45 real-label search failed on fold {fold_i} for {m}')
             try:
                 ins, unav, names = fold_model_inputs(
                     dict(data, reps=pass_reps), dataset_name, m, entry, train_idx=train_idx,
                     val_idx=val_idx, y_train=labels[train_idx],
                     factory=factories[m], metric=metric, spaces=MODEL_INPUTS)
             except Exception as exc:
+                if ids:
+                    raise
                 meta['unavailable'][m] = f'{type(exc).__name__}: {exc}'
                 continue
             meta['configurations'][m] = configuration_record(entry, names)
@@ -1321,6 +1379,8 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
                                    if sp_tr.get(k) is not None
                                    and sp_va.get(k) is not None}
                 except Exception as exc:
+                    if ids:
+                        raise
                     errors.add(f'neighbour_spaces|{m}', exc)
             for mi in MODEL_INPUTS:
                 if mi not in ins:
@@ -1351,6 +1411,9 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
                 sc, fl, why = all_scores(u, sp, lists, ks=ks, schemes=schemes,
                                          detectors=detectors,
                                          exclusion=excl_rows)
+                if ids and u_err.d:
+                    raise ValueError(f'n45 real-label detectors failed on fold {fold_i} '
+                                     f'for {space}: {u_err.d}')
                 for key, v in fl.items():
                     sc[key] = v.astype(float)
                 fold_scores[space] = {k: np.asarray(v, dtype=float)[is_val]
@@ -1362,6 +1425,11 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
                     e['count'] += v_['count']
                 print(f"    {space}: {len(sc)} detector keys scored, "
                       f"{len(why)} not")
+        if ids:
+            scored = {space for space, results in fold_scores.items()
+                      if any(np.isfinite(v).any() for v in results.values())}
+            check_real_inputs(meta, models_, MODEL_INPUTS, scored)
+            meta['scored_inputs'] = sorted(scored)
         payload, npz_keys = {'val_idx': val_idx}, {}
         j = 0
         for space, d in fold_scores.items():
@@ -1373,17 +1441,19 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
         meta = convert_numpy(meta)
         per_fold[str(fold_i)] = meta
         if output_dir is not None:
-            npz = os.path.join(str(output_dir), EXP_ID,
-                               f'{dataset_name}__{REAL_NOISE_SUFFIX}.fold'
-                               f'{fold_i}.{fp_tag}.npz')
             os.makedirs(os.path.dirname(npz), exist_ok=True)
-            np.savez_compressed(npz, **payload)
+            if ids:
+                save_arrays(npz, payload)
+            else:
+                np.savez_compressed(npz, **payload)
             ckpt.put(['fold', int(fold_i)], {'meta': meta, 'npz': npz,
                                              'npz_keys': npz_keys})
 
     out['per_fold'] = per_fold
     out['models'] = models_
     out['models_decided'] = decided
+    if ids:
+        out['model_inputs'] = list(MODEL_INPUTS)
     out['errors'] = errors.d
     out['how_a_row_was_scored'] = (
         'per outer fold, the spaces are chosen by the fold\'s searches on its '
@@ -1415,7 +1485,10 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
             for j, key in enumerate(sorted(scores[sp])):
                 pay[f's{i}_{j}'] = scores[sp][key]
                 keys[f's{i}_{j}'] = [sp, key]
-        np.savez_compressed(path, **pay)
+        if ids:
+            out['per_row_scores_sha256'] = save_arrays(path, pay)
+        else:
+            np.savez_compressed(path, **pay)
         out['per_row_scores_file'] = path
         out['per_row_scores_keys'] = keys
     out['seconds'] = round(time.time() - t_start, 1)

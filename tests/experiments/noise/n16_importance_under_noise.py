@@ -40,6 +40,10 @@ replicate):
 
 TWO ARMS, AND ALL THREE ROWS ARE REPORTED FOR BOTH.
 
+For Papers, n47 requests each model's first base representation and both
+distinct hybrids. Censoring has one draw. See PAPER_3_NOISE_EXPERIMENTS.md
+section 1 for the changes to the earlier standalone experiment below.
+
 ALIGNED 2026-10-05 (HANDOFF_EXPERIMENT_ALIGNMENT.md 2.4, chat 5). Per outer fold,
 per decided model (the dataset's two from DECISIONS.md Step 1): its 2 best base
 representations and its 2 best hybrids, both ranked by ONE search on that fold's
@@ -119,8 +123,11 @@ Usage:
     python n16_importance_under_noise.py --dataset logd --noise-condition outlier_p05
     python n16_importance_under_noise.py --dataset logd --arm base
 """
-import sys
+import hashlib
+import json
 import os
+from pathlib import Path
+import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', '..', 'src'))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
@@ -161,6 +168,8 @@ from kirby.hybrid import compute_feature_importance
 # something with neighbours or distances; checked in this file 2026-10-05).
 from experiments.noise import noise_cache as nc
 from experiments.noise import _sim_axis_n15_n22 as sx
+from experiments.noise.importance_results import PAPERS_RESULT_SCHEMA
+from experiments.noise.noise_identity import archive_sha256, save_arrays
 
 # The name the checkpoint and the result directory are filed under.
 EXP_FULL_NAME = 'n16_importance_under_noise'
@@ -349,10 +358,20 @@ def _score_one(X, y, method, seed, dataset=None):
     """
     t0 = time.time()
 
+    def _checked(v):
+        if v.shape[0] != X.shape[1]:
+            raise ValueError(
+                f"{method} returned {v.shape[0]} scores for {X.shape[1]} features")
+        if not np.all(np.isfinite(v)):
+            raise ValueError(f"{method} returned non-finite scores")
+        return v
+
     def _compute():
         out = compute_feature_importance({'x': X}, y, method=method,
                                          random_state=seed)
-        return np.asarray(out['x'], dtype=float).ravel()
+        v = np.asarray(out['x'], dtype=float).ravel()
+        # Do not cache a failed fit and replay the failure on every retry.
+        return _checked(v) if os.environ.get('KIRBY_PAPERS_RUN') else v
     if dataset is None:
         v = _compute()
     else:
@@ -360,12 +379,7 @@ def _score_one(X, y, method, seed, dataset=None):
             dataset, 'importance',
             {'X': nc.array_hash(X), 'y': nc.array_hash(y),
              'method': str(method), 'seed': int(seed)}, _compute))
-    if v.shape[0] != X.shape[1]:
-        raise ValueError(
-            f"{method} returned {v.shape[0]} scores for {X.shape[1]} features")
-    if not np.all(np.isfinite(v)):
-        raise ValueError(f"{method} returned non-finite scores")
-    return v, time.time() - t0
+    return _checked(v), time.time() - t0
 
 
 def _prescreen_width(X, cap=2000):
@@ -492,6 +506,39 @@ def _turnover(a, b, k):
     return out
 
 
+def _papers_rank_stats(a, b, top_k):
+    """Keep f30's tie and constant conventions without testing significance."""
+    from scipy.stats import weightedtau
+    from experiments.similarity.similarity_helpers import rank_correlation
+
+    out = {}
+    for name, mask in (('all', np.ones(a.size, dtype=bool)),
+                       ('either_scored', (a != 0) | (b != 0)),
+                       ('both_scored', (a != 0) & (b != 0))):
+        x, y = a[mask], b[mask]
+        if name != 'all':
+            out['n_' + name] = len(x)
+        rho = tau = float('nan')
+        if len(x) >= 3:
+            if (not (np.isnan(x).any() or np.isnan(y).any())
+                    and x.min() != x.max() and y.min() != y.max()):
+                rho = rank_correlation(x, y)
+                # Giving each pair the same weight gives ordinary tau-b.
+                # SciPy counts discordances by mergesort in O(n log n).
+                tau = float(weightedtau(x, y, rank=False, weigher=lambda _: 1.)[0])
+            if name != 'both_scored':
+                # f30 reports zero for constant inputs with at least 3 entries.
+                rho = 0. if np.isnan(rho) else rho
+                tau = 0. if np.isnan(tau) else tau
+        out['spearman_' + name], out['kendall_' + name] = rho, tau
+    k = int(min(top_k, len(a)))
+    sa = set(np.argsort(a)[-k:].tolist())
+    sb = set(np.argsort(b)[-k:].tolist())
+    out['topk_overlap'] = float(len(sa & sb) / k) if k else float('nan')
+    out['topk'] = k
+    return out
+
+
 def _rank_stats(a, b, top_k):
     """Feature-rank agreement between two importance vectors over the same features.
 
@@ -502,9 +549,11 @@ def _rank_stats(a, b, top_k):
     'spearman_both_scored' / 'kendall_both_scored', nan under 3 features. The
     two set sizes are reported beside them.
     """
-    from scipy.stats import spearmanr, kendalltau
     a = np.asarray(a, dtype=float)
     b = np.asarray(b, dtype=float)
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        return _papers_rank_stats(a, b, top_k)
+    from scipy.stats import spearmanr, kendalltau
     s = _pair_stats(a, b, top_k)
     out = {'spearman_all': s['spearman_all'], 'kendall_all': s['kendall_all'],
            'spearman_either_scored': s['spearman_both_scored'],
@@ -597,15 +646,15 @@ def _old_schema_conditions(kwargs, default, output_dir, dataset_name):
                 prev = json.load(fh)
         except (ValueError, OSError):
             continue
-        if prev.get('result_schema') != RESULT_SCHEMA:
+        if prev.get('result_schema') != (PAPERS_RESULT_SCHEMA if os.environ.get('KIRBY_PAPERS_RUN')
+                                         else RESULT_SCHEMA):
             stale.append(c)
     return stale
 
 
 def _select_fold(data, dataset_name, fold_i, train_idx, n_folds):
-    """{model: entry} for one outer fold: each decided model's 2 base
-    representations and 2 hybrid recipes, from one search on this fold's
-    training rows with clean labels (_shared.fold_standard_selection).
+    """Each model's first base view (both for standalone n16) and two
+    distinct hybrid recipes from the clean training rows of this fold.
 
     Called with the same arguments noise_helpers.fold_configurations hands it
     (through fold_neighbour_space_recipes), so the stored per-fold general
@@ -614,50 +663,56 @@ def _select_fold(data, dataset_name, fold_i, train_idx, n_folds):
     similarity search, whose hybrids are neighbour spaces only and n16 measures
     nothing with neighbours (2026-10-05).
 
-    entry = {'base': [2 names], 'base_scores': {name: training-row score},
+    entry = {'base': [view names], 'base_scores': {name: training-row score},
              'hybrids': [top_hybrids entries], 'recipes': {'hybrid': (Blueprint,
              aug condition), 'hybrid__general2': (...)}, 'unavailable': {space:
              why}, 'hybrids_skipped_identical_features': [...]}; None for a model
              whose search failed.
     """
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
     sel = fold_standard_selection(
         data['reps'], np.asarray(data['labels']), data.get('groups'),
         train_idx=np.asarray(train_idx), fold_i=int(fold_i),
         n_outer_folds=int(n_folds), dataset_name=dataset_name,
         augmentations=data.get('augmentations'),
         task_type=data.get('task_type') or 'auto', seed=42,
-        label_noise=None, verbose=False, condition_suffix=None)
+        label_noise=None, verbose=False, condition_suffix=None,
+        **({'n_base': 1, 'require_complete_search': True} if papers else {}))
     out = {}
     for m, s_m in sel.items():
         if s_m is None:
             out[m] = None
             continue
+        bases = list(s_m['base'][:1] if papers else s_m['base'])
         recipes, unavailable = {}, {}
         for space, i in (('hybrid', 0), ('hybrid__general2', 1)):
             if len(s_m['hybrids']) > i:
                 h = s_m['hybrids'][i]
+                if papers and (h.get('signature_error') or h.get('blueprint') is None):
+                    why = h.get('signature_error') or 'missing recipe'
+                    raise ValueError(f'n16 fold {fold_i} {m} {space}: {why}')
                 recipes[space] = (h['blueprint'], h.get('aug_condition', 'none'))
             else:
                 unavailable[space] = (f'the per-fold general search gave this '
                                       f'model fewer than {i + 1} hybrids with '
                                       f'distinct features')
-        for i, sp in enumerate(('base_1', 'base_2')):
-            if len(s_m['base']) <= i:
+        for i, sp in enumerate(('base_1',) if papers else ('base_1', 'base_2')):
+            if len(bases) <= i:
                 unavailable[sp] = (
                     (s_m.get('base_detail') or {}).get('shortfall_reason')
                     or f'the per-fold search scored fewer than {i + 1} '
                        f'representations for this model')
         out[m] = {
-            'base': list(s_m['base']),
+            'base': bases,
             'base_scores': {e['rep']: e.get('score') for e in
-                            (s_m.get('base_detail') or {}).get('selected', [])},
+                            (s_m.get('base_detail') or {}).get('selected', [])
+                            if not papers or e['rep'] in bases},
             'hybrids': s_m['hybrids'],
             'hybrids_skipped_identical_features':
                 s_m.get('hybrids_skipped_identical_features', []),
             'recipes': recipes,
             'unavailable': unavailable,
-            'fit_configurations': (list(s_m['base'])
-                                   + [h['label'] for h in s_m['hybrids']]),
+            'fit_configurations': bases + [h['label'] for h in s_m['hybrids']],
         }
     return out
 
@@ -667,11 +722,44 @@ def _select_fold(data, dataset_name, fold_i, train_idx, n_folds):
 HYBRID_SLOTS = (('hybrid', 'hybrid1'), ('hybrid__general2', 'hybrid2'))
 
 
+def _vector_path(output_dir, dataset, condition, draw):
+    return Path(output_dir) / EXP_FULL_NAME / f'{dataset}__{condition}__r{draw}__vectors.npz'
+
+
+def _snapshot_hash(signature, done, state):
+    """Bind completed folds to their scores, in-progress vectors and completed files."""
+    # Hash values, independent of pickle's shared-object references or array strides.
+    content = [signature, done, state['replicate'], state['results'],
+               [(key, nc.array_hash(v)) for key, v in sorted(state.get('rep_block', {}).items())]]
+    payload = json.dumps(convert_numpy(content), sort_keys=True, default=str)
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _can_resume(ck, signature, output_dir, dataset, condition):
+    """A finished draw also needs its archived vectors outside the checkpoint."""
+    try:
+        state = ck.state
+        result = state['results']
+        if (result['errors'] or result['importance_methods_unavailable']
+                or state.get('sha256') != _snapshot_hash(signature, ck.done_units, state)):
+            return False
+        for draw in result['per_replicate']:
+            path = _vector_path(output_dir, dataset, condition, draw)
+            if (path.is_symlink() or not path.is_file()
+                    or Path(result['vector_files'][int(draw)]) != path
+                    or archive_sha256(path) != result['vector_sha256'][draw]):
+                return False
+        return True
+    except (OSError, KeyError, AttributeError, TypeError, IndexError, ValueError):
+        return False
+
+
 def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
     print("\n" + "=" * 70)
     print("EXPERIMENT N16: FEATURE IMPORTANCE ACROSS NOISE LEVELS")
     print("=" * 70)
 
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
     domain = data.get('domain', 'molecular')
     task_type = data['task_type']
     labels = np.asarray(data['labels'], dtype=float).ravel()
@@ -708,11 +796,16 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
         levels = list(decided_levels(data, dataset_name, condition))
         levels_source = 'decided'
     levels = sorted(float(lv) for lv in levels)
-    n_replicates = int(kwargs.get('replicates', N_REPLICATES))
+    from experiments.noise.noise_helpers import draws_for
+    expected_draws = len(draws_for(condition, range(N_REPLICATES))) if papers else N_REPLICATES
+    n_replicates = int(kwargs.get('replicates', expected_draws))
     arm = kwargs.get('arm', 'both')
     top_k = int(kwargs.get('top_k', TOP_K))
     imp_methods, imp_dropped = _decided_methods(
         dataset_name, kwargs.get('importance_methods'))
+    if papers and (n_replicates != expected_draws or arm != 'both' or imp_dropped
+                   or imp_methods != _decided_methods(dataset_name)[0]):
+        raise ValueError(f'n16 {dataset_name}: incomplete methods, arms or draws for {condition}')
     if imp_dropped:
         print(f"  [decided grid] {dataset_name}: importance methods "
               f"{imp_dropped} not decided for this dataset; scoring "
@@ -759,7 +852,10 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
     # Drop any scoring method that cannot run in this environment, before the sweep
     # rather than once per cell. See _usable_methods.
     _probe_X = reps[rep_order[0]]
+    requested_methods = imp_methods
     imp_methods, imp_unavailable = _usable_methods(imp_methods, _probe_X, labels)
+    if papers and (not imp_methods or imp_unavailable or imp_methods != requested_methods):
+        raise ValueError(f'n16 {dataset_name}: importance methods unavailable: {imp_unavailable}')
     if imp_unavailable:
         for m, err in imp_unavailable.items():
             print(f"  SCORING METHOD UNAVAILABLE HERE — {m}: {err}")
@@ -787,7 +883,14 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
 
     from experiments.decided_grid import decided_models
     models = [m for m in decided_models(dataset_name, 'general') if m != 'knn']
-    factories = get_model_factories(models, task_type=task_type, n_samples=n)
+    from experiments.noise.noise_helpers import model_sample_count
+    n_fit_rows = model_sample_count(folds, n)
+    factories = get_model_factories(models, task_type=task_type, n_samples=n_fit_rows)
+    if papers:
+        absent = [m for m in models if not callable(factories.get(m))]
+        if not models or absent:
+            raise ValueError(f'n16 {dataset_name}: missing admission models {absent} '
+                             f'at {n_fit_rows} training rows')
 
     print(f"  Scoring methods: {imp_methods}")
     print(f"  Condition: {condition}   levels: {levels} ({levels_source}; "
@@ -798,7 +901,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
 
     results = {
         'experiment': 'n16_importance_under_noise',
-        'result_schema': RESULT_SCHEMA,
+        'result_schema': PAPERS_RESULT_SCHEMA if papers else RESULT_SCHEMA,
         'dataset': dataset_name,
         'domain': domain,
         'n_samples': n,
@@ -810,6 +913,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                            'per-fold search is in fold_configurations'),
         'arm': arm,
         'models': models,
+        **({'n_fit_rows': n_fit_rows, 'admission_models': list(models)} if papers else {}),
         'knn_group': dataset_knn_group(data, dataset_name),
         'noise_condition': condition,
         'levels': levels,
@@ -845,7 +949,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
             'labels and held fixed at every level, which is what makes the '
             'level-to-level comparison controlled. No performance number is '
             'reported for the hybrid.'),
-        # {fold: {model: configuration_record}}, the 2 + 2 per model (R5).
+        # {fold: {model: configuration_record}}, one base per model in Papers.
         'fold_configurations': {},
         # {fold: {representation: [models that picked it]}}: the base arm.
         'fold_base_reps': {},
@@ -863,26 +967,57 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
     # killed condition resumes at the next fold. RESULT_SCHEMA and the fold
     # list are in the signature (2026-10-05), so a checkpoint from the old
     # whole-pool, one-recipe design is never resumed.
-    ck = sx.FoldCheckpoint(
-        output_dir, EXP_FULL_NAME, dataset_name,
-        sx.run_signature(data, config, {
-            'schema': RESULT_SCHEMA, 'levels': levels,
-            'replicates': n_replicates, 'arm': arm, 'top_k': top_k,
-            'methods': imp_methods, 'n_folds': n_folds, 'folds': fold_ids,
-            'models': models}),
-        condition=condition)
+    settings = {'schema': results['result_schema'], 'levels': levels,
+                'replicates': n_replicates, 'arm': arm, 'top_k': top_k,
+                'methods': imp_methods, 'n_folds': n_folds, 'folds': fold_ids,
+                'models': models}
+    if papers:
+        settings.update(condition=condition, admission_models=results['admission_models'],
+                        n_fit_rows=n_fit_rows,
+                        splits=[(int(i), nc.array_hash(tr, va)) for i, tr, va in folds])
+        if output_dir is not None:
+            for draw in range(n_replicates):
+                path = _vector_path(output_dir, dataset_name, condition, draw)
+                if path.is_symlink() or path.parent.is_symlink() or path.parent.parent.is_symlink():
+                    raise ValueError(f'n16: linked vector archive at {path}')
+    signature = sx.run_signature(data, config, settings)
+    ck = sx.FoldCheckpoint(output_dir, EXP_FULL_NAME, dataset_name, signature, condition=condition)
+    if (papers and (ck.done_units or ck.state is not None)
+            and not _can_resume(ck, signature, output_dir, dataset_name, condition)):
+        print(f"  n16: incomplete checkpoint or changed vectors at {ck.path}, rebuilding")
+        ck.done_units, ck.state = [], None
     _st0 = ck.state or {}
     if _st0:
         results = _st0['results']
+
+    def _save(unit, state):
+        if papers and ck.path:
+            state['sha256'] = _snapshot_hash(signature, ck.done_units + [unit], state)
+        ck.save(unit, state)
 
     selections = {}
 
     def _selection(fold_i, train_idx):
         if fold_i not in selections:
-            print(f"    [f{fold_i}] per-fold selection: 2 base + 2 hybrids per "
+            print(f"    [f{fold_i}] per-fold selection: {1 if papers else 2} base + 2 hybrids per "
                   f"model {models}", flush=True)
             selections[fold_i] = _select_fold(data, dataset_name, fold_i,
                                               train_idx, n_folds)
+            if papers:
+                from experiments.noise.noise_identity import unavailable_input
+                for model in models:
+                    entry = selections[fold_i].get(model)
+                    if not entry:
+                        raise ValueError(f'n16 fold {fold_i}: {model} search failed')
+                    bases = entry.get('base') or []
+                    if len(bases) != 1 or bases[0] not in reps:
+                        raise ValueError(f'n16 fold {fold_i}: missing {model} base_1')
+                    for space, _ in HYBRID_SLOTS:
+                        rec = entry['recipes'].get(space)
+                        if rec is None and unavailable_input(space, entry['unavailable'].get(space)):
+                            continue
+                        if not rec or rec[0] is None:
+                            raise ValueError(f'n16 fold {fold_i}: missing {model} {space} recipe')
         return selections[fold_i]
 
     t_start = time.time()
@@ -920,8 +1055,9 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                 continue
             sel = _selection(fold_i, train_idx)
 
-            # The result record of this fold's 8 configurations (2.4 item 11).
-            if str(fold_i) not in results['fold_configurations']:
+            # Each draw uses the same clean training selection.
+            previous = results['fold_configurations'].get(str(fold_i))
+            if papers or previous is None:
                 rec = {}
                 for m in models:
                     e = sel.get(m)
@@ -933,6 +1069,10 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                             f'{m} has no model factory at n={n} '
                             f'(get_model_factories); its hybrids are not built')
                     rec[m] = r
+                if (papers and previous is not None and
+                        json.dumps(convert_numpy(previous), sort_keys=True, default=str) !=
+                        json.dumps(convert_numpy(rec), sort_keys=True, default=str)):
+                    raise ValueError(f'n16 fold {fold_i}: selected configurations changed')
                 results['fold_configurations'][str(fold_i)] = rec
                 base_by = {}
                 for m in models:
@@ -965,6 +1105,8 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                                         train_reps[rname], y_tr, method,
                                         seed=seed, dataset=dataset_name)
                                 except Exception as exc:
+                                    if papers:
+                                        raise
                                     msg = f"{type(exc).__name__}: {exc}"
                                     print(f"    {tag} {method}/{rname} level "
                                           f"{lv:g}: {msg}")
@@ -1010,6 +1152,8 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                             if built[0] is None:
                                 msg = (built[2] if isinstance(built[2], str)
                                        else 'the hybrid build failed')
+                                if papers:
+                                    raise ValueError(f'n16 fold {fold_i} {cfg} level {lv:g}: {msg}')
                                 print(f"    hybrid {cfg} level {lv:g} fold "
                                       f"{fold_i}: {msg}")
                                 results['errors'].append(
@@ -1038,12 +1182,18 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                             # HOW THE HYBRID'S OWN FEATURES RANK, so the hybrid
                             # gets the same rows the base representations get.
                             X_h = np.asarray(X_tr_h)
+                            if papers and (X_h.ndim != 2 or X_h.shape[0] != len(train_idx)
+                                           or X_h.shape[1] == 0):
+                                raise ValueError(f'n16 fold {fold_i} {cfg} level {lv:g}: '
+                                                 f'invalid hybrid shape {X_h.shape}')
                             srcs = _hybrid_column_sources(feat_info, X_h.shape[1])
                             if srcs is None:
                                 msg = (f"could not map {X_h.shape[1]} hybrid "
                                        f"columns onto the recipe's selected "
                                        f"indices; the rank rows for this cell "
                                        f"are dropped rather than guessed")
+                                if papers:
+                                    raise ValueError(f'n16 fold {fold_i} {cfg} level {lv:g}: {msg}')
                                 print(f"    hybrid {cfg} level {lv:g} fold "
                                       f"{fold_i}: {msg}")
                                 results['errors'].append(
@@ -1064,6 +1214,8 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                                             X_h, y_tr, method, seed=seed,
                                             dataset=dataset_name)
                                     except Exception as exc:
+                                        if papers:
+                                            raise
                                         msg = f"{type(exc).__name__}: {exc}"
                                         print(f"    {tag} {cfg} {method} level "
                                               f"{lv:g}: {msg}")
@@ -1081,9 +1233,9 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                                          'n_features': int(v.size),
                                          'seconds': round(hsecs, 3)})
 
-            ck.save(f'r{replicate}f{fold_i}',
-                    {'results': results, 'replicate': replicate,
-                     'rep_block': rep_block})
+            _save(f'r{replicate}f{fold_i}',
+                  {'results': results, 'replicate': replicate,
+                   'rep_block': rep_block})
 
         results['per_replicate'][str(replicate)] = _summarise_replicate(
             rep_block, rep_order, imp_methods, levels, fold_ids, reps, top_k,
@@ -1093,7 +1245,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
         _save_vectors(rep_block, output_dir, dataset_name, condition, replicate,
                       results)
 
-        ck.save(f'r{replicate}', {'results': results, 'replicate': None})
+        _save(f'r{replicate}', {'results': results, 'replicate': None})
 
     results['seconds_total'] = round(time.time() - t_start, 1)
     results['summary'] = _summarise(results, levels, imp_methods, arm)
@@ -1105,8 +1257,10 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
         and len(fold_ids) == n_folds)
     print(f"\n  Done in {results['seconds_total']:.1f}s. "
           f"{len(results['errors'])} cells failed.")
-    # sweep_conditions writes this condition's file from the return value.
-    ck.clear()
+    # The n47 summary is written by the caller. Keep its small final snapshot
+    # so a timeout before publication can reuse all verified vector archives.
+    if not (papers and kwargs.get('keep_checkpoint')):
+        ck.clear()
     return convert_numpy(results)
 
 
@@ -1146,10 +1300,8 @@ def _save_vectors(rep_block, output_dir, dataset_name, condition, replicate, res
     """Write one draw's per-feature arrays next to the dataset's JSON."""
     if output_dir is None:
         return
-    out_dir = os.path.join(output_dir, 'n16_importance_under_noise')
-    os.makedirs(out_dir, exist_ok=True)
-    path = os.path.join(
-        out_dir, f'{dataset_name}__{condition}__r{replicate}__vectors.npz')
+    path = _vector_path(output_dir, dataset_name, condition, replicate)
+    path.parent.mkdir(parents=True, exist_ok=True)
     payload = {}
     for (a, method, rname, lv, fold_idx), v in rep_block.items():
         stem = (f'{a}__{rname}__{method}__{condition}'
@@ -1163,8 +1315,14 @@ def _save_vectors(rep_block, output_dir, dataset_name, condition, replicate, res
                                                  dtype=np.int32)
         else:
             payload[stem] = v
-    np.savez_compressed(path, **payload)
-    results.setdefault('vector_files', []).append(path)
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        if (not payload or path.is_symlink() or path.parent.is_symlink()
+                or path.parent.parent.is_symlink()):
+            raise ValueError(f'n16: missing vectors or linked archive at {path}')
+        results.setdefault('vector_sha256', {})[str(replicate)] = save_arrays(path, payload)
+    else:
+        np.savez_compressed(path, **payload)
+    results.setdefault('vector_files', []).append(str(path))
     results.setdefault('vector_keys', {})[str(replicate)] = sorted(payload)
     print(f"  [saved {path}] {len(payload)} arrays")
 

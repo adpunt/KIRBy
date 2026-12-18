@@ -46,29 +46,63 @@ def _revision(path):
     return [info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
 
 
-def _record(files, path, *, reduced=False):
+def _record(files, path, *, reduced=False, relative_to=None):
     if files is None:
         return
     revision = _revision(path)
-    if files.setdefault(path.name, revision) != revision:
+    name = path.name if relative_to is None else str(path.relative_to(relative_to))
+    if files.setdefault(name, revision) != revision:
         raise ValueError(f'{path} changed during verification')
     if reduced:
         from experiments.noise.noise_identity import _marker
         _record(files, _marker(path))
 
 
+def _group_skip(dataset, condition, summary):
+    from experiments.papers.plan import CHECKPOINT
+    return (dataset not in CHECKPOINT and condition in ('grouped_flip', 'grouped_shifted')
+            and summary.get('dataset', dataset) == dataset and summary.get('skipped') is True
+            and summary.get('policy') == 'condition_needs_groups'
+            and summary.get('noise_condition') == condition)
+
+
 def files_current(path, files):
     """Check the exact files verified at completion without rereading the scores."""
     if not isinstance(files, dict) or path.name not in files:
         return False
+    if len(files) == 1 and path.stem.endswith(('__grouped_flip', '__grouped_shifted')):
+        # A missing scaffold grouping has only a summary. No fits or vectors
+        # were requested for this condition.
+        try:
+            dataset, condition = path.stem.rsplit('__', 1)
+            return (_revision(path) == files[path.name]
+                    and _group_skip(dataset, condition, json.loads(path.read_text()))
+                    and _revision(path) == files[path.name])
+        except (OSError, ValueError, TypeError, AttributeError):
+            return False
     if (path.parent.name.startswith(('n43_', 'n44_', 'n45_'))
             and path.parent.parent.name == 'noise'
             and not any(name.startswith(path.stem + '__') and name.endswith('.units.jsonl')
                         for name in files if isinstance(name, str))):
         return False
     try:
-        return all(path.with_name(name).name == name and _revision(path.with_name(name)) == saved
-                   for name, saved in files.items())
+        # n16 stores its vectors below the n47 summaries. No other result
+        # points outside its own directory. Reject older incomplete evidence.
+        nested = {key for key in files if Path(key).name != key}
+        if path.parent.name.startswith('n47_') and not path.stem.endswith('__labels_as_delivered'):
+            from experiments.noise.importance_results import archives
+            dataset, condition = path.stem.rsplit('__', 1)
+            expected = archives(path, dataset, condition, 1 if condition == 'censoring' else 3)
+            if nested != {str(p.relative_to(path.parent)) for p in expected}:
+                return False
+        elif nested:
+            return False
+        for name, saved in files.items():
+            entry = path.parent / name
+            if (name in nested and (entry.parent.is_symlink() or entry.parent.parent.is_symlink())
+                    or _revision(entry) != saved):
+                return False
+        return True
     except (OSError, ValueError, TypeError):
         return False
 
@@ -346,9 +380,7 @@ def validate_result(path, dataset, unit_key, expected_folds, summary, *, options
     require(path.stem == stem, 'wrong prediction task or condition')
     require(summary.get('dataset', dataset) == dataset, 'wrong prediction task')
     if summary.get('skipped') and summary.get('policy') == 'condition_needs_groups':
-        from experiments.papers.plan import CHECKPOINT
-        require(dataset not in CHECKPOINT and condition in ('grouped_flip', 'grouped_shifted')
-                and summary.get('noise_condition') == condition, 'unexpected skipped condition')
+        require(_group_skip(dataset, condition, summary), 'unexpected skipped condition')
         return
     require(str(summary.get('result_layout')).endswith(LAYOUT_SUFFIX), 'old noise result')
     require(not summary.get('skipped') and summary.get('result_status') == 'ok',
@@ -450,9 +482,11 @@ def validate_result(path, dataset, unit_key, expected_folds, summary, *, options
                         and path.with_name(f'{dataset}__real_noise_per_row.npz').is_file(),
                         'incomplete real-noise detector grades')
                 if reduced_search_ids is not None:
+                    from experiments.noise.detector_grades import check_real_scores
                     delivered = path.with_name(f'{dataset}__real_noise_per_row.npz')
                     _record(first_files, delivered, reduced=True)
                     check_ids(delivered, reduced_search_ids, inputs=inputs)
+                    check_real_scores(real, delivered, models, spaces, folds)
         if condition in ('outlier_p05', 'outlier_only_p05', 'shift_only_p10', 'censoring'):
             require(score_count(summary) > 0, 'missing flags of known content')
         if not score_count(summary):
@@ -466,6 +500,12 @@ def validate_result(path, dataset, unit_key, expected_folds, summary, *, options
                 'inconsistent training labels, groups or split count')
         validate_result(part, dataset, 'n47__labels_as_delivered', folds, detail, options=options,
                         reduced_search_ids=reduced_search_ids, first_files=first_files)
+    if exp == 'n47' and condition != 'labels_as_delivered' and reduced_search_ids is not None:
+        from experiments.noise.importance_results import archives, validate_importance
+        vectors = archives(path, dataset, condition, summary['draws_per_nonzero_level'])
+        for vector in vectors:
+            _record(first_files, vector, relative_to=path.parent)
+        validate_importance(summary, dataset, condition, folds, vectors)
     scores = score_file(path, summary)
     require(score_count(summary) > 0 and scores.is_file() and scores.stat().st_size,
             'missing held-out scores')

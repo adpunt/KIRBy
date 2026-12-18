@@ -12,6 +12,34 @@ def key_digest(key):
     return hashlib.sha256(json.dumps(key, separators=(',', ':')).encode()).hexdigest()
 
 
+def archive_sha256(path):
+    digest = hashlib.sha256()
+    with Path(path).open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def save_arrays(path, arrays):
+    """Publish all arrays together, keeping the last complete file on interruption."""
+    import tempfile
+    import numpy as np
+    path = Path(path)
+    if path.is_symlink() or path.parent.is_symlink() or not arrays:
+        raise ValueError(f'Linked or empty noise score archive at {path}')
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        temp = Path(stream.name)
+        try:
+            np.savez_compressed(stream, **arrays)
+            stream.flush()
+            os.fsync(stream.fileno())
+            digest = archive_sha256(temp)
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+    return digest
+
+
 def model_inputs(dataset, roles):
     """The general models and requested input spaces in n45, n46 and n47."""
     from experiments.decided_grid import decided_models

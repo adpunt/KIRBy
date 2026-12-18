@@ -1,7 +1,68 @@
-"""Completion of injected n45 grades, including conditions with no oracle fits."""
+"""Verify injected and real-label n45 grades, including conditions without oracle fits."""
 from pathlib import Path
+from zipfile import BadZipFile, ZipFile
 
-from experiments.noise.noise_identity import unavailable_input
+from experiments.noise.noise_identity import archive_sha256, unavailable_input
+
+
+REASON_REGRESSION_ONLY = ('regression only: it reads a numeric residual or a '
+                          'spread (n44.REGRESSION_ONLY_DETECTORS)')
+REASON_NO_FINITE = 'every score is nan or infinite'
+REASON_NO_SETTING = 'no neighbour setting was built for this unit'
+REASON_NO_LISTS = 'the neighbour lists of this setting were not built'
+REASON_NO_NEIGHBOUR_SCORES = 'no setting and neighbour count gave a score'
+
+
+def check_real_inputs(meta, models, inputs, scored):
+    """Require held-out scores for each built input of every requested model."""
+    if (meta.get('error') or set(meta['configurations']) != set(models)
+            or any(meta['configurations'][m].get('available') is False for m in models)):
+        raise ValueError('n45 missing a real-label model configuration')
+    expected = {f'{mi}@{m}' for mi in inputs for m in models}
+    if not scored or scored - expected or set(meta['not_scored']) != scored:
+        raise ValueError('n45 incomplete real-label scores')
+    # n07 returns None on a failed fit. Both this case and a caught exception
+    # can be recorded beside valid scores from other detectors in an old fold.
+    for space, reasons in meta['not_scored'].items():
+        for key, why in reasons.items():
+            if why not in (REASON_REGRESSION_ONLY, REASON_NO_FINITE, REASON_NO_SETTING,
+                           REASON_NO_LISTS, REASON_NO_NEIGHBOUR_SCORES):
+                raise ValueError(f'n45 real detector {key} failed for {space}: {why}')
+    for space in expected - scored:
+        reason = meta['unavailable'].get(space)
+        if not unavailable_input(space.split('@')[0], reason):
+            raise ValueError(f'n45 missing real-label scores for {space}: {reason}')
+
+
+def check_real_scores(summary, path, models, inputs, folds):
+    """Verify the original-label detector inputs and the matching saved arrays."""
+    try:
+        if (summary.get('errors') or summary['models'] != models or summary['models_decided'] != models
+                or sorted(summary['model_inputs']) != sorted(inputs)
+                or set(summary['per_fold']) != set(map(str, folds))
+                or path.is_symlink() or path.name != Path(summary['per_row_scores_file']).name
+                or archive_sha256(path) != summary['per_row_scores_sha256']):
+            raise ValueError('n45 incomplete real-label models or changed detector scores')
+        used = set()
+        for meta in summary['per_fold'].values():
+            scored = set(meta['scored_inputs'])
+            if (sorted(scored) != meta['scored_inputs'] or min(meta['n_train'], meta['n_val']) < 1
+                    or meta['n_train'] + meta['n_val'] != summary['n_samples']):
+                raise ValueError('n45 inconsistent real-label training or held-out samples')
+            check_real_inputs(meta, models, inputs, scored)
+            used.update(scored)
+        keys = summary['per_row_scores_keys']
+        pairs = {(name, method) for name, method in keys.values()}
+        if len(pairs) != len(keys) or used != {name for name, _ in pairs}:
+            raise ValueError('n45 inconsistent real-label model inputs')
+        with ZipFile(path) as archive:
+            names = {f'{k}.npy' for k in keys} | {'labels.npy', 'exclusion_group.npy'}
+            if 'curator_flag.npy' in archive.namelist():
+                names.update({'curator_flag.npy', 'molecule_id.npy'})
+            if sorted(names) != sorted(archive.namelist()):
+                raise ValueError('n45 missing or unexpected saved detector scores')
+    except (AttributeError, TypeError, KeyError, IndexError, OSError, BadZipFile) as exc:
+        raise ValueError(f'n45 unreadable real-label scores at {path}: {exc}') from exc
 
 
 def graded(value):

@@ -45,8 +45,7 @@ from experiments.papers.ledger import (PapersLedger, resolve_run,   # noqa: E402
 
 def verify_search(run_root, name, step, unit, log):
     """Check large outputs before the worker takes the shared ledger lock."""
-    if (PapersLedger.first_noise(step, unit)
-            or (step == P.NOISE_REST_STEP and unit.startswith('n44_variant_cleanups__'))):
+    if PapersLedger.first_noise(step, unit) or step == P.NOISE_REST_STEP:
         current = PapersLedger(run_root)
         current.load()
         current.read_result(P.result_file(current.root, step, name, unit), name, step, unit)

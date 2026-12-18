@@ -149,7 +149,7 @@ from experiments.noise.noise_identity import expected_ids, unavailable_input
 from experiments.noise.saved_fits import cleanup_search_problem, finished_cleanup_fit
 from experiments.noise.similarity_space import RESTRICTED_INPUTS
 from experiments.noise.noise_helpers import (
-    sweep_conditions, conditions_for_task, noise_outer_folds, fold_spread,
+    sweep_conditions, conditions_for_task, noise_outer_folds, model_sample_count, fold_spread,
     fold_configurations, fold_model_inputs, configuration_record,
     decided_levels, inject_condition, dataset_knn_group, level_unit,
     draws_for, detection_scores, DETECTION_IS_DEFINED,
@@ -1201,20 +1201,21 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
     decided = [m for m in decided_models(dataset_name, 'general') if m != 'knn']
     asked = kwargs.get('models')
     models = [m for m in decided if m in asked] if asked else list(decided)
-    factories = get_model_factories(models, task_type=task_type,
-                                    n_samples=len(labels))
-    models = [m for m in models if m in factories]
-    papers = bool(expected_ids(EXP_ID, dataset_name))
-    if papers and (not models or models != decided):
-        raise ValueError(f'n44 requires models {decided} for {dataset_name}, received {models}')
-    takes_weight = {m: bool(nc.fit_takes_sample_weight(factories[m]))
-                    for m in models}
-
     folds, n_folds = noise_outer_folds(data, config)
     if cutoff is not None:
         folds = [f for f in folds if f[0] == cutoff['fold']]
         if len(folds) != 1:
             raise ValueError('Requested cutoff fold conflicts with KIRBY_NOISE_ONLY_FOLDS')
+    n_train = model_sample_count(folds, len(labels))
+    factories = get_model_factories(models, task_type=task_type, n_samples=n_train)
+    models = [m for m in models if m in factories]
+    papers = bool(expected_ids(EXP_ID, dataset_name))
+    if papers and (not models or models != decided):
+        raise ValueError(f'n44 requires models {decided} for {dataset_name} at '
+                         f'{n_train} training samples, received {models}')
+    takes_weight = {m: bool(nc.fit_takes_sample_weight(factories[m]))
+                    for m in models}
+
     settings = n07.sweep_settings(dataset_name, n_molecules, has_smiles)
     ks = n07.sweep_ks()
     schemes = n07.sweep_schemes()

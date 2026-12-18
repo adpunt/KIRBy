@@ -32,6 +32,8 @@ def measurements(tmp_path, monkeypatch):
     assert set(models) == {'svm', 'dnn'}
     monkeypatch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
     monkeypatch.setenv('KIRBY_PAPER3', '1')
+    monkeypatch.setenv('KIRBY_SEARCH_SPACE', 'full')
+    monkeypatch.setenv('KIRBY_SEARCH_AUG', 'none')
     monkeypatch.setenv('KIRBY_NOISE_PROMOTE', 'n47')
     monkeypatch.setenv('KIRBY_NOISE_ONLY_FOLDS', '0')
     monkeypatch.setenv('KIRBY_NOISE_HYBRID_ROLES', json.dumps(roles))
@@ -49,11 +51,14 @@ def measurements(tmp_path, monkeypatch):
     matrix = np.column_stack((np.sin(index * .02), np.cos(index * .07)))
     labels = matrix[:, 0] + .2 * matrix[:, 1]
     data = dict(dataset_name=ds, domain='molecular', task_type='regression',
-                labels=labels, groups=groups, reps={'mhg_gnn': matrix})
+                labels=labels, groups=groups, reps={'mhg_gnn': matrix, 'ecfp4': matrix[:, ::-1]})
     config = dict(n_splits=5)
     state = SimpleNamespace(calls=[], interrupt=None, models=models, spaces=spaces,
                             omit=None, ids=ids, directory=tmp_path / n47.EXP_ID)
-    entries = {m: dict(base=['mhg_gnn'], recipes={slot: (slot, 'none') for slot in c10.HYBRID_SLOTS})
+    entries = {m: dict(base=['mhg_gnn'], base_detail=dict(selected=[dict(rep='mhg_gnn', score=.5)]),
+                       hybrids=[dict(label=f'{m}_{slot}', blueprint=slot, score_mean=.45)
+                                for slot in c10.HYBRID_SLOTS],
+                       recipes={slot: (slot, 'none') for slot in c10.HYBRID_SLOTS})
                for m in models}
 
     def inputs(data, dataset, model, entry, *, train_idx, val_idx, spaces, **kwargs):
@@ -71,8 +76,11 @@ def measurements(tmp_path, monkeypatch):
         return .7 * X_va[:, 0] + np.mean(y_tr) + .01 * models.index(model)
 
     def synthetic_noise(y, spec, *, train_idx, **kwargs):
-        assert spec.strategy == 'gaussian'
         original = y[train_idx]
+        if spec.strategy == 'censoring':
+            censored = np.minimum(original, np.quantile(original, .75))
+            return censored, censored != original, {}
+        assert spec.strategy == 'gaussian'
         draws = np.random.default_rng(spec.noise_seed).normal(size=len(y))
         changed = original + draws[train_idx] * spec.target_effective_noise * np.std(original)
         return changed, changed != original, {}
@@ -89,7 +97,27 @@ def measurements(tmp_path, monkeypatch):
     monkeypatch.setattr(n47.nc, 'cached_oof_predict', lambda ds, x, y, g, **kw: .75 * x[:, 0])
     monkeypatch.setattr(n47.nc, 'cached_scaled', lambda ds, x, tr, va: (x[tr], x[va]))
     monkeypatch.setattr(n47, 'n14_labels_and_repeats', lambda *a: dict(n_samples=len(labels)))
-    monkeypatch.setattr(n16, '_run_one_condition', lambda *a, **kw: dict(folds_run=[0]))
+    def hybrid(dataset, train, val, y, slot, *args):
+        name = 'mhg_gnn' if slot == 'hybrid' else 'ecfp4'
+        return train[name], val[name], {name: dict(selected_indices=np.arange(2))}
+
+    def importance(reps, labels, **kw):
+        return {'x': np.arange(1, reps['x'].shape[1] + 1, dtype=float)}
+
+    def inject(data, dataset, condition, level, draw, *, train_idx, **kw):
+        original = labels[train_idx]
+        if condition == 'censoring':
+            changed = np.minimum(original, np.quantile(original, 1. - level))
+        else:
+            changed = original + level * np.random.default_rng(draw).normal(size=len(train_idx))
+        return changed, changed != original, {}
+
+    monkeypatch.setattr(n16, 'fold_standard_selection', lambda *a, **kw: entries)
+    monkeypatch.setattr(n16, '_build_hybrid', hybrid)
+    monkeypatch.setattr(n16, 'compute_feature_importance', importance)
+    monkeypatch.setattr(n16, 'inject_condition', inject)
+    monkeypatch.setattr(n16, 'noise_groups_for', n47.noise_groups_for)
+    monkeypatch.setattr(n16.nc, 'cached', lambda dataset, kind, key, fn: fn())
     monkeypatch.setattr(c10, 'recipe_movement_fold', lambda *a, **kw: ([], {}))
     monkeypatch.setattr(n37, 'neighbour_table', lambda *a: (None, None))
     monkeypatch.setattr(n37, 'gamma_from_neighbours', lambda *a: dict(intercept=.012345678, negative=False))
@@ -223,6 +251,54 @@ def test_saved_fits_recover_after_interruption_and_loss_of_a_completed_score(mea
 def _snapshot(rows):
     # Measurement rows contain NaN for a treatment which does not apply.
     return {key: json.dumps(row, sort_keys=True) for key, row in rows.items()}
+
+
+def test_timeout_before_summary_reuses_verified_importance(measurements, monkeypatch):
+    state = measurements
+    with monkeypatch.context() as scoped:
+        def stop(*args, **kwargs):
+            raise InterruptedWrite()
+        scoped.setattr(n47, 'save_experiment_results', stop)
+        with pytest.raises(InterruptedWrite):
+            state.run('censoring')
+
+    def no_build(*args, **kwargs):
+        raise AssertionError('already saved n16 vectors')
+
+    monkeypatch.setattr(n16, '_build_hybrid', no_build)
+    path, summary, _ = state.run('censoring')
+    assert state.check(path, summary)
+
+
+def test_missing_or_changed_vectors_block_verification_and_reuse(measurements, monkeypatch):
+    from experiments.noise import importance_results
+    state = measurements
+    path, summary, _ = state.run('censoring')
+    assert summary['draws_per_nonzero_level'] == summary['n16']['n_replicates'] == 1
+    reads = []
+    digest = importance_results.archive_sha256
+    monkeypatch.setattr(importance_results, 'archive_sha256',
+                        lambda path: reads.append(path) or digest(path))
+    files = state.check(path, summary)
+    vector, = map(Path, summary['n16']['vector_files'])
+    assert state.check(path, summary) == files
+    assert reads == [vector]
+    altered = json.loads(path.read_text())
+    altered['n16']['vector_keys']['0'].pop()
+    with pytest.raises(ValueError, match='n16 missing or unexpected vectors'):
+        state.check(path, altered)
+    relative = str(vector.relative_to(path.parent))
+    assert relative in files and check_noise.files_current(path, files)
+    assert not check_noise.files_current(path, {key: v for key, v in files.items() if key != relative})
+    vector.write_bytes(vector.read_bytes()[:-25])
+    assert not check_noise.files_current(path, files)
+    with pytest.raises(ValueError, match='n16 changed vector'):
+        state.check(path, summary)
+    assert noise_identity.reuse_problem(path, 'n47', 'logd', 'censoring', summary, state.ids)
+    _, recovered, _ = state.run('censoring')
+    state.check(path, recovered)
+    vector.unlink()
+    assert noise_identity.reuse_problem(path, 'n47', 'logd', 'censoring', recovered, state.ids)
 
 
 def test_missing_second_hybrid_needs_a_reason_for_each_affected_pass(measurements):

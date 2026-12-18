@@ -148,7 +148,7 @@ from experiments.dataset_policy import noise_groups_for
 from experiments.noise.noise_helpers import pass_configurations, paper3_layout
 from experiments.noise.similarity_space import RESTRICTED_INPUTS
 from experiments.noise.noise_helpers import (
-    sweep_conditions, decided_conditions, noise_outer_folds,
+    sweep_conditions, decided_conditions, noise_outer_folds, model_sample_count,
     fold_configurations, fold_model_inputs, configuration_record,
     decided_levels, inject_condition, dataset_knn_group, level_unit,
     draws_for, MOLECULE_MEAN_SEARCH_SUFFIX,
@@ -982,6 +982,9 @@ def _models(dataset_name, kwargs, n_samples):
     factories = get_model_factories(models, task_type='regression',
                                     n_samples=n_samples)
     models = [m for m in models if m in factories]
+    if os.environ.get('KIRBY_PAPERS_RUN') and (not models or models != decided):
+        raise ValueError(f'n46 requires models {decided} for {dataset_name} at '
+                         f'{n_samples} training samples, received {models}')
     return decided, models, factories
 
 
@@ -1179,17 +1182,18 @@ def _run_injected(data, config, output_dir, dataset_name, condition, **kwargs):
     draws = tuple(int(d) for d in draws_for(condition, NOISE_DRAWS))
     passes = [(lv, d) for lv in levels if lv != 0.0 for d in draws]
     passes += [(lv, int(NOISE_DRAWS[0])) for lv in levels if lv == 0.0]
-    decided, models, factories = _models(dataset_name, kwargs, len(labels))
+    folds, n_folds = noise_outer_folds(work, config)
+    n_train = model_sample_count(folds, len(labels))
+    decided, models, factories = _models(dataset_name, kwargs, n_train)
     takes_weight = {m: bool(nc.fit_takes_sample_weight(factories[m])) for m in models}
     swap_f = get_model_factories([s for s, p in CENSORING_SWAPS if s != 'xgboost_aft'],
-                                 task_type='regression', n_samples=len(labels))
+                                 task_type='regression', n_samples=n_train)
     smiles = work.get('smiles')
     has_smiles = smiles is not None and len(smiles) > 0
     n_mol = len(set(smiles)) if has_smiles else len(labels)
     settings = n07.sweep_settings(dataset_name, n_mol, has_smiles)
     ks = n07.sweep_ks()
     noise_groups = noise_groups_for(work)[0]
-    folds, n_folds = noise_outer_folds(work, config)
     file_cond = f'{condition}__{RESULT_LAYOUT}'
     fp = {'layout': RESULT_LAYOUT, 'input': input_fingerprint(data, config),
           'condition': condition, 'levels': list(levels), 'draws': list(draws),
@@ -1338,7 +1342,9 @@ def _run_sources(data, config, output_dir, dataset_name, **kwargs):
     groups = work.get('groups')
     n_ent, label_sd = len(y_ent), float(np.std(y_ent))
     metric = get_domain_metric(data)
-    decided, models, factories = _models(dataset_name, kwargs, n_ent)
+    folds, n_folds = noise_outer_folds(work, config)
+    n_train = model_sample_count(folds, n_ent)
+    decided, models, factories = _models(dataset_name, kwargs, n_train)
     takes_weight = {m: bool(nc.fit_takes_sample_weight(factories[m])) for m in models}
     levels = [float(x) for x in decided_levels(work, dataset_name, 'gaussian')
               if float(x) > 0]
@@ -1348,7 +1354,6 @@ def _run_sources(data, config, output_dir, dataset_name, **kwargs):
     passes = [(cd, lv, float(r), float(t), int(d))
               for cd in n39.COUNT_DISTRIBUTIONS for lv in levels
               for r in n39.RHOS for t in n39.TAU_FRACS for d in n39.NOISE_DRAWS]
-    folds, n_folds = noise_outer_folds(work, config)
     rec_mol = rec_doc = None
     if rg is not None:
         rec_mol = n29.record_to_molecule(rg)
@@ -1549,7 +1554,7 @@ def _run_repeats(data, config, output_dir, dataset_name, **kwargs):
     arm_f = {}
     try:
         arm_f.update(get_model_factories(['ngboost'], task_type='regression',
-                                         n_samples=n_mol))
+                                         n_samples=model_sample_count(folds, n_mol)))
     except Exception:
         pass
     try:
@@ -1759,10 +1764,11 @@ def _run_real_censoring(data, config, output_dir, dataset_name, **kwargs):
     print("=" * 70)
     t_start = time.time()
     metric = get_domain_metric(data)
-    decided, models, factories = _models(dataset_name, kwargs, len(labels))
+    folds, n_folds = noise_outer_folds(data, config)
+    n_train = model_sample_count(folds, len(labels))
+    decided, models, factories = _models(dataset_name, kwargs, n_train)
     takes_weight = {m: bool(nc.fit_takes_sample_weight(factories[m])) for m in models}
     groups = data.get('groups')
-    folds, n_folds = noise_outer_folds(data, config)
     fp = {'layout': RESULT_LAYOUT, 'input': input_fingerprint(data, config),
           'side': side, 'n_folds': int(n_folds), 'models': list(models),
           'model_inputs': list(MODEL_INPUTS), 'controls': bool(controls_enabled())}

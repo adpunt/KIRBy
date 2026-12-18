@@ -457,7 +457,7 @@ The cost of each choice remains unmeasured.
 
 The [noise review](tests/experiments/papers/ledger.py) requires 124 verified fold 0 units across 4 representative prediction tasks.
 The earlier worker accepted a score file missing a complete line.
-The [worker](tests/experiments/papers/worker.py) now reads every standard fold 0 score before taking the ledger lock.
+The [worker](tests/experiments/papers/worker.py) now checks the saved scores for fold 0 and folds 1 to 4 before taking the ledger lock.
 The checks cover task, metric, condition, level, repetition, model, score count and duplicate fits.
 Equal scores from different fits remain separate.
 Each prediction task needs matching labels, groups and split counts across the standard conditions.
@@ -468,8 +468,9 @@ Older units without these records need verification.
 A synthetic check stayed closed through 123 units and opened at 124 units.
 The check covered 31 units each on hERG Ki, Caco-2, QM9 HLG and LogD.
 The latest review read 18,708 synthetic scores and produced 1,004 comparisons.
-The ledger tracked 464 files.
-Removing each of 25 LogD files in turn stopped later folds.
+The ledger tracked 528 files.
+Removing each of 28 LogD files in turn stopped later folds.
+The two latest runs averaged 67 milliseconds and 79 milliseconds per check.
 No server scores entered the check.
 
 The [fit check](tests/experiments/noise/saved_fits.py) matches standard n43 and n44 scores with completed fits for each requested fold, level and repetition.
@@ -477,8 +478,14 @@ Missing scores trigger a retry of the affected fit.
 The n43 score file also records the method details needed after an interruption before the next checkpoint.
 Older scores without those details need a complete checkpoint to recover the method details.
 The Papers noise searches stop on a failed configuration.
-The isolated copy passed 343 checks with 2 tests excluded.
-The shared checkout passed 227 overlapping checks.
+The [model check](tests/experiments/noise/noise_helpers.py) uses the largest requested training fold for a model shared across folds.
+The local hERG IC50 data contain 12,008 measurements on 9,802 molecules from 5,132 scaffolds.
+Folds 0 to 2 use 9,606 training measurements each.
+Folds 3 and 4 use 9,607 training measurements each.
+No held-out molecule or scaffold also appeared in training on any fold.
+All 5 folds fit within the SVM limit of 10,000 training examples.
+The main search uses 7,841 or 7,842 training molecule means per fold.
+The classifier sweep uses different training sets.
 
 The [detector check](tests/experiments/noise/detector_grades.py) requires a grade or a documented unavailable input per model, fold, level and repetition.
 Some conditions have no oracle fits.
@@ -488,6 +495,17 @@ The [measurement check](tests/experiments/noise/measurement_scores.py) compares 
 The companion files need the same original labels, groups and split count as the main experiment.
 The synthetic LogD checks used the actual n46 and n47 writers with simulated fits.
 Interruptions before publication and later losses of complete scores both recovered without duplicates.
+
+The [feature importance check](tests/experiments/noise/importance_results.py) matches n16 against the clean inputs in n47 for each model and fold.
+The [noise grid](PAPER_3_NOISE_EXPERIMENTS.md) uses the best single view and up to 2 distinct hybrids per model.
+The previous n16 worker also used the second single view.
+Censoring has 1 repetition.
+The other injected conditions have 3 repetitions each.
+Each repetition needs the recorded vectors and the matching file contents.
+An interruption before saving the n47 summary leaves the completed n16 comparisons available for recovery.
+The synthetic checks verified recovery from the saved vectors and detected a changed file.
+The isolated copy passed 394 checks with 2 tests excluded.
+The shared checkout passed 278 noise checks.
 
 The [variant cleanups](PAPER_3_NOISE_EXPERIMENTS.md) have a separate prerequisite.
 Every standard cleanup on the 4 representative tasks must pass on fold 0 with the current reduced search.

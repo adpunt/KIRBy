@@ -2436,6 +2436,17 @@ def noise_n_folds(config):
     return n
 
 
+def model_sample_count(folds, total):
+    """Apply model limits to training samples on the folds requested by Papers.
+
+    A job shares its model list across those folds. Keep independent
+    experiments on their original size checks.
+    """
+    if not os.environ.get('KIRBY_PAPERS_RUN'):
+        return total
+    return max((len(train) for _, train, _ in folds), default=total)
+
+
 def noise_outer_folds(data, config, seed=42):
     """[(fold number, train_idx, val_idx)] and the fold count.
 

@@ -58,6 +58,15 @@ def _fingerprint(exp, summary):
 def _check_passes(dataset, exp, summary, complete):
     folds, passes = summary['folds_run'], summary['passes']
     if exp == 'n43':
+        from experiments.decided_grid import decided_models
+        from experiments.dataset_policy import DATASET_REGISTRY_DATA
+        models = list(decided_models(dataset, 'general'))
+        regression = DATASET_REGISTRY_DATA[dataset].task_type == 'regression'
+        if (summary.get('models_decided') != models or summary.get('models_without_factory')
+                or summary.get('n33_swaps_not_run') or summary.get('lnl_model') != 'dnn'
+                or summary['n33_models'] != [m for m in models if regression and m != 'knn']
+                or summary['n40_models'] != (models if regression else [])):
+            raise ValueError(f'{dataset}: incomplete n43 model list')
         if complete != {(f, lv, rep) for f in folds for lv, rep in passes}:
             raise ValueError(f'{dataset}: missing or failed n43 fits')
         return
