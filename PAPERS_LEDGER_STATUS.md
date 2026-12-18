@@ -117,6 +117,10 @@ The [worker](tests/experiments/papers/resources.py) recognizes 41 of 87 distinct
 [RXNFP](https://github.com/rxn4chemistry/rxnfp/blob/master/rxnfp/transformer_fingerprints.py) and RXNMapper both use CUDA when available.
 The ARC CPU and HTC GPU counts overlap. Recheck the available builds after each submission.
 The server timing difference is unmeasured.
+Use named jobs for the first builds.
+If a GPU start is useful, reserve the selected HTC builds first and check the remaining ARC builds again.
+A pending general worker has no assigned task.
+A later named request can leave the general worker without work.
 The pair classifier kernel needs host memory.
 No held jobs have changed.
 
@@ -143,9 +147,19 @@ Start estimates leave the lock free.
 The submission checks the task list again under the lock before sending any jobs.
 Workers can still take searches during a submission.
 Workers restricted to builds wait up to 20 seconds for a submission.
-An unanswered request for a named job stops the batch after 30 seconds.
-Check the named job in both queues before retrying an unconfirmed submission.
+An unanswered submission stops the batch after 30 seconds.
+The same limit covers named view builds, general workers and smoke checks.
+The queue requires one job ID for each submission.
+An empty reply, multiple job IDs or a different cluster stops the batch and reports the number of confirmed jobs.
+Check both queues before retrying an unconfirmed submission.
+An incomplete queue listing also blocks another smoke request.
 The local checks passed 74 cases for workers and view requests and 43 cases with simulated Slurm replies.
+The submission checks passed 108 worker tests, 41 named view tests and 43 queue tests in separate runs.
+The shared working tree passed 113 tests.
+The fresh local ledger had 37 available first builds.
+Of those builds, 33 had a missing view capable of using a GPU.
+One simulated HTC request followed by 36 simulated ARC requests covered all 37 builds without duplicates.
+No jobs went to Slurm.
 The [queue check and worker](tests/experiments/papers/job_status.py) both require a matching Slurm timeout before retrying a unit still marked running.
 The worker checks the job, start time, heartbeat and attempt again under the ledger lock.
 An out-of-memory job needs a log check before another request.

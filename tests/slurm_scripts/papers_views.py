@@ -4,7 +4,6 @@ from datetime import datetime
 import os
 from pathlib import Path
 import shlex
-import subprocess
 import sys
 
 
@@ -166,12 +165,8 @@ def submit(args, queue):
                 print('Preview only. Nothing submitted.')
                 return
             for index, (cmd, env, task) in enumerate(commands):
-                try:
-                    rc, said = queue.run(cmd, env=env, timeout=30)
-                except (subprocess.TimeoutExpired, KeyboardInterrupt):
-                    noun = 'job' if sent == 1 else 'jobs'
-                    sys.exit(f'Slurm confirmed {sent} {noun}. Unconfirmed submission for {task} '
-                             f'({job_name(args.run, task)}). Check both queues before retrying.')
+                label = f'{task} ({job_name(args.run, task)})'
+                rc, said = queue.submit_worker(cmd, env=env, label=label, confirmed=sent)
                 if rc:
                     sys.exit(f'After {index} submissions Slurm rejected {task}. {said}')
                 sent += 1

@@ -89,6 +89,9 @@ def test_worker_claims_are_blocked_only_for_final_check_and_submission(root, mon
     def fake_submit(command, **kwargs):
         assert command[0] == 'sbatch'
         check(command[1])
+        if command[1] == '--parsable':
+            assert kwargs['timeout'] == 30
+            return 0, '81;arc'
         return 0, 'Job 81 to start at 2026-12-18T00:00:01'
 
     monkeypatch.setattr(queue_ledgers, 'my_jobs', jobs)
@@ -116,7 +119,8 @@ def test_generic_count_respects_the_cluster_of_a_live_claim(root, monkeypatch, c
     assert queue_ledgers.papers_available(root) == ([0] * expected, 0)
 
 
-def test_slow_scheduler_cannot_hide_an_unconfirmed_submission(root, monkeypatch, capsys):
+@pytest.mark.parametrize('second', ['timeout', 'empty', 'wrong_cluster'])
+def test_slow_scheduler_cannot_hide_an_unconfirmed_submission(root, monkeypatch, capsys, second):
     import subprocess
     from types import SimpleNamespace
     from experiments.papers.resources import view_reservations
@@ -132,13 +136,16 @@ def test_slow_scheduler_cannot_hide_an_unconfirmed_submission(root, monkeypatch,
         assert rc and '30 seconds' in reply
     options = SimpleNamespace(run=root, n=2, gpu=False, dry_run=False)
     tasks = [('logd', 'a'), ('caco2', 'b')]
-    commands = [(['sbatch', '--parsable', task], {}, task) for task, _ in tasks]
+    commands = [(['sbatch', '--parsable', '--clusters=arc', task], {}, task) for task, _ in tasks]
     monkeypatch.setattr(papers_views, '_checked_commands', lambda *args: (tasks, commands))
     monkeypatch.setattr(papers_views, '_requests', lambda *args, **kwargs: tasks)
 
     def slow_second_job(cmd, **kwargs):
         if cmd[-1] == 'logd':
             return SimpleNamespace(returncode=0, stdout='101;arc', stderr='')
+        if second != 'timeout':
+            reply = '' if second == 'empty' else '102;htc'
+            return SimpleNamespace(returncode=0, stdout=reply, stderr='')
         return stall(cmd, **kwargs)
 
     monkeypatch.setattr(queue_ledgers.subprocess, 'run', slow_second_job)

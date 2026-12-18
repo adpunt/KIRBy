@@ -185,13 +185,15 @@ def _queue(root, monkeypatch, *, pending=False, fail=None, before_submit=None):
     from datetime import datetime
 
     calls = []
-    def jobs():
+    def jobs(*, strict=False):
+        if fail == 'incomplete_jobs' and strict:
+            raise ValueError('Incomplete job listing')
         if pending and calls:
             name = next(arg.partition('=')[2] for arg in calls[0] if arg.startswith('--job-name='))
             return [dict(name=name, id='234', cluster='htc')]
         return []
 
-    def fake_run(cmd, *, env):
+    def fake_run(cmd, *, env, timeout=None):
         assert cmd[0] == 'sbatch'
         assert ('--exclude=htc-g011' in cmd) == ('--clusters=htc' in cmd)
         assert not any(x.startswith(('--nodelist', '-w')) for x in cmd)
@@ -206,6 +208,10 @@ def _queue(root, monkeypatch, *, pending=False, fail=None, before_submit=None):
             if before_submit:
                 before_submit()
             return 0, 'Job 1 to start at 2026-12-17T03:10:30'
+        if fail == 'unconfirmed':
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        if fail == 'empty':
+            return 0, ''
         return 0, '234;htc' if '--clusters=htc' in cmd else '234;arc'
 
     # The earliest verified wall is too short. Of the two good options, HTC
@@ -228,6 +234,60 @@ def _queue(root, monkeypatch, *, pending=False, fail=None, before_submit=None):
     args = ['smoke', '--run', str(root), '--dataset', 'logd', '--step', 'reps',
             '--unit', 'reps', '--timeout', '600']
     return queue, args, calls
+
+
+@pytest.mark.parametrize('fail', ['unconfirmed', 'empty'])
+def test_unknown_smoke_request_never_repeats(root, monkeypatch, fail):
+    queue, args, calls = _queue(root, monkeypatch, fail=fail)
+    with pytest.raises(SystemExit, match='Slurm confirmed 0 jobs.*Unconfirmed submission for kp_'):
+        queue.main([*args, '--submit'])
+    assert sum('--parsable' in cmd for cmd in calls) == 1
+
+
+def test_incomplete_queue_cannot_clear_an_existing_smoke_job(root, monkeypatch):
+    queue, args, calls = _queue(root, monkeypatch, fail='incomplete_jobs')
+    with pytest.raises(SystemExit, match='Incomplete job listing'):
+        queue.main([*args, '--submit'])
+    assert not calls
+
+
+@pytest.mark.parametrize('fail', ['timeout', 'interrupt', 'missing', 'two_ids', 'signal', 'socket'])
+def test_generic_batch_stops_on_the_first_unknown_job(tmp_path, monkeypatch, capsys, fail):
+    from datetime import datetime
+    from types import SimpleNamespace
+    import queue_ledgers as queue
+
+    attempts = []
+    monkeypatch.setattr(queue, 'REPO', tmp_path)
+    monkeypatch.setattr(queue, 'papers_run', lambda n, path: (path, [0] * n))
+    monkeypatch.setattr(queue, 'probe', lambda **kwargs: [
+        dict(cluster='arc', partition='short', wall='11:59:00', start=datetime(2026, 12, 18, 9))])
+
+    def submit(cmd, *, timeout, **kwargs):
+        assert cmd[0] == 'sbatch' and '--clusters=arc' in cmd
+        if '--test-only' in cmd:
+            return SimpleNamespace(returncode=0, stdout='Job 1 to start at 2026-12-18T09:00:20', stderr='')
+        assert '--parsable' in cmd
+        attempts.append(timeout)
+        if len(attempts) == 1:
+            return SimpleNamespace(returncode=0, stdout='101;arc', stderr='warning')
+        if fail == 'timeout':
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        if fail == 'interrupt':
+            raise KeyboardInterrupt
+        if fail == 'signal':
+            return SimpleNamespace(returncode=-9, stdout='', stderr='')
+        if fail == 'socket':
+            return SimpleNamespace(returncode=1, stdout='', stderr='Socket timed out')
+        reply = '' if fail == 'missing' else '102;arc\n103;arc'
+        return SimpleNamespace(returncode=0, stdout=reply, stderr='')
+
+    monkeypatch.setattr(queue.subprocess, 'run', submit)
+    args = SimpleNamespace(n=3, run=tmp_path / 'new', papers_only=True, long=False, dry_run=False)
+    with pytest.raises(SystemExit, match='Slurm confirmed 1 job.*Unconfirmed submission for kp'):
+        queue.cmd_submit(args)
+    assert attempts == [30, 30]
+    assert '101;arc' in capsys.readouterr().out
 
 
 def test_batch_preview_and_submit_use_verified_arc_job(root, monkeypatch, capsys):

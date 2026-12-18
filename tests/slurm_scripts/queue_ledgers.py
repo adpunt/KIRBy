@@ -70,7 +70,30 @@ def run(cmd, *, env=None, timeout=None):
         return 1, f'{cmd[0]} gave no reply within 30 seconds'
     except OSError as exc:
         return 1, str(exc)
-    return r.returncode, (r.stdout + r.stderr).strip()
+    return r.returncode, '\n'.join(part.strip() for part in (r.stdout, r.stderr) if part.strip())
+
+
+def submit_worker(cmd, *, env, label, confirmed=0):
+    """An unanswered request may already have a job. Stop the batch and never repeat the request."""
+    cluster = next(arg.split('=', 1)[1] for arg in cmd if arg.startswith('--clusters='))
+    try:
+        rc, said = run(cmd, env=env, timeout=30)
+    except subprocess.TimeoutExpired:
+        reason = 'No reply within 30 seconds.'
+    except KeyboardInterrupt:
+        reason = 'Interrupted while waiting for Slurm.'
+    else:
+        # --parsable returns a job ID with an optional cluster name. Ignore
+        # separate warning lines, but never accept an ambiguous receipt.
+        ids = re.findall(r'^([1-9]\d*)(?:;([^\s;]+))?$', said, re.MULTILINE)
+        if not rc and len(ids) == 1 and ids[0][1] in ('', cluster):
+            return rc, said
+        if rc > 0 and not ids and not re.search(r'timed out|timeout|connection reset', said, re.I):
+            return rc, said
+        reason = f'Unexpected reply {said[:240]!r}.'
+    noun = 'job' if confirmed == 1 else 'jobs'
+    sys.exit(f'Slurm confirmed {confirmed} {noun}. Unconfirmed submission for {label} on {cluster}. '
+             f'{reason} Check both queues before retrying.')
 
 
 def shape(cluster, partition, wall, cpus=CPUS, mem=MEM, *, gpu=False):
@@ -471,7 +494,11 @@ def cmd_smoke(a):
                     raise ValueError('No missing neural views for this GPU check')
         except (OSError, ValueError) as exc:
             sys.exit(f'Worker check unavailable. {exc}. Nothing submitted.')
-        for other in my_jobs():
+        try:
+            jobs = my_jobs(strict=True)
+        except ValueError as exc:
+            sys.exit(f'Cannot check existing worker jobs. {exc}. Nothing submitted.')
+        for other in jobs:
             if other['name'] == job:
                 sys.exit(f"Already queued as {other['cluster']} job {other['id']}. Nothing submitted.")
         return seconds
@@ -509,7 +536,7 @@ def cmd_smoke(a):
         return
     if ready() + overhead >= wall_seconds(wall):
         sys.exit('The required time changed. Nothing submitted.')
-    rc, said = run(['sbatch', '--parsable', *args], env=env)
+    rc, said = submit_worker(['sbatch', '--parsable', *args], env=env, label=job)
     if rc:
         sys.exit(f'Slurm rejected the worker check. {said}')
     print(f'Submitted {said} | {job}')
@@ -582,6 +609,7 @@ def cmd_submit(a):
     if not a.dry_run:
         log_dir.mkdir(parents=True, exist_ok=True)
     stagger = 0
+    confirmed = 0
     failures = 0
     for o, n in batches:
         cluster = o['cluster']
@@ -612,9 +640,11 @@ def cmd_submit(a):
             if a.dry_run:
                 print(' '.join(cmd))
                 continue
-            rc, said = run(cmd, env=env) if papers or smoke else run(cmd)
+            rc, said = submit_worker(cmd, env=env if papers or smoke else None,
+                                     label='kp' if papers else 'kl', confirmed=confirmed)
             failures += int(rc != 0)
-            print(f'submitted {said}' if rc == 0 else f"FAILED: {' '.join(cmd)}\n  {said}")
+            confirmed += int(rc == 0)
+            print(f'submitted {said}' if rc == 0 else f"FAILED: {' '.join(cmd)}\n  {said}", flush=True)
     print_closed(papers or smoke)
     if failures:
         sys.exit(f'Slurm rejected {failures} of {a.n} submissions.')
