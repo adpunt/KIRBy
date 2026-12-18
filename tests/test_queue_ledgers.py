@@ -113,7 +113,7 @@ esac
     assert 'htc stat-ecr short PD Priority 2 jobs' in out
     assert 'htc stat-cadd long R None 1 job' in out
     assert 'kp_1' not in out
-    assert out.count('takes this') == 2
+    assert out.count('takes this') == 1 and 'comparison' in out
     full, normal = fake(tmp_path, 'check', squeue=queue)
     assert 'kp_1 PD Priority account stat-ecr' in full
     assert calls == normal
@@ -179,17 +179,28 @@ def test_papers_launcher_uses_only_the_selected_cluster(tmp_path, monkeypatch, a
     assert calls[0].replace('--test-only', '--parsable') == calls[1]
 
 
-def test_submit_splits_clusters_and_names_no_dataset_or_account(tmp_path):
+def test_secondary_launcher_prefers_arc_and_reserves_htc_for_gpu_requests(tmp_path, monkeypatch):
+    monkeypatch.setenv('SLURM_CLUSTER_NAME', 'htc')
+    monkeypatch.setenv('SLURM_CLUSTERS', 'htc')
+    _, calls = fake(tmp_path, '1', '--', '-p', 'medium', papers=True)
+    assert calls and all('clusters=arc' in c for c in calls)
+    for args in (['--gres=gpu:1'], ['--gres', 'gpu:1'], ['--gpus', '1']):
+        _, calls = fake(tmp_path, '1', '--', '-p', 'medium', *args, papers=True)
+        assert calls and all('clusters=htc' in c and 'htc-g011' in c for c in calls)
+        _, calls = fake(tmp_path, '1', '--', '-p', 'medium', '--clusters=arc', *args,
+                        papers=True, expect=2)
+        assert not calls
+
+
+def test_cpu_jobs_use_arc_even_when_htc_would_start_earlier(tmp_path):
     _, calls = fake(tmp_path, 'submit', '5')
     jobs = [c for c in calls if '--test-only' not in c]
     assert len(jobs) == 5
     arc = [c for c in jobs if 'clusters=arc' in c]
     htc = [c for c in jobs if 'clusters=htc' in c]
-    assert len(arc) == 3 and len(htc) == 2
+    assert len(arc) == 5 and not htc
     # arc: short starts 24 hours sooner than the full wall, so short.
     assert all('-p short --time=11:59:00' in c for c in arc)
-    # htc: 23:59:00 starts only 1 hour sooner than the full wall, so the full wall.
-    assert all('-p medium --time=47:59:00' in c and '--exclude=htc-g011' in c for c in htc)
     assert all('htc-g011' not in c for c in arc)
     for c in jobs:
         assert '--account' not in c and '--dataset' not in c
@@ -259,7 +270,7 @@ def test_papers_only_uses_measured_starts_without_sleep(tmp_path):
         assert job.endswith(f'papers_worker.sh --run {root}')
         assert 'KW_SLEEP=0' in job and 'ledgers_worker.sh' not in job
         assert ('--begin=' not in job if not index else f'--begin=now+{10 * index}seconds' in job)
-        assert ('-p short --time=11:59:00' if index < 2 else '-p medium --time=47:59:00') in job
+        assert '--clusters=arc -p short --time=11:59:00' in job
 
 
 def test_papers_only_no_work_or_unverified_delay_submits_nothing(tmp_path):
@@ -381,7 +392,7 @@ def test_one_short_search_cannot_justify_two_short_jobs(tmp_path):
     jobs = [c for c in calls if '--test-only' not in c]
     assert len(jobs) == 3 and '3 eligible units' in out
     assert sum('--time=11:59:00' in c for c in jobs) == 1
-    assert sum('--clusters=htc -p medium --time=47:59:00' in c for c in jobs) == 2
+    assert sum('--clusters=arc -p medium --time=47:59:00' in c for c in jobs) == 2
     assert '--begin=now+20seconds' in jobs[-1]
     # A single cluster can supply distinct, measured walls.
     arc_only = FAKE_SBATCH.replace('*--test-only*)', '*clusters=htc*) exit 1 ;;\n  *--test-only*)')
@@ -548,11 +559,10 @@ def test_submit_long_uses_measured_starts_and_excludes_node_on_htc_only(tmp_path
     _, calls = fake(tmp_path, 'submit', '4', '--long')
     probes = [c for c in calls if '--test-only' in c]
     jobs = [c for c in calls if '--test-only' not in c]
-    assert len(probes) == 4 and len(jobs) == 4
+    assert len(probes) == 2 and len(jobs) == 4
     assert all('--time=47:59:00' in c for c in calls)
     assert all('-p medium ' in c for c in jobs)
-    assert sum('clusters=arc' in c for c in jobs) == 2
-    assert sum('clusters=htc' in c for c in jobs) == 2
+    assert all('clusters=arc' in c for c in jobs)
 
 
 def test_submit_refuses_unknown_capacity_or_missing_start(tmp_path):
@@ -745,14 +755,13 @@ def test_smoke_refuses_live_pointer_before_probing(tmp_path):
     assert '--timeout requires --paper3-smoke' in out and not calls
 
 
-def test_long_requires_estimate_for_each_cluster_and_can_use_long_partition(tmp_path):
+def test_no_silent_redirect_to_htc_when_arc_cannot_estimate_a_start(tmp_path):
     sbatch = FAKE_SBATCH.replace('*interactive*|*devel*)',
                                  '*clusters=arc*) exit 1 ;;\n      *interactive*|*devel*)')
     sbatch = sbatch.replace('2026-11-08', '2026-11-05')
-    _, calls = fake(tmp_path, 'submit', '3', '--long', sbatch=sbatch)
-    jobs = [c for c in calls if '--test-only' not in c]
-    assert len(jobs) == 3
-    assert all('--clusters=htc -p long --time=47:59:00' in c for c in jobs)
+    out, calls = fake(tmp_path, 'submit', '3', '--long', sbatch=sbatch, expect=1)
+    assert 'Nothing submitted' in out
+    assert calls and all('--test-only' in c and '--clusters=arc' in c for c in calls)
 
 
 def test_submission_rejection_is_reported_without_resubmitting(tmp_path):

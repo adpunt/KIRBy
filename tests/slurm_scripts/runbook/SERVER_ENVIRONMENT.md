@@ -156,10 +156,15 @@ parititon queues and logic".
   python3 tests/slurm_scripts/queue_ledgers.py submit 60 --long
   ```
 - `check` asks each cluster, with `sbatch --test-only`, when a job would start, and submits nothing.
-- `submit` splits jobs evenly between arc and htc. Among the starts within 6 hours of the earliest,
-  it takes the longest wall.
-- A ledger job is 8 CPUs and 64G. It takes any runnable work and ends by itself when nothing is
-  left, so an extra queued job costs nothing.
+- Adelaide's instruction on 18 December 2026 makes ARC the default for CPU jobs.
+  A shorter HTC estimate leaves the CPU request on ARC.
+  A missing ARC estimate stops the automatic CPU submission.
+  The queue selects the longest eligible wall within 6 hours of the earliest start.
+- A standard ledger job requests 8 CPUs and 64 GB.
+  The [view build check](RUN_BOTH_LEDGERS.md#choose-workers-for-the-first-view-builds) lists which tasks can use HTC GPUs.
+  The worker checks the Slurm allocation and PyTorch CUDA availability before claiming GPU work.
+  CPU workers keep DNN fits and retries on CPU.
+  Loading the CUDA module alone grants no GPU.
 - **She keeps queued jobs for their place in the queue.** Never propose cancelling one.
   - Old jobs with names starting `x_`, `opig_` or `pc_` are redirected by `setup.sh` into the
     ledger worker.

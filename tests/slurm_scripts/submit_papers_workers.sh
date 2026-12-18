@@ -20,7 +20,8 @@ N="${1:?usage: submit_papers_workers.sh N [worker args] -- [sbatch flags]}"; shi
 [[ "$N" =~ ^[1-9][0-9]*$ ]] || { echo "Request a positive number of jobs." >&2; exit 2; }
 WARGS=(); SFLAGS=()
 seen=0
-cluster="${SLURM_CLUSTERS:-${SLURM_CLUSTER_NAME:-}}"
+cluster=
+gpu=0
 exclude=
 pending=
 add_exclusions() {
@@ -35,7 +36,10 @@ add_exclusions() {
 }
 for x in "$@"; do
     if [ -n "$pending" ]; then
-        if [ "$pending" = cluster ]; then cluster="$x"; else add_exclusions "$x"; fi
+        if [ "$pending" = cluster ]; then cluster="$x"
+        elif [ "$pending" = gres ]; then SFLAGS+=("--gres=$x"); [[ "$x" != *gpu* ]] || gpu=1
+        else add_exclusions "$x"
+        fi
         pending=
         continue
     fi
@@ -49,14 +53,21 @@ for x in "$@"; do
         --exclude|-x) pending=exclude; continue;;
         --exclude=*) add_exclusions "${x#--exclude=}"; continue;;
         -x*) add_exclusions "${x#-x}"; continue;;
+        --gres) pending=gres; continue;;
+        --gres=*gpu*|--gpus|--gpus=*|--gpus-per-*|-G*) gpu=1;;
     esac
     SFLAGS+=("$x")
 done
 if [ -n "$pending" ]; then echo "Missing value for $pending." >&2; exit 2; fi
 # Match queue_ledgers.py. A stale submission environment can pin a job to a node.
 for option in ${!SBATCH_@}; do unset "$option"; done
-if [ -z "$cluster" ]; then
-    cluster=$(scontrol show config 2>/dev/null | awk '$1=="ClusterName" {print $3; exit}')
+unset KIRBY_PAPERS_GPU
+if (( gpu )); then
+    cluster="${cluster:-htc}"
+    if [ "$cluster" != htc ]; then echo 'A GPU job needs HTC.' >&2; exit 2; fi
+    export KIRBY_PAPERS_GPU=1
+else
+    cluster="${cluster:-arc}"
 fi
 case "$cluster" in
     arc) ;;

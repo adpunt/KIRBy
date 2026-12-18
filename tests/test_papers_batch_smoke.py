@@ -210,7 +210,8 @@ def _queue(root, monkeypatch, *, pending=False, fail=None, before_submit=None):
 
     # The earliest verified wall is too short. Of the two good options, HTC
     # starts first even though ARC appears first in the returned list.
-    def options(*, wall):
+    def options(*, wall, gpu=False, clusters=None):
+        assert clusters == (('htc',) if gpu else ('arc',))
         return [dict(cluster=cluster, partition=part, wall=duration,
                      start=datetime(2026, 12, 17, hour) if hour else None)
                 for cluster, part, duration, hour in [
@@ -229,21 +230,35 @@ def _queue(root, monkeypatch, *, pending=False, fail=None, before_submit=None):
     return queue, args, calls
 
 
-def test_batch_preview_and_submit_use_verified_job_and_earliest_wall(root, monkeypatch, capsys):
+def test_batch_preview_and_submit_use_verified_arc_job(root, monkeypatch, capsys):
     queue, args, calls = _queue(root, monkeypatch)
     before = (root / 'ledger.json').read_bytes()
     queue.main(args)
     assert len(calls) == 1 and calls[0][1] == '--test-only'
     out = capsys.readouterr().out
-    assert 'Preview only' in out and 'htc short' in out
+    assert 'Preview only' in out and 'arc medium' in out
     queue.main([*args, '--submit'])
-    assert 'Submitted 234;htc' in capsys.readouterr().out
+    assert 'Submitted 234;arc' in capsys.readouterr().out
     assert len(calls) == 3 and calls[1] == calls[0]
     assert calls[2][1] == '--parsable' and calls[2][2:] == calls[0][2:]
-    assert '--time=00:59:00' in calls[2] and '--clusters=htc' in calls[2]
+    assert '--time=23:59:00' in calls[2] and '--clusters=arc' in calls[2]
     assert calls[2][-6].endswith('/papers_smoke.sh')
     assert calls[2][-5:] == [str(root), 'logd', 'reps', 'reps', '600']
     assert before == (root / 'ledger.json').read_bytes()
+
+
+def test_smoke_gpu_only_for_an_uncached_neural_view(root, monkeypatch):
+    from experiments.papers import resources
+
+    queue, args, calls = _queue(root, monkeypatch)
+    queue.main([*args, '--gpu', '--submit'])
+    assert len(calls) == 2 and calls[0][2:] == calls[1][2:]
+    assert all('--clusters=htc' in cmd and '--gres=gpu:1' in cmd and '--exclude=htc-g011' in cmd
+               and '--export=ALL,KIRBY_PAPERS_GPU=1' in cmd for cmd in calls)
+    monkeypatch.setattr(resources, 'missing_cuda_views', lambda *a: ())
+    with pytest.raises(SystemExit, match='No missing neural views'):
+        queue.main([*args, '--gpu', '--submit'])
+    assert len(calls) == 2
 
 
 def test_isolated_arc_check_omits_the_htc_node(root, monkeypatch):

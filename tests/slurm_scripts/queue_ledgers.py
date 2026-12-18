@@ -16,8 +16,9 @@ smoke checks one isolated worker unit and prints a proposal. Only --submit queue
 The worker runs papers_worker.sh for the selected Papers run. Delayed eligibility
 spaces requests by 10 seconds without charging that wait to a running job.
 
-QUEUE TIME. `sbatch --test-only` asks each cluster when a job of this shape would start,
-and submits nothing. Each cluster supplies its partition limits. Of the requests
+QUEUE TIME. CPU jobs default to ARC. HTC GPU workers build missing neural views.
+`sbatch --test-only` asks when a job of this shape would start and submits nothing.
+Each cluster supplies its partition limits. Of the requests
 starting within PREFER_LONG_H hours of the earliest, prefer the longest.
 
 MEMORY. Each job requests 8 CPUs and 64G. On 16 December 2026 the ARC
@@ -67,6 +68,8 @@ def run(cmd, *, env=None):
 
 
 def shape(cluster, partition, wall, cpus=CPUS, mem=MEM, *, gpu=False):
+    if gpu and cluster != 'htc':
+        raise ValueError('A GPU request needs HTC')
     args = [f'--clusters={cluster}', '-p', partition, f'--time={wall}',
             f'--cpus-per-task={cpus}', f'--mem={mem}']
     if cluster == 'htc':
@@ -128,10 +131,10 @@ def cluster_options(cluster, cpus=CPUS, mem=MEM, wall=None, partitions=PARTITION
     return tuple(options)
 
 
-def probe(cpus=CPUS, mem=MEM, wall=None, partitions=PARTITIONS, *, gpu=False):
+def probe(cpus=CPUS, mem=MEM, wall=None, partitions=PARTITIONS, *, gpu=False, clusters=CLUSTERS):
     """[{cluster, partition, wall, start (datetime or None), said}] for every option."""
     out = []
-    for cluster in (('htc',) if gpu else CLUSTERS):
+    for cluster in (('htc',) if gpu else clusters):
         options = cluster_options(cluster, cpus, mem, wall, partitions, gpu=gpu)
         if not options:
             print(f'{cluster} has no verified capacity for this request.', file=sys.stderr)
@@ -191,8 +194,7 @@ def papers_batches(n, requirements, options, chosen):
                 batches.append([option, take])
             covered += take
 
-    # Preserve the usual cluster split wherever possible. Match short walls
-    # first so one short unit cannot justify several short allocations.
+    # Match short walls first so one short unit cannot justify several short allocations.
     counts = split(n, list(chosen))
     for option in sorted(chosen.values(), key=lambda o: wall_seconds(o['wall'])):
         assign(option, counts[option['cluster']])
@@ -204,7 +206,7 @@ def papers_batches(n, requirements, options, chosen):
     return batches
 
 
-def my_jobs():
+def my_jobs(*, strict=False):
     """Current jobs by cluster, partition and reason."""
     jobs = []
     for cluster in CLUSTERS:
@@ -213,9 +215,13 @@ def my_jobs():
         if rc:
             sys.exit(f'Could not check jobs on {cluster}. squeue returned {text[:200]}')
         for line in text.splitlines():
-            parts = line.split('|')
+            if not line.strip() or line.strip() == f'CLUSTER: {cluster}':
+                continue
+            parts = [value.strip() for value in line.split('|')]
+            if strict and (len(parts) not in (7, 8) or not all(parts[:3])):
+                raise ValueError(f'Incomplete job listing on {cluster}. {line[:200]}')
             if len(parts) not in (7, 8):
-                continue            # a "CLUSTER: arc" line
+                continue
             jid, name, state, reason, mem, dep, partition = parts[:7]
             account = parts[7] if len(parts) == 8 and parts[7] else 'unknown'
             jobs.append({'cluster': cluster, 'id': jid, 'name': name, 'state': state,
@@ -270,18 +276,30 @@ def cmd_check(a):
         partitions = ('interactive', *PARTITIONS)
     options = probe(a.cpus, a.mem, a.time, partitions, gpu=a.gpu)
     chosen = choose(options)
+    target = 'htc' if a.gpu else 'arc'
     resource = ' and 1 GPU on htc' if a.gpu else ''
     print(f'One job requests {a.cpus} CPUs and {a.mem}{resource}. Slurm estimated the starts without submitting jobs.\n')
     print(f"{'cluster':8s}{'partition':13s}{'wall':14s}{'estimated start':21s}")
     for o in options:
-        mark = 'takes this' if chosen.get(o['cluster']) is o else ''
+        mark = ('takes this' if o['cluster'] == target else 'comparison') if chosen.get(o['cluster']) is o else ''
         if a.summary and not mark and o['cluster'] in chosen:
             continue
         start = o['start'].isoformat(sep=' ') if o['start'] else 'no estimate'
         print(f"{o['cluster']:8s}{o['partition']:13s}{o['wall']:14s}{start:21s}{mark}")
         if not o['start']:
             print(f"    slurm said: {o['said'][:200]}")
-    jobs = my_jobs()
+    if a.views:
+        if __package__:
+            from . import papers_views
+        else:
+            import papers_views
+        try:
+            jobs = my_jobs(strict=True)
+            papers_views.report(sys.modules[__name__], a.run, jobs)
+        except (OSError, ImportError, KeyError, ValueError, TypeError, AttributeError) as exc:
+            sys.exit(f'Cannot verify view requests. {exc}')
+    else:
+        jobs = my_jobs()
     counts = {}
     for j in jobs:
         kind = 'old held' if j['reason'] == 'JobHeldUser' else ('running' if j['state'] == 'R' else 'waiting')
@@ -301,15 +319,15 @@ def cmd_check(a):
                       f"{j['state']} {j['reason']} account {j['account']}")
     print()
     print_closed(a.run)
-    if not chosen:
-        print('No verified start time on either cluster.')
+    if target not in chosen:
+        print(f'No verified start time on {target}.')
     elif a.interactive:
-        best = min(chosen.values(), key=lambda o: o['start'])
+        best = chosen[target]
         args = shape(best['cluster'], best['partition'], best['wall'], a.cpus, a.mem, gpu=a.gpu)
         print(' '.join(['srun', *args, '--pty', '/bin/bash']))
 
 
-def papers_available(root):
+def papers_available(root, *, view_snapshot=False):
     """Check the plan and holds without claiming work. Confirm timeouts through Slurm."""
     from copy import deepcopy
     tests = REPO / 'tests'
@@ -364,6 +382,15 @@ def papers_available(root):
     audit._verify_plan(current, tasks, settings, errors)
     if errors:
         raise ValueError(f'Check the extension preview. {errors[0]}')
+    if view_snapshot:
+        # A first build accepts no retries or existing claims.
+        return current
+    reserved = set()
+    if any(row['kind'] == 'dataset' and (s := current.stage_of(row, 'reps'))
+           and s['status'] not in ledger.CLOSED for row in rows.values()):
+        from experiments.papers.resources import view_job_name
+        queued = {job['name'] for job in my_jobs(strict=True)}
+        reserved = {name for name in tasks if view_job_name(root, name) in queued}
     if running:
         for name, step, key in job_status.timeout_retries(state):
             if step != plan.LEGACY_FULL_STEP:
@@ -371,6 +398,8 @@ def papers_available(root):
     ready, retries = [], 0
     for row in rows.values():
         for step in row['stages']:
+            if step['name'] == 'reps' and row['dataset'] in reserved:
+                continue
             if step['name'] == plan.LEGACY_FULL_STEP or current.step_hold(row, step):
                 continue
             for key in current.runnable_units(row, step, mem_gb=MEM_MB // 1024):
@@ -425,6 +454,10 @@ def cmd_smoke(a):
     def ready():
         try:
             seconds = papers_smoke.preflight(root, a.dataset, a.step, a.unit, a.timeout, MEM_MB // 1024)
+            if a.gpu:
+                from experiments.papers import ledger, resources
+                if not resources.missing_cuda_views(ledger.read_settings(root), a.dataset):
+                    raise ValueError('No missing neural views for this GPU check')
         except (OSError, ValueError) as exc:
             sys.exit(f'Worker check unavailable. {exc}. Nothing submitted.')
         for other in my_jobs():
@@ -436,14 +469,16 @@ def cmd_smoke(a):
     # A single check ends after the requested unit. Leave room for setup, the
     # ledger and output validation in addition to the actual subprocess timeout.
     overhead = 300
-    options = [o for o in probe(wall=a.time)
-               if o['start'] and wall_seconds(o['wall']) > required + overhead]
+    cluster = 'htc' if a.gpu else 'arc'
+    options = [o for o in probe(wall=a.time, gpu=a.gpu, clusters=(cluster,))
+               if o['cluster'] == cluster and o['start'] and wall_seconds(o['wall']) > required + overhead]
     if not options:
         sys.exit(f'No measured batch start with more than {required + overhead:g} seconds. Nothing submitted.')
     chosen = min(options, key=lambda o: (o['start'], wall_seconds(o['wall'])))
     cluster, part, wall = chosen['cluster'], chosen['partition'], chosen['wall']
-    args = shape(cluster, part, wall) + [
-        f'--job-name={job}', '--export=ALL', f'--chdir={REPO}', str(script), *identity, str(a.timeout)]
+    export = '--export=ALL,KIRBY_PAPERS_GPU=1' if a.gpu else '--export=ALL'
+    args = shape(cluster, part, wall, gpu=a.gpu) + [
+        f'--job-name={job}', export, f'--chdir={REPO}', str(script), *identity, str(a.timeout)]
     env = {k: v for k, v in os.environ.items() if not k.startswith(('KIRBY_', 'KW_', 'SBATCH_'))}
     env['KIRBY_REPO'] = str(REPO)
     rc, said = run(['sbatch', '--test-only', *args], env=env)
@@ -455,7 +490,8 @@ def cmd_smoke(a):
     except ValueError:
         sys.exit(f'Invalid Slurm start estimate. Nothing submitted. {said}')
     print(f'{a.dataset} {a.step} {a.unit} | {root}')
-    print(f'{cluster} {part} | {CPUS} CPUs | {MEM} | wall {wall} | estimated start {start}')
+    device = ' | 1 GPU' if a.gpu else ''
+    print(f'{cluster} {part} | {CPUS} CPUs | {MEM}{device} | wall {wall} | estimated start {start}')
     print(f'Worker timeout {a.timeout} seconds. Allow {overhead} seconds for setup and verification.')
     if not a.submit:
         print('Preview only. Nothing submitted. Add --submit to check again and submit this unit.')
@@ -471,6 +507,12 @@ def cmd_smoke(a):
 
 
 def cmd_submit(a):
+    if getattr(a, 'step', None) == 'reps':
+        if __package__:
+            from . import papers_views
+        else:
+            import papers_views
+        return papers_views.submit(a, sys.modules[__name__])
     smoke = getattr(a, 'paper3_smoke', None)
     papers, requirements = papers_run(a.n, a.run) if a.papers_only else (None, [])
     if smoke:
@@ -494,7 +536,8 @@ def cmd_submit(a):
                 raise ValueError(f'No eligible Paper 3 smoke work for {MEM} jobs')
         except (OSError, KeyError, ValueError, AttributeError, TypeError, ImportError) as exc:
             sys.exit(f'Cannot verify Paper 3 smoke run. {exc}. Nothing submitted.')
-    options = probe(wall=FULL_WALL, partitions=('medium', 'long')) if a.long else probe()
+    options = (probe(wall=FULL_WALL, partitions=('medium', 'long'), clusters=('arc',))
+               if a.long else probe(clusters=('arc',)))
     if smoke:
         options = [o for o in options if wall_seconds(o['wall']) > min(requirements)]
     if papers:
@@ -504,7 +547,7 @@ def cmd_submit(a):
             sys.exit('No requested wall can fit an eligible Papers unit. Nothing submitted.')
     chosen = choose(options)
     if not chosen:
-        sys.exit('No verified start time on either cluster. Nothing submitted.')
+        sys.exit('No verified ARC start time. Nothing submitted.')
     log_dir = smoke / 'logs' if smoke else REPO / 'logs/ledger_workers'
     batches = (papers_batches(a.n, requirements, options, chosen) if papers else
                [(chosen[c], n) for c, n in split(a.n, list(chosen)).items() if n])
@@ -515,7 +558,7 @@ def cmd_submit(a):
     if papers:
         env['KW_SLEEP'] = '0'
         log_dir = REPO / 'logs/papers_workers'
-        # Verify delayed eligibility on both clusters before launching the first job.
+        # Verify delayed eligibility before launching the first job.
         last = -1
         for o, n in batches:
             last += n
@@ -783,6 +826,7 @@ def main(argv=None):
     check = sub.add_parser('check')
     check.add_argument('--summary', action='store_true', help='selected walls and job counts by account')
     check.add_argument('--run', type=named_run, help='show gates for this Papers run')
+    check.add_argument('--views', action='store_true', help='inspect first view builds in the named Papers run')
     check.add_argument('--cpus', type=int, default=CPUS)
     check.add_argument('--mem', default=MEM)
     check.add_argument('--time', help='requested wall in [days-]HH:MM:SS')
@@ -796,6 +840,7 @@ def main(argv=None):
     smoke.add_argument('--unit', required=True)
     smoke.add_argument('--timeout', required=True, type=int, help='seconds for this unit')
     smoke.add_argument('--time', help='check a specific batch wall [days-]HH:MM:SS')
+    smoke.add_argument('--gpu', action='store_true', help='check a missing neural view build on HTC')
     smoke.add_argument('--submit', action='store_true', help='submit after verifying the actual script')
     smoke.set_defaults(fn=cmd_smoke)
     estimate = sub.add_parser('estimate')
@@ -810,6 +855,10 @@ def main(argv=None):
     scope.add_argument('--papers-only', action='store_true',
                        help='run only the selected Papers ledger, without screening')
     p.add_argument('--run', type=named_run, help='select a Papers run without changing CURRENT_PAPERS')
+    p.add_argument('--step', choices=['reps'], help='first view builds only, one prediction task per job')
+    p.add_argument('--gpu', action='store_true', help='request 1 HTC GPU for each missing neural view build')
+    p.add_argument('--cluster', choices=CLUSTERS, help='measured cluster for the first view builds')
+    p.add_argument('--time', help='measured wall for the first view builds in [days-]HH:MM:SS')
     p.add_argument('--timeout', type=int, help='seconds per Paper 3 smoke check')
     p.set_defaults(fn=cmd_submit)
     p = sub.add_parser('release')
@@ -819,6 +868,20 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.cmd == 'submit' and a.run is not None and not a.papers_only:
         ap.error('--run requires --papers-only')
+    if a.cmd == 'smoke' and a.gpu and a.step != 'reps':
+        ap.error('GPU checks are for missing neural views. Use --step reps')
+    if a.cmd == 'submit' and (a.gpu or any(x is not None for x in (a.step, a.cluster, a.time))):
+        cluster = 'htc' if a.gpu else 'arc'
+        if a.cluster and a.cluster != cluster:
+            ap.error('CPU view builds use ARC. Use --gpu for HTC')
+        a.cluster = cluster
+        if not (a.papers_only and a.run and a.step and a.cluster and a.time) or a.long:
+            ap.error('Use --papers-only --run PATH --step reps --time WALL [--gpu] without --long')
+        try:
+            if not wall_seconds(a.time):
+                raise ValueError
+        except ValueError:
+            ap.error('Give a positive wall with --time [days-]HH:MM:SS')
     if a.cmd == 'submit' and a.n < 1:
         ap.error('Request a positive number of jobs')
     if a.cmd == 'submit' and a.timeout is not None and not a.paper3_smoke:
@@ -826,6 +889,8 @@ def main(argv=None):
     if a.cmd == 'smoke' and a.timeout < 1:
         ap.error('Give a positive worker timeout in seconds')
     if a.cmd == 'check':
+        if a.views and (not a.run or a.cpus != CPUS or a.mem != MEM or a.interactive):
+            ap.error('Use check --views --run PATH with the normal batch resources')
         if a.cpus < 1 or not re.fullmatch(r'[1-9]\d*[MGT]?', a.mem):
             ap.error('Use positive CPU and memory counts, for example --cpus 8 --mem 64G')
     if a.cmd in ('check', 'smoke'):

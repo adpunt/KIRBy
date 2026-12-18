@@ -72,8 +72,10 @@ bash tests/slurm_scripts/where_to_submit.sh --fits 8 64G
 Wait for the [worker checks](#check-the-ledger-and-worker-before-submission) and Adelaide’s approval before any submission.
 Check the starts again immediately before submission.
 The shared worker takes runnable work from both ledgers.
-The submit command divides jobs between clusters with verified start estimates.
-Each cluster gets the longest eligible wall within 6 hours of the earliest estimated start.
+CPU workers use ARC by default.
+The queue picks the longest eligible wall within 6 hours of the earliest estimated start on ARC.
+The HTC CPU times provide a comparison.
+Missing ARC start estimates stop automatic CPU submissions.
 A job killed at the wall uses one of the unit’s 4 attempts.
 
 Use `--dry-run` to inspect a proposed submission.
@@ -100,7 +102,7 @@ The preview leaves all claims and attempts intact.
 The earlier full searches stay closed.
 
 The preview matches each short wall to a separate eligible unit.
-When the usual split leaves too few matching units, the remaining jobs need a longer wall with a verified start.
+When too few units fit the short wall, the remaining jobs need a longer wall with a verified start.
 The same cluster can supply both walls.
 Insufficient verified walls stop the submission before the first job.
 An explicit request exceeding the number of eligible units still produces a warning.
@@ -111,6 +113,45 @@ These checks leave prediction task priorities unchanged.
 python3 tests/slurm_scripts/queue_ledgers.py check --summary --run "${NEW_RUN:?Set NEW_RUN to the new Papers folder}"
 python3 tests/slurm_scripts/queue_ledgers.py submit COUNT --papers-only --run "$NEW_RUN" --dry-run
 ```
+
+### Choose workers for the first view builds
+
+Use a new run with private representation and search caches.
+Keep the November run and `CURRENT_PAPERS` unchanged.
+Run both checks from the repository after setup.
+
+```bash
+python3 tests/slurm_scripts/queue_ledgers.py check --summary --views --run "${NEW_RUN:?Set NEW_RUN to the new Papers folder}"
+python3 tests/slurm_scripts/queue_ledgers.py check --summary --gpu --run "$NEW_RUN"
+```
+
+Every available build has a CPU path.
+The GPU count is a subset of the CPU count.
+The GPU list includes only missing views whose builders explicitly select CUDA.
+Checking cached values uses a CPU.
+An earlier file may still need a fresh calculation after the ordered input check.
+
+For a GPU batch, use the measured HTC wall and preview the GPU jobs first.
+For a CPU batch, use the measured ARC wall.
+The following examples only print proposed commands.
+
+```bash
+python3 tests/slurm_scripts/queue_ledgers.py submit "${GPU_JOBS:?Set the number of GPU jobs}" --papers-only --run "${NEW_RUN:?Set the new run}" --step reps --gpu --time "${HTC_WALL:?Set the measured HTC wall}" --dry-run
+python3 tests/slurm_scripts/queue_ledgers.py submit "${CPU_JOBS:?Set the number of CPU jobs}" --papers-only --run "${NEW_RUN:?Set the new run}" --step reps --time "${ARC_WALL:?Set the measured ARC wall}" --dry-run
+```
+
+Previews reserve no work.
+After the server checks pass, remove `--dry-run` only from the approved command.
+Repeat the first check after each batch before choosing the next job count.
+Each job requests a single first build in the existing priority order.
+The queue checks both clusters for waiting builds for the same run and prediction task.
+The worker rechecks the requested views and prior attempts under the ledger lock.
+The first build command never retries a failed unit.
+Use the run's `logs/` folder to check failures.
+
+An isolated GPU check uses `queue_ledgers.py smoke` with `--step reps --unit reps --gpu`.
+Use the existing CPU checks for cached views, searches and scoring.
+The GPU worker leaves search units for ARC even when a DNN can run on CUDA.
 
 `--long` compares 47 hours and 59 minutes on medium and long.
 The standard requests use 8 CPUs and 64 GB.

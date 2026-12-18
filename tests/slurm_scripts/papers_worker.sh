@@ -18,6 +18,9 @@ export KIRBY_SKIP_INSTALLS="${KIRBY_SKIP_INSTALLS:-1}"
 . ./setup.sh
 export KIRBY_LGBM_THREADS="${KIRBY_LGBM_THREADS:-1}"
 export PYTHONWARNINGS=ignore
+if [ -n "${KIRBY_VIEW_REQUEST:-}" ]; then
+    python -u tests/slurm_scripts/papers_views.py "$@" || exit 1
+fi
 echo "papers job ${SLURM_JOB_ID:-local} cluster ${SLURM_CLUSTER_NAME:-?} node $(hostname) cpus ${SLURM_CPUS_PER_TASK:-?} mem ${SLURM_MEM_PER_NODE:-?}MB  $(date)"
 echo "commit $(git rev-parse --short HEAD)  run ${KIRBY_PAPERS_RUN:-$(cat tests/results/CURRENT_PAPERS 2>/dev/null)}"
 exec python -u tests/experiments/papers/worker.py --sleep "${KW_SLEEP:-0}" "$@"

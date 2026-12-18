@@ -1,6 +1,6 @@
 # Papers 2 and 3 ledger · 18 December 2026
 
-**Next on ARC** · Check `grouped_flip`, `mmpdb` and LogD fold 0 with exclusions in the interactive session.
+**Next on ARC** · Check `grouped_flip`, `mmpdb` and the current worker in a separate run.
 Keep the November run, settings, claims, pointer and caches unchanged.
 Use a new folder for the Papers run after the [read-only checks](tests/slurm_scripts/runbook/PAPERS.md#check-the-november-run).
 
@@ -15,7 +15,7 @@ Production waits for the server checks.
 |---|---|---|
 | Caco-2 representations | HTC job `9699879` uses `stat-ecr`, short, 59-minute wall, waiting for priority. Slurm no longer shows a start time. | The reduced search chat owns the isolated check. Read the result before another request. |
 | LogD views | ARC job `14261792` passed on the first attempt in 66 seconds. All 13 views matched the ordered SMILES cache for 5,028 molecules and 2,413 scaffolds. | Keep `/data/stat-ecr/scat9264/papers/check_logd_b2026259` for the search check. |
-| LogD fold 0 | Standalone HTC job `9699619`, long, failed after 4 seconds with exit code 1. No `slurm-9699619.out` in the recorded KIRBy working directory. | Check the actual log path and saved search location. |
+| LogD fold 0 | ARC job `14261862` reached 2 baseline scores before the 300-second check ended. The separate HTC job `9699619` failed after 4 seconds. | ARC verified the saved search inputs. The full fold remains untested. The HTC log location remains unknown. |
 | Pair classifier sweep | The folder appeared during ARC job `14231906`. Slurm reports a cancelled shell. No saved scores verified. | Check training counts, memory and recovery before restarting. Check all 3 held-out groups, refused targets, combined training, elapsed time and saved scores after a completed fit. |
 | November views | The history check at `b2026259` read the original lists for all 39 tasks. Original sample order is missing on 10 tasks. | Check current inputs in isolated workers. Separate build records from evidence for individual views. |
 | November searches | No earlier search approved. No completed Paper 3 units reported. | Fresh searches in a separate run. Keep the earlier files for inspection. |
@@ -79,6 +79,8 @@ Use absolute paths from the login prompt and direct file checks with time limits
 |---|---|---|
 | SVM limit for the separate classifier sweep | The 10,000-example limit blocks 6,093 fits. Running the same SVM above the limit would leave 0 blocked by the registry. Runtime is unmeasured. | The classifier sweep only |
 | ESM-2 position selection | The [Papers loader](tests/experiments/_shared.py) uses all sequences for the 20 positions. The [survey](tests/antibody_baseline_survey.py) uses training sequences. Score and timing differences are unmeasured. | `flab_binding_koenig`, `flab_expression_adams`, `tz_her2_multiclass`, `ginkgo_colloidal`, `ginkgo_hic` and `ginkgo_titer` |
+| Graph kernel feature selection | The 95% sparsity filter uses held-out molecules. Training-only lists differed on every checked fold. The score difference is unmeasured. | 10 prediction tasks. The choice concerns the whole dataset, each outer training fold or each outer and inner training fold. |
+| Reaction component indicators | The loader reads the component categories from all reactions before splitting on additives. [Earlier views](validity_summary.md) have 78 features on Doyle plates and 45 on Buchwald–Hartwig. | Confirm the source of the category list before the 2 searches. The score difference between a fixed experimental design and training categories is unmeasured. |
 | Second model for `nt_promoter_tata` | [October results](scratchpad/precompute_cuts/DECISIONS.md) include LightGBM at 0.7173 MCC, SVM at 0.7104 MCC and DNN at 0.6995 MCC. The [December policy](tests/experiments/dataset_policy.py) excludes SVM. | Searches on one prediction task |
 | First models to test on each new prediction task | [Intake](INTAKE_TAKE2.md) and [ledger checks](tests/experiments/papers/model_sweep.py). No new task has been opened here. | Initial sweep, then selection of 2 models per prediction task |
 | Default models and importance methods for sequence classification and sequence labelling | The default model tests and the [importance method tests](tests/experiments/framework/F44.md) are separate framework experiments. | Future per-series and per-time-step searches |
@@ -100,6 +102,44 @@ Use absolute paths from the login prompt and direct file checks with time limits
 - “start fresh from the thesis results” · Earlier full searches need proof of unchanged settings and inputs before reuse.
 
 ## Queue and checks
+
+### Adelaide's cluster instructions on 18 December
+
+“Otherwise the default should be ARC”
+
+“whatever can go on ARC goes to ARC, and if I happen to get a GPU resource it is allocated appropriately”
+
+The current 39 vector prediction tasks all have CPU paths.
+The DNN can use CUDA, but a saved search does not record the training device.
+Keep search workers and retries on ARC CPUs.
+The [pretraining worker](tests/experiments/papers/pretraining.py) trains the network on CPU.
+Building missing neural representations can use a GPU on HTC.
+The server timing difference is unmeasured.
+The pair classifier kernel needs host memory.
+No held jobs have changed.
+
+### Isolated checks on 18 December
+
+The ARC worker in `check_logd_b2026259` used 4,022 training molecules and 1,006 held-out molecules on fold 0.
+The saved input record passed the check for 9 general views and RMSE.
+The unpruned search left out `dimenetpp`, `graph_kernel` and `mordred`.
+The full list covered 10, 25, 50, 100, 250, 500, 1,000 and 2,000 features.
+The first `mhg_gnn` baseline gave 0.475 RMSE for DNN and 0.507 RMSE for SVM.
+Both scores are debug output.
+The 300-second check ended before a search result.
+No production attempt was spent.
+
+The local graph kernel check reproduced all 276 stored features for hERG Ki and 317 for Caco-2.
+Training-only lists differed from the stored lists on all 10 outer folds.
+Each of the 50 inner training lists also differed from the corresponding outer training list.
+The difference ranged from 10 to 68 features on hERG Ki and 24 to 73 features on Caco-2.
+No model was fitted for this check.
+
+The local Caco-2 worker rebuilt 200 PDV features in 72.5 seconds.
+The 170-second check ended during the private `mhg_gnn` rebuild.
+The earlier array lacked independent evidence of the original molecule order.
+The local FLAb expression check on Koenig loaded 4,275 samples.
+The check saved the mutation features and their inputs before the 170-second limit during `esm2_llr`.
 
 ### ARC report on 18 December
 

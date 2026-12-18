@@ -1,0 +1,177 @@
+"""First Papers view builds, one pending prediction task per Slurm job."""
+from datetime import datetime
+import fcntl
+import os
+from pathlib import Path
+import shlex
+import sys
+
+
+def worker_args(root, task):
+    return ['--run', str(root), '--dataset', task, '--stage', 'reps', '--unit', 'reps',
+            '--max-units', '1', '--no-sync']
+
+
+def job_name(root, task):
+    from experiments.papers.resources import view_job_name
+    return view_job_name(root, task)
+
+
+def _private(path):
+    if path.is_symlink() or (path.is_file() and path.stat().st_nlink != 1):
+        raise ValueError(f'Linked worker output at {path}')
+
+
+def _snapshot(queue, root, *, gpu=False):
+    """Read the current plan and all holds without reclaiming earlier attempts."""
+    current = queue.papers_available(root, view_snapshot=True)
+    from experiments.papers import ledger, plan, representation_cache as views, resources
+
+    settings = current.settings()
+    cache = root / 'cache'
+    reps = cache / 'rep_cache'
+    if (Path(current.state.get('root') or '').resolve() != root
+            or Path(settings['cache_dir']) != cache or not reps.is_dir()
+            or not (root / 'logs').is_dir() or settings.get('aug_conditions') != ['none']):
+        raise ValueError('Expected a named Papers run with private view and log directories')
+    for path in (current.path, current.events, current.lock_path, current.md, root / 'logs',
+                 root / ledger.SETTINGS_NAME, cache, reps):
+        _private(path)
+    shared = settings.get('shared_cache')
+    if shared and (root.is_relative_to(Path(shared).resolve())
+                   or Path(shared).resolve().is_relative_to(root)):
+        raise ValueError('The new run and shared cache must be separate')
+    ledger.check_extension_caches(settings)
+    for search in plan.SEARCHES:
+        link = Path(ledger.search_cache(settings, search)) / 'rep_cache'
+        if not link.is_dir() or link.resolve() != reps:
+            raise ValueError(f'Check the view directory at {link}')
+    pending = {}
+    rows = current.state['rows']
+    for task in sorted(rows, key=lambda k: (rows[k]['priority'], k)):
+        row = rows[task]
+        if row['kind'] != 'dataset' or row.get('claim') is not None:
+            continue
+        stage = current.stage_of(row, 'reps')
+        if (not views.first_build_pending(stage)
+                or current.step_hold(row, stage)
+                or not current.runnable_units(row, stage, queue.MEM_MB // 1024, 'reps')):
+            continue
+        if gpu and not resources.missing_cuda_views(settings, task):
+            continue
+        dest = reps / views.folder_name(task)
+        for path in (dest, dest / '_identity.json', dest / '.build.lock',
+                     root / 'logs' / f'{task}__reps__reps.log'):
+            _private(path)
+        pending[task] = views.first_build_request(root, settings, task)
+    if settings != current.settings():
+        raise ValueError('Settings changed during the check')
+    return pending
+
+
+def _requests(queue, root, n, *, gpu=False):
+    pending = _snapshot(queue, root, gpu=gpu)
+    queued = {job['name'] for job in queue.my_jobs(strict=True)}
+    eligible = {task: key for task, key in pending.items() if job_name(root, task) not in queued}
+    if len(eligible) < n:
+        raise ValueError(f'{len(eligible)} first builds available for {n} jobs. '
+                         f'{len(pending) - len(eligible)} already queued or running.')
+    return list(eligible.items())[:n]
+
+
+def report(queue, root, jobs):
+    """Report the current options without reserving a job or moving a priority."""
+    pending = _snapshot(queue, root)
+    from experiments.papers import ledger, resources
+
+    settings = ledger.read_settings(root)
+    queued = {job['name'] for job in jobs}
+    available = [task for task in pending if job_name(root, task) not in queued]
+    missing = {task: resources.missing_cuda_views(settings, task) for task in available}
+    optional = [task for task in available if missing[task]]
+    print(f'First view builds | {len(available)} available on ARC CPU | '
+          f'{len(pending) - len(available)} already queued | '
+          f'{len(optional)} of the available builds can use HTC GPU')
+    for task in optional:
+        print(f'{task} | missing GPU-capable views | {", ".join(missing[task])}')
+    print('An earlier view can still require a private rebuild after the order and value checks.')
+
+
+def _check_and_submit(queue, args):
+    root = args.run
+    worker = queue.REPO / 'tests/slurm_scripts/papers_worker.sh'
+    if not worker.is_file() or not (queue.REPO / 'setup.sh').is_file():
+        raise ValueError('Missing Papers worker or setup script')
+    tasks = _requests(queue, root, args.n, gpu=args.gpu)
+    options = queue.probe(wall=args.time, gpu=args.gpu, clusters=(args.cluster,))
+    best = queue.choose(options).get(args.cluster)
+    if not best:
+        raise ValueError(f'No verified start on {args.cluster} for {args.time}')
+    commands = []
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('KIRBY_', 'KW_'))}
+    env.update(KIRBY_REPO=str(queue.REPO), KIRBY_PAPERS_RUN=str(root), KW_SLEEP='0')
+    if args.gpu:
+        env['KIRBY_PAPERS_GPU'] = '1'
+    export = ',KIRBY_PAPERS_GPU=1' if args.gpu else ''
+    for index, (task, key) in enumerate(tasks):
+        name = job_name(root, task)
+        job_env = dict(env, KIRBY_VIEW_REQUEST=key)
+        flags = queue.shape(args.cluster, best['partition'], args.time, gpu=args.gpu)
+        if index:
+            flags.append(f'--begin=now+{index * 10}seconds')
+        flags.extend([f'--job-name={name}', f'--output={root}/logs/{name}_{args.cluster}_%j.out',
+                      f'--export=ALL,KW_SLEEP=0,KIRBY_VIEW_REQUEST={key}{export}', str(worker),
+                      *worker_args(root, task)])
+        rc, said = queue.run(['sbatch', '--test-only', *flags], env=job_env)
+        found = queue.START_RE.search(said) if not rc else None
+        if not found:
+            raise ValueError(f'No verified start for {task} on {args.cluster}. {said[:240]}')
+        start = datetime.fromisoformat(found.group(1))
+        print(f'{task} | {name} | {args.cluster} {best["partition"]} | '
+              f'{args.time} wall | estimated start {start}')
+        commands.append((['sbatch', '--parsable', *flags], job_env, task))
+    if tasks != _requests(queue, root, args.n, gpu=args.gpu):
+        raise ValueError('Pending tasks changed while checking start times')
+    return commands
+
+
+def submit(args, queue):
+    # Serialize repeated commands for one run. Never hold the worker lock
+    # while asking Slurm about start times.
+    sent = 0
+    try:
+        with (args.run / 'RUN_SETTINGS.json').open('rb' if args.dry_run else 'r+b') as stream:
+            mode = fcntl.LOCK_SH if args.dry_run else fcntl.LOCK_EX
+            fcntl.flock(stream, mode | fcntl.LOCK_NB)
+            commands = _check_and_submit(queue, args)
+            if args.dry_run:
+                for cmd, _, _ in commands:
+                    print(shlex.join(cmd))
+                print('Preview only. Nothing submitted.')
+                return
+            for index, (cmd, env, task) in enumerate(commands):
+                rc, said = queue.run(cmd, env=env)
+                if rc:
+                    sys.exit(f'After {index} submissions Slurm rejected {task}. {said}')
+                sent += 1
+                print(f'Submitted {said} | {task} | {args.run}', flush=True)
+    except (ImportError, OSError, KeyError, TypeError, ValueError, AttributeError) as exc:
+        if sent:
+            sys.exit(f'Error after {sent} confirmed submissions. Check the queue. {exc}')
+        sys.exit(f'Cannot verify the first view builds. {exc}. Nothing submitted.')
+
+
+def check_on_allocation(args, queue, expected):
+    """Do not convert a delayed first build into an unreviewed retry."""
+    if len(args) < 4 or args != worker_args(Path(args[1]), args[3]):
+        raise ValueError('Unexpected arguments for a first view build')
+    root, task = Path(args[1]), args[3]
+    if (not root.is_absolute() or root != root.resolve() or not expected
+            or _snapshot(queue, root, gpu=os.environ.get('KIRBY_PAPERS_GPU') == '1').get(task) != expected):
+        raise ValueError(f'Check the plan and prior attempts for {task}. No work claimed.')
+
+
+if __name__ == '__main__':
+    import queue_ledgers
+
+    check_on_allocation(sys.argv[1:], queue_ledgers, os.environ.get('KIRBY_VIEW_REQUEST'))

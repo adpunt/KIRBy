@@ -872,7 +872,7 @@ def refresh_live_jobs(force=False):
     if not force and _LIVE['jobs'] is not None and time.time() - _LIVE['t'] < LIVE_TTL_S:
         return _LIVE['jobs']
     user = os.environ.get('USER') or os.environ.get('LOGNAME') or ''
-    cmd = ['squeue', '-h', '-u', user, '-o', '%i %T', '-M', 'arc,htc']
+    cmd = ['squeue', '-h', '-u', user, '-o', '%i %T %j', '-M', 'arc,htc']
     # A worker can claim a unit while squeue runs or before we take the
     # ledger lock. Heartbeats have one-second precision, so include ties.
     queried = int(time.time())
@@ -891,6 +891,7 @@ def refresh_live_jobs(force=False):
             _LIVE.update(t=time.time(), jobs=None)
             return None
     jobs, cluster = {}, 'slurm'
+    view_jobs = set()
     for ln in r.stdout.splitlines():
         ln = ln.strip()
         if not ln:
@@ -899,12 +900,22 @@ def refresh_live_jobs(force=False):
             cluster = ln.split(':', 1)[1].strip()
             jobs.setdefault(cluster, set())
             continue
-        jid, _, state = ln.partition(' ')
-        if state.strip() in ('RUNNING', 'PENDING', 'CONFIGURING', 'COMPLETING', 'SUSPENDED', 'REQUEUED'):
+        fields = ln.split(None, 2)
+        if len(fields) < 2:
+            continue
+        jid, state = fields[:2]
+        if state in ('RUNNING', 'PENDING', 'CONFIGURING', 'COMPLETING', 'SUSPENDED', 'REQUEUED'):
             jobs.setdefault(cluster, set()).add(jid.split('_')[0])
-    _LIVE.update(t=time.time(), queried=queried, jobs=jobs)
+            if len(fields) == 3 and fields[2].startswith('kpv_'):
+                view_jobs.add(fields[2])
+    _LIVE.update(t=time.time(), queried=queried, jobs=jobs, view_jobs=view_jobs)
     _ALIVE_CACHE.clear()
     return jobs
+
+
+def queued_view_jobs():
+    """Read the name reservations collected before the ledger lock."""
+    return _LIVE.get('view_jobs', ()) if _LIVE.get('jobs') is not None else ()
 
 
 def job_alive(job, heartbeat=None, ttl=LIVE_TTL_S):

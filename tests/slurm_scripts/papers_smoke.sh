@@ -7,9 +7,11 @@ if [[ $# -ne 5 || -z "${SLURM_JOB_ID:-}" ]]; then
 fi
 repo="${KIRBY_REPO:-${SLURM_SUBMIT_DIR:-$PWD}}"
 cd "$repo" || exit 2
+require_gpu="${KIRBY_PAPERS_GPU:-}"
 for name in "${!KIRBY_@}" "${!KW_@}"; do
     unset "$name" || exit 2
 done
+if [[ "$require_gpu" == 1 ]]; then export KIRBY_PAPERS_GPU=1; fi
 export KIRBY_SKIP_INSTALLS=1 KIRBY_LEDGER_MANAGED=1
 . ./setup.sh || exit 2
 export KIRBY_LGBM_THREADS=1 PYTHONWARNINGS=ignore KIRBY_PAPERS_RUN="$1"

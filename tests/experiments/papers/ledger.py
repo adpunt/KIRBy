@@ -76,7 +76,7 @@ NEVER_LINK_SUFFIXES = ('.ckpt.pkl', '.TRASH', '_stale_20260918')
 # The token builder can write a placeholder after a failed prediction.
 # New view builds must never write these files through a link to the source.
 NEVER_LINK_NAMES = ('c31_weighted_global', 'c32_allocation_cross', 'validity',
-                    'precompute_gate.txt', 'prostt5_3di')
+                    'precompute_gate.txt', 'prostt5_3di', 'structures', 'cdr_indices')
 
 
 def default_settings(cache_dir, shared_cache):
@@ -383,6 +383,7 @@ class PapersLedger(L_mod.Ledger):
         self._settings = None
         self._wall_end = None
         self.unit_timeout = None
+        self.worker_device = None
 
     def set_remaining_wall(self, seconds):
         self._wall_end = None if seconds is None else time.monotonic() + seconds
@@ -639,6 +640,14 @@ class PapersLedger(L_mod.Ledger):
 
     def claim(self, job, host, dataset=None, mem_gb=None, stage_name=None, only_unit=None):
         st = self.settings()
+        if 'KIRBY_VIEW_REQUEST' in os.environ:
+            # Allocation checks can be followed by a wait for the lock. Check
+            # again here and leave every unrelated job and attempt untouched.
+            if (not dataset or (stage_name, only_unit) != ('reps', 'reps')
+                    or dataset not in self.state['rows'] or self.row(dataset)['claim'] is not None
+                    or not self.work_stage(self.row(dataset), mem_gb, stage_name, only_unit)[1]):
+                return None
+            return super().claim(job, host, dataset, mem_gb)
         # Once a job has exhausted all attempts, a dead worker must no longer
         # appear to be fitting forever. Keep the original attempt count.
         for name, row in self.state['rows'].items():
@@ -698,7 +707,17 @@ class PapersLedger(L_mod.Ledger):
         even for a unit named by hand: the gate cannot be passed from the
         command line, only from RUN_SETTINGS.json. One unit can be held on its
         own too (unit_hold_reason)."""
-        self.settings()
+        settings = self.settings()
+        if self.worker_device:
+            from experiments.papers.resources import worker_allows
+            if not worker_allows(self, row, stage['name'], settings, L_mod.queued_view_jobs()):
+                return []
+        if 'KIRBY_VIEW_REQUEST' in os.environ:
+            from experiments.papers.representation_cache import first_build_pending, first_build_request
+            if (row['kind'] != 'dataset' or not first_build_pending(stage)
+                    or os.environ['KIRBY_VIEW_REQUEST'] != first_build_request(
+                        self.root, settings, row['dataset'])):
+                return []
         if stage['status'] in CLOSED or self.hold_reason(row, stage):
             return []
         # A worker naming a step bypasses open_stages. A worker naming a unit

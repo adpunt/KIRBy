@@ -1,0 +1,330 @@
+"""Representation jobs against a synthetic Papers run and a fake scheduler."""
+import json
+from pathlib import Path
+import re
+import shutil
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from experiments.papers import ledger, plan
+from test_queue_ledgers import FAKE_SBATCH, REPO, fake
+
+
+GPU_NODES = """#!/bin/bash
+case "$*" in *--clusters=htc*%G*) ;; *) exit 1 ;; esac
+echo "medium|up|2-00:00:00|htc-g012|16|131072|mix|gpu:a100:2"
+"""
+
+
+def make_run(root):
+    settings = ledger.default_settings(root / 'cache', None)
+    (root / 'cache/rep_cache').mkdir(parents=True)
+    for search in plan.SEARCHES:
+        ledger._search_reps(settings, search, create=True)
+    rows = plan.build_rows(['caco2', 'logd'])
+    # Reverse both alphabetical and insertion order in this synthetic ledger.
+    rows['logd']['priority'], rows['caco2']['priority'] = 1, 2
+    ledger.PapersLedger(root).init(rows, settings, pointer=False)
+    return root
+
+
+@pytest.fixture
+def root(tmp_path, monkeypatch):
+    scripts = tmp_path / 'tests/slurm_scripts'
+    scripts.mkdir(parents=True)
+    for name in ('papers_worker.sh', 'papers_views.py'):
+        shutil.copy2(REPO / 'tests/slurm_scripts' / name, scripts)
+    shutil.copy2(REPO / 'setup.sh', tmp_path)
+    (tmp_path / 'tests/experiments').symlink_to(REPO / 'tests/experiments', target_is_directory=True)
+    pointer = tmp_path / 'tests/results/CURRENT_PAPERS'
+    pointer.parent.mkdir()
+    pointer.write_text('tests/results/earlier\n')
+    monkeypatch.setattr(ledger, 'CURRENT_PAPERS_FILE', pointer)
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', str(pointer.parent / 'earlier'))
+    return make_run(tmp_path.resolve() / 'new')
+
+
+def args(root, count=2, cluster='arc', wall='11:59:00'):
+    return ['submit', str(count), '--papers-only', '--run', str(root), '--step', 'reps',
+            '--cluster', cluster, '--time', wall]
+
+
+def snapshot(root):
+    files = [ledger.CURRENT_PAPERS_FILE, root / 'ledger.json', root / ledger.SETTINGS_NAME,
+             root / 'PAPERS.md', root / 'events.jsonl']
+    return {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in files}
+
+
+def submitted(calls):
+    return [line for line in calls if '--test-only' not in line]
+
+
+def job_name(line):
+    return re.search(r'--job-name=(kpv_[0-9a-f]{12})(?: |$)', line)[1]
+
+
+def test_each_view_job_checks_one_named_task_before_any_submission(tmp_path, root):
+    before = snapshot(root)
+    _, preview = fake(tmp_path, *args(root), '--dry-run')
+    assert not submitted(preview)
+    assert snapshot(root) == before
+    _, calls = fake(tmp_path, *args(root))
+    jobs = submitted(calls)
+    assert len(jobs) == 2 and len(set(map(job_name, jobs))) == 2
+    checked = calls[:calls.index(jobs[0])]
+    for task, job in zip(('logd', 'caco2'), jobs):
+        assert '--clusters=arc -p short --time=11:59:00' in job
+        assert f'papers_worker.sh --run {root}' in job
+        for option in (f'--dataset {task}', '--stage reps', '--unit reps', '--max-units 1', '--no-sync'):
+            assert option in job
+        probe = job.replace('--parsable', '--test-only', 1)
+        assert probe in preview and probe in checked
+    assert snapshot(root) == before
+    assert ledger.CURRENT_PAPERS_FILE.read_text() == 'tests/results/earlier\n'
+
+
+@pytest.mark.parametrize('cluster,state', [('arc', 'R'), ('htc', 'PD')])
+def test_jobs_on_either_cluster_reserve_only_the_matching_task_and_run(tmp_path, root, cluster, state):
+    _, calls = fake(tmp_path, *args(root, 1))
+    first = job_name(submitted(calls)[0])
+    occupied = f'''#!/bin/bash
+case "$*" in *clusters={cluster}*) echo "70|{first}|{state}|Priority|64G|(null)|short|stat-ecr" ;; esac
+'''
+    _, calls = fake(tmp_path, *args(root), squeue=occupied, expect=1)
+    assert not submitted(calls)
+    _, calls = fake(tmp_path, *args(root, 1), squeue=occupied)
+    assert len(submitted(calls)) == 1 and '--dataset caco2' in submitted(calls)[0]
+    other = make_run(tmp_path.resolve() / 'another')
+    _, calls = fake(tmp_path, *args(other, 1, 'htc', '23:59:00'), '--gpu',
+                    sinfo=GPU_NODES, squeue=occupied)
+    job, = submitted(calls)
+    assert '--clusters=htc' in job and '--time=23:59:00' in job and '--gres=gpu:1' in job
+    assert 'KIRBY_PAPERS_GPU=1' in job and '--exclude=htc-g011' in job
+    assert '--dataset logd' in job and job_name(job) != first
+
+
+def test_no_partial_batch_if_second_worker_has_no_start(tmp_path, root):
+    batch = FAKE_SBATCH.replace('case "$*" in', '''case "$*" in
+    *--test-only*papers_worker.sh*--dataset*caco2*) echo "no estimate"; exit 0 ;;
+''', 1)
+    _, calls = fake(tmp_path, *args(root), sbatch=batch, expect=1)
+    assert any('papers_worker.sh' in line and '--dataset caco2' in line for line in calls)
+    assert not submitted(calls)
+
+
+def test_no_extra_jobs_or_fallback_to_another_cluster(tmp_path, root):
+    _, calls = fake(tmp_path, *args(root, 3), expect=1)
+    assert not submitted(calls)
+    batch = FAKE_SBATCH.replace('case "$*" in', 'case "$*" in *clusters=arc*) exit 1 ;;', 1)
+    _, calls = fake(tmp_path, *args(root), sbatch=batch, expect=1)
+    assert not submitted(calls)
+
+
+def test_unavailable_job_listing_on_other_cluster_blocks_submission(tmp_path, root):
+    queue = '#!/bin/bash\ncase "$*" in *clusters=htc*) exit 1 ;; esac\n'
+    _, calls = fake(tmp_path, *args(root), squeue=queue, expect=1)
+    assert not submitted(calls)
+
+
+def test_job_appearing_while_probing_prevents_duplicate_batch(tmp_path, root):
+    queue = r'''#!/bin/bash
+case "$*" in *clusters=htc*)
+  name=$(sed -n 's/.*--job-name=\(kpv_[0-9a-f]*\) .*--dataset logd .*/\1/p' "$CALLS")
+  if [ -n "$name" ]; then
+    echo "70|$name|PD|Priority|64G|(null)|short|stat-ecr"
+  fi ;;
+esac
+'''
+    _, calls = fake(tmp_path, *args(root), squeue=queue, expect=1)
+    assert any('papers_worker.sh' in line and '--dataset logd' in line for line in calls)
+    assert not submitted(calls)
+
+
+def test_delayed_worker_rechecks_the_named_unit_without_spending_an_attempt(tmp_path, root, monkeypatch):
+    from slurm_scripts import papers_views, queue_ledgers
+
+    _, calls = fake(tmp_path, *args(root, 1))
+    job, = submitted(calls)
+    key = re.search(r'KIRBY_VIEW_REQUEST=([0-9a-f]{64})', job)[1]
+    command = papers_views.worker_args(root, 'logd')
+    monkeypatch.setattr(queue_ledgers, 'REPO', tmp_path)
+    monkeypatch.setattr(queue_ledgers, 'run', lambda *a, **k: pytest.fail('Unexpected scheduler query'))
+    papers_views.check_on_allocation(command, queue_ledgers, key)
+    with pytest.raises(ValueError):
+        papers_views.check_on_allocation(papers_views.worker_args(root, 'caco2'), queue_ledgers, key)
+    path = root / 'ledger.json'
+    saved = json.loads(path.read_text())
+    step = ledger.PapersLedger.stage_of(saved['rows']['logd'], 'reps')
+    step['units']['reps']['attempts'] = 1
+    path.write_text(json.dumps(saved))
+    before = snapshot(root)
+    with pytest.raises(ValueError):
+        papers_views.check_on_allocation(command, queue_ledgers, key)
+    assert snapshot(root) == before
+
+
+@pytest.mark.parametrize('status', ['pending', 'failed', 'running'])
+def test_new_jobs_cannot_spend_a_second_attempt(tmp_path, root, status):
+    path = root / 'ledger.json'
+    saved = json.loads(path.read_text())
+    step = ledger.PapersLedger.stage_of(saved['rows']['logd'], 'reps')
+    step['status'] = 'running'
+    step['units']['reps'].update(status=status, attempts=1, job='htc:88:host:1',
+                                 started='2026-11-07T22:20:04')
+    path.write_text(json.dumps(saved))
+    before = snapshot(root)
+    history = '#!/bin/bash\necho "88|TIMEOUT|short|2026-11-07T22:00:00|2026-11-08T08:00:00"\n'
+    _, calls = fake(tmp_path, *args(root, 1), sacct=history)
+    job, = submitted(calls)
+    assert '--dataset caco2' in job
+    assert snapshot(root) == before
+
+
+@pytest.mark.parametrize('damage', ['missing', 'shared', 'missing_link', 'foreign_link'])
+def test_no_jobs_with_missing_or_foreign_view_cache(tmp_path, root, damage):
+    target = root / ('cache_pruned/rep_cache' if damage.endswith('link') else 'cache/rep_cache')
+    target.rename(root / 'original')
+    if damage in ('shared', 'foreign_link'):
+        earlier = tmp_path / 'earlier/rep_cache'
+        earlier.mkdir(parents=True)
+        target.symlink_to(earlier, target_is_directory=True)
+    before = snapshot(root)
+    _, calls = fake(tmp_path, *args(root), expect=1)
+    assert not submitted(calls)
+    assert snapshot(root) == before
+
+
+@pytest.mark.parametrize('flag', ['worker_smoke', 'paper3_smoke'])
+def test_production_jobs_cannot_use_a_smoke_run(tmp_path, root, flag):
+    path = root / ledger.SETTINGS_NAME
+    settings = json.loads(path.read_text())
+    settings[flag] = True
+    path.write_text(json.dumps(settings))
+    before = snapshot(root)
+    _, calls = fake(tmp_path, *args(root), expect=1)
+    assert not submitted(calls)
+    assert snapshot(root) == before
+
+
+@pytest.mark.parametrize('missing', ['--papers-only', '--run', '--step', '--time'])
+def test_explicit_scope_and_resources_required(tmp_path, root, missing):
+    command = args(root)
+    i = command.index(missing)
+    del command[i:i + (1 if missing == '--papers-only' else 2)]
+    _, calls = fake(tmp_path, *command, expect=2)
+    assert not calls
+
+
+@pytest.mark.parametrize('wall', ['00:00:00', '11:60:00'])
+def test_positive_valid_wall_required(tmp_path, root, wall):
+    _, calls = fake(tmp_path, *args(root, wall=wall), expect=2)
+    assert not calls
+
+
+@pytest.mark.parametrize('change', ['prior_attempt', 'other_claim', 'wrong_task', 'revised_views',
+                                    'smoke_run', 'prior_log', 'generic_worker', 'wrong_step'])
+def test_first_build_checked_again_under_ledger_lock(root, monkeypatch, change):
+    from experiments.papers import representation_cache as views
+
+    current = ledger.PapersLedger(root)
+    settings = current.settings()
+    key = views.first_build_request(root, settings, 'logd')
+    monkeypatch.setenv('KIRBY_VIEW_REQUEST', key)
+    monkeypatch.setattr(ledger.L_mod, 'job_alive', lambda *a: pytest.fail('Checked another job'))
+    task, step = 'logd', 'reps'
+    with current.locked():
+        row = current.row(task)
+        work = current.stage_of(row, 'reps')['units']['reps']
+        if change == 'prior_attempt':
+            work['attempts'] = 1
+        elif change == 'other_claim':
+            row['claim'] = {'job': 'htc:42'}
+        elif change == 'wrong_task':
+            task = 'caco2'
+        elif change == 'revised_views':
+            monkeypatch.setattr(views, 'required_views', lambda task: ['changed'])
+        elif change == 'smoke_run':
+            (root / ledger.SETTINGS_NAME).write_text(json.dumps(dict(settings, worker_smoke=True)))
+        elif change == 'prior_log':
+            work['log'] = 'earlier.log'
+        elif change == 'generic_worker':
+            task = None
+        elif change == 'wrong_step':
+            step = 'search_pruned'
+        before = json.dumps(current.state, sort_keys=True)
+        assert current.claim('arc:44', 'host', task, 64, step, 'reps') is None
+        assert json.dumps(current.state, sort_keys=True) == before
+
+
+def test_first_build_cannot_retry_or_reclaim_an_unrelated_worker(root, monkeypatch):
+    from experiments.papers import representation_cache as views
+
+    current = ledger.PapersLedger(root)
+    key = views.first_build_request(root, current.settings(), 'logd')
+    monkeypatch.setenv('KIRBY_VIEW_REQUEST', key)
+    monkeypatch.setattr(ledger.L_mod, 'job_alive', lambda *a: pytest.fail('Checked another job'))
+    with current.locked():
+        other = current.stage_of(current.row('caco2'), 'reps')['units']['reps']
+        other.update(status='running', attempts=ledger.L_mod.MAX_ATTEMPTS_STALE, job='htc:42')
+        assert current.claim('arc:44', 'host', 'logd', 64, 'reps', 'reps') == 'logd'
+        assert other['status'] == 'running'
+    with current.locked():
+        row = current.row('logd')
+        stage, units = current.work_stage(row, 64, 'reps', 'reps')
+        assert units == ['reps']
+        # A competing job starts and fails between the claim and the start.
+        stage['units']['reps'].update(status='failed', attempts=1, job='htc:43')
+        assert not current.work_stage(row, 64, 'reps', 'reps')[1]
+        assert stage['units']['reps']['attempts'] == 1
+
+
+def test_malformed_job_listing_stops_the_batch(tmp_path, root):
+    out, calls = fake(tmp_path, *args(root), squeue='#!/bin/bash\necho "70|kpv_shortened|PD"\n', expect=1)
+    assert 'Incomplete job listing' in out and not submitted(calls)
+
+
+def test_view_check_separates_queued_tasks_and_gpu_candidates_without_submitting(tmp_path, root):
+    from experiments.papers.resources import view_job_name
+    from _papers_search_fixture import write_views
+
+    check = ['check', '--views', '--summary', '--run', str(root)]
+    before = snapshot(root)
+    out, calls = fake(tmp_path, *check)
+    assert '2 available on ARC CPU' in out and '2 of the available builds' in out
+    assert 'logd | missing GPU-capable views |' in out
+    assert 'ecfp4' not in out
+    assert not submitted(calls)
+    write_views(ledger.read_settings(root), 'caco2')
+    job = view_job_name(root, 'logd')
+    queue = f'#!/bin/bash\necho "70|{job}|PD|Priority|64G|(null)|short|stat-ecr"\n'
+    out, calls = fake(tmp_path, *check, '--gpu', sinfo=GPU_NODES, squeue=queue)
+    assert '1 available on ARC CPU | 1 already queued | 0 of the available builds' in out
+    assert not submitted(calls)
+    assert snapshot(root) == before
+
+
+def test_use_arc_by_default_and_htc_gpu_only_for_missing_neural_views(tmp_path, root):
+    from _papers_search_fixture import write_views
+
+    command = args(root, 1, wall='23:59:00')
+    i = command.index('--cluster')
+    del command[i:i+2]
+    _, calls = fake(tmp_path, *command)
+    assert all('--clusters=arc' in c and '--gres' not in c for c in calls)
+    settings = ledger.read_settings(root)
+    for task in ('logd', 'caco2'):
+        write_views(settings, task)
+        if task == 'logd':
+            _, calls = fake(tmp_path, *command, '--gpu', sinfo=GPU_NODES)
+            job, = submitted(calls)
+            assert '--dataset caco2' in job and 'KIRBY_PAPERS_GPU=1' in job
+            assert job.replace('--parsable', '--test-only') in calls
+            assert all('--clusters=htc' in c and '--gres=gpu:1' in c for c in calls)
+        else:
+            _, calls = fake(tmp_path, *command, '--gpu', sinfo=GPU_NODES, expect=1)
+            assert not submitted(calls)
+    for more in (['--cluster', 'arc', '--gpu'], ['--cluster', 'htc']):
+        _, calls = fake(tmp_path, *command, *more, expect=2)
+        assert not calls

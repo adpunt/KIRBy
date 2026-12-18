@@ -379,6 +379,17 @@ def main(argv=None):
         sys.exit('no papers run: pass --run, set KIRBY_PAPERS_RUN, or run ledger.py init')
     L = PapersLedger(root)
     L.unit_timeout = a.unit_timeout
+    if not a.dry_run:
+        from experiments.papers.resources import start_worker
+        try:
+            start_worker(L, os.environ)
+        except (ValueError, ImportError, RuntimeError) as exc:
+            sys.exit(f'Cannot use this allocation. {exc}. No work claimed.')
+        if L.worker_device == 'gpu':
+            if a.stage and a.stage != 'reps':
+                sys.exit('A Papers GPU worker can only build missing neural views.')
+            a.stage = 'reps'
+            a.no_sync = True
     if a.dataset or a.unit:
         L.load()
         rows = [L.row(a.dataset)] if a.dataset else L.state['rows'].values()
