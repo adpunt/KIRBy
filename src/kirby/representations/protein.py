@@ -1797,7 +1797,31 @@ def _papers_prediction_dir(name: str) -> Path:
     return folder
 
 
-def _publish_prediction(path: Path, write):
+def _prediction_digest(path, inputs, payload):
+    """Bind the output bytes to the predictor and the ordered sequences."""
+    import hashlib
+    import json
+
+    signature = hashlib.sha256(json.dumps([path.name, *inputs], separators=(',', ':')).encode())
+    signature.update(b'\0')
+    signature.update(payload)
+    return signature.hexdigest().encode('ascii')
+
+
+def _read_prediction(path, inputs):
+    """Read exactly the bytes verified for these sequences."""
+    marker = path.with_suffix(path.suffix + '.sha256')
+    for file in (path, marker):
+        if file.is_symlink() or not file.is_file() or file.stat().st_nlink != 1:
+            raise ValueError(f'Missing or linked {inputs[0]} prediction file at {file}')
+    payload = path.read_bytes()
+    if (marker.stat().st_size != 64
+            or marker.read_bytes() != _prediction_digest(path, inputs, payload)):
+        raise ValueError(f'Incomplete {inputs[0]} prediction or changed inputs at {path}')
+    return payload
+
+
+def _publish_prediction(path: Path, write, *, inputs=None):
     """Publish a complete prediction once, even when tasks share a chain."""
     import fcntl
 
@@ -1805,6 +1829,10 @@ def _publish_prediction(path: Path, write):
         pending = Path(f.name)
     try:
         write(pending)
+        if inputs is not None:
+            if pending.is_symlink() or not pending.is_file() or pending.stat().st_nlink != 1:
+                raise ValueError(f'Expected a private prediction at {pending}')
+            digest = _prediction_digest(path, inputs, pending.read_bytes())
         # Do not require hard links on the cache volume. Only the final
         # existence check and rename hold the lock, never the prediction.
         lock = path.parent / '.publish.lock'
@@ -1814,8 +1842,24 @@ def _publish_prediction(path: Path, write):
             fcntl.flock(stream, fcntl.LOCK_EX)
             if path.is_symlink() or (path.exists() and not path.is_file()):
                 raise ValueError(f'Invalid Papers prediction file at {path}')
-            if not path.exists():
-                os.replace(pending, path)
+            if path.exists():
+                # The caller verifies the winner before using its bytes.
+                return
+            if inputs is not None:
+                # An interruption can leave an unused digest. A later writer
+                # may replace that digest while the prediction is absent.
+                marker = path.with_suffix(path.suffix + '.sha256')
+                if marker.is_symlink() or (marker.exists() and (
+                        not marker.is_file() or marker.stat().st_nlink != 1)):
+                    raise ValueError(f'Linked prediction record at {marker}')
+                with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+                    try:
+                        tmp.write(digest)
+                        tmp.close()
+                        os.replace(tmp.name, marker)
+                    finally:
+                        Path(tmp.name).unlink(missing_ok=True)
+            os.replace(pending, path)
     finally:
         pending.unlink(missing_ok=True)
 
@@ -1869,6 +1913,8 @@ def _predict_3di_with_prostt5(
     seq_to_hash = []  # index -> hash
     for s in canon:
         h = _seq_hash(s)
+        if papers and h in unique_seqs and unique_seqs[h] != s:
+            raise ValueError('Different sequences share a ProstT5 cache key')
         unique_seqs[h] = s
         seq_to_hash.append(h)
 
@@ -1876,17 +1922,19 @@ def _predict_3di_with_prostt5(
     computed = {}  # hash -> 3Di string
     to_compute = {}  # hash -> canonical seq (needs ProstT5)
     for h, s in unique_seqs.items():
-        # Older files may contain placeholders written after failed inference.
-        cache_path = cache_dir / (f'checked_{h}.3di' if papers else f'{h}.3di')
+        # Older predictions have no record tying the bytes to the sequence.
+        cache_path = cache_dir / (f'checked_v2_{h}.3di' if papers else f'{h}.3di')
         if papers and not s:
             computed[h] = ''
             continue
         if papers and cache_path.is_symlink():
             raise ValueError(f'Linked ProstT5 prediction at {cache_path}')
         if cache_path.exists():
-            computed[h] = cache_path.read_text()
             if papers:
-                _check_3di(computed[h], s)
+                tokens = _read_prediction(cache_path, ('ProstT5', s)).decode()
+                computed[h] = _check_3di(tokens, s)
+            else:
+                computed[h] = cache_path.read_text()
         else:
             to_compute[h] = s
 
@@ -1948,9 +1996,10 @@ def _predict_3di_with_prostt5(
 
                 # Cache to disk
                 if papers:
-                    cache_path = cache_dir / f'checked_{h}.3di'
-                    _publish_prediction(cache_path, lambda path: path.write_text(threedi))
-                    threedi = _check_3di(cache_path.read_text(), seq)
+                    cache_path = cache_dir / f'checked_v2_{h}.3di'
+                    identity = ('ProstT5', seq)
+                    _publish_prediction(cache_path, lambda path: path.write_text(threedi), inputs=identity)
+                    threedi = _check_3di(_read_prediction(cache_path, identity).decode(), seq)
                 else:
                     (cache_dir / f"{h}.3di").write_text(threedi)
                 computed[h] = threedi

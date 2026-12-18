@@ -24,7 +24,9 @@ import numpy as np
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from kirby.representations.protein import AA_PROPERTIES, _papers_prediction_dir, _publish_prediction
+from kirby.representations.protein import (
+    AA_PROPERTIES, _papers_prediction_dir, _publish_prediction, _read_prediction,
+)
 from kirby.paths import data_dir
 
 
@@ -64,21 +66,48 @@ def _seq_hash(heavy_seq: str, light_seq: Optional[str] = None) -> str:
 _PREDICTOR_CACHE = {}
 
 
-def _check_papers_structure(path, paired):
+def _structure_inputs(heavy, light):
+    return ('ABodyBuilder2' if light else 'NanoBodyBuilder2', heavy, light or '')
+
+
+class _PapersStructure:
+    """Give both feature calculations separate readers of the same verified PDB."""
+
+    def __init__(self, path, heavy, light):
+        self.path = path
+        self.inputs = _structure_inputs(heavy, light)
+        self.text = None
+
+    def reader(self):
+        from io import StringIO
+
+        if self.text is None:
+            self.text = _read_prediction(self.path, self.inputs).decode()
+        return StringIO(self.text)
+
+    def __str__(self):
+        return str(self.path)
+
+
+def _structure_source(pdb_path):
+    return pdb_path.reader() if isinstance(pdb_path, _PapersStructure) else str(pdb_path)
+
+
+def _check_papers_structure(path, paired, *, inputs=None):
     """SASA and confidence need coordinates for each chain supplied to the predictor."""
     if path.is_symlink() or not path.is_file():
         raise ValueError(f'Invalid Papers structure file at {path}')
     required = {'H', 'L'} if paired else {'H'}
-    with path.open() as pdb:
-        for line in pdb:
-            if line.startswith('ATOM  ') and line[12:16].strip() == 'CA':
-                # A truncated ATOM line can still contain the chain identifier.
-                # The coordinates and B-factor are used by SASA and confidence.
-                measurements = [float(line[i:i + 8]) for i in (30, 38, 46)]
-                measurements.append(float(line[60:66]))
-                if not np.isfinite(measurements).all():
-                    raise ValueError(f'Non-finite CA coordinates or confidence at {path}')
-                required.discard(line[21:22])
+    payload = _read_prediction(path, inputs) if inputs is not None else path.read_bytes()
+    for line in payload.decode().splitlines():
+        if line.startswith('ATOM  ') and line[12:16].strip() == 'CA':
+            # A truncated ATOM line can still contain the chain identifier.
+            # The coordinates and B-factor are used by SASA and confidence.
+            measurements = [float(line[i:i + 8]) for i in (30, 38, 46)]
+            measurements.append(float(line[60:66]))
+            if not np.isfinite(measurements).all():
+                raise ValueError(f'Non-finite CA coordinates or confidence at {path}')
+            required.discard(line[21:22])
     if required:
         raise ValueError(f'Missing CA atoms for chains {sorted(required)} at {path}')
 
@@ -103,13 +132,15 @@ def predict_structure(
     cache_dir = _structure_cache_dir()
     cache_key = _seq_hash(heavy_seq, light_seq)
     papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
-    cached_pdb = cache_dir / (f'checked_{cache_key}.pdb' if papers else f'{cache_key}.pdb')
+    cached_pdb = cache_dir / (f'checked_v2_{cache_key}.pdb' if papers else f'{cache_key}.pdb')
+    if papers:
+        inputs = _structure_inputs(heavy_seq, light_seq)
 
     if papers and cached_pdb.is_symlink():
         raise ValueError(f'Linked structure prediction at {cached_pdb}')
     if cached_pdb.exists():
         if papers:
-            _check_papers_structure(cached_pdb, bool(light_seq))
+            _check_papers_structure(cached_pdb, bool(light_seq), inputs=inputs)
         return cached_pdb
 
     # ABodyBuilder2 needs both chains and raises KeyError: 'L' on a heavy-only
@@ -144,8 +175,8 @@ def predict_structure(
                 structure.save(str(path))
                 _check_papers_structure(path, paired)
 
-            _publish_prediction(cached_pdb, save)
-            _check_papers_structure(cached_pdb, paired)
+            _publish_prediction(cached_pdb, save, inputs=inputs)
+            _check_papers_structure(cached_pdb, paired, inputs=inputs)
         else:
             structure.save(str(cached_pdb))
         return cached_pdb
@@ -248,7 +279,7 @@ def compute_sasa_features(
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
         parser = PDBParser(QUIET=True)
-        structure = parser.get_structure('struct', str(pdb_path))
+        structure = parser.get_structure('struct', _structure_source(pdb_path))
 
     model = structure[0]
 
@@ -377,7 +408,7 @@ def compute_confidence_features(
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
         parser = PDBParser(QUIET=True)
-        structure = parser.get_structure('struct', str(pdb_path))
+        structure = parser.get_structure('struct', _structure_source(pdb_path))
 
     model = structure[0]
 
@@ -554,6 +585,8 @@ def compute_structural_features(
             if strict and pdb_path is None:
                 raise RuntimeError(f'Structure prediction failed for sample {i}')
             if pdb_path is not None:
+                if strict:
+                    pdb_path = _PapersStructure(pdb_path, heavy, light)
                 try:
                     features[i, :15] = compute_sasa_features(pdb_path, heavy, light)
                 except Exception as e:

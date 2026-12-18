@@ -227,6 +227,10 @@ The earlier array lacked independent evidence of the original molecule order.
 The local FLAb expression check on Koenig loaded 4,275 samples.
 The check saved the mutation features and their inputs before the 170-second limit during `esm2_llr`.
 
+The [3Di predictions](src/kirby/representations/protein.py) and [structure predictions](src/kirby/representations/structural.py) now have separate records of the predictor, ordered sequences and saved bytes.
+Swapping predictions for sequences of equal length or truncating a structure failed the local checks.
+Earlier intermediate files stay in place. A missing view uses the verified predictions or computes new predictions in the private run.
+
 The earlier DNABERT-2 loader could substitute standard BERT after a loading error.
 The Papers [loader](src/kirby/representations/sequence.py) verifies the native encoder and the pretrained weights.
 The [cache](tests/experiments/papers/representation_cache.py) requires the verification record for `nt_H3K4me3` and `nt_H3K9ac`.
