@@ -71,6 +71,7 @@ import argparse
 import csv
 import json
 import os
+from pathlib import Path
 import sys
 import time
 import urllib.error
@@ -390,6 +391,16 @@ def main():
     names = ([t.strip() + '.csv' if not t.strip().endswith('.csv')
               else t.strip() for t in args.targets.split(',')]
              if args.targets else None)
+    paper3 = os.environ.get('KIRBY_PAPER3') == '1'
+    papers = paper3 and bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    if papers:
+        from experiments.cliffs import pair_checkpoints
+        from experiments.papers.paper3_results import MOLECULEACE_TARGETS
+
+        expected = sorted(f'{name}.csv' for name in MOLECULEACE_TARGETS)
+        if names is not None and sorted(names) != expected:
+            print('Expected all 30 distinct MoleculeACE targets for Papers', file=sys.stderr)
+            return 2
 
     paths = []
     if args.no_fetch:
@@ -409,6 +420,12 @@ def main():
     else:
         paths = fetch(args.data_dir, names)
 
+    if papers:
+        if sorted(Path(p).name for p in paths) != expected:
+            print('Expected all 30 distinct MoleculeACE CSV files for Papers', file=sys.stderr)
+            return 2
+        inputs = {Path(p).stem: pair_checkpoints._file(Path(p)) for p in paths}
+
     print('=' * 78)
     print('CLIFF RULES AGAINST MOLECULEACE\'S OWN LABELS')
     print('  van Tilborg, Alenicheva & Grisoni 2022, JCIM 62:5938')
@@ -426,13 +443,16 @@ def main():
     # or only the named rules was asked for, because the two produce different
     # rows for the same target. --force-rerun discards the file.
     partial = args.output + '.partial.jsonl'
-    paper3 = os.environ.get('KIRBY_PAPER3') == '1'
     identity = dict(named_only=args.named_only, gap=cr.GAP_COMPARISON,
                     per_fold=paper3, smoke=os.environ.get('KIRBY_PAPER3_SMOKE') == '1')
     done = {}
+    separator = ''
     if os.path.exists(partial) and not args.force_rerun:
         with open(partial) as fh:
             for line in fh:
+                # Keep the first new hash separate from an interrupted record.
+                if papers and not line.endswith('\n'):
+                    separator = '\n'
                 line = line.strip()
                 if not line:
                     continue
@@ -440,6 +460,11 @@ def main():
                     rec = json.loads(line)
                 except json.JSONDecodeError:
                     continue
+                if papers:
+                    target = rec.get('target') if isinstance(rec, dict) else None
+                    if (not isinstance(target, str) or target not in inputs
+                            or rec.get('_moleculeace_input') != inputs[target]):
+                        continue
                 if rec.get('_identity') == identity:
                     done[rec['target']] = rec
         if done:
@@ -463,11 +488,17 @@ def main():
                   f'{type(exc).__name__}: {exc}')
             failed.append(os.path.basename(path))
             continue
+        if papers:
+            if res.get('target') != target or pair_checkpoints._file(Path(path)) != inputs[target]:
+                print(f'Changed MoleculeACE input while scoring {target}', file=sys.stderr)
+                return 1
+            res['_moleculeace_input'] = inputs[target]
         results.append(res)
         os.makedirs(os.path.dirname(partial) or '.', exist_ok=True)
         with open(partial, 'a') as fh:
-            fh.write(json.dumps({**res, '_identity': identity},
-                                default=float) + '\n')
+            fh.write(separator + json.dumps({**res, '_identity': identity},
+                                            default=float) + '\n')
+            separator = ''
 
     pooled = pool(results) if results else []
     if paper3:
@@ -506,6 +537,12 @@ def main():
         'per_target': results,
     }
     out = args.output
+    if papers:
+        # A previously finished target can change while another is scoring.
+        for path in paths:
+            if pair_checkpoints._file(Path(path)) != inputs[Path(path).stem]:
+                print(f'Changed MoleculeACE input before saving {path}', file=sys.stderr)
+                return 1
     os.makedirs(os.path.dirname(out) or '.', exist_ok=True)
     with open(out, 'w') as fh:
         json.dump(payload, fh, indent=2, default=float)

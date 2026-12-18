@@ -266,6 +266,8 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
             env['MOLECULEACE_DATA'] = str(out / 'moleculeace_benchmark')
             env['KIRBY_MOLECULEACE_REPS'] = str(out / 'moleculeace_reps')
             if unit_key == 'build_moleculeace':
+                # The builder also creates its default output directory on import.
+                env['KIRBY_CACHE_DIR'] = str(out)
                 return [py, '-u', str(HERE / 'check_moleculeace_files.py')], env, out
             return ([py, '-u', str(HERE.parent / 'cliffs' / (unit_key + '.py')),
                      '--output', str(out)], env, out)
@@ -285,6 +287,7 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
                 argv = [py, '-u', str(HERE.parent / (unit_key + '.py')),
                         '--output', str(out / (unit_key + '.json'))]
                 if unit_key == 'opig_moleculeace_cliff_check':
+                    env['KIRBY_CACHE_DIR'] = str(out)
                     argv += ['--data-dir', str(out / 'moleculeace_benchmark')]
             return argv, env, out
         if unit_key == 's09':
@@ -323,6 +326,10 @@ def prepared_command(row_name, row, stage_name, unit_key, run_root, *, verify_on
     """Validate the actual clean scores outside the claim lock, before launch."""
     argv, env, directory = command_for(row_name, row, stage_name, unit_key, run_root,
                                        verify_only=verify_only)
+    if (stage_name == 'paper3' and unit_key in P.MOLECULEACE_CHECKS
+            and unit_key != 'build_moleculeace' and env.get('KIRBY_PAPER3_SMOKE') == '1'):
+        from experiments.papers.check_moleculeace_files import verify_build
+        verify_build(directory)
     if stage_name == P.PRETRAINING_STEP:
         from experiments.papers.pretraining_ready import inspect_fold
         fold = int(P.PRETRAINING_UNIT_RE.fullmatch(unit_key)[2])

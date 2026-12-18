@@ -1,6 +1,6 @@
 # Papers 2 and 3 ledger · 18 December 2026
 
-**Next on ARC** · Check `grouped_flip`, `mmpdb` and the current worker in a separate run.
+**Next on ARC** · Check the private run's first view builds and the [worker dependencies](#short-checks-on-an-allocated-node).
 Keep the November run, settings, claims, pointer and caches unchanged.
 Use a new folder for the Papers run after the [read-only checks](tests/slurm_scripts/runbook/PAPERS.md#check-the-november-run).
 
@@ -14,7 +14,7 @@ Production waits for the server checks.
 | Work | Latest evidence on 18 December | Next check |
 |---|---|---|
 | Caco-2 representations | HTC job `9699879` uses `stat-ecr`, short, 59-minute wall, waiting for priority. Slurm no longer shows a start time. | The reduced search chat owns the isolated check. Read the result before another request. |
-| LogD views | ARC job `14261792` passed on the first attempt in 66 seconds. All 13 views matched the ordered SMILES cache for 5,028 molecules and 2,413 scaffolds. | Keep `/data/stat-ecr/scat9264/papers/check_logd_b2026259` for the search check. |
+| LogD views | ARC job `14261792` passed on the first attempt in 66 seconds. All 13 views matched the ordered SMILES cache for 5,028 molecules and 2,413 scaffolds. | Keep `/data/stat-ecr/scat9264/papers/check_logd_b2026259` unchanged. The current worker adds source file checks. |
 | LogD fold 0 | ARC job `14261862` reached 2 baseline scores before the 300-second check ended. The separate HTC job `9699619` failed after 4 seconds. | ARC verified the saved search inputs. The full fold remains untested. The HTC log location remains unknown. |
 | Pair classifier sweep | The folder appeared during ARC job `14231906`. Slurm reports a cancelled shell. No saved scores verified. | Check training counts, memory and recovery before restarting. Check all 3 held-out groups, refused targets, combined training, elapsed time and saved scores after a completed fit. |
 | November views | The history check at `b2026259` read the original lists for all 39 tasks. Original sample order is missing on 10 tasks. | Check current inputs in isolated workers. Separate build records from evidence for individual views. |
@@ -118,6 +118,44 @@ The server timing difference is unmeasured.
 The pair classifier kernel needs host memory.
 No held jobs have changed.
 
+QM9 HLG, dipole moment and polarizability share one folder for molecular views.
+The [queue](tests/slurm_scripts/papers_views.py) reserves one builder while the folder has missing or linked views.
+The [worker](tests/experiments/papers/resources.py) checks other reservations and claims under the ledger lock.
+Each prediction task retains separate verification, searches and results.
+The Mac preview listed 37 available first builds and 2 tasks waiting for shared views.
+One simulated HTC reservation left 36 distinct builds available on ARC.
+The server needs its own count.
+
+### Short checks on an allocated node
+
+The [dependency check](tests/experiments/papers/check_paper3_dependencies.py) uses the worker's noise package and matched pair code.
+The noise check holds labels and training samples fixed while changing group membership.
+The [antibody check](tests/experiments/papers/check_numbering.py) uses a heavy and light control before builds requiring IMGT numbering.
+The controls leave the treatment of individual unnumberable sequences unchanged.
+
+From the login node, check the current interactive start time.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy
+python3 tests/slurm_scripts/queue_ledgers.py check --summary --interactive --cpus 8 --mem 32G --time 00:59:00
+```
+
+Use the printed session command when the start time works.
+Inside the allocation, check the installation and the 30 target files.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy
+export KIRBY_SKIP_INSTALLS=1
+source ./setup.sh
+timeout 60s python3 -u tests/experiments/papers/check_numbering.py
+timeout 180s python3 -u tests/experiments/papers/check_paper3_dependencies.py --data-dir /data/stat-ecr/scat9264/moleculeace_benchmark
+```
+
+The server location for the MoleculeACE files still needs confirmation.
+Neither check claims a unit or writes a score.
+The local dependency check read 48,714 activity measurements across 30 targets in the separate MoleculeACE benchmark.
+The complete check took 47 seconds on the Mac.
+
 ### Isolated checks on 18 December
 
 The ARC worker in `check_logd_b2026259` used 4,022 training molecules and 1,006 held-out molecules on fold 0.
@@ -128,6 +166,7 @@ The first `mhg_gnn` baseline gave 0.475 RMSE for DNN and 0.507 RMSE for SVM.
 Both scores are debug output.
 The 300-second check ended before a search result.
 No production attempt was spent.
+The current worker at `700d0e6d` verified the original order and all 13 linked LogD views locally in 74 seconds.
 
 The local graph kernel check reproduced all 276 stored features for hERG Ki and 317 for Caco-2.
 Training-only lists differed from the stored lists on all 10 outer folds.
@@ -140,6 +179,25 @@ The 170-second check ended during the private `mhg_gnn` rebuild.
 The earlier array lacked independent evidence of the original molecule order.
 The local FLAb expression check on Koenig loaded 4,275 samples.
 The check saved the mutation features and their inputs before the 170-second limit during `esm2_llr`.
+
+The earlier DNABERT-2 loader could substitute standard BERT after a loading error.
+The Papers [loader](src/kirby/representations/sequence.py) verifies the native encoder and the pretrained weights.
+The [cache](tests/experiments/papers/representation_cache.py) requires the verification record for `nt_H3K4me3` and `nt_H3K9ac`.
+The local CPU check reproduced 768 features per sequence for repeated inputs across 16 synthetic sequences.
+Both ANARCI controls returned all 3 CDRs locally.
+
+The [MoleculeACE build](tests/experiments/papers/check_moleculeace_files.py) verifies ordered SMILES, activities, scaffold groups, 9 fingerprints, descriptors and the Tanimoto matrix.
+The build records the source and output checksums separately for each target.
+The subsequent worker and audit check the records again.
+The 163-second local check verified CHEMBL1862 Ki, CHEMBL1871 Ki, CHEMBL2034 Ki and CHEMBL2047 EC50.
+The remaining 26 targets have no completed build from this check.
+The check produced no classifier scores.
+The upstream comparison checks the source CSV before accepting a saved target.
+The agreement comparison and the classifier using individual molecules also check the corresponding representation file.
+When a target changes, the agreement comparison keeps verified scores for the other targets.
+The classifier audit requires RF, LightGBM and SVM on every requested view.
+Both baseline definitions, `n01` and `moleculeace`, use the single held-out rule `same_as_training`.
+The 73 local checks used synthetic scores.
 
 ### ARC report on 18 December
 

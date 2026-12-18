@@ -305,16 +305,21 @@ def main(argv=None):
     names = ([t.strip() for t in a.targets.split(',')] if a.targets
              else MA.targets())
     reps_wanted = ([r.strip() for r in a.reps.split(',')] if a.reps else None)
+    inputs = MA.papers_inputs(names)
     t0 = time.time()
     results, failed = [], {}
     for i, name in enumerate(names):
         print(f'\n  [{i + 1}/{len(names)}] {name}', flush=True)
         try:
-            results.append(run_target(name, reps_wanted=reps_wanted))
+            result = run_target(name, reps_wanted=reps_wanted)
+            MA.record_inputs(result, name, inputs)
+            results.append(result)
         except Exception as exc:
             failed[name] = f'{type(exc).__name__}: {exc}'
             print(f'    FAILED {failed[name]}', flush=True)
 
+    if inputs and MA.papers_inputs(names) != inputs:
+        raise ValueError('MoleculeACE files changed during the classifier comparison')
     rows = summarise(results)
     print('\n  one row is one arm. The Matthews correlation is the number to '
           'read; accuracy is whatever the flag\'s share is.\n')
@@ -349,6 +354,8 @@ def main(argv=None):
         'seconds': round(time.time() - t0, 1),
         'by_arm': rows, 'per_target': results,
     }
+    if inputs:
+        out['gap_comparison'] = cr.GAP_COMPARISON
     if a.run_anyway and asked is None:
         out['run_without_the_setting'] = (
             'this was run with --run-anyway while '

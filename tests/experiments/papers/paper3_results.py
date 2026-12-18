@@ -258,11 +258,68 @@ def _opig(target, folds):
              'Incomplete MoleculeACE summary')
 
 
+def moleculeace_views(stored):
+    """All saved features plus the requested hybrids, excluding duplicated base names."""
+    from experiments.cliffs import settings as cliff
+    from experiments.cliffs.binary_hybrid import HYBRID_REP_NAME
+    from experiments.papers.check_moleculeace_files import FINGERPRINTS
+
+    views = {*FINGERPRINTS, 'desc'}
+    models = stored.get('moleculeace_models')
+    _require(models, 'Expected the MoleculeACE hybrid models')
+    for kind in cliff.values('hybrid_feature_kinds', stored):
+        prefix = HYBRID_REP_NAME[kind]
+        views.update(f'{prefix}__{model}' for model in models)
+        views.add(prefix if kind == 'bits' else f'{prefix}__similarity')
+    requested = cliff.values('representations', stored)
+    if requested != 'all' and 'base_1' in requested:
+        views.update(('hybrid', 'hybrid__distance1'))
+    return views
+
+
+def check_agreement_target(target, folds, views):
+    name = target['target']
+    _require([v['fold'] for v in target['per_fold']] == folds, f'Wrong folds for {name}')
+    _require(not target.get('refused') and not target.get('errors') and target['rows']
+             and {r['fold'] for r in target['rows']} == set(folds)
+             and all(r['definition_scope'] == 'per_fold' for r in target['rows']),
+             f'Unfinished agreement for {name}')
+    for v in target['per_fold']:
+        _require(v['definition_scope'] == 'per_fold' and not v.get('hybrids_refused')
+                 and views <= set(v['representations']) and v['n_definitions'] > 0
+                 and v['n_definitions'] == sum(r['fold'] == v['fold'] for r in target['rows']),
+                 f'Incomplete MoleculeACE agreement for {name}')
+
+
+def _cliff_model_scores(target, folds, views, held):
+    from experiments.cliffs.moleculeace_cliff_model import BASELINE_RULES, MODELS
+
+    name = target['target']
+    for fold in folds:
+        scores = [r for r in target['rows'] if r['fold'] == fold]
+        trained = [(r['model'], r['representation']) for r in scores if r['arm'] == 'trained_model']
+        rules = [(r['arm'], r.get('held_out_cliff_rule')) for r in scores if r.get('scope') == 'per_fold']
+        _require(Counter(trained) == Counter(product(MODELS, views))
+                 and Counter(rules) == Counter(product((f'rule:{k}' for k in BASELINE_RULES), held))
+                 and sum(r['arm'] == 'majority_class' for r in scores) == 1
+                 and len(scores) == len(trained) + len(rules) + 1,
+                 f'Incomplete classifiers or held-out rules for {name} fold {fold}')
+        for r in scores:
+            n, positive = r['n_molecules'], r['n_cliff_molecules']
+            _require(r['target'] == name and n > 0 and 0 <= positive <= n
+                     and _finite(r['matthews_correlation']) and -1 <= r['matthews_correlation'] <= 1
+                     and _finite(r['accuracy']) and 0 <= r['accuracy'] <= 1
+                     and (positive in (0, n) or (_finite(r['auroc']) and 0 <= r['auroc'] <= 1)),
+                     f'Invalid cliff classifier score for {name} fold {fold}')
+
+
 def _moleculeace(key, data, folds, *, directory=None, settings=None):
     _require(data['n_targets'] == 30 and not data.get('targets_failed')
              and not data.get('targets_that_failed'), 'Expected 30 completed MoleculeACE datasets')
     if key == 'build_moleculeace':
-        return _targets(data['targets'])
+        from experiments.papers.check_moleculeace_files import verify_build
+        _targets(data['targets'])
+        return verify_build(directory, data)
     targets = data['per_target']
     if key == 'cliff_classifier_sweep':
         from experiments.cliffs import cliff_classifier_sweep as sweep, pair_checkpoints, settings as cliff
@@ -282,12 +339,22 @@ def _moleculeace(key, data, folds, *, directory=None, settings=None):
                  'Incomplete classifier sweep')
     else:
         _targets(t['target'] for t in targets)
-    if key in ('moleculeace_agreement', 'opig_moleculeace_cliff_check'):
+    if key in ('moleculeace_agreement', 'moleculeace_cliff_model', 'opig_moleculeace_cliff_check'):
         _require(data.get('gap_comparison') == '>=', 'Expected inclusive cliff cutoff')
     if key == 'opig_moleculeace_cliff_check':
         _require(data['scope'] == 'per_fold' and data['named_only'] is False, 'Wrong MoleculeACE scope')
     if key == 'moleculeace_agreement':
         _require(data['definition_scopes_run'] == ['per_fold'], 'Wrong agreement scope')
+    if key in ('moleculeace_agreement', 'moleculeace_cliff_model'):
+        from experiments.cliffs import settings as cliff
+        stored = cliff.read(settings['paper3'].get('cliff_settings'))
+        views = moleculeace_views(stored)
+        if key == 'moleculeace_cliff_model':
+            from experiments.cliffs.moleculeace_cliff_model import BASELINE_RULES, MODELS
+            _require(Counter(data['models']) == Counter(MODELS)
+                     and Counter(data['baseline_rules']) == Counter(BASELINE_RULES),
+                     'Unexpected MoleculeACE models or rules')
+            held = cliff.values('held_out_cliff_rule', stored)
     for t in targets:
         name = t['target']
         _require(not t.get('refused') and not t.get('errors'), f'Unfinished target {name}')
@@ -295,19 +362,9 @@ def _moleculeace(key, data, folds, *, directory=None, settings=None):
         if key == 'opig_moleculeace_cliff_check':
             _opig(t, folds)
         elif key == 'moleculeace_agreement':
-            _require([v['fold'] for v in t['per_fold']] == folds, f'Wrong folds for {name}')
-            for v in t['per_fold']:
-                _require(v['definition_scope'] == 'per_fold' and not v.get('hybrids_refused')
-                         and any(r.startswith('hybrid') for r in v['representations'])
-                         and v['n_definitions'] == sum(r['fold'] == v['fold'] for r in t['rows']),
-                         f'Incomplete MoleculeACE agreement for {name}')
+            check_agreement_target(t, folds, views)
         elif key == 'moleculeace_cliff_model':
-            for f in folds:
-                scores = [r for r in t['rows'] if r['fold'] == f]
-                _require({r['model'] for r in scores if r['arm'] == 'trained_model'} == set(data['models'])
-                         and {r['arm'] for r in scores if r.get('scope') == 'per_fold'
-                              and r.get('held_out_cliff_rule')} == {'rule:n01', 'rule:moleculeace'},
-                         f'Incomplete classifiers or held-out rules for {name}')
+            _cliff_model_scores(t, folds, views, held)
         elif key == 'cliff_classifier_sweep':
             _require(pair_checkpoints.complete(t, pair_checkpoints.for_target(request, name), name, folds),
                      f'Unverified classifier fits for {name}')
@@ -320,6 +377,17 @@ def _moleculeace(key, data, folds, *, directory=None, settings=None):
         measured = {(r['fold'], r['similarity'], r['gap']): r['n_targets'] for r in data['pooled']}
         _require(len(measured) == len(data['pooled']) and measured == dict(expected),
                  'Missing or duplicate MoleculeACE summary')
+        from experiments.cliffs import pair_checkpoints
+        for t in targets:
+            path = directory / 'moleculeace_benchmark' / (t['target'] + '.csv')
+            _require(t.get('_moleculeace_input') == pair_checkpoints._file(path),
+                     f'Missing or changed MoleculeACE CSV for {t["target"]}')
+    if key in ('moleculeace_agreement', 'moleculeace_cliff_model'):
+        from experiments.papers.check_moleculeace_files import verify_build
+        current = verify_build(directory)
+        for t in targets:
+            _require(t.get('_moleculeace_input') == current[t['target']],
+                     f'Missing or changed MoleculeACE inputs for {t["target"]}')
 
 
 def _cliffs(path, name, key, data, folds, reduced_search_ids=None):

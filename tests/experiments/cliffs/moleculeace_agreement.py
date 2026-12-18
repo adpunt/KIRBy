@@ -101,6 +101,42 @@ def targets():
                   for p in glob.glob(str(CSV_DIR / 'CHEMBL*.csv')))
 
 
+def papers_inputs(names):
+    """Use the same per-target files as the Papers build check and pair sweep."""
+    if not os.environ.get('KIRBY_PAPERS_RUN') or os.environ.get('KIRBY_PAPER3') != '1':
+        return {}
+    from experiments.cliffs.pair_checkpoints import inputs
+    result = inputs(names, CSV_DIR, REP_DIR)
+    missing = [name for name, value in result.items() if not value]
+    if missing:
+        raise ValueError(f'Missing MoleculeACE CSV or views for {missing}')
+    return result
+
+
+def record_inputs(result, name, inputs):
+    if inputs:
+        if (result.get('target') != name or papers_inputs([name])[name] != inputs[name]):
+            raise ValueError(f'MoleculeACE files changed while scoring {name}')
+        result['_moleculeace_input'] = inputs[name]
+
+
+def _matching_partial(record, identity, inputs, views):
+    if not isinstance(record, dict) or record.get('_identity') != identity:
+        return False
+    if inputs:
+        from experiments.papers.paper3_results import check_agreement_target
+        name = record.get('target')
+        if (not isinstance(name, str) or name not in inputs
+                or record.get('_moleculeace_input') != inputs[name]):
+            return False
+        try:
+            folds = [0] if identity['only_fold_0'] else list(range(N_FOLDS))
+            check_agreement_target(record, folds, views)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return False
+    return True
+
+
 def read_target(name):
     """(smiles, labels, their cliff flag) for one target, from the CSV."""
     path = CSV_DIR / f'{name}.csv'
@@ -493,9 +529,17 @@ def main(argv=None):
     # computed under other settings is not this run's row.
     partial = Path(a.output) / 'moleculeace_agreement.partial.jsonl'
     identity = run_identity(stored, scopes, not a.no_reps)
+    inputs = papers_inputs(names)
+    views = None
+    if inputs:
+        from experiments.papers.paper3_results import moleculeace_views
+        views = moleculeace_views(stored)
     done, stale = {}, 0
+    separator = ''
     if partial.exists() and not a.force_rerun:
-        for line in partial.read_text().splitlines():
+        for line in partial.read_text().splitlines(keepends=True):
+            if inputs and not line.endswith('\n'):
+                separator = '\n'
             line = line.strip()
             if not line:
                 continue
@@ -503,7 +547,7 @@ def main(argv=None):
                 rec = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if rec.get('_identity') == identity:
+            if _matching_partial(rec, identity, inputs, views):
                 if identity['with_reps'] and (not rec.get('per_fold') or any(
                         f.get('hybrids_refused') or not any(
                             r.startswith('hybrid') for r in f.get('representations', []))
@@ -518,9 +562,8 @@ def main(argv=None):
         if stale:
             # Never silent. A row written under other settings is not this
             # run's row, and the count is what says the file was not empty.
-            print(f'  {stale} row(s) in {partial} were computed under '
-                  f'different settings or scopes and are being recomputed, '
-                  f'not reused', flush=True)
+            print(f'  {stale} saved targets in {partial} require another fit. '
+                  'Check the settings, inputs and previous errors.', flush=True)
             for name in SETTINGS_THAT_CHANGE_THE_ROWS:
                 print(f'      {name} = {stored.get(name)!r}', flush=True)
 
@@ -549,6 +592,7 @@ def main(argv=None):
                 with noise_timing.timed('target', target=name):
                     res = score_target(name, stored, with_reps=not a.no_reps,
                                        scopes=scopes)
+                record_inputs(res, name, inputs)
             except Exception as exc:
                 failed[name] = f'{type(exc).__name__}: {exc}'
                 print(f'    FAILED {failed[name]}', flush=True)
@@ -556,12 +600,15 @@ def main(argv=None):
             results.append(res)
             with noise_timing.timed('result', target=name):
                 with open(partial, 'a') as fh:
-                    fh.write(json.dumps({**res, '_scopes': list(scopes),
-                                         '_identity': identity},
-                                        default=float) + '\n')
+                    fh.write(separator + json.dumps({**res, '_scopes': list(scopes),
+                                                     '_identity': identity},
+                                                    default=float) + '\n')
+                    separator = ''
                     fh.flush()
                     os.fsync(fh.fileno())
 
+    if inputs and papers_inputs(names) != inputs:
+        raise ValueError('MoleculeACE files changed during the agreement comparison')
     pooled = pool(results)
     for scope, fold in sorted({(r['scope'], r['fold']) for r in pooled}):
         print(f'{scope} fold {fold}')

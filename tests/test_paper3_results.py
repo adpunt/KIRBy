@@ -86,7 +86,11 @@ def test_failed_metric_or_candidate(metrics, tmp_path):
         check()
 
 
-def test_opig_target_and_class_coverage():
+def test_opig_target_and_class_coverage(tmp_path):
+    from experiments.cliffs import pair_checkpoints
+    directory = tmp_path / 'moleculeace_benchmark'
+    directory.mkdir()
+    path = tmp_path / 'opig_moleculeace_cliff_check.json'
     scores = [dict(fold=0, scope='per_fold', similarity=s, gap=g, similarity_used_labels=False,
                    both=2, ours_only=1, theirs_only=1, neither=4, n_molecules=8, n_theirs=3,
                    n_ours=3, n_cliff_molecules_ours=3)
@@ -97,20 +101,32 @@ def test_opig_target_and_class_coverage():
     key = 'opig_moleculeace_cliff_check'
     data = dict(n_targets=30, targets_failed=[], gap_comparison='>=', named_only=False,
                 scope='per_fold', per_target=targets, pooled=[dict(r, n_targets=30) for r in scores])
-    validate('.', key, data)
+    for t in targets:
+        source = directory / (t['target'] + '.csv')
+        source.write_text(t['target'])
+        t['_moleculeace_input'] = pair_checkpoints._file(source)
+    validate(path, key, data)
+    source.write_text('changed')
+    with pytest.raises(ValueError, match='MoleculeACE CSV'):
+        validate(path, key, data)
+    source.write_text(targets[-1]['target'])
+    del targets[-1]['_moleculeace_input']
+    with pytest.raises(ValueError, match='MoleculeACE CSV'):
+        validate(path, key, data)
+    targets[-1]['_moleculeace_input'] = pair_checkpoints._file(source)
     for replacement in (targets[0], dict(target='CHEMBL99999_Ki')):
         with pytest.raises(ValueError, match='distinct'):
-            validate('.', key, dict(data, per_target=targets[:-1] + [replacement]))
+            validate(path, key, dict(data, per_target=targets[:-1] + [replacement]))
     with pytest.raises(ValueError, match='inclusive'):
-        validate('.', key, dict(data, gap_comparison='>'))
+        validate(path, key, dict(data, gap_comparison='>'))
     with pytest.raises(ValueError, match='Missing scores'):
-        validate('.', key, data, smoke=False)
+        validate(path, key, data, smoke=False)
     scores[0]['both'] = 1
     with pytest.raises(ValueError, match='classes'):
-        validate('.', key, data)
+        validate(path, key, data)
     scores.pop()
     with pytest.raises(ValueError, match='definitions'):
-        validate('.', key, data)
+        validate(path, key, data)
 
 
 def test_cliff_metadata_and_saved_masks(tmp_path):

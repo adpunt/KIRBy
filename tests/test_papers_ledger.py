@@ -1447,35 +1447,61 @@ def test_cliff_selection_keeps_producer_and_smoke_checks_every_script(env):
 def test_moleculeace_build_restarts_after_incomplete_file(env, monkeypatch):
     import numpy as np
     from experiments.papers import check_moleculeace_files as check
+    from experiments.papers import paper3_results
     monkeypatch.setenv('KIRBY_CACHE_DIR', str(env))
     from experiments.similarity_metrics import build_moleculeace as builder
     root = env / 'check'
-    data = root / 'comparisons' / 'csv'
+    data = root / 'comparisons' / 'moleculeace_benchmark'
     data.mkdir(parents=True)
-    reps = root / 'comparisons' / 'reps'
+    reps = root / 'comparisons' / 'moleculeace_reps'
     monkeypatch.setenv('KIRBY_PAPERS_RUN', str(root))
     monkeypatch.setenv('MOLECULEACE_DATA', str(data))
     monkeypatch.setenv('KIRBY_MOLECULEACE_REPS', str(reps))
     (root / 'RUN_SETTINGS.json').write_text('{"paper3_smoke": true}')
-    for i in range(30):
-        (data / f'CHEMBL{i}.csv').touch()
+    names = sorted(check.MOLECULEACE_TARGETS)
+    for name in names:
+        (data / f'{name}.csv').write_text('smiles,y [pEC50/pKi],cliff_mol\nC,1,0\n')
     calls = []
+    views = builder.featurize([builder.Chem.MolFromSmiles('C')])
     def build(path):
         calls.append(Path(path).stem)
         np.savez(Path(builder.OUT) / f'sim_{calls[-1]}.npz',
-                 y=[1], smiles=['C'], groups=[0], ecfp4=[[1]], tanimoto=[[1.]])
+                 y=[1], smiles=['C'], groups=[0], tanimoto=[[1.]], **views)
     monkeypatch.setattr(builder, 'build', build)
-    monkeypatch.setattr(builder, 'OUT', builder.OUT)
     check.main()
-    assert len(calls) == 30
-    (reps / 'sim_CHEMBL5.npz').write_bytes(b'PK\x03\x04')
+    assert calls == names
+    path = root / 'comparisons/build_moleculeace.json'
+    def audit():
+        paper3_results.validate_result(path, 'cross:build_moleculeace', 'build_moleculeace',
+                                       json.loads(path.read_text()), {'paper3_smoke': True})
+    audit()
+    (reps / f'sim_{names[5]}.npz').write_bytes(b'PK\x03\x04')
+    with pytest.raises(ValueError, match='changed'):
+        audit()
     check.main()
-    assert calls[30:] == ['CHEMBL5']
-    assert json.loads((root / 'comparisons/build_moleculeace.json').read_text())['n_targets'] == 30
+    assert calls[30:] == [names[5]]
+    audit()
+    (reps / f'sim_{names[4]}.verified.sha256').unlink()
+    with pytest.raises(ValueError, match='verification'):
+        audit()
+    check.main()
+    assert calls[31:] == [names[4]]
+    audit()
+    (data / f'{names[6]}.csv').write_text('smiles,y [pEC50/pKi],cliff_mol\nC,2,0\n')
+    with pytest.raises(ValueError, match='changed'):
+        audit()
+    with pytest.raises(ValueError, match='Incorrect y'):
+        check.main()
+    assert calls[32:] == [names[6]]
 
 
-def test_smoke_detects_refused_moleculeace_hybrids(env):
-    from experiments.papers.paper3_results import MOLECULEACE_TARGETS
+def test_smoke_detects_refused_moleculeace_hybrids(env, monkeypatch):
+    from experiments.cliffs import settings as cliff
+    from experiments.papers import check_moleculeace_files
+    from experiments.papers.paper3_results import MOLECULEACE_TARGETS, moleculeace_views
+    views = sorted(moleculeace_views(cliff.read()))
+    inputs = {name: name for name in MOLECULEACE_TARGETS}
+    monkeypatch.setattr(check_moleculeace_files, 'verify_build', lambda directory: inputs)
     L = make(env)
     set_field(L, experiments_search='pruned')
     S = PL.make_smoke(L.root, env / 'smoke')
@@ -1483,9 +1509,10 @@ def test_smoke_detects_refused_moleculeace_hybrids(env):
     name = 'cross:' + key
     out = P.result_file(S.root, 'paper3', name, key)
     out.parent.mkdir(exist_ok=True)
-    targets = [dict(target=target, rows=[dict(fold=0, definition_scope='per_fold')],
+    targets = [dict(target=target, _moleculeace_input=target,
+                    rows=[dict(fold=0, definition_scope='per_fold')],
                     per_fold=[dict(fold=0, definition_scope='per_fold',
-                                   representations=['hybrid'], n_definitions=1)])
+                                   representations=views, n_definitions=1)])
                for target in sorted(MOLECULEACE_TARGETS)]
     result = dict(n_targets=30, per_target=targets, gap_comparison='>=',
                   definition_scopes_run=['per_fold'])
