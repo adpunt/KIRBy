@@ -7437,6 +7437,31 @@ _DEFAULT_STEP_SIZE = 5
 PRUNED_FOLD0_SUBSET = '__prunedf0__'
 
 
+def _pruned_keys_sha256(keys):
+    """Identify the configurations selected for all folds, independent of order."""
+    import json
+    from .result_cache import canon
+
+    ordered = sorted(tuple(map(canon, key)) for key in keys)
+    return hashlib.sha256(json.dumps(ordered, separators=(',', ':')).encode()).hexdigest()
+
+
+def _write_pruning_record(path, text):
+    """An interrupted Papers write must leave the previous complete record intact."""
+    from tempfile import NamedTemporaryFile
+
+    if path.parent.is_symlink() or path.is_symlink() or (
+            path.exists() and (not path.is_file() or path.stat().st_nlink != 1)):
+        raise ValueError(f'Expected a private pruning record at {path}')
+    with NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as stream:
+        try:
+            stream.write(text)
+            stream.close()
+            os.replace(stream.name, path)
+        finally:
+            Path(stream.name).unlink(missing_ok=True)
+
+
 def _rep_pool_key(rep_shapes) -> str:
     """Canonical text for the representations a search ran over.
 
@@ -9245,6 +9270,8 @@ def _run_search(
         # dataset and fold without parsing logs (papers ledger, 2026-11-03).
         # The SearchResult only carries fold0_pruned, a yes/no.
         if checkpoint_path is not None:
+            _verify_pruning = (os.environ.get('KIRBY_PAPERS_RUN')
+                               and os.environ.get('KIRBY_STANDARD_PRUNED') == '1')
             try:
                 import json as _json
                 from datetime import datetime as _dt
@@ -9261,11 +9288,20 @@ def _run_search(
                     'schedule': {k: v for k, v in _global_schedule.items()
                                  if isinstance(v, (int, float, str, list, dict))},
                 }
+                if _verify_pruning:
+                    # Save the requested keys before reading completed results.
+                    # A stale score can hide a missing score in the count.
+                    _rec['survivors_sha256'] = _pruned_keys_sha256(_cfg_key(c) for c in configs)
                 _p = Path(checkpoint_path).with_name(
                     Path(checkpoint_path).name.replace('.ckpt.pkl', '.pruning.json'))
                 _p.parent.mkdir(parents=True, exist_ok=True)
-                _p.write_text(_json.dumps(_rec, indent=1, default=str))
+                if _verify_pruning:
+                    _write_pruning_record(_p, _json.dumps(_rec, indent=1, default=str))
+                else:
+                    _p.write_text(_json.dumps(_rec, indent=1, default=str))
             except Exception as _e:
+                if _verify_pruning:
+                    raise RuntimeError(f'Could not save the requested Papers configurations. {_e}') from _e
                 print(f"  could not write the pruning record: {_e}")
 
     # ── Full evaluation (all folds) ──

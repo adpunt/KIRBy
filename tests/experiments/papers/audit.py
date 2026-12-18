@@ -2,8 +2,8 @@
 
     python tests/experiments/papers/audit.py [--run PATH] [--verify]
 
-Status is a snapshot. Verification checks saved results and the general search
-scores for completed folds. A representation build has no result file.
+Status is a snapshot. Verification checks saved results and the search scores
+for completed folds. A representation build has no result file.
 """
 import argparse
 import ast
@@ -133,6 +133,96 @@ def similarity_tier(name):
     return clean_tier(name).replace('general', 'general__obj-' + _objective_cache_token('similarity'), 1)
 
 
+def _pruning_path(path, tier, condition):
+    from kirby.find_best_hybrid import _search_cache_path
+
+    stem = _search_cache_path(path.stem, tier, 'none', condition).stem
+    return path.parent.parent / 'searches' / (stem + '.pruning.json')
+
+
+def pruning_revisions(path, name):
+    """Keep a cheap record of each verified search when reading the winning budgets."""
+    from experiments.papers import full_search_audit
+    from experiments.reduced_search import clean_tier
+
+    revisions = []
+    condition = clean_tier(name).partition('__cond-')[2] or None
+    for tier, _ in full_search_audit._searches(name, grids=(None, None)):
+        report = _pruning_path(path, tier, condition)
+        if (report.parent.is_symlink() or report.is_symlink() or not report.is_file()
+                or report.stat().st_nlink != 1):
+            raise ValueError(f'Missing or linked pruning record at {report}')
+        revisions.append((report.name, *_stamp(report)[1:]))
+    return tuple(revisions)
+
+
+def _check_pruned_search(db, path, name, saved, title, tier, objective, metric):
+    """Check every surviving configuration without opening any saved models."""
+    from experiments.papers import full_search_audit as full, saved_search
+    from kirby.find_best_hybrid import (
+        DEFAULT_PRUNING_SCHEDULE, _pruned_keys_sha256, _rep_pool_key,
+    )
+    from kirby.result_cache import KEY_COLS, canon
+
+    grid = saved['distance' if title == 'kNN' else 'general']
+    widths = saved['widths']
+    constants = full._constants(name)
+    constants.update(labels_hash=saved['labels_hash'], groups_hash=saved['groups_hash'],
+                     rep_pool=_rep_pool_key([(k, (w,)) for k, w in widths.items()]))
+    # Use _run_search's key order. A matched evaluator may already be
+    # explicit. Any count above the number of available views means all views.
+    allowed = {('all', a, canon(b), i, model, ev, canon(n))
+               for model in grid['models']
+               for a, b, i, ev, n in saved_search._order(grid, widths, model)}
+    required = {(model, int(b)) for model in grid['models'] for b in grid['budgets']}
+    seen = set()
+    cursor = db.cursor()
+    cursor.row_factory = sqlite3.Row
+    # A pruning vote has its own rep_subset, one score and no blueprint.
+    # Neither require a completed fit for a vote nor let one replace a fit.
+    query = f"""SELECT {','.join(KEY_COLS)}, score_mean, score_std, ranking_metric,
+                       fold_scores_json, length(blueprint)>0 AS has_blueprint
+                FROM results WHERE tier=? AND objective=? AND rep_subset='all'
+                AND aug_strategy='none' AND tune=''"""
+    for row in cursor.execute(query, (tier, objective)):
+        key = tuple(row[k] for k in ('rep_subset', 'allocation_method', 'budget',
+                                     'importance_method', 'model', 'internal_evaluator', 'rep_count'))
+        if key not in allowed or key in seen:
+            raise ValueError(f'{title} search has an unexpected or duplicate configuration {key}')
+        if any(row[k] != v for k, v in constants.items()):
+            raise ValueError(f'{title} scores disagree with the saved search inputs or settings in {path}')
+        try:
+            count = full._scores(row, metric)
+        except (ValueError, TypeError, OverflowError) as exc:
+            raise ValueError(f'{title} search {key} has invalid scores or blueprint. {exc}') from exc
+        if count != saved['inner_folds']:
+            raise ValueError(f"{title} search {key} covers {count} inner folds. "
+                             f"Expected {saved['inner_folds']} inner folds")
+        required.discard((row['model'], int(row['budget'])))
+        seen.add(key)
+    if required:
+        raise ValueError(f'Missing {title} search scores at budgets in features '
+                         f'{sorted(required)} with {metric} in {path}')
+
+    # The writer records the requested set before consuming any cached
+    # scores, including on resume and when no settings were dropped.
+    report = _pruning_path(path, tier, saved['condition'])
+    stem = report.name.removesuffix('.pruning.json')
+    if (report.parent.is_symlink() or report.is_symlink() or not report.is_file()
+            or report.stat().st_nlink != 1):
+        raise ValueError(f'Missing or linked {title} pruning record at {report}')
+    before = _stamp(report)
+    info = json.loads(report.read_text())
+    if (not isinstance(info, dict) or info.get('search') != stem
+            or info.get('schedule') != DEFAULT_PRUNING_SCHEDULE
+            or info.get('vote_folds') != list(range(DEFAULT_PRUNING_SCHEDULE['vote_folds']))
+            or info.get('configs_before') != len(allowed)
+            or info.get('configs_after') != len(seen)
+            or info.get('survivors_sha256') != _pruned_keys_sha256(seen)
+            or before != _stamp(report)):
+        raise ValueError(f'{title} search configurations disagree with the pruning record at {report}')
+
+
 def verify_search_scores(settings, name, step, key):
     """Check the scores in place and return any required restriction on views."""
     from experiments._shared import DISTANCE_BUDGETS, FULL_BUDGETS
@@ -158,8 +248,8 @@ def verify_search_scores(settings, name, step, key):
     saved, filters = None, {}
     if step in P.ACTIVE_SEARCH_STEPS:
         from experiments.papers import search_inputs
-        if step == 'search_fast':
-            reason = ledger.search_settings_hold(settings, 'fast')
+        if step in ('search_fast', 'search_pruned'):
+            reason = ledger.search_settings_hold(settings, step[len('search_'):])
             if reason:
                 raise ValueError(reason)
         saved, marker = search_inputs._saved(settings, name, step[len('search_'):], int(match[1]))
@@ -174,8 +264,9 @@ def verify_search_scores(settings, name, step, key):
     general = clean_tier(name)
     distance = general.replace('general', 'general_distance', 1)
     models = decided_models(name)
-    # This first check only asks for a score per similarity budget. Unpruned
-    # fast and exclusion searches must also cover each requested configuration.
+    # The pruned check uses the saved model list and the configurations
+    # selected for all folds. Other searches check similarity by budget
+    # here, with separate full coverage checks for fast and pretraining.
     searches = [
         ('general', general, 'predictive', metric, models, FULL_BUDGETS),
         ('kNN', distance, 'predictive', metric, ['knn'], DISTANCE_BUDGETS),
@@ -193,6 +284,9 @@ def verify_search_scores(settings, name, step, key):
             raise ValueError(f'Missing search fields {missing} in {path}. Preserve this database.')
         source = None
         for title, tier, objective, metric_name, names, budgets in searches:
+            if step == 'search_pruned':
+                _check_pruned_search(db, path, name, saved, title, tier, objective, metric_name)
+                continue
             expected = {(model, int(b)) for model in names for b in budgets}
             seen = set()
             inner_counts = set()

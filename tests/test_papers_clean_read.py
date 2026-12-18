@@ -62,6 +62,7 @@ def fold(tmp_path, monkeypatch):
     marker.parent.mkdir(parents=True)
     marker.write_text(json.dumps(inputs))
     path = pruned_winners._database(settings, task, 0)
+    from _papers_search_fixture import write_pruning_record
     entries = []
     for (tier, objective), (_, metric, grid) in full._searches(task).items():
         for model in grid['models']:
@@ -88,6 +89,10 @@ def fold(tmp_path, monkeypatch):
                                     groups_hash=inputs['groups_hash'], rep_pool=repr(tuple(sorted(inputs['widths'].items())))))
                 entries.append(dict(entries[-1], allocation_method='power_2',
                                     blueprint=replace(bp, allocation_method='power_2')))
+        selected = [('all', r['allocation_method'], r['budget'], r['importance_method'],
+                     r['model'], r['internal_evaluator'], r['rep_count'])
+                    for r in entries if r['tier'] == tier]
+        write_pruning_record(path, inputs, tier, grid, selected)
     _allocations(path.stem, data, tr, {r['internal_evaluator'] for r in entries}, spec)
     with ResultCache(path.stem, path.parent.parent) as db:
         db.upsert_rows(entries[::-1])

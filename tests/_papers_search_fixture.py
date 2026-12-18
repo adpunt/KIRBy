@@ -28,6 +28,46 @@ def write_views(settings, task):
     return folder
 
 
+def write_pruning_record(path, details, tier, grid, keys):
+    from experiments.papers import saved_search
+    from kirby.find_best_hybrid import (
+        DEFAULT_PRUNING_SCHEDULE, _pruned_keys_sha256, _search_cache_path,
+    )
+
+    count = sum(1 for m in grid['models'] for _ in saved_search._order(grid, details['widths'], m))
+    stem = _search_cache_path(path.stem, tier, 'none', details['condition']).stem
+    report = path.parent.parent / 'searches' / (stem + '.pruning.json')
+    report.parent.mkdir(exist_ok=True)
+    report.write_text(json.dumps(dict(
+        search=stem, schedule=DEFAULT_PRUNING_SCHEDULE,
+        vote_folds=list(range(DEFAULT_PRUNING_SCHEDULE['vote_folds'])),
+        configs_before=count, configs_after=len(keys), survivors_sha256=_pruned_keys_sha256(keys))))
+
+
+def _pruned_scores(store, name, details, base, models, budgets, distance, similarity):
+    """Keep the selected configurations separate from the scores saved so far."""
+    from experiments.papers import full_search_audit
+
+    searches = full_search_audit._searches(name, grids=(details['general'], details['distance']))
+    for (tier, objective), (title, metric, grid) in searches.items():
+        if (title == 'distance' and not distance) or (title == 'similarity' and not similarity):
+            continue
+        values = dict(full_search_audit._constants(name), **base)
+        values.update(tier=tier, objective=objective, metric=metric, ranking_metric=metric,
+                      score_std=0., blueprint={'synthetic': True})
+        importance = 'treeshap' if details['fold'] == 1 else 'deeplift'
+        evaluator = 'knn' if title == 'distance' else 'rf'
+        keys = [('all', a, b, importance, model, evaluator, None)
+                for model in grid['models'] for b in grid['budgets']
+                for a in ('performance_weighted', 'power_2')]
+        write_pruning_record(store.path, details, tier, grid, keys)
+        store.upsert_rows([
+            dict(values, model=m, allocation_method=a, budget=b, importance_method=i,
+                 internal_evaluator=ev, rep_count=n)
+            for _, a, b, i, m, ev, n in keys
+            if title != 'general' or m in models and b in budgets])
+
+
 def write_scores(root, name, search, fold, *, models=None, budgets=None, input_record=None,
                  distance=True, similarity=True, complete_general=False, winners=False, **changes):
     from experiments._shared import DISTANCE_BUDGETS, FULL_BUDGETS
@@ -78,15 +118,9 @@ def write_scores(root, name, search, fold, *, models=None, budgets=None, input_r
                      internal_evaluator=ev, rep_count=n)
                 for m in grid['models'] for a, b, i, ev, n in _order(grid, details['widths'], m)])
 
-        if winners:
-            from experiments.papers import pruned_winners
-            widths = details['widths']
-            base.update(full_search_audit._constants(name), ranking_metric=base['metric'],
-                        rep_pool=repr(tuple(sorted(widths.items()))), score_std=0.,
-                        blueprint={'synthetic': True}, allocation_method='performance_weighted',
-                        importance_method='treeshap' if fold == 1 else 'deeplift',
-                        internal_evaluator='rf', rep_count=None)
-        if search == 'fast':
+        if search == 'pruned':
+            _pruned_scores(store, name, details, base, models, budgets, distance, similarity)
+        elif search == 'fast':
             grid = dict(details['general'], models=models, budgets=budgets)
             write_grid(grid, base['tier'], 'predictive', base['metric'])
         elif complete_general:
@@ -111,14 +145,14 @@ def write_scores(root, name, search, fold, *, models=None, budgets=None, input_r
         complete_others = (search == 'fast' or (search == plan.REPS_EXCLUDED_SEARCH
                            and (complete_general or input_record is not None)))
 
-        if distance:
+        if distance and search != 'pruned':
             tier = base['tier'].replace('general', 'general_distance', 1)
             if complete_others:
                 write_grid(details['distance'], tier, 'predictive', base['metric'])
             else:
                 store.upsert_rows([dict(base, model='knn', tier=tier, budget=b)
                                    for b in DISTANCE_BUDGETS])
-        if similarity:
+        if similarity and search != 'pruned':
             tier = base['tier'].replace('general', 'general__obj-similarity', 1)
             metric = _objective_metric_name('similarity')
             if complete_others:
@@ -128,6 +162,7 @@ def write_scores(root, name, search, fold, *, models=None, budgets=None, input_r
                                         budget=b, ranking_metric=metric, metric=metric)
                                    for b in FULL_BUDGETS])
     if winners:
+        from experiments.papers import pruned_winners
         pruned_winners.save(root, settings, name, fold, details)
     return path
 

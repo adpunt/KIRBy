@@ -187,6 +187,14 @@ Removing one configuration from any search failed verification.
 The fold 0 check covered 24,876 synthetic scores across all 39 prediction tasks.
 No November score was approved.
 
+The [pruned search](src/kirby/find_best_hybrid.py) records each set of configurations selected for all inner folds before reading saved scores.
+The [audit](tests/experiments/papers/audit.py) checks every selected configuration, blueprint, metric and inner score against the corresponding record.
+The [budget report](tests/experiments/papers/pruned_winners.py) requires the same verified files when loading the winners or starting a comparison.
+An earlier report without the pruning records cannot release a comparison. A resume can reuse the matching scores and regenerate the records.
+The [local checks](tests/test_papers_pruned_coverage.py) exercised the real database writer and resume for general, kNN and similarity searches with synthetic fits.
+The reduced search check covered 195 synthetic folds across 39 prediction tasks without changing the input files.
+ARC verification still waits for all 195 standard pruned folds in the new run.
+
 The first QM9 check lost a completed `top_torsion` view when the 160-second limit interrupted `pharmacophore3d`.
 The [worker](tests/experiments/_shared.py) now saves each completed molecular or nucleotide view before beginning the next view.
 The repeat check reached the same limit during `pharmacophore3d`.

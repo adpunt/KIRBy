@@ -127,6 +127,7 @@ def test_reject_wrong_settings_task_fold_and_linked_cache(tmp_path):
 
 @pytest.fixture
 def inputs(tmp_path, monkeypatch):
+    from _papers_search_fixture import write_scores
     from experiments.papers import search_inputs
 
     monkeypatch.setenv('KIRBY_SEARCH_SPACE', 'full')
@@ -134,13 +135,14 @@ def inputs(tmp_path, monkeypatch):
     monkeypatch.setenv('KIRBY_SEARCH_AUG', 'none')
     monkeypatch.delenv('KIRBY_SEARCH_REPS_EXCLUDE', raising=False)
     monkeypatch.delenv('KIRBY_SEARCH_BUDGETS', raising=False)
-    cfg, db, _ = _save(tmp_path)
+    cfg = ledger.default_settings(tmp_path / 'cache', None)
+    (tmp_path / ledger.SETTINGS_NAME).write_text(json.dumps(cfg))
     data = dict(labels=np.arange(12), groups=np.arange(12),
                 reps={name: np.zeros((12, 2048)) for name in full._representations('logd')})
     details = search_inputs.record('logd', data, np.arange(10), np.arange(10, 12),
                                    fold=2, n=5, seed=42, suffix=None)
-    _change(db, 'UPDATE results SET labels_hash=?, groups_hash=?',
-            (details['labels_hash'], details['groups_hash']))
+    db = write_scores(tmp_path, 'logd', 'pruned', 2, input_record=details,
+                      labels_hash=details['labels_hash'], groups_hash=details['groups_hash'])
     return cfg, db, details, tmp_path / 'pruned_winners' / 'logd__f2.json'
 
 

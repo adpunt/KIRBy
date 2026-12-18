@@ -26,7 +26,11 @@ def comparison(tmp_path, monkeypatch):
     shared = tmp_path / 'shared'
     shared.mkdir()
     (shared / 'result_db').mkdir()
-    (shared / 'structures').mkdir()
+    (shared / 'inputs').mkdir()
+    predictions = ('structures', 'prostt5_3di', 'cdr_indices')
+    for folder in predictions:
+        (shared / folder).mkdir()
+        (shared / folder / 'earlier').write_text('unchanged')
     settings = check.ledger.default_settings(tmp_path / 'cache', shared)
     settings['open'][check.P.FULL_CHECK_STEP] = True
     reps = Path(check.ledger.search_cache(settings, 'pruned')) / 'rep_cache'
@@ -56,7 +60,11 @@ def comparison(tmp_path, monkeypatch):
         assert (ds, f, m, b, current) == (task, fold, model, budget, source)
         cache = Path(os.environ['KIRBY_CACHE_DIR'])
         assert (cache / 'rep_cache').resolve() == reps
-        assert (cache / 'structures').resolve() == shared / 'structures'
+        assert (cache / 'inputs').resolve() == shared / 'inputs'
+        for folder in predictions:
+            assert not (cache / folder).is_symlink()
+            assert not (cache / folder / 'earlier').exists()
+            assert (shared / folder / 'earlier').read_text() == 'unchanged'
         assert not (cache / 'result_db').is_symlink()
         calls.append(('run', b))
         _store(cache, ds, f, m, b, current)

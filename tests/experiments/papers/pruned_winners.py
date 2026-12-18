@@ -14,7 +14,7 @@ from experiments.reduced_search import clean_tier
 from experiments.reduction_record import source_path, standard_search
 
 MAX_BYTES = 8 * 1024 * 1024
-SCHEMA = 'pruned_winners_v1'
+SCHEMA = 'pruned_winners_v2'
 
 
 def _json(value):
@@ -193,26 +193,32 @@ def _check(source, task, fold):
             raise ValueError(f'Inconsistent winning budgets for {model}')
 
 
-def _envelope(db, revision, source):
+def _envelope(db, revision, pruning, source):
     # Device numbers can differ between hosts mounting the same shared volume.
-    return dict(schema=SCHEMA, database=str(db), revision=list(revision[1:]), source=source)
+    return dict(schema=SCHEMA, database=str(db), revision=list(revision[1:]),
+                pruning=list(map(list, pruning)), source=source)
 
 
 def save(root, settings, task, fold, input_record):
     """Publish only after validating the actual inputs against the finished fold."""
-    from experiments.papers import audit
+    from experiments.papers import audit, search_inputs
 
     db = _database(settings, task, fold)
     path = _file(root, task, fold)
     revision = audit._search_stamp(db)
+    pruning = audit.pruning_revisions(db, task)
     try:
         details = json.loads(_json(input_record))
         source = record(settings, task, fold, inner_folds=details['inner_folds'])
         source['input_record'] = details
         _check(source, task, fold)
+        saved, _ = search_inputs._saved(settings, task, 'pruned', fold)
+        if saved != details:
+            raise ValueError('The pruned scores and pre-fit inputs differ')
+        audit.verify_search_scores(settings, task, 'search_pruned', f'search_f{fold}')
     except (KeyError, AttributeError, TypeError) as exc:
         raise ValueError(f'Invalid pruned search inputs. {exc}') from exc
-    report = _envelope(db, revision, source)
+    report = _envelope(db, revision, pruning, source)
     report['sha256'] = hashlib.sha256(_json(report).encode()).hexdigest()
     raw = _json(report).encode()
     if len(raw) > MAX_BYTES:
@@ -223,7 +229,7 @@ def save(root, settings, task, fold, input_record):
     try:
         with stream:
             stream.write(raw)
-        if audit._search_stamp(db) != revision:
+        if audit._search_stamp(db) != revision or audit.pruning_revisions(db, task) != pruning:
             raise ValueError('Pruned search changed before saving')
         tmp.replace(path)
     finally:
@@ -239,6 +245,7 @@ def load(root, settings, task, fold, *, verify=False):
     path = _file(root, task, fold)
     stamp = audit._stamp(path)
     revision = audit._search_stamp(db)
+    pruning = audit.pruning_revisions(db, task)
     if stamp[2] > MAX_BYTES or not path.is_file():
         raise ValueError(f'Invalid pruned search report size or file at {path}')
     with path.open('rb') as stream:
@@ -249,7 +256,7 @@ def load(root, settings, task, fold, *, verify=False):
         report = json.loads(raw)
         digest = report.pop('sha256')
         source = report['source']
-        if (report != _envelope(db, revision, source)
+        if (report != _envelope(db, revision, pruning, source)
                 or digest != hashlib.sha256(_json(report).encode()).hexdigest()):
             raise ValueError(f'Changed pruned search or report at {path}')
         _check(source, task, fold)
@@ -260,7 +267,8 @@ def load(root, settings, task, fold, *, verify=False):
                 raise ValueError('Saved winners differ from the pruned scores')
     except (KeyError, AttributeError, TypeError, RecursionError) as exc:
         raise ValueError(f'Invalid pruned search report at {path}. {exc}') from exc
-    if stamp != audit._stamp(path) or revision != audit._search_stamp(db):
+    if (stamp != audit._stamp(path) or revision != audit._search_stamp(db)
+            or pruning != audit.pruning_revisions(db, task)):
         raise ValueError('Pruned search or report changed during verification')
     return source
 
@@ -276,11 +284,12 @@ def bound_inputs(root, settings, task, fold):
     saved = _json({k: settings.get(k) for k in ('cache_dir', 'shared_cache', 'n_outer_folds',
                                                 'aug_conditions', 'searches')})
     return _bound(Path(root), saved, task, fold, plan._GRID_SEEN['mtime'],
-                  audit._search_stamp(db), audit._stamp(inputs), audit._stamp(report))
+                  audit._search_stamp(db), audit._stamp(inputs), audit._stamp(report),
+                  audit.pruning_revisions(db, task))
 
 
 @lru_cache(maxsize=256)
-def _bound(root, saved, task, fold, grid_stamp, db_stamp, input_stamp, report_stamp):
+def _bound(root, saved, task, fold, grid_stamp, db_stamp, input_stamp, report_stamp, pruning):
     """Keep only a fingerprint per verified revision. Any changed file invalidates the check."""
     from experiments.papers import search_inputs
 
