@@ -17,9 +17,10 @@ def test_cache_history_reports_partial_rebuilds_without_loading_arrays(tmp_path,
     logs.mkdir(parents=True)
     (root / 'logs').mkdir()
     monkeypatch.setattr(ledger, 'REPO', tmp_path)
-    monkeypatch.setattr(history.views, 'required_views', lambda name: ['old', 'new', 'absent'])
+    monkeypatch.setattr(history.views, 'required_views',
+                        lambda name: pytest.fail('history must not import the current loader'))
     (root / 'logs/caco2__reps__reps.log').write_text(
-        '=== caco2: 2 representations, 1 cached, 1 to build\n  cached: old\n  to build: new\n')
+        '=== caco2: 3 representations, 1 cached, 2 to build\n  cached: old\n  to build: new, absent\n')
     (logs / 'kp_101.out').write_text(f'papers job 101 cluster arc node x\ncommit abc01234  run {root}\n')
     (logs / 'kp_caco2_203.out').write_text(
         f'papers job 203 cluster htc node y\ncommit 123abcd run {root}\n')
@@ -54,7 +55,7 @@ def test_cache_history_reports_partial_rebuilds_without_loading_arrays(tmp_path,
             ledger.main(['--run', str(root), 'audit', '--cache-history'])
     assert result.value.code == 0
     text = capsys.readouterr().out
-    assert 'caco2 | reps worker abc01234 | 1/2 views already cached' in text
+    assert 'caco2 | reps worker abc01234 | 1/3 views already cached' in text
     assert 'older than folder record old | missing or unreadable absent' in text
     assert 'search_full | completed units by worker revision | 123abcd 1 unit, unknown 2 units' in text
     assert 'unregistered' not in text
@@ -79,6 +80,34 @@ def test_missing_build_record_and_recent_log_format(tmp_path):
     (tmp_path / 'logs').mkdir()
     (tmp_path / 'logs/caco2__reps__reps.log').write_text(
         '=== caco2: 15 representations, 15 cached, 0 built on load, 0 to build\n')
-    assert history._initial(tmp_path, 'caco2') == '15/15 views already cached, 0 requested for build'
+    assert history._initial(tmp_path, 'caco2') == ('15/15 views already cached, 0 requested for build', None)
     (tmp_path / 'earlier.npy').write_bytes(b'?')
     assert history._folder(tmp_path, ['earlier']) == ('unverified sample order', 1)
+
+
+@pytest.mark.parametrize('names', ['../outside, b', '/elsewhere, b', 'a, a', 'a', 'a, b, c', 'a, '])
+def test_reject_incomplete_duplicate_or_unsafe_names(tmp_path, names):
+    (tmp_path / 'logs').mkdir()
+    (tmp_path / 'logs/qm9__reps__reps.log').write_text(
+        f'=== qm9: 2 representations, 2 cached, 0 to build\n  cached: {names}\n'
+        '=== qm9: 2 representations, 2 cached, 0 to build\n  cached:  a, b\n')
+    assert history._initial(tmp_path, 'qm9')[1] is None
+
+
+def test_first_request_excludes_views_created_on_load(tmp_path):
+    (tmp_path / 'logs').mkdir()
+    (tmp_path / 'logs/qm9__reps__reps.log').write_text(
+        '=== qm9: 4 representations, 2 cached, 1 built on load, 1 to build\n'
+        '  cached:  a, b\n  built on load (no file is written for these, and none is expected): c\n'
+        '  to build: d\n'
+        '=== qm9: 3 representations, 3 cached, 0 to build\n  cached:  a, b, d\n')
+    assert history._initial(tmp_path, 'qm9') == (
+        '2/4 views already cached, 1 requested for build, 1 built on load', ['a', 'b', 'd'])
+
+
+def test_log_prefix_must_not_turn_truncated_name_into_another_view(tmp_path):
+    (tmp_path / 'logs').mkdir()
+    text = '\n=== qm9: 1 representations, 0 cached, 1 to build\n  to build: first'
+    (tmp_path / 'logs/qm9__reps__reps.log').write_text(
+        ' ' * (16384 - len(text)) + text + '_longer_name\n')
+    assert history._initial(tmp_path, 'qm9')[1] is None

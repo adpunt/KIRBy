@@ -18,7 +18,10 @@ def _start(path):
         if not stat.S_ISREG(path.lstat().st_mode):
             return ''
         with path.open('rb') as source:
-            return source.read(16384).decode('utf-8', errors='replace')
+            prefix = source.read(16384)
+            if len(prefix) == 16384:
+                prefix = prefix.rpartition(b'\n')[0]
+            return prefix.decode('utf-8', errors='replace')
     except OSError:
         return ''
 
@@ -42,13 +45,39 @@ def _revision(logs, root, task, job, known):
 
 
 def _initial(root, task):
-    """The November precompute script records the cache hits before building."""
+    """Read the first request, including the view names used by that worker.
+
+    The current lists can differ. Importing the current loader also delays
+    even the first task on a login node. Use --representations for those lists.
+    """
     start = _start(root / 'logs' / f'{task}__reps__reps.log')
-    match = re.search(rf'^=== {re.escape(task)}: (\d+) representations, (\d+) cached, '
-                      r'(?:(\d+) built on load, )?(\d+) to build$', start, re.M)
+    match = re.search(rf'^=== {re.escape(task)}: (\d{{1,5}}) representations, (\d{{1,5}}) cached, '
+                      r'(?:(\d{1,5}) built on load, )?(\d{1,5}) to build$', start, re.M)
     if not match:
-        return 'initial log unknown'
-    return f'{match[2]}/{match[1]} views already cached, {match[4]} requested for build'
+        return 'initial log unknown', None
+    total, cached, on_load, missing = map(int, match.groups('0'))
+    if not total or total != cached + on_load + missing:
+        return 'inconsistent initial log', None
+    summary = f'{cached}/{total} views already cached, {missing} requested for build'
+    if on_load:
+        summary += f', {on_load} built on load'
+    lines = iter(start[match.end():].lstrip('\r\n').splitlines())
+    names, seen = [], set()
+    for label, count in (('cached', cached), ('built on load', on_load), ('to build', missing)):
+        if not count:
+            continue
+        prefix, _, value = next(lines, '').strip().partition(':')
+        if label == 'built on load':
+            prefix = prefix.partition(' (')[0]
+        listed = [s.strip() for s in value.split(',')]
+        if (prefix != label or len(listed) != count
+                or any(not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_+.-]{0,199}', s) for s in listed)
+                or len(seen.union(listed)) != len(seen) + count):
+            return summary, None
+        seen.update(listed)
+        if label != 'built on load':
+            names.extend(listed)
+    return summary, names
 
 
 def _folder(folder, names):
@@ -95,13 +124,23 @@ def report(root, *, worker_logs=None):
     known, folders = {}, {}
     revisions = defaultdict(Counter)
     print('Worker revisions describe the jobs. Earlier views can predate those jobs.', flush=True)
+    print('Checking the original view lists in the build logs. '
+          'Use audit --representations for the current lists.', flush=True)
+    checked = 0
     for task in registered:
         name = views.folder_name(task)
-        names = views.required_views(task)
-        key = (name, tuple(sorted(names)))
-        if key not in folders:
-            folders[key] = _folder(reps / name, names)
-        details, size = folders[key]
+        summary, names = _initial(current.root, task)
+        if names is None:
+            details = 'original view list unavailable | file dates unchecked'
+        elif not names:
+            details = 'no view files expected'
+        else:
+            key = (name, tuple(sorted(names)))
+            if key not in folders:
+                folders[key] = _folder(reps / name, names)
+            label, size = folders[key]
+            details = f'{label} | {size / 2**20:.1f} MiB in {name}'
+            checked += 1
         built = 'unknown'
         for step in state['rows'][task]['stages']:
             label = step['name']
@@ -114,13 +153,13 @@ def report(root, *, worker_logs=None):
                 revisions[label][rev] += 1
                 if label == 'reps':
                     built = rev
-        print(f'{task} | reps worker {built} | {_initial(current.root, task)} | '
-              f'{details} | {size / 2**20:.1f} MiB in {name}', flush=True)
+        print(f'{task} | reps worker {built} | {summary} | {details}', flush=True)
     for step, counts in sorted(revisions.items()):
         print(f'{step} | completed units by worker revision | ' +
               ', '.join(f'{rev} {count} unit' + ('s' if count != 1 else '')
                         for rev, count in sorted(counts.items())))
-    print(f'{len(registered)} prediction task' + ('s' if len(registered) != 1 else '') +
+    print(f'File dates requested for {checked} of {len(registered)} prediction task' +
+          ('s' if len(registered) != 1 else '') +
           '. No files changed. '
           'Dates alone cannot verify sample order or feature values.')
     return 0

@@ -1,22 +1,22 @@
-# Papers 2 and 3 ledger · 17 December 2026
+# Papers 2 and 3 ledger · 18 December 2026
 
-**Next on ARC** · Check the classifier output, the November cache history and current queue estimates.
+**Next on ARC** · Check the November build logs and Slurm's memory records for the classifier session.
 Keep the November run, settings, claims, pointer and caches unchanged.
 Use a new folder for the Papers run after the [read-only checks](tests/slurm_scripts/runbook/PAPERS.md#check-the-november-run).
 
 The latest HTC report shows job `9699879` waiting for priority.
-The classifier report found 0 saved folds in the requested folder.
-The LogD error log is still missing.
+The classifier report found 0 saved folds and no scores in the documented locations.
+The default LogD log was absent from the submission folder.
 No new submission until the server checks pass.
 
 ## Work waiting on server output
 
-| Work | Latest evidence on 17 December | Next check |
+| Work | Latest evidence on 18 December | Next check |
 |---|---|---|
 | Caco-2 representations | HTC job `9699879` uses `stat-ecr`, short, 59-minute wall, waiting for priority. Slurm no longer shows a start time. | The reduced search chat owns the isolated check. Read the result before another request. |
-| LogD fold 0 | Standalone HTC job `9699619`, long, failed after 4 seconds with exit code 1. | Read the error log in the submission folder. Check the saved search location. |
-| Pair classifier sweep | [ARC launch](PAPER3_IMPLEMENTATION/10_check_these_against_the_code.md) on 30 MoleculeACE targets with an 11-hour 59-minute wall. ARC reported 0 saved fold files under `results/cliff_pair_sweep`. | Check output paths and Slurm accounting. This chat checks all 3 held-out groups, refused targets, combined training, elapsed time and saved scores. |
-| November views | The original audit checked folder records and headers. A partial build can replace a folder record. | Compare worker revisions and the original build logs with the current arrays. |
+| LogD fold 0 | Standalone HTC job `9699619`, long, failed after 4 seconds with exit code 1. No `slurm-9699619.out` in the recorded KIRBy working directory. | Check the actual log path and saved search location. |
+| Pair classifier sweep | The folder appeared during ARC job `14231906`. The session ended with signal 9. No saved scores verified. | Check memory and job steps. Check all 3 held-out groups, refused targets, combined training, elapsed time and saved scores after a completed fit. |
+| November views | The first history check at `ab25e9fb` printed only the heading. No exit code reported. | Check the original view lists against the build records. Use the separate representation check for the current lists. |
 | November searches | No earlier search approved. No completed Paper 3 units reported. | Fresh searches in a separate run. Keep the earlier files for inspection. |
 | Pretraining | All loss and further training decisions recorded below. | Verify both production molecule lists and the separate server test. |
 | Sequence models | Adelaide reported 72 queued framework jobs. The 12 possible interval model jobs remain unidentified. | Leave all jobs unchanged. Check the results before selecting defaults. |
@@ -69,6 +69,34 @@ Use absolute paths from the login prompt and direct file checks with time limits
 - “start fresh from the thesis results” · Earlier full searches need proof of unchanged settings and inputs before reuse.
 
 ## Queue and checks
+
+### ARC report on 18 December
+
+For 8 CPUs, 64 GB and a 59-minute wall, ARC short estimated 18 December at 05:51:09.
+HTC short estimated 20 December at 19:02:58.
+The estimate applies to a new job.
+No change to the pending Caco-2 job or the queue order.
+
+| Cluster | Account | Running jobs | Waiting jobs | Held jobs |
+|---|---|---:|---:|---:|
+| ARC | stat-cadd | 0 | 0 | 85 |
+| ARC | stat-ecr | 3 | 0 | 0 |
+| HTC | stat-ecr | 3 | 121 | 0 |
+
+The classifier folder was created on 16 December at 13:04:37 UTC.
+The [documented request](PAPER3_IMPLEMENTATION/10_check_these_against_the_code.md#L174) matches ARC job `14231906` on short with 16 CPUs and 64 GB.
+The shell ran from 12:42:39 to 15:20:16 UTC.
+The second matching shell, job `14234994`, started at 16:21:38 UTC.
+Both shells ended with signal 9 before the wall.
+Neither shell has a confirmed command or memory reading.
+The [coefficient comparison](PAPER3_IMPLEMENTATION/11_cliff_coefficient_results.md) used jobs `14238261` and `14238262`.
+Slurm reported exit code 1 after 1 hour 30 minutes for the first job.
+Only the second job reached the wall.
+
+The [history check](tests/experiments/papers/cache_history.py) uses the view names recorded by the original worker.
+Missing or incomplete lists leave the corresponding file dates unchecked.
+The command finished 39 synthetic prediction tasks in 0.25 seconds without the model packages.
+The separate representation check uses the current required views.
 
 ### Checks after `bc93549b`
 
