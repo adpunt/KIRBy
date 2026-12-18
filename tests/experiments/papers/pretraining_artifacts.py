@@ -88,6 +88,22 @@ def _publish(path, value):
     require(not path.is_symlink() and path.read_text() == value, f'Changed selection at {path}')
 
 
+def preserve_previous_result(path):
+    """Keep the original two-rate report when a retry supplies the task histories."""
+    require(not path.is_symlink(), f'Linked pretraining result at {path}')
+    previous = path.read_bytes()
+    try:
+        saved = json.loads(previous)
+    except ValueError:
+        return
+    if isinstance(saved, dict) and saved.get('result_schema') == inputs.PREVIOUS_FINE_TUNING_SCHEMA:
+        archive = path.with_suffix(f'.json.{hashlib.sha256(previous).hexdigest()}.previous')
+        temp = archive.with_suffix(f'.{os.getpid()}.pending')
+        temp.write_bytes(previous)
+        publish_once(temp, archive)
+        require(archive.read_bytes() == previous, f'Changed pretraining report at {archive}')
+
+
 def selection_path(result_path, d):
     return result_path.parent / f"{d['dataset']}__f{d['fold']}.selection.sha256"
 
@@ -164,6 +180,25 @@ def _training_results(d, entry):
     return further, scratch
 
 
+def _verify_task_history(score, epochs, patience):
+    """Replay the strict improvement and stopping rules in train_network."""
+    history = score.get('history')
+    require(isinstance(history, list) and len(history) == score['epochs_run'],
+            'Missing or incomplete task training history')
+    best, waited = math.inf, 0
+    for epoch, step in enumerate(history, 1):
+        require(waited < patience, 'Task training continued past early stopping')
+        require(isinstance(step, dict) and type(step.get('epoch')) is int and step['epoch'] == epoch
+                and all(finite(step.get(k)) and step[k] >= 0 for k in ('train_loss', 'holdout_loss')),
+                f'Invalid task training history at epoch {epoch}')
+        if step['holdout_loss'] < best:
+            best, waited = step['holdout_loss'], 0
+        else:
+            waited += 1
+    require(best == score['best_holdout_loss'], 'Task training history has a different best loss')
+    require(len(history) == epochs or waited == patience, 'Task training history ended too soon')
+
+
 def verify_scores(d, fraction):
     entry = d['per_fraction'][f'{fraction:g}']
     activity = d['objective'] == 'chembl_activity'
@@ -191,6 +226,10 @@ def verify_scores(d, fraction):
     for epochs, loss in histories:
         require(type(epochs) is int and 0 < epochs <= d['training_settings']['epochs']
                 and finite(loss) and loss >= 0, 'Invalid training history')
+    if scratch:
+        for result in further + scratch:
+            _verify_task_history(result, d['training_settings']['epochs'],
+                                 d['training_options']['further_training']['patience'])
 
 
 def verify_result(d, result_path, *, publish=False):

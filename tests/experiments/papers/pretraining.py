@@ -27,6 +27,7 @@ each objective until the required settings and files are present.
 import argparse
 import hashlib
 import json
+import math
 import os
 import sys
 import time
@@ -232,7 +233,7 @@ def batch_loss(net, objective, X, target, rows, fraction_hidden, rng):
 def train_network(net, objective, X, target, train_rows, holdout_rows, *,
                   fraction_hidden, log=print, epochs=EPOCHS,
                   learning_rate=LEARNING_RATE, batch_size=BATCH_SIZE,
-                  patience=EARLY_STOP_PATIENCE, label=''):
+                  patience=EARLY_STOP_PATIENCE, label='', check_losses=False):
     """Train `net` with the settings of pretrain_chembl_dnn.py and return the
     best state by holdout loss, with the loss history.
 
@@ -268,10 +269,13 @@ def train_network(net, objective, X, target, train_rows, holdout_rows, *,
             optimizer.zero_grad()
             loss, _n = batch_loss(net, objective, X, target, rows,
                                   fraction_hidden, hide_rng)
+            value = float(loss.item())
+            if check_losses and not math.isfinite(value):
+                raise ValueError(f'{label}nonfinite training loss at epoch {ran}, batch {n_batches + 1}')
             loss.backward()
             torch.nn.utils.clip_grad_norm_(net.parameters(), GRAD_CLIP)
             optimizer.step()
-            total += float(loss.item())
+            total += value
             n_batches += 1
         net.eval()
         with torch.no_grad():
@@ -281,7 +285,10 @@ def train_network(net, objective, X, target, train_rows, holdout_rows, *,
                 rows = holdout_rows[start:start + int(batch_size)]
                 loss, _n = batch_loss(net, objective, X, target, rows,
                                       fraction_hidden, holdout_rng)
-                holdout_total += float(loss.item())
+                value = float(loss.item())
+                if check_losses and not math.isfinite(value):
+                    raise ValueError(f'{label}nonfinite holdout loss at epoch {ran}, batch {holdout_batches + 1}')
+                holdout_total += value
                 holdout_batches += 1
         holdout_loss = holdout_total / max(holdout_batches, 1)
         scheduler.step(holdout_loss)
@@ -366,6 +373,8 @@ def predict_in_batches(net, X, batch_size=BATCH_SIZE):
 def write_result(path, result):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    if result.get('result_schema') == inputs.FINE_TUNING_SCHEMA and path.is_file():
+        artifacts.preserve_previous_result(path)
     tmp = path.with_suffix(f'.json.tmp.{os.getpid()}')
     tmp.write_text(json.dumps(result, indent=1, allow_nan=False, default=float) + '\n')
     os.replace(tmp, path)
@@ -622,9 +631,14 @@ def run(a):
                     f'into a training part and a holdout for early stopping')
 
     directory = Path(a.output) / 'inputs'
+    # An old whole-list .npy records neither the builder nor its library
+    # versions. Matched fits use the resumable, versioned representation files.
+    further = dict(a.training_options['further_training'])
+    compare_rates = 'learning_rates' in further
+    legacy_cache = None if compare_rates else os.environ.get('KIRBY_CACHE_DIR')
     X_pre, scaler, feature_digest = pretraining_features.build(
         smiles, feature_info, {name: int(train_reps[name].shape[1]) for name in needed},
-        directory, cache=os.environ.get('KIRBY_CACHE_DIR'), train_indices=pre_train_rows,
+        directory, cache=legacy_cache, train_indices=pre_train_rows,
         standardize=a.training_options['standardize_features'])
     if X_pre.shape != (len(smiles), width):
         raise ValueError('Pretraining feature dimensions differ from the stored choice')
@@ -674,8 +688,6 @@ def run(a):
     y_spread = y_spread if y_spread > 1e-8 else 1.0
     y_fit = ((y_train_her - y_mean) / y_spread).astype(np.float32)
     inner_train, inner_holdout = early_stopping_split(len(y_fit), train_groups)
-    further = dict(a.training_options['further_training'])
-    compare_rates = 'learning_rates' in further
     if compare_rates:
         rates = further.pop('learning_rates')
         if further.pop('frozen_layers') != 0 or further.pop('compare_from_scratch') is not True:
@@ -719,7 +731,8 @@ def run(a):
             trained = train_network(
                 net, MEAN_SQUARED_ERROR, X_train_her_scaled, y_fit,
                 inner_train, inner_holdout, fraction_hidden=0.0,
-                label=f'{label} at {rate:g} ', learning_rate=rate, **further)
+                label=f'{label} at {rate:g} ', learning_rate=rate,
+                check_losses=compare_rates, **further)
             pred = predict_in_batches(net, X_held_her_scaled).reshape(-1)
             pred = pred * y_spread + y_mean
             score = {
@@ -736,6 +749,7 @@ def run(a):
                 'seconds': trained['seconds']}
             if compare_rates:
                 score.update(learning_rate=rate, frozen_layers=0,
+                             history=trained['history'],
                              initial_weights_sha256=initial_hash,
                              early_stopping_split_sha256=split_hash)
             scores[f'{rate:g}'] = score

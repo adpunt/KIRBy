@@ -89,6 +89,10 @@ def test_objectives_agree_on_the_feature_order(tmp_path):
     assert artifacts.selection_path(path, identity).read_text() == digest
 
 
+def _history(losses):
+    return [dict(epoch=i, train_loss=.3, holdout_loss=loss) for i, loss in enumerate(losses, 1)]
+
+
 @pytest.fixture
 def paired():
     training = dict(learning_rates=[.001, .0001], batch_size=256, patience=20,
@@ -100,28 +104,70 @@ def paired():
                                    carried_parameters=names[:-2], parameters_left_as_initialised=names[-2:],
                                    initial_weights_sha256='a' * 64, early_stopping_split_sha256='b' * 64,
                                    early_stopping_split='group-aware on the scaffold groups',
-                                   epochs_run=4, best_holdout_loss=.2, seconds=.1)
+                                   epochs_run=21, best_holdout_loss=.2, seconds=.1,
+                                   history=_history([.2] * 21))
     entry = dict(pretraining_seconds=.2, pretraining_epochs_run=2, pretraining_best_holdout_loss=.3,
                  no_further_training=dict(scored=False, reason='multiple outputs'),
                  trained_further_by_learning_rate=scores)
-    scratch = {key: dict(score, initial_weights_sha256='d' * 64, carried_parameters=[],
+    scratch = {key: dict(score, history=_history([.2] * 21),
+                         initial_weights_sha256='d' * 64, carried_parameters=[],
                          parameters_left_as_initialised=names, heldout_score=.33)
                for key, score in scores.items()}
     result = dict(objective='hidden_features', hidden_sizes=[3, 2], n_features=2, output_width=2,
                   from_scratch_by_learning_rate=scratch,
-                  training_options=dict(further_training=training), training_settings=dict(epochs=5),
+                  training_options=dict(further_training=training), training_settings=pretraining.training_settings(),
                   per_fraction={'0.15': entry})
     return result, entry, scores
 
 
 def test_both_rates_may_have_different_scores_and_training_times(paired):
     result, entry, scores = paired
-    scores['0.001'].update(heldout_score=.12, seconds=0., epochs_run=1, best_holdout_loss=.41)
+    scores['0.001'].update(heldout_score=.12, seconds=0., epochs_run=22, best_holdout_loss=.41,
+                           history=_history([.5] + [.41] * 21))
     artifacts.verify_scores(result, .15)
     assert 'trained_further' not in entry
     assert list(scores) == ['0.001', '0.0001']
     result['training_options']['further_training']['learning_rates'].reverse()
     artifacts.verify_scores(result, .15)
+
+
+def test_task_training_can_reach_the_epoch_limit(paired):
+    result, _, scores = paired
+    limit = result['training_settings']['epochs']
+    scores['0.001'].update(epochs_run=limit, best_holdout_loss=0.,
+                           history=_history(range(limit - 1, -1, -1)))
+    artifacts.verify_scores(result, .15)
+
+
+@pytest.mark.parametrize('from_scratch', [True, False])
+@pytest.mark.parametrize('damage', ['absent', 'missing_epoch', 'wrong_epoch', 'training_nan',
+                                    'holdout_inf', 'negative', 'wrong_best', 'too_short', 'past_stop'])
+def test_matched_task_history_requires_every_valid_epoch(paired, from_scratch, damage):
+    result, _, scores = paired
+    fit = result['from_scratch_by_learning_rate']['0.001'] if from_scratch else scores['0.0001']
+    history = fit['history']
+    if damage == 'absent':
+        del fit['history']
+    elif damage == 'missing_epoch':
+        history.pop()
+    elif damage == 'wrong_epoch':
+        history[-1]['epoch'] = 1
+    elif damage == 'training_nan':
+        history[-1]['train_loss'] = float('nan')
+    elif damage == 'holdout_inf':
+        history[-1]['holdout_loss'] = float('inf')
+    elif damage == 'negative':
+        history[-1]['train_loss'] = -.1
+    elif damage == 'wrong_best':
+        fit['best_holdout_loss'] = .1
+    elif damage == 'too_short':
+        history.pop()
+        fit['epochs_run'] -= 1
+    else:
+        # A later improvement cannot revive a fit which already reached patience.
+        fit.update(history=_history([.2] * 21 + [.1] * 21), epochs_run=42, best_holdout_loss=.1)
+    with pytest.raises(ValueError, match='[Tt]ask training'):
+        artifacts.verify_scores(result, .15)
 
 
 @pytest.mark.parametrize('change', [

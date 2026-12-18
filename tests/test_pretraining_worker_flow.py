@@ -152,6 +152,9 @@ def test_task_fits_with_real_adam_and_approved_settings(tmp_path, monkeypatch, o
         scratch = result['from_scratch_by_learning_rate'][key]
         for entry in result['per_fraction'].values():
             fit = entry['trained_further_by_learning_rate'][key]
+            for score in (fit, scratch):
+                assert len(score['history']) == score['epochs_run']
+                assert min(row['holdout_loss'] for row in score['history']) == score['best_holdout_loss']
             assert f"{entry['fraction_hidden']:.0%} hidden {fit['heldout_score']} {result['metric']}" in report
             assert fit['early_stopping_split_sha256'] == scratch['early_stopping_split_sha256']
             assert fit['initial_weights_sha256'] != scratch['initial_weights_sha256']
@@ -161,6 +164,14 @@ def test_task_fits_with_real_adam_and_approved_settings(tmp_path, monkeypatch, o
 @pytest.mark.parametrize('compare', [False, True], ids=['standalone', 'both_rates'])
 def test_pretraining_unit_restart(tmp_path, monkeypatch, objective, compare):
     dataset, data, pt = _synthetic_fold(tmp_path, monkeypatch, objective, compare)
+    if compare:
+        # Same name and shape, no proof of how the old features were built.
+        old_list = [f'synthetic{i}' for i in range(12)]
+        digest = pretraining_features._molecule_hash(old_list)
+        earlier = tmp_path / 'cache' / 'reps' / digest[:16] / 'synthetic.npy'
+        earlier.parent.mkdir(parents=True)
+        np.save(earlier, np.full((12, 11), -1, dtype='f4'))
+        previous_input = earlier.read_bytes()
     settings = pt['further_training']
     rates = settings['learning_rates'] if compare else [settings['learning_rate']]
     calls, further_calls, scratch_calls = [], [], []
@@ -198,6 +209,7 @@ def test_pretraining_unit_restart(tmp_path, monkeypatch, objective, compare):
                 assert target.shape == (12,)
         else:
             assert (net[0].in_features, net[-1].out_features) == (20, 1) and len(matrix) == 8
+            assert kw['check_losses'] is compare
             assert net.training and all(p.grad is None or not p.grad.count_nonzero() for p in net.parameters())
             assert all(p.requires_grad for p in net.parameters())
             assert kw['patience'] == settings['patience'] and kw['batch_size'] == settings['batch_size']
@@ -226,9 +238,11 @@ def test_pretraining_unit_restart(tmp_path, monkeypatch, objective, compare):
                 net[0].bias.add_(1.)
                 net[-1].weight.zero_()
                 net[-1].bias.fill_(prediction_bias(kw['learning_rate'], scratch))
-        return dict(state_dict=net.state_dict(), best_holdout_loss=float(loss.item()), epochs_run=1,
-                    seconds=.1, history=[dict(epoch=1, train_loss=float(loss.item()),
-                                             holdout_loss=float(loss.item()))])
+        # A constant validation loss reaches patience after the first improvement.
+        epochs = 1 + settings['patience'] if compare and not fraction_hidden else 1
+        return dict(state_dict=net.state_dict(), best_holdout_loss=float(loss.item()), epochs_run=epochs,
+                    seconds=.1, history=[dict(epoch=i, train_loss=float(loss.item()),
+                                             holdout_loss=float(loss.item())) for i in range(1, epochs + 1)])
     monkeypatch.setattr(pretraining, 'train_network', fake_train)
     args = pretraining.build_parser().parse_args(
         [dataset, '--fold', '0', '--n-folds', '5', '--objective', objective,
@@ -241,6 +255,7 @@ def test_pretraining_unit_restart(tmp_path, monkeypatch, objective, compare):
         prediction = prediction_bias(rate, scratch) * labels.std() + labels.mean()
         expected = np.sqrt(np.mean((data['labels'][8:] - prediction)**2))
         assert trained['heldout_score'] == pytest.approx(expected)
+        assert ('history' in trained) is compare
         if compare:
             assert trained['learning_rate'] == rate and trained['frozen_layers'] == 0
             assert trained['initial_weights_sha256'] == hashlib.sha256(b''.join(state.values())).hexdigest()
@@ -311,11 +326,21 @@ def test_pretraining_unit_restart(tmp_path, monkeypatch, objective, compare):
                  if p.suffix in ('.npz', '.f32') and not p.name.startswith('._'))
     assert len(files) == 5 + int(objective.startswith('rdkit_'))
     saved = {p: (p.stat().st_mtime_ns, inputs.digest(p)) for p in files}
+    if compare:
+        previous = dict(first, result_schema=inputs.PREVIOUS_FINE_TUNING_SCHEMA)
+        old_bytes = json.dumps(previous).encode()
+        output.write_bytes(old_bytes)
+        with pytest.raises(ValueError, match='result_schema'):
+            inputs.validate_result(previous, pt, dataset, objective, 0, 5, result_path=output)
     def unexpected(*args, **kwargs):
         pytest.fail('Rebuilt already verified inputs')
     monkeypatch.setattr(pretraining_features, '_build', unexpected)
     monkeypatch.setattr(targets, '_compute_block', unexpected)
     second = run()
+    if compare:
+        assert earlier.read_bytes() == previous_input
+        archive = output.with_suffix(f'.json.{hashlib.sha256(old_bytes).hexdigest()}.previous')
+        assert archive.read_bytes() == old_bytes
     assert calls == inputs.FRACTIONS
     assert further_calls == first_calls
     assert scratch_calls == first_scratch

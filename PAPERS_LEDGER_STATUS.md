@@ -668,6 +668,11 @@ The [reconstruction loss](src/kirby/feature_hiding.py) excludes visible entries.
 The [worker](tests/experiments/papers/pretraining.py) records both 0.001 and 0.0001 for each starting point.
 One unit fits 3 pretrained networks, 6 fine-tuned networks and 2 networks from scratch.
 The 2 fits from scratch use the same task inputs and split across all 3 fractions of features hidden.
+The [worker](tests/experiments/papers/pretraining.py) rejects a nonfinite batch loss during fine-tuning or training from scratch at either learning rate.
+The [audit](tests/experiments/papers/pretraining_artifacts.py) checks each epoch, the best holdout loss and the stopping epoch.
+A retry preserves earlier reports for both learning rates without the task histories.
+The matched comparison requires a build record for each saved pretraining view.
+All 140 local pretraining checks passed. Neither production molecule list has passed a server check here.
 The time for the matched comparison on ARC remains unmeasured.
 The real Adam optimizer completed 44 fits across all 4 objectives on synthetic inputs with the approved settings.
 The standalone server test remains separate.

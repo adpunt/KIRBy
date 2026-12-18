@@ -140,3 +140,30 @@ def test_nothing_hidden_leaves_every_flag_at_zero():
     assert np.array_equal(X_in[:, :N_FEATURES], X[rows])
     assert not X_in[:, N_FEATURES:].any()
     assert not np.asarray(index).any()
+
+
+@pytest.mark.parametrize('phase', ['training', 'holdout'])
+@pytest.mark.parametrize('invalid', [float('nan'), float('inf')])
+def test_matched_fit_rejects_bad_later_batch_before_backward_or_scheduling(monkeypatch, phase, invalid):
+    import torch
+
+    X, target = _inputs('chembl_activity')
+    net, _ = _net('chembl_activity', target)
+    scheduled, batches = [], []
+
+    def batch_loss(*args):
+        # One training batch and one holdout batch per epoch. The first pair
+        # gives a finite best epoch which must not hide the next failure.
+        fail = len(batches) == (2 if phase == 'training' else 3)
+        loss = torch.tensor(invalid if fail else 1., requires_grad=True)
+        batches.append(loss)
+        return loss, 1
+
+    monkeypatch.setattr(pretraining, 'batch_loss', batch_loss)
+    monkeypatch.setattr(torch.optim.lr_scheduler.ReduceLROnPlateau, 'step',
+                        lambda self, loss: scheduled.append(loss))
+    with pytest.raises(ValueError, match=f'nonfinite {phase} loss at epoch 2, batch 1'):
+        pretraining.train_network(net, pretraining.MEAN_SQUARED_ERROR, X, target, *_split(),
+                                  fraction_hidden=0., check_losses=True)
+    assert batches[0].grad is not None and batches[-1].grad is None
+    assert scheduled == [1.]

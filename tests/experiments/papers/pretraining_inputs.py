@@ -21,7 +21,8 @@ CORPUS = {'chembl_activity': 'chembl', 'hidden_features': 'chembl',
 FRACTIONS = [0.15, 0.30, 0.60]
 SIZES = [256, 128, 64]
 RESULT_SCHEMA = 'pretraining_on_hybrid_input_2026_12_16'
-FINE_TUNING_SCHEMA = 'pretraining_on_hybrid_input_two_rates_2026_12_17'
+PREVIOUS_FINE_TUNING_SCHEMA = 'pretraining_on_hybrid_input_two_rates_2026_12_17'
+FINE_TUNING_SCHEMA = 'pretraining_on_hybrid_input_two_rates_history_2026_12_18'
 # Asked about 0.001 and 0.0001, Adelaide wrote "Sure test both learning rates".
 # She answered "sure" to 256 samples per batch and to 20 epochs of patience.
 FINE_TUNING_RATES = (0.001, 0.0001)
