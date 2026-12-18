@@ -24,8 +24,10 @@ def _cache_for(reps):
             for r, X in reps.items()}
 
 
-def test_format_bumped_and_arm_named():
-    assert c18.RESULT_FORMAT == 'per_fold_uniform_every_rep_added_2026_10_07'
+def test_both_uniform_allocations_survive_the_october_30_format_change():
+    # The current design adds 5 views and all views to the comparison.
+    # October 7 results cannot satisfy the current ledger.
+    assert c18.RESULT_FORMAT == 'per_fold_pooled_n_reps_range_2026_10_30'
     src = open(c18.__file__).read()
     assert "arms['uniform_every_rep'] = arm" in src
     assert "arms['uniform_all'] = arm" in src

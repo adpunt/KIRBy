@@ -21,7 +21,7 @@ MODELS = ['svm', 'dnn']
 def _views(monkeypatch):
     from experiments.complexity.complexity_helpers import DATASET_REPS
 
-    monkeypatch.setitem(DATASET_REPS, TASK, dict(general=['left', 'right'], augmentation=[]))
+    monkeypatch.setitem(DATASET_REPS, 'herg_ki', dict(general=['left', 'right'], augmentation=[]))
 
 
 RUNNERS = {
@@ -140,6 +140,19 @@ def _summary(key):
 
 def _validate(data, key):
     paper2.validate(data, TASK, key, {'n_outer_folds': 5})
+
+
+def test_c01_ledger_reads_ic50_without_worker_alias(monkeypatch):
+    from experiments.complexity.complexity_helpers import DATASET_REPS
+
+    monkeypatch.delenv('KIRBY_PAPER2_TASK', raising=False)
+    monkeypatch.delitem(DATASET_REPS, TASK, raising=False)
+    data = _summary('c01')
+    _validate(data, 'c01')
+    assert TASK not in DATASET_REPS
+    data.update(dataset='herg_ki', prediction_task='herg_ki')
+    with pytest.raises(ValueError, match='Expected prediction task herg_ic50'):
+        _validate(data, 'c01')
 
 
 @pytest.mark.parametrize('key', ['c01', 'c02', 'c09', 'c18'])

@@ -219,10 +219,13 @@ def validate_summary(data, key):
     if key == 'c01':
         from experiments.complexity.complexity_helpers import DATASET_REPS
 
+        # Only the worker registers herg_ic50. It copies the Ki view names
+        # while fitting the models on the IC50 labels.
+        views = DATASET_REPS['herg_ki']['general']
         info = data['_meta']
         if (sorted(info['models_fitted']) != sorted(models) or info.get('models_skipped')
                 or info.get('representations_missing') or not info['representations']
-                or sorted(info['representations']) != sorted(DATASET_REPS['herg_ic50']['general'])):
+                or sorted(info['representations']) != sorted(views)):
             raise ValueError('Incomplete c01 models for hERG IC50')
         for name in info['representations']:
             for model in models:

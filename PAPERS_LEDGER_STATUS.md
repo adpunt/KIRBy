@@ -467,6 +467,13 @@ The prediction tasks for the comparison remain open.
 
 ### Paper 2 fold and model checks on 18 December
 
+The `c01` worker uses the hERG Ki view names with the IC50 labels.
+The ledger now checks those names without relying on a worker-only registration.
+The separate ledger check accepted a synthetic IC50 report and rejected the Ki report.
+The `c18` test now expects the 30 October comparison in the [outline](PAPER_2_OUTLINE.md).
+The 7 October format predates the comparison across 1, 2, 3, 5 and all views.
+All 167 selected checks passed locally.
+
 The [fold list](tests/experiments/_shared.py) keeps the original 5-fold split.
 The [ledger](tests/experiments/papers/paper2.py) previously required all 5 folds for `c06`, `c23` and `c33` on every prediction task.
 These 3 comparisons use folds 0–2 on 27 prediction tasks and all 5 folds on 12 prediction tasks.
