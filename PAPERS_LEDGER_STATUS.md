@@ -467,10 +467,19 @@ Older units without these records need verification.
 
 A synthetic check stayed closed through 123 units and opened at 124 units.
 The check covered 31 units each on hERG Ki, Caco-2, QM9 HLG and LogD.
-The review read 918 synthetic scores from 354 comparisons.
-Removing each of 16 companion files in turn stopped later folds.
-The local checks passed 291 tests on the ledger changes and 176 tests with the other local changes present.
+The latest review read 17,888 synthetic scores and produced 1,004 comparisons.
+The ledger tracked 416 files.
+Removing each of 17 LogD files in turn stopped later folds.
 No server scores entered the check.
+
+The [detector check](tests/experiments/noise/detector_grades.py) requires a grade or a documented unavailable input per model, fold, level and repetition.
+Some conditions have no oracle fits.
+A failed grade stays incomplete.
+The [source check](tests/experiments/noise/structure_scores.py) matches each available configuration against the simulated source conditions.
+The [measurement check](tests/experiments/noise/measurement_scores.py) compares individual scores with the saved fits for n27, n37 and c10.
+The companion files need the same original labels, groups and split count as the main experiment.
+The synthetic LogD checks used the actual n46 and n47 writers with simulated fits.
+Interruptions before publication and later losses of complete scores both recovered without duplicates.
 
 The [variant cleanups](PAPER_3_NOISE_EXPERIMENTS.md) have a separate prerequisite.
 Every standard cleanup on the 4 representative tasks must pass on fold 0 with the current reduced search.

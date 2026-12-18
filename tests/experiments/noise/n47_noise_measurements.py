@@ -123,6 +123,7 @@ from kirby.noise_spec import GROUPED_STRATEGIES
 from experiments.noise import noise_cache as nc
 from experiments.noise import n07_remediation as n07
 from experiments.noise import noise_timing
+from experiments.noise.measurement_scores import check_inputs
 from experiments.noise.d_vs_dprime import score_d_dprime, rows_for
 
 # Without base_2. Adelaide, 2026-11-04: "okay then the cut to all". Whether
@@ -1087,6 +1088,9 @@ def run_labels_as_delivered(data, config, output_dir, dataset_name, **kwargs):
 
     sink = n07.RowSink(output_dir, EXP_ID, dataset_name,
                        f'{CLEAN_SUFFIX}__{RESULT_LAYOUT}')
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    if papers and (not models or models != decided):
+        raise ValueError(f'n47 requires models {decided} for {dataset_name}, received {models}')
     fingerprint = {'layout': RESULT_LAYOUT,
                    'input': input_fingerprint(data, config),
                    'models': list(models), 'n_folds': int(n_folds),
@@ -1111,6 +1115,10 @@ def run_labels_as_delivered(data, config, output_dir, dataset_name, **kwargs):
         fkey = f'f{fold_i}'
         got37 = units.get(['n37', int(fold_i)])
         got27 = units.get(['n27', int(fold_i)])
+        if not sink.unit_saved(got37):
+            got37 = None
+        if not sink.unit_saved(got27):
+            got27 = None
         if got37 is not None and got27 is not None:
             print(f"    fold {fold_i}: read back from {units.path}")
         else:
@@ -1125,7 +1133,11 @@ def run_labels_as_delivered(data, config, output_dir, dataset_name, **kwargs):
                     why = f'per-fold searches failed: {type(exc).__name__}: {exc}'
                     errors[f'{fkey}|fold_configurations'] = why
                     print(f"      {why}")
+            else:
+                # Recover the recorded refusal even when n27 was already saved.
+                entries, pass_reps = {}, data['reps']
             if entries is not None and got37 is None:
+                sink.begin_unit()
                 frec, oof, errs = noise_budget_fold(
                     dict(data, reps=pass_reps), dataset_name, sink, fold_i=fold_i,
                     train_idx=train_idx, val_idx=val_idx, entries=entries,
@@ -1134,13 +1146,25 @@ def run_labels_as_delivered(data, config, output_dir, dataset_name, **kwargs):
                     check_passes=check_passes, rep_groups=rep_groups,
                     settings=settings, run_forest=run_forest)
                 got37 = {'frec': frec, 'oof': oof, 'errors': errs}
+                if papers and not frec.get('refused'):
+                    check_inputs(frec['models'], models, CONFIGURATION_SPACES)
+                    failures = {k: v for k, v in errs.items() if k.endswith('|fit')}
+                    if failures:
+                        raise ValueError(f'n47 failed model error fits: {failures}')
+                sink.finish_unit(got37)
                 units.put(['n37', int(fold_i)], got37)
             if entries is not None and got27 is None:
+                sink.begin_unit()
                 got27 = _n27_fold(dict(data, reps=pass_reps), dataset_name, sink, fold_i=fold_i,
                                   train_idx=train_idx, val_idx=val_idx,
                                   entries=entries, models=models,
                                   factories=factories, metric=metric,
                                   task_type=task_type)
+                if papers:
+                    check_inputs(got27['record'], models, CONFIGURATION_SPACES)
+                    if got27['errors']:
+                        raise ValueError(f"n47 failed deletion or relabelling fits: {got27['errors']}")
+                sink.finish_unit(got27)
                 units.put(['n27', int(fold_i)], got27)
         if got37 is not None:
             per_fold_37.append(got37['frec'])
@@ -1312,6 +1336,10 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
 
     file_cond = f'{condition}__{RESULT_LAYOUT}'
     sink = n07.RowSink(output_dir, EXP_ID, dataset_name, file_cond)
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    if papers and (not models or models != decided):
+        raise ValueError(f'n47 requires models {decided} for {dataset_name}, received {models}')
+    unavailable_by_pass = []
     fingerprint = {'layout': RESULT_LAYOUT,
                    'input': input_fingerprint(data, config),
                    'condition': condition, 'levels': list(levels),
@@ -1363,7 +1391,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
             for m in models:
                 key = ['score', int(fold_i), m, float(lv), int(d)]
                 got = units.get(key)
-                if got is None:
+                if got is None or not sink.unit_saved(got):
                     entry = entries.get(m)
                     if entry is None:
                         unavailable[f'f{fold_i}|{m}'] = 'the per-fold search failed'
@@ -1375,6 +1403,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                             metric=metric, spaces=CONFIGURATION_SPACES)
                         noise_timing.set_context(fold=int(fold_i), level=float(lv),
                                                  draw=int(d), model=m)
+                        sink.begin_unit()
                         recs = score_drop_unit(
                             sink, dataset_name=dataset_name, condition=condition,
                             level=lv, draw=d, fold=int(fold_i), model=m,
@@ -1386,10 +1415,17 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                         continue
                     got = {'records': list(recs.values()),
                            'unavailable': dict(unav)}
+                    if papers:
+                        check_inputs({m: dict(n_features=recs, configurations_unavailable=unav)},
+                                     [m], CONFIGURATION_SPACES)
+                    sink.finish_unit(got)
                     units.put(key, got)
                 records.extend(got['records'])
                 for sp, why in (got.get('unavailable') or {}).items():
                     unavailable.setdefault(f'f{fold_i}|{m}|{sp}', why)
+                    if papers:
+                        unavailable_by_pass.append(dict(key=[int(fold_i), m, sp, float(lv), int(d)],
+                                                         reason=why))
 
             # c10 Part 2: selected features of each hybrid slot.
             if not stability_here:
@@ -1475,6 +1511,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
             'recipe_movement_scoring': c10.RECIPE_SEARCH_SCORING,
             'recipe_movement_fields': list(c10.RECIPE_FIELDS)},
         'unavailable': unavailable,
+        **({'unavailable_by_pass': unavailable_by_pass} if papers else {}),
     }
 
     # n27's injected part, gaussian only (decided 2026-10-06): the same fits
@@ -1552,6 +1589,9 @@ def _clean_file_on_disk(output_dir, dataset_name, fingerprint):
     if fingerprint and fingerprint_mismatch(prev.get('input_fingerprint'),
                                             fingerprint):
         return None
+    from experiments.noise.noise_identity import expected_ids, reuse_problem
+    if reuse_problem(dest, EXP_ID, dataset_name, CLEAN_SUFFIX, prev, expected_ids(EXP_ID, dataset_name)):
+        return None
     return str(dest)
 
 
@@ -1577,9 +1617,9 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     if do_clean:
         from experiments.noise.noise_identity import expected_ids, guard_summary
         ids = expected_ids(EXP_ID, dataset_name)
-        if output_dir is not None:
-            guard_summary(Path(output_dir) / EXP_ID / f'{dataset_name}__{CLEAN_SUFFIX}.json', ids)
         fp = input_fingerprint(data, config)
+        if output_dir is not None:
+            guard_summary(Path(output_dir) / EXP_ID / f'{dataset_name}__{CLEAN_SUFFIX}.json', ids, fp)
         clean_file = (None if kwargs.get('force_rerun') or output_dir is None
                       else _clean_file_on_disk(output_dir, dataset_name, fp))
         if clean_file:

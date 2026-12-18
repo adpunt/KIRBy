@@ -1,9 +1,34 @@
 """Bind Paper 3 noise scores to the reduced search, folds and restricted hybrids."""
+import hashlib
 import json
 import os
 from pathlib import Path
 
 from experiments.papers.additional_search import dispatched_ids
+
+
+def key_digest(key):
+    """Compact reference to every field of a d_vs_dprime.row_key."""
+    return hashlib.sha256(json.dumps(key, separators=(',', ':')).encode()).hexdigest()
+
+
+def model_inputs(dataset, roles):
+    """The general models and requested input spaces in n45, n46 and n47."""
+    from experiments.decided_grid import decided_models
+    models = [m for m in decided_models(dataset, 'general') if m != 'knn']
+    spaces = ['base_1', 'hybrid', 'hybrid__general2']
+    spaces.extend(k for k, v in roles.items() if v in ('configuration', 'both'))
+    return models, spaces
+
+
+def unavailable_input(space, reason):
+    """A failed search or build cannot stand in for a genuinely absent configuration."""
+    if space in ('hybrid', 'hybrid__general2'):
+        rank = 1 if space == 'hybrid' else 2
+        return reason == (f'the per-fold general search gave this model fewer than {rank} '
+                          'hybrids with distinct features')
+    return (space.startswith(('hybrid_counts__', 'hybrid_bits'))
+            and reason == f'{space} unavailable on this fold')
 
 
 def hybrid_roles(dataset, options):
@@ -59,7 +84,7 @@ def expected_ids(experiment, dataset):
     return ids
 
 
-def guard_summary(path, expected):
+def guard_summary(path, expected, training=None):
     """Check before a skip or forced rerun can reuse or replace a previous summary."""
     if not expected:
         return
@@ -78,6 +103,26 @@ def guard_summary(path, expected):
         for name, value in worker_inputs().items():
             if fp.get(name) != value:
                 raise ValueError(f'Missing or stale {name} in {path}')
+        if training and any(fp.get(name) != training.get(name)
+                            for name in ('labels_hash', 'groups_hash', 'n_splits')):
+            raise ValueError(f'Changed training labels, groups or split count in {path}')
+
+
+def reuse_problem(path, experiment, dataset, condition, summary, ids):
+    """Run the same checks before skipping as the ledger runs before accepting a result."""
+    exp = experiment.split('_', 1)[0]
+    if not ids or exp not in ('n45', 'n46', 'n47'):
+        return None
+    from experiments.papers.check_noise import validate_result
+    key = f'{exp}__{condition}' if condition else exp
+    inputs = worker_inputs()
+    options = {'hybrid_roles': inputs.get('noise_hybrid_roles')}
+    try:
+        validate_result(Path(path), dataset, key, inputs['only_folds'], summary,
+                        options=options, reduced_search_ids=ids)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        return f'incomplete noise result ({exc})'
+    return None
 
 
 def _marker(path):

@@ -158,6 +158,7 @@ from kirby.noise_spec import GROUPED_STRATEGIES
 from kirby.utils.noise_estimation import ESTIMATOR_REGISTRY
 
 from experiments.noise import noise_cache as nc
+from experiments.noise.detector_grades import check_coverage, graded
 from experiments.noise.noise_identity import bind_scores, expected_ids, guard_summary, worker_inputs
 from experiments.noise import n07_remediation as n07
 from experiments.noise import n31_regime_and_breakeven as n31
@@ -655,7 +656,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         return index
     if output_dir is not None:
         guard_summary(os.path.join(output_dir, EXP_ID, f'{dataset_name}__{REAL_NOISE_SUFFIX}.json'),
-                      expected_ids(EXP_ID, dataset_name))
+                      expected_ids(EXP_ID, dataset_name), input_fingerprint(data, config))
     try:
         real = run_real_noise(data, config, output_dir, dataset_name,
                               models=models_asked, force_rerun=force,
@@ -705,6 +706,9 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
 
     decided, models, factories = _models_for(dataset_name, task_type,
                                              len(labels), kwargs.get('models'))
+    papers = bool(expected_ids(EXP_ID, dataset_name))
+    if papers and (not models or models != decided):
+        raise ValueError(f'n45 requires models {decided} for {dataset_name}, received {models}')
     takes_weight = {m: bool(nc.fit_takes_sample_weight(factories[m]))
                     for m in models}
 
@@ -738,10 +742,15 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                                    tag='folds', fingerprint=fingerprint)
     errors = n42._Errors()
     unavailable, provenance, fold_records = {}, {}, {}
+    unavailable_inputs = []
     n_done = n_resumed = 0
 
     def _done(key):
-        return units._k(key) in units.entries
+        k = units._k(key)
+        if not papers:
+            return k in units.entries
+        value = units.entries.get(k)
+        return graded(value) and sink.unit_saved(value)
 
     print(f"  condition {condition}; levels {list(levels)} "
           f"({level_unit(condition, is_clf)}); {len(passes)} (level, draw) "
@@ -757,7 +766,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                  for lv, dr in passes}
         frec_old = {'n_train': len(train_idx), 'n_val': len(val_idx),
                     'passes': {k: v for k, v in saved.items() if v is not None}}
-        if all(_done(k) for k in all_keys):
+        if all(_done(k) for k in all_keys) and (not papers or all(saved.values())):
             fold_records[str(fold_i)] = frec_old
             n_resumed += len(all_keys)
             print(f"  fold {fold_i}: every unit read back from {units.path}")
@@ -779,7 +788,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
             todo = [(m, mi) for m in models for mi in MODEL_INPUTS
                     if not _done([int(fold_i), float(level), int(draw), m, mi])]
             n_resumed += len(models) * len(MODEL_INPUTS) - len(todo)
-            if not todo:
+            if not todo and (not papers or saved[f'{level:g}|{draw}']):
                 continue
             try:
                 y0, cmask, prov = inject_condition(
@@ -830,8 +839,10 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                     t0 = time.time()
                     ukey = [int(fold_i), float(level), int(draw), m, mi]
                     if mi not in ins:
-                        unavailable.setdefault(f'fold{fold_i}|{m}:{mi}',
-                                               ins_unavail.get(mi) or 'not built')
+                        reason = ins_unavail.get(mi)
+                        unavailable.setdefault(f'fold{fold_i}|{m}:{mi}', reason or 'not built')
+                        if papers and reason:
+                            unavailable_inputs.append({'key': ukey, 'reason': reason})
                         continue
                     X_tr, X_va = ins[mi]
                     u_err = n42._Errors()
@@ -851,6 +862,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                             lists = dict(sim.nb)
                         except Exception as exc:
                             u_err.add('neighbour_lists', exc)
+                    sink.begin_unit()
                     try:
                         noise_timing.set_context(
                             fold=int(fold_i), level=float(level), draw=int(draw),
@@ -870,6 +882,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                         e = errors.d.setdefault(k_, {'count': 0,
                                                      'first': v_['first']})
                         e['count'] += v_['count']
+                    sink.finish_unit(rec)
                     units.put(ukey, convert_numpy(rec))
                     n_done += 1
                     print(f"    fold {fold_i} level {level:g} draw {draw} "
@@ -877,6 +890,13 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                           f"{rec.get('rows_written', 0)} rows, "
                           f"{time.time() - t0:.0f}s")
 
+    if papers:
+        complete = {tuple(json.loads(k)) for k, v in units.entries.items()
+                    if graded(v) and sink.unit_saved(v)}
+        check_coverage(passes, [int(f) for f, _, _ in folds], models,
+                       MODEL_INPUTS, complete, unavailable_inputs)
+        if any(len(fr['passes']) != len(passes) for fr in fold_records.values()):
+            raise ValueError('n45 missing a fold configuration')
     summary = summarise_condition(units, sink, condition, lower_is_better)
     results = {
         'experiment': EXP_ID, 'run_id': RUN_ID, 'result_layout': RESULT_LAYOUT,
@@ -910,6 +930,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
         'folds': fold_records, 'summary': summary,
         'units_computed_this_run': int(n_done), 'units_resumed': int(n_resumed),
         'errors': errors.d, 'unavailable': unavailable,
+        **({'unavailable_model_inputs': unavailable_inputs} if papers else {}),
         'noise_provenance': provenance,
         'rows': sink.summary(),
         'checkpoint': {'units': units.path, 'folds': fold_ckpt.path},

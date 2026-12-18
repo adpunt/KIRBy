@@ -104,14 +104,13 @@ checkpoint line and the result file (`not_applicable`), never a silent skip.
                     herg_ic50's models are svm and dnn, so it has never run,
                     and every unit writes that as not applicable.
 
-THE LOOPS. run() sweeps, through noise_helpers.sweep_conditions, every decided
-kind (noise_helpers.decided_conditions) and then the three structure passes
-STRUCTURE_PASSES, one result file and one rows file each. Inside an injected
-kind: fold (noise_outer_folds, all 5), level (decided_levels, 0 first), draw
-(draws_for: 3 per non-zero level, 1 under censoring, level 0 once), model (the
-dataset's two decided models), model input (base_1, hybrid). The
-hybrid is the per-fold search's first general hybrid rebuilt from the labels
-the fix starts from (fold_model_inputs), as in n44.
+THE LOOPS. The Papers worker requests each injected kind separately.
+The n46 unit without a named kind runs the three structure passes.
+Each injected kind runs on the requested folds. Each nonzero level has
+three draws, except censoring with one draw. Level zero runs once.
+The model inputs are base_1, hybrid, hybrid__general2 and any restricted
+hybrids selected as model inputs. Each pass uses its own training labels
+for the search and the hybrid.
 
 ONE ROW PER MOLECULE. On a dataset whose loader keeps repeat measurements
 (herg_ic50), every pass runs on noise_helpers.molecule_mean_data (one row per
@@ -1040,12 +1039,46 @@ class _Ckpt:
                                         fingerprint=fingerprint)
         self.errors = n42._Errors()
         self.na_log, self.unavailable = {}, {}
-        self.n_done = self.n_resumed = 0
+        self.n_done = 0
+        self._resumed = set()
+        self.source_exceptions = {}
 
     def done(self, key):
-        return self.units._k(key) in self.units.entries
+        encoded = self.units._k(key)
+        saved = self.units.entries.get(encoded)
+        if not isinstance(saved, dict):
+            return False
+        if key[0] == 'real':
+            return True  # measurements as delivered have no score rows
+        if not self.sink.unit_saved(saved):
+            return False
+        if encoded not in self._resumed:
+            self._resumed.add(encoded)
+            for family, reason in saved.get('not_applicable', {}).items():
+                counts = self.na_log.setdefault(family, {})
+                counts[reason] = counts.get(reason, 0) + 1
+            self._source_evidence(key, saved)
+        return True
+
+    def _source_evidence(self, key, saved):
+        """The counts and within-source variance are shared across a pass."""
+        if len(key) != 8:
+            return
+        f, cd, level, rho, tf, draw, _m, _mi = key
+        record = saved['record']
+        info = record['sources_pass']
+        evidence = {}
+        if record.get('sources', {}).get('n19_fit', {}).get('distinct_counts_behind_the_label') == 1:
+            evidence['distinct_counts'] = 1
+        df = info.get('offset_info', {}).get('residual_df')
+        if df is not None and df <= 0:
+            evidence['residual_df'] = df
+        if evidence:
+            name = f'fold{f}|{n39.cond_key(cd, rho, tf)}|{level}|{draw}'
+            self.source_exceptions[name] = evidence
 
     def unit(self, **kw):
+        self.sink.begin_unit()
         return _Unit(sink=self.sink, errors=self.errors, na_log=self.na_log,
                      unavailable=self.unavailable, **kw)
 
@@ -1056,12 +1089,14 @@ class _Ckpt:
              'not_applicable': dict(u.na), 'record': convert_numpy(u.record)}
         if extra:
             v.update(extra)
+        self._source_evidence(key, v)
+        self.sink.finish_unit(v)
         self.units.put(key, v)
         self.n_done += 1
 
     def summary(self):
         return {'rows': self.sink.summary(), 'units_computed_this_run': self.n_done,
-                'units_resumed': self.n_resumed, 'errors': self.errors.d,
+                'units_resumed': len(self._resumed), 'errors': self.errors.d,
                 'unavailable': self.unavailable,
                 'not_applicable': self.na_log, 'checkpoint': self.units.path,
                 'controls_run': bool(controls_enabled())}
@@ -1170,11 +1205,6 @@ def _run_injected(data, config, output_dir, dataset_name, condition, **kwargs):
 
     for fold_i, tr, va in folds:
         tr, va = np.asarray(tr), np.asarray(va)
-        keys = [[int(fold_i), float(lv), int(dr), m, mi]
-                for lv, dr in passes for m in models for mi in MODEL_INPUTS]
-        if all(ck.done(k) for k in keys):
-            ck.n_resumed += len(keys)
-            continue
         fold_records[str(fold_i)] = {}
         y_clean, y_val = labels[tr], labels[va]
         g_tr = None if groups is None else np.asarray(groups)[tr]
@@ -1185,8 +1215,11 @@ def _run_injected(data, config, output_dir, dataset_name, condition, **kwargs):
         for level, draw in passes:
             todo = [(m, mi) for m in models for mi in MODEL_INPUTS
                     if not ck.done([int(fold_i), level, draw, m, mi])]
-            ck.n_resumed += len(models) * len(MODEL_INPUTS) - len(todo)
-            if not todo:
+            selection = ['selection', int(fold_i), level, draw]
+            label = f'{level:g}|{draw}'
+            saved = ck.units.get(selection)
+            if not todo and saved is not None:
+                fold_records[str(fold_i)][label] = saved
                 continue
             try:
                 y0, _cm, prov = inject_condition(work, dataset_name, condition,
@@ -1197,7 +1230,9 @@ def _run_injected(data, config, output_dir, dataset_name, condition, **kwargs):
                 continue
             entries, pass_reps = pass_configurations(
                 work, dataset_name, fold_i, tr, n_folds, y0, suffix)
-            fold_records[str(fold_i)][f'{level:g}|{draw}'] = _fold_record(entries)
+            record = fold_records[str(fold_i)][label] = _fold_record(entries)
+            if saved is None:
+                ck.units.put(selection, convert_numpy(record))
             y0 = np.asarray(y0, dtype=float)
             for m in models:
                 mis = [mi for mm, mi in todo if mm == m]
@@ -1337,8 +1372,16 @@ def _run_sources(data, config, output_dir, dataset_name, **kwargs):
         tr, va = np.asarray(tr), np.asarray(va)
         keys = [[int(fold_i), cd, lv, r, t, d, m, mi]
                 for cd, lv, r, t, d in passes for m in models for mi in MODEL_INPUTS]
-        if all(ck.done(k) for k in keys) and (rec_mol is None or ck.done(['real', int(fold_i)])):
-            ck.n_resumed += len(keys)
+        selection = ['selection', int(fold_i)]
+        saved = ck.units.get(selection)
+        real_key = ['real', int(fold_i)]
+        real = ck.units.get(real_key) if rec_mol is not None else None
+        if real is not None:
+            real_block.append(real)
+        if (saved is not None and (rec_mol is None or real is not None)
+                and all(ck.done(k) for k in keys)):
+            fold_records[str(fold_i)] = saved['configurations']
+            ck.unavailable.update(saved['unavailable'])
             continue
         try:
             entries = _selection_entries(work, dataset_name, fold_i, tr, n_folds,
@@ -1353,7 +1396,7 @@ def _run_sources(data, config, output_dir, dataset_name, **kwargs):
         y_cl, y_va = y_ent[tr], y_ent[va]
         g_tr = None if groups is None else np.asarray(groups)[tr]
         # The measurements as delivered supply the reference for each fold.
-        cfgs = []
+        cfgs, clean_unavailable = [], {}
         for m in models:
             ins, unav, _n = fold_model_inputs(
                 dict(work, reps=clean_reps), dataset_name, m, entries.get(m), train_idx=tr, val_idx=va,
@@ -1363,9 +1406,13 @@ def _run_sources(data, config, output_dir, dataset_name, **kwargs):
                 if mi in ins:
                     cfgs.append((m, mi, ins[mi][0], ins[mi][1]))
                 else:
-                    ck.unavailable[f'fold{fold_i}|{m}:{mi}'] = unav.get(mi) or 'not built'
+                    clean_unavailable[f'fold{fold_i}|{m}:{mi}'] = unav.get(mi) or 'not built'
+        ck.unavailable.update(clean_unavailable)
+        if saved is None:
+            ck.units.put(selection, {'configurations': convert_numpy(fold_records[str(fold_i)]),
+                                     'unavailable': clean_unavailable})
         # n39's real-data block, on a dataset with repeat measurements
-        if rec_mol is not None and not ck.done(['real', int(fold_i)]):
+        if rec_mol is not None and real is None:
             labels_rec = np.asarray(data['labels'], dtype=float)
             mols, a, b, cnt = n39.real_pairs(labels_rec, rec_mol, rec_doc, tr,
                                              seed=fold_i)
@@ -1386,9 +1433,11 @@ def _run_sources(data, config, output_dir, dataset_name, **kwargs):
                             n39.pair_residual_correlation(a - pm, b - pm),
                         'n19_intercept_a': su2, 'n19_slope_b': se2}
                 except Exception as exc:
+                    if os.environ.get('KIRBY_PAPERS_RUN'):
+                        raise
                     ck.errors.add(f'real|{m}:{mi}', exc)
             real_block.append(convert_numpy(fr))
-            ck.units.put(['real', int(fold_i)], convert_numpy(fr))
+            ck.units.put(real_key, convert_numpy(fr))
         for cd, level, rho, tf, draw in passes:
             todo = [(m, mi) for m in models for mi in MODEL_INPUTS
                     if not ck.done([int(fold_i), cd, level, rho, tf, draw, m, mi])]
@@ -1399,6 +1448,8 @@ def _run_sources(data, config, output_dir, dataset_name, **kwargs):
             tau = tf * sigma_e
             val, y_mean, b_true = n39.simulate(y_ent, st, sigma_e, rho, tau)
             est = source_estimates(st, val, tr, b_true, sigma_e)
+            if os.environ.get('KIRBY_PAPERS_RUN') and 'offsets_error' in est['record']:
+                raise ValueError(f"n46 source offsets failed: {est['record']['offsets_error']}")
             est['record'].update({'sigma_e': sigma_e, 'tau': tau, 'rho_true': rho,
                                   'true_within_variance': (1.0 - rho) * sigma_e ** 2})
             ckey = n39.cond_key(cd, rho, tf)
@@ -1428,6 +1479,8 @@ def _run_sources(data, config, output_dir, dataset_name, **kwargs):
                     source_fixes(u, est, sigma_e, rho, tau)
                 except Exception as exc:
                     ck.errors.add('sources|unit', exc)
+                if os.environ.get('KIRBY_PAPERS_RUN') and ck.errors.d:
+                    raise ValueError(f'n46 source unit failed: {ck.errors.d}')
                 ck.put([int(fold_i), cd, level, rho, tf, draw, m, mi], u, t0)
             print(f"    fold {fold_i} {ckey} level {level:g} d{draw}: "
                   f"{len(todo)} units")
@@ -1441,10 +1494,15 @@ def _run_sources(data, config, output_dir, dataset_name, **kwargs):
            'tau_fracs_of_sigma_e': list(n39.TAU_FRACS),
            'count_distributions': list(n39.COUNT_DISTRIBUTIONS),
            'count_distribution_source': shares_src,
+           'knn_group': dataset_knn_group(work, dataset_name),
+           'source_exceptions': ck.source_exceptions,
+           'has_repeat_measurements': rec_mol is not None,
            'sigma_e_levels': levels,
            'sigma_e_units': 'level x the SD of the clean label column '
                             '(decided_levels for gaussian, 0 dropped)',
-           'hybrid_labels': 'clean (n39 default): built once per fold',
+           'hybrid_labels': ('The search and the hybrid for each pass use the mean of '
+                             'the simulated measurements for each training molecule.'),
+           'folds_note': 'The folds field records selections on the labels as delivered.',
            'rows_note': ("D is plain_mean (each molecule's source mean); "
                          'noise_condition is sources|<count distribution>|rho|tau'),
            'rho_identifiability_note': (
@@ -1560,7 +1618,6 @@ def _run_repeats(data, config, output_dir, dataset_name, **kwargs):
                 for m in models:
                     keys = [['n19', int(fold_i), draw, build, m, mi] for mi in MODEL_INPUTS]
                     if all(ck.done(k) for k in keys):
-                        ck.n_resumed += len(keys)
                         continue
                     ins, unav, _n = fold_model_inputs(
                         dict(work, reps=build_reps), dataset_name, m, per_build.get(m), train_idx=tr,
@@ -1601,7 +1658,6 @@ def _run_repeats(data, config, output_dir, dataset_name, **kwargs):
             for mi in MODEL_INPUTS:
                 key = ['n29', int(fold_i), m, mi]
                 if ck.done(key):
-                    ck.n_resumed += 1
                     v = ck.units.get(key) or {}
                     if v.get('residuals') is not None:
                         pooled.setdefault(f'{m}:{mi}', ([], []))
@@ -1730,7 +1786,6 @@ def _run_real_censoring(data, config, output_dir, dataset_name, **kwargs):
             for mi in MODEL_INPUTS:
                 key = [int(fold_i), m, mi]
                 if ck.done(key):
-                    ck.n_resumed += 1
                     continue
                 if mi not in ins:
                     ck.unavailable[f'fold{fold_i}|{m}:{mi}'] = unav.get(mi) or 'not built'

@@ -174,7 +174,7 @@ def scores(records, spreads, database=':memory:'):
                        identical_scores=same, reason=reason, recommendation=recommendation)
 
 
-def _records(path, ds, exp, condition, summary):
+def _records(path, ds, exp, condition, summary, keep_metrics=False):
     """Check the identity and coverage of scores in a completed result."""
     from experiments.noise.d_vs_dprime import decode_record
     from experiments.papers.check_noise import STRUCTURE, expected_passes, score_count, score_file
@@ -188,7 +188,7 @@ def _records(path, ds, exp, condition, summary):
                 summary.get('noise_seed', 42), summary.get('search_condition_suffix') or '')
     expected = None if condition in (*STRUCTURE, 'labels_as_delivered') else expected_passes(summary)
     if condition == 'sources':
-        from experiments.noise.n39_correlated_sources import NOISE_DRAWS
+        from experiments.noise.structure_scores import NOISE_DRAWS
     seen = set()
     count = 0
     offset = 0
@@ -251,8 +251,9 @@ def _records(path, ds, exp, condition, summary):
             if '_repetitions' in r and r['draw'] not in range(r['_repetitions']):
                 raise ValueError(f'{source} line {count}: unexpected repetition')
             # The additional metrics never enter a comparison.
-            for field in ('all_D', 'all_Dprime', 'all_clean'):
-                r.pop(field, None)
+            if not keep_metrics:
+                for field in ('all_D', 'all_Dprime', 'all_clean'):
+                    r.pop(field, None)
             yield r
     if count != score_count(summary) or not seen:
         raise ValueError(f'{source}: missing scores or inconsistent score count')

@@ -48,7 +48,7 @@ from experiments._shared import (
 # Reuse dataset rep configs — single source of truth
 from experiments.complexity.complexity_helpers import DATASET_REPS
 from experiments.noise import noise_timing
-from experiments.noise.noise_identity import expected_ids, guard_summary
+from experiments.noise.noise_identity import expected_ids, guard_summary, reuse_problem
 
 
 # ── Experiment list ────────────────────────────────────────────────────────
@@ -1180,7 +1180,7 @@ def sweep_conditions(run_one, exp_id, data, config, output_dir,
     done, ran = {}, []
     for cond in conditions:
         dest = Path(output_dir) / exp_id / f'{dataset_name}__{cond}.json'
-        guard_summary(dest, ids)
+        guard_summary(dest, ids, fingerprint)
         if dest.exists() and dest.stat().st_size > 0 and not force:
             try:
                 with open(dest) as fh:
@@ -1194,6 +1194,8 @@ def sweep_conditions(run_one, exp_id, data, config, output_dir,
                        else None if not fingerprint
                        else fingerprint_mismatch(prev.get('input_fingerprint'),
                                                  fingerprint))
+                if not why:
+                    why = reuse_problem(dest, exp_id, dataset_name, cond, prev, ids)
             except (ValueError, OSError) as exc:
                 why = f'could not be read ({exc})'
             if not why:
@@ -1992,13 +1994,13 @@ def run_all(dataset_name: str, output_dir: str,
             output_dir, _experiment_full_name(exp_id),
             f"{dataset_name}{_sfx}.json")
         ids = expected_ids(exp_id, dataset_name)
-        guard_summary(_out_json, ids)
+        guard_summary(_out_json, ids, _fingerprint)
         # n45 saves the injected condition before grading the labels as delivered.
         # After an interruption, let sweep_conditions keep the finished part.
         missing_real = False
         if ids and exp_id == 'n45' and runs_level0(data, noise_condition):
             real = Path(_out_json).with_name(f'{dataset_name}__real_noise.json')
-            guard_summary(real, ids)
+            guard_summary(real, ids, _fingerprint)
             missing_real = not real.is_file() or not real.stat().st_size
         if not force_rerun and not missing_real and os.path.exists(_out_json):
             try:
@@ -2018,6 +2020,9 @@ def run_all(dataset_name: str, output_dir: str,
                 # recomputes.
                 _drift = fingerprint_mismatch(
                     _prev.get('input_fingerprint'), _fingerprint)
+                if not _drift:
+                    _drift = reuse_problem(_out_json, exp_id, dataset_name,
+                                           noise_condition, _prev, ids)
                 if _drift:
                     _prev_empty = True
                     _why = _drift

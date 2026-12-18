@@ -218,7 +218,7 @@ def test_structure_index_checks_real_parts_and_their_folds(tmp_path):
     path = tmp_path / 'n46_structure_specific_fixes' / 'logd.json'
     path.parent.mkdir()
     index = dict(result_layout=check.LAYOUT_SUFFIX, result_status='ok',
-                 input_fingerprint=dict(labels_hash=10, n_splits=5),
+                 input_fingerprint=dict(labels_hash=10, groups_hash=91, n_splits=5),
                  conditions_written=dict.fromkeys(check.STRUCTURE))
     for name in check.STRUCTURE:
         part = path.with_name(f'logd__{name}.json')
@@ -233,6 +233,35 @@ def test_structure_index_checks_real_parts_and_their_folds(tmp_path):
     check.validate_result(path, 'logd', 'n46', [0], index)
     with pytest.raises(ValueError, match='wrong requested folds'):
         check.validate_result(path, 'logd', 'n46', [1, 2, 3, 4], index)
+    for name in check.STRUCTURE:
+        part = path.with_name(f'logd__{name}.json')
+        original = part.read_text()
+        for key in ('labels_hash', 'groups_hash', 'n_splits'):
+            data = json.loads(original)
+            data['input_fingerprint'][key] += 1
+            part.write_text(json.dumps(data))
+            with pytest.raises(ValueError, match='inconsistent training'):
+                check.validate_result(path, 'logd', 'n46', [0], index)
+        part.write_text(original)
+
+
+@pytest.mark.parametrize('field', ['labels_hash', 'groups_hash', 'n_splits'])
+def test_n47_original_training_data_must_match(tmp_path, field):
+    _, summary, _ = example(tmp_path)
+    path = tmp_path / 'n47_noise_measurements' / 'logd__gaussian.json'
+    path.parent.mkdir()
+    summary['experiment'] = path.parent.name
+    part = path.with_name('logd__labels_as_delivered.json')
+    detail = dict(summary, noise_condition='labels_as_delivered',
+                  input_fingerprint=dict(summary['input_fingerprint']))
+    for file, data in ((part, detail), (path, summary)):
+        file.write_text(json.dumps(data))
+        check.score_file(file, data).write_text(json.dumps(record()))
+    check.validate_result(path, 'logd', 'n47__gaussian', [0], summary)
+    detail['input_fingerprint'][field] += 1
+    part.write_text(json.dumps(detail))
+    with pytest.raises(ValueError, match='inconsistent training'):
+        check.validate_result(path, 'logd', 'n47__gaussian', [0], summary)
 
 
 def test_compare_on_disk_preserves_duplicate_gains(tmp_path):

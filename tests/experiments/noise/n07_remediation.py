@@ -2307,8 +2307,12 @@ class RowSink:
         self.path = (None if output_dir is None else
                      rows_path(output_dir, exp_full_name, dataset_name,
                                condition))
+        ids = expected_ids(exp_full_name, dataset_name) if self.path else None
         if self.path:
-            bind_scores(self.path, expected_ids(exp_full_name, dataset_name))
+            bind_scores(self.path, ids)
+        self._check_units = bool(ids)
+        self._unit_keys = None
+        self._saved_keys = None
         self.done = done_keys(self.path) if self.path else set()
         self.n_on_disk_at_start = len(self.done)
         self.n_written = 0
@@ -2320,17 +2324,55 @@ class RowSink:
 
     def is_done(self, identity, models):
         from experiments.noise.d_vs_dprime import row_key
-        return all(row_key(dict(identity, model=m)) in self.done
-                   for m in models)
+        keys = [row_key(dict(identity, model=m)) for m in models]
+        if not all(key in self.done for key in keys):
+            return False
+        if self._unit_keys is not None:
+            self._unit_keys.update(keys)
+        return True
+
+    def begin_unit(self):
+        """Remember scores already read back as well as scores written on this attempt."""
+        if self._check_units:
+            self._unit_keys = set()
+
+    def finish_unit(self, record):
+        if self._unit_keys is not None:
+            from experiments.noise.noise_identity import key_digest
+            record['saved_score_keys'] = sorted(key_digest(k) for k in self._unit_keys)
+            self._unit_keys = None
+
+    def unit_saved(self, record):
+        """A saved fit is reusable only while all its score keys are on disk."""
+        if not self._check_units:
+            return True
+        keys = record.get('saved_score_keys') if isinstance(record, dict) else None
+        if not isinstance(keys, list):
+            return False
+        if keys and self._saved_keys is None:
+            from experiments.noise.noise_identity import key_digest
+            self._saved_keys = {key_digest(k) for k in self.done}
+        return all(isinstance(k, str) and k in self._saved_keys for k in keys)
 
     def write(self, rows):
         from experiments.noise.d_vs_dprime import row_key, append_rows
-        new = [r for r in rows if row_key(r) not in self.done]
+        new, keys = [], []
+        for r in rows:
+            key = row_key(r)
+            if key not in self.done:
+                keys.append(key)
+                new.append(r)
+            elif self._unit_keys is not None:
+                self._unit_keys.add(key)
         if not new or not self.enabled:
             return 0
         append_rows(self.path, new)
-        for r in new:
-            self.done.add(row_key(r))
+        self.done.update(keys)
+        if self._unit_keys is not None:
+            self._unit_keys.update(keys)
+        if self._saved_keys is not None:
+            from experiments.noise.noise_identity import key_digest
+            self._saved_keys.update(key_digest(k) for k in keys)
         self.n_written += len(new)
         return len(new)
 
