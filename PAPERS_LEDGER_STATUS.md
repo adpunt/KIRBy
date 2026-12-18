@@ -1,6 +1,6 @@
 # Papers 2 and 3 ledger · 18 December 2026
 
-**Next on ARC** · Check the November build logs and Slurm's memory records for the classifier session.
+**Next on ARC** · Check LogD in an isolated worker. Check November worker revisions against the original job names.
 Keep the November run, settings, claims, pointer and caches unchanged.
 Use a new folder for the Papers run after the [read-only checks](tests/slurm_scripts/runbook/PAPERS.md#check-the-november-run).
 
@@ -15,8 +15,8 @@ No new submission until the server checks pass.
 |---|---|---|
 | Caco-2 representations | HTC job `9699879` uses `stat-ecr`, short, 59-minute wall, waiting for priority. Slurm no longer shows a start time. | The reduced search chat owns the isolated check. Read the result before another request. |
 | LogD fold 0 | Standalone HTC job `9699619`, long, failed after 4 seconds with exit code 1. No `slurm-9699619.out` in the recorded KIRBy working directory. | Check the actual log path and saved search location. |
-| Pair classifier sweep | The folder appeared during ARC job `14231906`. The session ended with signal 9. No saved scores verified. | Check memory and job steps. Check all 3 held-out groups, refused targets, combined training, elapsed time and saved scores after a completed fit. |
-| November views | The first history check at `ab25e9fb` printed only the heading. No exit code reported. | Check the original view lists against the build records. Use the separate representation check for the current lists. |
+| Pair classifier sweep | The folder appeared during ARC job `14231906`. Slurm reports a cancelled shell. No saved scores verified. | Check training counts, memory and recovery before restarting. Check all 3 held-out groups, refused targets, combined training, elapsed time and saved scores after a completed fit. |
+| November views | The history check at `b2026259` read the original lists for all 39 tasks. Original sample order is missing on 10 tasks. | Check current inputs in isolated workers. Check the job logs with November's identifier format. |
 | November searches | No earlier search approved. No completed Paper 3 units reported. | Fresh searches in a separate run. Keep the earlier files for inspection. |
 | Pretraining | All loss and further training decisions recorded below. | Verify both production molecule lists and the separate server test. |
 | Sequence models | Adelaide reported 72 queued framework jobs. The 12 possible interval model jobs remain unidentified. | Leave all jobs unchanged. Check the results before selecting defaults. |
@@ -87,8 +87,9 @@ The classifier folder was created on 16 December at 13:04:37 UTC.
 The [documented request](PAPER3_IMPLEMENTATION/10_check_these_against_the_code.md#L174) matches ARC job `14231906` on short with 16 CPUs and 64 GB.
 The shell ran from 12:42:39 to 15:20:16 UTC.
 The second matching shell, job `14234994`, started at 16:21:38 UTC.
-Both shells ended with signal 9 before the wall.
-Neither shell has a confirmed command or memory reading.
+Slurm records both shell steps as cancelled by user ID 7519 before the wall.
+The respective maximum resident memory readings were 2,036,472 KiB and 434,280 KiB.
+Neither shell has a confirmed command.
 The [coefficient comparison](PAPER3_IMPLEMENTATION/11_cliff_coefficient_results.md) used jobs `14238261` and `14238262`.
 Slurm reported exit code 1 after 1 hour 30 minutes for the first job.
 Only the second job reached the wall.
@@ -97,6 +98,24 @@ The [history check](tests/experiments/papers/cache_history.py) uses the view nam
 Missing or incomplete lists leave the corresponding file dates unchecked.
 The command finished 39 synthetic prediction tasks in 0.25 seconds without the model packages.
 The separate representation check uses the current required views.
+On ARC the history check returned exit code 0 for all 39 tasks.
+All 29 tasks with an original sample record had at least one array older than the record.
+The 3 QM9 tasks share a single folder for 4,995 molecules.
+The hERG IC50 job found 7 earlier views and requested another 3 views.
+The November logs identify no worker revision under the format used by `b2026259`.
+The [November worker](tests/experiments/orchestrate/ledger.py) saved the cluster, job ID, host and process ID together.
+The revised check also inspects named combined worker logs under `logs/ledger_workers`.
+The check requires matching job, cluster, run folder and host when recorded.
+No score or view is approved for reuse by a worker revision.
+
+In the isolated local LogD check, all 13 views matched the separate cache for 5,028 molecules in order.
+The view check took 77 seconds including setup.
+The pretraining search on fold 0 used 9 general views, 4,022 training molecules and 1,006 held-out molecules.
+Only Mordred appeared among the 3 exclusions.
+DNN and SVM finished the first single-view comparison before the 180-second local limit.
+The worker wrote the search input record.
+The search produced no completed hybrid result.
+Slurm no longer retained the job description of standalone HTC job `9699619`.
 
 ### Checks after `bc93549b`
 

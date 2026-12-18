@@ -26,21 +26,67 @@ def _start(path):
         return ''
 
 
-def _revision(logs, root, task, job, known):
-    match = re.fullmatch(r'(arc|htc):([0-9]+)(?::[0-9]+)?', str(job))
-    if not match:
-        return 'unknown'
-    cluster, job_id = match.groups()
-    for name in ('kp', f'kp_{cluster}', f'kp_{task}'):
-        path = logs / f'{name}_{job_id}.out'
-        key = (cluster, path)
-        if key not in known:
-            header = _start(path)
-            found = re.search(r'^commit ([a-f0-9]{7,40}) +run (.+)$', header, re.M)
-            right_job = re.search(rf'^papers job {job_id} cluster {cluster} ', header, re.M)
-            known[key] = found[1] if found and right_job and Path(found[2].strip()) == root else None
-        if known[key]:
-            return known[key]
+# The November worker records cluster:job:host:pid. Its shell script writes
+# these two lines together, including when the screening worker ran first.
+_JOB = re.compile(r'(arc|htc):([0-9]+)(?::(?:([A-Za-z0-9_][A-Za-z0-9_.-]*):)?[0-9]+)?')
+_PAPERS_HEADER = re.compile(
+    r'^papers job ([0-9]+) cluster (arc|htc) node ([^ \r\n]+)(?: [^\r\n]*)?\r?\n'
+    r'commit ([a-f0-9]{7,40}) +run ([^\r\n]+)\r?$', re.M)
+_MISSING = 'worker log missing'
+_UNREADABLE = 'worker log unreadable or linked'
+_NO_HEADER = 'no matching Papers header'
+_LIMIT = 'no matching Papers header within read limit'
+
+
+def _worker_headers(path, *, combined):
+    """Read each named log once. Keep only complete Papers headers."""
+    limit = (128 if combined else 16) * 1024
+    try:
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode):
+            return (), _UNREADABLE
+        with path.open('rb') as source:
+            parts = [source.read(limit)]
+            truncated = info.st_size > limit
+            if truncated:
+                parts[0] = parts[0].rpartition(b'\n')[0]
+                if combined:
+                    # A long screening job can put the Papers header near
+                    # the end. Never join partial lines across the gap.
+                    source.seek(-16384, 2)
+                    parts.append(source.read(16384).partition(b'\n')[2])
+    except FileNotFoundError:
+        return (), _MISSING
+    except OSError:
+        return (), _UNREADABLE
+    headers = [match.groups() for part in parts
+               for match in _PAPERS_HEADER.finditer(part.decode('utf-8', errors='replace'))]
+    return headers, _LIMIT if truncated else _NO_HEADER
+
+
+def _revision(logs, root, task, job, known, unknown=None):
+    match = _JOB.fullmatch(str(job))
+    reason = 'unrecognized job identifier'
+    if match:
+        cluster, job_id, host = match.groups()
+        paths = [logs / f'{name}_{job_id}.out' for name in ('kp', f'kp_{cluster}', f'kp_{task}')]
+        combined = logs.parent / 'ledger_workers' / f'kl_{job_id}.out'
+        revisions, reasons = set(), set()
+        for path in (*paths, combined):
+            if path not in known:
+                known[path] = _worker_headers(path, combined=path == combined)
+            headers, why = known[path]
+            reasons.add(why)
+            for number, site, node, revision, run in headers:
+                if (number == job_id and site == cluster and (host is None or host == node)
+                        and Path(run) == root):
+                    revisions.add(revision)
+        if len(revisions) == 1:
+            return revisions.pop()
+        reason = ('conflicting worker revisions' if revisions else
+                  next(r for r in (_LIMIT, _NO_HEADER, _UNREADABLE, _MISSING) if r in reasons))
+    if unknown is not None:
+        unknown[reason] += 1
     return 'unknown'
 
 
@@ -122,7 +168,7 @@ def report(root, *, worker_logs=None):
     reps = Path(current.settings()['cache_dir']) / 'rep_cache'
     logs = worker_logs or ledger.REPO / 'logs' / 'papers_workers'
     known, folders = {}, {}
-    revisions = defaultdict(Counter)
+    revisions, unknown = defaultdict(Counter), Counter()
     print('Worker revisions describe the jobs. Earlier views can predate those jobs.', flush=True)
     print('Checking the original view lists in the build logs. '
           'Use audit --representations for the current lists.', flush=True)
@@ -149,7 +195,7 @@ def report(root, *, worker_logs=None):
             for unit in step['units'].values():
                 if unit.get('status') != 'ok':
                     continue
-                rev = _revision(logs, current.root, task, unit.get('job'), known)
+                rev = _revision(logs, current.root, task, unit.get('job'), known, unknown)
                 revisions[label][rev] += 1
                 if label == 'reps':
                     built = rev
@@ -158,6 +204,8 @@ def report(root, *, worker_logs=None):
         print(f'{step} | completed units by worker revision | ' +
               ', '.join(f'{rev} {count} unit' + ('s' if count != 1 else '')
                         for rev, count in sorted(counts.items())))
+    for reason, count in sorted(unknown.items()):
+        print(f'Unknown worker revision | {reason} | {count} completed unit' + ('s' if count != 1 else ''))
     print(f'File dates requested for {checked} of {len(registered)} prediction task' +
           ('s' if len(registered) != 1 else '') +
           '. No files changed. '

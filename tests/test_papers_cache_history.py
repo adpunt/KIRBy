@@ -25,7 +25,7 @@ def test_cache_history_reports_partial_rebuilds_without_loading_arrays(tmp_path,
     (logs / 'kp_caco2_203.out').write_text(
         f'papers job 203 cluster htc node y\ncommit 123abcd run {root}\n')
     stages = [
-        dict(name='reps', units={'reps': dict(status='ok', job='arc:101')}),
+        dict(name='reps', units={'reps': dict(status='ok', job='arc:101:x:1978')}),
         dict(name='search_full', units=dict(
             f0=dict(status='ok', job='htc:203'), f1=dict(status='ok', job='htc:101'),
             f2=dict(status='pending'), f3=dict(status='ok', job='local:123')))]
@@ -58,6 +58,8 @@ def test_cache_history_reports_partial_rebuilds_without_loading_arrays(tmp_path,
     assert 'caco2 | reps worker abc01234 | 1/3 views already cached' in text
     assert 'older than folder record old | missing or unreadable absent' in text
     assert 'search_full | completed units by worker revision | 123abcd 1 unit, unknown 2 units' in text
+    assert 'no matching Papers header | 1 completed unit' in text
+    assert 'unrecognized job identifier | 1 completed unit' in text
     assert 'unregistered' not in text
     assert before == {p: p.read_bytes() for p in tmp_path.rglob('*') if p.is_file()}
 
@@ -74,6 +76,80 @@ def test_revision_needs_matching_job_and_run_in_the_header(tmp_path, reason):
     log.write_text((' \n' * 9000 if reason == 'too_far' else '') +
                    f'papers job {job} cluster {cluster} node n\ncommit 12345678 run {run}\n')
     assert history._revision(tmp_path, root, 'caco2', 'arc:42', {}) == 'unknown'
+
+
+@pytest.mark.parametrize('padding', [0, 20000, 300000])
+def test_both_ledgers_screen_first_reads_bounded_papers_header(tmp_path, monkeypatch, padding):
+    root = tmp_path / 'run'
+    logs = tmp_path / 'logs/papers_workers'
+    combined = logs.parent / 'ledger_workers/kl_101.out'
+    combined.parent.mkdir(parents=True)
+    combined.write_text(
+        f'ledgers job 101 name kl order: screen papers  date\n'
+        f'screen job 101 cluster htc node htc-c010 cpus 8\ncommit 11111111  screen {root}\n'
+        + 'x' * padding + '\n=== papers ledger  date\n'
+        f'papers job 101 cluster htc node htc-c010 cpus 8 mem 65536MB  date\ncommit 22222222  run {root}\n'
+        f'papers worker htc:101:htc-c010:785 on htc-c010  run {root}  mem 64 GB  next dataset with work\n')
+    reads = []
+    original = Path.open
+
+    def checked(path, *args, **kwargs):
+        assert path == combined
+        stream = original(path, *args, **kwargs)
+        read = stream.read
+
+        def bounded(n=-1):
+            assert 0 < n <= 128 * 1024
+            reads.append(n)
+            return read(n)
+
+        stream.read = bounded
+        return stream
+
+    monkeypatch.setattr(Path, 'open', checked)
+    known = {}
+    for task in ('caco2', 'logd'):
+        assert history._revision(logs, root, task, 'htc:101:htc-c010:785', known) == '22222222'
+    assert sum(reads) <= 144 * 1024
+
+
+@pytest.mark.parametrize('job', ['arc:42', 'arc:42:123', 'arc:42:arc-c297:123'])
+def test_direct_worker_identifiers_and_conflicting_logs(tmp_path, job):
+    root = tmp_path / 'run'
+    logs = tmp_path / 'logs/papers_workers'
+    logs.mkdir(parents=True)
+    header = f'papers job 42 cluster arc node arc-c297 cpus 8\ncommit 11111111  run {root}\n'
+    (logs / 'kp_arc_42.out').write_text(header)
+    assert history._revision(logs, root, 'qm9', job, {}) == '11111111'
+    (logs / 'kp_42.out').write_text(header.replace('11111111', '22222222'))
+    assert history._revision(logs, root, 'qm9', job, {}) == 'unknown'
+
+
+def test_unknown_revisions_explain_missing_limits_and_mismatches(tmp_path):
+    root = tmp_path / 'run'
+    logs = tmp_path / 'logs/papers_workers'
+    path = logs.parent / 'ledger_workers/kl_107.out'
+    path.parent.mkdir(parents=True)
+    job = 'arc:107:arc-c297:123'
+    header = f'papers job 107 cluster arc node arc-c297 cpus 8\ncommit abc01234  run {root}\n'
+
+    def check(reason):
+        reasons = history.Counter()
+        assert history._revision(logs, root, 'qm9', job, {}, reasons) == 'unknown'
+        assert reasons == {reason: 1}
+
+    check('worker log missing')
+    path.write_text('x' * 140000 + '\n' + header + 'y' * 20000)
+    check('no matching Papers header within read limit')
+    path.write_text(header.replace('arc-c297', 'arc-c298'))
+    check('no matching Papers header')
+    path.write_text(header.replace('commit', 'screen job 107 cluster arc node arc-c297\ncommit'))
+    check('no matching Papers header')
+    path.write_text(header.replace('commit', 'commit 23456789  run /other\ncommit'))
+    check('no matching Papers header')
+    path.rename(tmp_path / 'original')
+    path.symlink_to(tmp_path / 'original')
+    check('worker log unreadable or linked')
 
 
 def test_missing_build_record_and_recent_log_format(tmp_path):
