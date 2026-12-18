@@ -467,10 +467,18 @@ Older units without these records need verification.
 
 A synthetic check stayed closed through 123 units and opened at 124 units.
 The check covered 31 units each on hERG Ki, Caco-2, QM9 HLG and LogD.
-The latest review read 17,888 synthetic scores and produced 1,004 comparisons.
-The ledger tracked 416 files.
-Removing each of 17 LogD files in turn stopped later folds.
+The latest review read 18,708 synthetic scores and produced 1,004 comparisons.
+The ledger tracked 464 files.
+Removing each of 25 LogD files in turn stopped later folds.
 No server scores entered the check.
+
+The [fit check](tests/experiments/noise/saved_fits.py) matches standard n43 and n44 scores with completed fits for each requested fold, level and repetition.
+Missing scores trigger a retry of the affected fit.
+The n43 score file also records the method details needed after an interruption before the next checkpoint.
+Older scores without those details need a complete checkpoint to recover the method details.
+The Papers noise searches stop on a failed configuration.
+The isolated copy passed 343 checks with 2 tests excluded.
+The shared checkout passed 227 overlapping checks.
 
 The [detector check](tests/experiments/noise/detector_grades.py) requires a grade or a documented unavailable input per model, fold, level and repetition.
 Some conditions have no oracle fits.

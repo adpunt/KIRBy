@@ -306,7 +306,7 @@ class _SchemeDistanceSelection(DistanceBasedSelection):
 
 
 # In-process memo of the per-fold dnn selections, keyed by (dataset, fold,
-# fold count, training-label hash). The search sees each pass's damaged
+# fold count, training-label hash, Papers flag). The search sees each pass's damaged
 # training labels, so each (kind, level, draw) of a fold has its own entry;
 # level 0's labels are the same under every kind, so the conditions of one
 # sweep share that one. The search itself is stored on disk by
@@ -423,7 +423,8 @@ def _dnn_fold_entry(data, dataset_name, *, fold_i, train_idx, val_idx,
     labels_full = np.array(data['labels'], copy=True)
     labels_full[train_idx] = np.asarray(y_search_train)
     token = _label_token(labels_full[train_idx])
-    key = (dataset_name, int(fold_i), int(n_folds), token)
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    key = (dataset_name, int(fold_i), int(n_folds), token, papers)
     if key in _DNN_ENTRY_MEMO:
         return _DNN_ENTRY_MEMO[key]
     suffix = f'n09dnn_y{token}'
@@ -434,6 +435,8 @@ def _dnn_fold_entry(data, dataset_name, *, fold_i, train_idx, val_idx,
                   n_outer_folds=int(n_folds), dataset_name=dataset_name,
                   augmentations=data.get('augmentations'),
                   task_type=task_type, condition_suffix=suffix)
+    if papers:
+        common['require_complete_search'] = True
     if BASE_RANK_MODEL in decided:
         grid_used = 'decided grid, models=dnn (dnn is one of the two decided)'
         fell_back = []

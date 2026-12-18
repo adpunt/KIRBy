@@ -61,6 +61,11 @@ def files_current(path, files):
     """Check the exact files verified at completion without rereading the scores."""
     if not isinstance(files, dict) or path.name not in files:
         return False
+    if (path.parent.name.startswith(('n43_', 'n44_', 'n45_'))
+            and path.parent.parent.name == 'noise'
+            and not any(name.startswith(path.stem + '__') and name.endswith('.units.jsonl')
+                        for name in files if isinstance(name, str))):
+        return False
     try:
         return all(path.with_name(name).name == name and _revision(path.with_name(name)) == saved
                    for name, saved in files.items())
@@ -96,18 +101,22 @@ def _grade_keys(path, summary, files):
     return _verified_grades[key]
 
 
-def _check_saved_scores(path, dataset, exp, condition, summary, scores, files, folds, grade_keys):
+def _check_saved_scores(path, dataset, exp, condition, summary, scores, files, folds, grade_keys,
+                        fit_path=None):
     """Compare saved scores with the requested passes and completed fits outside the lock."""
-    from experiments.noise.d_vs_dprime import jsonl_records, row_key
+    from experiments.noise.d_vs_dprime import row_key
     from experiments.noise.noise_identity import key_digest
     from experiments.papers.review_fold0 import _records
 
-    revisions = (tuple(_revision(path)), tuple(_revision(scores)))
+    paths = [path, scores]
+    if fit_path is not None:
+        _record(files, fit_path)
+        paths.append(fit_path)
+    revisions = tuple(tuple(_revision(p)) for p in paths)
     key = (path.absolute(), dataset, exp, condition, tuple(folds), revisions, grade_keys)
     if key in _verified_scores:
         return
-    rows = (_records(path, dataset, exp, condition, summary, True)
-            if folds == [0] else jsonl_records(scores))
+    rows = _records(path, dataset, exp, condition, summary, True, folds)
     if exp == 'n46' and condition == 'sources':
         from experiments.noise.structure_scores import check_structure_scores
         rows = check_structure_scores(rows, summary, dataset, condition, folds)
@@ -124,7 +133,10 @@ def _check_saved_scores(path, dataset, exp, condition, summary, scores, files, f
         seen.add(digest)
     if grade_keys is not None and seen != grade_keys:
         raise ValueError(f'{scores}: oracle scores disagree with the completed detector grades')
-    if (revisions != (tuple(_revision(path)), tuple(_revision(scores)))
+    if fit_path is not None:
+        from experiments.noise.saved_fits import verify_fit_scores
+        verify_fit_scores(fit_path, dataset, exp, summary, seen)
+    if (revisions != tuple(tuple(_revision(p)) for p in paths)
             or files is not None and not files_current(path, files)):
         raise ValueError(f'{path}: noise files changed during verification')
     _verified_scores[key] = True
@@ -465,9 +477,12 @@ def validate_result(path, dataset, unit_key, expected_folds, summary, *, options
     if spec is not None:
         _record(first_files, scores.with_suffix('').with_suffix('.folds.jsonl'))
         _check_variant(scores, dataset, summary, spec, folds, options, reduced_search_ids)
-    elif (first_files is not None or reduced_search_ids is not None
-          and (exp in ('n45', 'n47') or exp == 'n46' and condition == 'sources')):
-        _check_saved_scores(path, dataset, exp, condition, summary, scores, first_files, folds, grade_keys)
+    elif first_files is not None or (reduced_search_ids is not None and cutoff is None):
+        fit_path = None
+        if exp in ('n43', 'n44') and cutoff is None and reduced_search_ids is not None:
+            fit_path = scores.with_suffix('').with_suffix('.units.jsonl')
+        _check_saved_scores(path, dataset, exp, condition, summary, scores, first_files, folds, grade_keys,
+                            fit_path=fit_path)
 
 
 def main():

@@ -2680,7 +2680,8 @@ def fold_configurations(data, dataset_name, *, fold_i, train_idx, n_folds,
         task_type=data.get('task_type') or 'auto', seed=seed,
         label_noise=label_noise, verbose=verbose,
         condition_suffix=condition_suffix, train_labels=train_labels,
-        noise_groups=noise_groups)
+        noise_groups=noise_groups,
+        require_complete_search=bool(os.environ.get('KIRBY_PAPERS_RUN')))
 
 
 @noise_timing.timed_call('build_model_inputs')

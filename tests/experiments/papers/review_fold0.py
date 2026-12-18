@@ -174,7 +174,7 @@ def scores(records, spreads, database=':memory:'):
                        identical_scores=same, reason=reason, recommendation=recommendation)
 
 
-def _records(path, ds, exp, condition, summary, keep_metrics=False):
+def _records(path, ds, exp, condition, summary, keep_metrics=False, folds=(0,)):
     """Check the identity and coverage of scores in a completed result."""
     from experiments.noise.d_vs_dprime import decode_record
     from experiments.papers.check_noise import STRUCTURE, expected_passes, score_count, score_file
@@ -196,7 +196,7 @@ def _records(path, ds, exp, condition, summary, keep_metrics=False):
         for count, line in enumerate(stream, 1):
             r = decode_record(source, offset, line)
             offset += len(line)
-            if (r.get('dataset') != ds or type(r.get('fold')) is not int or r['fold'] != 0
+            if (r.get('dataset') != ds or type(r.get('fold')) is not int or r['fold'] not in folds
                     or r.get('experiment') not in (exp, summary['experiment'])
                     or r.get('metric') != summary['metric'] or r.get('lower_is_better') is not summary['lower_is_better']):
                 raise ValueError(f'{source} line {count}: wrong dataset, fold, experiment or metric')
@@ -207,6 +207,8 @@ def _records(path, ds, exp, condition, summary, keep_metrics=False):
                     or any(k not in r or (r[k] is not None and (type(r[k]) not in (int, float) or math.isinf(r[k])))
                            for k in ('score_D', 'score_Dprime'))):
                 raise ValueError(f'{source} line {count}: invalid or missing setting or score')
+            if exp == 'n43' and str(r.get('dprime_not_run')).startswith('raised '):
+                raise ValueError(f'{source} line {count}: failed n43 fit')
             name = r['noise_condition']
             if condition == 'sources':
                 matches = name.startswith('sources|')
@@ -220,7 +222,7 @@ def _records(path, ds, exp, condition, summary, keep_metrics=False):
             if expected is not None and pair not in expected:
                 raise ValueError(f'{source} line {count}: unexpected noise level or repetition')
             if _finite(r['score_D']):
-                seen.add(pair)
+                seen.add((r['fold'], *pair))
             r['_training'] = training
             # A single file can interleave simulated source conditions and
             # several models. Preserve all repetitions in the same batch.
@@ -259,8 +261,10 @@ def _records(path, ds, exp, condition, summary, keep_metrics=False):
         raise ValueError(f'{source}: missing scores or inconsistent score count')
     if exp == 'n45' and expected is not None:
         expected.discard((0, 0))
-    if expected is not None and expected - seen:
-        raise ValueError(f'{source}: missing noise levels or repetitions {sorted(expected - seen)}')
+    if expected is not None:
+        missing = {(f, *pair) for f in folds for pair in expected} - seen
+        if missing:
+            raise ValueError(f'{source}: missing noise levels or repetitions {sorted(missing)}')
 
 
 def _complete_results(root, state):

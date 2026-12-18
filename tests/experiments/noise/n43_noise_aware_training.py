@@ -178,8 +178,8 @@ NOISE_DRAWS = (0, 1, 2)
 # n09's feature spaces (handoff section 8) without base_2. Adelaide, 2026-11-04:
 # "okay then the cut to all". The second hybrid is decided in: Adelaide,
 # 2026-12-01, "let's add second hybrid to that list, for everything.
-# Considering those were the results". weighted_hybrid is still open
-# (PAPER_3_NOISE_EXPERIMENTS.md section 3).
+# Considering those were the results". Keep weighted_hybrid
+# (PAPER3_IMPLEMENTATION/02_her_decisions.md item 10, 2026-12-16).
 FIT_SPACES = tuple(s for s in n09.FIT_SPACES if s != 'base_2') + RESTRICTED_INPUTS
 WEIGHTED_SPACE = n09.WEIGHTED_SPACE
 FEATURE_SPACES = tuple(s for s in n09.ALL_SPACES if s != 'base_2') + RESTRICTED_INPUTS
@@ -243,6 +243,66 @@ REGRESSION_ONLY_REASON = {
 # ---------------------------------------------------------------------------
 # one unit: (fold, level, draw)
 # ---------------------------------------------------------------------------
+
+class _PapersErrors(n42._Errors):
+    """A failed fit must stop before its score or its unit is marked complete."""
+
+    def add(self, where, exc):
+        raise ValueError(f'n43 {where}: {exc}') from (exc if isinstance(exc, Exception) else None)
+
+
+def _diagnostic_paths(row):
+    """Only the measurements made inside this row's fit, lost on a skipped fit."""
+    source, _, name = row['method'].partition('/')
+    space, model = row['model_input'], row['model']
+    if source == 'lnl':
+        yield 'detection', space, name
+    elif source == 'n40':
+        if name in ('retuned', 'tuned_clean_reused'):
+            yield 'n40', space, 'tuned', model, name
+        elif name == 'seed_avg':
+            yield 'n40', space, 'seed_avg', model
+        elif name == 'stack':
+            yield 'n40', space, 'stack_weights'
+        elif name == 'gp_ml_nugget':
+            yield 'n40', space, 'gp', 'ml_noise_normalised'
+            yield 'n40', space, 'gp', 'ml_noise_label_units'
+        elif name == 'gp_nugget_cv':
+            yield 'n40', space, 'gp', 'cv_noise_label_units'
+
+
+def _completed(saved):
+    return (isinstance(saved, dict) and 'failed' not in saved
+            and isinstance(saved.get('saved_score_keys'), list) and saved['saved_score_keys']
+            and isinstance(saved.get('noise_provenance'), dict)
+            and isinstance(saved.get('unavailable'), dict))
+
+
+def _interrupted_records(sink, units):
+    """Read once when some scores reached disk before their pass checkpoint."""
+    from experiments.noise.d_vs_dprime import jsonl_records
+
+    if not sink.n_on_disk_at_start or sink.n_on_disk_at_start == sum(
+            len(v['saved_score_keys']) for v in units.entries.values()
+            if _completed(v) and sink.unit_saved(v)):
+        return {}
+    records = {}
+    for row in jsonl_records(sink.path):
+        key = units._k([row['fold'], row['level'], row['draw']])
+        if _completed(units.entries.get(key)):
+            continue
+        record = records.setdefault(key, {'detection': {}, 'n40': {}, 'base_scores': {}})
+        model = f'{row["method"].split("/")[0]}|{row["model"]}|{row["model_input"]}'
+        record['base_scores'].setdefault(model, {k: row[k] for k in ('score_D', 'score_clean')})
+        details = row.get('n43_diagnostics', {})
+        for path in _diagnostic_paths(row):
+            if path[-1] in details:
+                target = record
+                for field in path[:-1]:
+                    target = target.setdefault(field, {})
+                target[path[-1]] = details[path[-1]]
+    return records
+
 
 class _Unit:
     """Everything one (fold, level, draw) reads, and the one place a row is
@@ -321,6 +381,9 @@ class _Unit:
             try:
                 pP = make_P()
                 if pP is None:
+                    # The stack cannot predict when all its weights are zero.
+                    if os.environ.get('KIRBY_PAPERS_RUN') and method != 'n40/stack':
+                        raise ValueError('the method gave no prediction')
                     not_run = 'the method gave no prediction'
                 else:
                     s_P, a_P = self._score(pP)
@@ -332,6 +395,15 @@ class _Unit:
                        lower_is_better=lower_is_better, score_D=s_D,
                        score_Dprime=s_P, score_clean=s_C, all_D=a_D,
                        all_Dprime=a_P, all_clean=a_C, dprime_not_run=not_run)
+        if os.environ.get('KIRBY_PAPERS_RUN'):
+            for path in _diagnostic_paths(row):
+                value = self.record
+                for field in path:
+                    if field not in value:
+                        break
+                    value = value[field]
+                else:
+                    row.setdefault('n43_diagnostics', {})[path[-1]] = convert_numpy(value)
         self.sink.write([row])
 
     def rows_written(self):
@@ -459,7 +531,9 @@ def n40_space(u, space, X_tr, X_va, models, factories, host, neighbours,
     metric_name, metric_fn, lower = u.metric
     y0 = np.asarray(u.y0, dtype=float)
     g = u.groups_or_rows()
-    rec = u.record['n40'].setdefault(space, {'tuned': {}, 'seed_avg': {}})
+    rec = u.record['n40'].setdefault(space, {})
+    rec.setdefault('tuned', {})
+    rec.setdefault('seed_avg', {})
     refs = {}
     for m in models:
         fac = factories[m]
@@ -611,8 +685,8 @@ def n40_space(u, space, X_tr, X_va, models, factories, host, neighbours,
             egp = n40._EigenGP(gp.kernel_.k1, X_tr, y0)
             white = float(gp.kernel_.k2.noise_level)
             grid = [white * mm for mm in n40.GP_NUGGET_MULT]
-            rec['gp'] = {'ml_noise_normalised': white,
-                         'ml_noise_label_units': white * egp.sd ** 2}
+            rec.setdefault('gp', {}).update(ml_noise_normalised=white,
+                                             ml_noise_label_units=white * egp.sd ** 2)
             return gp, egp, grid
         return u.ref(('gp', space), fit)
 
@@ -798,6 +872,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
     print("EXPERIMENT N43, NOISE-AWARE TRAINING: LIST A METHODS AS PUBLISHED")
     print("=" * 70)
     t_start = time.time()
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
 
     task_type = data['task_type']
     is_clf = task_type == 'classification'
@@ -845,6 +920,8 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
         try:
             rep_ids = build_replicate_groups(data)
         except Exception:
+            if papers:
+                raise
             rep_ids = None
 
     folds, n_folds = noise_outer_folds(data, config)
@@ -868,7 +945,8 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                    'condition': condition}
     units = n07.FoldCheckpoint(output_dir, EXP_ID, dataset_name, file_cond,
                                tag='units', fingerprint=fingerprint)
-    errors = n42._Errors()
+    interrupted = _interrupted_records(sink, units) if papers else {}
+    errors = _PapersErrors() if papers else n42._Errors()
     unavailable, provenance = {}, {}
     n_done = n_resumed = 0
 
@@ -888,7 +966,16 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
               f"{len(val_idx)} held-out rows")
         for level, draw in passes:
             ukey = [int(fold_i), float(level), int(draw)]
-            if units._k(ukey) in units.entries:
+            saved = units.entries.get(units._k(ukey))
+            pass_name = f'level={level:g}|draw={draw}'
+            # Earlier checkpoints also recorded failed searches. A completed
+            # pass must have actual scores, including those read on a retry.
+            completed = _completed(saved)
+            if saved is not None and (not papers or (completed and sink.unit_saved(saved))):
+                if papers:
+                    provenance.setdefault(pass_name, saved['noise_provenance'])
+                    for key, reason in saved['unavailable'].items():
+                        unavailable.setdefault(key, reason)
                 n_resumed += 1
                 continue
             t0 = time.time()
@@ -898,8 +985,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                 y0, cmask, prov = inject_condition(
                     data, dataset_name, condition, level, draw,
                     train_idx=train_idx, groups=noise_groups)
-                provenance.setdefault(f'level={level:g}|draw={draw}',
-                                      convert_numpy(prov))
+                provenance.setdefault(pass_name, convert_numpy(prov))
             except Exception as exc:
                 errors.add(f'inject|level={level:g}', exc)
                 continue
@@ -917,6 +1003,11 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                 entry = {'failed': f'the per-fold dnn search raised '
                                    f'{type(exc).__name__}: {exc}'}
             if entry.get('failed'):
+                if papers:
+                    # n09 also remembers a failure within the current process.
+                    for key, value in list(n09._DNN_ENTRY_MEMO.items()):
+                        if value is entry:
+                            del n09._DNN_ENTRY_MEMO[key]
                 errors.add(f'search|fold={fold_i}', entry['failed'])
                 units.put(ukey, {'failed': entry['failed']})
                 continue
@@ -927,11 +1018,26 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
             selections, pass_reps = pass_configurations(
                 data, dataset_name, fold_i, train_idx, n_folds, y0,
                 search=bool(n40_models and sim_settings))
+            if papers and n40_models and sim_settings:
+                for model in n33_models:  # general selections exclude kNN
+                    selected = (selections or {}).get(model)
+                    if selected is None:
+                        raise ValueError(f'n43 fold {fold_i}: {model} search failed')
+                    for why in selected.get('unavailable', {}).values():
+                        if str(why).startswith('the per-fold ') and (
+                                'search failed' in why or 'search raised' in why):
+                            raise ValueError(f'n43 fold {fold_i}: {why}')
             spaces, unav, names = fold_model_inputs(
                 dict(data, reps=pass_reps), dataset_name, LNL_MODEL, entry, train_idx=train_idx,
                 val_idx=val_idx, y_train=y0, factory=_factory, metric=metric,
                 spaces=FIT_SPACES)
             unav = dict(unav)
+            if papers:
+                # Preserve absent distinct hybrids and restricted inputs.
+                # A missing base or failure to build a selected recipe stops the pass.
+                for sp in FIT_SPACES:
+                    if sp not in spaces and (sp == 'base_1' or sp in entry.get('recipes', {})):
+                        raise ValueError(f'n43 fold {fold_i}: {sp} unavailable: {unav.get(sp)}')
             if 'hybrid' in spaces:
                 try:
                     Xw_tr, Xw_va, why = n09._weighted_copy(
@@ -944,12 +1050,14 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                 if Xw_tr is not None:
                     spaces[WEIGHTED_SPACE] = (Xw_tr, Xw_va)
                 else:
+                    if papers:
+                        raise ValueError(f'n43 fold {fold_i}: {WEIGHTED_SPACE} unavailable: {why}')
                     unav[WEIGHTED_SPACE] = why
             else:
                 unav.setdefault(WEIGHTED_SPACE, 'no hybrid 1 on this pass')
+            unit_unavailable = {} if papers else unavailable
             for sp, why in unav.items():
-                unavailable.setdefault(f'fold{fold_i}|level={level:g}|draw={draw}|{sp}',
-                                       str(why))
+                unit_unavailable.setdefault(f'fold{fold_i}|{pass_name}|{sp}', str(why))
 
             # n40's neighbour spaces: the network's own recipes plus the
             # fold's distance and similarity hybrids (n09._neighbour_recipes),
@@ -986,11 +1094,18 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                 except Exception as exc:
                     errors.add('n40/neighbour_spaces', exc)
 
+            sink.begin_unit()
             u = _Unit(ds=dataset_name, sink=sink, metric=metric,
                       task_type=task_type, condition=condition, level=level,
                       draw=draw, fold=fold_i, y0=y0, y_clean=y_clean,
                       y_val=y_val, g_tr=g_tr, cmask=cmask, errors=errors,
-                      unavailable=unavailable, classes_=classes_)
+                      unavailable=unit_unavailable, classes_=classes_)
+            previous = saved if completed else interrupted.get(units._k(ukey))
+            if papers and previous:
+                # Only missing rows call their fit functions again. Preserve
+                # the measurements associated with every other row.
+                for field in ('detection', 'base_scores', 'n40'):
+                    u.record[field] = previous[field]
             try:
                 run_unit(u, spaces, lnl_methods=lnl_methods,
                          n33_models=n33_models, n40_models=n40_models,
@@ -1001,7 +1116,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                                      else np.asarray(rep_ids)[train_idx]))
             except Exception as exc:
                 errors.add('unit', exc)
-            units.put(ukey, {
+            record = {
                 'rows_written': int(u.rows_written()),
                 'seconds': round(time.time() - t0, 1),
                 'configuration': convert_numpy(configuration_record(entry, names)),
@@ -1012,7 +1127,15 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                 'detection': convert_numpy(u.record['detection']),
                 'base_scores': convert_numpy(u.record['base_scores']),
                 'n40': convert_numpy(u.record['n40']),
-                'counts': u.counts})
+                'counts': u.counts}
+            if papers:
+                record.update(noise_provenance=convert_numpy(prov), unavailable=unit_unavailable)
+                for key, reason in unit_unavailable.items():
+                    unavailable.setdefault(key, reason)
+            sink.finish_unit(record)
+            if papers and not record.get('saved_score_keys'):
+                raise ValueError(f'n43 {ukey} has no scores')
+            units.put(ukey, record)
             n_done += 1
             print(f"    fold {fold_i} level {level:g} draw {draw}: "
                   f"{u.rows_written()} rows, {time.time() - t0:.0f}s")

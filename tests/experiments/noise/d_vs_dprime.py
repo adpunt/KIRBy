@@ -272,6 +272,8 @@ def score_d_dprime(dataset, cleaned, X_tr, y_tr_D, X_va, y_va, *, metric,
     for name in models:
         f = factories.get(name)
         if f is None:
+            if os.environ.get('KIRBY_PAPERS_RUN'):
+                raise ValueError(f'{dataset}: no factory for {name} at {len(y_tr_D)} training samples')
             continue
         s_D, a_D = _fit_score(dataset, name, f, X_tr, y_tr_D, X_va, y_va,
                               metric_name, metric_fn, task_type=task_type)

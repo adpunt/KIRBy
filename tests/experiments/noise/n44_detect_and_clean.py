@@ -145,6 +145,8 @@ from experiments._shared import (
 from experiments.decided_grid import decided_models
 from experiments.dataset_policy import noise_groups_for
 from experiments.noise.noise_helpers import pass_configurations, paper3_layout
+from experiments.noise.noise_identity import expected_ids, unavailable_input
+from experiments.noise.saved_fits import cleanup_search_problem, finished_cleanup_fit
 from experiments.noise.similarity_space import RESTRICTED_INPUTS
 from experiments.noise.noise_helpers import (
     sweep_conditions, conditions_for_task, noise_outer_folds, fold_spread,
@@ -1084,6 +1086,28 @@ class _SubUnit:
 MODEL_ERROR_CONDITIONS = ()
 
 
+class _PapersErrors(n42._Errors):
+    """Stop before recording a failed fit as a finished unit or a declined cleanup."""
+
+    def add(self, where, exc):
+        # A smaller control draw is reported by the cliff code. A detector
+        # or cleanup that declines returns None without raising an exception.
+        if where.startswith('random_put_back_short|'):
+            return super().add(where, exc)
+        raise ValueError(f'n44 {where} failed: {exc}') from exc
+
+
+def _saved_baselines(path):
+    """A wall can fall after the last plain score and before the unit checkpoint."""
+    from experiments.noise.d_vs_dprime import jsonl_records
+    scores = {}
+    for row in jsonl_records(path):
+        key = row['fold'], row['level'], row['draw'], row['model_input']
+        if key not in scores:
+            scores[key] = {k: row[k] for k in ('score_D', 'score_clean')}
+    return scores
+
+
 def default_conditions(data):
     return without_paper3_cuts(conditions_for_task(data))
 
@@ -1180,6 +1204,9 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
     factories = get_model_factories(models, task_type=task_type,
                                     n_samples=len(labels))
     models = [m for m in models if m in factories]
+    papers = bool(expected_ids(EXP_ID, dataset_name))
+    if papers and (not models or models != decided):
+        raise ValueError(f'n44 requires models {decided} for {dataset_name}, received {models}')
     takes_weight = {m: bool(nc.fit_takes_sample_weight(factories[m]))
                     for m in models}
 
@@ -1231,6 +1258,8 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
     except _NoCliffReference:
         pass
     except Exception as exc:
+        if papers:
+            raise
         cliff_error = f'{type(exc).__name__}: {exc}'
 
     file_cond = f'{condition}__{RESULT_LAYOUT}'
@@ -1255,12 +1284,20 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
     if new_rules:
         definition_ckpt = n07.FoldCheckpoint(output_dir, EXP_ID, dataset_name, file_cond,
                                              tag='cliff_definitions', fingerprint=fingerprint)
-    errors = n42._Errors()
+    errors = _PapersErrors() if papers else n42._Errors()
     unavailable, counts, provenance, fold_records = {}, {}, {}, {}
+    unavailable_inputs = []
+    saved_baselines = None
+    allow_empty = spec is not None or cutoff is not None
     n_units_done = n_units_resumed = 0
 
+    # A saved unit can name many thousands of rows. Check its keys once,
+    # before a fold shortcut or an individual model can reuse the fit.
+    resumable = {k for k, v in units.entries.items()
+                 if not papers or (finished_cleanup_fit(v, allow_empty=allow_empty) and sink.unit_saved(v))}
+
     def _done(key):
-        return units._k(key) in units.entries
+        return units._k(key) in resumable
 
     print(f"  condition {condition}; levels {list(levels)} "
           f"({level_unit(condition, is_clf)}); {len(passes)} (level, draw) "
@@ -1279,7 +1316,8 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
         if new_rules:
             completed = {(k[1], k[2]) for k in all_keys if _done(k)}
             cliff_records[str(fold_i)] = _restore_cliff_records(definition_ckpt, fold_i, completed)
-        if all(_done(k) for k in all_keys):
+        if (all(_done(k) for k in all_keys)
+                and (not papers or not any(cleanup_search_problem(v, models) for v in saved.values()))):
             fold_records[str(fold_i)] = frec_old
             n_units_resumed += len(all_keys)
             print(f"  fold {fold_i}: every unit read back from {units.path}")
@@ -1315,7 +1353,9 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
             todo = [(m, sp) for m in models for sp in model_inputs
                     if not _done([int(fold_i), float(level), int(draw), m, sp])]
             n_units_resumed += len(models) * len(model_inputs) - len(todo)
-            if not todo:
+            previous = saved[f'{level:g}|{draw}']
+            valid_previous = papers and cleanup_search_problem(previous, models) is None
+            if not todo and (not papers or valid_previous):
                 continue
             noise_timing.set_context(level=float(level), draw=int(draw),
                                      model=None, model_input=None)
@@ -1331,6 +1371,13 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
             entries, reps = pass_configurations(
                 data, dataset_name, fold_i, train_idx, n_folds, y0)
             selection = {m: configuration_record(entries.get(m)) for m in models}
+            if papers:
+                problem = cleanup_search_problem(selection, models)
+                if problem:
+                    raise ValueError(f'n44 per-fold search failed on fold {fold_i} '
+                                     f'level {level:g} draw {draw}: {problem}')
+                if valid_previous and units._k(previous) != units._k(convert_numpy(selection)):
+                    raise ValueError(f'n44 search changed on fold {fold_i} level {level:g} draw {draw}')
             frec['passes'][f'{level:g}|{draw}'] = selection
             fold_ckpt.put([int(fold_i), float(level), int(draw)], selection)
             y0 = np.asarray(y0)
@@ -1420,8 +1467,12 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                 for mi in sps:
                     ukey = [int(fold_i), float(level), int(draw), m, mi]
                     if mi not in ins:
-                        unavailable.setdefault(f'fold{fold_i}|{m}:{mi}',
-                                               ins_unavail.get(mi) or 'not built')
+                        reason = ins_unavail.get(mi) or 'not built'
+                        if papers:
+                            if not unavailable_input(mi, reason):
+                                raise ValueError(f'n44 missing model input {ukey}: {reason}')
+                            unavailable_inputs.append({'key': ukey, 'reason': reason})
+                        unavailable.setdefault(f'fold{fold_i}|{m}:{mi}', reason)
                         continue
                     X_tr, X_va = ins[mi]
                     noise_timing.set_context(model_input=mi)
@@ -1446,7 +1497,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                         # the other decided model is the second learner of
                         # the co-teaching exchange (TWO_LEARNER_DETECTOR)
                         learner_factories=factories,
-                        errors=errors, unavailable=unavailable, counts=counts,
+                        errors=errors, unavailable={} if papers else unavailable, counts=counts,
                         fold_similarity=None)
                     u.cutoff = cutoff
                     u.cmask = cmask
@@ -1476,20 +1527,31 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                     except Exception as exc:
                         errors.add(f'similarity|{m}:{mi}', exc)
                         sim = None
+                    sink.begin_unit()
                     try:
                         with noise_timing.timed('piece'):
                             run_unit(u, X_tr, X_va, spaces, sim, targets_by_space)
                     except Exception as exc:
                         errors.add(f'unit|{m}:{mi}', exc)
                     n_rows = u.rows_written()
-                    units.put(ukey, {'rows_written': int(n_rows),
-                                     'seconds': round(time.time() - t0, 1),
-                                     'n_features': int(np.shape(X_tr)[1]),
-                                     'detector_spaces': list(spaces),
-                                     'base_scores': u.base_scores,
-                                     'detection': convert_numpy(u.detection),
-                                     'screen': (sim.screen_record()
-                                                if sim is not None else None)})
+                    record = {'rows_written': int(n_rows),
+                              'seconds': round(time.time() - t0, 1),
+                              'n_features': int(np.shape(X_tr)[1]),
+                              'detector_spaces': list(spaces),
+                              'base_scores': u.base_scores,
+                              'detection': convert_numpy(u.detection),
+                              'screen': sim.screen_record() if sim is not None else None}
+                    sink.finish_unit(record)
+                    if papers:
+                        record['unavailable'] = u.unavailable
+                        if record.get('saved_score_keys') and u.base_scores is None:
+                            if saved_baselines is None:
+                                saved_baselines = _saved_baselines(sink.path)
+                            record['base_scores'] = saved_baselines.get(
+                                (u.fold, u.level, u.draw, u.mi))
+                        if not finished_cleanup_fit(record, allow_empty=allow_empty):
+                            raise ValueError(f'n44 incomplete fit for {ukey}')
+                    units.put(ukey, record)
                     n_units_done += 1
                     print(f"    fold {fold_i} level {level:g} draw {draw} "
                           f"{m}:{mi}: {n_rows} rows, {time.time() - t0:.0f}s")
@@ -1497,11 +1559,21 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
 
     # summary: the plain model on D at each level, per fold (as n42)
     unit_vals = []
+    omitted = {tuple(item['key']) for item in unavailable_inputs}
+    if papers:
+        expected = len(folds) * len(passes) * len(models) * len(model_inputs)
+        if n_units_done + n_units_resumed + len(omitted) != expected:
+            raise ValueError(f'n44 incomplete fits for {dataset_name} {condition}')
     for kjson, v in units.entries.items():
         try:
             f_, lv_, dr_, m_, sp_ = json.loads(kjson)
         except Exception:
             continue
+        if papers:
+            if (f_, lv_, dr_, m_, sp_) in omitted:
+                continue
+            for name, reason in v.get('unavailable', {}).items():
+                unavailable.setdefault(name, reason)
         unit_vals.append((int(f_), float(lv_), int(dr_), m_, sp_, v or {}))
 
     def _by_fold(pick):
@@ -1572,6 +1644,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
         'cliff_definitions_by_fold': cliff_records,
         'units_computed_this_run': int(n_units_done),
         'units_resumed': int(n_units_resumed),
+        **({'unavailable_model_inputs': unavailable_inputs} if papers else {}),
         'counts': counts, 'errors': errors.d, 'unavailable': unavailable,
         'noise_provenance': provenance,
         'similarity': n07.similarity_record(

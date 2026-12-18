@@ -14,7 +14,7 @@ def graded(value):
             and not any(k.endswith('|fit') for k in value.get('errors', {})))
 
 
-def check_coverage(passes, folds, models, inputs, complete, unavailable):
+def check_coverage(passes, folds, models, inputs, complete, unavailable, *, experiment='n45'):
     """Account for each requested input at the specific repetition where it was unavailable."""
     requested = {(fold, level, rep, model, space) for fold in folds for level, rep in passes
                  for model in models for space in inputs}
@@ -23,14 +23,17 @@ def check_coverage(passes, folds, models, inputs, complete, unavailable):
         key, reason = tuple(item['key']), item['reason']
         if (key not in requested or key in omitted or key in complete
                 or not unavailable_input(key[-1], reason)):
-            raise ValueError(f'n45 invalid unavailable input {key}: {reason}')
+            raise ValueError(f'{experiment} invalid unavailable input {key}: {reason}')
         omitted.add(key)
     missing = requested - complete - omitted
     if missing:
-        raise ValueError(f'n45 missing or failed detector grade for {min(missing)}')
+        kind = 'cleanup fit' if experiment == 'n44' else 'detector grade'
+        raise ValueError(f'{experiment} missing or failed {kind} for {min(missing)}')
     if (not complete or complete - requested
             or {key[:-1] for key in complete} != {key[:-1] for key in requested}):
-        raise ValueError('n45 missing model grades or unexpected detector grades')
+        if experiment == 'n44':
+            raise ValueError('n44 missing model fits or unexpected cleanup fits')
+        raise ValueError(f'{experiment} missing model grades or unexpected detector grades')
 
 
 def grade_path(path, summary):

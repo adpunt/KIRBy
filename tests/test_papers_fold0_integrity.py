@@ -8,12 +8,49 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from experiments.noise.noise_identity import hybrid_roles
+from experiments.noise.d_vs_dprime import row_key
+from experiments.noise.noise_identity import hybrid_roles, key_digest, model_inputs
+from experiments.noise.saved_fits import _fingerprint
 from experiments.papers import check_noise, ledger, plan, review_fold0, worker
 
 
 TASK = 'logd'
 KEY = 'n43__gaussian'
+
+
+def save_fits(path, ds, exp, summary, rows):
+    """Build synthetic checkpoints including every model input on the requested passes."""
+    units = check_noise.score_file(path, summary).with_suffix('').with_suffix('.units.jsonl')
+    if exp == 'n43':
+        summary.update(feature_spaces=['hybrid'], lnl_methods=['example'], n33_models=['svm'],
+                       n40_models=['svm'], n33_swaps={}, similarity_settings=['plain'],
+                       similarity_ks=[1], similarity_schemes=['example'])
+    else:
+        models, spaces = model_inputs(ds, summary['input_fingerprint']['noise_hybrid_roles'])
+        chosen = {m: {'selection_scope': 'fold_train_rows'} for m in models}
+        summary.update(models=models, models_decided=models, model_inputs=spaces, cleanups={'test': {}},
+                       flag_shares=[.05], unavailable_model_inputs=[],
+                       folds={str(f): dict(passes={f'{lv:g}|{d}': chosen for lv, d in summary['passes']})
+                              for f in summary['folds_run']})
+        rows = [dict(r, model=m, model_input=f'{m}:{space}') for r in rows for m in models for space in spaces]
+        summary['similarity'] = dict(settings_swept=['plain'], ks_swept=[1], schemes_swept=['example'],
+                                     screen_top=1, rows_on_disk_at_start=0, rows_written_this_run=len(rows))
+    by_key = {}
+    for r in rows:
+        key = (r['fold'], r['level'], r['draw'])
+        if exp == 'n44':
+            key = (*key, r['model'], r['model_input'].split(':', 1)[1])
+        by_key.setdefault(key, []).append(key_digest(row_key(r)))
+    summary.update(units_computed_this_run=len(by_key), units_resumed=0)
+    fp = _fingerprint(exp, summary)
+    with units.open('w') as out:
+        for key, hashes in by_key.items():
+            fit = dict(detection={}, spaces=['hybrid'], configuration={'selection_scope': 'fold_train_rows'},
+                       base_scores=dict(score_D=1.5, score_clean=1.), n_features=10,
+                       detector_spaces=['own'], saved_score_keys=hashes, rows_written=len(hashes))
+            out.write(json.dumps(dict(ckpt_key=key, fingerprint=fp, value=fit)) + '\n')
+    path.write_text(json.dumps(summary))
+    return units, rows
 
 
 @pytest.fixture
@@ -55,7 +92,6 @@ def run(tmp_path, monkeypatch):
                    n_folds=5, folds_run=[0], levels=[0., 1.], draws_per_nonzero_level=3,
                    passes=[[0., 0], [1., 0], [1., 1], [1., 2]],
                    rows=dict(rows_on_disk_at_start=1, rows_written_this_run=3))
-    path.write_text(json.dumps(summary))
     scores = check_noise.score_file(path, summary)
     marker = Path(str(scores) + '.reduced')
     marker.write_text(json.dumps(identity))
@@ -63,8 +99,9 @@ def run(tmp_path, monkeypatch):
                  metric='rmse', lower_is_better=True, model='svm', model_input='hybrid',
                  method='n40/seed_one', method_setting='x', similarity_setting='plain',
                  score_D=1.5, score_Dprime=1.25) for level, draw in summary['passes']]
+    units, rows = save_fits(path, TASK, 'n43', summary, rows)
     scores.write_text(''.join(json.dumps(r) + '\n' for r in rows))
-    return SimpleNamespace(current=current, scores=scores, summary=path, marker=marker)
+    return SimpleNamespace(current=current, scores=scores, summary=path, marker=marker, units=units)
 
 
 def _finish(run):
@@ -128,7 +165,7 @@ def test_worker_reads_unchanged_scores_once_before_the_lock(run, monkeypatch):
     unit = _finish(run)
     assert paths == [run.summary]
     assert unit['noise_training'] == [13, 19, 5]
-    assert set(unit['noise_files']) == {p.name for p in (run.summary, run.marker, run.scores)}
+    assert set(unit['noise_files']) == {p.name for p in (run.summary, run.marker, run.scores, run.units)}
 
 
 @pytest.mark.parametrize('second_model', ['svm', 'dnn'])
@@ -139,6 +176,7 @@ def test_equal_scores_must_belong_to_distinct_fits(run, second_model):
     first = json.loads(run.scores.read_text().splitlines()[0])
     with run.scores.open('a') as output:
         output.write(json.dumps(dict(first, model=second_model)) + '\n')
+    save_fits(run.summary, TASK, 'n43', summary, [json.loads(s) for s in run.scores.read_text().splitlines()])
     unit = _finish(run)
     if second_model == 'svm':
         assert unit['status'] == 'failed' and 'duplicate' in unit['error']
@@ -147,7 +185,28 @@ def test_equal_scores_must_belong_to_distinct_fits(run, second_model):
         assert len(list(review_fold0.current_scores(run.current.root))) == 5
 
 
-@pytest.mark.parametrize('change', ['delete', 'replace', 'summary', 'marker', 'legacy'])
+@pytest.mark.parametrize('change', ['failed', 'missing', 'other', 'no_checkpoint', 'exception'])
+def test_invalid_n43_fit_blocks_review_with_intact_score_count(run, change):
+    records = [json.loads(line) for line in run.units.read_text().splitlines()]
+    if change == 'failed':
+        records[0]['value'] = {'failed': 'search failed'}
+    elif change == 'missing':
+        records.pop()
+    elif change == 'other':
+        records[0]['value']['saved_score_keys'] = records[-1]['value']['saved_score_keys']
+    elif change == 'exception':
+        scores = [json.loads(line) for line in run.scores.read_text().splitlines()]
+        scores[0].update(score_Dprime=None, dprime_not_run='raised ValueError')
+        run.scores.write_text(''.join(json.dumps(item) + '\n' for item in scores))
+    if change == 'no_checkpoint':
+        run.units.unlink()
+    else:
+        run.units.write_text(''.join(json.dumps(v) + '\n' for v in records))
+    assert _finish(run)['status'] == 'failed'
+    assert not run.current.checkpoint_ready()
+
+
+@pytest.mark.parametrize('change', ['delete', 'replace', 'summary', 'marker', 'legacy', 'units'])
 def test_later_folds_require_the_same_verified_fold_zero_files(run, change):
     unit = _finish(run)
     assert unit['status'] == 'ok' and unit['verified_fold0']
@@ -165,7 +224,7 @@ def test_later_folds_require_the_same_verified_fold_zero_files(run, change):
         with run.current.locked():
             run.current.stage_of(run.current.row(TASK), 'paper3')['units'][KEY].pop('noise_files')
     else:
-        {'delete': run.scores, 'summary': run.summary, 'marker': run.marker}[change].unlink()
+        {'delete': run.scores, 'summary': run.summary, 'marker': run.marker, 'units': run.units}[change].unlink()
     with pytest.raises((ValueError, OSError)):
         list(review_fold0.current_scores(root))
     assert _later(root) == []

@@ -135,6 +135,7 @@ def test_resume_checkpoint_preserves_valid_last_record_and_refuses_partial_one(t
 
 def test_checkpoint_rechecked_and_review_reads_only_current_scores(tmp_path, monkeypatch):
     from experiments.papers import plan, ledger as papers
+    from test_papers_fold0_integrity import save_fits
     path, summary, items = example(tmp_path)
     monkeypatch.setattr(plan, 'PAPER3_DATASETS', ['logd'])
     monkeypatch.setattr(plan, 'CHECKPOINT', ['logd'])
@@ -145,7 +146,7 @@ def test_checkpoint_rechecked_and_review_reads_only_current_scores(tmp_path, mon
     summary['input_fingerprint']['reduced_search_ids'] = dict(ids)
     roles = papers.hybrid_roles('logd', {})
     summary['input_fingerprint']['noise_hybrid_roles'] = roles
-    path.write_text(json.dumps(summary))
+    fits, items = save_fits(path, 'logd', 'n44', summary, items)
     (tmp_path / 'RUN_SETTINGS.json').write_text('{}')
     ledger = tmp_path / 'ledger.json'
     step = dict(name='paper3', units={'n44__gaussian': {'status': 'failed'}})
@@ -174,10 +175,10 @@ def test_checkpoint_rechecked_and_review_reads_only_current_scores(tmp_path, mon
     sidecar.write_text(json.dumps(dict(reduced_search_ids=ids, only_folds=[0], noise_hybrid_roles=roles)))
     with pytest.raises(ValueError, match='changed fold 0 files'):
         list(review.current_scores(tmp_path))
-    unit['noise_files'] = {p.name: check._revision(p) for p in (path, check.score_file(path, summary), sidecar)}
+    unit['noise_files'] = {p.name: check._revision(p) for p in (path, check.score_file(path, summary), sidecar, fits)}
     unit['noise_training'] = [10, 91, 5]
     ledger.write_text(json.dumps(state))
-    assert len(list(review.current_scores(tmp_path))) == 4
+    assert len(list(review.current_scores(tmp_path))) == len(items)
     (tmp_path / 'RUN_SETTINGS.json').write_text(json.dumps(dict(
         paper3=dict(hybrid_roles={'logd': dict(roles, hybrid_bits='both')}))))
     with pytest.raises(ValueError, match='noise_hybrid_roles'):

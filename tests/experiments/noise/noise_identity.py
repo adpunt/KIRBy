@@ -111,7 +111,11 @@ def guard_summary(path, expected, training=None):
 def reuse_problem(path, experiment, dataset, condition, summary, ids):
     """Run the same checks before skipping as the ledger runs before accepting a result."""
     exp = experiment.split('_', 1)[0]
-    if not ids or exp not in ('n45', 'n46', 'n47'):
+    if not ids or exp not in ('n43', 'n44', 'n45', 'n46', 'n47'):
+        return None
+    if exp == 'n44' and (summary.get('cutoff_sweep') is not None
+                         or summary.get('cliff_definitions_named') is not None):
+        # A separate request with its own output directory and evidence checks.
         return None
     from experiments.papers.check_noise import validate_result
     key = f'{exp}__{condition}' if condition else exp
