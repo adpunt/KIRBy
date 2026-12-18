@@ -63,6 +63,19 @@ def test_final_report_on_its_own(tmp_path, capsys):
     assert '0.6789' not in text
 
 
+def test_progress_reports_incomplete_fits_without_mixing_scores(tmp_path, capsys):
+    out = tmp_path / 'cliff_pair_sweep'
+    out.mkdir()
+    (out / 'cliff_classifier_sweep.A.fold0.fits.jsonl').write_text('{"interrupted":')
+    good = _attempt(.6789)
+    broken = dict(good, rows=good['rows'][:1], errors={'fit': 'cannot fit'})
+    (out / 'cliff_classifier_sweep.partial.jsonl').write_text(
+        json.dumps(good) + '\n' + json.dumps(broken) + '\n')
+    text = _report(tmp_path, capsys)
+    assert 'cannot fit' in text and 'individual fits' in text
+    assert '0.6789' not in text
+
+
 def test_keep_settings_separate_and_exclude_unverified_rows(tmp_path, capsys):
     out = tmp_path / 'cliff_pair_sweep'
     out.mkdir()
@@ -89,3 +102,29 @@ def test_keep_settings_separate_and_exclude_unverified_rows(tmp_path, capsys):
     assert 'records with only fold 0 = 1' in text
     assert 'earlier combined records without target names = 1' in text
     assert 'invalid or incomplete records = 1' in text
+
+
+def test_combined_and_separate_scores_must_describe_the_same_inputs(tmp_path, capsys):
+    out = tmp_path / 'cliff_pair_sweep'
+    out.mkdir()
+    partial = out / 'cliff_classifier_sweep.partial.jsonl'
+    single = _attempt(.1111, 'A')
+    single['_identity']['inputs'] = {'A': 'new'}
+    other = _attempt(.2222, 'B')
+    other['_identity']['inputs'] = {'B': 'unchanged'}
+    combined = _attempt(.9876, 'B')
+    combined['target'] = 'pooled'
+    combined['_identity']['inputs'] = {'A': 'old', 'B': 'unchanged'}
+    for score in combined['rows']:
+        score['pair_training_scope'] = 'pooled'
+
+    def report(*items):
+        partial.write_text('\n'.join(map(json.dumps, items)))
+        return _report(tmp_path, capsys)
+
+    text = report(combined, other, single)
+    assert 'Excluded pooled scores after input changes for A' in text
+    assert '0.9876' not in text and '0.2222' in text and '0.1111' in text
+    text = report(single, other, combined)
+    assert 'Excluded A scores after input changes for A' in text
+    assert '0.1111' not in text and '0.2222' in text and '0.9876' in text

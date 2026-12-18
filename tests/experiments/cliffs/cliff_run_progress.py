@@ -35,6 +35,11 @@ from statistics import median
 import time
 from pathlib import Path
 
+if __package__:
+    from . import pair_checkpoints
+else:
+    import pair_checkpoints
+
 SERVER_ROOT = '/data/stat-ecr/scat9264'
 
 #: The datasets the eight-hybrid comparison and the two cliff units were started on.
@@ -213,7 +218,7 @@ def read_attempts(path):
         for line in f:
             try:
                 yield json.loads(line)
-            except (UnicodeDecodeError, json.JSONDecodeError):
+            except (ValueError, RecursionError):
                 continue
 
 
@@ -248,6 +253,8 @@ def print_comparison(summary, show_all=False):
 def _pair_attempt(record):
     """Keep the same target medians as summarise without retaining every fold."""
     identity = record['_identity']
+    if ('implementation' in identity or '_sha256' in record) and not pair_checkpoints.intact(record):
+        raise ValueError('Damaged classifier record')
     names = identity['targets']
     scopes = identity['axes']['pair_training_scope']
     name = record['target']
@@ -278,11 +285,14 @@ def _pair_attempt(record):
                 or (value is not None and (type(value) not in (float, int) or not -1 <= value <= 1))):
             raise ValueError('Unexpected score or fold')
         folds.add(r['fold'])
-    if folds == {0}:
+    if folds == {0} and not errors:
         return 'fold0'
     if record.get('refused') and scores:
         raise ValueError('Refused target with scores')
-    summary = summarise([record])
+    if ('implementation' in identity and not errors and not record.get('refused')
+            and not pair_checkpoints.complete(record, identity, name, range(5))):
+        raise ValueError('Incomplete classifier fits')
+    summary = summarise([record]) if not errors and folds == set(range(5)) else []
     return dict(refused=record.get('refused'), summary=summary, folds=sorted(folds), errors=len(errors),
                 first_error=next(iter(errors.values()), None))
 
@@ -316,6 +326,12 @@ def _print_attempt(identity, results, show_all):
 
 
 def _pair_files(out, partial):
+    journals = [p for p in out.glob('cliff_classifier_sweep.*.fold*.fits.jsonl')
+                if not p.is_symlink() and p.is_file() and p.stat().st_size]
+    if journals:
+        latest = max(journals, key=lambda p: p.stat().st_mtime_ns)
+        print(f'{len(journals)} files with individual fits. Latest {latest.name} | '
+              f'{_age_text(_age(latest))}. Completion unverified.')
     folds = sorted(p.name for p in out.glob('cliff_classifier_sweep.*.fold*.json')
                    if not p.is_symlink() and p.is_file())
     print(f'Saved fold files = {len(folds)}. Fold files alone do not verify target scores.')
@@ -362,6 +378,7 @@ def pair_sweep(root, show_all=False):
         return
     print(partial, _age_text(_age(partial)))
     attempts = {}
+    latest_inputs = {}
     unversioned = set()
     ignored = dict(smoke=0, legacy=0, fold0=0, invalid=0)
     with partial.open('rb') as stream:
@@ -380,7 +397,15 @@ def pair_sweep(root, show_all=False):
                 if isinstance(result, str):
                     ignored[result] += 1
                     continue
-                key = json.dumps(record['_identity'], sort_keys=True, allow_nan=False)
+                # A target restored after a missing input has its own file hash.
+                # Compare the latest attempt per target under the same settings.
+                request = dict(record['_identity'])
+                inputs = request.pop('inputs', {})
+                if not isinstance(inputs, dict):
+                    raise ValueError('Invalid classifier inputs')
+                key = json.dumps(request, sort_keys=True, allow_nan=False)
+                latest_inputs.setdefault(key, {}).update(inputs)
+                result['inputs'] = inputs
                 attempts.setdefault(key, {})[record['target']] = result
             except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
                 ignored['invalid'] += 1
@@ -399,7 +424,14 @@ def pair_sweep(root, show_all=False):
         print('No verified target records in', partial)
     for index, (key, results) in enumerate(attempts.items(), 1):
         if len(attempts) > 1:
-            print(f'Separate sweep settings {index} of {len(attempts)} | {key}')
+            print(f'Separate sweep settings {index} of {len(attempts)} | '
+                  f'{pair_checkpoints.digest(json.loads(key))[:12]}')
+        for name, result in list(results.items()):
+            stale = [n for n, digest in result['inputs'].items()
+                     if latest_inputs[key][n] != digest]
+            if stale:
+                print(f'Excluded {name} scores after input changes for {", ".join(stale)}.')
+                del results[name]
         _print_attempt(json.loads(key), results, show_all)
 
 

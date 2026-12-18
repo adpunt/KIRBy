@@ -258,13 +258,22 @@ def _opig(target, folds):
              'Incomplete MoleculeACE summary')
 
 
-def _moleculeace(key, data, folds):
+def _moleculeace(key, data, folds, *, directory=None, settings=None):
     _require(data['n_targets'] == 30 and not data.get('targets_failed')
              and not data.get('targets_that_failed'), 'Expected 30 completed MoleculeACE datasets')
     if key == 'build_moleculeace':
         return _targets(data['targets'])
     targets = data['per_target']
     if key == 'cliff_classifier_sweep':
+        from experiments.cliffs import cliff_classifier_sweep as sweep, pair_checkpoints, settings as cliff
+
+        _require(data.get('complete') is True, 'Incomplete classifier sweep')
+        axes = sweep._settings(cliff.read(settings['paper3'].get('cliff_settings')))
+        _require(data['axes'] == axes, 'Different pair classifier settings')
+        request = pair_checkpoints.identity(
+            sorted(MOLECULEACE_TARGETS), directory / 'moleculeace_benchmark',
+            directory / 'moleculeace_reps', axes, None, folds == [0])
+        _require(all(request['inputs'].values()), 'Missing classifier inputs')
         scopes = data['axes']['pair_training_scope']
         wanted = set(MOLECULEACE_TARGETS) if 'per_target' in scopes else set()
         if 'pooled' in scopes:
@@ -300,6 +309,8 @@ def _moleculeace(key, data, folds):
                               and r.get('held_out_cliff_rule')} == {'rule:n01', 'rule:moleculeace'},
                          f'Incomplete classifiers or held-out rules for {name}')
         elif key == 'cliff_classifier_sweep':
+            _require(pair_checkpoints.complete(t, pair_checkpoints.for_target(request, name), name, folds),
+                     f'Unverified classifier fits for {name}')
             _targets(t['_identity']['targets'])
             _require(t['_identity'].get('smoke', False) == (folds == [0]), 'Wrong classifier run')
             _require({r['target'] for r in t['rows']} == (
@@ -402,7 +413,8 @@ def validate_result(path, name, key, data, settings, *, reduced_search_ids=None)
         smoke = settings.get('paper3_smoke')
         if key in plan.MOLECULEACE_CHECKS or key == 'opig_moleculeace_cliff_check':
             # moleculeace_agreement.scaffold_folds uses 5 folds independently of the ledger.
-            return _moleculeace(key, data, [0] if smoke else list(range(5)))
+            return _moleculeace(key, data, [0] if smoke else list(range(5)),
+                                directory=path.parent, settings=settings)
         folds = [0] if smoke else list(range(settings['n_outer_folds']))
         if key == 'opig_activity_cliff_qsar':
             _require(set(data) == set(CHEMBL_PAIRS), 'Expected the three ChEMBL targets')

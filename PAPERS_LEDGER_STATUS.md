@@ -1,22 +1,23 @@
 # Papers 2 and 3 ledger · 18 December 2026
 
-**Next on ARC** · Check LogD in an isolated worker. Check November worker revisions against the original job names.
+**Next on ARC** · Check `grouped_flip`, `mmpdb` and LogD fold 0 with exclusions in the interactive session.
 Keep the November run, settings, claims, pointer and caches unchanged.
 Use a new folder for the Papers run after the [read-only checks](tests/slurm_scripts/runbook/PAPERS.md#check-the-november-run).
 
 The latest HTC report shows job `9699879` waiting for priority.
 The classifier report found 0 saved folds and no scores in the documented locations.
 The default LogD log was absent from the submission folder.
-No new submission until the server checks pass.
+Production waits for the server checks.
 
 ## Work waiting on server output
 
 | Work | Latest evidence on 18 December | Next check |
 |---|---|---|
 | Caco-2 representations | HTC job `9699879` uses `stat-ecr`, short, 59-minute wall, waiting for priority. Slurm no longer shows a start time. | The reduced search chat owns the isolated check. Read the result before another request. |
+| LogD views | ARC job `14261792` passed on the first attempt in 66 seconds. All 13 views matched the ordered SMILES cache for 5,028 molecules and 2,413 scaffolds. | Keep `/data/stat-ecr/scat9264/papers/check_logd_b2026259` for the search check. |
 | LogD fold 0 | Standalone HTC job `9699619`, long, failed after 4 seconds with exit code 1. No `slurm-9699619.out` in the recorded KIRBy working directory. | Check the actual log path and saved search location. |
 | Pair classifier sweep | The folder appeared during ARC job `14231906`. Slurm reports a cancelled shell. No saved scores verified. | Check training counts, memory and recovery before restarting. Check all 3 held-out groups, refused targets, combined training, elapsed time and saved scores after a completed fit. |
-| November views | The history check at `b2026259` read the original lists for all 39 tasks. Original sample order is missing on 10 tasks. | Check current inputs in isolated workers. Check the job logs with November's identifier format. |
+| November views | The history check at `b2026259` read the original lists for all 39 tasks. Original sample order is missing on 10 tasks. | Check current inputs in isolated workers. Separate build records from evidence for individual views. |
 | November searches | No earlier search approved. No completed Paper 3 units reported. | Fresh searches in a separate run. Keep the earlier files for inspection. |
 | Pretraining | All loss and further training decisions recorded below. | Verify both production molecule lists and the separate server test. |
 | Sequence models | Adelaide reported 72 queued framework jobs. The 12 possible interval model jobs remain unidentified. | Leave all jobs unchanged. Check the results before selecting defaults. |
@@ -29,6 +30,34 @@ The separate [coefficient comparison](tests/experiments/cliffs/hybrid_metric_sco
 The original script in `933a8511` wrote only completed targets.
 Fold files arrived with `e84cf5f5`.
 The absence of fold files alone cannot identify a failure.
+
+The local [workload check](tests/experiments/cliffs/pair_workload.py) counted 115,010 requested fits across 30 targets and both training scopes.
+All 5 folds had enough pairs in both classes for each requested label rule and cutoff.
+The count took 150 seconds without fitting classifiers.
+
+| Training data | SVM fits over 10,000 training examples |
+|---|---:|
+| Separate targets, pairs | 5,508 fits on 12 targets |
+| Combined targets, pairs | 540 fits |
+| Combined targets, molecules | 45 fits |
+
+The [registry](src/kirby/find_best_hybrid.py) currently refuses all 6,093 fits.
+The matched molecular pair kernel uses a separate SVM.
+The largest combined training set has 306,393 pairs.
+One dense training matrix requires 699.44 GiB before fingerprints and fitting.
+The largest separate target requires 12.25 GiB for the matrix alone.
+The 64 GB request from 16 December cannot cover combined training.
+The earlier job has no recorded fit error.
+
+The [classifier worker](tests/experiments/cliffs/cliff_classifier_sweep.py) saves each successful fit after scoring every available held-out group.
+The [recovery check](tests/experiments/cliffs/pair_checkpoints.py) compares the target, fold, training scope, files, code, settings and counts per group.
+The kernel still fits the complete training matrix.
+The worker calculates the matrix in blocks and releases the training matrix before predicting.
+The worker refuses a matrix larger than the Slurm allocation before computing the matrix.
+The progress report separates scores with different input files.
+The [synthetic sweep](tests/test_pair_ledger_contract.py) covered 30 target names and both training scopes.
+After one synthetic failure, the retry repeated only the failed fit.
+The ledger rejected reports missing one fit or one held-out group.
 
 The 17 December report on the cliff coefficients records a server installation of `mmpdb` version 2.1.
 The [fragment script](tests/experiments/cliffs/mmpdb_fragment.py) imports `mmpdblib.commandline`.
@@ -48,6 +77,8 @@ Use absolute paths from the login prompt and direct file checks with time limits
 
 | Choice | Evidence | Work waiting |
 |---|---|---|
+| SVM limit for the separate classifier sweep | The 10,000-example limit blocks 6,093 fits. Running the same SVM above the limit would leave 0 blocked by the registry. Runtime is unmeasured. | The classifier sweep only |
+| ESM-2 position selection | The [Papers loader](tests/experiments/_shared.py) uses all sequences for the 20 positions. The [survey](tests/antibody_baseline_survey.py) uses training sequences. Score and timing differences are unmeasured. | `flab_binding_koenig`, `flab_expression_adams`, `tz_her2_multiclass`, `ginkgo_colloidal`, `ginkgo_hic` and `ginkgo_titer` |
 | Second model for `nt_promoter_tata` | [October results](scratchpad/precompute_cuts/DECISIONS.md) include LightGBM at 0.7173 MCC, SVM at 0.7104 MCC and DNN at 0.6995 MCC. The [December policy](tests/experiments/dataset_policy.py) excludes SVM. | Searches on one prediction task |
 | First models to test on each new prediction task | [Intake](INTAKE_TAKE2.md) and [ledger checks](tests/experiments/papers/model_sweep.py). No new task has been opened here. | Initial sweep, then selection of 2 models per prediction task |
 | Default models and importance methods for sequence classification and sequence labelling | The default model tests and the [importance method tests](tests/experiments/framework/F44.md) are separate framework experiments. | Future per-series and per-time-step searches |
@@ -108,6 +139,27 @@ The revised check also inspects named combined worker logs under `logs/ledger_wo
 The check requires matching job, cluster, run folder and host when recorded.
 No score or view is approved for reuse by a worker revision.
 
+The ARC report at `3767fdef` matched worker revisions for 188 of 226 completed searches.
+The missing logs cover 38 searches and 37 view builds.
+
+| Step | `2076bce3` | `4d2ac2a2` | `f2e85ef0` | `ec6bf772` | Missing log |
+|---|---:|---:|---:|---:|---:|
+| Views | 0 units | 1 unit | 0 units | 1 unit | 37 units |
+| Pruned | 35 units | 6 units | 29 units | 0 units | 15 units |
+| Fast | 31 units | 5 units | 31 units | 0 units | 8 units |
+| Earlier full | 17 units | 6 units | 28 units | 0 units | 15 units |
+
+ARC accepted LogD on short after estimating a start of 07:24:28 on 18 December.
+The check had finished by Adelaide's report at 02:16 UTC.
+For 8 CPUs, 32 GB and a 59-minute wall, ARC interactive estimated 18 December at 02:09:16.
+HTC interactive estimated 22 December at 23:29:18.
+Adelaide wrote “remember for small checks interactive sessions may be useful and more efficient”.
+Compare interactive and batch starts before further short checks.
+
+On the Mac, `grouped_flip` preserved each sample's noisy label across 5 folds on 400 synthetic samples.
+The actual `mmpdb` 2.1 command reproduced 15,679 pairs across 632 of 794 molecules on CHEMBL1862 Ki.
+These checks took 55 seconds together.
+
 In the isolated local LogD check, all 13 views matched the separate cache for 5,028 molecules in order.
 The view check took 77 seconds including setup.
 The pretraining search on fold 0 used 9 general views, 4,022 training molecules and 1,006 held-out molecules.
@@ -116,6 +168,17 @@ DNN and SVM finished the first single-view comparison before the 180-second loca
 The worker wrote the search input record.
 The search produced no completed hybrid result.
 Slurm no longer retained the job description of standalone HTC job `9699619`.
+
+In a separate local hERG Ki check, the worker verified 14 linked views and built PDV privately.
+The 15 views covered 1,412 molecules and 769 scaffolds.
+The view check took 59 seconds.
+The pruned worker fitted DNN and SVM on all 10 general views.
+The worker reached importance scoring within the 180-second check.
+No completed pruned fold was produced.
+
+The [claim check](tests/experiments/orchestrate/ledger.py) at `7f996d63` protects units claimed during or after a Slurm query.
+The earlier 20-second queue listing could miss a worker which had just started.
+The isolated local copy passed 97 checks across classifier recovery, saved results, concurrent claims and the Papers worker.
 
 ### Checks after `bc93549b`
 
@@ -161,7 +224,8 @@ The 2 sets of checks overlap.
 The synthetic GP fits produced 9 convergence warnings.
 The checks leave the experimental settings unchanged.
 The read-only check on ARC still needs all 195 standard pruned folds.
-No server run has verified the changes after `bc93549b`.
+The ARC LogD view check passed at `b2026259`.
+No completed search on ARC has verified the later changes.
 The pending Caco-2 job belongs to the separate search check.
 
 ### ARC report on 17 December
@@ -430,6 +494,11 @@ The hours required to rebuild any unverified views on ARC are unmeasured.
 ## Pretraining evidence
 
 The [late handoff](PRETRAINING_LEDGER_HANDOFF_2026-12-17.md) reported 725 of 1,824 configurations for LogD fold 0.
+The [current grid check](tests/test_papers_excluded_coverage.py) counts 7,080 configurations per outer fold for LogD with exclusions.
+The general search requires 3,360 configurations, kNN requires 360 configurations and similarity requires 3,360 configurations.
+The earlier time estimate uses a different count.
+The [audit](tests/experiments/papers/audit.py) at `45fb7a7a` checks every configuration before accepting a fold.
+All 21 synthetic checks passed across the 11 prediction tasks and 10 deliberately damaged searches.
 The standalone HTC job `9699619` failed after 4 seconds.
 The [shared cache](setup.sh) and [ledger search cache](tests/experiments/papers/ledger.py) normally use different folders.
 The standalone job's error and actual cache path remain unverified.

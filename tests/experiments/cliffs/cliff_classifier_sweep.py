@@ -51,6 +51,8 @@ fingerprints and a hybrid representation is a weighted real-valued distance.
 from __future__ import annotations
 
 import argparse
+from functools import cache
+from itertools import product
 import json
 import os
 import sys
@@ -70,6 +72,7 @@ from experiments.cliffs import cliff_pairs as CP              # noqa: E402
 from experiments.cliffs import cliff_classifiers as CC        # noqa: E402
 from experiments.cliffs import moleculeace_agreement as MA    # noqa: E402
 from experiments.cliffs import settings as S                  # noqa: E402
+from experiments.cliffs import pair_checkpoints as saved      # noqa: E402
 
 from experiments.cliffs.cliff_run_progress import (summarise, print_comparison,
                                                    read_attempts)
@@ -120,6 +123,13 @@ def _fragment_blocks(pairs):
             'sub_j': CC.fragment_fingerprints(pairs['sub_j'])}
 
 
+def _lazy_blocks(pairs):
+    @cache
+    def load():
+        return _fragment_blocks(pairs)
+    return load
+
+
 def _subset_pairs(pairs, mask):
     """The pairs the mask selects, as the same shape of dict."""
     mask = np.asarray(mask, dtype=bool)
@@ -152,11 +162,8 @@ def _target_scores(target, data, indices, actual, predicted, threshold):
                                    threshold=threshold)
 
 
-def _rows_for_fold(target, fold_i, train_idx, val_idx, data, pairs, blocks,
-                   axes, reps_wanted, order_key, verbose):
-    """Every classifier's rows on one fold of one target."""
-    rows, errors = [], {}
-    n_molecules = len(data['smiles'])
+def _pair_split(pairs, fold_i, train_idx, n_molecules):
+    """Use the same training and held-out pairs for fitting and workload checks."""
     groups = CP.pair_groups(pairs, train_idx, n_molecules)
     # A training pair must have both molecules among the fold's training molecules. If every
     # such pair were fitted on, the both_seen group would be empty and the published
@@ -171,6 +178,25 @@ def _rows_for_fold(target, fold_i, train_idx, val_idx, data, pairs, blocks,
                 'one_seen': groups['one_seen'],
                 'neither_seen': groups['neither_seen']}
     held_out['both_seen'][keep_back] = True
+    return train_mask, held_out
+
+
+def _rows_for_fold(target, fold_i, train_idx, val_idx, data, pairs, blocks,
+                   axes, reps_wanted, order_key, verbose, *, fits=None):
+    """Every classifier on one fold of one target."""
+    rows, errors = [], {}
+    train_mask, held_out = _pair_split(pairs, fold_i, train_idx, len(data['smiles']))
+
+    def recovered(key):
+        scores = fits.get(key) if fits is not None else None
+        if scores:
+            rows.extend(scores)
+        return bool(scores)
+
+    def completed(key, scores):
+        if fits is not None:
+            fits.save(key, scores)
+        rows.extend(scores)
 
     for cutoff in axes['pair_potency_cutoffs']:
         for rule in axes['pair_label_rules']:
@@ -191,14 +217,21 @@ def _rows_for_fold(target, fold_i, train_idx, val_idx, data, pairs, blocks,
                 # All three groups must be scored by the same fitted model.
                 test = kept & ~train_mask
                 if not test.any():
+                    errors[f'fold{fold_i}|cutoff{cutoff}|{rule}'] = 'no held-out pairs'
+                    return
+                key = kind, model, representation, pair_input, cutoff, rule
+                if recovered(key):
                     return
                 try:
                     predictions = np.asarray(score_of(test))
+                    if predictions.shape != (int(test.sum()),) or not np.isfinite(predictions).all():
+                        raise ValueError('Expected one finite prediction per held-out pair')
                 except Exception as exc:
                     errors[f'fold{fold_i}|cutoff{cutoff}|{rule}|{kind}|'
                            f'{model}|{representation}|{pair_input}'] = (
                                f'{type(exc).__name__}: {exc}')
                     return
+                scores = []
                 for group_name, group_mask in held_out.items():
                     sel = group_mask & kept
                     if not sel.any():
@@ -207,7 +240,7 @@ def _rows_for_fold(target, fold_i, train_idx, val_idx, data, pairs, blocks,
                     y_score = predictions[group_mask[test]]
                     for scored, metrics in _target_scores(
                             target, data, pairs['i'][sel], y_true, y_score, threshold):
-                        rows.append({
+                        scores.append({
                             'target': scored, 'fold': int(fold_i),
                             'classifier_kind': kind, 'model': model,
                             'representation': representation,
@@ -219,16 +252,18 @@ def _rows_for_fold(target, fold_i, train_idx, val_idx, data, pairs, blocks,
                             'n_training_cliff_pairs': n_pos,
                             'chosen_C': (chosen or {}).get('value'),
                             **metrics})
+                completed(key, scores)
 
             # ---- the matched molecular pair kernel -------------------------
             if 'mmp_kernel' in axes['pair_classifier_kinds']:
-                train_blocks = {k: v[fit_mask] for k, v in blocks.items()}
                 chosen_c = {}
 
-                def kernel_scores(sel, _tb=train_blocks, _c=chosen_c):
-                    test_blocks = {k: v[sel] for k, v in blocks.items()}
-                    got, picked = CC.fit_mmp_kernel_svm(_tb, test_blocks,
-                                                        y_fit)
+                def kernel_scores(sel, _c=chosen_c):
+                    CC.check_mmp_memory(len(y_fit))
+                    values = blocks() if callable(blocks) else blocks
+                    train_blocks = {k: v[fit_mask] for k, v in values.items()}
+                    test_blocks = {k: v[sel] for k, v in values.items()}
+                    got, picked = CC.fit_mmp_kernel_svm(train_blocks, test_blocks, y_fit)
                     _c['value'] = picked
                     return got
 
@@ -241,16 +276,19 @@ def _rows_for_fold(target, fold_i, train_idx, val_idx, data, pairs, blocks,
                 for rep_name in reps_wanted:
                     X = data['reps'][rep_name]
                     for how in axes['pair_inputs']:
-                        vectors = CC.pair_vectors(X, pairs, how,
-                                                  order_key=order_key)
-                        V_fit = vectors[fit_mask]
+                        # Resumed fits do not require large pair vectors.
+                        vectors = V_fit = None
                         for model_name in axes['pair_vector_models']:
-                            def vector_scores(sel, _v=vectors, _vf=V_fit,
-                                              _m=model_name):
+                            def vector_scores(sel, _m=model_name):
+                                nonlocal vectors, V_fit
+                                if vectors is None:
+                                    vectors = CC.pair_vectors(X, pairs, how, order_key=order_key)
+                                    V_fit = vectors[fit_mask]
                                 return CC.fit_pair_vector_model(
-                                    _m, _vf, y_fit, _v[sel])
+                                    _m, V_fit, y_fit, vectors[sel])
                             record('pair_vector', model_name, rep_name, how,
                                    vector_scores, 0.5)
+                        vectors = V_fit = None
 
             # ---- the twin network ------------------------------------------
             if 'twin' in axes['pair_classifier_kinds']:
@@ -272,16 +310,22 @@ def _rows_for_fold(target, fold_i, train_idx, val_idx, data, pairs, blocks,
             for rep_name in reps_wanted:
                 X = data['reps'][rep_name]
                 for model_name in axes['pair_vector_models']:
+                    key = 'per_molecule', model_name, rep_name
+                    if recovered(key):
+                        continue
                     try:
-                        got = CC.fit_pair_vector_model(
-                            model_name, X[train_idx], y_tr, X[val_idx])
+                        got = np.asarray(CC.fit_pair_vector_model(
+                            model_name, X[train_idx], y_tr, X[val_idx]))
+                        if got.shape != (len(val_idx),) or not np.isfinite(got).all():
+                            raise ValueError('Expected one finite prediction per held-out molecule')
                     except Exception as exc:
                         errors[f'fold{fold_i}|per_molecule|{model_name}|'
                                f'{rep_name}'] = f'{type(exc).__name__}: {exc}'
                         continue
+                    scores = []
                     for scored, metrics in _target_scores(
                             target, data, val_idx, theirs[val_idx], got, 0.5):
-                        rows.append({
+                        scores.append({
                             'target': scored, 'fold': int(fold_i),
                             'classifier_kind': 'per_molecule',
                             'model': model_name, 'representation': rep_name,
@@ -292,13 +336,18 @@ def _rows_for_fold(target, fold_i, train_idx, val_idx, data, pairs, blocks,
                             'n_training_pairs': None,
                             'n_training_cliff_pairs': None,
                             **metrics})
+                    completed(key, scores)
+        else:
+            errors[f'fold{fold_i}|per_molecule'] = 'only one class among training molecules'
 
     if verbose:
         best = max((r for r in rows
                     if r['held_out_group'] == 'neither_seen'
                     and r.get('matthews_correlation') is not None),
                    key=lambda r: r['matthews_correlation'], default=None)
-        line = f'    fold {fold_i}: {len(rows)} rows'
+        line = f'    fold {fold_i} | {len(rows)} scores'
+        if fits is not None:
+            line += f' | {fits.reused} fits recovered'
         if best is not None:
             line += (f', best on pairs with neither molecule seen: '
                      f'{best["classifier_kind"]}/{best["model"]}/'
@@ -308,19 +357,69 @@ def _rows_for_fold(target, fold_i, train_idx, val_idx, data, pairs, blocks,
     return rows, errors
 
 
-def _fold_result(checkpoint, target, fold, *args):
+def _planned_scores(target, fold, train, held, data, pairs, axes, reps):
+    """Count each available held-out group before fitting or reading any scores."""
+    def groups(name, indices, labels):
+        if not len(indices):
+            return []
+        if 'target_names' not in data:
+            return [(target, name, len(indices), int(labels.sum()))]
+        names, inverse, counts = np.unique(data['target_names'][indices],
+                                           return_inverse=True, return_counts=True)
+        positive = np.bincount(inverse, weights=labels, minlength=len(names))
+        return [(str(t), name, int(n), int(p))
+                for t, n, p in zip(names, counts, positive, strict=True)]
+
+    plan = {}
+    kinds = axes['pair_classifier_kinds']
+    if 'per_molecule' in kinds:
+        required = groups('held_out_molecules', held, data['theirs'][held])
+        for model, rep in product(axes['pair_vector_models'], reps):
+            plan['per_molecule', model, rep] = required
+    _, tests = _pair_split(pairs, fold, train, len(data['smiles']))
+    for cutoff, rule in product(axes['pair_potency_cutoffs'], axes['pair_label_rules']):
+        labels, keep = CP.pair_labels(pairs['delta'], cutoff, rule)
+        required = []
+        for group, mask in tests.items():
+            selected = mask & keep
+            required.extend(groups(group, pairs['i'][selected], labels[selected]))
+        if 'mmp_kernel' in kinds:
+            rep = f'core and substituent ecfp4 at {CC.FRAGMENT_BITS} bits'
+            plan['mmp_kernel', 'svm', rep, 'mmp_kernel', cutoff, rule] = required
+        if 'twin' in kinds:
+            for rep in reps:
+                plan['twin', 'twin_network', rep, 'twin', cutoff, rule] = required
+        if 'pair_vector' in kinds:
+            for model, rep, how in product(axes['pair_vector_models'], reps, axes['pair_inputs']):
+                plan['pair_vector', model, rep, how, cutoff, rule] = required
+    return plan
+
+
+def _fold_result(checkpoint, target, fold, *args, coverage=None):
     if checkpoint is None:
         return _rows_for_fold(target, fold, *args)
     directory, identity = checkpoint
+    identity = saved.for_target(identity, target)
+    expected = None
+    counts = {}
+    if coverage is not None:
+        train, held, data, pairs, _, axes, reps, _, _ = args
+        expected = _planned_scores(target, fold, train, held, data, pairs, axes, reps)
+        counts[str(fold)] = saved.coverage(expected)
+        coverage.update(counts)
     path = directory / f'cliff_classifier_sweep.{target}.fold{fold}.json'
-    if path.exists():
-        saved = json.loads(path.read_text())
-        if saved['_identity'] == identity:
-            return saved['rows'], saved['errors']
-    rows, errors = _rows_for_fold(target, fold, *args)
-    temp = path.with_suffix('.writing')
-    temp.write_text(json.dumps(dict(_identity=identity, rows=rows, errors=errors)))
-    temp.replace(path)
+    if path.is_file():
+        try:
+            earlier = json.loads(path.read_bytes())
+        except (ValueError, RecursionError):
+            earlier = None
+        if (saved.complete(earlier, identity, target, [fold])
+                and earlier.get('_expected_scores') == counts):
+            return earlier['rows'], earlier['errors']
+    fits = saved.Fits(path.with_suffix('.fits.jsonl'), identity, target, fold, expected)
+    rows, errors = _rows_for_fold(target, fold, *args, fits=fits)
+    saved.publish(path, saved.sealed(dict(_identity=identity, target=target, rows=rows,
+                                          errors=errors, _expected_scores=counts)))
     return rows, errors
 
 
@@ -349,7 +448,7 @@ def run_target(name, data_dir, rep_dir, axes, reps_wanted=None, verbose=True, ch
         return {'target': name,
                 'refused': 'no two molecules share a core under one cut',
                 'rows': []}
-    blocks = (_fragment_blocks(pairs)
+    blocks = (_lazy_blocks(pairs)
               if 'mmp_kernel' in axes['pair_classifier_kinds'] else None)
     order_key = _canonical_order(data['smiles'])
     folds = MA.scaffold_folds(data['reps'], data['y'], data['groups'])
@@ -358,18 +457,50 @@ def run_target(name, data_dir, rep_dir, axes, reps_wanted=None, verbose=True, ch
     if verbose:
         print(f'    {len(pairs["i"])} pairs over '
               f'{pairs["n_molecules_paired"]} molecules', flush=True)
+    coverage = {}
     for fold_i, train_idx, val_idx in folds:
         got, bad = _fold_result(checkpoint, name, fold_i, train_idx, val_idx, data,
-                                  pairs, blocks, axes, reps, order_key,
-                                  verbose)
+                                pairs, blocks, axes, reps, order_key, verbose, coverage=coverage)
         rows.extend(got)
         errors.update(bad)
 
     return {'target': name, 'n_molecules': len(data['smiles']),
             'n_pairs': int(len(pairs['i'])),
             'n_molecules_paired': int(pairs['n_molecules_paired']),
-            'representations': reps, 'rows': rows, 'errors': errors,
+            'representations': reps, 'rows': rows, 'errors': errors, '_expected_scores': coverage,
             'seconds': round(time.time() - started, 1)}
+
+
+def _combined_scaffolds(order):
+    from rdkit.Chem.Scaffolds.MurckoScaffold import MurckoScaffoldSmiles as scaffold
+
+    return np.asarray([scaffold(s) for s in order])
+
+
+def _combined_inputs(names, datasets, reps, *, groups=None):
+    """Use the same target order for the scaffold split and the molecule indices."""
+    combined = {'smiles': [s for d in datasets for s in d['smiles']],
+                'reps': {key: np.concatenate([d['reps'][key] for d in datasets])
+                         for key in reps}}
+    combined['target_names'] = np.repeat(names, [len(d['y']) for d in datasets])
+    for key in ('y', 'theirs'):
+        combined[key] = np.concatenate([d[key] for d in datasets])
+    order = None
+    if groups is None:
+        order = _canonical_order(combined['smiles'])
+        groups = _combined_scaffolds(order)
+    folds = MA.scaffold_folds(combined['reps'], combined['y'], groups)
+    return combined, order, folds
+
+
+def _combined_pairs(datasets, parts, keys=('i', 'j', 'delta', 'core', 'sub_i', 'sub_j')):
+    """Offset the molecule indices within each target. No pair crosses a target boundary."""
+    offset = 0
+    shifted = []
+    for d, part in zip(datasets, parts, strict=True):
+        shifted.append(dict(part, i=part['i'] + offset, j=part['j'] + offset))
+        offset += len(d['smiles'])
+    return {k: np.concatenate([p[k] for p in shifted]) for k in keys}
 
 
 def run_pooled(names, data_dir, rep_dir, axes, reps_wanted, verbose, checkpoint=None):
@@ -379,34 +510,19 @@ def run_pooled(names, data_dir, rep_dir, axes, reps_wanted, verbose, checkpoint=
         if 'refused' in dataset:
             raise ValueError(dataset['refused'])
     reps = reps_wanted or sorted(set.union(*(set(d['reps']) for d in datasets)))
-    combined = {'smiles': [s for d in datasets for s in d['smiles']],
-                'reps': {key: np.concatenate([d['reps'][key] for d in datasets])
-                         for key in reps}}
-    combined['target_names'] = np.repeat(names, [len(d['y']) for d in datasets])
-    for key in ('y', 'theirs'):
-        combined[key] = np.concatenate([d[key] for d in datasets])
-    order = _canonical_order(combined['smiles'])
-    from rdkit.Chem.Scaffolds.MurckoScaffold import MurckoScaffoldSmiles as scaffold
-    folds = MA.scaffold_folds(combined['reps'], combined['y'], np.asarray([scaffold(s) for s in order]))
-    parts = []
-    offset = 0
-    for d in datasets:
-        part = CP.build_pairs(d['smiles'], d['y'])
-        part['i'] += offset
-        part['j'] += offset
-        parts.append(part)
-        offset += len(d['smiles'])
-    pairs = {k: np.concatenate([p[k] for p in parts])
-             for k in ('i', 'j', 'delta', 'core', 'sub_i', 'sub_j')}
-    blocks = (_fragment_blocks(pairs)
+    combined, order, folds = _combined_inputs(names, datasets, reps)
+    pairs = _combined_pairs(datasets, (CP.build_pairs(d['smiles'], d['y']) for d in datasets))
+    blocks = (_lazy_blocks(pairs)
               if 'mmp_kernel' in axes['pair_classifier_kinds'] else None)
     rows, errors = [], {}
+    coverage = {}
     for i, train, test in folds:
         got, bad = _fold_result(checkpoint, 'pooled', i, train, test, combined, pairs,
-                                  blocks, axes, reps, order, verbose)
+                                blocks, axes, reps, order, verbose, coverage=coverage)
         rows.extend(got)
         errors.update(bad)
-    return {'target': 'pooled', 'targets': names, 'rows': rows, 'errors': errors}
+    return {'target': 'pooled', 'targets': names, 'rows': rows, 'errors': errors,
+            '_expected_scores': coverage}
 
 
 def main(argv=None):
@@ -425,7 +541,12 @@ def main(argv=None):
     ap.add_argument('--rep-dir', default=None)
     ap.add_argument('--output', default=str(OUT_DEFAULT))
     ap.add_argument('--quiet', action='store_true')
+    ap.add_argument('--check-workload', action='store_true',
+                    help='report training counts, registry limits and kernel memory without fitting')
+    ap.add_argument('--check-cpus', type=int, help='CPUs for counting pairs without fitting')
     a = ap.parse_args(argv)
+    if a.check_cpus is not None and (not a.check_workload or a.check_cpus < 1):
+        ap.error('Use --check-cpus with --check-workload and a positive CPU count')
 
     data_dir = Path(a.data_dir or MA.CSV_DIR)
     rep_dir = Path(a.rep_dir or MA.REP_DIR)
@@ -447,9 +568,18 @@ def main(argv=None):
         return 2
     reps_wanted = ([r.strip() for r in a.representations.split(',')]
                    if a.representations else None)
+    if a.check_workload:
+        from experiments.cliffs import pair_workload
+        return pair_workload.report(sys.modules[__name__], names, data_dir, rep_dir,
+                                    axes, reps_wanted, a.check_cpus or 1)
 
     out_dir = Path(a.output)
     out_dir.mkdir(parents=True, exist_ok=True)
+    with saved.writer(out_dir):
+        return _sweep(out_dir, data_dir, rep_dir, names, axes, reps_wanted, not a.quiet)
+
+
+def _sweep(out_dir, data_dir, rep_dir, names, axes, reps_wanted, verbose):
     partial = out_dir / 'cliff_classifier_sweep.partial.jsonl'
 
     print(f'{len(names)} target(s), classifiers '
@@ -457,19 +587,23 @@ def main(argv=None):
           f'{axes["pair_potency_cutoffs"]} log units, label rules '
           f'{axes["pair_label_rules"]}', flush=True)
 
-    identity = dict(axes=axes, targets=names, representations=reps_wanted)
-    if os.environ.get('KIRBY_PAPER3_SMOKE') == '1':
-        identity['smoke'] = True
+    smoke = os.environ.get('KIRBY_PAPER3_SMOKE') == '1'
+    identity = saved.identity(names, data_dir, rep_dir, axes, reps_wanted, smoke)
+    folds = [0] if smoke else range(MA.N_FOLDS)
     done = {}
     for got in read_attempts(partial):
-        if got.get('_identity') != identity or not got.get('rows') or got.get('refused'):
+        if not isinstance(got, dict) or not isinstance(got.get('_identity'), dict):
             continue
-        # Earlier combined fits lost the target name before scoring.
-        if got['target'] == 'pooled' and any(r['target'] == 'pooled' for r in got['rows']):
+        name = got.get('target')
+        if not isinstance(name, str) or name not in (*names, 'pooled'):
             continue
-        if 'smoke' not in identity and {r['fold'] for r in got['rows']} == {0}:
+        request = saved.for_target(identity, name)
+        if got.get('_identity') != request:
             continue
-        done[got['target']] = got
+        if saved.complete(got, request, name, folds):
+            done[name] = got
+        else:
+            done.pop(name, None)
 
     checkpoint = out_dir, identity
     started, results = time.time(), []
@@ -488,27 +622,26 @@ def main(argv=None):
         task_start = time.time()
         try:
             if name == 'pooled':
-                got = run_pooled(names, data_dir, rep_dir, axes, reps_wanted, not a.quiet, checkpoint)
+                got = run_pooled(names, data_dir, rep_dir, axes, reps_wanted, verbose, checkpoint)
             else:
                 got = run_target(name, data_dir, rep_dir, axes, reps_wanted,
-                                 verbose=not a.quiet, checkpoint=checkpoint)
+                                 verbose=verbose, checkpoint=checkpoint)
         except Exception as exc:
             got = {'target': name,
                    'refused': f'{type(exc).__name__}: {exc}', 'rows': []}
         got['seconds'] = round(time.time() - task_start, 1)
-        got['_identity'] = identity
+        got['_identity'] = saved.for_target(identity, name)
         got['pair_training_scope'] = 'pooled' if name == 'pooled' else 'per_target'
         for row in got['rows']:
             row['pair_training_scope'] = got['pair_training_scope']
+        got = saved.sealed(got)
+        saved.append(partial, got)
         results.append(got)
-        # Separate a new record from a previous write interrupted by Slurm.
-        if partial.exists() and partial.stat().st_size:
-            with partial.open('rb+') as handle:
-                handle.seek(-1, 2)
-                if handle.read(1) != b'\n':
-                    handle.write(b'\n')
-        with partial.open('a') as handle:
-            handle.write(json.dumps(got) + '\n')
+
+    if identity['inputs'] != saved.inputs(names, data_dir, rep_dir):
+        raise ValueError('Classifier inputs changed during the sweep')
+    complete = [r for r in results if saved.complete(
+        r, saved.for_target(identity, r['target']), r['target'], folds)]
 
     payload = {
         'what_it_is': ('her four is-this-a-cliff classifiers, scored on '
@@ -526,17 +659,21 @@ def main(argv=None):
         'resumed': sorted(done),
         'seconds': round(time.time() - started, 1),
         'per_target': results,
-        'summary': summarise(results),
+        'summary': summarise(complete),
+        'complete': bool(tasks) and len(complete) == len(tasks),
     }
     out = out_dir / 'cliff_classifier_sweep.json'
-    out.write_text(json.dumps(payload, indent=2))
+    saved.publish(out, payload, indent=2)
 
     print_comparison(payload['summary'])
     print(f'{len(names)} targets, latest session {payload["seconds"]} seconds -> {out}')
     for result in results:
         if result.get('refused'):
             print(f"REFUSED {result['target']} {result['refused']}")
-    return 0
+        if result.get('errors'):
+            print(f"{result['target']} | {len(result['errors'])} errors | "
+                  f"{next(iter(result['errors'].values()))}")
+    return 0 if payload['complete'] else 1
 
 
 if __name__ == '__main__':

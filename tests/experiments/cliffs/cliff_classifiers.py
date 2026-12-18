@@ -66,6 +66,7 @@ tracks that share.
 """
 from __future__ import annotations
 
+import operator
 import sys
 from pathlib import Path
 
@@ -142,6 +143,50 @@ def tanimoto_kernel(left, right):
     return out.astype(np.float64)
 
 
+# Only the working memory depends on the tile size. Every pair is retained.
+_MMP_TILE_SIZE = 512
+
+
+def mmp_training_matrix_bytes(n_pairs):
+    """Bytes for the dense training kernel alone, excluding fingerprints and SVC."""
+    n_pairs = operator.index(n_pairs)
+    if n_pairs < 0:
+        raise ValueError('The training pair count cannot be negative')
+    return n_pairs * n_pairs * np.dtype(np.float64).itemsize
+
+
+def check_mmp_memory(n_pairs):
+    """Refuse a fit whose training matrix alone exceeds the allocation."""
+    from experiments.orchestrate.ledger import this_mem_gb
+
+    allocated = this_mem_gb()
+    required = mmp_training_matrix_bytes(n_pairs) / 2**30
+    if allocated and required >= allocated:
+        raise MemoryError(f'{n_pairs} training pairs require {required:.2f} GiB for the '
+                          f'training matrix alone. Allocation {allocated:g} GiB.')
+
+
+def _pair_count(core, sub_i, sub_j):
+    if not len(core) == len(sub_i) == len(sub_j):
+        raise ValueError('Each pair needs a core and both substituents')
+    return len(core)
+
+
+def _mmp_slices(size):
+    if size == 0:
+        # Preserve the kernel and SVC checks on empty inputs.
+        yield slice(0, 0)
+    for start in range(0, size, _MMP_TILE_SIZE):
+        yield slice(start, start + _MMP_TILE_SIZE)
+
+
+def _mmp_tile(core_a, sub_i_a, sub_j_a, core_b, sub_i_b, sub_j_b):
+    core = tanimoto_kernel(core_a, core_b)
+    straight = tanimoto_kernel(sub_i_a, sub_i_b) * tanimoto_kernel(sub_j_a, sub_j_b)
+    crossed = tanimoto_kernel(sub_i_a, sub_j_b) * tanimoto_kernel(sub_j_a, sub_i_b)
+    return core * 0.5 * (straight + crossed)
+
+
 def mmp_kernel(core_a, sub_i_a, sub_j_a, core_b, sub_i_b, sub_j_b):
     """The matched molecular pair kernel between two sets of pairs.
 
@@ -150,10 +195,14 @@ def mmp_kernel(core_a, sub_i_a, sub_j_a, core_b, sub_i_b, sub_j_b):
     pair's two substituents to the other pair's, so the value does not depend on which
     molecule of a pair was stored first.
     """
-    core = tanimoto_kernel(core_a, core_b)
-    straight = tanimoto_kernel(sub_i_a, sub_i_b) * tanimoto_kernel(sub_j_a, sub_j_b)
-    crossed = tanimoto_kernel(sub_i_a, sub_j_b) * tanimoto_kernel(sub_j_a, sub_i_b)
-    return core * 0.5 * (straight + crossed)
+    n_a = _pair_count(core_a, sub_i_a, sub_j_a)
+    n_b = _pair_count(core_b, sub_i_b, sub_j_b)
+    kernel = np.empty((n_a, n_b), dtype=np.float64)
+    for a in _mmp_slices(n_a):
+        for b in _mmp_slices(n_b):
+            kernel[a, b] = _mmp_tile(core_a[a], sub_i_a[a], sub_j_a[a],
+                                     core_b[b], sub_i_b[b], sub_j_b[b])
+    return kernel
 
 
 # ---------------------------------------------------------------------------
@@ -198,14 +247,18 @@ def fit_mmp_kernel_svm(train, test, y_train):
     from sklearn.svm import SVC
 
     y_train = np.asarray(y_train, dtype=int)
-    gram = mmp_kernel(train['core'], train['sub_i'], train['sub_j'],
-                      train['core'], train['sub_i'], train['sub_j'])
-
+    check_mmp_memory(len(y_train))
+    training = train['core'], train['sub_i'], train['sub_j']
     model = SVC(kernel='precomputed', class_weight='balanced')
-    model.fit(gram, y_train)
-    cross = mmp_kernel(test['core'], test['sub_i'], test['sub_j'],
-                       train['core'], train['sub_i'], train['sub_j'])
-    return model.decision_function(cross), model.C
+    # SVC needs the full training matrix only during fit.
+    model.fit(mmp_kernel(*training, *training), y_train)
+    held_out = test['core'], test['sub_i'], test['sub_j']
+    scores = []
+    for section in _mmp_slices(_pair_count(*held_out)):
+        part = (values[section] for values in held_out)
+        # Keep only the scores even if a prediction is a view into the kernel.
+        scores.append(model.decision_function(mmp_kernel(*part, *training)).copy())
+    return np.concatenate(scores), model.C
 
 
 def fit_pair_vector_model(name, X_train, y_train, X_test, n_samples=None):
@@ -224,6 +277,16 @@ def fit_pair_vector_model(name, X_train, y_train, X_test, n_samples=None):
         raise RuntimeError(f'the registry has no classification factory for '
                            f'{name!r} at this size')
     model = factory()
+    # The general registry can substitute a random forest when a package
+    # is missing. A comparison has to report the model actually requested.
+    if name == 'lightgbm':
+        from lightgbm import LGBMClassifier
+        if not isinstance(model, LGBMClassifier):
+            raise RuntimeError('Expected the LightGBM classifier')
+    elif name == 'xgboost':
+        from xgboost import XGBClassifier
+        if not isinstance(model, XGBClassifier):
+            raise RuntimeError('Expected the XGBoost classifier')
     model.fit(X_train, y_train)
     if hasattr(model, 'predict_proba'):
         prob = np.asarray(model.predict_proba(X_test))
