@@ -1699,6 +1699,21 @@ def _skip_nan_guard(rep_name, view) -> bool:
     return True
 
 
+def _augmentation_names(dataset_name):
+    """Use the same source as the general views, including hERG IC50."""
+    names = DATASET_REPS.get(
+        REP_LIST_FROM.get(dataset_name, dataset_name), {}
+    ).get('augmentation', [])
+    if not names:
+        return names
+    from experiments.decided_grid import reps_excluded_env
+    excluded = reps_excluded_env()
+    taken = [name for name in names if name in excluded]
+    if taken:
+        print(f'  [reps excluded] {dataset_name} augmentation: left out {taken}')
+    return [name for name in names if name not in excluded]
+
+
 def load_noise_data(dataset_name, rep_names=None):
     """(data, rep_names): the dataset as run_all loads it, before any search.
 
@@ -1707,8 +1722,8 @@ def load_noise_data(dataset_name, rep_names=None):
     Split out of run_all on 2026-10-02 so a caller that must not start a
     search (framework f36) loads the same data without run_all's precompute.
     """
-    # Resolve rep list
-    if rep_names is None:
+    use_registered = rep_names is None
+    if use_registered:
         # herg_ic50 has no DATASET_REPS entry of its own: it takes herg_ki's
         # representations (same target, same molecule type; user decision).
         # Mapped here rather than added to DATASET_REPS, so the precompute and
@@ -1727,10 +1742,25 @@ def load_noise_data(dataset_name, rep_names=None):
         from experiments.decided_grid import drop_excluded_reps
         rep_names = drop_excluded_reps(rep_names, dataset_name, 'general')
 
+    # The Papers representation worker already loads both lists together.
+    # Read the samples and assign groups once here too. Keep each list in the
+    # loader's order, including views computed after the other views.
+    aug_rep_names = _augmentation_names(dataset_name)
+    joint = False
+    if (use_registered and os.environ.get('KIRBY_PAPERS_RUN') and aug_rep_names
+            and set(rep_names).isdisjoint(aug_rep_names)):
+        from experiments.papers import plan
+        from kirby.registry import require
+        joint = dataset_name in plan.PAPER2_DATASETS and require(dataset_name).input_kind == 'vector'
+    requested = [*rep_names, *aug_rep_names] if joint else rep_names
     t0 = time.time()
     print(f"\nLoading {dataset_name}...")
-    data = load_data(dataset_name, rep_preset='all', rep_names=rep_names)
+    data = load_data(dataset_name, rep_preset='all', rep_names=requested)
     print(f"  Loaded in {time.time() - t0:.1f}s")
+    if joint:
+        combined = data['reps']
+        data['reps'] = {k: v for k, v in combined.items() if k not in aug_rep_names}
+        aug_views = {k: v for k, v in combined.items() if k in aug_rep_names}
 
     # NaN guard: some reps produce NaN for certain sequences. Replace with 0 and warn.
     import numpy as np
@@ -1744,30 +1774,14 @@ def load_noise_data(dataset_name, rep_names=None):
             print(f"  WARNING: {rname} has {nan_count} NaN values ({pct:.1f}%) — imputing 0")
             reps_data[rname] = np.nan_to_num(X, nan=0.0)
 
-    # ── Load augmentation reps ──
-    # REP_LIST_FROM here too (2026-12-16). herg_ic50 has no DATASET_REPS entry
-    # of its own, so this lookup found nothing and herg_ic50 searched with no
-    # augmentation representations at all while its general list came from
-    # herg_ki. One dataset name resolves one entry for both lists.
-    aug_rep_names = DATASET_REPS.get(
-        REP_LIST_FROM.get(dataset_name, dataset_name), {}
-    ).get('augmentation', [])
-    if aug_rep_names:
-        from experiments.decided_grid import reps_excluded_env
-        _out = reps_excluded_env()
-        if _out:
-            _taken = [r for r in aug_rep_names if r in _out]
-            if _taken:
-                print(f'  [reps excluded] {dataset_name} augmentation: '
-                      f'left out {_taken}')
-            aug_rep_names = [r for r in aug_rep_names if r not in _out]
     if aug_rep_names:
         missing = [r for r in aug_rep_names if r not in reps_data]
         if missing:
-            print(f"  Loading {len(missing)} augmentation reps: {missing}")
-            aug_data = load_data(dataset_name, rep_preset='all', rep_names=missing)
+            if not joint:
+                print(f"  Loading {len(missing)} augmentation reps: {missing}")
+                aug_views = load_data(dataset_name, rep_preset='all', rep_names=missing)['reps']
             aug_reps = {}
-            for rn, arr in aug_data['reps'].items():
+            for rn, arr in aug_views.items():
                 # Same two exclusions as the guard above, for the same two
                 # reasons: np.isnan() gathers every window of a lazy view, and
                 # a 3-D view's missing-value rule is its own source's.

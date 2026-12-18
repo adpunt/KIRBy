@@ -215,6 +215,16 @@ The loader returned 3 additional augmentation views.
 The worker recorded Manhattan distance for the check.
 No fold score was available.
 
+The [loader](tests/experiments/noise/noise_helpers.py) previously loaded the molecules and assigned scaffolds separately for the general and augmentation views.
+The Papers worker now loads both lists together for registered vector tasks with separate general and augmentation views.
+The [synthetic checks](tests/test_papers_joint_views.py) compared the two loaders on 39 standard lists and 11 lists with exclusions.
+The local LogD load took 123.3 seconds with separate requests and 56.6 seconds with one request.
+All 13 view matrices matched in values and order.
+The SMILES, labels, groups and fold 0 split also matched.
+A fresh worker verified the 13 linked views in 73 seconds and loaded LogD in 59.8 seconds for the fast search.
+The fold 0 input files were identical before and after the change.
+The time saved on ARC is unmeasured.
+
 The [pruned search](src/kirby/find_best_hybrid.py) records each set of configurations selected for all inner folds before reading saved scores.
 The [audit](tests/experiments/papers/audit.py) checks every selected configuration, blueprint, metric and inner score against the corresponding record.
 The [budget report](tests/experiments/papers/pruned_winners.py) requires the same verified files when loading the winners or starting a comparison.
