@@ -38,6 +38,7 @@ from kirby.result_cache import StaleResultDB as _StaleResultDB
 from kirby.scaling import FeatureScaler
 from sklearn.decomposition import PCA
 from sklearn.ensemble import RandomForestRegressor, RandomForestClassifier
+from experiments.papers.model_limits import training_size
 from experiments._shared import (
     load_data, get_config, create_experiment_parser,
     save_experiment_results, convert_numpy,
@@ -510,6 +511,14 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     # never a literal. 1 = one held-out split (nested_cv_outer_folds gives a
     # group-aware 80/20 split), and every mean below is then over one fold.
     n_folds_requested = int(config['n_splits'])
+    # One set of folds, shared by every method, model and budget, so they are
+    # compared on identical rows. 2026-10-05: the folds are
+    # nested_cv_outer_folds, the split the per-fold searches are filed under
+    # (ocv{n}f{i}s{seed}), so fold k's hybrids come from a search on exactly
+    # fold k's training rows. Before: cv_split, with the recipes read from the
+    # whole-dataset search.
+    folds = nested_cv_outer_folds(reps, labels, groups, n_folds_requested,
+                                  SEED, task_type)
     metric_name, metric_fn, lower_is_better = get_domain_metric(data)
 
     # 2026-10-05 (handoff 2.4 step 9): the representations are the dataset's
@@ -535,8 +544,9 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     # budgets, so a budget outside them would have no hybrid to compare.
     # Before: rf alone, and every FULL_BUDGETS entry below the total width.
     model_names = list(decided_models(dataset_name, 'general'))
-    factories = get_model_factories(model_names, task_type,
-                                    n_samples=len(labels))
+    factories = get_model_factories(
+        model_names, task_type,
+        n_samples=training_size(dataset_name, folds, len(labels)))
     models_skipped = [m for m in model_names if m not in factories]
     _decided_budgets = list(decided_search(dataset_name, 'general')['budgets'])
     _asked = list(config.get('budgets') or _decided_budgets)
@@ -640,14 +650,6 @@ def run(data, config, output_dir, dataset_name, **kwargs):
               f"MRMR_MAX_BUDGET={MRMR_MAX_BUDGET} features, so the mrmr method "
               f"has no cell on this dataset")
 
-    # One set of folds, shared by every method, model and budget, so they are
-    # compared on identical rows. 2026-10-05: the folds are
-    # nested_cv_outer_folds, the split the per-fold searches are filed under
-    # (ocv{n}f{i}s{seed}), so fold k's hybrids come from a search on exactly
-    # fold k's training rows. Before: cv_split, with the recipes read from the
-    # whole-dataset search.
-    folds = nested_cv_outer_folds(reps, labels, groups, n_folds_requested,
-                                  SEED, task_type)
     n_outer = len(folds)
     if n_outer != n_folds_requested:
         print(f"  {n_outer} outer folds (asked {n_folds_requested}; the "

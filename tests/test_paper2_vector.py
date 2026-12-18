@@ -28,9 +28,11 @@ def c02(ds):
             extra['mae'] = score / 2
         return dict(heldout_score=score, **extra)
 
-    return dict(dataset=ds, models=models, metric_name=info.metric,
+    extra = dict(fitted_models=models, model_training_size=40) if ds == 'herg_ic50' else {}
+    counts = dict(n_train=40) if ds == 'herg_ic50' else {}
+    return dict(dataset=ds, models=models, metric_name=info.metric, **extra,
                 lower_is_better=info.lower_is_better, budgets=[25], result_status='ok',
-                per_fold=[dict(fold=k, n_val=10, standard_selection={
+                per_fold=[dict(fold=k, n_val=10, **counts, standard_selection={
                     m: dict(base=[item(1.0)], hybrids=[dict(item(.8), budget=25)])
                     for m in models}, pca={'25': {m: dict(heldout_score=.9) for m in models}})
                     for k in range(5)])

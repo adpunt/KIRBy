@@ -449,6 +449,26 @@ The [ledger](tests/experiments/papers/paper2.py) checks the actual training coun
 An unavailable candidate holds the affected fold with 0 new attempts.
 The prediction tasks for the comparison remain open.
 
+### Paper 2 fold and model checks on 18 December
+
+The [fold list](tests/experiments/_shared.py) keeps the original 5-fold split.
+The [ledger](tests/experiments/papers/paper2.py) previously required all 5 folds for `c06`, `c23` and `c33` on every prediction task.
+These 3 comparisons use folds 0–2 on 27 prediction tasks and all 5 folds on 12 prediction tasks.
+The main pruned searches still use all 5 folds.
+
+The [capacity comparison](tests/experiments/papers/capacity_results.py) checks the settings, budgets, selected scores and correlations against each fold.
+An undefined score requires evidence of an attempted search at the budget.
+Correcting an earlier fold now preserves later verified folds in the checkpoint.
+LightGBM has no capacity settings in `c06`.
+The current model list for `nt_promoter_tata` leaves no eligible family after the SVM exclusion.
+The second model decision still holds the prediction task.
+
+The [evaluator comparison](tests/experiments/papers/evaluator_results.py) checks the requested evaluators and actual winners on each fold.
+The [budget comparison](tests/experiments/papers/budget_results.py) checks the inner scores, held-out scores, tied budgets and random features of the same width.
+The [hERG IC50 checks](tests/experiments/papers/fit_coverage.py) require SVM and DNN scores on the requested folds.
+The maximum training size is 9,607 measurements across all 5 folds.
+The SVM limit remains 10,000 training measurements.
+
 The [augmentation experiment](tests/experiments/complexity/c21_single_rep_augmentation.py) tests every base view unless the experiment receives a specific view.
 The general search excludes augmentation, so the earlier experiment skips the augmented hybrid even with an admission method.
 The [result check](tests/experiments/papers/paper2.py) requires both comparisons.

@@ -167,6 +167,15 @@ def check_folds(records, count):
         raise ValueError(f'Expected {count} distinct outer folds in order')
 
 
+def comparison_folds(ds, key, count):
+    """Follow the worker's fold list without inheriting a login shell override."""
+    from experiments._shared import ALL_FOLDS_DATASETS, OUTER_FOLDS_RUN
+
+    if ds not in ALL_FOLDS_DATASETS:
+        count = min(OUTER_FOLDS_RUN.get(key, count), count)
+    return list(range(count))
+
+
 def _score(obj, field='heldout_score'):
     value = (obj or {}).get(field)
     if type(value) not in (int, float) or not math.isfinite(value) or obj.get('error'):
@@ -479,6 +488,20 @@ def validate(data, ds, key, settings):
     if key == 's03':
         from experiments.papers.model_limits import validate_model_sizes
         validate_model_sizes(data, ds, key, range(count))
+    if key in ('c06', 'c23', 'c33'):
+        from experiments.papers import budget_results, capacity_results, evaluator_results
+        if (data.get('n_outer_folds') != count or data.get('skipped')
+                or data.get('result_status') == 'skipped'):
+            raise ValueError(f'Expected {key} on the original {count}-fold split for {ds}')
+        required = comparison_folds(ds, key, count)
+        reader = {'c06': capacity_results, 'c23': evaluator_results, 'c33': budget_results}
+        return reader[key].validate(data, ds, required)
+    if ds == 'herg_ic50':
+        from experiments.papers.fit_coverage import validate_summary
+        try:
+            validate_summary(data, key)
+        except (KeyError, AttributeError, TypeError, IndexError) as exc:
+            raise ValueError(f'Incomplete {key} fits for {ds} ({exc})') from exc
     if data.get('skipped') or data.get('result_status') == 'skipped':
         if data.get('result_status') == 'ok':
             raise ValueError(f'Contradictory status for {key}')
@@ -492,15 +515,7 @@ def validate(data, ds, key, settings):
         for view in info['representations']:
             for model in info['models_fitted']:
                 check_folds(data[view]['baselines'][model]['per_fold'], count)
-    if key == 'c23':
-        if not data.get('per_fold') or data.get('arms_failed'):
-            raise ValueError('Missing internal evaluator scores')
-        groups = {}
-        for item in data['per_fold']:
-            groups.setdefault((item['model'], item['condition']), []).append(item)
-        for group in groups.values():
-            check_folds(group, count)
-    if key in (SCAFFOLD, 'c06', 'c08', 'c09', 'c17', 'c18', 'c19', 'c22', 'c24', 'c33'):
+    if key in (SCAFFOLD, 'c08', 'c09', 'c17', 'c18', 'c19', 'c22', 'c24'):
         records = data.get('per_fold') or []
         check_folds(records, count)
         if key == SCAFFOLD and any(r.get('dataset') != ds or r.get('search_failures')

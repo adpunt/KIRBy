@@ -66,8 +66,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 import json
 import numpy as np
-from scipy.stats import spearmanr
 
+from experiments.papers.model_limits import training_size
 from experiments._shared import (
     load_data, get_config, create_experiment_parser,
     save_experiment_results, convert_numpy,
@@ -419,7 +419,13 @@ def _checkpoint_path(output_dir, dataset_name):
 # object.
 
 
-def _load_checkpoint(path, fingerprint, grid_record, identity):
+def _capacity_indices(families):
+    return {family: {name: index for name, _, index in variants}
+            for family, variants in families.items()}
+
+
+def _load_checkpoint(path, fingerprint, grid_record, identity, *, lower=None, folds=None,
+                     capacities=None):
     """Folds already finished by an earlier run of THIS design, or {}.
 
     A file is used only when its identity, its input fingerprint (rows,
@@ -439,6 +445,9 @@ def _load_checkpoint(path, fingerprint, grid_record, identity):
     except (ValueError, OSError) as e:
         print(f"  checkpoint {path} unreadable ({e}); starting from fold 0")
         return {}
+    if not isinstance(ck, dict) or not isinstance(ck.get('per_fold'), list):
+        print(f"  checkpoint {path} has no list of folds")
+        return {}
     if ck.get('identity') != identity:
         print(f"  checkpoint {path} is from another c06 design "
               f"({ck.get('identity')!r}); not read")
@@ -450,7 +459,23 @@ def _load_checkpoint(path, fingerprint, grid_record, identity):
     if ck.get('grid') != grid_record:
         print(f"  checkpoint {path} not read: the search grid changed")
         return {}
-    done = {int(r['fold']): r for r in ck.get('per_fold') or []}
+    if folds is None:
+        done = {int(r['fold']): r for r in ck.get('per_fold') or []}
+    else:
+        from experiments.papers.capacity_results import validate_fold
+        done = {}
+        for record in ck.get('per_fold') or []:
+            try:
+                k = record['fold']
+                if type(k) is not int or k not in range(len(folds)):
+                    continue
+                tr, va = folds[k]
+                if record['n_train'] != len(tr) or record['n_val'] != len(va):
+                    raise ValueError(f'different training or validation count for fold {k}')
+                validate_fold(record, grid_record, lower, capacities)
+                done[k] = record
+            except (TypeError, KeyError, ValueError) as exc:
+                print(f'  c06: repeating an incomplete fold ({exc})')
     if done:
         print(f"  checkpoint: folds {sorted(done)} already done, reused")
     return done
@@ -470,7 +495,7 @@ def _write_checkpoint(path, fingerprint, grid_record, per_fold, identity):
 def _capacity_rho(fam_variants):
     """Spearman rho between capacity index and optimal budget (features).
 
-    rho only; no p-value (owner's rule: no significance tests). spearmanr is
+    rho only. The correlation is
     NaN unless both vary, so a family whose settings all peak at one budget
     is recorded as 'no_budget_variance' rather than a bare NaN.
     """
@@ -482,7 +507,8 @@ def _capacity_rho(fam_variants):
             opt_budgets.append(ob['budget'])
     n_distinct = len(set(opt_budgets))
     if len(capacities) >= 3 and n_distinct >= 2:
-        return {'rho': float(spearmanr(capacities, opt_budgets)[0]),
+        from experiments.similarity.similarity_helpers import rank_correlation
+        return {'rho': rank_correlation(capacities, opt_budgets),
                 'n_distinct_budgets': n_distinct,
                 'n_variants': len(capacities), 'status': 'measured'}
     return {'rho': float('nan'), 'n_distinct_budgets': n_distinct,
@@ -566,6 +592,9 @@ def _run_variant_on_fold(*, reps, labels, groups, tr, va, k, n_outer,
     for cond, srch in searches.items():
         if srch is None:
             continue
+        if os.environ.get('KIRBY_PAPERS_RUN') and getattr(srch, 'config_failures', None):
+            raise ValueError(f'c06 {model_key}: failed configuration on fold {k}: '
+                             f'{srch.config_failures[0]}')
         any_search = srch
         if srch.lower_is_better != lower_is_better:
             raise RuntimeError(
@@ -582,6 +611,22 @@ def _run_variant_on_fold(*, reps, labels, groups, tr, va, k, n_outer,
             cur = best_per_budget.get(b)
             if cur is None or cand < cur[0]:
                 best_per_budget[b] = (cand, cond, best)
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        # Some GP settings produce undefined scores. A missing budget
+        # without evidence of any evaluated configuration needs a retry.
+        missing = set(grid['budgets']).difference(best_per_budget)
+        if missing:
+            counts = {b: 0 for b in missing}
+            for search in searches.values():
+                for item in getattr(search, 'all_results', None) or []:
+                    if item.get('model') != model_key or item.get('budget') not in missing:
+                        continue
+                    if item.get('error') or item.get('failed_folds'):
+                        raise ValueError(f'c06 {model_key}: failed configuration at budget {item["budget"]}')
+                    if item.get('score_mean') is not None and np.isfinite(item['score_mean']):
+                        raise ValueError(f'c06 {model_key}: finite result without a selected budget')
+                    counts[item['budget']] += 1
+            rec['unscored_budgets'] = {str(k): v for k, v in sorted(counts.items())}
     if not best_per_budget:
         if any_search is None:
             rec['error'] = ('the search on this fold failed: '
@@ -677,6 +722,53 @@ def _run_variant_on_fold(*, reps, labels, groups, tr, va, k, n_outer,
     return rec
 
 
+def _summarise_families(fam_evaluators, per_fold, n_outer):
+    summaries = {}
+    # Per family, across folds: the per-fold values side by side, and their
+    # range. No mean-of-folds test, no p-value, no interval.
+    for fam_name in fam_evaluators:
+        fam_sum = {'heatmap': {}, 'optimal_budget': {},
+                   'internal_evaluators': fam_evaluators[fam_name]}
+        rhos = []
+        for fr in per_fold:
+            fd = fr['families'].get(fam_name) or {}
+            c = fd.get('capacity_budget_correlation') or {}
+            rhos.append({'fold': fr['fold'], 'rho': c.get('rho'),
+                         'status': c.get('status')})
+            for var_name, vr in (fd.get('variants') or {}).items():
+                hm = fam_sum['heatmap'].setdefault(var_name, {})
+                for cell in vr.get('per_budget') or []:
+                    d = hm.setdefault(cell['budget'], {
+                        'train_score_by_fold': [],
+                        'held_out_score_by_fold': []})
+                    d['train_score_by_fold'].append(
+                        {'fold': fr['fold'], 'score': cell['train_score']})
+                    d['held_out_score_by_fold'].append(
+                        {'fold': fr['fold'],
+                         'score': cell.get('held_out_score')})
+                ob = vr.get('optimal_budget') or {}
+                fam_sum['optimal_budget'].setdefault(var_name, {
+                    'capacity_index': vr.get('capacity_index'),
+                    'by_fold': []})['by_fold'].append(
+                    {'fold': fr['fold'], 'budget': ob.get('budget'),
+                     'train_score': ob.get('train_score'),
+                     'held_out_score': ob.get('held_out_score'),
+                     'error': vr.get('error')})
+        measured = [r['rho'] for r in rhos
+                    if r['status'] == 'measured' and r['rho'] is not None]
+        fam_sum['capacity_budget_correlation'] = {
+            'by_fold': rhos,
+            'n_folds_measured': len(measured),
+            'spread': ('one fold, no spread' if n_outer == 1 else
+                       ({'min': float(min(measured)),
+                         'max': float(max(measured))}
+                        if len(measured) >= 2 else
+                        f'{len(measured)} fold(s) measured, no spread')),
+        }
+        summaries[fam_name] = fam_sum
+    return summaries
+
+
 def run(data, config, output_dir, dataset_name, families=None):
     """Exp 6: vary complexity within each model family, per outer fold."""
     print("\n" + "=" * 70)
@@ -703,7 +795,6 @@ def run(data, config, output_dir, dataset_name, families=None):
     else:
         labels = np.asarray(data['labels'], dtype=np.float64)
     groups = data['groups']
-    n_samples = len(labels)
     n_outer = int(config['n_splits'])
 
     # The decided general-search grid (R1, R3). Budgets are config['budgets']
@@ -776,8 +867,14 @@ def run(data, config, output_dir, dataset_name, families=None):
                 f"save an empty result with no error.")
         all_families = {k: v for k, v in all_families.items() if k in families}
 
+    folds = nested_cv_outer_folds(reps, labels, groups, n_outer, _SEED,
+                                  task_type)
+    # n_outer stays the layout's count (search names, namespaces); the folds
+    # run may be the first few of it (OUTER_FOLDS_RUN, 2026-10-07).
+    folds = first_outer_folds(folds, 'c06', dataset_name)
     run_families, not_run, no_family = _family_plan(
-        all_families, decided_models, task_type, n_samples, dataset_name)
+        all_families, decided_models, task_type,
+        training_size(dataset_name, folds, len(labels)), dataset_name)
     for fam, why in not_run.items():
         print(f"  Not run: {fam}: {why}")
     for m in no_family:
@@ -856,15 +953,13 @@ def run(data, config, output_dir, dataset_name, families=None):
                              f'{decided_models}')
         return results
 
-    folds = nested_cv_outer_folds(reps, labels, groups, n_outer, _SEED,
-                                  task_type)
-    # n_outer stays the layout's count (search names, namespaces); the folds
-    # run may be the first few of it (OUTER_FOLDS_RUN, 2026-10-07).
-    folds = first_outer_folds(folds, 'c06', dataset_name)
     results['n_outer_folds_run'] = len(folds)
     fingerprint = input_fingerprint(data, config)
     ck_path = _checkpoint_path(output_dir, dataset_name)
-    done = _load_checkpoint(ck_path, fingerprint, grid_record, identity)
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    done = _load_checkpoint(ck_path, fingerprint, grid_record, identity,
+                            lower=lower_is_better, folds=folds if papers else None,
+                            capacities=_capacity_indices(run_families))
 
     per_fold = []
     for k, (tr, va) in enumerate(folds):
@@ -894,6 +989,10 @@ def run(data, config, output_dir, dataset_name, families=None):
                     capacity_idx=capacity_idx, grid=grid,
                     fam_evaluators=fam_evaluators[fam_name],
                     aug_for_search=aug_for_search, task_type=task_type)
+                if papers:
+                    from experiments.papers.capacity_results import validate_variant
+                    validate_variant(fam_variants[var_name], f'{fam_name}:{var_name}',
+                                     grid_record['budgets'], lower_is_better)
             corr = _capacity_rho(fam_variants)
             fold_rec['families'][fam_name] = {
                 'variants': fam_variants,
@@ -905,53 +1004,14 @@ def run(data, config, output_dir, dataset_name, families=None):
         per_fold.append(convert_numpy(fold_rec))
         # Written after every fold (dirty-run bug 12), so a run stopped part
         # way keeps the folds it finished.
-        _write_checkpoint(ck_path, fingerprint, grid_record, per_fold,
-                          identity)
+        # Repairing one incomplete fold must leave later verified folds on
+        # disk, even if the worker stops before reaching the last one.
+        following = [done[i] for i in sorted(done) if i > k]
+        _write_checkpoint(ck_path, fingerprint, grid_record, per_fold + following, identity)
 
     results['per_fold'] = per_fold
 
-    # Per family, across folds: the per-fold values side by side, and their
-    # range. No mean-of-folds test, no p-value, no interval.
-    for fam_name, variants in run_families.items():
-        fam_sum = {'heatmap': {}, 'optimal_budget': {},
-                   'internal_evaluators': fam_evaluators[fam_name]}
-        rhos = []
-        for fr in per_fold:
-            fd = fr['families'].get(fam_name) or {}
-            c = fd.get('capacity_budget_correlation') or {}
-            rhos.append({'fold': fr['fold'], 'rho': c.get('rho'),
-                         'status': c.get('status')})
-            for var_name, vr in (fd.get('variants') or {}).items():
-                hm = fam_sum['heatmap'].setdefault(var_name, {})
-                for cell in vr.get('per_budget') or []:
-                    d = hm.setdefault(cell['budget'], {
-                        'train_score_by_fold': [],
-                        'held_out_score_by_fold': []})
-                    d['train_score_by_fold'].append(
-                        {'fold': fr['fold'], 'score': cell['train_score']})
-                    d['held_out_score_by_fold'].append(
-                        {'fold': fr['fold'],
-                         'score': cell.get('held_out_score')})
-                ob = vr.get('optimal_budget') or {}
-                fam_sum['optimal_budget'].setdefault(var_name, {
-                    'capacity_index': vr.get('capacity_index'),
-                    'by_fold': []})['by_fold'].append(
-                    {'fold': fr['fold'], 'budget': ob.get('budget'),
-                     'train_score': ob.get('train_score'),
-                     'held_out_score': ob.get('held_out_score'),
-                     'error': vr.get('error')})
-        measured = [r['rho'] for r in rhos
-                    if r['status'] == 'measured' and r['rho'] is not None]
-        fam_sum['capacity_budget_correlation'] = {
-            'by_fold': rhos,
-            'n_folds_measured': len(measured),
-            'spread': ('one fold, no spread' if n_outer == 1 else
-                       ({'min': float(min(measured)),
-                         'max': float(max(measured))}
-                        if len(measured) >= 2 else
-                        f'{len(measured)} fold(s) measured, no spread')),
-        }
-        results['families'][fam_name] = fam_sum
+    results['families'] = _summarise_families(fam_evaluators, per_fold, n_outer)
 
     # Summary print: per family and setting, the optimal budget on each fold.
     print("\n  SUMMARY: optimal budget (features) by setting, per outer fold")

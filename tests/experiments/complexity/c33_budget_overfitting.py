@@ -146,7 +146,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 import numpy as np
-from scipy.stats import spearmanr
 
 from experiments._shared import (
     first_outer_folds,
@@ -551,8 +550,9 @@ def _summarise_model(per_budget, base_folds, lower_is_better, min_train_rows):
     bias_pairs = [(b, r['bias']) for b, r in rows.items() if r['bias'] is not None]
     bias_trend = None
     if len(bias_pairs) >= 3:
-        rho = spearmanr([b for b, _ in bias_pairs],
-                        [v for _, v in bias_pairs]).correlation
+        from experiments.similarity.similarity_helpers import rank_correlation
+        rho = rank_correlation([b for b, _ in bias_pairs],
+                               [v for _, v in bias_pairs])
         bias_trend = _f(rho)
 
     return rows, {
@@ -692,6 +692,10 @@ def _standard_selection_fold(isearch, fold_i, tr, te, reps, labels, groups, *,
             pooled = []
             mrec['shortfall'].append(f'ranking hybrids raised '
                                      f'{type(e).__name__}: {e}')
+        if os.environ.get('KIRBY_PAPERS_RUN'):
+            # If there is only one distinct hybrid, account for every
+            # remaining candidate in hybrids_skipped_identical_features.
+            mrec['n_ranked_hybrids'] = len(pooled)
         # 2026-10-05: one build per candidate, used for both the
         # identical-features check and the held-out score. The shared check
         # (_distinct_feature_hybrids) builds without the fold search's
@@ -1049,6 +1053,16 @@ def run(data, config, output_dir, dataset_name):
 
     # ---- the standard selection, per outer fold (handoff 2.4 step 5) ----
     _inner = list(getattr(result, 'inner_searches', None) or [])
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        if len(_inner) != len(outer_folds):
+            raise ValueError(f'c33 {dataset_name}: missing inner searches')
+        for i, search in enumerate(_inner):
+            if (search is None or search.lower_is_better != lower
+                    or search.metric_name != metric_name):
+                raise ValueError(f'c33 {dataset_name}: missing or different search on fold {i}')
+            if getattr(search, 'config_failures', None):
+                raise ValueError(f'c33 {dataset_name}: failed configuration on fold {i}: '
+                                 f'{search.config_failures[0]}')
     per_fold = []
     for i, (tr, te) in enumerate(outer_folds):
         isearch = _inner[i] if i < len(_inner) else None
@@ -1176,6 +1190,14 @@ def run(data, config, output_dir, dataset_name):
     picks_per_fold = {}
     for m, rows in by_model_budget.items():
         for b_str, r in rows.items():
+            if os.environ.get('KIRBY_PAPERS_RUN'):
+                # The mean alone cannot show which folds scored this budget.
+                r['search_scores'] = []
+                for search in _inner:
+                    winners = getattr(search, 'best_by_model_budget', None) or {}
+                    by_budget = winners.get(m) or {}
+                    winner = by_budget.get(int(b_str)) or by_budget.get(b_str) or {}
+                    r['search_scores'].append(_f(winner.get('score_mean')))
             widths = r.get('n_features_per_fold') or []
             rs, ws, errs = [], [], []
             for i, (tr, te) in enumerate(outer_folds):
@@ -1305,6 +1327,8 @@ def run(data, config, output_dir, dataset_name):
         'interpolation_ratios': list(ratios) if ratios else [],
         'by_model': {
             m: {
+                **({key: e.get(key) for key in ('hybrid_fold_scores', 'best_single_fold_scores')}
+                   if os.environ.get('KIRBY_PAPERS_RUN') else {}),
                 'delta_mean_of_folds': _f(e.get('delta_mean_of_folds')),
                 'n_paired_folds': int(e.get('n_paired_folds') or 0),
                 'hybrid_mean': _f(e.get('hybrid_mean')),

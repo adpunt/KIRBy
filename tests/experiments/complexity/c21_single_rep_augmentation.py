@@ -102,6 +102,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 import numpy as np
 
+from experiments.papers.model_limits import training_size
 from experiments._shared import (
     load_data, get_config, create_experiment_parser,
     save_experiment_results, convert_numpy,
@@ -1056,8 +1057,6 @@ def run(data, config, output_dir, dataset_name, top_n=DEFAULT_TOP_N,
                   f"dropped.")
     else:
         model_names = _decided_m
-    models = get_model_factories(model_names, task_type=task_type, n_samples=n_samples)
-    print(f"  Models: {list(models.keys())}  (x{n_seeds} seeds averaged per fold)")
 
     ds_config = DATASET_REPS.get(dataset_name, {})
     # The 10-rep pool (the retired 'top_tier' == 'general'); var name kept.
@@ -1131,6 +1130,10 @@ def run(data, config, output_dir, dataset_name, top_n=DEFAULT_TOP_N,
     # on a fold's training rows and scored on its held-out rows.
     folds = nested_cv_outer_folds(top_tier_reps, labels, groups, n_folds,
                                   OUTER_FOLD_SEED, task_type)
+    models = get_model_factories(
+        model_names, task_type=task_type,
+        n_samples=training_size(dataset_name, folds, n_samples))
+    print(f"  Models: {list(models.keys())}  (x{n_seeds} seeds averaged per fold)")
     n_folds_run = len(folds)
     print(f"  Outer folds: {n_folds_run} (asked {n_folds})"
           + ('; one held-out split, so no spread over folds'

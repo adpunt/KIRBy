@@ -1,0 +1,210 @@
+"""Synthetic nested scores through the c33 writer and Papers completion check."""
+import importlib
+import json
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / 'tests'), str(ROOT / 'src')]
+from experiments.complexity import c33_budget_overfitting as c33
+from experiments.complexity import complexity_helpers
+from experiments.papers import budget_results
+
+
+TASK = 'herg_ic50'
+FOLDS = [0, 1, 2]
+
+
+def _write(monkeypatch, task=TASK, *, duplicate=False, fail_random=False, problem=None):
+    for name in ('KIRBY_FIRST_FOLDS', 'KIRBY_LOCAL_GRID', 'KIRBY_SEARCH_BUDGETS',
+                 'KIRBY_SEARCH_AUG', 'KIRBY_REDUCED_SEARCH'):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', 'synthetic')
+    monkeypatch.setenv('KIRBY_SEARCH_SPACE', 'full')
+    monkeypatch.setitem(complexity_helpers.DATASET_REPS, task, {'general': ['a', 'b']})
+    engine = importlib.import_module('kirby.find_best_hybrid')
+    lower = task == TASK
+    size = 12_008 if lower else 60
+    metric = 'rmse' if lower else 'auc'
+    labels = np.arange(size) if lower else np.arange(size) % 2
+    data = dict(reps={'a': np.ones((size, 60)), 'b': np.zeros((size, 60))},
+                labels=labels, groups=np.arange(size),
+                task_type='regression' if lower else 'classification')
+    monkeypatch.setattr(c33, 'get_domain_metric', lambda _: (metric, None, lower))
+    calls = []
+
+    def nested(**kw):
+        n = kw['first_outer_folds']
+        models = kw['models']
+        budgets = kw['budgets']
+        assert n == (3 if lower else 5)
+        if lower:
+            assert set(models) == {'dnn', 'svm'}
+        # Two exact inner ties. Pick the second, including when both
+        # candidates select the same features.
+        inner = {b: (0.5 if b in (10, 25) else (0.75 if lower else 0.25)) for b in budgets}
+        best = {m: {b: dict(model=m, budget=b, score_mean=score,
+                            blueprint=SimpleNamespace(budget=b), tune=False)
+                    for b, score in inner.items()} for m in models}
+        searches = [SimpleNamespace(
+            lower_is_better=lower, metric_name=metric, dataset_name=task,
+            best_by_model_budget=best, best_by_model={m: best[m][25] for m in models},
+            baselines={rep: dict.fromkeys(models, 0.75) for rep in data['reps']},
+            all_results=[row for per_model in best.values() for row in per_model.values()])
+            for _ in range(n)]
+        by_budget = {m: {b: dict(
+            fold_scores=[0.625] * n, n_features_per_fold=[6] * n,
+            n_features_mean=6., search_mean=inner[b], reselected_mean=0.625,
+            reselected_std=0., bias=(0.625 - inner[b]) * (1 if lower else -1))
+            for b in budgets} for m in models}
+        delta = 0.125 if lower else -0.125
+        by_model = {m: dict(
+            blueprints_per_fold=[dict(budget=25)] * n, n_paired_folds=n,
+            best_single_fold_scores=[0.75] * n, best_single_mean=0.75,
+            hybrid_fold_scores=[0.625] * n, hybrid_mean=0.625,
+            per_fold_delta=[delta] * n, delta_mean_of_folds=delta,
+            best_single_reps_per_fold=['a'] * n) for m in models}
+        baselines = {m: {r: dict(fold_scores=[0.75] * n) for r in data['reps']} for m in models}
+        if problem == 'failed':
+            searches[1].config_failures = ['fit error']
+        elif problem == 'missing':
+            searches.pop()
+        elif problem == 'metric':
+            searches[0].metric_name = 'mae'
+        return SimpleNamespace(lower_is_better=lower, inner_searches=searches,
+                               by_model=by_model, by_model_budget=by_budget,
+                               baselines_by_model=baselines)
+
+    def build(train, test, y, bp, **kwargs):
+        rep = 'a' if duplicate or bp.budget == 10 else 'b'
+        return train[rep][:, :6], test[rep][:, :6], {rep: dict(selected_indices=np.arange(6))}
+
+    def factory(model, task_type, n_samples):
+        calls.append((model, n_samples))
+        return object()
+
+    def fit(x, y, x_test, y_test, model, *args, **kwargs):
+        assert len(x) == len(y) and len(y) + len(y_test) == size
+        assert x.shape[1] == x_test.shape[1] == 6
+        if 'tuned_model' not in kwargs:
+            if fail_random:
+                raise RuntimeError('random fit failed')
+            return 0.875, {}
+        return 0.625, {}
+
+    monkeypatch.setattr(engine, 'nested_cv_evaluate', nested)
+    monkeypatch.setattr(engine, '_outer_fit_score', fit)
+    monkeypatch.setattr(engine, 'get_model', factory)
+    monkeypatch.setattr(c33, 'build_fold_hybrid', build)
+    result = c33.run(data, dict(n_splits=5, seed=42), None, task)
+    if lower:
+        assert {m for m, _ in calls} == {'svm', 'dnn'}
+        assert all(n in (9606, 9607) for _, n in calls)
+    return json.loads(json.dumps(c33.convert_numpy(result), allow_nan=False))
+
+
+@pytest.mark.parametrize('task,folds', [(TASK, FOLDS), ('tz_her2_binary', list(range(5)))])
+def test_real_writer_preserves_ties_widths_and_requested_folds(monkeypatch, task, folds):
+    from experiments.papers import paper2
+
+    data = _write(monkeypatch, task)
+    budget_results.validate(data, task, folds)
+    monkeypatch.setenv('KIRBY_FIRST_FOLDS', '1')
+    output = dict(data, prediction_task=task)
+    paper2.validate(output, task, 'c33', {})
+    with pytest.raises(ValueError):
+        paper2.validate(dict(output, skipped=True), task, 'c33', {})
+    for model in data['models']:
+        assert data['summary'][model]['picked_budget_per_fold'] == [25] * len(folds)
+        assert data['by_model_budget'][model]['8000']['random_same_width']['width_per_fold'] == (
+            [6] * len(folds))
+        assert len(data['standard_selection_by_model'][model]['hybrid2']['heldout_per_fold']) == 5
+    if task != TASK:
+        assert data['interpolation_budgets_added']
+
+
+def test_only_identical_candidates_explain_missing_second_hybrid(monkeypatch):
+    data = _write(monkeypatch, duplicate=True)
+    assert 'hybrid2' not in data['standard_selection_by_model']['svm']
+    budget_results.validate(data, TASK, FOLDS)
+    data['per_fold'][0]['models']['svm']['hybrids_skipped_identical_features'].pop()
+    with pytest.raises(ValueError, match='c33'):
+        budget_results.validate(data, TASK, FOLDS)
+
+
+def test_random_fit_failure_is_not_a_completed_budget(monkeypatch):
+    data = _write(monkeypatch, fail_random=True)
+    partner = data['by_model_budget']['svm']['10']['random_same_width']
+    assert 'random fit failed' in partner['errors'][0]
+    with pytest.raises(ValueError, match='random'):
+        budget_results.validate(data, TASK, FOLDS)
+
+
+@pytest.mark.parametrize('problem', ['failed', 'missing', 'metric'])
+def test_invalid_search_cannot_supply_c33_comparison(monkeypatch, problem):
+    with pytest.raises(ValueError, match='c33'):
+        _write(monkeypatch, problem=problem)
+
+
+@pytest.mark.parametrize('path,value', [
+    (('per_fold', 0, 'search_failed'), 'interrupted'),
+    (('per_fold', 1, 'models', 'svm', 'hybrids', 1, 'error'), 'fit failed'),
+    (('per_fold', 2, 'models', 'dnn', 'base', 0, 'training_rows_score'), None),
+    (('per_fold', 1, 'n_train'), 12_008),
+    (('search_grid', 'aug_condition'), 'uncapped'),
+    (('models',), ['dnn']),
+    (('by_model', 'svm', 'hybrid_fold_scores'), [0.625] * 2),
+    (('by_model_budget', 'svm', '8000', 'search_scores'), [0.75, 0.75, None]),
+    (('by_model_budget', 'svm', '8000', 'fold_scores'), [0.625, False, 0.625]),
+    (('by_model_budget', 'svm', '8000', 'random_same_width', 'errors'), ['failed', None, None]),
+    (('by_model_budget', 'svm', '8000', 'random_same_width', 'width_per_fold'), [6, 6, 8000]),
+    (('by_model_budget', 'svm', '8000', 'random_same_width', 'fold_scores'), [1., 1., np.nan]),
+    (('standard_selection_by_model', 'svm', 'hybrid1', 'heldout_per_fold', 4), 0.625),
+    (('summary', 'svm', 'picked_budget_per_fold', 1), 10),
+    (('decided_budgets', 1), 24),
+    (('budgets_outside_decided', 0), 10),
+    (('picks_per_fold', 'svm', 2, 'random_heldout'), 0.625),
+    (('picks_per_fold', 'svm', 1, 'search_score'), 0.75),
+    (('picks_per_fold', 'svm', 0, 'heldout'), None),
+])
+def test_incomplete_results_cannot_be_reused(monkeypatch, path, value):
+    data = _write(monkeypatch)
+    item = data
+    for key in path[:-1]:
+        item = item[key]
+    item[path[-1]] = value
+    with pytest.raises(ValueError, match='c33'):
+        budget_results.validate(data, TASK, FOLDS)
+
+
+def test_matching_copies_of_a_worse_inner_pick_do_not_make_it_a_winner(monkeypatch):
+    data = _write(monkeypatch)
+    pick = data['picks_per_fold']['svm'][1]
+    row = data['by_model_budget']['svm']['8000']
+    pick.update(picked_budget=8000, search_score=row['search_scores'][1])
+    data['summary']['svm']['picked_budget_per_fold'][1] = 8000
+    with pytest.raises(ValueError, match='selected budget'):
+        budget_results.validate(data, TASK, FOLDS)
+
+
+def test_random_comparison_cannot_differ_at_same_width(monkeypatch):
+    data = _write(monkeypatch)
+    partner = data['by_model_budget']['svm']['8000']['random_same_width']
+    partner.update(fold_scores=[0.5] * 3, mean=0.5)
+    with pytest.raises(ValueError, match='random'):
+        budget_results.validate(data, TASK, FOLDS)
+
+
+def test_spearman_uses_average_ranks_and_leaves_a_constant_undefined(monkeypatch):
+    import scipy.stats
+    monkeypatch.setattr(scipy.stats, 'spearmanr', lambda *a: pytest.fail('significance test'))
+    rows = {10: dict(bias=1.), 25: dict(bias=1.), 50: dict(bias=2.)}
+    _, summary = c33._summarise_model(rows, [], True, 50)
+    assert summary['bias_vs_budget_spearman'] == pytest.approx(np.sqrt(0.75))
+    rows[50]['bias'] = 1.
+    _, summary = c33._summarise_model(rows, [], True, 50)
+    assert summary['bias_vs_budget_spearman'] is None

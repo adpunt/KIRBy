@@ -72,6 +72,8 @@ from kirby.find_best_hybrid import (
 # 0/1 features are never scaled, continuous ones are standardised (Adelaide,
 # 2026-10-05; handoff 2.3 item 17). Replaces this file's StandardScaler.
 from kirby.scaling import FeatureScaler
+from experiments.papers import fit_coverage
+from experiments.papers.model_limits import training_size
 from experiments._shared import (
     load_data, get_config, create_experiment_parser,
     save_experiment_results, convert_numpy,
@@ -760,11 +762,16 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     task_type = data['task_type']
     metric_name, metric_fn, lower_is_better = get_domain_metric(data)
 
+    n_requested = int(config['n_splits'])
+    folds = nested_cv_outer_folds(reps, labels, groups, n_requested, SEED,
+                                  task_type)
+
     # Models: the dataset's two decided models (DECISIONS.md Step 1). knn is
     # never a general model here.
     models = [m for m in decided_models(dataset_name, 'general') if m != 'knn']
-    factories = get_model_factories(models, task_type=task_type,
-                                    n_samples=len(labels))
+    fit_size = training_size(dataset_name, folds, len(labels))
+    factories = get_model_factories(models, task_type=task_type, n_samples=fit_size)
+    fit_fields = fit_coverage.checkpoint_fields(dataset_name, models, factories, fit_size)
     models_without_factory = [m for m in models if m not in factories]
     decided = decided_search(dataset_name, 'general')
     decided_imp_methods = list(decided.get('importance_methods') or [])
@@ -799,9 +806,6 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         print(f"  budgets above the {total_dim} features of the general "
               f"representations left out: {too_wide}")
 
-    n_requested = int(config['n_splits'])
-    folds = nested_cv_outer_folds(reps, labels, groups, n_requested, SEED,
-                                  task_type)
     n_outer = len(folds)
     print(f"  {n_reps} reps, models {models}, budgets {budgets} features, "
           f"{n_outer} outer fold(s) (asked {n_requested})")
@@ -813,12 +817,12 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     ck = Checkpoint(
         experiment_sidecar(output_dir, EXPERIMENT_DIR, dataset_name),
         run_identity(EXPERIMENT_DIR, dataset_name, data, config,
-                     result_format=RESULT_FORMAT))
+                     result_format=RESULT_FORMAT, **fit_fields))
 
     per_fold = []
     for k, (tr, va) in enumerate(folds):
-        if ck.done(fold=k):
-            rec = ck.get(fold=k)
+        rec = fit_coverage.saved_fold(ck, 'c18', k, len(tr), fit_fields, budgets)
+        if rec is not None:
             print(f"  fold {k}: finished in an earlier attempt, read back")
         else:
             print(f"\n  --- outer fold {k + 1}/{n_outer}: {len(tr)} training "
@@ -830,6 +834,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                 general_names=general_names, metric_name=metric_name,
                 metric_fn=metric_fn, lower_is_better=lower_is_better,
                 task_type=task_type, decided_imp_methods=decided_imp_methods)
+            if fit_fields:
+                fit_coverage.validate_fold('c18', rec, models, budgets)
             # A fold whose search failed for a model is in the result file but
             # not stored, so the next attempt searches it again.
             if not rec.get('search_failed'):
@@ -837,6 +843,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         per_fold.append(rec)
 
     results = {
+        **fit_fields,
         'result_format': RESULT_FORMAT,
         'selection_scope': 'fold_train_rows',
         'metric': metric_name,

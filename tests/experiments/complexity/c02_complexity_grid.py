@@ -38,6 +38,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 import numpy as np
 from sklearn.decomposition import PCA
 
+from experiments.papers import fit_coverage
+from experiments.papers.model_limits import training_size
 from experiments._shared import (
     load_data, get_config, create_experiment_parser,
     save_experiment_results, convert_numpy,
@@ -446,11 +448,17 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     groups = data['groups']
     augs = data.get('augmentations') or None
 
+    n_requested = int(config['n_splits'])
+    folds = nested_cv_outer_folds(reps, labels, groups, n_requested, SEED,
+                                  task_type)
+    fit_size = training_size(dataset_name, folds, len(labels))
+
     # Models: the dataset's two decided models (DECISIONS.md Step 1). knn is
     # never a general model here.
     models = [m for m in decided_models(dataset_name, 'general') if m != 'knn']
     factories = get_model_factories(models, task_type=task_type,
-                                    n_samples=len(labels))
+                                    n_samples=fit_size)
+    fit_fields = fit_coverage.checkpoint_fields(dataset_name, models, factories, fit_size)
     models_dropped = [{'downstream_model': m,
                        'reason': 'no model factory at this dataset size'}
                       for m in models if m not in factories]
@@ -489,7 +497,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     if 'general_distance' in aug_tiers:
         dist_factories = get_model_factories(
             decided_models(dataset_name, 'general_distance'),
-            task_type=task_type, n_samples=len(labels))
+            task_type=task_type, n_samples=fit_size)
     if aug_skip_reason:
         print(f"  augmentation comparison skipped: {aug_skip_reason}")
     else:
@@ -497,9 +505,6 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     for arm, why in ARMS_NOT_RUN.items():
         print(f"  {arm}: {why}")
 
-    n_requested = int(config['n_splits'])
-    folds = nested_cv_outer_folds(reps, labels, groups, n_requested, SEED,
-                                  task_type)
     n_outer = len(folds)
     print(f"  models {models}; budgets {budgets} features; {len(reps)} "
           f"representations; {n_outer} outer fold(s) (asked {n_requested})")
@@ -507,12 +512,12 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     ck = Checkpoint(
         experiment_sidecar(output_dir, EXPERIMENT_DIR, dataset_name),
         run_identity(EXPERIMENT_DIR, dataset_name, data, config,
-                     result_format=RESULT_FORMAT))
+                     result_format=RESULT_FORMAT, **fit_fields))
 
     per_fold = []
     for k, (tr, va) in enumerate(folds):
-        if ck.done(fold=k):
-            rec = ck.get(fold=k)
+        rec = fit_coverage.saved_fold(ck, 'c02', k, len(tr), fit_fields, budgets)
+        if rec is not None:
             print(f"  fold {k}: finished in an earlier attempt, read back")
         else:
             print(f"\n  --- outer fold {k + 1}/{n_outer}: {len(tr)} training "
@@ -526,6 +531,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                 task_type=task_type, X_concat=X_concat, aug_tiers=aug_tiers,
                 dist_factories=dist_factories,
                 mutations=mutations[va] if mutations is not None else None)
+            if fit_fields:
+                fit_coverage.validate_fold('c02', rec, models, budgets)
             if ('error_search' not in rec and not rec['search_failed_models']
                     and all(block and block['base'] and block['hybrids']
                             and all(entry.get('heldout_score') is not None for entry in
@@ -681,6 +688,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                   f"(min {hd['min']:+.4f}, max {hd['max']:+.4f})")
 
     return {
+        **fit_fields,
         'result_format': RESULT_FORMAT,
         'selection_scope': 'fold_train_rows',
         'metric_name': metric_name,

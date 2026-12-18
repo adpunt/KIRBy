@@ -36,6 +36,8 @@ import numpy as np
 from sklearn.decomposition import PCA
 from sklearn.metrics import r2_score
 
+from experiments.papers import fit_coverage
+from experiments.papers.model_limits import training_size
 from experiments._shared import (
     load_data, get_config, create_experiment_parser,
     save_experiment_results, load_experiment_results, convert_numpy,
@@ -1146,11 +1148,17 @@ def run(data, config, output_dir, dataset_name, sub_analyses=None,
     groups = data.get('groups')
     augs = data.get('augmentations') or None
 
+    # Outer folds: one setting, config['n_splits'] (1 = one held-out split).
+    n_requested = int(config['n_splits'])
+    folds = nested_cv_outer_folds(reps, labels, groups, n_requested, SEED,
+                                  task_type)
+
     # Models: the dataset's two decided models (DECISIONS.md Step 1). knn is
     # never a general model here.
     models = [m for m in decided_models(dataset_name, 'general') if m != 'knn']
-    factories = get_model_factories(models, task_type=task_type,
-                                    n_samples=len(labels))
+    fit_size = training_size(dataset_name, folds, len(labels))
+    factories = get_model_factories(models, task_type=task_type, n_samples=fit_size)
+    fit_fields = fit_coverage.checkpoint_fields(dataset_name, models, factories, fit_size)
     models_dropped = [{'downstream_model': m,
                        'reason': 'no model factory at this dataset size'}
                       for m in models if m not in factories]
@@ -1176,7 +1184,7 @@ def run(data, config, output_dir, dataset_name, sub_analyses=None,
               f"['general']; the full concatenation is every loaded one")
 
     all_subs = sub_analyses or ['anova', 'information', 'effective_rank', 'bias_variance']
-    results = {'result_format': RESULT_FORMAT,
+    results = {**fit_fields, 'result_format': RESULT_FORMAT,
                'selection_scope': 'fold_train_rows',
                'metric_name': metric_name,
                'lower_is_better': bool(lower_is_better),
@@ -1241,10 +1249,6 @@ def run(data, config, output_dir, dataset_name, sub_analyses=None,
     if not fold_subs:
         return results
 
-    # Outer folds: one setting, config['n_splits'] (1 = one held-out split).
-    n_requested = int(config['n_splits'])
-    folds = nested_cv_outer_folds(reps, labels, groups, n_requested, SEED,
-                                  task_type)
     n_outer = len(folds)
     print(f"  models {models}; budgets {budgets} features; {len(reps)} "
           f"representations; {n_outer} outer fold(s) (asked {n_requested}); "
@@ -1256,12 +1260,12 @@ def run(data, config, output_dir, dataset_name, sub_analyses=None,
     ck = Checkpoint(
         experiment_sidecar(output_dir, EXPERIMENT_DIR, dataset_name),
         run_identity(EXPERIMENT_DIR, dataset_name, data, config,
-                     result_format=RESULT_FORMAT, sub_analyses=fold_subs))
+                     result_format=RESULT_FORMAT, sub_analyses=fold_subs, **fit_fields))
 
     per_fold = []
     for k, (tr, va) in enumerate(folds):
-        if ck.done(fold=k):
-            rec = ck.get(fold=k)
+        rec = fit_coverage.saved_fold(ck, 'c09', k, len(tr), fit_fields, budgets)
+        if rec is not None:
             print(f"  fold {k}: finished in an earlier attempt, read back")
         else:
             print(f"\n  --- outer fold {k + 1}/{n_outer}: {len(tr)} training "
@@ -1271,6 +1275,8 @@ def run(data, config, output_dir, dataset_name, sub_analyses=None,
                 dataset_name=dataset_name, n_outer=n_outer,
                 factories=factories, budgets=budgets, task_type=task_type,
                 metric=metric, full_names=full_names, do=fold_subs)
+            if fit_fields:
+                fit_coverage.validate_fold('c09', rec, models, budgets)
             if 'error_search' not in rec:
                 ck.put(convert_numpy(rec), fold=k)
         per_fold.append(rec)

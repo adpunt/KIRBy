@@ -154,6 +154,7 @@ import numpy as np
 from scipy import stats as sp_stats
 from sklearn.decomposition import PCA
 
+from experiments.papers.model_limits import training_size
 from experiments._shared import (
     load_data, get_config, create_experiment_parser,
     save_experiment_results,
@@ -471,11 +472,20 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     labels = data['labels']
     groups = data['groups']
 
+    # ---- Outer folds: the split the per-fold searches are filed under. -----
+    # The count comes from config['n_splits'] only. nested_cv_outer_folds is
+    # the single source of the split, so fold i here is fold i of the search
+    # namespace ocv<n>f<i>s42.
+    n_splits = int(config['n_splits'])
+    folds = list(nested_cv_outer_folds(reps, labels, groups, n_splits, SEED,
+                                       task_type))
+
     # ---- Models: the dataset's two decided models (DECISIONS.md Step 1). ----
     # knn is a model of the distance search only, and c11 runs none.
     decided = [m for m in decided_models(dataset_name, 'general') if m != 'knn']
-    models = get_model_factories(decided, task_type=task_type,
-                                 n_samples=len(labels))
+    models = get_model_factories(
+        decided, task_type=task_type,
+        n_samples=training_size(dataset_name, folds, len(labels)))
     models_dropped = [
         {'downstream_model': m,
          'reason': ('get_model_factories gave no factory (above the model\'s '
@@ -516,13 +526,6 @@ def run(data, config, output_dir, dataset_name, **kwargs):
 
     classes = np.unique(labels) if task_type == 'classification' else None
 
-    # ---- Outer folds: the split the per-fold searches are filed under. -----
-    # The count comes from config['n_splits'] only. nested_cv_outer_folds is
-    # the single source of the split, so fold i here is fold i of the search
-    # namespace ocv<n>f<i>s42.
-    n_splits = int(config['n_splits'])
-    folds = list(nested_cv_outer_folds(reps, labels, groups, n_splits, SEED,
-                                       task_type))
     n_out = len(folds)
     sample_X = next(iter(reps.values()))
 

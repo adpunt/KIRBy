@@ -37,6 +37,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 import numpy as np
 from experiments._shared import make_nearest_neighbors  # honours --distance-metric
+from experiments.papers.model_limits import training_size
 from experiments._shared import (
     load_data, get_config, create_experiment_parser,
     save_experiment_results, convert_numpy,
@@ -320,12 +321,16 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     domain = data.get('domain')
     augmentations = data.get('augmentations')
 
+    folds = nested_cv_outer_folds(reps, labels, groups_arr, n_folds, SEED,
+                                  task_type)
+
     # Models: the dataset's two decided models (DECISIONS.md Step 1), never a
     # fixed list. Until 2026-10-05 c19 fitted rf, lightgbm and xgboost on
     # every dataset.
     models = [m for m in decided_models(dataset_name, 'general') if m != 'knn']
-    factories = get_model_factories(models, task_type=task_type,
-                                    n_samples=len(labels))
+    factories = get_model_factories(
+        models, task_type=task_type,
+        n_samples=training_size(dataset_name, folds, len(labels)))
     models_without_factory = {
         m: 'no model factory on this dataset (size guard or unknown name)'
         for m in models if m not in factories}
@@ -365,8 +370,6 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         print(f"  Multi-class clf detected: dropping {sorted(dropped)} "
               f"(reliability score not well-defined on nominal labels)")
 
-    folds = nested_cv_outer_folds(reps, labels, groups_arr, n_folds, SEED,
-                                  task_type)
     print(f"  {len(folds)} outer fold(s) (n_splits={n_folds}); models "
           f"{models}; {len(reps)} representations")
     print(f"  Conditions: {conditions}")

@@ -290,6 +290,21 @@ def _run_single_config(reps, labels, groups, model_name, evaluators,
     # score on the fold's training rows (the winner's mean over the inner
     # folds), and its score on the held-out rows. Added 2026-10-05.
     inner = list(getattr(ncv, 'inner_searches', None) or [])
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        if (set(ncv.by_model) != {model_name} or ncv.metric_name != metric_name
+                or len(inner) != len(_per_fold) or ncv.n_outer_folds != len(inner)):
+            raise ValueError(f'c23 {model_name} {condition} returned the wrong model, metric or folds')
+        for f, search in enumerate(inner):
+            if search is None or set(search.best_by_model or {}) != {model_name}:
+                raise ValueError(f'c23 {model_name} {condition} fold {f} has no matching search')
+            if search.config_failures:
+                raise ValueError(f'c23 {model_name} {condition} fold {f} failed: '
+                                 f'{search.config_failures[0]}')
+            winner = search.best_by_model[model_name]
+            if (winner.get('model') != model_name or any(
+                    winner.get(k) != _per_fold[f][k]
+                    for k in ('budget', 'internal_evaluator', 'allocation_method', 'importance_method'))):
+                raise ValueError(f'c23 {model_name} {condition} fold {f} rebuilt a different winner')
     per_fold = []
     for f, rec in enumerate(_per_fold):
         srch = inner[f] if f < len(inner) else None
@@ -481,7 +496,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
              if n_outer_folds == 1 else ""))
 
     # Models (2026-10-05): the dataset's two decided models. knn is never a
-    # downstream model here. A decided model with no MATCH_TABLE row (gp) has
+    # downstream model here. A decided model with no MATCH_TABLE row has
     # no near or far evaluator written down, so it is not run and is listed.
     decided = [m for m in decided_models(dataset_name, 'general') if m != 'knn']
     run_models = [m for m in decided if m in MATCH_TABLE]
@@ -493,10 +508,10 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     for m in models_not_run:
         print(f"  NOT RUN {m['model']}: {m['reason']}")
 
-    decided_budgets = list(decided_search(dataset_name, 'general')['budgets'])
+    grid = decided_search(dataset_name, 'general')
+    decided_budgets = list(grid['budgets'])
     # Condition E's evaluator set: the dataset's decided internal evaluators.
-    e_evaluators = list(decided_search(dataset_name, 'general')
-                        ['internal_evaluators'])
+    e_evaluators = list(grid['internal_evaluators'])
     budgets = _c23_budgets(decided_budgets)
     conditions = _c23_conditions()
     print(f"  Budgets: {budgets} features"
@@ -508,7 +523,14 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     sign = -1 if lower_is_better else 1
 
     from experiments.papers import reduced_nested
-    reduction = reduced_nested.apply(decided_search(dataset_name, 'general'), dataset_name, 'c23')
+    reduction = reduced_nested.apply(grid, dataset_name, 'c23')
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    if papers:
+        from experiments.papers import evaluator_results
+        folds = first_outer_folds(range(n_outer_folds), 'c23', dataset_name)
+        if (not reduction or not run_models or models_not_run
+                or budgets != decided_budgets or conditions != set('ABCDE')):
+            raise ValueError(f'c23 {dataset_name} requires the prepared search and all assigned conditions')
     # One unit per model and condition, written as each finishes.
     ck = Checkpoint(
         experiment_sidecar(output_dir, EXPERIMENT_DIR, dataset_name),
@@ -516,11 +538,23 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                      result_version=RESULT_VERSION, **reduction))
 
     def _arm(model_name, cond_name, evaluators, suffix):
-        if ck.done(model=model_name, condition=cond_name):
-            print(f"    {cond_name} {model_name}: finished in an earlier "
-                  f"attempt, read back")
-            r = ck.get(model=model_name, condition=cond_name)
-        else:
+        key = dict(model=model_name, condition=cond_name)
+        saved = ck.done(**key)
+        if saved:
+            try:
+                r = ck.get(**key)
+                if papers:
+                    evaluator_results.validate_arm(
+                        r, model_name, cond_name, evaluators, folds, grid, lower_is_better)
+            except (ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
+                if not papers:
+                    raise
+                print(f"    {cond_name} {model_name}: repeating incomplete result ({exc})")
+                saved = False
+            else:
+                print(f"    {cond_name} {model_name}: finished in an earlier "
+                      f"attempt, read back")
+        if not saved:
             print(f"    {cond_name} {model_name} (eval={','.join(evaluators)})"
                   f"...", flush=True)
             r = _run_single_config(
@@ -528,7 +562,11 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                 task_type, dataset_name=dataset_name, budgets=budgets,
                 n_outer_folds=n_outer_folds, condition_suffix=suffix,
                 condition=cond_name)
-            ck.put(r, model=model_name, condition=cond_name)
+            if papers:
+                evaluator_results.validate_arm(
+                    r, model_name, cond_name, evaluators, folds, grid, lower_is_better)
+            if not ck.put(r, **key) and papers:
+                raise OSError(f'c23 could not save {model_name} {cond_name} to {ck.path}')
         if 'error' in r:
             print(f"    {cond_name} {model_name}: no result ({r['error']})")
             return None
@@ -696,7 +734,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     if failures:
         print(f"\n  arms with no result: {failures}")
 
-    return convert_numpy({
+    summary = convert_numpy({
         **reduction,
         'metric': metric_name,
         'lower_is_better': lower_is_better,
@@ -731,6 +769,9 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                      if s for pf in (s.get('per_fold') or [])],
         'results': results,
     })
+    if papers:
+        evaluator_results.validate(summary, dataset_name, folds)
+    return summary
 
 
 if __name__ == '__main__':

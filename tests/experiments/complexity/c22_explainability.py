@@ -57,6 +57,8 @@ import zlib
 
 import numpy as np
 
+from experiments.papers import fit_coverage
+from experiments.papers.model_limits import training_size
 from experiments._shared import (
     load_data, get_config, create_experiment_parser,
     save_experiment_results, convert_numpy,
@@ -428,11 +430,16 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     metric_name, metric_fn, lower_is_better = get_domain_metric(data)
     print(f"  Metric: {metric_name} (lower_is_better={lower_is_better})")
 
+    n_requested = int(config['n_splits'])
+    folds = nested_cv_outer_folds(reps, labels, groups, n_requested, SEED,
+                                  task_type)
+
     # Models: the dataset's two decided models (DECISIONS.md Step 1). knn is
     # never a general model here. Was rf and xgboost on every dataset.
     models = [m for m in decided_models(dataset_name, 'general') if m != 'knn']
-    factories = get_model_factories(models, task_type=task_type,
-                                    n_samples=len(labels))
+    fit_size = training_size(dataset_name, folds, len(labels))
+    factories = get_model_factories(models, task_type=task_type, n_samples=fit_size)
+    fit_fields = fit_coverage.checkpoint_fields(dataset_name, models, factories, fit_size)
     models_without_factory = [m for m in models if m not in factories]
     models = [m for m in models if m in factories]
     if not models:
@@ -450,9 +457,6 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         print(f"  representations outside DATASET_REPS['{dataset_name}']"
               f"['general']: {extra}")
 
-    n_requested = int(config['n_splits'])
-    folds = nested_cv_outer_folds(reps, labels, groups, n_requested, SEED,
-                                  task_type)
     n_outer = len(folds)
     print(f"  {len(reps)} representations, models {models}, {n_outer} outer "
           f"fold(s) (asked {n_requested})")
@@ -462,12 +466,12 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     ck = Checkpoint(
         experiment_sidecar(output_dir, EXPERIMENT_DIR, dataset_name),
         run_identity(EXPERIMENT_DIR, dataset_name, data, config,
-                     result_format=RESULT_FORMAT))
+                     result_format=RESULT_FORMAT, **fit_fields))
 
     per_fold = []
     for k, (tr, va) in enumerate(folds):
-        if ck.done(fold=k):
-            rec = ck.get(fold=k)
+        rec = fit_coverage.saved_fold(ck, 'c22', k, len(tr), fit_fields)
+        if rec is not None:
             print(f"  fold {k}: finished in an earlier attempt, read back")
         else:
             print(f"\n  --- outer fold {k + 1}/{n_outer}: {len(tr)} training "
@@ -479,6 +483,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                 general_names=general_names, task_type=task_type,
                 metric_name=metric_name, metric_fn=metric_fn,
                 lower_is_better=lower_is_better))
+            if fit_fields:
+                fit_coverage.validate_fold('c22', rec, models)
             # A fold whose search failed for a model is in the result file but
             # not stored, so the next attempt searches it again.
             if not rec.get('search_failed'):
@@ -508,6 +514,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                       f"{metric_name}")
 
     return convert_numpy({
+        **fit_fields,
         'result_format': RESULT_FORMAT,
         'selection_scope': 'fold_train_rows',
         'selection_rule': ('per outer fold, per decided model: 2 best base '

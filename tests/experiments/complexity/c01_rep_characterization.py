@@ -26,6 +26,7 @@ from sklearn.decomposition import PCA
 
 from kirby.scaling import FeatureScaler
 from kirby.find_best_hybrid import nested_cv_outer_folds
+from experiments.papers.model_limits import training_size
 from experiments._shared import (
     load_data, get_config, create_experiment_parser,
     save_experiment_results, convert_numpy,
@@ -113,10 +114,6 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     if list(config.get('models') or []) != models_decided:
         print(f"  c01 fits the decided models {models_decided}, not "
               f"config['models'] {config.get('models')}")
-    models = get_model_factories(models_decided,
-                                 task_type=data['task_type'],
-                                 n_samples=len(data['labels']))
-    models_skipped = [m for m in models_decided if m not in models]
     labels = data['labels']
     groups = data['groups']
     metric_name, metric_fn, lower_is_better = get_domain_metric(data)
@@ -151,6 +148,10 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     folds = nested_cv_outer_folds(reps, labels, groups, n_folds_requested,
                                   OUTER_SEED, data['task_type'])
     n_folds_used = len(folds)
+    models = get_model_factories(
+        models_decided, task_type=data['task_type'],
+        n_samples=training_size(dataset_name, folds, len(labels)))
+    models_skipped = [m for m in models_decided if m not in models]
     print(f"  Outer folds: {n_folds_used} (asked for {n_folds_requested}); "
           f"models {list(models)}; {len(reps)} representations")
 
