@@ -53,6 +53,72 @@ def _unit(current, name):
     return current.stage_of(current.row(name), 'reps')['units']['reps']
 
 
+@pytest.mark.parametrize('device', ['cpu', 'gpu'])
+def test_named_submissions_cannot_pass_between_queue_listing_and_claim(
+        allocation, monkeypatch, device):
+    import fcntl
+
+    current, args, calls, _ = allocation('logd')
+    monkeypatch.setattr(resources, 'allocation', lambda env: device)
+    observed = []
+
+    def check(point):
+        with (current.root / 'view_claims.lock').open('a+b') as stream:
+            try:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                observed.append((point, 'held'))
+            else:
+                observed.append((point, 'free'))
+
+    def listing(force=False):
+        if force:
+            check('listing')
+        return {'arc': {'101'}, 'htc': set()}
+
+    claim = ledger.PapersLedger.claim
+
+    def under_lock(self, *args):
+        check('claim')
+        return claim(self, *args)
+
+    monkeypatch.setattr(base, 'refresh_live_jobs', listing)
+    monkeypatch.setattr(ledger.PapersLedger, 'claim', under_lock)
+    monkeypatch.setattr(resources, 'check_view_dependencies', lambda *a: check('load'))
+    assert worker.main([*args, '--max-units', '1']) == 0
+    assert calls == [('logd', 'reps', 'reps')]
+    assert observed == [('listing', 'held'), ('claim', 'held'), ('load', 'free')]
+
+
+def test_stalled_submission_leaves_searches_available_and_wait_bounded(allocation, monkeypatch):
+    from types import SimpleNamespace
+
+    current, args, calls, _ = allocation('logd', 'caco2')
+    current.load()
+    current.worker_device = 'cpu'
+    clock = [0.]
+    monkeypatch.setattr(resources, 'time', SimpleNamespace(
+        monotonic=lambda: clock[0], sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds)))
+    with resources.view_reservations(current.root, submitting=True) as acquired:
+        assert acquired
+        with resources.view_claim_window(current, 'reps'):
+            assert not current.work_stage(current.row('logd'), 64, 'reps')[1]
+            assert clock[0] == base.LIVE_TTL_S
+        settings = current.settings()
+        settings['open']['search_pruned'] = True
+        path = current.root / ledger.SETTINGS_NAME
+        new = path.with_suffix('.new')
+        new.write_text(json.dumps(settings))
+        new.replace(path)
+        with resources.view_claim_window(current, None):
+            assert not current.work_stage(current.row('logd'), 64, 'reps')[1]
+            assert resources.worker_allows(current, current.row('logd'), 'search_pruned', settings, set())
+            assert clock[0] == base.LIVE_TTL_S
+    with resources.view_claim_window(current, None):
+        assert current.work_stage(current.row('logd'), 64, 'reps')[1] == ['reps']
+    assert _unit(current, 'logd')['attempts'] == 0
+
+
 @pytest.mark.parametrize('task', ['buchwald_hartwig', 'ginkgo_hic'])
 @pytest.mark.parametrize('device', ['cpu', 'gpu'])
 def test_failing_control_leaves_attempts_available_and_other_work_runs(

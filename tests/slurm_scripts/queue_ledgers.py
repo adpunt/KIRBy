@@ -55,13 +55,19 @@ START_RE = re.compile(r'to start at (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})')
 FULL_CHECK_UNIT = re.compile(r'full__([a-zA-Z0-9_]+)__f(\d+)')
 
 
-def run(cmd, *, env=None):
+def run(cmd, *, env=None, timeout=None):
     if cmd[0] == 'sbatch':
         # An inherited hold, account or constraint changes the queue estimate.
         source = os.environ if env is None else env
         env = {k: v for k, v in source.items() if not k.startswith('SBATCH_')}
+    probe_only = cmd[0] in ('squeue', 'sinfo') or (cmd[0] == 'sbatch' and '--test-only' in cmd)
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        r = subprocess.run(cmd, capture_output=True, text=True, env=env,
+                           timeout=30 if probe_only else timeout)
+    except subprocess.TimeoutExpired:
+        if not probe_only:
+            raise
+        return 1, f'{cmd[0]} gave no reply within 30 seconds'
     except OSError as exc:
         return 1, str(exc)
     return r.returncode, (r.stdout + r.stderr).strip()
@@ -398,9 +404,12 @@ def papers_available(root, *, view_snapshot=False):
                 eligible.append((row, step, key))
     builds = [row['dataset'] for row, step, _ in eligible if step['name'] == 'reps']
     if builds:
-        from experiments.papers.resources import view_candidates
-        queued = {job['name'] for job in my_jobs(strict=True)}
-        builds = view_candidates(current, settings, builds, queued)
+        from experiments.papers.resources import view_candidates, view_files_ready
+        jobs = my_jobs(strict=True)
+        queued = {job['name'] for job in jobs}
+        live = {(job['cluster'], job['id'].split('_', 1)[0]) for job in jobs if 'id' in job}
+        checked = [task for task in builds if view_files_ready(settings, task)]
+        builds = view_candidates(current, settings, checked, queued, live_jobs=live)
     ready, retries = [], 0
     for row, step, key in eligible:
         if step['name'] == 'reps' and row['dataset'] not in builds:

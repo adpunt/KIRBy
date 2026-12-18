@@ -134,8 +134,18 @@ The server needs its own count.
 
 Generic workers need the view reservations from both clusters before claiming a build.
 If one listing is missing, the worker can still take eligible searches.
-Submit named builds before starting generic workers.
-An overlapping submission can leave a named job with no work when another worker has already taken the unit.
+The generic queue previously counted a damaged build in 5 checks where the named job check excluded the build.
+Both requests now check the same view files.
+A live claim reserves a build during the dependency checks, before the attempt starts.
+The job ID and cluster must both match.
+The first view submission and the generic worker share a separate lock in the new run.
+Start estimates leave the lock free.
+The submission checks the task list again under the lock before sending any jobs.
+Workers can still take searches during a submission.
+Workers restricted to builds wait up to 20 seconds for a submission.
+An unanswered request for a named job stops the batch after 30 seconds.
+Check the named job in both queues before retrying an unconfirmed submission.
+The local checks passed 74 cases for workers and view requests and 43 cases with simulated Slurm replies.
 The [queue check and worker](tests/experiments/papers/job_status.py) both require a matching Slurm timeout before retrying a unit still marked running.
 The worker checks the job, start time, heartbeat and attempt again under the ledger lock.
 An out-of-memory job needs a log check before another request.
@@ -224,6 +234,17 @@ The SMILES, labels, groups and fold 0 split also matched.
 A fresh worker verified the 13 linked views in 73 seconds and loaded LogD in 59.8 seconds for the fast search.
 The fold 0 input files were identical before and after the change.
 The time saved on ARC is unmeasured.
+
+The local fast search and both local searches with exclusions produced identical `mhg_gnn` scores on all 5 inner folds.
+Both models used 1,024 features.
+DNN averaged 0.4846 RMSE and SVM averaged 0.5133 RMSE.
+The earlier ARC check reported 0.475 RMSE and 0.507 RMSE respectively.
+All scores are debug output.
+The cause of the difference remains unverified pending the saved ARC sample, group, label and view hashes.
+The local check with all searches open held the search with exclusions behind the standard searches.
+An isolated run with only the search with exclusions open verified 13 views in 68 seconds.
+The search loaded 9 general views and 3 augmentation views in 56.7 seconds.
+The 160-second limit ended the check during baseline fitting.
 
 The [pruned search](src/kirby/find_best_hybrid.py) records each set of configurations selected for all inner folds before reading saved scores.
 The [audit](tests/experiments/papers/audit.py) checks every selected configuration, blueprint, metric and inner score against the corresponding record.

@@ -1,9 +1,10 @@
 """First Papers view builds, one pending prediction task per Slurm job."""
+from contextlib import nullcontext
 from datetime import datetime
-import fcntl
 import os
 from pathlib import Path
 import shlex
+import subprocess
 import sys
 
 
@@ -66,12 +67,8 @@ def _snapshot(queue, root, *, gpu=False, only_task=None):
                      root / 'logs' / f'{task}__reps__reps.log'):
             _private(path)
         # Named workers repeat this check for their own task on allocation.
-        if only_task is None:
-            try:
-                resources.check_view_files(settings, task)
-            except (OSError, ValueError) as exc:
-                print(f'{task} | view check required | {exc}', flush=True)
-                continue
+        if only_task is None and not resources.view_files_ready(settings, task):
+            continue
         pending[task] = views.first_build_request(root, settings, task)
     if settings != current.settings():
         raise ValueError('Settings changed during the check')
@@ -113,7 +110,7 @@ def report(queue, root, jobs):
     print('An earlier view can still require a private rebuild after the order and value checks.')
 
 
-def _check_and_submit(queue, args):
+def _checked_commands(queue, args):
     root = args.run
     worker = queue.REPO / 'tests/slurm_scripts/papers_worker.sh'
     if not worker.is_file() or not (queue.REPO / 'setup.sh').is_file():
@@ -146,27 +143,35 @@ def _check_and_submit(queue, args):
         print(f'{task} | {name} | {args.cluster} {best["partition"]} | '
               f'{args.time} wall | estimated start {start}')
         commands.append((['sbatch', '--parsable', *flags], job_env, task))
-    if tasks != _requests(queue, root, args.n, gpu=args.gpu):
-        raise ValueError('Pending tasks changed while checking start times')
-    return commands
+    return tasks, commands
 
 
 def submit(args, queue):
-    # Serialize repeated commands for one run. Never hold the worker lock
-    # while asking Slurm about start times.
+    # Probes can take a long time. Workers can claim work until the final
+    # comparison of the requested tasks, after all probes have finished.
     sent = 0
     try:
-        with (args.run / 'RUN_SETTINGS.json').open('rb' if args.dry_run else 'r+b') as stream:
-            mode = fcntl.LOCK_SH if args.dry_run else fcntl.LOCK_EX
-            fcntl.flock(stream, mode | fcntl.LOCK_NB)
-            commands = _check_and_submit(queue, args)
+        tasks, commands = _checked_commands(queue, args)
+        from experiments.papers.resources import view_reservations
+        lock = nullcontext(True) if args.dry_run else view_reservations(args.run, submitting=True)
+        with lock as acquired:
+            if not acquired:
+                raise ValueError('Another worker or submission is checking the view builds. '
+                                 'Check the queue again.')
+            if tasks != _requests(queue, args.run, args.n, gpu=args.gpu):
+                raise ValueError('Pending tasks changed while checking start times')
             if args.dry_run:
                 for cmd, _, _ in commands:
                     print(shlex.join(cmd))
                 print('Preview only. Nothing submitted.')
                 return
             for index, (cmd, env, task) in enumerate(commands):
-                rc, said = queue.run(cmd, env=env)
+                try:
+                    rc, said = queue.run(cmd, env=env, timeout=30)
+                except (subprocess.TimeoutExpired, KeyboardInterrupt):
+                    noun = 'job' if sent == 1 else 'jobs'
+                    sys.exit(f'Slurm confirmed {sent} {noun}. Unconfirmed submission for {task} '
+                             f'({job_name(args.run, task)}). Check both queues before retrying.')
                 if rc:
                     sys.exit(f'After {index} submissions Slurm rejected {task}. {said}')
                 sent += 1

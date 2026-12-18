@@ -1,7 +1,9 @@
 """Choose Papers work from the actual allocation. No model or grid changes."""
+from contextlib import contextmanager
 import hashlib
 import os
 from pathlib import Path
+import time
 
 
 # The builders for these views explicitly select CUDA when available. Do not
@@ -73,9 +75,14 @@ def _building(current, task, *, worker=False, retry=False):
     return bool(claim and (not worker or job_alive(claim['job'], claim.get('heartbeat'))))
 
 
-def view_candidates(current, settings, ready_tasks, queued):
+def view_candidates(current, settings, ready_tasks, queued, *, live_jobs=()):
     """Reserve one builder per incomplete folder, keeping each task's own check."""
     ready = set(ready_tasks)
+    # A worker checking dependencies has a claim but no running unit yet.
+    for task in ready_tasks:
+        claim = current.row(task).get('claim')
+        if claim and tuple(claim['job'].split(':', 2)[:2]) in live_jobs:
+            ready.discard(task)
     allowed = set()
     for folder, tasks in _view_groups(current).items():
         if ready.isdisjoint(tasks):
@@ -133,6 +140,66 @@ def check_view_files(settings, task):
     except (EOFError, OverflowError, RecursionError) as exc:
         raise ValueError(f'Unreadable representation record for {task}. {exc}') from exc
     return missing, linked
+
+
+def view_files_ready(settings, task):
+    """Apply the same file checks to named and general worker requests."""
+    try:
+        check_view_files(settings, task)
+    except (OSError, ValueError) as exc:
+        print(f'{task} | view check required | {exc}', flush=True)
+        return False
+    return True
+
+
+@contextmanager
+def view_reservations(root, *, submitting=False, wait=0):
+    """Keep the lock independent of replaced settings and ledger files."""
+    import fcntl
+
+    path = Path(root) / 'view_claims.lock'
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'r+b') as stream:
+        if os.fstat(fd).st_nlink != 1:
+            raise ValueError(f'Expected a private view lock at {path}')
+        mode = fcntl.LOCK_EX if submitting else fcntl.LOCK_SH
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(stream, mode | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    yield False
+                    return
+                time.sleep(min(0.5, left))
+        yield True
+
+
+@contextmanager
+def view_claim_window(current, step):
+    """Protect the listing through the claim, including tasks added by extend."""
+    from experiments.orchestrate.ledger import LIVE_TTL_S
+
+    if not current.worker_device or step not in (None, 'reps') or os.environ.get('KIRBY_VIEW_REQUEST'):
+        yield
+        return
+    settings = current.settings()
+    if settings.get('worker_smoke') or settings.get('paper3_smoke'):
+        yield
+        return
+    # Only dedicated builders wait for a submission, at most one queue
+    # listing lifetime. Other workers can take eligible searches immediately.
+    wait = LIVE_TTL_S if step == 'reps' or not any(settings['open'].values()) else 0
+    with view_reservations(current.root, wait=wait) as acquired:
+        current.view_submission_busy = not acquired
+        try:
+            if not acquired:
+                print('Named view submission in progress. Checking other work.', flush=True)
+            yield
+        finally:
+            current.view_submission_busy = False
 
 
 def check_view_dependencies(root, settings, task):
@@ -195,6 +262,8 @@ def worker_allows(ledger, row, step, settings, occupied):
     """Called by the worker under the lock. Audits can still inspect every step."""
     if step != 'reps':
         return ledger.worker_device != 'gpu'
+    if getattr(ledger, 'view_submission_busy', False):
+        return False
     task = row['dataset']
     targeted = bool(os.environ.get('KIRBY_VIEW_REQUEST'))
     # A missing cluster may hold this task's named job. Isolated runs
@@ -205,8 +274,14 @@ def worker_allows(ledger, row, step, settings, occupied):
     if occupied and not targeted and view_job_name(ledger.root, task) in occupied:
         return False
     if row['kind'] == 'dataset':
+        from experiments.orchestrate.ledger import job_alive, this_job
         from experiments.papers.representation_cache import folder_name
 
+        # One build has a single unit. The first worker may still be
+        # checking dependencies before recording the start of the unit.
+        claim = row.get('claim')
+        if claim and claim['job'] != this_job() and job_alive(claim['job'], claim.get('heartbeat')):
+            return False
         folder = folder_name(task)
         tasks = _view_groups(ledger)[folder]
         if len(tasks) > 1 and not _checks_only(settings, folder, tasks):

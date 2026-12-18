@@ -456,6 +456,8 @@ def test_damaged_view_stops_only_its_build_before_submission_and_on_allocation(
     out = capsys.readouterr().out
     assert f'{task} | view check required' in out and '1 available on ARC CPU' in out
     assert [t for t, key in papers_views._requests(queue_ledgers, root, 1)] == ['caco2']
+    assert queue_ledgers.papers_available(root) == ([0], 0)
+    assert f'{task} | view check required' in capsys.readouterr().out
     with pytest.raises(ValueError, match='view|order'):
         papers_views.check_on_allocation(papers_views.worker_args(root, task), queue_ledgers, request)
     with pytest.raises(ValueError, match='view|order'):

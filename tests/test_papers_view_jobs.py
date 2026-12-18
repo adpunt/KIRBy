@@ -65,11 +65,96 @@ def job_name(line):
     return re.search(r'--job-name=(kpv_[0-9a-f]{12})(?: |$)', line)[1]
 
 
+def test_worker_claims_are_blocked_only_for_final_check_and_submission(root, monkeypatch):
+    import fcntl
+    from types import SimpleNamespace
+    from slurm_scripts import papers_views, queue_ledgers
+
+    observed = []
+
+    def check(point):
+        with (root / 'view_claims.lock').open('a+b') as stream:
+            try:
+                fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                observed.append((point, 'held'))
+            else:
+                observed.append((point, 'free'))
+
+    def jobs(*, strict):
+        assert strict
+        check('jobs')
+        return []
+
+    def fake_submit(command, **kwargs):
+        assert command[0] == 'sbatch'
+        check(command[1])
+        return 0, 'Job 81 to start at 2026-12-18T00:00:01'
+
+    monkeypatch.setattr(queue_ledgers, 'my_jobs', jobs)
+    monkeypatch.setattr(queue_ledgers, 'run', fake_submit)
+    monkeypatch.setattr(queue_ledgers, 'probe', lambda **kw: [])
+    monkeypatch.setattr(queue_ledgers, 'choose', lambda _: {'arc': {'partition': 'short'}})
+    options = SimpleNamespace(run=root, n=1, gpu=False, cluster='arc', time='00:59:00', dry_run=False)
+    before = snapshot(root)
+    papers_views.submit(options, queue_ledgers)
+    assert snapshot(root) == before
+    assert observed == [('jobs', 'free'), ('--test-only', 'free'),
+                        ('jobs', 'held'), ('--parsable', 'held')]
+
+
+@pytest.mark.parametrize('cluster,expected', [('arc', 1), ('htc', 2)])
+def test_generic_count_respects_the_cluster_of_a_live_claim(root, monkeypatch, cluster, expected):
+    from slurm_scripts import queue_ledgers
+
+    current = ledger.PapersLedger(root)
+    with current.locked():
+        current.row('logd')['claim'] = {'job': 'arc:101:node:17'}
+    monkeypatch.setattr(queue_ledgers, 'run', lambda *a, **kw: pytest.fail('Unexpected Slurm call'))
+    monkeypatch.setattr(queue_ledgers, 'my_jobs', lambda strict: [
+        dict(name='kp', cluster=cluster, id='101', state='R')])
+    assert queue_ledgers.papers_available(root) == ([0] * expected, 0)
+
+
+def test_slow_scheduler_cannot_hide_an_unconfirmed_submission(root, monkeypatch, capsys):
+    import subprocess
+    from types import SimpleNamespace
+    from experiments.papers.resources import view_reservations
+    from slurm_scripts import papers_views, queue_ledgers
+
+    def stall(cmd, *, timeout, **kwargs):
+        assert timeout == 30
+        raise subprocess.TimeoutExpired(cmd, timeout)
+
+    monkeypatch.setattr(queue_ledgers.subprocess, 'run', stall)
+    for command in (['squeue'], ['sinfo'], ['sbatch', '--test-only']):
+        rc, reply = queue_ledgers.run(command)
+        assert rc and '30 seconds' in reply
+    options = SimpleNamespace(run=root, n=2, gpu=False, dry_run=False)
+    tasks = [('logd', 'a'), ('caco2', 'b')]
+    commands = [(['sbatch', '--parsable', task], {}, task) for task, _ in tasks]
+    monkeypatch.setattr(papers_views, '_checked_commands', lambda *args: (tasks, commands))
+    monkeypatch.setattr(papers_views, '_requests', lambda *args, **kwargs: tasks)
+
+    def slow_second_job(cmd, **kwargs):
+        if cmd[-1] == 'logd':
+            return SimpleNamespace(returncode=0, stdout='101;arc', stderr='')
+        return stall(cmd, **kwargs)
+
+    monkeypatch.setattr(queue_ledgers.subprocess, 'run', slow_second_job)
+    with pytest.raises(SystemExit, match='Slurm confirmed 1 job.*Unconfirmed submission for caco2'):
+        papers_views.submit(options, queue_ledgers)
+    assert 'Submitted 101;arc' in capsys.readouterr().out
+    with view_reservations(root) as acquired:
+        assert acquired
+
+
 def test_each_view_job_checks_one_named_task_before_any_submission(tmp_path, root):
     before = snapshot(root)
     _, preview = fake(tmp_path, *args(root), '--dry-run')
     assert not submitted(preview)
     assert snapshot(root) == before
+    assert not (root / 'view_claims.lock').exists()
     _, calls = fake(tmp_path, *args(root))
     jobs = submitted(calls)
     assert len(jobs) == 2 and len(set(map(job_name, jobs))) == 2

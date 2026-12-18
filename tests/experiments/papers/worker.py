@@ -406,7 +406,7 @@ def main(argv=None):
     L = PapersLedger(root)
     L.unit_timeout = a.unit_timeout
     if not a.dry_run:
-        from experiments.papers.resources import start_worker
+        from experiments.papers.resources import start_worker, view_claim_window
         try:
             start_worker(L, os.environ)
         except (ValueError, ImportError, RuntimeError) as exc:
@@ -482,16 +482,17 @@ def main(argv=None):
         L.load()
         if not a.no_sync:
             found = L.scan_disk()
-        listed = L_mod.refresh_live_jobs(force=True)
-        L.check_ended_workers(listed)
-        if not a.stage or a.stage == P.PRETRAINING_STEP:
-            from experiments.papers.pretraining_ready import prepare
-            prepare(L, dataset=a.dataset)
-        L.set_remaining_wall(exp_worker.remaining_wall_s())
-        with exp_worker.locked_patiently(L):
-            if found:
-                L.apply_scan(found)
-            row_name = L.claim(job, host, a.dataset, mem_gb, a.stage, a.unit)
+        with view_claim_window(L, a.stage):
+            listed = L_mod.refresh_live_jobs(force=True)
+            L.check_ended_workers(listed)
+            if not a.stage or a.stage == P.PRETRAINING_STEP:
+                from experiments.papers.pretraining_ready import prepare
+                prepare(L, dataset=a.dataset)
+            L.set_remaining_wall(exp_worker.remaining_wall_s())
+            with exp_worker.locked_patiently(L):
+                if found:
+                    L.apply_scan(found)
+                row_name = L.claim(job, host, a.dataset, mem_gb, a.stage, a.unit)
         if row_name is None:
             print('no dataset with runnable work for this job (the rest is held or done); done', flush=True)
             break

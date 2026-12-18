@@ -48,9 +48,29 @@ def run(tmp_path, monkeypatch):
     return current
 
 
-def test_only_missing_cuda_views_qualify_and_recheck_before_start(run):
+@pytest.mark.parametrize('device', ['cpu', 'gpu'])
+def test_other_worker_cannot_join_a_claim_before_view_dependencies_finish(
+        run, monkeypatch, device):
+    monkeypatch.setattr(base, 'job_alive', lambda job, *a: job == 'arc:1')
+    monkeypatch.setattr(base, 'this_job', lambda: 'arc:1')
+    run.worker_device = 'cpu'
+    with run.locked():
+        assert run.claim('arc:1', 'host', 'logd', 64, 'reps') == 'logd'
+        assert run.work_stage(run.row('logd'), 64, 'reps')[1] == ['reps']
+    run.worker_device = device
+    monkeypatch.setattr(base, 'this_job', lambda: 'htc:2')
+    with run.locked():
+        assert run.claim('htc:2', 'host', 'logd', 64, 'reps') is None
+        assert run.claim('htc:2', 'host', mem_gb=64, stage_name='reps') == 'caco2'
+        assert run.row('logd')['claim']['job'] == 'arc:1'
+        assert run.stage_of(run.row('logd'), 'reps')['units']['reps']['attempts'] == 0
+
+
+def test_only_missing_cuda_views_qualify_and_recheck_before_start(run, monkeypatch):
     from _papers_search_fixture import write_views
 
+    monkeypatch.setattr(base, 'job_alive', lambda job, *a: job == 'htc:5')
+    monkeypatch.setattr(base, 'this_job', lambda: 'htc:5')
     run.worker_device = 'gpu'
     task = 'logd'
     settings = run.settings()
