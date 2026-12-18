@@ -8,7 +8,7 @@ from pathlib import Path
 # assume an external library uses a GPU because a dependency imports torch.
 CUDA_VIEWS = frozenset("""
     grover molformer chembert chemberta selformer graphmvp molclr
-    reactant_grover reactiont5
+    reactant_grover reactiont5 cgr_morgan rxnfp
     nt_v2_250m nt_v2_500m mistral_dna grover_dna hyenadna dnabert2
     ablang2 igt5 esmc esmc_cdr esm3 esm3_cdr saprot saprot_cdr
     esm2 esm2_early esm2_concat esm2_layer24 esm2_midlayers esm2_per_cdr

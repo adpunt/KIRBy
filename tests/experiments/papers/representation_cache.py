@@ -13,6 +13,13 @@ COMPONENT_VIEWS = frozenset(('onehot_components', 'component_descriptors', 'liga
 # A sample order or a successful read cannot distinguish the two.
 DNABERT2_ENCODER = hashlib.sha256(
     b'zhihan1996/DNABERT-2-117M|verified native encoder|masked mean|v1').hexdigest()
+# Unmapped reactions can also produce nonempty binary vectors. Earlier
+# arrays lack evidence of a successful atom mapping for each reaction.
+PRIVATE_BUILDERS = {
+    'dnabert2': DNABERT2_ENCODER,
+    'cgr_morgan': hashlib.sha256(
+        b'RXNMapper|shared atom map for every reaction|chython|CGR Morgan|v1').hexdigest(),
+}
 
 
 def _write_record(path, contents):
@@ -40,8 +47,7 @@ def component_identity(components, count):
 
 def check_view_inputs(path, signature, *, publishing=False):
     """Bind a private view to extra inputs missing from the folder's order record."""
-    if path.stem == 'dnabert2':
-        signature = DNABERT2_ENCODER
+    signature = PRIVATE_BUILDERS.get(path.stem, signature)
     if signature is None:
         return
     if (not re.fullmatch('[0-9a-f]{64}', signature) or path.is_symlink()
@@ -86,9 +92,100 @@ def _source_record(path):
     return [str(path.absolute()), *stamp[1:]] if stamp else None
 
 
+def _check_contents(path, values, count):
+    """Only inspect values during a build or a worker load, outside the ledger lock."""
+    if path.stem == 'cgr_morgan':
+        from experiments.papers.check_reaction import check_fingerprints
+        check_fingerprints(values, count)
+    elif path.stem == 'rxnfp':
+        from experiments.papers.check_reaction import check_rxnfp
+        check_rxnfp(values, count)
+
+
+def private_build_record(path, temporary, values, identity, extra_inputs):
+    """Prepare the record before taking the folder lock. Rename changes ctime."""
+    from experiments.papers.search_inputs import digest
+
+    _check_contents(path, values, identity['n_rows'])
+    return json.dumps(dict(
+        folder=path.parent.name, view=path.name, order=[identity['n_rows'], identity['sha1']],
+        file=list(_stamp(temporary)[1:4]), values_sha256=digest(values),
+        inputs_sha256=PRIVATE_BUILDERS.get(path.stem, extra_inputs),
+    )).encode()
+
+
+def publish_private_record(path, record):
+    """The caller holds .build.lock and will next rename the complete array."""
+    _write_record(path.with_suffix('.build.json'), record)
+
+
+def _check_private(path, stamp, order, *, values=None, extra_inputs=None):
+    """Claims check small records. Workers also hash the values already in memory."""
+    marker = path.with_suffix('.build.json')
+    if not marker.exists() and not marker.is_symlink():
+        # Header audits and link_verified also inspect historical shared folders.
+        # Every private publish, including before these records, uses .build.lock.
+        # A link replaced by a regular file may be the first private view here.
+        run = os.environ.get('KIRBY_PAPERS_RUN')
+        if (not (path.parent / '.build.lock').exists()
+                and not (path.parent / '_linked_views.json').exists()
+                and not (values is not None and run and (Path(run) / 'RUN_SETTINGS.json').is_file())):
+            return
+        raise ValueError(f'Missing private view record at {marker}')
+    if (path.parent.is_symlink() or path.stat().st_nlink != 1
+            or marker.is_symlink() or not marker.is_file()
+            or marker.stat().st_nlink != 1 or marker.stat().st_size > 4096):
+        raise ValueError(f'Invalid private view or record at {path}')
+    try:
+        record = json.loads(marker.read_bytes())
+    except (ValueError, RecursionError) as exc:
+        raise ValueError(f'Invalid private view record at {marker}') from exc
+    if (not isinstance(record, dict) or record.get('folder') != path.parent.name
+            or record.get('view') != path.name or record.get('order') != list(order)
+            or record.get('file') != list(stamp[1:4])
+            or not isinstance(record.get('values_sha256'), str)
+            or not re.fullmatch('[0-9a-f]{64}', record['values_sha256'])
+            or 'inputs_sha256' not in record):
+        raise ValueError(f'Changed private view or build record at {path}')
+    signature = record['inputs_sha256']
+    expected = PRIVATE_BUILDERS.get(path.stem, extra_inputs)
+    if (values is not None or path.stem in PRIVATE_BUILDERS) and signature != expected:
+        raise ValueError(f'Missing or changed view inputs at {path}')
+    if signature is not None:
+        if not isinstance(signature, str):
+            raise ValueError(f'Invalid private view inputs at {path}')
+        check_view_inputs(path, signature)
+    if values is not None:
+        from experiments.papers.search_inputs import digest
+        if record['values_sha256'] != digest(values):
+            raise ValueError(f'Changed private view values at {path}')
+
+
+def load_view(path, identity, *, extra_inputs=None):
+    """Verify the exact array being returned, before sampling or dtype conversion."""
+    import numpy as np
+
+    before = _stamp(path)
+    linked = path.is_symlink()
+    check_linked_array(path)
+    if before is None:
+        raise ValueError(f'Missing view at {path}')
+    order = _stored_order(path.parent)
+    if order != (identity['n_rows'], identity['sha1']):
+        raise ValueError(f'Changed sample order at {path}')
+    values = np.load(path, allow_pickle=False)
+    check_vector(path, values, order[0])
+    _check_contents(path, values, order[0])
+    if not linked:
+        _check_private(path, before, order, values=values, extra_inputs=extra_inputs)
+    if linked != path.is_symlink() or before != _stamp(path):
+        raise ValueError(f'View changed during load at {path}')
+    return values
+
+
 def check_linked_array(path):
     """Reject a changed source on every subsequent read, including resumed searches."""
-    if path.stem == 'dnabert2':
+    if path.stem in PRIVATE_BUILDERS:
         check_view_inputs(path, None)
     if not path.is_symlink():
         return
@@ -171,6 +268,8 @@ def check_arrays(folder, names):
         raise ValueError(f'Missing views in {folder} | {", ".join(missing)}')
     for path, stamp in stamps:
         check_linked_array(path)
+        if not path.is_symlink():
+            _check_private(path, stamp, order)
         _header(path, stamp, order[0] if order else None)
     return order
 
@@ -432,7 +531,7 @@ def link_verified(cache, shared, names):
             # Older pdv files in both caches could contain whole-dataset
             # scaling. The original order record omits reaction components
             # and mutation annotations. Build these views privately.
-            if (file.stem in ('pdv', 'dnabert2') or file.stem in COMPONENT_VIEWS
+            if (file.stem == 'pdv' or file.stem in PRIVATE_BUILDERS or file.stem in COMPONENT_VIEWS
                     or (domain == 'antibody' and file.stem in MUTATION_REPS)):
                 continue
             # Only molecules and antibodies have a second array keyed by the

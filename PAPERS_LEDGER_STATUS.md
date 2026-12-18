@@ -113,7 +113,9 @@ The current 39 vector prediction tasks all have CPU paths.
 The DNN can use CUDA, but a saved search does not record the training device.
 Keep search workers and retries on ARC CPUs.
 The [pretraining worker](tests/experiments/papers/pretraining.py) trains the network on CPU.
-Building missing neural representations can use a GPU on HTC.
+The [worker](tests/experiments/papers/resources.py) recognizes 41 of 87 distinct views with a CUDA path for missing representations.
+[RXNFP](https://github.com/rxn4chemistry/rxnfp/blob/master/rxnfp/transformer_fingerprints.py) and RXNMapper both use CUDA when available.
+The ARC CPU and HTC GPU counts overlap. Recheck the available builds after each submission.
 The server timing difference is unmeasured.
 The pair classifier kernel needs host memory.
 No held jobs have changed.
@@ -139,6 +141,8 @@ The [dependency check](tests/experiments/papers/check_paper3_dependencies.py) us
 The noise check holds labels and training samples fixed while changing group membership.
 The [antibody check](tests/experiments/papers/check_numbering.py) uses a heavy and light control before builds requiring IMGT numbering.
 The controls leave the treatment of individual unnumberable sequences unchanged.
+The [reaction check](tests/experiments/papers/check_reaction.py) tests RXNMapper, chython and RXNFP with 3 control reactions.
+Named first builds run the controls for missing views before taking a unit.
 
 From the login node, check the current interactive start time.
 
@@ -155,11 +159,12 @@ cd /data/stat-ecr/scat9264/KIRBy
 export KIRBY_SKIP_INSTALLS=1
 source ./setup.sh
 timeout 60s python3 -u tests/experiments/papers/check_numbering.py
+timeout 120s python3 -u tests/experiments/papers/check_reaction.py --run /data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
 timeout 180s python3 -u tests/experiments/papers/check_paper3_dependencies.py --data-dir /data/stat-ecr/scat9264/moleculeace_benchmark
 ```
 
 The server location for the MoleculeACE files still needs confirmation.
-Neither check claims a unit or writes a score.
+The checks claim no units and write no scores.
 The local dependency check read 48,714 activity measurements across 30 targets in the separate MoleculeACE benchmark.
 The complete check took 47 seconds on the Mac.
 
@@ -187,6 +192,9 @@ The [worker](tests/experiments/_shared.py) now saves each completed molecular or
 The repeat check reached the same limit during `pharmacophore3d`.
 All 3 QM9 tasks found 11 of 14 views, including 2,048 finite `top_torsion` features per molecule across 4,995 molecules.
 The remaining views were `pharmacophore3d`, `usrcat` and `coulomb_matrix`.
+The [private build record](tests/experiments/papers/representation_cache.py) binds each view to the original sample order, additional inputs and feature values.
+The worker verified the saved matrix after the same 160-second interruption with the new record.
+An earlier private view without a build record requires verification before reuse.
 
 The [reaction loaders](src/kirby/datasets/reaction_yields.py) read existing source files in place and save missing files under the new run.
 Both loaders reproduced the reaction order, components, groups and yields from `432f9f72`.
@@ -196,6 +204,16 @@ The loader returned 4,312 reactions across 23 named additives and a separate gro
 Each reaction appeared in the test set once across 5 folds per prediction task.
 Training and test groups were disjoint on all 10 folds.
 The indicator views matched all 45 stored features on Buchwald–Hartwig and all 78 on Doyle plates.
+
+The earlier [CGR Morgan builder](src/kirby/representations/reaction.py) could use unmapped reactions after an RXNMapper failure.
+All 3 unmapped control reactions produced nonempty fingerprints.
+The fingerprints differed from the mapped fingerprints by 15, 15 and 24 bits.
+The Papers worker requires a shared atom mapping and a nonempty fingerprint for each reaction.
+The new run builds CGR Morgan privately on both prediction tasks.
+The original arrays remain unchanged.
+The local checks reproduced all 3 mapped fingerprints and returned 256 finite RXNFP features per control reaction in 4.5 seconds together.
+RXNFP version 0.1.0 ran from an isolated directory on the external drive. The server installation remains unverified.
+All 319 local checks passed. Without RXNFP both named builds stopped before claiming a unit or spending an attempt.
 
 The local graph kernel check reproduced all 276 stored features for hERG Ki and 317 for Caco-2.
 Training-only lists differed from the stored lists on all 10 outer folds.

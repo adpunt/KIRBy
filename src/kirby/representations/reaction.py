@@ -863,6 +863,17 @@ def _stable_hash(tup) -> int:
     return struct.unpack('<Q', digest)[0]
 
 
+def _has_atom_mapping(value):
+    """At least one atom must have a corresponding product atom."""
+    import re
+
+    if not isinstance(value, str):
+        return False
+    inputs, _, products = value.rpartition('>')
+    identifiers = r':([1-9][0-9]*)\]'
+    return bool(set(re.findall(identifiers, inputs)).intersection(re.findall(identifiers, products)))
+
+
 def _map_reactions(rxn_smiles: List[str], batch_size: int = 10) -> List[str]:
     """Atom-map reaction SMILES using rxnmapper.
 
@@ -890,14 +901,26 @@ def _map_reactions(rxn_smiles: List[str], batch_size: int = 10) -> List[str]:
 
     rxn_mapper = RXNMapper()
     mapped = []
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
 
     for start in range(0, len(rxn_smiles), batch_size):
         batch = rxn_smiles[start:start + batch_size]
         try:
             results = rxn_mapper.get_attention_guided_atom_maps(batch)
-            mapped.extend(r['mapped_rxn'] for r in results)
-        except Exception:
-            # Fall back to unmapped — will fail at compose() → zero vector
+            converted = (r['mapped_rxn'] for r in results)
+            if papers:
+                converted = list(converted)
+                if len(converted) != len(batch):
+                    raise ValueError('Missing mapped reaction')
+                for index, value in enumerate(converted, start + 1):
+                    if not _has_atom_mapping(value):
+                        raise ValueError(f'Reaction {index} has no shared atom mapping')
+            mapped.extend(converted)
+        except Exception as exc:
+            if papers:
+                raise ValueError(f'RXNMapper failed on reactions {start + 1} through '
+                                 f'{start + len(batch)}. {exc}') from exc
+            # Keep the earlier fallback outside Papers builds.
             mapped.extend(batch)
 
         done = min(start + batch_size, len(rxn_smiles))
@@ -920,7 +943,7 @@ def _cgr_morgan_single(mapped_rxn_smi: str, radius: int = 2,
         n_bits: Fingerprint length (default 2048).
 
     Returns:
-        1D uint8 array of length n_bits. Zero vector on any failure.
+        A uint8 vector with n_bits entries. Papers builds raise on conversion errors.
     """
     try:
         from chython import smiles as chython_smiles
@@ -932,10 +955,14 @@ def _cgr_morgan_single(mapped_rxn_smi: str, radius: int = 2,
         rxn = chython_smiles(mapped_rxn_smi)
         cgr = rxn.compose()
     except Exception:
+        if os.environ.get('KIRBY_PAPERS_RUN'):
+            raise
         return np.zeros(n_bits, dtype=np.uint8)
 
     atom_ids = list(cgr._atoms.keys())
     if not atom_ids:
+        if os.environ.get('KIRBY_PAPERS_RUN'):
+            raise ValueError('Empty condensed graph')
         return np.zeros(n_bits, dtype=np.uint8)
 
     # Build adjacency: atom_id -> [(neighbor_id, bond_invariant), ...]
@@ -1008,15 +1035,26 @@ def create_cgr_morgan(rxn_smiles: List[str], radius: int = 2,
     if not rxn_smiles:
         return np.zeros((0, n_bits), dtype=np.float32)
 
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    if papers:
+        # Verify the graph implementation before running the mapper on the
+        # full dataset. A failed conversion must never become a fingerprint.
+        _patch_cgr_len()
     print(f"  CGR Morgan: mapping {len(rxn_smiles)} reactions with rxnmapper...")
     mapped = _map_reactions(rxn_smiles)
+    if papers and len(mapped) != len(rxn_smiles):
+        raise ValueError('Wrong number of mapped reactions for CGR Morgan')
 
     X = np.zeros((len(rxn_smiles), n_bits), dtype=np.float32)
     n_failed = 0
     for i, msmi in enumerate(mapped):
         try:
             X[i] = _cgr_morgan_single(msmi, radius, n_bits).astype(np.float32)
-        except Exception:
+            if papers and not X[i].any():
+                raise ValueError('No atom fingerprints')
+        except Exception as exc:
+            if papers:
+                raise ValueError(f'CGR Morgan failed for reaction {i + 1}. {exc}') from exc
             n_failed += 1
 
     n_nonzero = int((X.sum(axis=1) > 0).sum())
@@ -1024,7 +1062,7 @@ def create_cgr_morgan(rxn_smiles: List[str], radius: int = 2,
         print(f"  CGR Morgan: {n_failed}/{len(rxn_smiles)} reactions failed "
               f"CGR conversion")
     print(f"  CGR Morgan fingerprint: {X.shape} "
-          f"({n_nonzero}/{len(rxn_smiles)} non-zero rows)")
+          f"({n_nonzero}/{len(rxn_smiles)} nonempty fingerprints)")
     return X
 
 

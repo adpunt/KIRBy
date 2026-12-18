@@ -266,12 +266,12 @@ def _ab_row_identity(heavy_seqs, light_seqs):
     return [f'{h}|{l}' for h, l in zip(heavy_seqs, light)]
 
 
-def _load_rep_array(path, identity):
-    values = np.load(path, allow_pickle=False)
+def _load_rep_array(path, identity, *, extra_inputs=None):
     if os.environ.get('KIRBY_PAPERS_RUN'):
-        from experiments.papers.representation_cache import check_linked_array, check_vector
-        check_linked_array(path)
-        check_vector(path, values, len(identity))
+        from experiments.papers.representation_cache import load_view
+        values = load_view(path, _rep_identity(identity), extra_inputs=extra_inputs)
+    else:
+        values = np.load(path, allow_pickle=False)
     return as_rep_dtype(values)
 
 
@@ -279,7 +279,8 @@ def _publish_papers_view(path, values, identity, *, replace_link=None, extra_inp
     """Publish one complete view. QM9 tasks can finish the same view together."""
     import fcntl
     import tempfile
-    from experiments.papers.representation_cache import check_vector, check_view_inputs
+    from experiments.papers.representation_cache import (
+        check_vector, check_view_inputs, private_build_record, publish_private_record)
 
     if path.parent.is_symlink() or path.parent.parent.is_symlink():
         raise ValueError(f'Cannot publish a view through a linked directory at {path}')
@@ -291,6 +292,8 @@ def _publish_papers_view(path, values, identity, *, replace_link=None, extra_inp
         try:
             np.save(tmp, values, allow_pickle=False)
             tmp.close()
+            record = private_build_record(path, Path(tmp.name), values,
+                                          _rep_identity(identity), extra_inputs)
             with (path.parent / '.build.lock').open('a') as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 _write_rep_identity_now(path.parent, identity)
@@ -302,9 +305,12 @@ def _publish_papers_view(path, values, identity, *, replace_link=None, extra_inp
                             or path.parent.parent.is_symlink() or path.parent == replace_link.parent):
                         raise ValueError(f'Linked representation changed at {path}')
                 elif path.exists():
-                    return _load_rep_array(path, identity)
+                    return _load_rep_array(path, identity, extra_inputs=extra_inputs)
                 elif replace_link is not None:
                     raise ValueError(f'Missing linked representation at {path}')
+                # An interrupted first build can leave an unused record. A
+                # competing builder may replace it only when publishing its array.
+                publish_private_record(path, record)
                 os.replace(tmp.name, path)
         finally:
             Path(tmp.name).unlink(missing_ok=True)
@@ -334,7 +340,7 @@ def _cache_rep(dataset_name: str, rep_name: str, compute_fn,
         if extra_inputs is not None:
             from experiments.papers.representation_cache import check_view_inputs
             check_view_inputs(cache_file, extra_inputs)
-        arr = _load_rep_array(cache_file, identity)
+        arr = _load_rep_array(cache_file, identity, extra_inputs=extra_inputs)
         print(f"    {rep_name}: cached ({arr.shape[1]}D)")
         return arr
 

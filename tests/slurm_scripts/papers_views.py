@@ -178,10 +178,12 @@ def check_on_allocation(args, queue, expected):
         from experiments.papers.resources import view_candidates
 
         if pending.get(task) == expected and task in view_candidates(current, settings, [task], set()):
-            from experiments.papers import check_numbering, representation_cache as views
+            from experiments.papers import check_numbering, check_reaction, representation_cache as views
             folder = Path(settings['cache_dir']) / 'rep_cache' / views.folder_name(task)
-            check_numbering.require_for(name for name in views.required_views(task)
-                                        if not (folder / f'{name}.npy').is_file())
+            missing = [name for name in views.required_views(task)
+                       if not (folder / f'{name}.npy').is_file()]
+            check_numbering.require_for(missing)
+            check_reaction.require_for(missing, root)
             return
     raise ValueError(f'Check the plan and prior attempts for {task}. No work claimed.')
 
