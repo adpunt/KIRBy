@@ -129,7 +129,7 @@ def write_scores(root, name, search, fold, *, models=None, budgets=None, input_r
             labels_hash=str(base['labels_hash']), groups_hash=str(base['groups_hash']),
             view_order=list(widths), distance_metric=_distance_identity_token(),
             views_sha256=dict.fromkeys(widths, '0' * 64),
-            **{k + '_sha256': '0' * 64 for k in ('train', 'heldout', 'labels', 'groups')})
+            **{k + '_sha256': '0' * 64 for k in ('train', 'heldout', 'labels', 'groups', 'inner_splits')})
         inputs = path.parent.parent / 'papers_inputs' / (path.stem + '.json')
         inputs.parent.mkdir(exist_ok=True, parents=True)
         inputs.write_text(json.dumps(details))

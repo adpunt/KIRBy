@@ -1,4 +1,6 @@
 """A test worker must prove a partial or completed search before reusing work."""
+from contextlib import nullcontext
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -110,7 +112,8 @@ def test_searches_share_inputs_and_only_the_same_fold_shares_splits(other, run, 
                    view_order=list(reversed(sorted(candidate['views_sha256']))),
                    widths={**candidate['widths'], view: 3})
     if fold == 0:
-        changes.update(train_sha256='d' * 64, heldout_sha256='e' * 64, inner_folds=2)
+        changes.update(train_sha256='d' * 64, heldout_sha256='e' * 64, inner_folds=2,
+                       inner_splits_sha256='f' * 64)
     for field, value in changes.items():
         with pytest.raises(ValueError, match='differs from pruned fold 0'):
             inputs.begin(run.root, {**candidate, field: value})
@@ -152,6 +155,7 @@ def test_changed_distance_does_not_reuse_folds_or_start_a_new_one(run, monkeypat
 
 
 @pytest.mark.parametrize('problem', ['missing', 'linked', 'header', 'small_grid', 'wrong_view',
+                                     'inner_splits_sha256', 'bad_inner_hash',
                                      'view_order', 'distance_metric', 'repeated_view',
                                      'missing_hash', 'pruning_only', 'wrong_task'])
 def test_unknown_partial_does_not_consume_an_attempt(problem, run):
@@ -179,8 +183,10 @@ def test_unknown_partial_does_not_consume_an_attempt(problem, run):
             saved['widths']['extra'] = 1
         if problem == 'missing_hash':
             del saved['train_sha256']
-        if problem in ('view_order', 'distance_metric'):
-            del saved[problem]
+        if problem in ('view_order', 'distance_metric', 'inner_splits_sha256'):
+            saved.pop(problem, None)
+        if problem == 'bad_inner_hash':
+            saved['inner_splits_sha256'] = 'invalid'
         if problem == 'repeated_view':
             saved['view_order'][1] = saved['view_order'][0]
         if problem == 'wrong_task':
@@ -192,6 +198,89 @@ def test_unknown_partial_does_not_consume_an_attempt(problem, run):
     assert run.runnable_units(row, step, only_unit='search_f0') == []
     assert 'search_f1' in run.runnable_units(row, step)
     assert step['units']['search_f0']['attempts'] == 0
+
+
+@pytest.mark.parametrize('kind', ['baselines', 'fold_scores', 'folds'])
+def test_earlier_scores_without_search_input_prevent_new_fit(run, monkeypatch, kind):
+    cfg = run.settings()
+    for key, value in ledger.settings_env(cfg, 'pruned').items():
+        monkeypatch.setenv(key, value)
+    db, path = inputs._paths(cfg, 'logd', 'pruned', 0)
+    assert not db.exists() and not path.exists()
+    assert inputs.resume_hold(cfg, 'logd', 'pruned', 0) is None
+    suffix = {'baselines': '__mhg_gnn__svm__rmse__5f_42.pkl',
+              'folds': '__5f_42_grouped.pkl',
+              'fold_scores': '/alloc__f0__svm__test.pkl'}[kind]
+    old = db.parent.parent / kind / (db.stem + suffix)
+    old.parent.mkdir(parents=True, exist_ok=True)
+    old.write_bytes(b'unverified')
+    assert inputs.resume_hold(cfg, 'logd', 'pruned', 0)
+    assert inputs.resume_hold(cfg, 'logd', 'pruned', 1) is None
+    assert inputs.resume_hold(cfg, 'logd', 'fast', 0) is None
+    row = run.row('logd')
+    step = run.stage_of(row, 'search_pruned')
+    assert run.runnable_units(row, step, only_unit='search_f0') == []
+    assert step['units']['search_f0']['attempts'] == 0
+    data = dict(labels=np.arange(15), groups=np.arange(15),
+                reps={k: np.ones((15, 2)) for k in full._representations('logd')})
+    details = inputs.record('logd', data, np.arange(12), np.arange(12, 15), fold=0, n=5, seed=42, suffix=None)
+    with pytest.raises(ValueError, match='Unverified earlier search'):
+        inputs.begin(run.root, details)
+    assert not path.exists() and old.read_bytes() == b'unverified'
+
+
+def test_same_number_of_inner_folds_cannot_hide_changed_membership(run, monkeypatch):
+    from sklearn.model_selection import GroupKFold
+
+    cfg = run.settings()
+    for key, value in ledger.settings_env(cfg, 'pruned').items():
+        monkeypatch.setenv(key, value)
+    data = dict(labels=np.arange(15), groups=np.arange(15),
+                reps={k: np.ones((15, 2)) for k in full._representations('logd')})
+
+    def record():
+        return inputs.record('logd', data, np.arange(12), np.arange(12, 15), fold=0, n=5, seed=42, suffix=None)
+
+    initial = record()
+    inputs.begin(run.root, initial)
+    _, marker = inputs._paths(cfg, 'logd', 'pruned', 0)
+    before = marker.read_bytes()
+    original = GroupKFold.split
+
+    def changed(splitter, X, y=None, groups=None):
+        # Swap two groups between folds and preserve the outer training set.
+        order = np.arange(len(y))
+        order[:2] = (1, 0)
+        for train, test in original(splitter, X, y, groups):
+            yield np.sort(order[train]), np.sort(order[test])
+
+    monkeypatch.setattr(GroupKFold, 'split', changed)
+    different = record()
+    assert [k for k in initial if different[k] != initial[k]] == ['inner_splits_sha256']
+    with pytest.raises(ValueError, match='inner_splits_sha256'):
+        inputs.begin(run.root, different)
+    assert before == marker.read_bytes()
+
+
+@pytest.mark.parametrize('task,n_groups', [('logd', 9), ('tz_her2_binary', 9), ('tz_her2_binary', 4)])
+def test_inner_split_hash_uses_training_order_and_registered_task_type(task, n_groups):
+    from sklearn.model_selection import GroupKFold, StratifiedGroupKFold
+
+    # The clean reader passes labels and groups without a task type.
+    labels = np.arange(80) % 2
+    groups = np.arange(80) % n_groups
+    view = np.arange(160).reshape(80, 2)
+    data = dict(labels=labels, groups=groups, reps={'view': view})
+    train = np.arange(65)[::-1]
+    check = pytest.warns(UserWarning, match='unique groups') if n_groups < 5 else nullcontext()
+    with check:
+        marker = inputs.record(task, data, train, np.arange(65, 80), fold=0, n=5, seed=42, suffix=None)
+    splitter = (StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42)
+                if task == 'tz_her2_binary' and n_groups >= 5 else GroupKFold(n_splits=min(5, n_groups)))
+    splits = [[inputs.digest(tr), inputs.digest(va)]
+              for tr, va in splitter.split(view[train], labels[train], groups[train])]
+    assert marker['inner_folds'] == len(splits)
+    assert marker['inner_splits_sha256'] == hashlib.sha256(json.dumps(splits).encode()).hexdigest()
 
 
 def _complete_initial_searches(run):

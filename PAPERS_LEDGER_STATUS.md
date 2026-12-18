@@ -235,12 +235,26 @@ A fresh worker verified the 13 linked views in 73 seconds and loaded LogD in 59.
 The fold 0 input files were identical before and after the change.
 The time saved on ARC is unmeasured.
 
-The local fast search and both local searches with exclusions produced identical `mhg_gnn` scores on all 5 inner folds.
+The local pruned search, fast search and both searches with exclusions produced identical `mhg_gnn` scores on all 5 inner folds.
 Both models used 1,024 features.
 DNN averaged 0.4846 RMSE and SVM averaged 0.5133 RMSE.
 The earlier ARC check reported 0.475 RMSE and 0.507 RMSE respectively.
 All scores are debug output.
 The cause of the difference remains unverified pending the saved ARC sample, group, label and view hashes.
+The earlier input record contained the inner fold count.
+Moving 2 groups between inner folds in a synthetic search left the earlier record unchanged.
+The [search worker](tests/experiments/papers/search_inputs.py) now saves one hash covering the training and validation indices in order across all inner folds.
+The same outer fold needs matching inner splits in the pruned, fast, unpruned and pretraining searches.
+This check uses the existing group splits for regression and stratified group splits for classification when enough groups remain.
+Earlier searches without the new record cannot supply scores for a fresh run.
+An interrupted baseline fit can leave scores before the first search database write.
+If the input record is missing, saved baselines, folds or fold scores now hold the affected search before another attempt.
+The [checks](tests/test_papers_input_binding.py) passed 175 search and pretraining cases, 151 ledger and audit cases and 117 cases with the other local changes present.
+The local LogD pruned search recorded all 8 feature budgets, DNN and SVM.
+The fold 0 inner split hash was `620cce3dffa6d1890d84a3468bf136bc46126ef6ef43ac21f7991807ad5e530d`.
+The 160-second check ended during baseline fitting.
+No hybrid score was available.
+
 The local check with all searches open held the search with exclusions behind the standard searches.
 An isolated run with only the search with exclusions open verified 13 views in 68 seconds.
 The search loaded 9 general views and 3 augmentation views in 56.7 seconds.

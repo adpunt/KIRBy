@@ -37,6 +37,7 @@ def current(tmp_path, prepared, monkeypatch):
         task='logd', fold=0, n_outer_folds=5, seed=42, metric='rmse', condition=None,
         space='full', pruning=None, excluded=sorted(plan.REPS_EXCLUDED_REPS),
         general=general, distance=knn, labels_hash='1', groups_hash='2', inner_folds=5,
+        inner_splits_sha256='f' * 64,
         view_order=['a', 'b'], distance_metric='manhattan',
         widths=dict(a=50, b=100), views_sha256={'a': 'a' * 64, 'b': 'b' * 64},
         **{k + '_sha256': 'f' * 64 for k in ('train', 'heldout', 'labels', 'groups')})))

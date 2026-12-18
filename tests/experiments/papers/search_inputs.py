@@ -34,30 +34,50 @@ def digest(values):
     return h.hexdigest()
 
 
+def _inner_splits(labels, groups, task_type, seed):
+    """Fingerprint the ordered indices inside the outer training set, as used by the fits."""
+    from kirby.find_best_hybrid import DEFAULT_N_FOLDS, _make_cv_splitter
+
+    labels, groups = labels.ravel(), groups.ravel()
+    splitter, grouped = _make_cv_splitter(groups, DEFAULT_N_FOLDS, seed, task_type=task_type,
+                                          input_kind='vector', label_horizon=0, shrink_to_fit=True)
+    if not grouped:
+        raise ValueError('Expected grouped inner folds for the Papers search')
+    # Both vector splitters use X only for its sample count. Preserve the
+    # requested fold count above, including the fallback for too few groups.
+    indices = np.empty((len(labels), 0))
+    folds = [[digest(train), digest(heldout)] for train, heldout in splitter.split(indices, labels, groups)]
+    return len(folds), hashlib.sha256(json.dumps(folds).encode()).hexdigest()
+
+
 def record(name, data, train, heldout, *, fold, n, seed, suffix):
     from experiments import dataset_policy  # noqa: F401  register prediction tasks
     from experiments.decided_grid import (decided_search, reps_excluded_env, search_pruning_mode,
                                           search_space_mode)
     from experiments.papers import plan
-    from kirby.find_best_hybrid import DEFAULT_N_FOLDS, _canonical_bytes, _distance_identity_token, _hash_bytes
+    from kirby.find_best_hybrid import _canonical_bytes, _distance_identity_token, _hash_bytes
     from kirby.registry import require
 
     if name not in plan.PAPER2_DATASETS or data.get('input_kind', 'vector') not in (None, 'vector'):
         raise ValueError('Expected a Papers vector prediction task')
+    task = require(name)
+    if data.get('task_type') not in (None, task.task_type) or data.get('groups') is None:
+        raise ValueError(f'Expected {task.task_type} with groups for {name}')
     train, heldout = np.asarray(train), np.asarray(heldout)
     labels = np.asarray(data['labels'])
-    groups = np.asarray(data['groups']) if data.get('groups') is not None else None
+    groups = np.asarray(data['groups'])
+    count, splits = _inner_splits(labels[train], groups[train], task.task_type, seed)
     reps = data['reps']
     return dict(task=name, fold=int(fold), n_outer_folds=int(n), seed=int(seed),
-                metric=require(name).metric, condition=suffix,
+                metric=task.metric, condition=suffix,
                 space=search_space_mode(), pruning=search_pruning_mode(),
                 excluded=sorted(reps_excluded_env() or ()),
                 general=decided_search(name), distance=decided_search(name, 'general_distance'),
                 labels_hash=str(_hash_bytes(_canonical_bytes(labels[train]))),
-                groups_hash=str(_hash_bytes(_canonical_bytes(groups[train]))) if groups is not None else '',
-                inner_folds=min(DEFAULT_N_FOLDS, len(np.unique(groups[train]))) if groups is not None else None,
+                groups_hash=str(_hash_bytes(_canonical_bytes(groups[train]))),
+                inner_folds=count, inner_splits_sha256=splits,
                 train_sha256=digest(train), heldout_sha256=digest(heldout),
-                labels_sha256=digest(labels), groups_sha256=digest(groups) if groups is not None else None,
+                labels_sha256=digest(labels), groups_sha256=digest(groups),
                 view_order=list(reps), distance_metric=_distance_identity_token(),
                 widths={k: int(v.shape[-1]) for k, v in reps.items()},
                 views_sha256={k: digest(v) for k, v in reps.items()})
@@ -79,7 +99,9 @@ def _paths(settings, task, search, fold):
     cache = Path(ledger.search_cache(settings, search)).absolute()
     db = source_path(cache, task, 5, fold)
     path = cache / 'papers_inputs' / (db.stem + '.json')
-    if any(p.is_symlink() for p in (cache, db.parent, db, path.parent, path, cache / 'searches')):
+    if any(p.is_symlink() for p in (cache, db.parent, db, path.parent, path, cache / 'searches',
+                                    cache / 'baselines', cache / 'folds', cache / 'fold_scores',
+                                    cache / 'fold_scores' / db.stem)):
         raise ValueError(f'Linked search results or inputs for {task} fold {fold}')
     return db, path
 
@@ -129,7 +151,7 @@ def _validate(saved, settings, task, search, fold, path):
     check_view_order_and_distance(saved, names, path)
     shape = saved.get('widths')
     views = saved.get('views_sha256')
-    hashes = [saved.get(k + '_sha256') for k in ('train', 'heldout', 'labels', 'groups')]
+    hashes = [saved.get(k + '_sha256') for k in ('train', 'heldout', 'labels', 'groups', 'inner_splits')]
     if (type(saved.get('inner_folds')) is not int or not 2 <= saved['inner_folds'] <= DEFAULT_N_FOLDS
             or type(saved['fold']) is not int or type(saved['seed']) is not int
             or not isinstance(shape, dict) or not isinstance(views, dict)
@@ -142,13 +164,29 @@ def _validate(saved, settings, task, search, fold, path):
         raise ValueError(f'Incomplete search inputs at {path}')
 
 
+def _unrecorded_work(db):
+    """A timed-out fit can leave baselines before the first database write."""
+    if db.exists() or any(Path(str(db) + ext).exists() for ext in ('-wal', '-journal')):
+        return True
+    cache = db.parent.parent
+    prefix = db.stem + '__'
+    for directory, start, end in ((cache / 'searches', prefix, ''),
+                                   (cache / 'baselines', prefix, '.pkl'),
+                                   (cache / 'folds', prefix, '.pkl'),
+                                   (cache / 'fold_scores' / db.stem, '', '.pkl')):
+        try:
+            with os.scandir(directory) as files:
+                if any(f.name.startswith(start) and f.name.endswith(end) for f in files):
+                    return True
+        except FileNotFoundError:
+            continue
+    return False
+
+
 def _saved(settings, task, search, fold):
     db, path = _paths(settings, task, search, fold)
     if not path.exists():
-        # A database moved to the archive can leave its pruning decisions behind.
-        decisions = db.parent.parent / 'searches'
-        if (db.exists() or any(Path(str(db) + ext).exists() for ext in ('-wal', '-journal'))
-                or decisions.is_dir() and next(decisions.glob(db.stem + '__*'), None)):
+        if _unrecorded_work(db):
             raise ValueError(f'Unverified earlier search for {task} fold {fold} in {db.parent.parent}')
         return None, path
     if path.stat().st_size > 2 ** 20:
@@ -189,7 +227,7 @@ def _compare_task_inputs(settings, search, actual):
                 raise ValueError(f'Search inputs disappeared at {path}')
             keys = ['labels_sha256', 'groups_sha256']
             if fold == actual['fold']:
-                keys.extend(('train_sha256', 'heldout_sha256', 'inner_folds'))
+                keys.extend(('train_sha256', 'heldout_sha256', 'inner_folds', 'inner_splits_sha256'))
             wrong = [key for key in keys if actual[key] != prior[key]]
             shared = actual['views_sha256'].keys() & prior['views_sha256'].keys()
             # The pretraining search leaves out three views. Compare only

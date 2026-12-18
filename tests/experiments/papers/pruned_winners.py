@@ -163,9 +163,9 @@ def _check(source, task, fold):
                     labels_hash=source['labels_hash'], groups_hash=source['groups_hash'])
     views = details['views_sha256']
     search_inputs.check_view_order_and_distance(details, widths, f'{task} pruned fold {fold}')
-    hashes = [details[k + '_sha256'] for k in ('train', 'heldout', 'labels', 'groups')]
+    hashes = [details[k + '_sha256'] for k in ('train', 'heldout', 'labels', 'groups', 'inner_splits')]
     if (set(details) != set(expected) | {'inner_folds', 'views_sha256', 'train_sha256',
-                                       'view_order', 'distance_metric',
+                                       'view_order', 'distance_metric', 'inner_splits_sha256',
                                        'heldout_sha256', 'labels_sha256', 'groups_sha256'}
             or _json({k: details[k] for k in expected}) != _json(expected)
             or type(details['inner_folds']) is not int or not 2 <= details['inner_folds'] <= DEFAULT_N_FOLDS
