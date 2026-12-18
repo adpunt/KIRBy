@@ -210,7 +210,7 @@ def test_existing_record_is_compared_and_never_replaced(tmp_path, production, ca
     assert not directory.exists()
     saved = check.records.reduced_record(ds, request)
     assert saved['id'] == first['id']
-    path, = directory.glob('*.json')
+    path, = (p for p in directory.glob('*.json') if not p.name.startswith('._'))
     assert check.run(tmp_path) == 0
     bad = json.loads(path.read_text())
     bad['folds'][0]['source'] = 'different_task.db'

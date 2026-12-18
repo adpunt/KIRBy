@@ -113,6 +113,7 @@ from experiments._shared import (
     get_domain_metric, get_model_factories, flatten_fold_weights,
 )
 from experiments.decided_grid import decided_models, decided_search, is_decided
+from experiments.papers.model_limits import training_size
 from experiments.similarity.similarity_helpers import (
     experiment_folds, sim_outer_folds, fold_spread_note, knn_axes, scale_fold, knn_lists,
     knn_sweep, fold_similarity_selection, build_fold_entry, entry_record,
@@ -808,20 +809,24 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     models = [m for m in decided_models(dataset_name, 'general') if m != 'knn']
     imp_method, imp_tier, imp_decided = single_importance_method(dataset_name)
 
+    folds = sim_outer_folds(data, config)
+    n_folds = len(folds)
+    size = training_size(dataset_name, experiment_folds(folds), n_samples)
+    size_stamp = {'model_training_size': size} if size != n_samples else {}
     factories = {}
     for m in list(models) + ['knn']:
         try:
-            f = get_model_factories([m], task_type=task_type,
-                                    n_samples=n_samples).get(m)
+            f = get_model_factories([m], task_type=task_type, n_samples=size).get(m)
         except Exception:
+            if size_stamp:
+                raise
             f = None
+        if size_stamp and not callable(f):
+            raise ValueError(f's10 requires {m} for {size} training measurements')
         factories[m] = f
     qrasar_factories = {m: factories[m] for m in models if factories.get(m)}
     qrasar_missing = {m: 'no model factory at this molecule count'
                       for m in models if not factories.get(m)}
-
-    folds = sim_outer_folds(data, config)
-    n_folds = len(folds)
 
     print(f"  metric={metric_name} (lower_is_better={lower_is_better}), "
           f"{n_samples} molecules, {n_folds} outer folds, models={models}")
@@ -880,7 +885,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                      gp_lengthscale_starts=_gp_lengthscale_starts(),
                      gp_kernel=_gp_kernel_in_use(),
                      gp_restarts=_gp_restarts(),
-                     qrasar_screen_top=_qrasar_screen_top()))
+                     qrasar_screen_top=_qrasar_screen_top(), **size_stamp))
 
     t_total = time.time()
     for fold_i, (train_idx, val_idx) in enumerate(experiment_folds(folds)):
@@ -892,7 +897,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             qrasar_factories=qrasar_factories, imp_method=imp_method,
             metric_name=metric_name, metric_fn=metric_fn,
             lower_is_better=lower_is_better, is_clf=is_clf,
-            n_samples=n_samples, ck=_ck)
+            n_samples=len(train_idx) if size_stamp else n_samples, ck=_ck)
 
     results['summary'] = _summarise(results['per_fold'], n_folds,
                                     lower_is_better)
@@ -949,10 +954,12 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         "dataset's decided grid per search kind; every per-fold search ran "
         "on it. k_values and knn_settings are the decided kNN settings.")
 
-    return make_structured_output(
+    output = make_structured_output(
         's10_importance_downstream', dataset_name, data, config, results,
         primary_metric=metric_name, lower_is_better=lower_is_better,
     )
+    output.update(size_stamp)
+    return output
 
 
 def _gp_diagnostic(per_fold, dataset):

@@ -1,0 +1,79 @@
+"""Exercise the exact saved inputs used by the Papers similarity summary."""
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from experiments.papers import additional_search as additional
+from experiments.papers import paper3_results as check
+
+
+TASK = 'logd'
+IDENTITY = 'a' * 64
+SETTINGS = dict(n_outer_folds=5, paper3_smoke=True)
+
+
+@pytest.fixture
+def results(tmp_path):
+    for experiment in check._SUMMARY_INPUTS:
+        directory = tmp_path / experiment
+        directory.mkdir()
+        result = dict(prediction_task=TASK, result_status='ok',
+                      input_fingerprint=dict(n_splits=5, labels_hash=11, groups_hash=22))
+        if experiment.startswith('s02'):
+            result['folds'] = [dict(fold=0, comparisons=['example'])]
+        elif experiment.startswith('s05'):
+            result['per_fold'] = {'0': dict(fold=0, arms={'example': {}})}
+        else:
+            result.update(folds=[dict(fold=0, prediction={'example': {}})],
+                          reduced_search_id=IDENTITY)
+        (directory / f'{TASK}.json').write_text(json.dumps(result))
+    return tmp_path
+
+
+def test_summary_requires_unchanged_input_files_and_search_identity(results):
+    assert additional.mode('paper3', 's09', TASK) == additional.EXTRA
+    values, evidence = check.similarity_inputs(results, TASK, SETTINGS, IDENTITY)
+    assert set(values) == set(check._SUMMARY_INPUTS)
+    path = results / 's09_cross_dataset_summary' / f'{TASK}.json'
+    summary = dict(prediction_task=TASK, per_dataset={TASK: {'example': 1}}, table=[], **evidence)
+
+    def verify(record):
+        check.validate_result(path, TASK, 's09', record, SETTINGS, reduced_search_ids={TASK: IDENTITY})
+
+    verify(summary)
+    with pytest.raises(ValueError, match='no longer matches'):
+        verify(dict(summary, reduced_search_id='b' * 64))
+    input_path = results / check._SUMMARY_INPUTS[1] / f'{TASK}.json'
+    input_path.write_text(input_path.read_text() + '\n')
+    with pytest.raises(ValueError, match='no longer matches'):
+        verify(summary)
+
+
+@pytest.mark.parametrize('change', ['wrong_group', 'wrong_labels', 'missing_id', 'unexpected_id',
+                                    'wrong_fold', 'failed', 'missing_file'])
+def test_incomplete_or_changed_summary_inputs_do_not_run(results, change):
+    experiment = check._SUMMARY_INPUTS[1 if change == 'unexpected_id' else 2]
+    path = results / experiment / f'{TASK}.json'
+    data = json.loads(path.read_text())
+    if change == 'missing_file':
+        path.rename(path.with_suffix('.previous'))
+    else:
+        if change == 'wrong_group':
+            data['input_fingerprint']['groups_hash'] = 23
+        if change == 'wrong_labels':
+            data['input_fingerprint']['labels_hash'] = 12
+        if change == 'missing_id':
+            data.pop('reduced_search_id')
+        if change == 'unexpected_id':
+            data['reduced_search_id'] = IDENTITY
+        if change == 'wrong_fold':
+            data['folds'][0]['fold'] = 1
+        if change == 'failed':
+            data['result_status'] = 'failed'
+        path.write_text(json.dumps(data))
+    with pytest.raises((ValueError, FileNotFoundError)):
+        check.similarity_inputs(results, TASK, SETTINGS, IDENTITY)

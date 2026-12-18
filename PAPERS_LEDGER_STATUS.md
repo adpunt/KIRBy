@@ -487,6 +487,19 @@ All 5 folds fit within the SVM limit of 10,000 training examples.
 The main search uses 7,841 or 7,842 training molecule means per fold.
 The classifier sweep uses different training sets.
 
+The [similarity comparisons and cliff checks](tests/experiments/papers/model_limits.py) also use each requested training count for hERG IC50.
+The per-fold cliff definitions build each pair matrix on at most 9,607 training measurements.
+The existing limit is 12,000 training measurements.
+The separate comparison of errors on held-out molecules can use all 12,008 measurements to calculate similarities.
+One such matrix needs 577 MB at 32 bits per value.
+Peak memory and elapsed hours on ARC remain unmeasured.
+The [similarity summary](tests/experiments/papers/paper3_results.py) checks the 3 source comparisons against the fold selections, training data and expected search IDs.
+Changing a source file invalidates the summary.
+The [meta-learner summary](tests/experiments/papers/meta_learner_summary.py) ignores macOS metadata in earlier standalone results.
+The isolated copy passed 193 checks with 2 exclusions and 9 separate reduced search checks.
+The shared checkout passed 132 overlapping checks.
+Both runs produced 9 Gaussian process warnings in the same synthetic regression test.
+
 The [detector check](tests/experiments/noise/detector_grades.py) requires a grade or a documented unavailable input per model, fold, level and repetition.
 Some conditions have no oracle fits.
 A failed grade stays incomplete.

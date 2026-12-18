@@ -437,6 +437,53 @@ def _cliffs(path, name, key, data, folds, reduced_search_ids=None):
              f'Incomplete measurements for {key}')
 
 
+_SUMMARY_INPUTS = ('s02_hybrid_similarity', 's05_knn_prediction', 's08_optimal_dimension')
+
+
+def _similarity_files(directory, task):
+    """The recorded files must also agree across ARC and HTC mounts."""
+    import stat
+
+    saved = {}
+    for experiment in _SUMMARY_INPUTS:
+        path = Path(directory) / experiment / f'{task}.json'
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f'Expected a regular similarity result at {path}')
+        saved[experiment] = [info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+    return saved
+
+
+def similarity_inputs(directory, task, settings, reduced_id):
+    """Load the exact three comparisons read by the Papers s09 summary."""
+    from experiments.papers import additional_search
+
+    if not reduced_id:
+        raise ValueError(f'{task} s09 needs the search ID used by s08')
+    files = _similarity_files(directory, task)
+    inputs = {}
+    original = None
+    for experiment in _SUMMARY_INPUTS:
+        key = experiment.split('_', 1)[0]
+        path = Path(directory) / experiment / f'{task}.json'
+        data = json.loads(path.read_text())
+        expected = reduced_id if additional_search.mode('paper3', key, task) else None
+        if (data.get('reduced_search_id') != expected or data.get('result_status') != 'ok'
+                or data.get('skipped')):
+            raise ValueError(f'{path} is incomplete or used a different search')
+        validate_result(path, task, key, data, settings)
+        fp = data.get('input_fingerprint') or {}
+        training = (fp.get('labels_hash'), fp.get('groups_hash'), fp.get('n_splits'))
+        if (training[0] is None or training[2] != settings['n_outer_folds']
+                or original is not None and original != training):
+            raise ValueError(f'{path} has missing or inconsistent training data')
+        original = training
+        inputs[experiment] = data
+    if files != _similarity_files(directory, task):
+        raise ValueError(f'{task} similarity scores changed during the summary')
+    return inputs, dict(reduced_search_id=reduced_id, similarity_files=files)
+
+
 def _similarity(name, key, data, folds):
     if key == 's09':
         # s09 also reports held-out scores that have no entry in the table.
@@ -461,12 +508,16 @@ def _similarity(name, key, data, folds):
 def validate_result(path, name, key, data, settings, *, reduced_search_ids=None):
     """Raise ValueError for incomplete output. Pass None for the streaming scores file."""
     from experiments.papers import plan
+    from experiments.papers.model_limits import validate_model_sizes
 
     path = Path(path)
     try:
         if key == 'hybrid_metric_scores':
             return _metrics(path, settings, reduced_search_ids)
         _require(isinstance(data, dict), 'Expected a result object')
+        smoke = settings.get('paper3_smoke')
+        if name == 'herg_ic50':
+            validate_model_sizes(data, name, key, [0] if smoke else range(settings['n_outer_folds']))
         if key in plan.CLIFF_EXPERIMENTS:
             search_identity.check(data.get('input_fingerprint') or {}, reduced_search_ids, path)
         meta = data.get('meta') or {}
@@ -478,7 +529,6 @@ def validate_result(path, name, key, data, settings, *, reduced_search_ids=None)
             _require(identity == name, f'Expected prediction task {name}')
             if data.get('skipped') or data.get('result_status') == 'skipped':
                 return
-        smoke = settings.get('paper3_smoke')
         if key in plan.MOLECULEACE_CHECKS or key == 'opig_moleculeace_cliff_check':
             # moleculeace_agreement.scaffold_folds uses 5 folds independently of the ledger.
             return _moleculeace(key, data, [0] if smoke else list(range(5)),
@@ -491,6 +541,10 @@ def validate_result(path, name, key, data, settings, *, reduced_search_ids=None)
         elif key in plan.CLIFF_EXPERIMENTS:
             _cliffs(path, name, key, data, folds, reduced_search_ids)
         elif key in plan.PAPER3_EXPERIMENTS['similarity']:
+            if key == 's09' and reduced_search_ids is not None:
+                _require(data.get('reduced_search_id') == reduced_search_ids[name]
+                         and data.get('similarity_files') == _similarity_files(path.parent.parent, name),
+                         f'{name} s09 no longer matches its saved scores')
             _similarity(name, key, data, folds)
         else:
             raise ValueError(f'Unknown Paper 3 experiment {key}')

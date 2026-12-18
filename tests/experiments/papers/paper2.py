@@ -476,6 +476,9 @@ def validate(data, ds, key, settings):
         raise ValueError(f'Expected prediction task {ds}')
     if key.startswith('meta_f') and key != f"meta_f{data.get('fold')}":
         raise ValueError(f'Expected {key}')
+    if key == 's03':
+        from experiments.papers.model_limits import validate_model_sizes
+        validate_model_sizes(data, ds, key, range(count))
     if data.get('skipped') or data.get('result_status') == 'skipped':
         if data.get('result_status') == 'ok':
             raise ValueError(f'Contradictory status for {key}')

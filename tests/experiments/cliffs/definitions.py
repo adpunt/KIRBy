@@ -55,6 +55,7 @@ for _p in (REPO / 'src', TESTS, TESTS / 'experiments'):
         sys.path.insert(0, str(_p))
 
 from experiments.noise import cliff_rules as cr                   # noqa: E402
+from experiments.papers.model_limits import training_size         # noqa: E402
 from experiments.cliffs import settings as S                      # noqa: E402
 from experiments.cliffs.binary_hybrid import (                    # noqa: E402
     EXPECTED_KIND, HYBRID_REP_NAME, binary_hybrid_inputs, require_kind)
@@ -281,6 +282,35 @@ def _whole_pool_grid(dataset_name, tier='general'):
     return out
 
 
+class MissingModelFactory(ValueError):
+    """A required predictive model is unavailable on this training set."""
+
+
+def require_factories(dataset_name, models, factories, fit_size):
+    if dataset_name == 'herg_ic50' and os.environ.get('KIRBY_PAPERS_RUN'):
+        missing = [m for m in models if not callable(factories.get(m))]
+        if missing:
+            raise MissingModelFactory(
+                f'{dataset_name} has no model factory for {missing} at {fit_size} training rows')
+
+
+def _recipe_model(dataset_name, model, task, train_idx, total, blueprint, *, optional):
+    from experiments._shared import get_model_factories
+    from kirby.find_best_hybrid import _is_geometry_objective
+
+    if model is None:
+        return None
+    if (dataset_name == 'herg_ic50' and os.environ.get('KIRBY_PAPERS_RUN')
+            and _is_geometry_objective(getattr(blueprint, 'objective', None))):
+        return None
+    fit_size = training_size(dataset_name, [(train_idx, None)], total)
+    factories = get_model_factories([model], task, fit_size)
+    require_factories(dataset_name, [model], factories, fit_size)
+    # Only the standalone restricted search allowed a missing factory.
+    factory = factories.get(model) if optional else factories[model]
+    return factory() if factory else None
+
+
 def restricted_hybrids(data, dataset_name, *, train_idx, fold_i, n_folds,
                        kinds_wanted=('bits', 'bits+counts'), models=None,
                        objectives=('predictive', 'similarity'),
@@ -312,7 +342,7 @@ def restricted_hybrids(data, dataset_name, *, train_idx, fold_i, n_folds,
     from experiments._shared import (build_fold_hybrid,
                                      fold_hybrid_scoring_kwargs, fold_searches,
                                      get_best_for_downstream,
-                                     get_domain_metric, get_model_factories)
+                                     get_domain_metric)
     from experiments.decided_grid import decided_models
 
     reps = {k: np.asarray(v, dtype=np.float64)
@@ -406,9 +436,9 @@ def restricted_hybrids(data, dataset_name, *, train_idx, fold_i, n_folds,
                     'the search has no winning recipe for this model')
                 continue
             try:
-                factory = (get_model_factories(
-                    [model], data.get('task_type') or 'regression',
-                    len(labels)).get(model) if model else None)
+                estimator = _recipe_model(
+                    dataset_name, model, data.get('task_type') or 'regression',
+                    train_idx, len(labels), bp, optional=True)
                 # A recipe searched under the similarity objective fits no
                 # downstream model, and build_fold_hybrid raises when a model or
                 # a metric function arrives with one. fold_hybrid_scoring_kwargs
@@ -419,14 +449,15 @@ def restricted_hybrids(data, dataset_name, *, train_idx, fold_i, n_folds,
                 # herg_ki and caco2 in the run read on 2026-11-28, with
                 # "objective='similarity' ... pass neither".
                 score_kw = fold_hybrid_scoring_kwargs(
-                    bp, model=(factory() if factory else None),
-                    metric_fn=metric_fn)
+                    bp, model=estimator, metric_fn=metric_fn)
                 _X_tr, X_all, info = build_fold_hybrid(
                     tr, full, labels[train_idx], bp,
                     groups=(None if groups is None
                             else np.asarray(groups)[train_idx]),
                     **score_kw)
                 X_all = np.asarray(X_all, dtype=np.float64)
+            except MissingModelFactory:
+                raise
             except Exception as exc:
                 refused[f'{why}/{model or "any model"}'] = \
                     f'{type(exc).__name__}: {exc}'
@@ -484,8 +515,7 @@ def matched_pairs(smiles, labels):
 def fold_representations(data, dataset_name, train_idx, fold_i, n_folds,
                          stored, verbose, condition_suffix=None):
     from experiments._shared import (build_fold_hybrid, fold_hybrid_scoring_kwargs,
-                                     fold_neighbour_space_recipes, get_domain_metric,
-                                     get_model_factories)
+                                     fold_neighbour_space_recipes, get_domain_metric)
     from experiments.decided_grid import decided_models
 
     reps, labels = data['reps'], np.asarray(data['labels']).ravel()
@@ -520,9 +550,10 @@ def fold_representations(data, dataset_name, train_idx, fold_i, n_folds,
                 continue
             bp, condition = entry['recipes'][space]
             downstream = 'knn' if space == 'hybrid__distance1' else model
-            factory = get_model_factories([downstream], task, len(labels))[downstream]
+            estimator = _recipe_model(
+                dataset_name, downstream, task, train_idx, len(labels), bp, optional=False)
             kwargs = fold_hybrid_scoring_kwargs(
-                bp, model=factory(), metric_fn=metric_fn, lower_is_better=lower)
+                bp, model=estimator, metric_fn=metric_fn, lower_is_better=lower)
             def subset(values):
                 return {k: np.asarray(v)[train_idx] for k, v in values.items()}
             aug = data.get('augmentations') if condition != 'none' else None

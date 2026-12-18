@@ -8,6 +8,16 @@ from experiments.papers import meta_learner_own_hybrids as meta
 from experiments.papers import meta_learner_summary as summary
 
 
+def test_standalone_summary_ignores_only_appledouble_files(tmp_path):
+    folder = tmp_path / 'meta_learner'
+    folder.mkdir()
+    (folder / '._logd__meta_f1.json').write_bytes(b'\x00\x05\x16\x07\xff')
+    assert summary.table(tmp_path) == []
+    (folder / 'logd__meta_f1.json').write_text('{')
+    with pytest.raises(json.JSONDecodeError):
+        summary.table(tmp_path)
+
+
 def test_base_prediction_uses_view_contents_and_order(tmp_path):
     x = np.arange(600, dtype=np.float32).reshape(300, 2)
 

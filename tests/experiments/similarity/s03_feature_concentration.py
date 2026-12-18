@@ -56,6 +56,7 @@ from experiments._shared import (
     get_domain_metric, get_model_factories,
 )
 from experiments.decided_grid import decided_search
+from experiments.papers.model_limits import training_size
 from experiments.similarity.similarity_helpers import (
     sim_outer_folds, fold_spread_note,
     fold_similarity_selection, build_fold_entry, entry_record,
@@ -366,13 +367,19 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     if rep_note:
         print(f"  s03: {rep_note}")
 
-    factories = get_model_factories(models, task_type=task_type,
-                                    n_samples=len(labels))
     folds = sim_outer_folds(data, config)
     n_folds = len(folds)
+    size = training_size(dataset_name, folds, len(labels))
+    size_stamp = {'model_training_size': size} if size != len(labels) else {}
+    factories = get_model_factories(models, task_type=task_type, n_samples=size)
+    if size_stamp:
+        for model in models:
+            if not callable(factories.get(model)):
+                raise ValueError(f's03 requires {model} for {size} training measurements')
 
     results = {
         'experiment': 's03_feature_concentration',
+        **size_stamp,
         'format': S03_FORMAT,
         'dataset': dataset_name,
         'selection_scope': 'fold_train_rows',
@@ -408,7 +415,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         run_identity('s03_feature_concentration', dataset_name, data, config,
                      format=S03_FORMAT, models=models,
                      gini_methods=gini_methods, rep_names=rep_names,
-                     n_outer_folds=n_folds, mi_max_rows=MI_MAX_ROWS))
+                     n_outer_folds=n_folds, mi_max_rows=MI_MAX_ROWS, **size_stamp))
 
     for fold_i, (tr, va) in enumerate(folds):
         tr, va = np.asarray(tr), np.asarray(va)

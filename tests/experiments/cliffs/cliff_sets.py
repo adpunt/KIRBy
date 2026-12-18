@@ -55,6 +55,7 @@ from experiments._shared import (get_domain_metric,                 # noqa: E402
 from experiments.noise import cliff_rules as cr                     # noqa: E402
 from experiments.noise import noise_timing                          # noqa: E402
 from experiments.noise.cliff_census import _spread, own_repeat_spread  # noqa: E402
+from experiments.papers.model_limits import training_size           # noqa: E402
 from experiments.cliffs import definitions as D                     # noqa: E402
 from experiments.cliffs import settings as S                        # noqa: E402
 from experiments.cliffs import search_identity
@@ -251,9 +252,14 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     folds, n_folds = folds_of(data, config)
 
     limit = _max_pair_rows()
-    if len(labels) > limit:
-        gb = len(labels) ** 2 * 4 / 1e9
-        why = (f'{len(labels)} molecules is over the suite\'s own limit on '
+    # The per-fold context is restricted to training rows before D.masks
+    # builds any pair matrix. A whole-dataset context uses every row.
+    pair_rows = len(labels)
+    if tuple(scopes) == ('per_fold',):
+        pair_rows = training_size(dataset_name, [(tr, va) for _, tr, va in folds], pair_rows)
+    if pair_rows > limit:
+        gb = pair_rows ** 2 * 4 / 1e9
+        why = (f'{pair_rows} molecules is over the suite\'s own limit on '
                f'building a pairwise matrix ({limit}, n35.MAX_PAIR_ROWS). One '
                f'similarity matrix at this size is {gb:.1f} GB of 32-bit '
                f'numbers and a definition needs two live at once.')

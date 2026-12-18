@@ -87,6 +87,7 @@ for _p in (REPO / 'src', TESTS, TESTS / 'experiments'):
 from experiments._shared import (get_domain_metric, get_model_factories,  # noqa: E402
                                  input_fingerprint,
                                  save_experiment_results)
+from experiments.papers.model_limits import training_size            # noqa: E402
 from experiments.noise import cliff_rules as cr                      # noqa: E402
 from experiments.noise import noise_cache as nc                      # noqa: E402
 from experiments.noise import n07_remediation as n07                 # noqa: E402
@@ -455,7 +456,9 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         return out
     task_type = data.get('task_type') or 'regression'
     metric = (metric_name, metric_fn, lower_is_better)
-    factories = get_model_factories(models, task_type, len(labels))
+    fit_size = training_size(dataset_name, [(tr, va) for _, tr, va in folds], len(labels))
+    factories = get_model_factories(models, task_type, fit_size)
+    D.require_factories(dataset_name, models, factories, fit_size)
     models = [m for m in models if m in factories]
 
     n_sets, how = cleaned_set_count(detectors, cleanups, is_clf,
@@ -494,6 +497,12 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                   original, dataset_name, train_idx, conditions=conditions):
             labels = np.asarray(data['labels']).ravel()
             stamp = dict(condition=condition, level=level, repetition=repetition)
+            training = {}
+            if dataset_name == 'herg_ic50' and os.environ.get('KIRBY_PAPERS_RUN'):
+                training['model_training_size'] = int(len(train_idx))
+                # The second distinct hybrid can exist for one repetition
+                # and be absent on another. Record each explanation locally.
+                training['fits_that_failed'] = {}
             fold_laps.lap(fold=int(fold_i))
             t0 = time.time()
             y_tr, y_va = labels[train_idx], labels[val_idx]
@@ -527,6 +536,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                     factory=factory, metric=metric, spaces=SPACES)
                 for space, why in (unavailable or {}).items():
                     errors[f'fold{fold_i}|{model}|{space}'] = why
+                    if training:
+                        training['fits_that_failed'][f'{model}|{space}'] = why
                 sp_tr = sp_va = sp_unavail = None
                 if want_nb and inputs:
                     try:
@@ -581,6 +592,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                                    task_type, f'D {model}|{space}')
                     if why:
                         errors[f'{where}|D'] = why
+                        if training:
+                            training['fits_that_failed'][f'{model}|{space}'] = why
                     sets = cleaned_sets(u, sp, sim, detectors, cleanups,
                                         targets, errors, where)
                     if test_only:
@@ -631,7 +644,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                             n_rows += 1
                 sink.flush()
                 fold_records.append({
-                    **stamp, 'fold': int(fold_i), 'scope': scope, 'definition_scope': scope,
+                    **stamp, **training, 'fold': int(fold_i), 'scope': scope, 'definition_scope': scope,
                     'n_definitions': len(defs),
                     'n_definitions_that_did_not_run': len(errs),
                     'model_inputs_fitted': sorted(f'{m}|{s}' for m, s in units),
@@ -688,6 +701,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             'construction, which is what the cross-check counts show.'),
         'where_every_row_is': str(jsonl),
     }
+    if dataset_name == 'herg_ic50' and os.environ.get('KIRBY_PAPERS_RUN'):
+        result['model_training_size'] = fit_size
     save_experiment_results(result, output_dir, EXP_ID, dataset_name,
                             metric_name=metric_name,
                             lower_is_better=lower_is_better,

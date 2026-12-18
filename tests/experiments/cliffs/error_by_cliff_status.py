@@ -65,6 +65,7 @@ for _p in (REPO / 'src', TESTS, TESTS / 'experiments'):
 from experiments._shared import (get_domain_metric, get_model_factories,  # noqa: E402
                                  input_fingerprint,
                                  save_experiment_results)
+from experiments.papers.model_limits import training_size            # noqa: E402
 from experiments.noise import cliff_rules as cr                     # noqa: E402
 from experiments.noise.n07_remediation import _predict_for_metric    # noqa: E402
 from experiments.cliffs import cliff_sets as P                       # noqa: E402
@@ -249,9 +250,14 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             entries = fold_configurations(data, dataset_name, fold_i=fold_i,
                                           train_idx=train_idx, n_folds=n_folds)
             predictions, fit_failed = {}, {}
+            fit_size = training_size(dataset_name, [(train_idx, val_idx)], len(labels))
+            training = {}
+            if dataset_name == 'herg_ic50' and os.environ.get('KIRBY_PAPERS_RUN'):
+                training['model_training_size'] = fit_size
             for model in models:
                 factories = get_model_factories(
-                    [model], data.get('task_type') or 'regression', len(labels))
+                    [model], data.get('task_type') or 'regression', fit_size)
+                D.require_factories(dataset_name, [model], factories, fit_size)
                 factory = factories.get(model)
                 inputs, unavailable, what = fold_model_inputs(
                     data, dataset_name, model, entries.get(model),
@@ -353,7 +359,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                       f'definitions carried across the fold boundary, '
                       f'{len(not_carried)} could not be', flush=True)
                 fold_records.append({
-                    'fold': int(fold_i), 'scope': scope, 'definition_scope': scope,
+                    **training, 'fold': int(fold_i), 'scope': scope, 'definition_scope': scope,
                     'n_definitions': len(defs),
                     'n_definitions_carried_to_held_out_molecules': carried,
                     'definitions_not_carried': dict(
@@ -399,6 +405,9 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             'else, so two definitions differ only by the split.'),
         'where_every_row_is': str(jsonl),
     }
+    if dataset_name == 'herg_ic50' and os.environ.get('KIRBY_PAPERS_RUN'):
+        result['model_training_size'] = training_size(
+            dataset_name, [(tr, va) for _, tr, va in folds], len(labels))
     save_experiment_results(result, output_dir, EXP_ID, dataset_name,
                             metric_name=metric_name,
                             lower_is_better=lower_is_better,

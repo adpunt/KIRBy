@@ -77,6 +77,7 @@ from experiments._shared import (
     flatten_fold_weights, importance_feature_weights, fold_reselection,
 )
 from experiments.decided_grid import decided_models, decided_search, is_decided
+from experiments.papers.model_limits import training_size
 from experiments.similarity.similarity_helpers import (
     experiment_folds, sim_outer_folds, fold_spread_note, knn_axes, scale_fold, knn_sweep,
     best_knn_setting, fold_similarity_selection, build_fold_entry,
@@ -169,8 +170,11 @@ def run(data, config, output_dir, dataset_name, **kwargs):
 
     folds = sim_outer_folds(data, config)
     n_folds = len(folds)
+    size = training_size(dataset_name, experiment_folds(folds), len(labels))
+    size_stamp = {'model_training_size': size} if size != len(labels) else {}
 
     results = {
+        **size_stamp,
         'selection_rule': _SELECTION_RULE,
         'selection': selection,
         'options': options,
@@ -207,10 +211,13 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     factories = {}
     for m in list(models) + ['knn']:
         try:
-            f = get_model_factories([m], task_type=task_type,
-                                    n_samples=len(labels)).get(m)
+            f = get_model_factories([m], task_type=task_type, n_samples=size).get(m)
         except Exception:
+            if size_stamp:
+                raise
             f = None
+        if size_stamp and not callable(f):
+            raise ValueError(f's05 requires {m} for {size} training measurements')
         factories[m] = f
 
     from experiments._checkpoint import (
@@ -221,7 +228,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                      kwargs=kwargs, version=CHECKPOINT_VERSION, selection=selection, options=options,
                      knn_axes={k: v for k, v in axes.items() if k != 'source'},
                      conditions=list(CONDITIONS),
-                     single_importance=imp_method))
+                     single_importance=imp_method, **size_stamp))
 
     for fold_i, (train_idx, val_idx) in enumerate(experiment_folds(folds)):
         if _ck.done(fold=fold_i):

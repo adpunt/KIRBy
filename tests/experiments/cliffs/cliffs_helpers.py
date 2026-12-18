@@ -125,6 +125,11 @@ def _already_done(output_dir, exp_id, dataset_name, fingerprint, force_rerun):
         return None
     try:
         prev = json.loads(path.read_text())
+        if os.getenv('KIRBY_PAPERS_RUN') and dataset_name == 'herg_ic50':
+            from experiments.papers.model_limits import validate_model_sizes
+            first_only = os.getenv('KIRBY_PAPER3_SMOKE') == '1'
+            validate_model_sizes(prev, dataset_name, exp_id,
+                                 [0] if first_only else range((fingerprint or {}).get('n_splits', 5)))
     except (ValueError, OSError) as exc:
         print(f'  RERUN {exp_id}: {path} could not be read ({exc})')
         return None

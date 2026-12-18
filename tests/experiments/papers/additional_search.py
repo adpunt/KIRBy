@@ -29,7 +29,9 @@ def mode(step, unit, task):
             return REDUCED
         if task in MOLECULE_MEAN_SEARCH_DATASETS and unit in ('s02', 's05', 's08', 's10'):
             return REDUCED
-        if unit == 's08':
+        # s09 reads s08's comparison. Pass the same verified ID through
+        # without starting another search or changing the clean search.
+        if unit in ('s08', 's09'):
             return EXTRA
     return None
 

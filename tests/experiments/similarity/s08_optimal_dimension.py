@@ -98,6 +98,7 @@ from experiments._shared import (
 )
 from experiments.decided_grid import decided_search, decided_models, is_decided, s08_budgets
 from experiments.papers.additional_search import record_id, reduced
+from experiments.papers.model_limits import s08_fold_complete, training_size
 from experiments.similarity.similarity_helpers import (
     experiment_folds, sim_outer_folds, fold_spread_note, knn_axes, scale_fold, knn_lists,
     knn_from_lists, score_prediction, fold_similarity_selection,
@@ -890,10 +891,17 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     task_type = data['task_type']
     is_clf = task_type == 'classification'
     n_sample = int(kwargs.get('n_sample', 5000))
+    folds = sim_outer_folds(data, config)
+    n_folds = len(folds)
+    size = training_size(dataset_name, experiment_folds(folds), n_mol)
+    size_stamp = {'model_training_size': size} if size != n_mol else {}
     # The dataset's two decided models; knn only through the distance search.
     models = [m for m in decided_models(dataset_name, 'general') if m != 'knn']
-    factories = get_model_factories(models, task_type=task_type,
-                                    n_samples=n_mol)
+    factories = get_model_factories(models, task_type=task_type, n_samples=size)
+    if size_stamp:
+        for m in models:
+            if not callable(factories.get(m)):
+                raise ValueError(f's08 requires {m} for {size} training measurements')
     models = [m for m in models if m in factories]
     gen_budgets = sorted(int(b) for b in
                          decided_search(dataset_name, 'general')['budgets'])
@@ -916,14 +924,14 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     # knn's factory is used only to rebuild knn's distance-search recipe the
     # way the search scored it; no kNN number in the result comes from it.
     knn_factory = get_model_factories(['knn'], task_type=task_type,
-                                      n_samples=n_mol).get('knn')
+                                      n_samples=size).get('knn')
+    if size_stamp and not callable(knn_factory):
+        raise ValueError(f's08 requires knn for {size} training measurements')
     axes = knn_axes(dataset_name, n_mol)
     full_reps = [r for r in (DATASET_REPS.get(dataset_name, {}).get('general')
                              or sorted(data['reps']))
                  if r in data['reps']]
 
-    folds = sim_outer_folds(data, config)
-    n_folds = len(folds)
     print(f"  Models: {models}; general budgets {gen_budgets}; distance "
           f"budgets {dist_budgets}; {n_folds} outer fold(s); kNN group "
           f"{axes['group']}: distances {axes['metrics']}, neighbour counts "
@@ -937,7 +945,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         'knn_axes': axes, 'general_budgets': gen_budgets,
         'distance_budgets': dist_budgets, 'n_sample_pairs': n_sample,
         'single_rep_importance': SINGLE_REP_IMPORTANCE,
-        'unit_version': UNIT_VERSION, 'folds': [], **identity,
+        'unit_version': UNIT_VERSION, 'folds': [], **identity, **size_stamp,
     }
 
     from experiments._checkpoint import (
@@ -947,14 +955,14 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         run_identity('s08_optimal_dimension', dataset_name, data, config,
                      n_sample=n_sample, models=models,
                      general_budgets=gen_budgets, distance_budgets=dist_budgets,
-                     knn_axes=axes, unit_version=UNIT_VERSION, **identity))
+                     knn_axes=axes, unit_version=UNIT_VERSION, **identity, **size_stamp))
 
     for fold_i, (tr, va) in enumerate(experiment_folds(folds)):
         print(f"\n  Fold {fold_i + 1}/{n_folds}: {len(tr)} training, "
               f"{len(va)} held-out")
-        if _ck.done(fold=fold_i):
-            rec = _ck.get(fold=fold_i)
-        else:
+        rec = _ck.get(fold=fold_i) if _ck.done(fold=fold_i) else None
+        if rec is None or (size_stamp and not s08_fold_complete(
+                rec, models, gen_budgets, dist_budgets)):
             rec = convert_numpy(_run_fold(
                 data, dataset_name, fold_i=fold_i, n_folds=n_folds,
                 train_idx=tr, val_idx=va, models=models, factories=factories,
@@ -969,6 +977,9 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                     reason = rec.get('error') or rec.get('distance_family', {}).get('unavailable')
                     reason = reason or distance.get(str(missing[0]))
                     raise ValueError(f's08 fold {fold_i} lacks kNN budgets {missing}. {reason}')
+            if size_stamp and not s08_fold_complete(rec, models, gen_budgets, dist_budgets):
+                raise ValueError(f's08 fold {fold_i} requires held-out scores for {models} '
+                                 f'at budgets {gen_budgets} and kNN at {dist_budgets}')
             _ck.put(rec, fold=fold_i)
         results['folds'].append(rec)
         for m in models:

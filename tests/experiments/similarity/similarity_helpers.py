@@ -1993,6 +1993,11 @@ def run_all(dataset_name: str, output_dir: str,
                 if _prev.get('reduced_search_id') != reduction.get('reduced_search_id'):
                     _prev_empty = True
                     _why = 'Reduced search settings changed'
+                if os.getenv('KIRBY_PAPERS_RUN') and dataset_name == 'herg_ic50':
+                    from experiments.papers.model_limits import validate_model_sizes
+                    first_only = exp_id != 's03' and os.getenv('KIRBY_PAPER3_SMOKE') == '1'
+                    validate_model_sizes(_prev, dataset_name, exp_id,
+                                         [0] if first_only else range(config.get('n_splits', 5)))
             except (ValueError, OSError) as _e:
                 _prev_empty = True
                 _why = f'could not be read ({_e})'

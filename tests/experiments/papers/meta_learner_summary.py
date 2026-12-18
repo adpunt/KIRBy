@@ -125,7 +125,8 @@ def table(run_root):
                  if plan.META_UNIT_RE.fullmatch(key) and unit['status'] == 'ok'}
     else:
         # Earlier standalone comparisons have no ledger status.
-        paths = dict.fromkeys((root / 'meta_learner').glob('*__meta_f*.json'))
+        paths = dict.fromkeys(p for p in (root / 'meta_learner').glob('*__meta_f*.json')
+                              if not p.name.startswith('._'))
     rows = []
     for f in sorted(paths):
         d = json.loads(f.read_text())

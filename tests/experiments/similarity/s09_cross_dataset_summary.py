@@ -1293,7 +1293,18 @@ if __name__ == '__main__':
     # written under either naming scheme is accepted; it is stored under the
     # canonical sNN id.
     all_dataset_results = {}
+    evidence = {}
+    papers = os.getenv('KIRBY_PAPERS_RUN')
+    if papers and len(args.datasets) != 1:
+        raise ValueError('The Papers worker requests one s09 summary per prediction task')
     for ds in args.datasets:
+        if papers:
+            from experiments.papers.additional_search import record_id
+            from experiments.papers.ledger import read_settings
+            from experiments.papers.paper3_results import similarity_inputs
+            all_dataset_results[ds], evidence = similarity_inputs(
+                args.results_dir, ds, read_settings(papers), record_id(ds))
+            continue
         ds_results = {}
         for exp_id in EXPERIMENT_IDS:
             if exp_id in (_S04, _S06) and os.getenv('KIRBY_PAPER3') == '1':
@@ -1319,6 +1330,7 @@ if __name__ == '__main__':
         sys.exit(1)
 
     results = run(all_dataset_results)
+    results.update(evidence)
     if results.get('error'):
         # Nothing aggregated: write no result file, fail the job.
         print("\nNo result file written.")
