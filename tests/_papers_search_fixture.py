@@ -67,6 +67,17 @@ def write_scores(root, name, search, fold, *, models=None, budgets=None, input_r
             base['rep_pool'] = repr(tuple(sorted(details['widths'].items())))
     with ResultCache(path.stem, cache_dir=cache) as store:
         assert store.path == path
+
+        def write_grid(grid, tier, objective, metric):
+            from experiments.papers.saved_search import _order
+            values = dict(full_search_audit._constants(name), **base)
+            values.update(tier=tier, objective=objective, metric=metric, ranking_metric=metric,
+                          score_std=0., blueprint={'synthetic': True})
+            store.upsert_rows([
+                dict(values, model=m, allocation_method=a, budget=b, importance_method=i,
+                     internal_evaluator=ev, rep_count=n)
+                for m in grid['models'] for a, b, i, ev, n in _order(grid, details['widths'], m)])
+
         if winners:
             from experiments.papers import pruned_winners
             widths = details['widths']
@@ -75,7 +86,10 @@ def write_scores(root, name, search, fold, *, models=None, budgets=None, input_r
                         blueprint={'synthetic': True}, allocation_method='performance_weighted',
                         importance_method='treeshap' if fold == 1 else 'deeplift',
                         internal_evaluator='rf', rep_count=None)
-        if complete_general:
+        if search == 'fast':
+            grid = dict(details['general'], models=models, budgets=budgets)
+            write_grid(grid, base['tier'], 'predictive', base['metric'])
+        elif complete_general:
             from experiments.noise.noise_helpers import DATASET_REPS, REP_LIST_FROM
             from experiments.papers.saved_search import _order
             from experiments.reduction_record import standard_grid
@@ -94,23 +108,13 @@ def write_scores(root, name, search, fold, *, models=None, budgets=None, input_r
                                for model in models for budget in budgets])
         # Some tests supply their own general search and request only the
         # other two searches for the same pre-fit record.
-        complete_others = (search == plan.REPS_EXCLUDED_SEARCH
-                           and (complete_general or input_record is not None))
-
-        def write_other(grid, tier, objective, metric):
-            from experiments.papers.saved_search import _order
-            values = dict(full_search_audit._constants(name), **base)
-            values.update(tier=tier, objective=objective, metric=metric, ranking_metric=metric,
-                          score_std=0., blueprint={'synthetic': True})
-            store.upsert_rows([
-                dict(values, model=m, allocation_method=a, budget=b, importance_method=i,
-                     internal_evaluator=ev, rep_count=n)
-                for m in grid['models'] for a, b, i, ev, n in _order(grid, details['widths'], m)])
+        complete_others = (search == 'fast' or (search == plan.REPS_EXCLUDED_SEARCH
+                           and (complete_general or input_record is not None)))
 
         if distance:
             tier = base['tier'].replace('general', 'general_distance', 1)
             if complete_others:
-                write_other(details['distance'], tier, 'predictive', base['metric'])
+                write_grid(details['distance'], tier, 'predictive', base['metric'])
             else:
                 store.upsert_rows([dict(base, model='knn', tier=tier, budget=b)
                                    for b in DISTANCE_BUDGETS])
@@ -118,7 +122,7 @@ def write_scores(root, name, search, fold, *, models=None, budgets=None, input_r
             tier = base['tier'].replace('general', 'general__obj-similarity', 1)
             metric = _objective_metric_name('similarity')
             if complete_others:
-                write_other(details['general'], tier, 'similarity', metric)
+                write_grid(details['general'], tier, 'similarity', metric)
             else:
                 store.upsert_rows([dict(base, model=models[0], tier=tier, objective='similarity',
                                         budget=b, ranking_metric=metric, metric=metric)

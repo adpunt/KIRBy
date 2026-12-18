@@ -33,12 +33,15 @@ STEP = 'search_full'
 OUTER = 5
 
 
-def _searches(name):
+def _searches(name, *, grids=None):
     from experiments.dataset_policy import similarity_objective_undefined
     from experiments.decided_grid import _knn_only_distance, full_space_lists
 
-    general = standard_grid(name)
-    distance = _knn_only_distance(full_space_lists('general_distance'), 'general_distance')
+    if grids is None:
+        general = standard_grid(name)
+        distance = _knn_only_distance(full_space_lists('general_distance'), 'general_distance')
+    else:
+        general, distance = grids
     tier = clean_tier(name)
     metric = require(name).metric
     searches = {
@@ -154,8 +157,9 @@ def _read(db, name, searches, issues):
         matches = len(seen[key] & expected[key])
         counts.append(f'{title} {matches}/{len(expected[key])}')
         if seen[key] != expected[key]:
-            issues.add(f'{title} missing {len(expected[key] - seen[key])} configurations, '
-                       f'unexpected {len(seen[key] - expected[key])} configurations')
+            missing = audit._count(len(expected[key] - seen[key]), 'configuration')
+            unexpected = audit._count(len(seen[key] - expected[key]), 'configuration')
+            issues.add(f'{title} missing {missing}, unexpected {unexpected}')
     return ', '.join(counts), best, [len(expected[k]) for k in searches], saved
 
 

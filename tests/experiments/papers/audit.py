@@ -158,6 +158,10 @@ def verify_search_scores(settings, name, step, key):
     saved, filters = None, {}
     if step in P.ACTIVE_SEARCH_STEPS:
         from experiments.papers import search_inputs
+        if step == 'search_fast':
+            reason = ledger.search_settings_hold(settings, 'fast')
+            if reason:
+                raise ValueError(reason)
         saved, marker = search_inputs._saved(settings, name, step[len('search_'):], int(match[1]))
         if not saved:
             raise ValueError(f'Missing search inputs at {marker}')
@@ -170,8 +174,8 @@ def verify_search_scores(settings, name, step, key):
     general = clean_tier(name)
     distance = general.replace('general', 'general_distance', 1)
     models = decided_models(name)
-    # This first check only asks for a score per similarity budget.
-    # The unpruned exclusion search also checks every stored configuration.
+    # This first check only asks for a score per similarity budget. Unpruned
+    # fast and exclusion searches must also cover each requested configuration.
     searches = [
         ('general', general, 'predictive', metric, models, FULL_BUDGETS),
         ('kNN', distance, 'predictive', metric, ['knn'], DISTANCE_BUDGETS),
@@ -239,6 +243,19 @@ def verify_search_scores(settings, name, step, key):
                         detail = f'. Excluded representations {excluded} belong to another search'
                 raise ValueError(f'Missing {title} search scores at budgets in features '
                                  f'{missing} with {metric_name} in {path}{detail}')
+        if step == 'search_fast':
+            from experiments.papers import full_search_audit
+            # _saved validated the general and distance lists against the
+            # current fast settings. Apply the unpruned checks to both and
+            # to similarity where defined, without reading pickled objects.
+            grids = full_search_audit._searches(name, grids=(saved['general'], saved['distance']))
+            db.row_factory = sqlite3.Row
+            issues = set()
+            _, _, _, observed = full_search_audit._read(db, name, grids, issues)
+            if any(observed[k] != saved[k] for k in observed):
+                issues.add('scores disagree with the saved search inputs')
+            if issues:
+                raise ValueError(f'Invalid fast search at {path}. ' + '. '.join(sorted(issues)))
     if saved is not None:
         for title, widths, hashes, inner_counts in recorded:
             if widths != saved['widths'] or hashes != (saved['labels_hash'], saved['groups_hash']):

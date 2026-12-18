@@ -174,6 +174,68 @@ def test_all_searches_check_every_model_and_budget(tmp_path, name, search):
     assert snapshot(tmp_path) == before
 
 
+@pytest.mark.parametrize('tier,title,count', [
+    ('general', 'general', 336),
+    ('general_distance', 'distance', 36),
+    ('general__obj-similarity', 'similarity', 336),
+])
+def test_fast_worker_rejects_one_missing_configuration_even_with_every_budget(
+        tmp_path, tier, title, count):
+    from contextlib import closing
+    import sqlite3
+    from _papers_search_fixture import write_scores
+    from experiments.papers import worker
+
+    make(tmp_path)
+    path = write_scores(tmp_path, 'logd', 'fast', 0)
+    log = tmp_path / 'worker.log'
+    log.write_text("logd fold 0: searches stored in 12s; models ['dnn', 'svm']; failed []\n")
+    request = tmp_path, 'logd', 'search_fast', 'search_f0', log
+    worker.verify_search(*request)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute('SELECT count(*) FROM results WHERE tier=?', (tier,)).fetchone() == (count,)
+        query = 'SELECT DISTINCT model, budget FROM results WHERE tier=? ORDER BY model,budget'
+        expected = db.execute(query, (tier,)).fetchall()
+        db.execute('DELETE FROM results WHERE rowid=(SELECT min(rowid) FROM results WHERE tier=?)',
+                   (tier,))
+        db.commit()
+        assert db.execute(query, (tier,)).fetchall() == expected
+    before = snapshot(tmp_path)
+    with pytest.raises(ValueError, match=title + ' missing 1 configuration'):
+        worker.verify_search(*request)
+    assert snapshot(tmp_path) == before
+
+
+@pytest.mark.parametrize('field,value', [('score_std', 1.), ('score_mean', 1.),
+                                         ('ranking_metric', 'mae'), ('blueprint', None)])
+def test_fast_search_does_not_hide_invalid_later_scores(tmp_path, field, value):
+    from contextlib import closing
+    import sqlite3
+    from _papers_search_fixture import write_scores
+
+    make(tmp_path)
+    path = write_scores(tmp_path, 'logd', 'fast', 0)
+    with closing(sqlite3.connect(path)) as db:
+        db.execute(f'UPDATE results SET {field}=? WHERE rowid=(SELECT max(rowid) FROM results)',
+                   (value,))
+        db.commit()
+    with pytest.raises(ValueError, match='inconsistent metric'):
+        audit.verify_search_scores(ledger.read_settings(tmp_path), 'logd', 'search_fast', 'search_f0')
+
+
+def test_fast_search_respects_undefined_similarity_and_unchanged_settings(tmp_path):
+    from _papers_search_fixture import write_scores
+
+    name = 'tz_her2_multiclass'
+    make(tmp_path, tasks=(name,))
+    write_scores(tmp_path, name, 'fast', 0, similarity=False)
+    settings = ledger.read_settings(tmp_path)
+    audit.verify_search_scores(settings, name, 'search_fast', 'search_f0')
+    settings['searches']['fast']['pruning'] = 'calibrated'
+    with pytest.raises(ValueError, match='searches.fast'):
+        audit.verify_search_scores(settings, name, 'search_fast', 'search_f0')
+
+
 @pytest.mark.parametrize('search', ['pruned', 'fast', 'reps_excluded'])
 def test_completed_search_needs_original_inputs(tmp_path, search):
     from _papers_search_fixture import write_scores

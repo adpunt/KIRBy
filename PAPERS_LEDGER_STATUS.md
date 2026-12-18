@@ -175,6 +175,13 @@ The 300-second check ended before a search result.
 No production attempt was spent.
 The current worker at `700d0e6d` verified the original order and all 13 linked LogD views locally in 74 seconds.
 
+The [fast search check](tests/experiments/papers/audit.py) now requires every unpruned configuration.
+The earlier check accepted an incomplete synthetic LogD search with scores at every budget.
+The revised check accepted 336 general configurations, 36 kNN configurations and 336 similarity configurations on one synthetic LogD fold.
+Removing one configuration from any search failed verification.
+The fold 0 check covered 24,876 synthetic scores across all 39 prediction tasks.
+No November score was approved.
+
 The first QM9 check lost a completed `top_torsion` view when the 160-second limit interrupted `pharmacophore3d`.
 The [worker](tests/experiments/_shared.py) now saves each completed molecular or nucleotide view before beginning the next view.
 The repeat check reached the same limit during `pharmacophore3d`.
