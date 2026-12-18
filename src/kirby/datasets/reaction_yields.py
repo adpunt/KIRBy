@@ -35,6 +35,36 @@ def _download_file(url: str, dest: Path) -> None:
     dest.write_bytes(resp.content)
 
 
+def _reaction_input(data_dir, task: str, filename: str, url: str) -> Path:
+    """Read existing sources in place. Keep missing Papers inputs in this run."""
+    cache = Path(data_dir) if data_dir else _cache_dir()
+    source = cache / task / filename
+    run = os.environ.get('KIRBY_PAPERS_RUN')
+    if not run or data_dir:
+        if not source.exists():
+            _download_file(url, source)
+        return source
+
+    # The build and all search caches can link to an earlier reaction_yields
+    # directory. Never create a file there, even when the task directory exists.
+    private = Path(run) / 'reaction_inputs' / task / filename
+    for path in (private.parent.parent, private.parent, private):
+        if path.is_symlink():
+            raise ValueError(f'Linked Papers reaction input at {path}')
+    if private.is_file():
+        return private
+    if source.is_file():
+        return source
+
+    from tempfile import TemporaryDirectory
+    private.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=private.parent) as tmp:
+        download = Path(tmp) / filename
+        _download_file(url, download)
+        os.replace(download, private)
+    return private
+
+
 # Buchwald-Hartwig constants
 _BH_AMINE = 'Cc1ccc(N)cc1'
 _BH_SMARTS = (
@@ -95,19 +125,15 @@ def load_buchwald_hartwig(n_splits: int = 10, data_dir=None) -> Dict:
     Returns dict with:
         rxn_smiles: List[str] — full reaction SMILES (reactants>>product)
         labels: np.ndarray — yields (0-100)
-        groups: np.ndarray — additive-based group IDs for GroupKFold (23 groups)
+        groups: np.ndarray — additive-based group IDs for GroupKFold (22 groups)
         splits: List[Tuple] — random 70/30 (deprecated, kept for comparison)
         components: List[Dict] — individual component SMILES per reaction
         metadata: dict
     """
-    cache = Path(data_dir) if data_dir else _cache_dir()
-    xlsx_path = cache / 'buchwald_hartwig' / 'Dreher_and_Doyle_input_data.xlsx'
-
-    if not xlsx_path.exists():
-        url = ('https://raw.githubusercontent.com/rxn4chemistry/rxn_yields/'
-               'master/data/Buchwald-Hartwig/Dreher_and_Doyle_input_data.xlsx')
-        print("  Downloading Buchwald-Hartwig data...")
-        _download_file(url, xlsx_path)
+    xlsx_path = _reaction_input(
+        data_dir, 'buchwald_hartwig', 'Dreher_and_Doyle_input_data.xlsx',
+        'https://raw.githubusercontent.com/rxn4chemistry/rxn_yields/'
+        'master/data/Buchwald-Hartwig/Dreher_and_Doyle_input_data.xlsx')
 
     print("  Parsing Buchwald-Hartwig Excel...")
     try:
@@ -150,7 +176,7 @@ def load_buchwald_hartwig(n_splits: int = 10, data_dir=None) -> Dict:
     labels = np.array(labels)
     n = len(labels)
 
-    # Additive-based groups for GroupKFold (23 unique additives)
+    # FullCV_01 contains 22 distinct additives.
     # Literature: leave-one-additive-out is the standard OOS evaluation
     # for this dataset (Doyle 2023, "When Yield Prediction..." JCIM 2024)
     unique_additives = sorted(set(c['additive'] for c in components))
@@ -377,18 +403,19 @@ _BH_DOYLE_AMINE = 'Cc1ccc(N)cc1'  # 4-methylaniline (p-toluidine)
 
 
 def load_bh_doyle_plates(n_splits: int = 10, data_dir=None) -> Dict:
-    """Load Doyle lab BH C-N coupling plates dataset (~4599 reactions).
+    """Load the 4,312 Doyle plate reactions with the required SMILES and yield.
 
     This is a DIFFERENT dataset from load_buchwald_hartwig() (Ahneman et al.
     Science 2018 / Dreher & Doyle). Both are Buchwald-Hartwig C-N coupling
     from the Doyle lab, but from different experimental plate runs:
-      - Existing BH:   3955 reactions, 22 additives, Excel source (rxn_yields)
-      - This dataset:  4599 reactions, 23 additives, CSV source (rxnpredict)
+      - Existing BH:   3,955 reactions, 22 groups, Excel source (rxn_yields)
+      - This dataset:  4,599 source records, 24 groups, CSV source (rxnpredict)
 
     Data source: https://github.com/doylelab/rxnpredict
     The data_table.csv contains full reaction SMILES for all components.
 
-    Groups: by additive for GroupKFold (same evaluation protocol as existing BH).
+    GroupKFold uses 23 named additives and a separate group for 180 reactions
+    without an additive name.
 
     Returns dict with:
         rxn_smiles: List[str] — full reaction SMILES (reactants>>product)
@@ -398,14 +425,9 @@ def load_bh_doyle_plates(n_splits: int = 10, data_dir=None) -> Dict:
         components: List[Dict] — individual component SMILES per reaction
         metadata: dict
     """
-    cache = Path(data_dir) if data_dir else _cache_dir()
-    csv_path = cache / 'bh_doyle_plates' / 'data_table.csv'
-
-    if not csv_path.exists():
-        url = ('https://raw.githubusercontent.com/doylelab/rxnpredict/'
-               'master/data_table.csv')
-        print("  Downloading Doyle lab BH plates data...")
-        _download_file(url, csv_path)
+    csv_path = _reaction_input(
+        data_dir, 'bh_doyle_plates', 'data_table.csv',
+        'https://raw.githubusercontent.com/doylelab/rxnpredict/master/data_table.csv')
 
     print("  Parsing Doyle lab BH plates CSV...")
     df = pd.read_csv(csv_path)
@@ -492,8 +514,8 @@ def load_bh_doyle_plates(n_splits: int = 10, data_dir=None) -> Dict:
             'description': (
                 'Buchwald-Hartwig C-N coupling yields from Doyle lab HTE plates '
                 '(doylelab/rxnpredict). '
-                'DIFFERENT from Ahneman et al. Science 2018 — different plates, '
-                '~4599 reactions, 23 additives.'
+                'The source has 4,599 records. Reactions without an additive '
+                'name form a separate group.'
             ),
         },
     }

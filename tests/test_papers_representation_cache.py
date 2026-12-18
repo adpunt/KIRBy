@@ -102,6 +102,59 @@ def test_failed_vector_build_can_retry_and_invalid_reads_fail(folder, shape, sin
         cache.check_arrays(folder, ['x'])
 
 
+@pytest.mark.parametrize('task,first,second', [
+    ('qm9', 'top_torsion', 'pharmacophore3d'),
+    ('nt_H3K9ac', 'kmer4', 'dnabert2'),
+])
+def test_papers_resume_after_timeout_reuses_each_verified_view(folder, task, first, second):
+    items = ['A', 'B', 'C']
+    dest = folder.parent / cache.folder_name(task)
+    calls = []
+
+    def generate(names):
+        name, = names
+        calls.append(name)
+        if name == second and calls.count(second) == 1:
+            assert cache.check_arrays(dest, [first])[0] == len(items)
+            raise TimeoutError('next view interrupted')
+        return {name: np.full((len(items), 2), len(calls), dtype=np.float32)}
+
+    def load(name, order):
+        return _shared._cache_rep_dict(name, lambda: pytest.fail('unexpected full rebuild'),
+                                       [first, second], generate, order)
+
+    with pytest.raises(TimeoutError):
+        load(task, items)
+    before = (dest / f'{first}.npy').read_bytes()
+    with pytest.raises(ValueError, match='Missing views'):
+        cache.check_arrays(dest, [first, second])
+    with pytest.raises(ValueError, match='sample order'):
+        load(task, items[::-1])
+    resumed = load('qm9_mu' if task == 'qm9' else task, items)
+    assert calls == [first, second, second]
+    assert (dest / f'{first}.npy').read_bytes() == before
+    assert list(resumed) == [first, second]
+    np.testing.assert_array_equal(resumed[first], np.ones((len(items), 2)))
+    assert cache.check_arrays(dest, [first, second])[0] == len(items)
+
+
+@pytest.mark.parametrize('bad', [None, {}, {'other': np.ones((3, 2))}])
+def test_no_missing_or_unrequested_papers_view_can_be_published(folder, bad):
+    with pytest.raises(ValueError, match='requested view'):
+        _shared._cache_rep_dict('caco2', None, ['x'], lambda names: bad, ['A', 'B', 'C'])
+    assert not list(cache.arrays(folder))
+
+
+def test_other_runs_keep_their_existing_joint_build(folder, monkeypatch):
+    monkeypatch.delenv('KIRBY_PAPERS_RUN')
+    calls = []
+    def generate(names):
+        calls.append(names)
+        return {name: np.ones((3, 2)) for name in names}
+    _shared._cache_rep_dict('caco2', None, ['x', 'y'], generate, ['A', 'B', 'C'])
+    assert calls == [['x', 'y']]
+
+
 def test_only_verified_views_link_and_missing_view_rebuilds_locally(tmp_path, folder, monkeypatch):
     items = ['A', 'B', 'C']
     _shared._write_rep_identity_now(folder, items)

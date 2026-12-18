@@ -762,8 +762,8 @@ def create_cgr_smiles_lm(rxn_smiles: List[str],
 def create_onehot_components(components: List[Dict[str, str]]) -> np.ndarray:
     """One-hot encode reaction components (categorical baseline).
 
-    Encodes the factorial structure of HTE datasets (e.g. 15 aryl_halides ×
-    4 ligands × 3 bases × 23 additives for Buchwald-Hartwig). No external deps.
+    For Buchwald-Hartwig, 15 aryl halides, 1 amine, 4 ligands, 3 bases and
+    22 additives give 45 indicator features.
 
     Args:
         components: List of dicts with component SMILES/names as values.

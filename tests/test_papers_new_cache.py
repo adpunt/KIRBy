@@ -93,3 +93,67 @@ def test_init_keeps_shared_fold_and_noise_files_out_of_new_run(tmp_path, runs, m
             assert not (folder / entry).is_symlink()
             assert not (folder / entry / 'earlier').exists()
     assert (_snapshot(old), _snapshot(shared), ledger.CURRENT_PAPERS_FILE.read_bytes()) == before
+
+
+@pytest.mark.parametrize('task,filename,reader', [
+    ('buchwald_hartwig', 'Dreher_and_Doyle_input_data.xlsx', 'read_excel'),
+    ('bh_doyle_plates', 'data_table.csv', 'read_csv'),
+])
+@pytest.mark.parametrize('available', [True, False])
+def test_reaction_build_and_search_read_the_same_source(
+        runs, monkeypatch, task, filename, reader, available):
+    from kirby.datasets import reaction_yields as reaction
+    old, shared, new = runs
+    source = shared / 'reaction_yields' / task / filename
+    source.parent.mkdir(parents=True)
+    if available:
+        source.write_bytes(b'original')
+    before = _snapshot(old), _snapshot(shared)
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', str(new))
+    downloads = []
+
+    def download(url, dest):
+        assert url.endswith('/' + filename)
+        assert dest.is_relative_to(new / 'reaction_inputs' / task)
+        downloads.append(dest)
+        dest.write_bytes(b'new')
+
+    class ReadSource(Exception):
+        pass
+
+    def read(path, **kwargs):
+        expected = source if available else new / 'reaction_inputs' / task / filename
+        assert path.samefile(expected)
+        assert path.read_bytes() == (b'original' if available else b'new')
+        raise ReadSource
+
+    monkeypatch.setattr(reaction, '_download_file', download)
+    monkeypatch.setattr(reaction.pd, reader, read)
+    for folder in ('cache', 'cache_pruned', 'cache_full'):
+        ledger.prepare_cache(new / folder, shared)
+        monkeypatch.setenv('KIRBY_CACHE_DIR', str(new / folder))
+        with pytest.raises(ReadSource):
+            getattr(reaction, 'load_' + task)()
+    assert len(downloads) == (0 if available else 1)
+    assert (_snapshot(old), _snapshot(shared)) == before
+
+
+def test_interrupted_reaction_download_cannot_appear_complete(runs, monkeypatch):
+    from kirby.datasets import reaction_yields as reaction
+    old, shared, new = runs
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', str(new))
+    before = _snapshot(old), _snapshot(shared)
+
+    def interrupt(url, dest):
+        dest.write_bytes(b'partial')
+        raise TimeoutError
+
+    monkeypatch.setattr(reaction, '_download_file', interrupt)
+    with pytest.raises(TimeoutError):
+        reaction.load_bh_doyle_plates()
+    private = new / 'reaction_inputs' / 'bh_doyle_plates' / 'data_table.csv'
+    assert not private.exists()
+    private.symlink_to(shared / 'original.csv')
+    with pytest.raises(ValueError, match='Linked Papers reaction input'):
+        reaction.load_bh_doyle_plates()
+    assert (_snapshot(old), _snapshot(shared)) == before

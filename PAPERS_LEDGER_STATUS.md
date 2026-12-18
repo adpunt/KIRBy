@@ -80,7 +80,7 @@ Use absolute paths from the login prompt and direct file checks with time limits
 | SVM limit for the separate classifier sweep | The 10,000-example limit blocks 6,093 fits. Running the same SVM above the limit would leave 0 blocked by the registry. Runtime is unmeasured. | The classifier sweep only |
 | ESM-2 position selection | The [Papers loader](tests/experiments/_shared.py) uses all sequences for the 20 positions. The [survey](tests/antibody_baseline_survey.py) uses training sequences. Score and timing differences are unmeasured. | `flab_binding_koenig`, `flab_expression_adams`, `tz_her2_multiclass`, `ginkgo_colloidal`, `ginkgo_hic` and `ginkgo_titer` |
 | Graph kernel feature selection | The 95% sparsity filter uses held-out molecules. Training-only lists differed on every checked fold. The score difference is unmeasured. | 10 prediction tasks. The choice concerns the whole dataset, each outer training fold or each outer and inner training fold. |
-| Reaction component indicators | The loader reads the component categories from all reactions before splitting on additives. [Earlier views](validity_summary.md) have 78 features on Doyle plates and 45 on Buchwald–Hartwig. | Confirm the source of the category list before the 2 searches. The score difference between a fixed experimental design and training categories is unmeasured. |
+| Reaction component indicators | The loader reads the component categories from all reactions. Held-out additives account for 4 to 5 features per fold on Buchwald–Hartwig and 8 to 10 on Doyle plates. | Confirm the source of the category list before the 2 searches. The score difference between a fixed experimental design and training categories is unmeasured. |
 | Second model for `nt_promoter_tata` | [October results](scratchpad/precompute_cuts/DECISIONS.md) include LightGBM at 0.7173 MCC, SVM at 0.7104 MCC and DNN at 0.6995 MCC. The [December policy](tests/experiments/dataset_policy.py) excludes SVM. | Searches on one prediction task |
 | First models to test on each new prediction task | [Intake](INTAKE_TAKE2.md) and [ledger checks](tests/experiments/papers/model_sweep.py). No new task has been opened here. | Initial sweep, then selection of 2 models per prediction task |
 | Default models and importance methods for sequence classification and sequence labelling | The default model tests and the [importance method tests](tests/experiments/framework/F44.md) are separate framework experiments. | Future per-series and per-time-step searches |
@@ -167,6 +167,21 @@ Both scores are debug output.
 The 300-second check ended before a search result.
 No production attempt was spent.
 The current worker at `700d0e6d` verified the original order and all 13 linked LogD views locally in 74 seconds.
+
+The first QM9 check lost a completed `top_torsion` view when the 160-second limit interrupted `pharmacophore3d`.
+The [worker](tests/experiments/_shared.py) now saves each completed molecular or nucleotide view before beginning the next view.
+The repeat check reached the same limit during `pharmacophore3d`.
+All 3 QM9 tasks found 11 of 14 views, including 2,048 finite `top_torsion` features per molecule across 4,995 molecules.
+The remaining views were `pharmacophore3d`, `usrcat` and `coulomb_matrix`.
+
+The [reaction loaders](src/kirby/datasets/reaction_yields.py) read existing source files in place and save missing files under the new run.
+Both loaders reproduced the reaction order, components, groups and yields from `432f9f72`.
+The Buchwald–Hartwig workbook has 3,955 reactions and 22 additives.
+The Doyle file has 4,599 records, including 287 without aryl halide SMILES.
+The loader returned 4,312 reactions across 23 named additives and a separate group of 180 reactions without an additive name.
+Each reaction appeared in the test set once across 5 folds per prediction task.
+Training and test groups were disjoint on all 10 folds.
+The indicator views matched all 45 stored features on Buchwald–Hartwig and all 78 on Doyle plates.
 
 The local graph kernel check reproduced all 276 stored features for hERG Ki and 317 for Caco-2.
 Training-only lists differed from the stored lists on all 10 outer folds.
