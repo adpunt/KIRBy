@@ -130,6 +130,8 @@ The server needs its own count.
 
 Generic workers need the view reservations from both clusters before claiming a build.
 If one listing is missing, the worker can still take eligible searches.
+Submit named builds before starting generic workers.
+An overlapping submission can leave a named job with no work when another worker has already taken the unit.
 The [queue check and worker](tests/experiments/papers/job_status.py) both require a matching Slurm timeout before retrying a unit still marked running.
 The worker checks the job, start time, heartbeat and attempt again under the ledger lock.
 An out-of-memory job needs a log check before another request.
@@ -142,7 +144,14 @@ The noise check holds labels and training samples fixed while changing group mem
 The [antibody check](tests/experiments/papers/check_numbering.py) uses a heavy and light control before builds requiring IMGT numbering.
 The controls leave the treatment of individual unnumberable sequences unchanged.
 The [reaction check](tests/experiments/papers/check_reaction.py) tests RXNMapper, chython and RXNFP with 3 control reactions.
-Named first builds run the controls for missing views before taking a unit.
+Named and generic workers check dependencies before starting an attempt.
+The [generic worker](tests/experiments/papers/worker.py) releases the claim after a failed control and can take other work.
+One worker cannot spend the next attempt on the same failure.
+A later worker can retry the unit within the existing attempt limits.
+The wall check uses the longest view build on the current worker, including failed builds, with the existing 20% allowance.
+The worker keeps the last known deadline if a later Slurm query fails.
+The [simulated allocations](tests/test_papers_generic_worker.py) covered both devices and a job with 1 second left.
+All 76 local checks for named jobs, generic workers, numbering and reaction views passed.
 
 From the login node, check the current interactive start time.
 

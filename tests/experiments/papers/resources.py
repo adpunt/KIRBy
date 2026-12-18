@@ -100,6 +100,17 @@ def missing_cuda_views(settings, task):
                  if name in CUDA_VIEWS and not (folder / f'{name}.npy').is_file())
 
 
+def check_view_dependencies(root, settings, task):
+    """Use only missing views. Run controls outside the shared ledger lock."""
+    from experiments.papers import check_numbering, check_reaction, representation_cache as views
+
+    folder = Path(settings['cache_dir']) / 'rep_cache' / views.folder_name(task)
+    missing = [name for name in views.required_views(task)
+               if not (folder / f'{name}.npy').is_file()]
+    check_numbering.require_for(missing)
+    check_reaction.require_for(missing, root)
+
+
 def allocation(env, cuda_ready=None):
     """Check Slurm's GPU reservation and the worker environment before any claim."""
     requested = env.get('KIRBY_PAPERS_GPU') == '1'
@@ -134,6 +145,9 @@ def start_worker(ledger, env):
     if ledger.worker_device == 'cpu':
         env['CUDA_VISIBLE_DEVICES'] = ''
         env['KIRBY_DNN_DEVICE'] = 'cpu'
+    elif ledger.worker_device == 'gpu':
+        # Interactive allocations can have a GPU without a submission option.
+        env['KIRBY_PAPERS_GPU'] = '1'
     if ledger.worker_device:
         # Direct interactive workers can supply --run without exporting the
         # directory. Use the same cross-cluster listing as a batch worker.

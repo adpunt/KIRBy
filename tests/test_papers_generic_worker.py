@@ -1,0 +1,174 @@
+"""Run the Papers claim and completion loop with synthetic tasks and simulated allocations."""
+import json
+import os
+
+import pytest
+
+from experiments.orchestrate import ledger as base
+from experiments.papers import (
+    check_numbering, check_reaction, ledger, plan, representation_cache, resources, worker,
+)
+
+
+@pytest.fixture
+def allocation(tmp_path, monkeypatch):
+    monkeypatch.setattr(os, 'environ', {k: v for k, v in os.environ.items()
+                                       if not k.startswith(('SLURM_', 'KIRBY_', 'KW_'))})
+    monkeypatch.setenv('SLURM_JOB_ID', '101')
+    monkeypatch.setenv('SLURM_CLUSTER_NAME', 'arc')
+    monkeypatch.setattr(worker.exp_worker, '_DONE', [0])
+    monkeypatch.setattr(worker.exp_worker, 'remaining_wall_s', lambda: 3600)
+    monkeypatch.setattr(base, 'queued_view_jobs', lambda: set())
+    monkeypatch.setattr(base, 'refresh_live_jobs', lambda **kw: {'arc': {'101'}, 'htc': set()})
+    monkeypatch.setattr(base, 'job_alive', lambda *args: False)
+    monkeypatch.setattr(worker, 'verify_search', lambda *args: None)
+    calls = []
+    outcomes = {}
+
+    def run(name, row, step, key, root, **kwargs):
+        calls.append((name, step, key))
+        if len(calls) > 12:
+            pytest.fail('A worker restarted a finished or failed unit')
+        status = outcomes.get((name, step, key), outcomes.get(name, 'ok'))
+        return dict(status=status, rc=int(status != 'ok'), error='failure' if status != 'ok' else None,
+                    log=str(root / 'logs' / f'{name}.log'), seconds=100)
+
+    monkeypatch.setattr(worker.runner, 'run_unit', run)
+    current = ledger.PapersLedger(tmp_path / 'papers')
+    args = ['--run', str(current.root), '--no-sync', '--stage', 'reps', '--mem-gb', '64']
+
+    def setup(*tasks):
+        settings = ledger.default_settings(current.root / 'cache', None)
+        rows = plan.build_rows(list(tasks))
+        for n, name in enumerate(tasks):
+            rows[name]['priority'] = n
+        current.init(rows, settings, pointer=False)
+        return current, args, calls, outcomes
+    return setup
+
+
+def _unit(current, name):
+    current.load()
+    assert not current.row(name).get('claim')
+    return current.stage_of(current.row(name), 'reps')['units']['reps']
+
+
+@pytest.mark.parametrize('task', ['buchwald_hartwig', 'ginkgo_hic'])
+@pytest.mark.parametrize('device', ['cpu', 'gpu'])
+def test_failing_control_leaves_attempts_available_and_other_work_runs(
+        allocation, task, device, monkeypatch, capsys):
+    current, args, calls, _ = allocation(task, 'logd')
+    if device == 'gpu':
+        monkeypatch.setattr(resources, 'allocation', lambda env: 'gpu')
+    checks = []
+
+    def unavailable(*args):
+        checks.append(os.environ.get('KIRBY_PAPERS_GPU'))
+        current.load()
+        step = current.stage_of(current.row(task), 'reps')
+        assert step['units']['reps']['attempts'] == 0
+        assert len(checks) == 1
+        raise ValueError('missing dependency')
+
+    if task == 'ginkgo_hic':
+        monkeypatch.setattr(check_numbering, '_check_worker', unavailable)
+    else:
+        original = check_reaction.require_for
+        monkeypatch.setattr(check_reaction, 'require_for', lambda names, root:
+                            unavailable() if 'rxnfp' in names else original(names, root))
+    assert worker.main(args) == 1
+    assert 'missing dependency' in capsys.readouterr().out
+    assert checks == ['1' if device == 'gpu' else None]
+    assert calls == [('logd', 'reps', 'reps')]
+    assert _unit(current, task)['attempts'] == 0
+    assert _unit(current, task)['status'] == 'pending'
+    assert _unit(current, 'logd')['status'] == 'ok'
+
+
+def test_one_failure_does_not_consume_the_next_attempt_in_the_same_worker(allocation):
+    current, args, calls, outcomes = allocation('logd', 'caco2')
+    outcomes['logd'] = 'failed'
+    assert worker.main(args) == 1
+    assert [task for task, *_ in calls] == ['logd', 'caco2']
+    assert _unit(current, 'logd')['attempts'] == 1
+    assert _unit(current, 'logd')['status'] == 'failed'
+    assert _unit(current, 'caco2')['status'] == 'ok'
+    outcomes.clear()
+    assert worker.main(args) == 0
+    assert [task for task, *_ in calls] == ['logd', 'caco2', 'logd']
+    assert _unit(current, 'logd')['attempts'] == 2
+    assert _unit(current, 'logd')['status'] == 'ok'
+
+
+def test_unrestricted_worker_controls_do_not_count_towards_the_unit_limit(
+        allocation, monkeypatch):
+    current, args, calls, _ = allocation('ginkgo_hic', 'logd', 'caco2')
+    del args[args.index('--stage'):args.index('--stage') + 2]
+
+    def unavailable():
+        raise ValueError('missing dependency')
+
+    monkeypatch.setattr(check_numbering, '_check_worker', unavailable)
+    assert worker.main([*args, '--max-units', '1']) == 1
+    assert calls == [('logd', 'reps', 'reps')]
+    for name in ('ginkgo_hic', 'caco2'):
+        assert _unit(current, name)['attempts'] == 0
+
+
+def test_one_failed_fold_allows_the_same_fold_in_another_search(allocation, monkeypatch):
+    current, args, calls, outcomes = allocation('logd')
+    assert worker.main(args) == 0
+    assert _unit(current, 'logd')['status'] == 'ok'
+    calls.clear()
+    del args[args.index('--stage'):args.index('--stage') + 2]
+    settings = current.settings()
+    settings['open'].update(search_pruned=True, search_fast=True)
+    (current.root / ledger.SETTINGS_NAME).write_text(json.dumps(settings))
+    # The runner above records completion without calculating any real views.
+    monkeypatch.setattr(representation_cache, 'check_complete', lambda *args: None)
+    monkeypatch.setattr(resources, 'check_view_dependencies',
+                        lambda *args: pytest.fail('No view build needed'))
+    outcomes['logd', 'search_pruned', 'search_f0'] = 'failed'
+    assert worker.main(args) == 1
+    wanted = {('logd', step, f'search_f{i}') for step in ('search_pruned', 'search_fast')
+              for i in range(5)}
+    assert len(calls) == len(wanted)
+    assert set(calls) == wanted
+    current.load()
+    for step, status in [('search_pruned', 'failed'), ('search_fast', 'ok')]:
+        unit = current.stage_of(current.row('logd'), step)['units']['search_f0']
+        assert unit['status'] == status
+        assert unit['attempts'] == 1
+
+
+@pytest.mark.parametrize('remaining, expected', [(1, 1), (120, 1), (130, 2)])
+def test_another_build_uses_elapsed_seconds_on_the_same_worker_only(
+        allocation, remaining, expected, monkeypatch):
+    current, args, calls, _ = allocation('logd', 'caco2')
+    monkeypatch.setattr(worker.exp_worker, 'remaining_wall_s', lambda: remaining if calls else 3600)
+    assert worker.main(args) == 0
+    assert len(calls) == expected
+    assert _unit(current, 'logd')['seconds'] == 100
+    assert _unit(current, 'caco2')['attempts'] == expected - 1
+    if expected == 1:
+        monkeypatch.setattr(worker.exp_worker, 'remaining_wall_s', lambda: 3600)
+        assert worker.main(args) == 0
+        assert _unit(current, 'caco2')['status'] == 'ok'
+        assert _unit(current, 'caco2')['attempts'] == 1
+
+
+def test_failed_build_time_still_matters_near_the_wall(allocation, monkeypatch):
+    current, args, calls, outcomes = allocation('logd', 'caco2')
+    outcomes['logd'] = 'failed'
+    monkeypatch.setattr(worker.exp_worker, 'remaining_wall_s', lambda: 1 if calls else 3600)
+    assert worker.main(args) == 1
+    assert calls == [('logd', 'reps', 'reps')]
+    assert _unit(current, 'caco2')['attempts'] == 0
+
+
+def test_missing_wall_query_preserves_the_previous_deadline(allocation, monkeypatch):
+    current, args, calls, _ = allocation('logd', 'caco2')
+    monkeypatch.setattr(worker.exp_worker, 'remaining_wall_s', lambda: None if calls else 120)
+    assert worker.main(args) == 0
+    assert calls == [('logd', 'reps', 'reps')]
+    assert _unit(current, 'caco2')['attempts'] == 0

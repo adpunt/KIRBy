@@ -175,15 +175,10 @@ def check_on_allocation(args, queue, expected):
     root, task = Path(args[1]), args[3]
     if root.is_absolute() and root == root.resolve() and expected:
         current, settings, pending = _snapshot(queue, root, gpu=os.environ.get('KIRBY_PAPERS_GPU') == '1')
-        from experiments.papers.resources import view_candidates
+        from experiments.papers.resources import check_view_dependencies, view_candidates
 
         if pending.get(task) == expected and task in view_candidates(current, settings, [task], set()):
-            from experiments.papers import check_numbering, check_reaction, representation_cache as views
-            folder = Path(settings['cache_dir']) / 'rep_cache' / views.folder_name(task)
-            missing = [name for name in views.required_views(task)
-                       if not (folder / f'{name}.npy').is_file()]
-            check_numbering.require_for(missing)
-            check_reaction.require_for(missing, root)
+            check_view_dependencies(root, settings, task)
             return
     raise ValueError(f'Check the plan and prior attempts for {task}. No work claimed.')
 

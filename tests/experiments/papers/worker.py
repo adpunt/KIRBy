@@ -357,6 +357,25 @@ def prepared_command(row_name, row, stage_name, unit_key, run_root, *, verify_on
     return argv, env, directory
 
 
+def ready_for_worker(current, name, requested):
+    """Check a generic build outside the lock before starting the first attempt."""
+    if (not current.worker_device or os.environ.get('KIRBY_VIEW_REQUEST')
+            or requested not in (None, 'reps')):
+        return True
+    row = current.row(name)
+    build = current.stage_of(row, 'reps')
+    if row['kind'] != 'dataset' or not build or build['status'] not in ('pending', 'running'):
+        return True
+    from experiments.papers.resources import check_view_dependencies
+    try:
+        check_view_dependencies(current.root, current.settings(), name)
+    except (OSError, ValueError, ImportError, RuntimeError) as exc:
+        current.worker_failures.add((name, 'reps', 'reps'))
+        print(f'{name} | view check failed before starting an attempt | {exc}', flush=True)
+        return False
+    return True
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--run', default=None)
@@ -455,7 +474,7 @@ def main(argv=None):
 
     wa = argparse.Namespace(dataset=a.dataset, stage=a.stage, experiment=a.unit,
                             command_builder=prepared_command, result_verifier=verify_search,
-                            failed_units=set(),
+                            failed_units=L.worker_failures,
                             max_units=a.max_units, one_stage=False, unit_timeout=a.unit_timeout)
     n_rows = 0
     while True:
@@ -484,7 +503,8 @@ def main(argv=None):
         else:
             wa.max_units = a.max_units
         try:
-            exp_worker.work_row(L, row_name, job, host, mem_gb, wa)
+            if ready_for_worker(L, row_name, a.stage):
+                exp_worker.work_row(L, row_name, job, host, mem_gb, wa)
         finally:
             with exp_worker.locked_patiently(L):
                 L.release(row_name, job)

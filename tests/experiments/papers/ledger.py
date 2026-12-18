@@ -58,10 +58,9 @@ SETTINGS_NAME = 'RUN_SETTINGS.json'
 now = L_mod.now
 CLOSED = ('done', 'done_with_failures', 'empty')
 
-# Top-level entries of the thesis cache that hold search results or anything
-# computed from a search. They start empty in the run's own cache; every
-# other entry (representation files, downloaded data, structures, model
-# outputs that do not depend on a search) is linked.
+# Search results start empty in the run's own cache. The run has a private
+# representation folder with links for individual views. Structures, 3Di
+# tokens and CDR indices stay private too.
 FRESH_CACHE_ENTRIES = (
     'result_db', 'searches', 'baselines', 'fold_scores', 'folds',
     'hybrid_evals', 'hybrid_fold_cache', 'hybrid_search',
@@ -348,10 +347,11 @@ def _search_reps(settings, search, *, create):
 
 
 def prepare_cache(cache_dir, shared_cache):
-    """Make the run's cache: an empty folder per FRESH_CACHE_ENTRIES name
-    (created by the code when first written), a link for every other entry
-    of the shared cache. Never removes or overwrites anything. Returns
-    (linked, left_fresh)."""
+    """Link allowed shared entries after setting up the representation folder.
+
+    Leave existing entries untouched. Search folders are created on first use.
+    Return (linked, left_fresh).
+    """
     cache_dir = Path(cache_dir)
     check_cache(cache_dir, shared_cache)
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -384,6 +384,10 @@ class PapersLedger(L_mod.Ledger):
         self._wall_end = None
         self.unit_timeout = None
         self.worker_device = None
+        # These last only for the current process. A later worker retains
+        # the recorded attempt count and can retry after a log check.
+        self.worker_failures = set()
+        self._previous_build_seconds = 0
         self._ended_workers = {}
 
     def check_ended_workers(self, listed):
@@ -412,6 +416,8 @@ class PapersLedger(L_mod.Ledger):
 
     def start_unit(self, name, stage_name, unit_key, job, host, log=None):
         if self.worker_device:
+            if (name, stage_name, unit_key) in self.worker_failures:
+                return False
             stage = self.stage_of(self.row(name), stage_name)
             unit = stage and stage['units'].get(unit_key)
             if not unit or not self.unit_runnable(unit):
@@ -419,7 +425,9 @@ class PapersLedger(L_mod.Ledger):
         return super().start_unit(name, stage_name, unit_key, job, host, log)
 
     def set_remaining_wall(self, seconds):
-        self._wall_end = None if seconds is None else time.monotonic() + seconds
+        # A missing Slurm reply cannot extend a known deadline.
+        if seconds is not None:
+            self._wall_end = time.monotonic() + seconds
 
     def required_wall(self, row, step, unit):
         """Seconds required by the existing worker rule for this task and unit."""
@@ -432,7 +440,9 @@ class PapersLedger(L_mod.Ledger):
                 return stem
             return self.unit_exp(key) if step in ('paper3', P.NOISE_REST_STEP) else key
 
-        longest = 0
+        # The first build has no sibling folds. Use this worker's measured
+        # time for another build, without limiting a fresh allocation.
+        longest = self._previous_build_seconds if step == 'reps' else 0
         wanted = measurement(unit)
         if row:
             for key, work in self.stage_of(row, step)['units'].items():
@@ -763,6 +773,10 @@ class PapersLedger(L_mod.Ledger):
         if stage['name'] in P.STEP_SEARCH and not self.searches_ready(row, stage['name']):
             return []
         units = super().runnable_units(row, stage, mem_gb)
+        if self.worker_failures:
+            failed = {key for name, step, key in self.worker_failures
+                      if step == stage['name'] and self.state['rows'].get(name) is row}
+            units = [key for key in units if key not in failed]
         if only_unit:
             units = [only_unit] if only_unit in units else []
         # All units for a task use the same clean folds. Stat each source
@@ -1093,6 +1107,8 @@ class PapersLedger(L_mod.Ledger):
         if status != 'ok' and self.experiment_skipped(unit_key):
             status, error = 'skipped', f'experiment skipped: {self.experiment_skipped(unit_key)}'
         u.update(status=status, ended=now(), rc=rc, error=error)
+        if self.worker_device and stage_name == 'reps' and seconds:
+            self._previous_build_seconds = max(self._previous_build_seconds, float(seconds))
         first = stage_name == 'paper3' and (self.unit_exp(unit_key) in P.PAPER3_FULL_GRID_NOISE
                                              or unit_key.startswith('n44_variant_cleanups__'))
         if first or (stage_name == P.NOISE_REST_STEP and unit_key.startswith('n44__')):
