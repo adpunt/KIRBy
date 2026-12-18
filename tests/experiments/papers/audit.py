@@ -170,8 +170,8 @@ def verify_search_scores(settings, name, step, key):
     general = clean_tier(name)
     distance = general.replace('general', 'general_distance', 1)
     models = decided_models(name)
-    # The similarity objective never fits a downstream model. One complete
-    # score for the budget can therefore come from any registered model.
+    # This first check only asks for a score per similarity budget.
+    # The unpruned exclusion search also checks every stored configuration.
     searches = [
         ('general', general, 'predictive', metric, models, FULL_BUDGETS),
         ('kNN', distance, 'predictive', metric, ['knn'], DISTANCE_BUDGETS),
@@ -251,6 +251,51 @@ def verify_search_scores(settings, name, step, key):
     return filters
 
 
+def _check_excluded_searches(db, task, source, reps):
+    """Check the two other unpruned searches against the same training fold."""
+    from experiments.dataset_policy import similarity_objective_undefined
+    from experiments.papers import full_search_audit, saved_search, search_inputs
+    from experiments.reduced_search import clean_tier
+    from kirby.find_best_hybrid import _objective_metric_name
+    from kirby.result_cache import canon
+
+    general, distance = search_inputs.expected_grid(task, 'full')
+    searches = [('kNN', clean_tier(task).replace('general', 'general_distance', 1),
+                 'predictive', source.metric, distance)]
+    if similarity_objective_undefined(task) is None:
+        # _run_search keeps the model and evaluator in each key even though
+        # the similarity objective skips the final model fit.
+        searches.append(('similarity', similarity_tier(task), 'similarity',
+                         _objective_metric_name('similarity'), general))
+    constants = full_search_audit._constants(task)
+    for field in ('labels_hash', 'groups_hash', 'rep_pool'):
+        constants[field] = source.identity[field]
+    cursor = db.cursor()
+    cursor.row_factory = sqlite3.Row
+    for title, tier, objective, metric, grid in searches:
+        missing = {(model, a, canon(b), i, ev, canon(n))
+                   for model in grid['models']
+                   for a, b, i, ev, n in saved_search._order(grid, reps, model)}
+        where = dict(constants, tier=tier, objective=objective, metric=metric)
+        query = ('SELECT model, allocation_method, budget, importance_method, '
+                 'internal_evaluator, rep_count, metric, ranking_metric, score_mean, score_std, '
+                 'fold_scores_json, length(blueprint)>0 AS has_blueprint FROM results WHERE '
+                 + ' AND '.join(k + '=?' for k in where))
+        for record in cursor.execute(query, tuple(where.values())):
+            key = record[:6]
+            if key not in missing:
+                raise ValueError(f'{title} search has an unexpected or duplicate configuration {key}')
+            missing.remove(key)
+            try:
+                count = full_search_audit._scores(record, metric)
+            except (ValueError, TypeError, OverflowError) as exc:
+                raise ValueError(f'{title} search {key} has invalid scores or blueprint. {exc}') from exc
+            if count != len(source.scores[0].folds):
+                raise ValueError(f'{title} search {key} covers {count} inner folds')
+        if missing:
+            raise ValueError(f'{title} search has {len(missing)} missing configurations')
+
+
 def complete_general(settings, task, step, key):
     """Require the entire unpruned general grid before accepting a completed fold."""
     from experiments.papers import saved_search
@@ -297,6 +342,8 @@ def complete_general(settings, task, step, key):
     with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
         db.execute('PRAGMA trusted_schema=OFF')
         db.execute('PRAGMA query_only=ON')
+        if search == P.REPS_EXCLUDED_SEARCH:
+            _check_excluded_searches(db, task, source, reps)
         query = ("SELECT model, score_mean, budget, allocation_method, importance_method, "
                  "length(blueprint), fold_scores_json FROM results WHERE tier=? "
                  "AND objective='predictive' AND rep_subset='all' AND aug_strategy='none' AND tune=''")
