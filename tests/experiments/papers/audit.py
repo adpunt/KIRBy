@@ -2,8 +2,8 @@
 
     python tests/experiments/papers/audit.py [--run PATH] [--verify]
 
-Status is a snapshot. Verification checks saved results and the search scores
-for completed folds. A representation build has no result file.
+Status is a snapshot. Verification checks completed view files, saved results
+and the search scores for completed folds.
 """
 import argparse
 import ast
@@ -561,8 +561,34 @@ def checked_result(current, name, step, key):
     return result
 
 
+def _verify_views(current, task):
+    """Check completed builds without loading samples or repairing missing files."""
+    from experiments.papers import representation_cache as views, resources
+
+    row = current.row(task)
+    stage = current.stage_of(row, 'reps')
+    if stage['status'] != 'done':
+        raise ValueError(f"Representation build is {stage['status']}")
+    settings = current.settings(False)
+    reps = Path(settings['cache_dir']) / 'rep_cache'
+    if reps.is_symlink():
+        raise ValueError(f'Unverified views in the shared directory at {reps}. '
+                         'Use audit --representations to check the original build records.')
+    missing, linked = resources.check_view_files(settings, task)
+    if missing:
+        folder = reps / views.folder_name(task)
+        raise ValueError(f'Missing views in {folder} | {", ".join(name + ".npy" for name in missing)}')
+    for search in row['stages']:
+        name = search['name']
+        if name in P.ACTIVE_SEARCH_STEPS and search['units']:
+            views._check_link(reps, ledger.search_cache(settings, name[len('search_'):]))
+    print(f"{task} | {_count(len(views.required_views(task)), 'view')} | {_count(len(linked), 'linked view')}")
+
+
 def _verify_unit(current, name, step, key):
-    if step == f'search_{P.REPS_EXCLUDED_SEARCH}':
+    if step == 'reps':
+        _verify_views(current, name)
+    elif step == f'search_{P.REPS_EXCLUDED_SEARCH}':
         from experiments.papers.pretraining_ready import inspect_fold
         match = P.SEARCH_UNIT_RE.fullmatch(key)
         if not match:
@@ -593,7 +619,7 @@ def _report(current, verify, errors):
         _verify_plan(current, tasks, settings, errors)
     totals, holds = defaultdict(Counter), defaultdict(Counter)
     failed, invalid = [], set()
-    checked = 0
+    checked = checked_builds = 0
     for name, row in rows.items():
         first_data = None
         for step in row['stages']:
@@ -633,7 +659,11 @@ def _report(current, verify, errors):
                                 invalid.update(((name, title, first_data[0]), (name, title, key)))
                     if verify and (name, title, key) not in invalid:
                         try:
-                            checked += int(_verify_unit(current, name, title, key))
+                            if _verify_unit(current, name, title, key):
+                                if title == 'reps':
+                                    checked_builds += 1
+                                else:
+                                    checked += 1
                         except Exception as exc:
                             errors.append(f'{label} {exc}')
                             invalid.add((name, title, key))
@@ -664,8 +694,12 @@ def _report(current, verify, errors):
                        and (name, 'paper3', k) not in invalid for k in keys)
             print(f'  {name} fold 0 has {done} of {len(keys)} verified units.')
     if verify:
-        print(f"{_count(checked, 'completed result or search file')} passed validation. "
-              "Representation builds have no result file.")
+        print(f"{_count(checked, 'completed result or search file')} passed validation.")
+        builds = totals['reps']['ok']
+        if builds:
+            print(f"{checked_builds} of {_count(builds, 'completed representation build')} "
+                  "passed the file and header checks.")
+            print('The loader checks the sample order and view values before fitting.')
 
 
 def run(root, *, verify=False):

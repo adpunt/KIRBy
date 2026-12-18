@@ -136,6 +136,12 @@ The Mac preview listed 37 available first builds and 2 tasks waiting for shared 
 One simulated HTC reservation left 36 distinct builds available on ARC.
 The server needs its own count.
 
+After each build, `audit --verify` checks the required view files, build records, array headers and links for each active search.
+The loader checks the actual sample order and view values before fitting.
+The private LogD check on the Mac passed with 13 linked views.
+The November folder uses a shared directory.
+Use `audit --representations` and `audit --cache-history` for the original build records.
+
 Generic workers need the view reservations from both clusters before claiming a build.
 If one listing is missing, the worker can still take eligible searches.
 The generic queue previously counted a damaged build in 5 checks where the named job check excluded the build.
