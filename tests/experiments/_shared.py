@@ -529,7 +529,9 @@ def _cache_rep_dict(dataset_name: str, compute_all_fn,
                     if not isinstance(result, dict) or set(result) != {name}:
                         raise ValueError(f'Expected the requested view {name} for {dataset_name}')
                     reps.update(_save_views(cache_dir, result, identity))
-                return reps
+                # A retry with all files present returns the requested order.
+                # A partly cached build must give the same order on ties.
+                return {name: reps[name] for name in wanted}
             # get_molecular_representations raises "No representations could be
             # generated!" when every rep in the subset it was handed gets
             # dropped. That is correct when it is building the whole pool and
@@ -567,6 +569,8 @@ def _cache_rep_dict(dataset_name: str, compute_all_fn,
     print(f"    Computing representations...")
     all_reps = _save_views(cache_dir, compute_all_fn(), identity)
     if filter_names:
+        if os.environ.get('KIRBY_PAPERS_RUN'):
+            return {name: all_reps[name] for name in filter_names if name in all_reps}
         return {k: v for k, v in all_reps.items() if k in filter_names}
     return all_reps
 

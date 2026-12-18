@@ -122,6 +122,10 @@ No held jobs have changed.
 
 QM9 HLG, dipole moment and polarizability share one folder for molecular views.
 The [queue](tests/slurm_scripts/papers_views.py) reserves one builder while the folder has missing or linked views.
+The queue checks existing view headers and original file records again before submission.
+A damaged link, changed source order or incomplete private record leaves the affected build out of the available count.
+An earlier static ESM-2 entropy view without independent order evidence also needs a check.
+The queue reports the reason alongside the prediction task.
 The [worker](tests/experiments/papers/resources.py) checks other reservations and claims under the ledger lock.
 Each prediction task retains separate verification, searches and results.
 The Mac preview listed 37 available first builds and 2 tasks waiting for shared views.
@@ -145,6 +149,7 @@ The [antibody check](tests/experiments/papers/check_numbering.py) uses a heavy a
 The controls leave the treatment of individual unnumberable sequences unchanged.
 The [reaction check](tests/experiments/papers/check_reaction.py) tests RXNMapper, chython and RXNFP with 3 control reactions.
 Named and generic workers check dependencies before starting an attempt.
+The checks include linked CDR and structural views which may need a private rebuild.
 The [generic worker](tests/experiments/papers/worker.py) releases the claim after a failed control and can take other work.
 One worker cannot spend the next attempt on the same failure.
 A later worker can retry the unit within the existing attempt limits.
@@ -212,6 +217,12 @@ The remaining views were `pharmacophore3d`, `usrcat` and `coulomb_matrix`.
 The [private build record](tests/experiments/papers/representation_cache.py) binds each view to the original sample order, additional inputs and feature values.
 The worker verified the saved matrix after the same 160-second interruption with the new record.
 An earlier private view without a build record requires verification before reuse.
+Partially cached Papers builds now return the same view order as subsequent loads.
+The [antibody check](tests/experiments/papers/representation_cache.py) compares independent ordered survey files even when the linked view is newer than the folder record.
+A synthetic reversal of 2 samples in a structural view passed the earlier check.
+The new check required a private rebuild and preserved both source files.
+All 211 local view and worker checks passed.
+Each of 5 simulated cache problems left the affected unit at 0 attempts and the other prediction task available.
 
 The [reaction loaders](src/kirby/datasets/reaction_yields.py) read existing source files in place and save missing files under the new run.
 Both loaders reproduced the reaction order, components, groups and yields from `432f9f72`.

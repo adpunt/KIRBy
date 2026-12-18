@@ -155,6 +155,21 @@ def test_other_runs_keep_their_existing_joint_build(folder, monkeypatch):
     assert calls == [['x', 'y']]
 
 
+@pytest.mark.parametrize('subset', [False, True])
+def test_partly_cached_build_returns_views_in_the_same_order_as_the_next_read(folder, subset):
+    items = ['A', 'B', 'C']
+    wanted = ['x', 'y', 'z']
+    build = lambda names: {k: np.full((3, 2), i) for i, k in enumerate(names)}
+    if subset:
+        _shared._cache_rep_dict('caco2', None, ['y'], build, items)
+    first = _shared._cache_rep_dict('caco2', lambda: build(wanted[::-1]), wanted,
+                                    build if subset else None, items)
+    second = _shared._cache_rep_dict('caco2', None, wanted, None, items)
+    assert list(first) == wanted == list(second)
+    for name in wanted:
+        np.testing.assert_array_equal(first[name], second[name])
+
+
 def test_only_verified_views_link_and_missing_view_rebuilds_locally(tmp_path, folder, monkeypatch):
     items = ['A', 'B', 'C']
     _shared._write_rep_identity_now(folder, items)
@@ -331,6 +346,39 @@ def test_older_antibody_view_checks_full_order_and_values(tmp_path, folder, monk
     assert all(p.read_bytes() == v for p, v in before.items())
 
 
+@pytest.mark.parametrize('matches', [True, False])
+def test_newer_linked_structure_checks_the_ordered_survey_if_present(
+        tmp_path, folder, monkeypatch, matches):
+    from experiments.papers import check_numbering
+    from experiments.papers.antibody_cache import survey_path
+    from kirby.representations.antibody import ANTIBODY_REPS
+
+    task = 'ginkgo_hic'
+    heavy, light = ['AC', 'CA'], ['DE', 'ED']
+    order = _shared._ab_row_identity(heavy, light)
+    source = _dated_view(tmp_path, task, order, 'structural', earlier=False)
+    values = np.arange(1, 57, dtype=np.float32).reshape(2, 28)
+    np.save(source, values if matches else values[::-1])
+    other = survey_path(tmp_path / 'shared', heavy, light, 'structural')
+    other.parent.mkdir(parents=True)
+    np.save(other, values)
+    copies = {f: f.read_bytes() for f in (source, other)}
+    dest = _private_run(tmp_path, task)
+    data = dict(domain='antibody', heavy_seqs=heavy, light_seqs=light,
+                reps={'structural': np.load(source)})
+    controls = []
+    monkeypatch.setattr(check_numbering, '_check_worker', lambda: controls.append('numbering'))
+    monkeypatch.setitem(ANTIBODY_REPS, 'structural', lambda h, l: values.copy())
+    if not matches:
+        with pytest.raises(ValueError, match='ordered antibody inputs'):
+            cache.verify_loaded(dest, ['structural'], data)
+    cache.verify_loaded(dest, ['structural'], data, rebuild=True)
+    assert controls == ([] if matches else ['numbering'])
+    assert (dest / source.name).is_symlink() is matches
+    np.testing.assert_array_equal(data['reps']['structural'], values)
+    assert all(f.read_bytes() == raw for f, raw in copies.items())
+
+
 @pytest.mark.parametrize('task, name', [
     ('flab_binding_adams', 'esm2_mutsite'),
     ('ddg_combined', 'mutation_features'),
@@ -368,6 +416,73 @@ def test_changed_original_order_fails_even_after_link(tmp_path, folder):
     with pytest.raises(ValueError, match='Changed source sample order'):
         cache.verify_loaded(dest, ['x'], data, rebuild=True)
     assert (dest / source.name).samefile(source)
+
+
+@pytest.mark.parametrize('problem', [
+    'changed_source', 'broken_link', 'changed_order', 'private_marker', 'static_entropy',
+])
+def test_damaged_view_stops_only_its_build_before_submission_and_on_allocation(
+        tmp_path, folder, problem, monkeypatch, capsys):
+    from experiments.papers import resources
+    from slurm_scripts import papers_views, queue_ledgers
+
+    task, view = (('ginkgo_hic', 'esm2_entropy_top20') if problem == 'static_entropy'
+                  else ('logd', 'grover'))
+    root = tmp_path.resolve() / 'run'
+    source = _dated_view(tmp_path, task, ['A', 'B'], view)
+    settings = ledger.default_settings(root / 'cache', tmp_path / 'shared')
+    dest = cache.link_verified(root / 'cache', tmp_path / 'shared', [task]) / task
+    for search in plan.SEARCHES:
+        ledger._search_reps(settings, search, create=True)
+    current = ledger.PapersLedger(root)
+    current.init(plan.build_rows([task, 'caco2']), settings, pointer=False)
+    request = cache.first_build_request(root, settings, task)
+    if problem == 'changed_source':
+        np.save(source, np.zeros((2, 3)))
+    elif problem == 'broken_link':
+        source.rename(source.with_suffix('.moved'))
+    elif problem == 'changed_order':
+        record = source.parent / '_identity.json'
+        record.write_text(json.dumps(dict(json.loads(record.read_bytes()), sha1='b' * 40)))
+    elif problem == 'private_marker':
+        other = dest / 'ecfp4.npy'
+        _shared._publish_papers_view(other, np.ones((2, 3)), ['A', 'B'])
+        other.with_suffix('.build.json').write_text('invalid')
+    monkeypatch.setattr(queue_ledgers, 'run', lambda *a, **k: pytest.fail('Unexpected scheduler call'))
+    monkeypatch.setattr(queue_ledgers, 'my_jobs', lambda **kw: [])
+    monkeypatch.delenv('KIRBY_PAPERS_GPU', raising=False)
+    before = current.path.read_bytes()
+    papers_views.report(queue_ledgers, root, [])
+    out = capsys.readouterr().out
+    assert f'{task} | view check required' in out and '1 available on ARC CPU' in out
+    assert [t for t, key in papers_views._requests(queue_ledgers, root, 1)] == ['caco2']
+    with pytest.raises(ValueError, match='view|order'):
+        papers_views.check_on_allocation(papers_views.worker_args(root, task), queue_ledgers, request)
+    with pytest.raises(ValueError, match='view|order'):
+        resources.check_view_dependencies(root, settings, task)
+    assert current.path.read_bytes() == before
+    current.load()
+    assert current.stage_of(current.row(task), 'reps')['units']['reps']['attempts'] == 0
+
+
+def test_linked_structure_requiring_a_rebuild_checks_numbering_before_the_attempt(
+        tmp_path, folder, monkeypatch):
+    from experiments.papers import check_numbering, resources
+
+    task = 'ginkgo_hic'
+    for name in cache.required_views(task):
+        _dated_view(tmp_path, task, ['A', 'B'], name, earlier=False)
+    dest = _private_run(tmp_path, task)
+    settings = ledger.read_settings(tmp_path / 'run')
+    assert (dest / 'structural.npy').is_symlink()
+    assert not resources.missing_cuda_views(settings, task)
+
+    def missing():
+        raise ValueError('ANARCI unavailable')
+
+    monkeypatch.setattr(check_numbering, '_check_worker', missing)
+    with pytest.raises(ValueError, match='ANARCI unavailable'):
+        resources.check_view_dependencies(tmp_path / 'run', settings, task)
 
 
 @pytest.mark.parametrize('change', ['source', 'link', 'lost_record'])

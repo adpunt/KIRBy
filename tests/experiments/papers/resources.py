@@ -100,14 +100,49 @@ def missing_cuda_views(settings, task):
                  if name in CUDA_VIEWS and not (folder / f'{name}.npy').is_file())
 
 
-def check_view_dependencies(root, settings, task):
-    """Use only missing views. Run controls outside the shared ledger lock."""
-    from experiments.papers import check_numbering, check_reaction, representation_cache as views
+def check_view_files(settings, task):
+    """Check the same array headers as the loader before reserving compute.
 
+    A dangling link is a damaged source, not an empty place to write a build.
+    Read the original order record before deciding which links may need work.
+    """
+    from experiments.papers import representation_cache as views
     folder = Path(settings['cache_dir']) / 'rep_cache' / views.folder_name(task)
-    missing = [name for name in views.required_views(task)
-               if not (folder / f'{name}.npy').is_file()]
-    check_numbering.require_for(missing)
+    if folder.is_symlink() or folder.parent.is_symlink():
+        raise ValueError(f'Expected a private representation directory at {folder}')
+    existing, missing, linked = [], [], []
+    for name in views.required_views(task):
+        path = folder / f'{name}.npy'
+        if path.is_symlink():
+            linked.append(name)
+        elif not path.exists():
+            missing.append(name)
+            continue
+        if not path.is_file():
+            raise ValueError(f'Missing or invalid view at {path}')
+        existing.append(name)
+    try:
+        if existing:
+            views.check_arrays(folder, existing)
+        for name in linked:
+            path = folder / f'{name}.npy'
+            _, older = views._source(path)
+            if older and name == 'esm2_entropy_top20':
+                raise ValueError(f'Unverified ordered antibody inputs at {path}. '
+                                 'The survey has no matching static entropy view.')
+    except (EOFError, OverflowError, RecursionError) as exc:
+        raise ValueError(f'Unreadable representation record for {task}. {exc}') from exc
+    return missing, linked
+
+
+def check_view_dependencies(root, settings, task):
+    """Run controls outside the shared ledger lock, including possible rebuilds."""
+    from experiments.papers import check_numbering, check_reaction
+
+    missing, linked = check_view_files(settings, task)
+    # The loader may have to rebuild linked structural and CDR views after
+    # comparing them with the survey. It cannot rebuild a static entropy link.
+    check_numbering.require_for([*missing, *(n for n in linked if n != 'esm2_entropy_top20')])
     check_reaction.require_for(missing, root)
 
 

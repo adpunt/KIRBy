@@ -22,7 +22,7 @@ def _private(path):
         raise ValueError(f'Linked worker output at {path}')
 
 
-def _snapshot(queue, root, *, gpu=False):
+def _snapshot(queue, root, *, gpu=False, only_task=None):
     """Read the current plan and all holds without reclaiming earlier attempts."""
     current = queue.papers_available(root, view_snapshot=True)
     from experiments.papers import ledger, plan, representation_cache as views, resources
@@ -49,6 +49,8 @@ def _snapshot(queue, root, *, gpu=False):
     pending = {}
     rows = current.state['rows']
     for task in sorted(rows, key=lambda k: (rows[k]['priority'], k)):
+        if only_task is not None and task != only_task:
+            continue
         row = rows[task]
         if row['kind'] != 'dataset' or row.get('claim') is not None:
             continue
@@ -63,6 +65,13 @@ def _snapshot(queue, root, *, gpu=False):
         for path in (dest, dest / '_identity.json', dest / '.build.lock',
                      root / 'logs' / f'{task}__reps__reps.log'):
             _private(path)
+        # Named workers repeat this check for their own task on allocation.
+        if only_task is None:
+            try:
+                resources.check_view_files(settings, task)
+            except (OSError, ValueError) as exc:
+                print(f'{task} | view check required | {exc}', flush=True)
+                continue
         pending[task] = views.first_build_request(root, settings, task)
     if settings != current.settings():
         raise ValueError('Settings changed during the check')
@@ -174,7 +183,8 @@ def check_on_allocation(args, queue, expected):
         raise ValueError('Unexpected arguments for a first view build')
     root, task = Path(args[1]), args[3]
     if root.is_absolute() and root == root.resolve() and expected:
-        current, settings, pending = _snapshot(queue, root, gpu=os.environ.get('KIRBY_PAPERS_GPU') == '1')
+        current, settings, pending = _snapshot(
+            queue, root, gpu=os.environ.get('KIRBY_PAPERS_GPU') == '1', only_task=task)
         from experiments.papers.resources import check_view_dependencies, view_candidates
 
         if pending.get(task) == expected and task in view_candidates(current, settings, [task], set()):

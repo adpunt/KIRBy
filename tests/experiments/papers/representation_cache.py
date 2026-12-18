@@ -390,11 +390,11 @@ def _source(linked):
 
 def _verify_antibody(folder, names, data, rebuild):
     from experiments._shared import _ab_row_identity
-    from experiments.papers.antibody_cache import matches_survey, rebuild_reason
+    from experiments.papers.antibody_cache import matches_survey, rebuild_reason, survey_path
     from kirby.representations.antibody import ANTIBODY_REPS
 
     heavy, light = data['heavy_seqs'], data['light_seqs']
-    matched = []
+    matched, unavailable = [], []
     for name in names:
         linked = folder / f'{name}.npy'
         if not linked.is_symlink():
@@ -402,7 +402,14 @@ def _verify_antibody(folder, names, data, rebuild):
         source, older = _source(linked)
         reason = rebuild_reason(source, data['reps'][name], heavy, light)
         if not older and not reason:
-            continue
+            # A newer date does not resolve a disagreement with an independent
+            # copy indexed by the complete ordered input. The survey has no
+            # equivalent static entropy view.
+            other = survey_path(source.parents[2], heavy, light, name)
+            if (name == 'esm2_entropy_top20' or not other.is_file()
+                    or other.is_symlink() or other.samefile(linked)):
+                unavailable.append(name)
+                continue
         if not reason and matches_survey(source.parents[2], linked, data['reps'][name], heavy, light):
             matched.append(name)
             continue
@@ -414,7 +421,9 @@ def _verify_antibody(folder, names, data, rebuild):
             folder, source, name, _ab_row_identity(heavy, light),
             lambda: ANTIBODY_REPS[name](heavy, light), reason or 'no matching ordered survey copy')
     if matched:
-        print(f'  Ordered antibody survey matches {len(matched)} earlier views.')
+        print(f'  Ordered antibody survey matches {len(matched)} linked views.')
+    if unavailable:
+        print(f'  No independent ordered antibody survey for {", ".join(unavailable)}.')
 
 
 def verify_loaded(folder, names, data, *, rebuild=False):
