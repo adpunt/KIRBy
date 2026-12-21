@@ -29,6 +29,32 @@ Commit `09b62d0c` stops Papers searches on a failed configuration.
 A failed feature comparison can no longer qualify a second hybrid as distinct.
 The local check passed 169 tests.
 
+### Blueprint transfer between prediction tasks
+
+The [read-only transfer check](tests/experiments/papers/blueprint_pairs.py) counted 105 directed pairs and 131 model comparisons in 3.63 seconds.
+The [pair list](tests/experiments/blueprint_transfer_pairs.txt) has 79 pairs with 1 shared model and 26 pairs with 2 shared models.
+The 9 extra QM9 properties occur in 54 pairs.
+[The November decision](scratchpad/precompute_cuts/DECISIONS.md#L914) keeps those properties for transfer only.
+Each property needs a separate search using the correct labels and shared views.
+
+[Paper 2](PAPER_2_OUTLINE.md#L200) specifies a larger source and excludes target samples from the source search.
+The local build records showed 72 larger sources, 14 equal sizes, 12 smaller sources and 7 unknown sizes.
+All 12 smaller sources were QM9 tasks with 4,995 samples paired with LogD with 5,028 samples.
+Possible sample overlap affects 11 QM9 pairs, 4 Ginkgo pairs and 1 Koenig pair.
+The check identifies shared datasets without establishing overlap for individual samples.
+
+The 6 pairs sharing the graph kernel need matching feature identities and order.
+Caco-2 has 317 graph-kernel features and hERG Ki has 276 features.
+[The older script](tests/experiments/opig_blueprint_transfer.py#L220) can drop a view on a width mismatch.
+The local check lacked files or build records for 257 comparisons of a view across a pair.
+A file can contribute to several comparisons.
+No pair, view or search has changed.
+The transfer experiment still needs ledger units and worker checks.
+
+```bash
+python3 -B tests/experiments/papers/blueprint_pairs.py --run "${NEW_RUN:?}" --views
+```
+
 ### Two distinct hybrids
 
 The [fold comparison](tests/experiments/_shared.py) previously looked at up to 6 candidates per condition when choosing 2 distinct hybrids.
@@ -402,6 +428,7 @@ Use absolute paths from the login prompt and direct file checks with time limits
 
 | Choice | Evidence | Work waiting |
 |---|---|---|
+| Transfer direction and sample overlap | [Transfer check](#blueprint-transfer-between-prediction-tasks). Keep the 12 directions or reverse the 12 directions to use LogD as the larger source. Both score changes are unmeasured. I recommend the larger source. Equal sizes and repeated inputs need a separate rule. | Only the transfer comparison |
 | Validation loss and task label scaling | [Early stopping questions](#early-stopping-questions-from-the-worker-check-on-21-december) | Pretraining, further training and matched fits from scratch |
 | Classifier activity values | [Pair labels](#classifier-checks-on-21-december) differ across the three conversions. The inclusive gap is unchanged. | Separate classifier sweep |
 | SVM limit for the separate classifier sweep | The 10,000-example limit blocks 6,093 fits. Running the same SVM above the limit would leave 0 blocked by the registry. Runtime is unmeasured. | The classifier sweep only |
