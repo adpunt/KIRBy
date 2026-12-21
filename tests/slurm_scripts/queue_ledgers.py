@@ -508,7 +508,8 @@ def cmd_smoke(a):
 
     def ready():
         try:
-            seconds = papers_smoke.preflight(root, a.dataset, a.step, a.unit, a.timeout, MEM_MB // 1024)
+            seconds, attempt = papers_smoke.prepare(
+                root, a.dataset, a.step, a.unit, a.timeout, MEM_MB // 1024, retry_timeout=a.retry_timeout)
             if a.gpu:
                 from experiments.papers import ledger, resources
                 if not resources.missing_cuda_views(ledger.read_settings(root), a.dataset):
@@ -522,9 +523,9 @@ def cmd_smoke(a):
         for other in jobs:
             if other['name'] == job:
                 sys.exit(f"Already queued as {other['cluster']} job {other['id']}. Nothing submitted.")
-        return seconds
+        return seconds, attempt
 
-    required = ready()
+    required, retry_id = ready()
     # A single check ends after the requested unit. Leave room for setup, the
     # ledger and output validation in addition to the actual subprocess timeout.
     overhead = 300
@@ -538,6 +539,8 @@ def cmd_smoke(a):
     export = '--export=ALL,KIRBY_PAPERS_GPU=1' if a.gpu else '--export=ALL'
     args = shape(cluster, part, wall, gpu=a.gpu) + [
         f'--job-name={job}', export, f'--chdir={REPO}', str(script), *identity, str(a.timeout)]
+    if retry_id is not None:
+        args.append(f'--retry-timeout={retry_id}')
     env = {k: v for k, v in os.environ.items() if not k.startswith(('KIRBY_', 'KW_', 'SBATCH_'))}
     env['KIRBY_REPO'] = str(REPO)
     rc, said = run(['sbatch', '--test-only', *args], env=env)
@@ -552,6 +555,8 @@ def cmd_smoke(a):
     device = ' | 1 GPU' if a.gpu else ''
     print(f'{cluster} {part} | {CPUS} CPUs | {MEM}{device} | wall {wall} | estimated start {start}')
     print(f'Worker timeout {a.timeout} seconds. Allow {overhead} seconds for setup and verification.')
+    if retry_id is not None:
+        print('Retrying one timed check. This uses the remaining attempt for a failed search.')
     if not a.submit:
         print('Preview only. Nothing submitted. Add --submit to check again and submit this unit.')
         return
@@ -563,7 +568,10 @@ def cmd_smoke(a):
             if not acquired:
                 sys.exit('Another submission is checking this run. Check both queues before retrying. '
                          'Nothing submitted.')
-            if ready() + overhead >= wall_seconds(wall):
+            current, latest = ready()
+            if latest != retry_id:
+                sys.exit('The search attempt or inputs changed during the queue check. Nothing submitted.')
+            if current + overhead >= wall_seconds(wall):
                 sys.exit('The required time changed. Nothing submitted.')
             rc, said = submit_worker(['sbatch', '--parsable', *args], env=env, label=job)
     except (OSError, ValueError) as exc:
@@ -945,6 +953,8 @@ def main(argv=None):
     smoke.add_argument('--timeout', required=True, type=int, help='seconds for this unit')
     smoke.add_argument('--time', help='check a specific batch wall [days-]HH:MM:SS')
     smoke.add_argument('--gpu', action='store_true', help='check a missing neural view build on HTC')
+    smoke.add_argument('--retry-timeout', action='store_true',
+                       help='retry one isolated search after checking the original timeout log')
     smoke.add_argument('--submit', action='store_true', help='submit after verifying the actual script')
     smoke.set_defaults(fn=cmd_smoke)
     estimate = sub.add_parser('estimate')

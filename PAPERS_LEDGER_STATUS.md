@@ -29,7 +29,25 @@ Commit `09b62d0c` stops Papers searches on a failed configuration.
 A failed feature comparison can no longer qualify a second hybrid as distinct.
 The local check passed 169 tests.
 
+### Retrying one timed search
+
+The [batch check](tests/slurm_scripts/runbook/RUN_BOTH_LEDGERS.md) accepts `--retry-timeout` for an isolated search after reading the original log.
+A worker timeout and a program exit can both give exit code 124.
+The worker now distinguishes the two cases.
+Only a verified timeout can use the remaining failed attempt.
+The same search inputs, log and failed attempt must still match at submission and at the start of work.
+All 207 local worker and queue checks passed with simulated Slurm replies.
+The [retry tests](tests/test_papers_batch_retry.py) also passed 5 checks of the batch script's arguments.
+No server submission ran during these checks.
+
+Keep `check_logd_b2026259` unchanged.
+The search record at `b2026259` predates `view_order` and `distance_metric`.
+Use a new isolated folder for the next LogD check.
+The original report established the requested settings and 2 baseline scores only.
+
 ### AUROC and saved searches
+
+Commit `a19094ea` checks the predictions and separates the affected searches.
 
 The 6 affected prediction tasks are `herg`, `flab_binding_adams`, `cdr_flexibility_h3`, `cdr_flexibility_l3`, `tz_her2_binary` and `humanness_therapeutic`.
 The search and several experiments could use predicted labels after a probability calculation failed.

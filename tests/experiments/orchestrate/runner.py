@@ -168,6 +168,7 @@ def run_unit(row_name, row, stage_name, unit_key, run_root, heartbeat=None,
     with open(log, 'a') as fh:
         fh.write(f"=== {time.strftime('%Y-%m-%d %H:%M:%S')} {' '.join(argv)}\n")
         fh.flush()
+        timed_out = False
         private_group = bool(timeout_s)
         proc = subprocess.Popen(argv, env=env, stdout=fh, stderr=subprocess.STDOUT,
                                 stdin=subprocess.DEVNULL, cwd=str(plan.REPO),
@@ -184,6 +185,7 @@ def run_unit(row_name, row, stage_name, unit_key, run_root, heartbeat=None,
             if deadline is not None and time.monotonic() >= deadline:
                 _stop_child(proc, private_group)
                 fh.write(f'\nTimed check ended after {timeout_s:g} seconds\n')
+                timed_out = True
                 rc = 124
                 break
             if time.time() - last >= PROGRESS_EVERY_S:
@@ -205,9 +207,13 @@ def run_unit(row_name, row, stage_name, unit_key, run_root, heartbeat=None,
     if rc < 0:                     # killed by signal N -> 128+N, as a shell reports it
         rc = 128 - rc
     status = STATUS_BY_RC.get(rc, 'failed')
-    error = None if rc == 0 else _error_text(result_dir, row, unit_key, t0, log)
-    if rc == 124 and timeout_s:
+    if timed_out:
         error = f'Timed check ended after {timeout_s:g} seconds'
+    else:
+        error = None if rc == 0 else _error_text(result_dir, row, unit_key, t0, log)
+        if rc == 124 and timeout_s:
+            status = 'failed'
+            error = f'Program exited with code 124. {error}'
     print(f"<<< {row_name} {stage_name} {unit_key}  exit={rc} {status} {secs:.0f}s", flush=True)
     return {'rc': rc, 'status': 'ok' if rc == 0 else 'failed', 'kind': status,
             'seconds': secs, 'error': error, 'log': str(log)}

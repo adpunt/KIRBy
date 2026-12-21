@@ -1,7 +1,8 @@
 #!/bin/bash
 # Check exactly one isolated worker unit in an allocated batch job.
 set -uo pipefail
-if [[ $# -ne 5 || -z "${SLURM_JOB_ID:-}" ]]; then
+if [[ -z "${SLURM_JOB_ID:-}" || ( $# -ne 5 &&
+      ( $# -ne 6 || ! "${6:-}" =~ ^--retry-timeout=[0-9a-f]{64}$ ) ) ]]; then
     echo "Expected a Slurm allocation and RUN DATASET STEP UNIT SECONDS" >&2
     exit 2
 fi

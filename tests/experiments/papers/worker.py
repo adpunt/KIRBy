@@ -399,6 +399,7 @@ def main(argv=None):
     ap.add_argument('--no-sync', action='store_true')
     ap.add_argument('--require-paper3-smoke', action='store_true',
                     help='verify the isolated Paper 3 fold 0 plan again on allocation')
+    ap.add_argument('--expected-smoke-retry', help=argparse.SUPPRESS)
     ap.add_argument('--unit-timeout', type=float, default=None)
     ap.add_argument('--dry-run', action='store_true')
     a = ap.parse_args(argv)
@@ -413,6 +414,16 @@ def main(argv=None):
         sys.exit('no papers run: pass --run, set KIRBY_PAPERS_RUN, or run ledger.py init')
     L = PapersLedger(root)
     L.unit_timeout = a.unit_timeout
+    if a.expected_smoke_retry is not None:
+        import math
+        import re
+        if (not os.environ.get('SLURM_JOB_ID') or not a.run or not a.dataset
+                or a.stage not in P.ACTIVE_SEARCH_STEPS or not P.SEARCH_UNIT_RE.fullmatch(a.unit or '')
+                or a.max_units != 1 or not a.no_sync or a.dry_run or a.require_paper3_smoke
+                or not a.unit_timeout or not math.isfinite(a.unit_timeout)
+                or not re.fullmatch('[0-9a-f]{64}', a.expected_smoke_retry)):
+            ap.error('Expected one timed search in an isolated Slurm worker check')
+        L.smoke_retry_id = a.expected_smoke_retry
     if not a.dry_run:
         from experiments.papers.resources import start_worker, view_claim_window
         try:

@@ -427,6 +427,25 @@ Set `RETRY_SECONDS` to the worker time limit in seconds after checking the measu
 python3 tests/slurm_scripts/see_every_kind.py searches --search pruned --run "${COMPARE:?Set COMPARE to the isolated folder}" --dataset caco2 --unit search_f0 --retry-timeout --unit-timeout "${RETRY_SECONDS:?Set the retry time limit in seconds}"
 ```
 
+Use a batch job for a retry longer than the available session.
+A failed search has 2 attempts in total.
+A Slurm wall timeout uses the separate limit of 4 attempts.
+The command below previews a retry after checking both queues.
+Set `RETRY_SECONDS` from the measured fold times.
+
+```bash
+python3 tests/slurm_scripts/queue_ledgers.py check --summary
+python3 tests/slurm_scripts/queue_ledgers.py smoke --run "${COMPARE:?Set COMPARE to the isolated folder}" --dataset caco2 --step search_pruned --unit search_f0 --retry-timeout --timeout "${RETRY_SECONDS:?Set the retry time limit in seconds}"
+```
+
+Read the wall and estimated start before adding `--submit` to the second command.
+The retry requires the original unit log to end with the recorded worker timeout.
+A program exit with code 124 alone cannot authorize the retry.
+The worker checks the failed attempt and saved search inputs again before starting.
+A changed log, claim, setting or search record stops the retry.
+Use a fresh isolated folder for checks predating the saved view order and distance metric.
+Keep the original folder unchanged.
+
 Paper 2 checks include the meta-learner.
 Paper 3 checks include comparisons.
 A separate `ledger.py smoke --source "$SOURCE" --run "$NEW_FOLDER"` creates the Paper 3 fold 0 checks in a new folder.
@@ -572,7 +591,7 @@ For one unit, name the prediction task, step and unit inside the session.
 The same prerequisites apply to every worker.
 
 ```bash
-python tests/experiments/papers/worker.py --run "${NEW_RUN:?Set NEW_RUN to the new Papers folder}" --dataset herg_ki --stage search_pruned --unit search_f2
+python tests/experiments/papers/worker.py --run "${NEW_RUN:?Set NEW_RUN to the new Papers folder}" --dataset logd --stage search_pruned --unit search_f0
 ```
 Free a dataset a dead job still holds. Mark units ok from result files written outside the
 ledger. Add a dataset once its loader and `DATASET_REPS` entry exist:

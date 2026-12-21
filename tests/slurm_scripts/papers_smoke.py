@@ -11,7 +11,7 @@ else:
     import see_every_kind as checks
 
 from experiments.orchestrate import ledger as base, runner
-from experiments.papers import audit, ledger, plan, representation_cache
+from experiments.papers import audit, ledger, plan, representation_cache, smoke_retry
 from experiments.worker import remaining_wall_s
 
 
@@ -91,11 +91,9 @@ def _check(root, dataset, step, unit, seconds, mem_gb, *, retry_timeout):
         raise ValueError(f'Expected an open current plan for {dataset} {step}')
     stage = stages[0]
     work = stage['units'][unit]
+    attempt = None
     if retry_timeout:
-        if (step not in plan.ACTIVE_SEARCH_STEPS or work['status'] != 'failed'
-                or work.get('rc') != 124 or type(work['attempts']) is not int
-                or not 0 < work['attempts'] < base.MAX_ATTEMPTS_FAILED):
-            raise ValueError(f'Expected an isolated search timeout with an attempt left for {unit}')
+        attempt = smoke_retry.attempt_id(view.root, view.settings(), dataset, step, unit, work)
     elif (work['status'] != 'pending' or type(work['attempts']) is not int or work['attempts']
             or any(work.get(k) is not None for k in ('job', 'started', 'ended', 'rc', 'error'))):
         raise ValueError(f'Expected an unattempted unit. {unit} is {work["status"]}')
@@ -109,11 +107,16 @@ def _check(root, dataset, step, unit, seconds, mem_gb, *, retry_timeout):
         if word != 'FINISHED':
             raise ValueError(f'Representation check {word}. {detail}')
     view.unit_timeout = seconds
-    return view.required_wall(row, step, unit)
+    return view.required_wall(row, step, unit), attempt
 
 
 def preflight(root, dataset, step, unit, seconds, mem_gb, *, retry_timeout=False):
     """Return the worker's minimum wall in seconds, before dispatch overhead."""
+    return prepare(root, dataset, step, unit, seconds, mem_gb, retry_timeout=retry_timeout)[0]
+
+
+def prepare(root, dataset, step, unit, seconds, mem_gb, *, retry_timeout=False):
+    """Bind a requested retry to one specific failed attempt and its search inputs."""
     try:
         return _check(root, dataset, step, unit, seconds, mem_gb, retry_timeout=retry_timeout)
     except (OSError, KeyError, TypeError, AttributeError, RuntimeError, OverflowError,
@@ -128,12 +131,15 @@ def main(argv=None):
     parser.add_argument('step')
     parser.add_argument('unit')
     parser.add_argument('seconds', type=float)
+    parser.add_argument('--retry-timeout', metavar='ATTEMPT', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if not os.environ.get('SLURM_JOB_ID'):
         parser.error('An allocated Slurm job is required')
     try:
-        required = preflight(args.run, args.dataset, args.step, args.unit,
-                             args.seconds, base.this_mem_gb())
+        required, attempt = prepare(args.run, args.dataset, args.step, args.unit,
+                                    args.seconds, base.this_mem_gb(),
+                                    retry_timeout=args.retry_timeout is not None)
+        smoke_retry.check(args.retry_timeout, attempt)
         remaining = remaining_wall_s()
         if remaining is None or remaining <= required:
             raise ValueError(f'Cannot verify more than {required:g} seconds remaining')
@@ -141,8 +147,11 @@ def main(argv=None):
         parser.error(str(exc))
     log = runner.log_path(args.run, args.dataset, args.step, args.unit)
     print(f'Unit log {log}\nWorker log {log.parent / "see_every_kind" / log.name}', flush=True)
-    return checks.main([*_command(args.step), '--run', str(args.run), '--dataset', args.dataset,
-                        '--unit', args.unit, '--unit-timeout', str(args.seconds)])
+    argv = [*_command(args.step), '--run', str(args.run), '--dataset', args.dataset,
+            '--unit', args.unit, '--unit-timeout', str(args.seconds)]
+    if attempt is not None:
+        return checks.main([*argv, '--retry-timeout'], expected_retry=attempt)
+    return checks.main(argv)
 
 
 if __name__ == '__main__':

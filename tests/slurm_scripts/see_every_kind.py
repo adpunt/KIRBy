@@ -215,7 +215,14 @@ def paper_status(current, name, step, key):
     if status == 'skipped':
         return 'SKIPPED', detail
     if status == 'failed':
-        return ('TIMEOUT' if work.get('rc') == 124 else 'FAILED'), detail
+        if work.get('rc') == 124:
+            from experiments.papers.smoke_retry import timeout_log
+            try:
+                timeout_log(current.root, name, step, key, work)
+            except (OSError, ValueError) as exc:
+                return 'FAILED', f'Exit code 124 without a verified timeout. {exc}. {detail}'
+            return 'TIMEOUT', detail
+        return 'FAILED', detail
     if status != 'pending':
         return 'HELD', detail
     why = current.hold_reason(task, stage) or current.unit_hold_reason(task, stage, key)
@@ -232,11 +239,13 @@ def paper_status(current, name, step, key):
     return 'READY', ''
 
 
-def worker_call(run, worker, job, seconds, log):
+def worker_call(run, worker, job, seconds, log, *, expected_retry=None):
     name, step, key = job
     cmd = [sys.executable, '-u', str(worker), '--run', str(run), '--dataset', name,
            '--stage', step, '--unit', key, '--no-sync', '--max-units', '1',
            '--unit-timeout', str(seconds)]
+    if expected_retry is not None:
+        cmd.extend(['--expected-smoke-retry', expected_retry])
     env = dict(os.environ, KIRBY_LEDGER_MANAGED='1')
     if worker.parent.name == 'papers':
         env['KIRBY_PAPERS_RUN'] = str(run)
@@ -246,7 +255,7 @@ def worker_call(run, worker, job, seconds, log):
         return subprocess.run(cmd, cwd=REPO, env=env, stdout=stream, stderr=subprocess.STDOUT).returncode
 
 
-def check_paper_unit(run, job, seconds, *, retry_timeout=False):
+def check_paper_unit(run, job, seconds, *, retry_timeout=False, expected_retry=None):
     from experiments.orchestrate.runner import log_path
 
     worker = TESTS / 'experiments/papers/worker.py'
@@ -256,19 +265,23 @@ def check_paper_unit(run, job, seconds, *, retry_timeout=False):
     try:
         current = papers_ledger(run)
         word, detail = paper_status(current, *job)
+        options = {}
         if retry_timeout:
             if __package__:
                 from . import papers_smoke
             else:
                 import papers_smoke
-            required = papers_smoke.preflight(run, *job, seconds, papers_smoke.base.this_mem_gb(),
-                                              retry_timeout=True)
+            required, attempt = papers_smoke.prepare(run, *job, seconds, papers_smoke.base.this_mem_gb(),
+                                                     retry_timeout=True)
+            if expected_retry is not None:
+                papers_smoke.smoke_retry.check(expected_retry, attempt)
+            options['expected_retry'] = attempt
             remaining = papers_smoke.remaining_wall_s()
             if remaining is None or remaining <= required:
                 raise ValueError(f'Cannot verify more than {required:g} seconds remaining')
             word = 'READY'
         if word == 'READY':
-            rc = worker_call(run, worker, job, seconds, log)
+            rc = worker_call(run, worker, job, seconds, log, **options)
             current = papers_ledger(run)
             word, detail = paper_status(current, *job)
             if rc and word not in ('FAILED', 'TIMEOUT'):
@@ -295,7 +308,8 @@ def cmd_papers(args):
             kind = ' '.join(job)
             print(f'Start {kind}', flush=True)
             start = time.monotonic()
-            word, detail = check_paper_unit(run, job, args.seconds, retry_timeout=args.retry_timeout)
+            word, detail = check_paper_unit(run, job, args.seconds, retry_timeout=args.retry_timeout,
+                                            expected_retry=args.expected_retry)
             record = dict(kind=kind, word=word, detail=detail, host=socket.gethostname(),
                           time=time.ctime(), seconds=time.monotonic() - start)
             print(f'{word} {kind}  {detail}', flush=True)
@@ -349,7 +363,7 @@ def cmd_screen(args):
     return int(bool(set(counts) - {'FINISHED'}))
 
 
-def main(argv=None):
+def main(argv=None, *, expected_retry=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('what', choices=('screen', 'reps', 'searches', 'paper2', 'paper3',
                                      'comparisons', 'pretraining', 'full_check'))
@@ -367,6 +381,9 @@ def main(argv=None):
                     help='one Papers task at a time on the Mac in an isolated run')
     ap.add_argument('--parallel', type=int, help='simultaneous tasks, 1 for Papers and 4 for Screen')
     args = ap.parse_args(argv)
+    if expected_retry is not None and not args.retry_timeout:
+        ap.error('An expected search attempt requires --retry-timeout')
+    args.expected_retry = expected_retry
     if args.parallel is None:
         args.parallel = 4 if args.what == 'screen' else 1
     if args.box is None:

@@ -383,6 +383,7 @@ class PapersLedger(L_mod.Ledger):
         self._settings = None
         self._wall_end = None
         self.unit_timeout = None
+        self.smoke_retry_id = None
         self.worker_device = None
         # These last only for the current process. A later worker retains
         # the recorded attempt count and can retry after a log check.
@@ -414,7 +415,22 @@ class PapersLedger(L_mod.Ledger):
                 return False
         return super().unit_runnable(unit)
 
+    def _check_smoke_retry(self, name, step, key, *, job=None):
+        """Check again under the ledger lock, before claiming and before using an attempt."""
+        from experiments.papers import smoke_retry
+        row = self.row(name)
+        claim = row['claim']
+        claimed_by = None if claim is None else claim['job']
+        if (claimed_by != job or any(u['status'] == 'running'
+                                     for s in row['stages'] for u in s['units'].values())):
+            raise ValueError(f'Changed claim for isolated search on {name}')
+        work = self.stage_of(row, step)['units'][key]
+        current = smoke_retry.attempt_id(self.root, self.settings(), name, step, key, work)
+        smoke_retry.check(self.smoke_retry_id, current)
+
     def start_unit(self, name, stage_name, unit_key, job, host, log=None):
+        if self.smoke_retry_id is not None:
+            self._check_smoke_retry(name, stage_name, unit_key, job=job)
         if self.worker_device:
             if (name, stage_name, unit_key) in self.worker_failures:
                 return False
@@ -713,6 +729,11 @@ class PapersLedger(L_mod.Ledger):
 
     def claim(self, job, host, dataset=None, mem_gb=None, stage_name=None, only_unit=None):
         st = self.settings()
+        if self.smoke_retry_id is not None:
+            self._check_smoke_retry(dataset, stage_name, only_unit)
+            if not self.work_stage(self.row(dataset), mem_gb, stage_name, only_unit)[1]:
+                return None
+            return super().claim(job, host, dataset, mem_gb)
         if 'KIRBY_VIEW_REQUEST' in os.environ:
             # Allocation checks can be followed by a wait for the lock. Check
             # again here and leave every unrelated job and attempt untouched.

@@ -108,7 +108,7 @@ def test_steps_report_holds_and_dependencies(run):
 @pytest.mark.parametrize(('status', 'rc', 'word'), [('running', None, 'RUNNING'),
                                                    ('skipped', 0, 'SKIPPED'),
                                                    ('failed', 1, 'FAILED'),
-                                                   ('failed', 124, 'TIMEOUT')])
+                                                   ('failed', 124, 'FAILED')])
 def test_incomplete_keeps_attempts(run, status, rc, word):
     change(run, 'reps', status=status, rc=rc, attempts=1)
     before = (run / 'ledger.json').read_bytes()
@@ -245,7 +245,10 @@ def test_worker_without_a_result_never_passes(run, monkeypatch, rc):
     def stub(argv, **kw):
         assert argv[-2:] == ['--unit-timeout', '25.0']
         if rc:
-            change(run, 'reps', status='failed', rc=rc, attempts=1)
+            log = run / 'logs/logd__reps__reps.log'
+            message = 'Timed check ended after 25 seconds'
+            log.write_text(message + '\n')
+            change(run, 'reps', status='failed', rc=rc, attempts=1, log=str(log), error=message)
         return SimpleNamespace(returncode=0)
     monkeypatch.setattr(K.subprocess, 'run', stub)
     assert K.main(['reps', '--run', str(run), '--unit-timeout', '25']) == 1

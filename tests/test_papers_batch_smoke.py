@@ -349,14 +349,20 @@ def test_explicit_retry_checks_one_timeout_and_rechecks_output(root, monkeypatch
     state = json.loads((root / 'ledger.json').read_text())
     step = next(s for s in state['rows']['logd']['stages'] if s['name'] == 'search_pruned')
     work = step['units']['search_f0']
-    work.update(status='failed', attempts=1, rc=124, seconds=600)
+    log = smoke.runner.log_path(root, 'logd', 'search_pruned', 'search_f0')
+    log.parent.mkdir(exist_ok=True)
+    message = 'Timed check ended after 600 seconds'
+    log.write_text(message + '\n')
+    work.update(status='failed', attempts=1, rc=124, seconds=600, job='arc:123',
+                log=str(log), error=message, started='2026-12-17T02:00:00', ended='2026-12-17T02:10:00')
     step['status'] = 'running'
     write(root / 'ledger.json', state)
     args = ['searches', '--run', str(root), '--dataset', 'logd', '--search', 'pruned',
             '--unit', 'search_f0', '--unit-timeout', '900']
     calls = []
 
-    def worker(run, program, job, seconds, log):
+    def worker(run, program, job, seconds, log, *, expected_retry):
+        assert len(expected_retry) == 64
         calls.append((job, seconds))
         assert work['attempts'] == 1 and work['rc'] == 124
         work.update(status='ok', attempts=2, rc=0)
