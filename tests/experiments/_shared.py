@@ -2143,16 +2143,22 @@ def fold_standard_selection(reps, labels, groups, *, train_idx, fold_i,
         base = top_base_reps(base_search, m, n=n_base, context=ctx,
                              require_full=False)
         pooled = []
+        all_distinct = distinct_features and bool(os.environ.get('KIRBY_PAPERS_RUN'))
         for cond, srch in searches.items():
             if srch is None:
                 continue
-            # With the identical-features check on, draw spare candidates so
-            # a skipped duplicate can be replaced by the next distinct one.
+            # Four spares do not suffice when the first six configurations
+            # select identical features. Keep the ranking for every condition
+            # but rebuild only up to the last distinct selection we need.
             th = top_hybrids(srch, m,
-                             n=n_hybrids + (4 if distinct_features else 0),
-                             budget=budget, context=ctx, require_full=False)
+                             n=n_hybrids + (4 if distinct_features and not all_distinct else 0),
+                             budget=budget, context=ctx, require_full=False,
+                             **({'include_remaining': True} if all_distinct else {}))
             for e in th['selected']:
                 pooled.append(dict(e, aug_condition=cond))
+            for e in th.get('remaining', ()):
+                e['aug_condition'] = cond
+                pooled.append(e)
         lower = base_search.lower_is_better
         pooled.sort(key=lambda e: (e['score_mean'] if lower else -e['score_mean'],
                                    e['label']))
@@ -2165,6 +2171,13 @@ def fold_standard_selection(reps, labels, groups, *, train_idx, fold_i,
                 domain=domain, lower_is_better=lower)
         else:
             chosen = pooled[:n_hybrids]
+        if all_distinct:
+            for e in chosen:
+                if 'tied_with' not in e:
+                    e['tied_with'] = [other['label'] for other in pooled
+                                      if other['score_mean'] == e['score_mean']
+                                      and other['aug_condition'] == e['aug_condition']
+                                      and other['label'] != e['label']]
         out[m] = {
             'base': [e['rep'] for e in base['selected']],
             'base_detail': base,
@@ -9407,7 +9420,7 @@ def top_base_reps(search, downstream_model, n=2, *,
 
 def top_hybrids(search, downstream_model, n=2, *, budget=None,
                 rule='whole_dataset', held_out_fold=None, drop_folds=(),
-                require_n_folds=None, require_full=True, context=None):
+                require_n_folds=None, require_full=True, context=None, include_remaining=False):
     """Top `n` hybrid configurations for ONE downstream model. 0 new model fits.
 
     Reads search.all_results (find_best_hybrid.py:1536) and nothing else. It
@@ -9646,6 +9659,14 @@ def top_hybrids(search, downstream_model, n=2, *, budget=None,
             f"{_sel_context(context)}")
         if require_full:
             raise ValueError(out['shortfall_reason'])
+    if include_remaining:
+        # These are new ranking records, never the underlying result rows.
+        # Construct the tie list only if a candidate is actually retained.
+        out['remaining'] = []
+        for i in range(n, len(ranked)):
+            entry = ranked[i][2]
+            entry['rank'] = i + 1
+            out['remaining'].append(entry)
     return out
 
 

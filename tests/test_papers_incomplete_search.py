@@ -10,6 +10,53 @@ from experiments import _shared, decided_grid
 engine = import_module('kirby.find_best_hybrid')
 
 
+@pytest.mark.parametrize('lower', [True, False])
+@pytest.mark.parametrize('another', ['seventh', 'only_duplicates', 'second_condition'])
+def test_papers_continue_until_distinct_or_exhausted(monkeypatch, lower, another):
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', 'synthetic')
+
+    def search(indices):
+        rows = [dict(model='svm', allocation_method=f'method_{i}', budget=10,
+                     score_mean=(1 if lower else -1) * min(i, 7), blueprint=i)
+                for i in indices]
+        return SimpleNamespace(lower_is_better=lower, all_results=rows, metric_name='rmse')
+
+    first = search(range(1, 9))
+    first.all_results.extend([dict(first.all_results[0]),
+                              dict(first.all_results[0], budget=25, blueprint=50)])
+    conditions = {'none': first}
+    if another == 'second_condition':
+        conditions['second'] = search([9])
+    monkeypatch.setattr(_shared, 'fold_searches', lambda *a, **kw: conditions)
+    monkeypatch.setattr(_shared, 'top_base_reps', lambda *a, **kw: {'selected': [{'rep': 'view'}]})
+    monkeypatch.setattr(_shared, 'fold_hybrid_scoring_kwargs', lambda *a, **kw: {})
+    checked = []
+
+    def build(train, test, y, bp, **kw):
+        checked.append(bp)
+        different = ((another == 'seventh' and bp >= 7)
+                     or (another == 'second_condition' and bp == 9))
+        return None, None, {'view': {'selected_indices': [int(different)]}}
+
+    monkeypatch.setattr(_shared, 'build_fold_hybrid', build)
+    r = _shared.fold_standard_selection(
+        {'view': np.arange(60).reshape(20, 3)}, np.arange(20), None, train_idx=np.arange(15),
+        fold_i=0, n_outer_folds=5, dataset_name='herg_ki', models=['svm'],
+        task_type='regression', metric='rmse', domain='molecular', budget=10)['svm']
+    expected = {'seventh': 7, 'only_duplicates': 8, 'second_condition': 9}[another]
+    assert checked == list(range(1, expected + 1))
+    assert all('rank' not in row and 'aug_condition' not in row for row in first.all_results)
+    assert r['hybrids'][0]['rank'] == 1
+    if another == 'seventh':
+        assert r['hybrids'][1]['rank'] == 7
+        assert len(r['hybrids'][1]['tied_with']) == 1
+        assert r['hybrids'][1]['tied_with'][0].startswith('method_8/')
+    elif another == 'second_condition':
+        assert r['hybrids'][1]['aug_condition'] == 'second'
+    else:
+        assert len(r['hybrids']) == 1 and len(r['hybrids_skipped_identical_features']) == 7
+
+
 @pytest.mark.parametrize('voting', [True, False])
 @pytest.mark.parametrize('failure', ['exception', 'undefined'])
 def test_first_failed_configuration_stops_before_pruning_or_publication(

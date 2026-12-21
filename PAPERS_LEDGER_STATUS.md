@@ -29,6 +29,15 @@ Commit `09b62d0c` stops Papers searches on a failed configuration.
 A failed feature comparison can no longer qualify a second hybrid as distinct.
 The local check passed 169 tests.
 
+### Two distinct hybrids
+
+The [fold comparison](tests/experiments/_shared.py) previously looked at up to 6 candidates per condition when choosing 2 distinct hybrids.
+If all 6 used identical features, a different hybrid at rank 7 went unexamined.
+The Papers comparison now follows the existing ranking until 2 distinct hybrids are found or no candidates remain.
+The check also covers ties, both metric directions and candidates from more than one condition.
+The change adds no search jobs and leaves existing search files unchanged.
+The 48 selection checks and 215 checks of subsequent comparisons passed.
+
 ### Production search and progress updates
 
 Commit `5edd9bfa` requires `experiments_search=pruned` in both the production ledger and worker.
