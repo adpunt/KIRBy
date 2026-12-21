@@ -97,8 +97,9 @@ def _pruned_scores(store, name, details, base, models, budgets, distance, simila
 
 
 def write_scores(root, name, search, fold, *, models=None, budgets=None, input_record=None,
-                 distance=True, similarity=True, complete_general=False, winners=False, **changes):
+                 distance=True, similarity=None, complete_general=False, winners=False, **changes):
     from experiments._shared import DISTANCE_BUDGETS, FULL_BUDGETS
+    from experiments.dataset_policy import similarity_objective_undefined
     from kirby import _ranking
     from kirby.find_best_hybrid import _objective_metric_name
     from kirby.registry import require
@@ -110,6 +111,8 @@ def write_scores(root, name, search, fold, *, models=None, budgets=None, input_r
         models = decided_models(name)
     if budgets is None:
         budgets = FULL_BUDGETS
+    if similarity is None:
+        similarity = similarity_objective_undefined(name) is None
     base = dict(score_mean=0.2, fold_scores=[0.2]*5, tier=clean_tier(name), objective='predictive',
                 aug_strategy='none', rep_subset='all', seed=42, task_type=plan.dataset_info(name)[1],
                 input_kind='V', metric=require(name).metric, n_folds=5, labels_hash=7, groups_hash=8,

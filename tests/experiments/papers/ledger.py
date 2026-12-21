@@ -173,6 +173,23 @@ def search_settings_hold(settings, search):
     return None
 
 
+def experiment_search_hold(settings):
+    """The fast search is a separate comparison. Production reads the pruned folds."""
+    chosen = settings.get('experiments_search')
+    if not chosen:
+        return 'experiments_search is not set in RUN_SETTINGS.json'
+    if chosen in ('pruned', 'fast', 'full'):
+        reason = search_settings_hold(settings, chosen)
+        if reason:
+            return reason
+    if chosen == 'full':
+        return 'The November full searches are for inspection only'
+    isolated = settings.get('worker_smoke') is True or settings.get('paper3_smoke') is True
+    if chosen != 'pruned' and not (isolated and chosen == 'fast'):
+        return 'Papers experiments require experiments_search=pruned in RUN_SETTINGS.json'
+    return None
+
+
 def resolve_run(run=None):
     # An unset shell variable in a named smoke command must never select
     # CURRENT_PAPERS. Omitting --run still selects the normal live run.
@@ -562,17 +579,10 @@ class PapersLedger(L_mod.Ledger):
                 return str(exc)
             if set(planned) != stage['units'].keys():
                 return 'Comparison models changed. Review extend --all before starting.'
-        if name in P.EXPERIMENT_STEPS and not st.get('experiments_search'):
-            return 'experiments_search is not set in RUN_SETTINGS.json'
-        if name in P.EXPERIMENT_STEPS and st['experiments_search'] not in (
-                'pruned', 'fast', 'full'):
-            return 'experiments_search must name pruned, fast or full'
         if name in P.EXPERIMENT_STEPS:
-            why = search_settings_hold(st, st['experiments_search'])
+            why = experiment_search_hold(st)
             if why:
                 return why
-            if st['experiments_search'] == 'full':
-                return 'The November full searches are for inspection only'
         if any(ds in (st.get('future_work') or []) for ds in row.get('datasets', ())):
             return 'a required prediction task is in future_work'
         if row['kind'] != 'dataset':
@@ -1605,7 +1615,14 @@ def render_md(state, L=None):
     elif state.get('checkpoint') and (L is None or L.checkpoint_ready()):
         out += ['Fold 0 is ready for the noise grid cuts.', '']
     if st:
-        opened = ', '.join(k for k, v in (st.get('open') or {}).items() if v) or 'none'
+        # Only this report uses the same answer for every step waiting
+        # behind the front of the queue. The next claim checks afresh.
+        from copy import copy
+        from functools import cache
+        front = L.front_of_queue_left
+        L = copy(L)
+        L.front_of_queue_left = cache(front)
+        opened = ', '.join(k for k, v in (st.get('open') or {}).items() if v is True) or 'none'
         out += [f"## Settings in `{SETTINGS_NAME}`", '',
                 f"- {st.get('n_outer_folds')} outer folds",
                 f"- Augmentation · {', '.join(st.get('aug_conditions') or [])}",
@@ -1626,8 +1643,10 @@ def render_md(state, L=None):
             if s is None:       # a run started before this step existed: extend --all
                 cells.append('–')
                 continue
-            why = L.hold_reason(r, s) if (L and st) else None
-            if why and s['status'] not in CLOSED and s['units']:
+            # Completed steps show their counts only. Rechecking their
+            # representations on every heartbeat holds the shared lock.
+            why = L.hold_reason(r, s) if st and s['status'] not in CLOSED and s['units'] else None
+            if why:
                 whys.append(f"{s['name']}: {why}")
             cells.append(_cell(s, why))
         c = r['claim']

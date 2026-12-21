@@ -179,6 +179,10 @@ def test_only_reps_runs_until_steps_are_opened(env):
         assert 'experiments_search' in L.hold_reason(L.row('herg_ki'), stage(L, 'herg_ki', 'paper2'))
     set_field(L, experiments_search='fast')
     with L.locked():
+        assert L.open_stages(L.row('herg_ki')) == []
+        assert 'experiments_search=pruned' in L.hold_reason(L.row('herg_ki'), stage(L, 'herg_ki', 'paper2'))
+    set_field(L, experiments_search='pruned')
+    with L.locked():
         assert [s['name'] for s in L.open_stages(L.row('herg_ki'))] == ['paper2']
 
 

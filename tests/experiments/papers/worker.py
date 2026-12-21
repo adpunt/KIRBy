@@ -40,7 +40,8 @@ from experiments.orchestrate import ledger as L_mod, runner   # noqa: E402
 from experiments.papers import plan as P                      # noqa: E402
 from experiments.papers import additional_search, paper2, pretraining_inputs  # noqa: E402
 from experiments.papers.ledger import (PapersLedger, resolve_run,   # noqa: E402
-                                       read_settings, settings_env, reduction_request)
+                                       read_settings, settings_env, reduction_request,
+                                       experiment_search_hold)
 
 
 def verify_search(run_root, name, step, unit, log):
@@ -112,11 +113,10 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
         # names.
         search = P.STEP_SEARCH[P.PRETRAINING_STEP]
     elif stage_name in P.EXPERIMENT_STEPS:
-        search = st.get('experiments_search')
-        if search == 'full':
-            raise ValueError('The November full searches are for inspection only')
-        if not search:
-            raise ValueError('experiments_search is not set in RUN_SETTINGS.json')
+        why = experiment_search_hold(st)
+        if why:
+            raise ValueError(why)
+        search = st['experiments_search']
     # Interactive sessions can still have settings from a different search.
     for key in list(env):
         if key.startswith(('KIRBY_LOCAL_', 'KIRBY_SMOKE_', 'KIRBY_C21_')):
@@ -173,7 +173,7 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
     if stage_name == P.model_sweep.STEP:
         sweep = P.model_sweep
         if (row['kind'] != sweep.STEP or row_name != sweep.PREFIX + ds
-                or not st.get('open', {}).get(sweep.STEP)
+                or st.get('open', {}).get(sweep.STEP) is not True
                 or st.get('paper3_smoke') or st.get('worker_smoke')):
             raise ValueError('Initial model sweep is closed or belongs to another task')
         for key in ('KIRBY_SEARCH_SPACE', 'KIRBY_SEARCH_PRUNING', 'KIRBY_SEARCH_AUG'):

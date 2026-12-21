@@ -29,7 +29,26 @@ Commit `09b62d0c` stops Papers searches on a failed configuration.
 A failed feature comparison can no longer qualify a second hybrid as distinct.
 The local check passed 169 tests.
 
+### Production search and progress updates
+
+Production experiments require `experiments_search=pruned` in both the ledger and worker.
+The fast search runs as a separate comparison.
+A malformed search setting reports the search name before the worker starts.
+Only the boolean `true` opens the initial model sweep.
+No S or T prediction task has been added to the sweep.
+
+A synthetic 39-task ledger had completed the standard searches and the first Paper 3 steps.
+The same progress update checked the front of the queue once instead of 60 times.
+View checks fell from 125 checks to 11 checks.
+All 11 checks concerned pending searches.
+The report contents matched byte for byte.
+Each new claim checks the queue again.
+Slurm time savings remain unmeasured.
+The local checks passed 203 tests across the ledger, workers and search comparisons.
+
 ### Adams expression and binding
+
+Commit `a5d1449d` records the undefined similarity objective.
 
 [Paper 2](PAPER_2_OUTLINE.md) and [Paper 3](PAPER_3_OUTLINE.md) specify random folds for both Adams prediction tasks.
 The loader stores the 5 random fold assignments as group IDs.
