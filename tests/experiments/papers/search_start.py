@@ -1,0 +1,212 @@
+"""Preview the initial Papers searches, or open the named steps after their checks."""
+import argparse
+from collections import Counter, defaultdict
+from copy import deepcopy
+import json
+import os
+from pathlib import Path
+import sys
+from tempfile import NamedTemporaryFile
+
+TESTS = Path(__file__).resolve().parents[2]
+if str(TESTS) not in sys.path:
+    sys.path.insert(0, str(TESTS))
+
+from experiments.papers import plan
+
+
+TASKS = 'open_search_tasks'
+INITIAL = ('search_pruned', plan.FULL_CHECK_STEP)
+STANDARD = (*INITIAL, 'search_fast', 'reduced_check')
+
+# These views have a choice of training samples that affects scores.
+# Do not interpret a cached matrix as a choice of training samples.
+OPEN_VIEWS = {
+    'graph_kernel': 'graph kernel feature selection',
+    'esm2_entropy_top20': 'ESM-2 position selection',
+    'onehot_components': 'reaction component categories',
+}
+
+
+def pending(task):
+    from experiments.noise.noise_helpers import DATASET_REPS, REP_LIST_FROM
+
+    general = DATASET_REPS[REP_LIST_FROM.get(task, task)]['general']
+    if not general:
+        raise ValueError(f'Missing general views for {task}')
+    reasons = [description for name, description in OPEN_VIEWS.items() if name in general]
+    model = plan.model_hold(task)
+    if model:
+        reasons.append(model)
+    return ', '.join(reasons)
+
+
+def eligible(rows):
+    return sorted(task for task, row in rows.items()
+                  if row['kind'] == 'dataset' and task in plan.PAPER2_DATASETS and not pending(task))
+
+
+def hold(settings, task, step):
+    """The task list only affects the standard searches and comparisons."""
+    if (step not in STANDARD or settings.get('worker_smoke') or settings.get('paper3_smoke')
+            or TASKS not in settings):
+        return None
+    tasks = settings[TASKS]
+    if (not isinstance(tasks, list) or any(type(t) is not str or t not in plan.PAPER2_DATASETS for t in tasks)
+            or len(tasks) != len(set(tasks))):
+        return f'Check {TASKS} in RUN_SETTINGS.json'
+    why = pending(task)
+    if why:
+        return f'{task} is waiting for {why}'
+    if task not in tasks:
+        return f'{task} is waiting for the search preview'
+    return None
+
+
+def _proposal(current, settings, steps):
+    from experiments.papers import ledger
+
+    state = current.state
+    root = current.root.resolve()
+    if (root.name == 'run_2026_11_03' or state.get('kind') != 'papers'
+            or Path(state['root']).resolve() != root
+            or settings.get('worker_smoke') or settings.get('paper3_smoke')):
+        raise ValueError('Use the new production Papers run')
+    if not steps or set(steps).difference(INITIAL):
+        raise ValueError('Select only the initial pruned search or the full comparison')
+    if (settings.get('n_outer_folds') != 5 or settings.get('aug_conditions') != ['none']
+            or ledger.fill_missing_settings(deepcopy(settings))):
+        raise ValueError('Review the plan with extend --all --dry-run')
+    why = ledger.search_settings_hold(settings, 'pruned')
+    if why:
+        raise ValueError(why)
+    ledger.check_extension_caches(settings)
+    rows = state['rows']
+    tasks = [k for k, r in rows.items() if r['kind'] == 'dataset']
+    if not tasks or set(tasks).difference(plan.PAPER2_DATASETS):
+        raise ValueError('Expected registered Papers prediction tasks')
+    for task in tasks:
+        row = rows[task]
+        if task != row['dataset'] or current.stage_of(row, plan.LEGACY_FULL_STEP):
+            raise ValueError(f'Check {task}. Earlier search records stay in their original run.')
+        planned = plan.build_row(task, settings=settings)
+        for step in ('reps', *INITIAL):
+            expected = current.stage_of(planned, step)
+            actual = current.stage_of(row, step)
+            if (not actual or actual['units'].keys() != expected['units'].keys()
+                    or actual.get('after') != expected.get('after')):
+                raise ValueError(f'Check {task} {step} with extend --all --dry-run')
+    proposal = deepcopy(settings)
+    released = eligible(rows)
+    old = settings.get(TASKS, [])
+    if not isinstance(old, list) or set(old).difference(released) or len(set(old)) != len(old):
+        raise ValueError(f'Check existing {TASKS}. No task will be removed.')
+    if TASKS not in settings and any(settings['open'].get(k) for k in STANDARD):
+        raise ValueError('Check the already open searches before changing the list of prediction tasks')
+    proposal[TASKS] = released
+    proposal['open'].update(dict.fromkeys(steps, True))
+    if proposal['open']['search_pruned'] is not True:
+        raise ValueError('The full comparison needs the standard pruned search')
+    return proposal
+
+
+def _report(current, proposed):
+    from experiments.papers import audit
+
+    class Preview(audit.Snapshot):
+        def settings(self, reload=True):
+            return self._settings
+
+    reader = Preview(current.root)
+    reader.state = current.state
+    reader._settings = proposed
+    waiting = defaultdict(list)
+    counts = {step: Counter() for step in INITIAL}
+    ready = []
+    for task, row in reader.state['rows'].items():
+        if row['kind'] != 'dataset':
+            continue
+        choice = hold(proposed, task, 'search_pruned')
+        if choice:
+            waiting[choice.removeprefix(f'{task} is waiting for ')].append(task)
+        for step in INITIAL:
+            group = reader.stage_of(row, step)
+            why = reader.step_hold(row, group)
+            units = set() if why else set(reader.runnable_units(row, group))
+            for key, unit in group['units'].items():
+                status = unit['status']
+                if status == 'pending':
+                    if choice:
+                        status = 'waiting for settings'
+                    elif key in units:
+                        status = 'eligible'
+                    elif why == 'waiting for representations':
+                        status = 'waiting for views'
+                    else:
+                        status = 'held'
+                counts[step][status] += 1
+            if units:
+                ready.append(f'{task} {step} {len(units)} units')
+    print(f"{audit._count(len(proposed[TASKS]), 'prediction task')} with the required choices | " +
+          ', '.join(proposed[TASKS]))
+    for why, tasks in sorted(waiting.items()):
+        print(f"{why} | {audit._count(len(tasks), 'prediction task')} | " + ', '.join(sorted(tasks)))
+    for step, tally in counts.items():
+        switch = 'open' if proposed['open'][step] is True else 'closed'
+        print(f'{step} would be {switch} | {sum(tally.values())} units | ' +
+              ' | '.join(f'{v} {k}' for k, v in tally.items()))
+    print('Eligible before Slurm, wall and memory checks | ' + (', '.join(ready) or 'none'))
+
+
+def start(root, steps, *, apply=False):
+    from experiments.papers import audit, ledger
+
+    current = audit.Snapshot(root)
+    path = current.root / ledger.SETTINGS_NAME
+    if path.is_symlink() or path.stat().st_nlink != 1:
+        raise ValueError('Use a separate settings file for the new run')
+    before = path.read_bytes()
+    current.load()
+    proposal = _proposal(current, json.loads(before), steps)
+    _report(current, proposal)
+    if not apply:
+        print('Preview only. No file changed and no job submitted.')
+        return
+    if not proposal[TASKS]:
+        raise ValueError('No prediction tasks have all required choices')
+    with current.locked(write=False):
+        if (path.is_symlink() or path.stat().st_nlink != 1 or path.read_bytes() != before
+                or _proposal(current, json.loads(before), steps) != proposal):
+            raise ValueError('The plan or settings changed. Review the preview again.')
+        if json.loads(before) != proposal:
+            with NamedTemporaryFile('w', dir=current.root, delete=False) as stream:
+                try:
+                    json.dump(proposal, stream, indent=1, allow_nan=False)
+                    stream.write('\n')
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                    stream.close()
+                    os.chmod(stream.name, path.stat().st_mode & 0o777)
+                    os.replace(stream.name, path)
+                finally:
+                    Path(stream.name).unlink(missing_ok=True)
+    print('Open for eligible prediction tasks | ' + ', '.join(steps))
+    print('No jobs submitted. Other switches and priorities are unchanged.')
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--run', required=True, type=Path)
+    parser.add_argument('--steps', nargs='+', choices=INITIAL)
+    parser.add_argument('--apply', action='store_true')
+    args = parser.parse_args(argv)
+    if args.apply and not args.steps:
+        parser.error('Name the steps that passed their server checks with --steps')
+    try:
+        start(args.run.resolve(), args.steps or INITIAL, apply=args.apply)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, TimeoutError) as exc:
+        parser.error(str(exc))
+
+
+if __name__ == '__main__':
+    main()

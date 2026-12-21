@@ -500,6 +500,11 @@ class PapersLedger(L_mod.Ledger):
         if name in P.GATED_STEPS and (not isinstance(st.get('open'), dict)
                                       or st['open'].get(name) is not True):
             return f'step {name} is not open in RUN_SETTINGS.json'
+        if row['kind'] == 'dataset':
+            from experiments.papers import search_start
+            why = search_start.hold(st, row['dataset'], name)
+            if why:
+                return why
         if row['kind'] == 'dataset' and name != P.LEGACY_FULL_STEP:
             from experiments.papers.representation_cache import build_order, folder_name
             try:
@@ -1706,6 +1711,8 @@ def main(argv=None):
         settings = default_settings(cache, shared)
         check_new_paths(root, settings)
         rows = P.build_rows(a.datasets)
+        from experiments.papers import search_start
+        settings[search_start.TASKS] = search_start.eligible(rows)
         check_cache(cache, shared)
         check_extension_caches(settings)
         link_verified(cache, shared, [name for name, row in rows.items() if row['kind'] == 'dataset'])

@@ -1,0 +1,202 @@
+"""Exercise the standard search switches without changing a real run."""
+from copy import deepcopy
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from _papers_search_fixture import write_views
+from experiments import _shared
+from experiments.papers import ledger, plan, representation_cache, search_start, worker
+
+
+def _make(tmp_path, tasks=('logd', 'herg_ki'), name='new'):
+    root = tmp_path / name
+    shared = tmp_path / 'shared'
+    shared.mkdir(exist_ok=True)
+    args = ['init', '--no-pointer', '--shared-cache', str(shared), '--run', str(root)]
+    if tasks:
+        args.extend(['--datasets', *tasks])
+    ledger.main(args)
+    current = ledger.PapersLedger(root)
+    current.load()
+    return current
+
+
+def _done(current, tasks):
+    with current.locked():
+        for task in tasks:
+            names = representation_cache.required_views(task)
+            if 'dnabert2' in names:
+                folder = Path(current.settings()['cache_dir']) / 'rep_cache' / task
+                for name in names:
+                    _shared._publish_papers_view(folder / f'{name}.npy', np.ones((2, 1)), ['A', 'B'])
+            else:
+                write_views(current.settings(), task)
+            step = current.stage_of(current.row(task), 'reps')
+            step['units']['reps']['status'] = 'ok'
+            current.close_stage_if_done(task, step)
+
+
+def _settings(current, **changes):
+    path = current.root / ledger.SETTINGS_NAME
+    path.write_text(json.dumps(dict(current.settings(), **changes)))
+    return path.read_bytes()
+
+
+def test_fresh_plan_preview_is_read_only_and_retains_every_task(tmp_path, capsys):
+    current = _make(tmp_path, None)
+    path = current.root / ledger.SETTINGS_NAME
+    before = (path.read_bytes(), current.path.read_bytes(), set(current.root.iterdir()))
+    search_start.main(['--run', str(current.root)])
+    out = capsys.readouterr().out
+    assert '20 prediction tasks with the required choices' in out
+    assert 'graph kernel feature selection | 10 prediction tasks' in out
+    assert 'ESM-2 position selection | 6 prediction tasks' in out
+    assert 'reaction component categories | 2 prediction tasks' in out
+    assert 'nt_promoter_tata requires svm' in out
+    assert '195 units | 100 waiting for views | 95 waiting for settings' in out
+    assert '400 units | 200 waiting for views | 200 waiting for settings' in out
+    assert before == (path.read_bytes(), current.path.read_bytes(), set(current.root.iterdir()))
+    assert not any(current.settings()['open'].values())
+    for task in plan.PAPER2_DATASETS:
+        row = current.row(task)
+        assert current.runnable_units(row, current.stage_of(row, 'reps')) == ['reps']
+
+
+def test_ready_worker_still_needs_views_and_the_same_task_after_allocation(tmp_path, capsys):
+    current = _make(tmp_path)
+    st = current.settings()
+    assert st[search_start.TASKS] == ['logd']
+    _settings(current, notes=['keep'], future_work=[])
+    expected = current.settings()
+    expected['open']['search_pruned'] = True
+    state = current.path.read_bytes()
+    args = ['--run', str(current.root), '--apply', '--steps', 'search_pruned']
+    search_start.main(args)
+    assert current.settings() == expected
+    assert current.path.read_bytes() == state
+    assert current.claim('test', 'test', stage_name='search_pruned') is None
+    _done(current, ['logd', 'herg_ki'])
+    search_start.main(args)
+    assert 'logd search_pruned 5 units' in capsys.readouterr().out
+    assert current.settings() == expected
+    eligible = current.row('logd')
+    blocked = current.row('herg_ki')
+    assert len(current.runnable_units(eligible, current.stage_of(eligible, 'search_pruned'))) == 5
+    assert current.runnable_units(blocked, current.stage_of(blocked, 'search_pruned'),
+                                  only_unit='search_f0') == []
+    with pytest.raises(ValueError, match='graph kernel'):
+        worker.command_for('herg_ki', blocked, 'search_pruned', 'search_f0', current.root)
+    assert current.claim('test', 'test', dataset='herg_ki', stage_name='search_pruned') is None
+    assert current.claim('test', 'test', stage_name='search_pruned') == 'logd'
+    assert current.stage_of(blocked, 'search_pruned')['units']['search_f0']['attempts'] == 0
+
+
+def test_submission_check_counts_only_released_folds_after_builds(tmp_path, monkeypatch, capsys):
+    from slurm_scripts import queue_ledgers
+
+    current = _make(tmp_path, None)
+    _done(current, plan.PAPER2_DATASETS)
+    monkeypatch.setattr(queue_ledgers, 'run', lambda *a, **kw: pytest.fail('No Slurm calls expected'))
+    before = current.path.read_bytes()
+    assert queue_ledgers.papers_available(current.root) == ([], 0)
+    search_start.start(current.root, search_start.INITIAL, apply=True)
+    requirements, running = queue_ledgers.papers_available(current.root)
+    assert len(requirements) == 100 and running == 0
+    assert '100 eligible' in capsys.readouterr().out
+    assert before == current.path.read_bytes()
+    marker = current.root / 'cache/rep_cache/nt_H3K4me3/dnabert2.inputs.sha256'
+    signature = marker.read_bytes()
+    marker.write_bytes(b'0' * 64)
+    assert len(queue_ledgers.papers_available(current.root)[0]) == 95
+    marker.write_bytes(signature)
+    eligible = []
+    for task in plan.PAPER2_DATASETS:
+        row = current.row(task)
+        keys = current.runnable_units(row, current.stage_of(row, 'search_pruned'), mem_gb=64)
+        if keys:
+            assert len(keys) == 5
+            eligible.append(task)
+        assert not current.runnable_units(row, current.stage_of(row, 'full_check'))
+    assert sorted(eligible) == current.settings()[search_start.TASKS]
+
+
+def test_after_both_checks_only_the_two_named_switches_change(tmp_path):
+    current = _make(tmp_path)
+    st = current.settings()
+    st['future_work'] = ['logd']
+    _settings(current, future_work=st['future_work'])
+    st['open'].update(search_pruned=True, full_check=True)
+    search_start.start(current.root, search_start.INITIAL, apply=True)
+    assert current.settings() == st
+    for step in ('search_pruned', 'full_check', 'search_fast', 'reduced_check'):
+        assert search_start.hold(st, 'herg_ki', step)
+        assert not search_start.hold(st, 'logd', step)
+    assert current.hold_reason(current.row('logd'), current.stage_of(current.row('logd'), 'search_pruned'))
+    for step in ('search_reps_excluded', 'pretraining', 'reps', 'paper3_noise_rest'):
+        assert not search_start.hold(st, 'herg_ki', step)
+    assert not search_start.hold(dict(st, worker_smoke=True), 'herg_ki', 'search_pruned')
+    assert not search_start.hold(dict(st, paper3_smoke=True), 'herg_ki', 'search_pruned')
+    assert not search_start.hold(dict(st, worker_smoke=True), 'herg_ki', 'full_check')
+
+
+@pytest.mark.parametrize('bad', [None, 'logd', ['other'], ['logd', 'logd'], [1], {'logd': False}])
+def test_bad_task_list_cannot_release_a_search(tmp_path, bad):
+    current = _make(tmp_path)
+    before = _settings(current, open_search_tasks=bad)
+    assert search_start.hold(current.settings(), 'logd', 'search_pruned')
+    with pytest.raises(ValueError, match='open_search_tasks'):
+        search_start.start(current.root, search_start.INITIAL, apply=True)
+    assert (current.root / ledger.SETTINGS_NAME).read_bytes() == before
+
+
+@pytest.mark.parametrize('bad', ['run_2026_11_03', 'worker_smoke', 'paper3_smoke', 'incomplete',
+                                 'fake_full', 'missing_units', 'stale', 'no_selected_tasks'])
+def test_never_opens_historical_incomplete_or_isolated_runs(tmp_path, bad):
+    current = _make(tmp_path, name=bad)
+    cfg = current.settings()
+    if bad in ('worker_smoke', 'paper3_smoke'):
+        cfg[bad] = True
+    if bad == 'incomplete':
+        del cfg['open']['pretraining']
+    if bad == 'fake_full':
+        cfg['searches']['pruned']['space'] = 'decided'
+    if bad == 'missing_units':
+        with current.locked():
+            del current.stage_of(current.row('logd'), 'search_pruned')['units']['search_f0']
+    if bad == 'stale':
+        cfg['open']['search_pruned'] = True
+        del cfg[search_start.TASKS]
+    if bad == 'no_selected_tasks':
+        current = _make(tmp_path, ('herg_ki',), name='blocked')
+        cfg = current.settings()
+    path = current.root / ledger.SETTINGS_NAME
+    path.write_text(json.dumps(cfg))
+    before = path.read_bytes()
+    with pytest.raises(ValueError):
+        search_start.start(current.root, search_start.INITIAL, apply=True)
+    assert path.read_bytes() == before
+
+
+def test_concurrent_settings_change_is_not_lost(tmp_path, monkeypatch):
+    current = _make(tmp_path)
+    old = current.settings()
+    after = deepcopy(old)
+    after['notes'].append('new note')
+    path = current.root / ledger.SETTINGS_NAME
+    monkeypatch.setattr(search_start, '_report', lambda *a: path.write_text(json.dumps(after)))
+    with pytest.raises(ValueError, match='changed'):
+        search_start.start(current.root, search_start.INITIAL, apply=True)
+    assert current.settings() == after
+
+
+def test_steps_are_explicit_and_full_check_needs_the_pruned_search(tmp_path):
+    current = _make(tmp_path)
+    before = current.settings()
+    with pytest.raises(SystemExit):
+        search_start.main(['--run', str(current.root), '--apply'])
+    with pytest.raises(ValueError, match='standard pruned search'):
+        search_start.start(current.root, ['full_check'], apply=True)
+    assert current.settings() == before

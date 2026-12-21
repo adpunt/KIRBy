@@ -453,21 +453,30 @@ Use this block only on the verified live plan with all the listed steps.
 The historical `search_full` step stays closed to new claims regardless of the earlier setting.
 The `full_check` step compares one budget per model and fold.
 The separate search for pretraining covers all budgets with 3 representations excluded.
+
+Preview the initial searches in the new run. The preview changes no files.
+
+```bash
+python3 tests/experiments/papers/search_start.py --run "${NEW_RUN:?Set NEW_RUN to the new Papers folder}"
 ```
-python - "${NEW_RUN:?Set NEW_RUN to the new Papers folder}" <<'EOF'
-import json, pathlib, sys
-p = pathlib.Path(sys.argv[1]).resolve() / 'RUN_SETTINGS.json'
-if p.parent.name == 'run_2026_11_03' or p.is_symlink():
-    raise SystemExit('Use the new Papers run and its own settings')
-s = json.loads(p.read_text())
-steps = ['search_pruned', 'search_fast', 'full_check', 'search_reps_excluded']
-if s.get('worker_smoke') or s.get('paper3_smoke') or set(steps) - s['open'].keys():
-    raise SystemExit('Check the live run and the extension preview first')
-s['open'].update(dict.fromkeys(steps, True))
-p.write_text(json.dumps(s, indent=1))
-print(s['open'])
-EOF
+
+The preview names the prediction tasks still waiting for settings.
+View builds stay available on those tasks.
+The ledger and worker both check `open_search_tasks` before the standard searches.
+The task list leaves isolated checks and the separate pretraining search unchanged.
+
+After both server checks pass, open only the standard pruned search and the full comparison.
+If only the pruned search has passed, use `--steps search_pruned` on the same command.
+
+```bash
+python3 tests/experiments/papers/search_start.py --run "${NEW_RUN:?Set NEW_RUN first}" --steps search_pruned full_check --apply
 ```
+
+The command preserves other switches and submits no jobs.
+Repeat the preview after adding prediction tasks or recording choices.
+Use the matching `--apply` command to include newly eligible tasks.
+Check current queue times before each submission.
+
 The chosen search for Paper 2 and Paper 3 is `pruned`.
 Check all settings and the server smoke results before opening Paper 2.
 Each prediction task waits for all 5 pruned search folds.

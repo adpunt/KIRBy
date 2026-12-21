@@ -9,6 +9,36 @@ The classifier report found 0 saved folds and no scores in the documented locati
 The default LogD log was absent from the submission folder.
 Production waits for the server checks.
 
+### First searches by prediction task
+
+Use the [search preview](tests/experiments/papers/search_start.py) on the new run after updating the checkout.
+The preview reads the ledger without opening a step.
+
+```bash
+python3 tests/experiments/papers/search_start.py --run "${NEW_RUN:?Set NEW_RUN to the new Papers folder}"
+```
+
+New runs record `open_search_tasks` separately from the switches for each step.
+The [runbook](tests/slurm_scripts/runbook/RUN_BOTH_LEDGERS.md#papers-2-and-3-only-open-the-next-steps) gives the commands after the server checks.
+The new command opens only the steps named by Adelaide.
+The worker checks the prediction task before claiming a unit and again before launching the search.
+Neither priorities nor the fold 0 review change.
+
+| Waiting for | Prediction tasks | Pruned folds | Full comparisons |
+|---|---:|---:|---:|
+| View builds and server checks only | 20 | 100 | 200 |
+| Graph kernel feature selection | 10 | 50 | 110 |
+| ESM-2 position selection | 6 | 30 | 60 |
+| Reaction component categories | 2 | 10 | 20 |
+| Second model on `nt_promoter_tata` | 1 | 5 | 10 |
+| All tasks | 39 | 195 | 400 |
+
+These counts describe the new local plan.
+The [synthetic queue check](tests/test_papers_search_start.py) found 100 eligible folds after all view builds.
+Changing one DNABERT-2 verification record held 5 folds on one task.
+All 39 prediction tasks retained their view builds.
+The search with 3 views excluded and the isolated checks have separate switches.
+
 ### Checks on the molecular views
 
 The latest isolated LogD worker on the Mac verified 13 linked views for 5,028 molecules in 66.8 seconds.
