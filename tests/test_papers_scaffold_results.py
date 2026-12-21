@@ -96,6 +96,9 @@ def test_adams_position_difference_holds_only_the_scaffold_comparison(task, tmp_
     assert paper2.hold({}, {'dataset': TASK}, stage, paper2.SCAFFOLD) is None
     with pytest.raises(ValueError, match='229 positions'):
         paper2.command('python', tmp_path, task, paper2.SCAFFOLD, {}, {})
+    cmd, env, _ = paper2.command('python', tmp_path, task, paper2.SCAFFOLD, {}, {}, verify_only=True)
+    assert cmd[cmd.index('--datasets') + 1] == env['KIRBY_PAPER2_TASK'] == task
+    assert not list(tmp_path.iterdir())
     with pytest.raises(ValueError, match='229 positions'):
         paper2.validate({}, task, paper2.SCAFFOLD, {})
 

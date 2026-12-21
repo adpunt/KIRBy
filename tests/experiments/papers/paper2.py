@@ -164,7 +164,9 @@ def hold(settings, row, stage, key):
 def command(py, root, ds, key, settings, env, *, verify_only=False):
     """Set the experiment options in the worker environment before dispatch."""
     choice = _pending_choice(ds, key)
-    if choice:
+    # Reduced-search verification inspects the two standalone commands
+    # without claiming work, running either script or accepting results.
+    if choice and not (verify_only and key in (SCAFFOLD, REMEDY)):
         raise ValueError(choice)
     options = settings.get('paper2') or {}
     env['KIRBY_PAPER2_TASK'] = ds

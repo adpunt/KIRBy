@@ -51,6 +51,8 @@ def test_fresh_plan_preview_is_read_only_and_retains_every_task(tmp_path, capsys
     before = (path.read_bytes(), current.path.read_bytes(), set(current.root.iterdir()))
     search_start.main(['--run', str(current.root)])
     out = capsys.readouterr().out
+    assert 'reduced-search verification | pruned' in out
+    assert current.settings()['experiments_search'] is None
     assert '20 prediction tasks with the required choices' in out
     assert 'graph kernel feature selection | 10 prediction tasks' in out
     assert 'ESM-2 position selection | 6 prediction tasks' in out
@@ -72,6 +74,7 @@ def test_ready_worker_still_needs_views_and_the_same_task_after_allocation(tmp_p
     _settings(current, notes=['keep'], future_work=[])
     expected = current.settings()
     expected['open']['search_pruned'] = True
+    expected['experiments_search'] = 'pruned'
     state = current.path.read_bytes()
     args = ['--run', str(current.root), '--apply', '--steps', 'search_pruned']
     search_start.main(args)
@@ -123,14 +126,17 @@ def test_submission_check_counts_only_released_folds_after_builds(tmp_path, monk
     assert sorted(eligible) == current.settings()[search_start.TASKS]
 
 
-def test_after_both_checks_only_the_two_named_switches_change(tmp_path):
+def test_initial_checks_select_pruned_without_opening_the_papers(tmp_path):
     current = _make(tmp_path)
     st = current.settings()
     st['future_work'] = ['logd']
     _settings(current, future_work=st['future_work'])
     st['open'].update(search_pruned=True, full_check=True)
+    st['experiments_search'] = 'pruned'
     search_start.start(current.root, search_start.INITIAL, apply=True)
     assert current.settings() == st
+    assert not any(st['open'][step] for step in ('paper2', 'paper3', 'pretraining'))
+    assert ledger.reduction_request(st, current.row('logd'))['folds'] == list(range(5))
     for step in ('search_pruned', 'full_check', 'search_fast', 'reduced_check'):
         assert search_start.hold(st, 'herg_ki', step)
         assert not search_start.hold(st, 'logd', step)
@@ -190,6 +196,34 @@ def test_concurrent_settings_change_is_not_lost(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match='changed'):
         search_start.start(current.root, search_start.INITIAL, apply=True)
     assert current.settings() == after
+
+
+@pytest.mark.parametrize('source', ['fast', 'full', '', False])
+def test_conflicting_search_source_is_preserved(tmp_path, source):
+    current = _make(tmp_path)
+    before = _settings(current, experiments_search=source)
+    with pytest.raises(ValueError, match='existing experiments_search'):
+        search_start.start(current.root, ['search_pruned'], apply=True)
+    assert (current.root / ledger.SETTINGS_NAME).read_bytes() == before
+
+
+@pytest.mark.parametrize('paper', ['paper2', 'paper3'])
+def test_missing_source_cannot_release_an_open_paper(tmp_path, paper):
+    current = _make(tmp_path)
+    before = _settings(current, open=dict(current.settings()['open'], **{paper: True}))
+    with pytest.raises(ValueError, match='open paper steps'):
+        search_start.start(current.root, ['search_pruned'], apply=True)
+    assert (current.root / ledger.SETTINGS_NAME).read_bytes() == before
+
+
+def test_already_started_pruned_run_can_record_the_source_once(tmp_path):
+    current = _make(tmp_path)
+    _settings(current, open=dict(current.settings()['open'], search_pruned=True))
+    search_start.start(current.root, ['search_pruned'], apply=True)
+    before = (current.root / ledger.SETTINGS_NAME).read_bytes()
+    assert json.loads(before)['experiments_search'] == 'pruned'
+    search_start.start(current.root, ['search_pruned'], apply=True)
+    assert (current.root / ledger.SETTINGS_NAME).read_bytes() == before
 
 
 def test_steps_are_explicit_and_full_check_needs_the_pruned_search(tmp_path):

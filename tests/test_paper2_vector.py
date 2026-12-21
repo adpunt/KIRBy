@@ -143,7 +143,7 @@ def test_held_comparisons():
     assert P2.hold({'meta_learner': {'datasets': [ds]}}, {'dataset': ds}, stage, 'meta_f1')
 
 
-def test_per_task_scripts(monkeypatch):
+def test_per_task_scripts():
     remedy = {'herg_ki', 'caco2', 'logd'}
     names = [ds for ds in plan.PAPER2_DATASETS if P2.REMEDY in P2.scripts_for(ds, 'molecular')]
     assert set(names) == remedy
@@ -153,10 +153,9 @@ def test_per_task_scripts(monkeypatch):
             P2.command('python', Path('comparison'), ds, P2.REMEDY, {}, {})
         with pytest.raises(ValueError, match='partner features'):
             P2.validate({}, ds, P2.REMEDY, {})
-    monkeypatch.setattr(P2, '_pending_choice', lambda ds, key: None)
     folders = set()
     for ds in names:
-        cmd, env, folder = P2.command('python', Path('comparison'), ds, P2.REMEDY, {}, {})
+        cmd, env, folder = P2.command('python', Path('comparison'), ds, P2.REMEDY, {}, {}, verify_only=True)
         assert cmd[cmd.index('--datasets') + 1] == env['KIRBY_PAPER2_TASK'] == ds
         assert plan.result_file('comparison', 'paper2', ds, P2.REMEDY).parent == folder
         folders.add(folder)

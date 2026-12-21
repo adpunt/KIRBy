@@ -286,7 +286,14 @@ python3 tests/experiments/papers/search_start.py --run "${NEW_RUN:?Set NEW_RUN t
 
 New runs record `open_search_tasks` separately from the switches for each step.
 The [runbook](tests/slurm_scripts/runbook/RUN_BOTH_LEDGERS.md#papers-2-and-3-only-open-the-next-steps) gives the commands after the server checks.
-The new command opens only the steps named by Adelaide.
+The command opens only the named steps.
+Opening the standard pruned folds records `experiments_search=pruned` if the source was unset and both papers are closed.
+A conflicting source stays unchanged for review.
+This allows [reduced-search verification](tests/experiments/papers/verify_reduced.py) after 195 standard pruned folds with both papers closed.
+The read-only check can inspect the planned commands for the 2 held Adams comparisons and the 3 held partner comparisons.
+The holds still prevent fitting and accepting scores.
+All 78 local checks passed, including the synthetic ledger with 195 complete pruned folds.
+ARC verification remains outstanding.
 The worker checks the prediction task before claiming a unit and again before launching the search.
 Neither priorities nor the fold 0 review change.
 

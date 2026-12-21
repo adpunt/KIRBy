@@ -107,6 +107,14 @@ def _proposal(current, settings, steps):
     proposal['open'].update(dict.fromkeys(steps, True))
     if proposal['open']['search_pruned'] is not True:
         raise ValueError('The full comparison needs the standard pruned search')
+    # Reduced-search verification reads this field before either paper opens.
+    # A source change must never release a previously blocked paper.
+    if settings.get('experiments_search') is None:
+        if any(settings['open'].get(step) is not False for step in ('paper2', 'paper3')):
+            raise ValueError('Check the open paper steps before setting experiments_search')
+        proposal['experiments_search'] = 'pruned'
+    if proposal['experiments_search'] != 'pruned':
+        raise ValueError('Check the existing experiments_search selection. The standard source is pruned.')
     return proposal
 
 
@@ -147,6 +155,7 @@ def _report(current, proposed):
                 counts[step][status] += 1
             if units:
                 ready.append(f'{task} {step} {len(units)} units')
+    print('Search source for both papers and reduced-search verification | ' + proposed['experiments_search'])
     print(f"{audit._count(len(proposed[TASKS]), 'prediction task')} with the required choices | " +
           ', '.join(proposed[TASKS]))
     for why, tasks in sorted(waiting.items()):
