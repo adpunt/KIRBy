@@ -1748,21 +1748,12 @@ def load_noise_data(dataset_name, rep_names=None):
     # Read the samples and assign groups once here too. Keep each list in the
     # loader's order, including views computed after the other views.
     aug_rep_names = _augmentation_names(dataset_name)
-    joint = False
-    if (use_registered and os.environ.get('KIRBY_PAPERS_RUN') and aug_rep_names
-            and set(rep_names).isdisjoint(aug_rep_names)):
-        from experiments.papers import plan
-        from kirby.registry import require
-        joint = dataset_name in plan.PAPER2_DATASETS and require(dataset_name).input_kind == 'vector'
-    requested = [*rep_names, *aug_rep_names] if joint else rep_names
+    from experiments._shared import load_experiment_views
     t0 = time.time()
     print(f"\nLoading {dataset_name}...")
-    data = load_data(dataset_name, rep_preset='all', rep_names=requested)
+    data, aug_views = load_experiment_views(
+        load_data, dataset_name, rep_names, aug_rep_names, registered=use_registered)
     print(f"  Loaded in {time.time() - t0:.1f}s")
-    if joint:
-        combined = data['reps']
-        data['reps'] = {k: v for k, v in combined.items() if k not in aug_rep_names}
-        aug_views = {k: v for k, v in combined.items() if k in aug_rep_names}
 
     # NaN guard: some reps produce NaN for certain sequences. Replace with 0 and warn.
     import numpy as np
@@ -1779,7 +1770,7 @@ def load_noise_data(dataset_name, rep_names=None):
     if aug_rep_names:
         missing = [r for r in aug_rep_names if r not in reps_data]
         if missing:
-            if not joint:
+            if aug_views is None:
                 print(f"  Loading {len(missing)} augmentation reps: {missing}")
                 aug_views = load_data(dataset_name, rep_preset='all', rep_names=missing)['reps']
             aug_reps = {}

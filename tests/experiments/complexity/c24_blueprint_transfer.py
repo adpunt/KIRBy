@@ -633,6 +633,8 @@ def run(data, config, output_dir, dataset_name):
                 preds, width, fi = _build_and_score(
                     train_idx, val_idx, bp, aug_cond, m, ('own', fold_i))
                 score = float(metric_fn(labels[val_idx], preds))
+                if os.environ.get('KIRBY_PAPERS_RUN') and not np.isfinite(score):
+                    raise ValueError(f'Nonfinite {metric_name} on fold {fold_i} for {m}')
             except Exception as e:
                 print(f"    Fold {fold_i} {m}: own-fold eval failed: {e}")
                 fold_errors.append({'fold': int(fold_i), 'model': m,
@@ -659,6 +661,11 @@ def run(data, config, output_dir, dataset_name):
                   f"rep_count={getattr(bp, 'rep_count', None)}, "
                   f"{width} features; own-fold {metric_name}: {score:.4f}")
         per_fold.append(fold_rec)
+        if os.environ.get('KIRBY_PAPERS_RUN') and (fold_errors or fails):
+            # Every ordered pair needs its own source and target fits.
+            # Preserve the original error before a missing source obscures it.
+            detail = (fold_errors or fails)[0]
+            raise ValueError(f'Incomplete c24 fit for {dataset_name} fold {fold_i} | {detail}')
 
     # --- Step 2: off-diagonal cells ---
     # One search per unordered pair of folds: the rows outside both are the

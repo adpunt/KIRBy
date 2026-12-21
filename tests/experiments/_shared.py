@@ -5221,6 +5221,28 @@ def load_data(dataset_name: str, rep_preset: str = 'fast',
     return _finalize_load_data(data, dataset_name)
 
 
+def load_experiment_views(loader, dataset, general, augmentation, *, registered):
+    """Load registered Papers vector views once, keeping each list in loader order.
+
+    None as the second return value means request augmentation views
+    separately. Screening stays with the experiment.
+    """
+    together = False
+    if (registered and os.environ.get('KIRBY_PAPERS_RUN') and augmentation
+            and not os.environ.get('KIRBY_LOCAL_CACHED_AUGS_ONLY')
+            and set(general).isdisjoint(augmentation)):
+        from experiments.papers import plan
+        from kirby.registry import require
+        together = dataset in plan.PAPER2_DATASETS and require(dataset).input_kind == 'vector'
+    requested = [*general, *augmentation] if together else general
+    data = loader(dataset, rep_preset='all', rep_names=requested)
+    if not together:
+        return data, None
+    views = data['reps']
+    data['reps'] = {k: x for k, x in views.items() if k not in augmentation}
+    return data, {k: x for k, x in views.items() if k in augmentation}
+
+
 def DATASET_REPS_FOR_LHASA():
     """lhasa_herg's representation pool, from DATASET_REPS and nowhere else."""
     from experiments.complexity.complexity_helpers import DATASET_REPS
@@ -7212,12 +7234,14 @@ def no_startup_searches(data, pruning_mode=None, suite=''):
     get_precomputed_search's on-disk lookup, which KIRBY_NO_COLD_SEARCH=1
     refuses for a whole-dataset search.
 
-    Pruning is off in every per-fold search (Adelaide 2026-10-05), so the
-    pruning mode a launcher passes is printed and not used.
+    The Papers worker supplies the search settings for each unit.
     """
     data['precomputed_searches'] = {}
     data['precomputed_searches_distance'] = {}
     data.setdefault('precompute_errors', {})
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        print(f"  {suite} uses the Papers worker's per-fold search settings.")
+        return data['precompute_errors']
     print(f"\n  {suite + ': ' if suite else ''}no whole-dataset searches at "
           f"start-up; each experiment builds its own per-fold searches.")
     if pruning_mode not in (None, '', 'no_pruning'):

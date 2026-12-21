@@ -57,7 +57,7 @@ import zlib
 
 import numpy as np
 
-from experiments.papers import fit_coverage
+from experiments.papers import fit_coverage, permutation_results
 from experiments.papers.model_limits import training_size
 from experiments._shared import (
     load_data, get_config, create_experiment_parser,
@@ -458,6 +458,15 @@ def run(data, config, output_dir, dataset_name, **kwargs):
               f"['general']: {extra}")
 
     n_outer = len(folds)
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    if papers:
+        from experiments.papers.search_inputs import expected_grid
+        grid, _ = expected_grid(dataset_name, 'full')
+        widths = {r: int(X.shape[1]) for r, X in reps.items()}
+        if (models_without_factory or models != [m for m in grid['models'] if m != 'knn']
+                or not general_names or extra or general_names != list(DATASET_REPS[dataset_name]['general'])
+                or n_outer != n_requested):
+            raise ValueError(f'Incomplete c22 models, general views or folds for {dataset_name}')
     print(f"  {len(reps)} representations, models {models}, {n_outer} outer "
           f"fold(s) (asked {n_requested})")
 
@@ -470,7 +479,18 @@ def run(data, config, output_dir, dataset_name, **kwargs):
 
     per_fold = []
     for k, (tr, va) in enumerate(folds):
-        rec = fit_coverage.saved_fold(ck, 'c22', k, len(tr), fit_fields)
+        rec = None
+        if papers:
+            checks = (k, grid, widths, metric_name, bool(lower_is_better), len(tr), len(va))
+            if ck.done(fold=k):
+                try:
+                    saved = ck.get(fold=k)
+                    permutation_results.validate_fold(saved, *checks)
+                    rec = saved
+                except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError) as exc:
+                    print(f'  c22 fold {k}: repeating incomplete fits ({exc})')
+        elif ck.done(fold=k):
+            rec = ck.get(fold=k)
         if rec is not None:
             print(f"  fold {k}: finished in an earlier attempt, read back")
         else:
@@ -483,8 +503,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                 general_names=general_names, task_type=task_type,
                 metric_name=metric_name, metric_fn=metric_fn,
                 lower_is_better=lower_is_better))
-            if fit_fields:
-                fit_coverage.validate_fold('c22', rec, models)
+            if papers:
+                permutation_results.validate_fold(rec, *checks)
             # A fold whose search failed for a model is in the result file but
             # not stored, so the next attempt searches it again.
             if not rec.get('search_failed'):

@@ -1034,7 +1034,8 @@ def run_all(dataset_name: str, output_dir: str,
             experiments.insert(idx, 'c12')
 
     # Resolve rep list
-    if rep_names is None:
+    use_registered = rep_names is None
+    if use_registered:
         ds_reps = DATASET_REPS.get(dataset_name)
         if ds_reps is None:
             raise ValueError(
@@ -1060,7 +1061,10 @@ def run_all(dataset_name: str, output_dir: str,
     # ── Load data ONCE ──
     t0 = time.time()
     print(f"\nLoading {dataset_name}...")
-    data = load_data(dataset_name, rep_preset='all', rep_names=rep_names)
+    from experiments._shared import load_experiment_views
+    aug_rep_names = DATASET_REPS.get(dataset_name, {}).get('augmentation', [])
+    data, aug_views = load_experiment_views(
+        load_data, dataset_name, rep_names, aug_rep_names, registered=use_registered)
     print(f"  Loaded in {time.time() - t0:.1f}s")
 
     # NaN guard: some reps produce NaN for certain sequences. Replace with 0 and warn.
@@ -1073,7 +1077,6 @@ def run_all(dataset_name: str, output_dir: str,
             reps[rname] = np.nan_to_num(X, nan=0.0)
 
     # ── Load augmentation reps ──
-    aug_rep_names = DATASET_REPS.get(dataset_name, {}).get('augmentation', [])
     # A local run can drop the augmentation representations that are not already
     # on disk. caco2's four 3D ones -- pharmacophore3d, usrcat, coulomb_matrix,
     # usr -- are cached nowhere, and building them is conformer generation for
@@ -1093,9 +1096,10 @@ def run_all(dataset_name: str, output_dir: str,
         missing = [r for r in aug_rep_names if r not in reps]
         aug_reps = {}
         if missing:
-            print(f"  Loading {len(missing)} augmentation reps: {missing}")
-            aug_data = load_data(dataset_name, rep_preset='all', rep_names=missing)
-            for rn, arr in aug_data['reps'].items():
+            if aug_views is None:
+                print(f"  Loading {len(missing)} augmentation reps: {missing}")
+                aug_views = load_data(dataset_name, rep_preset='all', rep_names=missing)['reps']
+            for rn, arr in aug_views.items():
                 if int(np.isnan(arr).sum()) > 0:
                     arr = np.nan_to_num(arr, nan=0.0)
                 aug_reps[rn] = arr

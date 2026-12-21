@@ -481,7 +481,7 @@ def validate(data, ds, key, settings, *, complexity_dir=None):
             validate_summary(data, key)
         except (KeyError, AttributeError, TypeError, IndexError) as exc:
             raise ValueError(f'Incomplete {key} fits for {ds} ({exc})') from exc
-    if key in ('c01', 'c02', 'c09', 'c18'):
+    if key in ('c01', 'c02', 'c09', 'c18', 'c22', 'c24'):
         if (data.get('skipped') or data.get('result_status') == 'skipped' or data.get('error')
                 or data.get('has_computed_results') is False):
             raise ValueError(f'Expected a complete {key} comparison for {ds}')
@@ -494,13 +494,19 @@ def validate(data, ds, key, settings, *, complexity_dir=None):
         if key == 'c18':
             from experiments.papers.diversity_results import validate as diversity
             return diversity(data, ds, count)
+        if key == 'c22':
+            from experiments.papers.permutation_results import validate as permutations
+            return permutations(data, ds, count)
+        if key == 'c24':
+            from experiments.papers.transfer_results import validate as transfers
+            return transfers(data, ds, count)
     if data.get('skipped') or data.get('result_status') == 'skipped':
         if data.get('result_status') == 'ok':
             raise ValueError(f'Contradictory status for {key}')
         return
     if key in ('c02', 'c04', 'c11', 'c16', 'c21', 's03') or key.startswith('meta_f'):
         return _validate_vector(data, ds, key, settings, count)
-    if key in (SCAFFOLD, 'c08', 'c17', 'c19', 'c22', 'c24'):
+    if key in (SCAFFOLD, 'c08', 'c17', 'c19'):
         records = data.get('per_fold') or []
         check_folds(records, count)
         if key == SCAFFOLD and any(r.get('dataset') != ds or r.get('search_failures')

@@ -1834,7 +1834,8 @@ def run_all(dataset_name: str, output_dir: str,
     # Resolve rep list
     source = (REP_LIST_FROM.get(dataset_name, dataset_name)
               if os.getenv('KIRBY_PAPER3') == '1' else dataset_name)
-    if rep_names is None:
+    use_registered = rep_names is None
+    if use_registered:
         ds_reps = DATASET_REPS.get(source)
         if ds_reps is None:
             raise ValueError(
@@ -1854,7 +1855,10 @@ def run_all(dataset_name: str, output_dir: str,
     # ── Load data ONCE ──
     t0 = time.time()
     print(f"\nLoading {dataset_name}...")
-    data = load_data(dataset_name, rep_preset='all', rep_names=rep_names)
+    from experiments._shared import load_experiment_views
+    aug_rep_names = DATASET_REPS.get(source, {}).get('augmentation', [])
+    data, aug_views = load_experiment_views(
+        load_data, dataset_name, rep_names, aug_rep_names, registered=use_registered)
     print(f"  Loaded in {time.time() - t0:.1f}s")
 
     # NaN guard: some reps produce NaN for certain sequences. Partial NaN is
@@ -1872,16 +1876,16 @@ def run_all(dataset_name: str, output_dir: str,
     data['reps'] = reps_data
 
     # ── Load augmentation reps ──
-    aug_rep_names = DATASET_REPS.get(source, {}).get('augmentation', [])
     _aug_audit = {'pool': 'augmentation', 'kept': {}, 'dropped': {}}
     if aug_rep_names:
         # A name the base screen dropped is no longer in reps_data, so it lands
         # in `missing`, is reloaded, and is dropped again by the same screen.
         missing = [r for r in aug_rep_names if r not in reps_data]
         if missing:
-            print(f"  Loading {len(missing)} augmentation reps: {missing}")
-            aug_data = load_data(dataset_name, rep_preset='all', rep_names=missing)
-            aug_reps, _aug_audit = _screen_rep_pool(aug_data['reps'], 'augmentation')
+            if aug_views is None:
+                print(f"  Loading {len(missing)} augmentation reps: {missing}")
+                aug_views = load_data(dataset_name, rep_preset='all', rep_names=missing)['reps']
+            aug_reps, _aug_audit = _screen_rep_pool(aug_views, 'augmentation')
             data['augmentations'] = aug_reps or None
         else:
             data['augmentations'] = {r: reps_data[r] for r in aug_rep_names}

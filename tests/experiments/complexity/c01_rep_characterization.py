@@ -50,7 +50,32 @@ RESULT_VERSION = '2026-10-05-aligned'
 OUTER_SEED = 42
 
 
-def _single_rep_cv_folds(X, labels, folds, model_factory, metric_fn):
+def _fit_checkpoint(data, config, output_dir, dataset_name, metric, lower):
+    """One completed fit can survive an interruption in the next fit."""
+    if not os.environ.get('KIRBY_PAPERS_RUN'):
+        return None
+    from experiments._checkpoint import Checkpoint, experiment_sidecar, run_identity
+    from experiments.papers.search_inputs import digest
+
+    experiment = 'c01_rep_characterization'
+    identity = run_identity(
+        experiment, dataset_name, data, config, result_version=RESULT_VERSION,
+        seed=OUTER_SEED, task_type=data['task_type'], metric=metric,
+        lower_is_better=bool(lower), labels=digest(data['labels']),
+        groups=digest(data['groups']) if data['groups'] is not None else None)
+    return Checkpoint(experiment_sidecar(output_dir, experiment, dataset_name), identity)
+
+
+def _valid_fit(record, expected):
+    return (isinstance(record, dict)
+            and set(record) == set(expected) | {'held_out_score'}
+            and all(type(record[k]) is int and record[k] == v for k, v in expected.items())
+            and type(record['held_out_score']) in (int, float)
+            and np.isfinite(record['held_out_score']))
+
+
+def _single_rep_cv_folds(X, labels, folds, model_factory, metric_fn, *,
+                         checkpoint=None, view=None, model_name=None, view_hash=None):
     """One representation, every feature, scored per outer fold.
 
     Added 2026-10-05 in place of evaluate_single_rep_cv(..., cap=False), which
@@ -78,25 +103,150 @@ def _single_rep_cv_folds(X, labels, folds, model_factory, metric_fn):
     Returns a list of dicts, one per fold: fold, n_train, n_held_out,
     n_features_fitted, held_out_score.
     """
-    from kirby.find_best_hybrid import _predict_for_metric
+    from kirby.find_best_hybrid import _model_fingerprint, _predict_for_metric
+    from experiments.papers.search_inputs import digest
+
+    if checkpoint is not None and not (view and model_name and view_hash):
+        raise ValueError('A saved c01 fit needs the model, view and view content')
     out = []
     for fold_i, (train_idx, val_idx) in enumerate(folds):
+        dimensions = dict(fold=fold_i, n_train=len(train_idx), n_held_out=len(val_idx),
+                          n_features_fitted=int(X.shape[1]))
+        model = model_factory()
+        if checkpoint is not None:
+            settings = _model_fingerprint(model)
+            if settings == 'unfingerprintable':
+                raise ValueError(f'Cannot verify c01 settings for {model_name}')
+            key = dict(view=view, matrix=view_hash, model=model_name, settings=settings,
+                       fold=fold_i, training=digest(train_idx), held_out=digest(val_idx))
+            if checkpoint.done(**key):
+                try:
+                    saved = checkpoint.get(**key)
+                except (KeyError, TypeError, AttributeError, IndexError, ValueError, OverflowError):
+                    saved = None
+                if _valid_fit(saved, dimensions):
+                    print(f"    c01 {view} {model_name} fold {fold_i} resumed", flush=True)
+                    out.append(saved)
+                    continue
         scaler = FeatureScaler()
         X_train = scaler.fit_transform(X[train_idx])
         X_val = scaler.transform(X[val_idx])
         X_val = np.clip(X_val, X_train.min(axis=0), X_train.max(axis=0))
-        model = model_factory()
         model.fit(X_train, labels[train_idx])
         score = float(metric_fn(
             labels[val_idx], _predict_for_metric(model, X_val, metric_fn)))
-        out.append({
-            'fold': int(fold_i),
-            'n_train': int(len(train_idx)),
-            'n_held_out': int(len(val_idx)),
-            'n_features_fitted': int(X_train.shape[1]),
-            'held_out_score': score,
-        })
+        record = dict(dimensions, held_out_score=score)
+        record['n_features_fitted'] = int(X_train.shape[1])
+        if checkpoint is not None:
+            if not _valid_fit(record, dimensions):
+                raise ValueError(f'Invalid c01 fit for {view} {model_name} fold {fold_i}')
+            if not checkpoint.put(record, **key):
+                raise OSError(f'Could not save c01 fit for {view} {model_name} fold {fold_i}')
+            print(f"    c01 {view} {model_name} fold {fold_i} saved", flush=True)
+        out.append(record)
     return out
+
+
+def _view_profile(X, labels):
+    """Calculate the view statistics once, before any downstream model fit."""
+    rep_result = {}
+
+    # COST cap (§F): the MLE intrinsic-dim (O(n^2) per-rep loop) and the KSG
+    # mutual-information both run on full n — the c01 large-n CPU wall. Both
+    # converge well before ~2000 rows, so row-subsample to 2000 for BOTH
+    # (mirrors c17/s03, which already cap MI). Deterministic. effective_rank
+    # (SVD, already size-guarded) stays on full X below.
+    if X.shape[0] > 2000:
+        _idx = np.random.RandomState(42).choice(X.shape[0], 2000, replace=False)
+        X_cost, labels_cost = X[_idx], np.asarray(labels)[_idx]
+    else:
+        X_cost, labels_cost = X, labels
+
+    # Intrinsic dimensionality
+    dim_info = compute_intrinsic_dimensionality(X_cost)
+    rep_result['intrinsic_dim'] = dim_info
+    if dim_info.get('mle') is not None:
+        print(f"    PCA95={dim_info.get('pca_95', '?')}, MLE={dim_info.get('mle', '?'):.1f}")
+    else:
+        print(f"    PCA95={dim_info.get('pca_95', '?')}")
+
+    # Mutual information (use PCA-reduced for stability)
+    n_comp = min(50, X_cost.shape[1], X_cost.shape[0] - 1)
+    # FeatureScaler (2026-10-05): 0/1 features are not standardised before the
+    # PCA (handoff 2.3 item 17).
+    X_reduced = PCA(n_components=n_comp).fit_transform(FeatureScaler().fit_transform(X_cost))
+    # How many components the MI value is a sum over (2026-10-05).
+    # estimate_mutual_information_knn scores each component against the
+    # label on its own and SUMS the per-component values, after a second
+    # PCA down to min(50, rows // 5) components when its input is wider
+    # than that. So the value grows with the number of components and can
+    # exceed ln 2 = 0.693 nats on a binary label, which a joint MI cannot.
+    # This mirrors the estimator's own rule; the estimator is unchanged.
+    _n_rows_mi = int(X_reduced.shape[0])
+    _mi_cap = max(1, min(50, _n_rows_mi // 5))
+    rep_result['mutual_info_n_components_summed'] = (
+        0 if _n_rows_mi < 10 else int(min(X_reduced.shape[1], _mi_cap)))
+    rep_result['mutual_info_n_rows'] = _n_rows_mi
+    try:
+        mi = estimate_mutual_information_knn(X_reduced, labels_cost, k=5)
+        rep_result['mutual_info'] = float(mi)
+        print(f"    MI={mi:.4f} (sum over "
+              f"{rep_result['mutual_info_n_components_summed']} components)")
+    except Exception as e:
+        rep_result['mutual_info'] = None
+        print(f"    MI failed: {e}")
+
+    # Effective rank
+    rep_result['effective_rank'] = compute_effective_rank(X)
+    # Which singular values it was computed from (2026-10-05).
+    # compute_effective_rank uses every singular value when the
+    # representation has at most 2000 features and only the top
+    # min(500, rows - 1) from a TruncatedSVD above that, so a wide
+    # representation's value is computed from fewer singular values and
+    # cannot exceed min(500, rows - 1). The count stored is the most
+    # singular values used; values under 1e-10 are dropped inside
+    # compute_effective_rank. Mirrors the rule in
+    # compute_effective_rank (_shared.py); that function is unchanged.
+    if X.shape[1] > 2000:
+        _n_sv = int(min(500, X.shape[0] - 1))
+        rep_result['effective_rank_method'] = f'truncated_svd_top_{_n_sv}'
+        rep_result['effective_rank_n_singular_values_max'] = _n_sv
+    else:
+        rep_result['effective_rank_method'] = 'full_svd'
+        rep_result['effective_rank_n_singular_values_max'] = int(
+            min(X.shape[0], X.shape[1]))
+    print(f"    Effective rank={rep_result['effective_rank']:.1f}")
+
+    # Per-model baselines (domain-aware metric)
+    return rep_result
+
+
+def _profile_for_view(X, labels, view, checkpoint, view_hash):
+    """Resume the same PCA estimates after a wall timeout."""
+    if checkpoint is None:
+        return _view_profile(X, labels)
+    key = dict(view=view, matrix=view_hash, kind='profile')
+    if checkpoint.done(**key):
+        try:
+            profile = checkpoint.get(**key)
+            dimensions = profile['intrinsic_dim']
+            if (not profile.get('error') and dimensions['nominal_dim'] == X.shape[1]
+                    and all(dimensions[f'pca_{level}'] > 0 for level in (90, 95, 99))
+                    and profile['mutual_info_n_rows'] == min(2000, X.shape[0])
+                    and profile['mutual_info_n_components_summed'] > 0
+                    and np.isfinite(profile['mutual_info'])
+                    and np.isfinite(profile['effective_rank'])
+                    and profile['effective_rank_method']
+                    and profile['effective_rank_n_singular_values_max'] > 0):
+                print(f"    c01 {view} view statistics resumed", flush=True)
+                return profile
+        except (KeyError, TypeError, AttributeError, IndexError, ValueError, OverflowError):
+            pass
+    profile = _view_profile(X, labels)
+    if profile.get('mutual_info') is not None and np.isfinite(profile['mutual_info']):
+        if not checkpoint.put(profile, **key):
+            raise OSError(f'Could not save c01 view statistics for {view}')
+    return profile
 
 
 def run(data, config, output_dir, dataset_name, **kwargs):
@@ -188,77 +338,14 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         }
     }
 
+    checkpoint = _fit_checkpoint(data, config, output_dir, dataset_name, metric_name, lower_is_better)
     for rep_name, X in reps.items():
         print(f"\n  {rep_name} (dim={X.shape[1]}):")
-        rep_result = {}
-
-        # COST cap (§F): the MLE intrinsic-dim (O(n^2) per-rep loop) and the KSG
-        # mutual-information both run on full n — the c01 large-n CPU wall. Both
-        # converge well before ~2000 rows, so row-subsample to 2000 for BOTH
-        # (mirrors c17/s03, which already cap MI). Deterministic. effective_rank
-        # (SVD, already size-guarded) stays on full X below.
-        if X.shape[0] > 2000:
-            _idx = np.random.RandomState(42).choice(X.shape[0], 2000, replace=False)
-            X_cost, labels_cost = X[_idx], np.asarray(labels)[_idx]
-        else:
-            X_cost, labels_cost = X, labels
-
-        # Intrinsic dimensionality
-        dim_info = compute_intrinsic_dimensionality(X_cost)
-        rep_result['intrinsic_dim'] = dim_info
-        if dim_info.get('mle') is not None:
-            print(f"    PCA95={dim_info.get('pca_95', '?')}, MLE={dim_info.get('mle', '?'):.1f}")
-        else:
-            print(f"    PCA95={dim_info.get('pca_95', '?')}")
-
-        # Mutual information (use PCA-reduced for stability)
-        n_comp = min(50, X_cost.shape[1], X_cost.shape[0] - 1)
-        # FeatureScaler (2026-10-05): 0/1 features are not standardised before the
-        # PCA (handoff 2.3 item 17).
-        X_reduced = PCA(n_components=n_comp).fit_transform(FeatureScaler().fit_transform(X_cost))
-        # How many components the MI value is a sum over (2026-10-05).
-        # estimate_mutual_information_knn scores each component against the
-        # label on its own and SUMS the per-component values, after a second
-        # PCA down to min(50, rows // 5) components when its input is wider
-        # than that. So the value grows with the number of components and can
-        # exceed ln 2 = 0.693 nats on a binary label, which a joint MI cannot.
-        # This mirrors the estimator's own rule; the estimator is unchanged.
-        _n_rows_mi = int(X_reduced.shape[0])
-        _mi_cap = max(1, min(50, _n_rows_mi // 5))
-        rep_result['mutual_info_n_components_summed'] = (
-            0 if _n_rows_mi < 10 else int(min(X_reduced.shape[1], _mi_cap)))
-        rep_result['mutual_info_n_rows'] = _n_rows_mi
-        try:
-            mi = estimate_mutual_information_knn(X_reduced, labels_cost, k=5)
-            rep_result['mutual_info'] = float(mi)
-            print(f"    MI={mi:.4f} (sum over "
-                  f"{rep_result['mutual_info_n_components_summed']} components)")
-        except Exception as e:
-            rep_result['mutual_info'] = None
-            print(f"    MI failed: {e}")
-
-        # Effective rank
-        rep_result['effective_rank'] = compute_effective_rank(X)
-        # Which singular values it was computed from (2026-10-05).
-        # compute_effective_rank uses every singular value when the
-        # representation has at most 2000 features and only the top
-        # min(500, rows - 1) from a TruncatedSVD above that, so a wide
-        # representation's value is computed from fewer singular values and
-        # cannot exceed min(500, rows - 1). The count stored is the most
-        # singular values used; values under 1e-10 are dropped inside
-        # compute_effective_rank. Mirrors the rule in
-        # compute_effective_rank (_shared.py); that function is unchanged.
-        if X.shape[1] > 2000:
-            _n_sv = int(min(500, X.shape[0] - 1))
-            rep_result['effective_rank_method'] = f'truncated_svd_top_{_n_sv}'
-            rep_result['effective_rank_n_singular_values_max'] = _n_sv
-        else:
-            rep_result['effective_rank_method'] = 'full_svd'
-            rep_result['effective_rank_n_singular_values_max'] = int(
-                min(X.shape[0], X.shape[1]))
-        print(f"    Effective rank={rep_result['effective_rank']:.1f}")
-
-        # Per-model baselines (domain-aware metric)
+        view_hash = None
+        if checkpoint is not None:
+            from experiments.papers.search_inputs import digest
+            view_hash = digest(X)
+        rep_result = _profile_for_view(X, labels, rep_name, checkpoint, view_hash)
         rep_result['baselines'] = {}
         scores_str = []
         for model_name, model_factory in models.items():
@@ -282,8 +369,9 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             # Per-fold scores saved from 2026-10-05; see _single_rep_cv_folds.
             # score_mean / score_std are np.mean / np.std of them, as before.
             # With one fold there is no spread: score_std is None.
-            per_fold = _single_rep_cv_folds(X, labels, folds, model_factory,
-                                            metric_fn)
+            per_fold = _single_rep_cv_folds(
+                X, labels, folds, model_factory, metric_fn, checkpoint=checkpoint,
+                view=rep_name, model_name=model_name, view_hash=view_hash)
             fold_scores = [f['held_out_score'] for f in per_fold]
             mean_score = float(np.mean(fold_scores))
             std_score = (float(np.std(fold_scores)) if len(fold_scores) > 1

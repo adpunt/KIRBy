@@ -124,6 +124,9 @@ def _summary(key):
     if key == 'c18':
         from test_papers_diversity_results import diversity_summary
         return diversity_summary()
+    if key == 'c22':
+        from test_papers_permutation_results import permutation_summary
+        return permutation_summary()
     data.update(models=list(MODELS), per_fold=[])
     if key in RUNNERS:
         data.update(fitted_models=list(MODELS), model_training_size=max(sizes))
@@ -308,7 +311,7 @@ def test_runner_replaces_incomplete_fold_and_reuses_completed_fit(monkeypatch, t
     folds = [(np.setdiff1d(rows, val), val) for val in np.array_split(rows, 5)]
     data = dict(reps={'view': rows[:, None]}, groups=rows, labels=rows.astype(float),
                 task_type='regression', dataset_name=TASK)
-    if key in ('c02', 'c09'):
+    if key in ('c02', 'c09', 'c22'):
         data['reps'] = {'left': rows[:, None], 'right': rows[:, None]}
         monkeypatch.setitem(DATASET_REPS, TASK, dict(general=['left', 'right'], augmentation=[]))
     config = dict(n_splits=5, budgets=decided_search(TASK)['budgets'], models=MODELS)
@@ -338,6 +341,10 @@ def test_runner_replaces_incomplete_fold_and_reuses_completed_fit(monkeypatch, t
         if key == 'c02':
             from test_papers_view_results import grid_record
             record = grid_record(TASK, [len(val) for _, val in folds], {'left': 1, 'right': 1}, k)
+            return _remove_svm(key, record) if damaged else record
+        if key == 'c22':
+            from test_papers_permutation_results import permutation_record
+            record = permutation_record(len(tr), widths={'left': 1, 'right': 1})
             return _remove_svm(key, record) if damaged else record
         if key == 'c09':
             from test_papers_formal_results import formal_record as make_record

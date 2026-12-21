@@ -14,7 +14,7 @@ Production waits for the server checks.
 The main pruned search already requested classification importance.
 Earlier predictive hybrid rebuilds could request regression importance on the same labels.
 The plan includes 13 classification prediction tasks in Paper 2 and 6 in Paper 3.
-The worker now records classification importance for the affected experiments.
+Commit `50686f41` records classification importance for the affected experiments.
 The ledger checks the saved scores and fold 0 records before allowing reuse.
 Earlier classification results without the new field require verification.
 The change leaves the main search files and the November run unchanged.
@@ -31,7 +31,21 @@ The queue check no longer counts unavailable view builds as work ahead of a read
 The first LogD C01 check on the Mac reached the first view but saved no completed fit in 178 seconds.
 The general and augmentation views required two separate loads of 5,028 molecules.
 
-Further Paper 2 checks cover C08 mismatched models on FXa and Mpro, C17 feature selection, C19 training weights and incomplete C22 and C24 comparisons.
+The [C01 check](tests/test_papers_c01_resume.py) now loads the 13 LogD views together.
+The first local check saved 11 fits in 178 seconds.
+The second check recovered all 11 fits and saved 6 more in 146 seconds.
+The third check recovered all 17 fits and saved 2 more in 102 seconds.
+The fourth check recovered both views' statistics and all 19 fits and saved the last Mordred SVM fold in 84 seconds.
+These local scores check recovery only.
+The first two calculations of mutual information on MHG-GNN differed by 0.0150 nats.
+The first projection has no fixed seed.
+C01 now saves each view's statistics for reuse after a restart.
+
+[C22](tests/experiments/papers/permutation_results.py) checks the signed change in score for each of 5 shuffles per view.
+[C24](tests/experiments/papers/transfer_results.py) checks 20 ordered pairs of folds per model and the summaries for each held-out fold.
+C24 saves the feature counts but omits the selected feature indices.
+
+Further Paper 2 checks cover C08 mismatched models on FXa and Mpro, C17 feature selection and C19 training weights.
 The C17 limit of 200 selected features and the initial filter of 2,000 candidate features are different settings.
 The decision for the initial filter remains unverified.
 
