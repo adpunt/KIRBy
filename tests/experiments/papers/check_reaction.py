@@ -3,10 +3,14 @@ from pathlib import Path
 import os
 import subprocess
 import sys
+import time
 
 
 CONTROLS = ('CCO>>CC=O', 'CC=O>>CCO', 'CCCl.O>>CCO')
 VIEWS = ('cgr_morgan', 'rxnfp')
+# ARC was still importing Transformers at 90 seconds. Use the same limit
+# for an interactive check and the check before a queued build.
+TIMEOUT_SECONDS = 600
 
 
 def check_fingerprints(values, count):
@@ -38,7 +42,7 @@ def require_for(names, root):
         return
     try:
         subprocess.run([sys.executable, str(Path(__file__).resolve()), '--run', str(root),
-                        '--views', *requested], timeout=120, check=True)
+                        '--views', *requested], timeout=TIMEOUT_SECONDS, check=True)
     except (subprocess.SubprocessError, OSError) as exc:
         raise ValueError(f'Reaction controls failed for {", ".join(requested)}. {exc}') from exc
 
@@ -53,7 +57,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
     # A native import can crash before the timed traceback fires.
     faulthandler.enable()
-    faulthandler.dump_traceback_later(90)
+    faulthandler.dump_traceback_later(90, repeat=True)
     os.environ['KIRBY_PAPERS_RUN'] = str(args.run.resolve())
     if os.environ.get('KIRBY_PAPERS_GPU') != '1':
         os.environ['CUDA_VISIBLE_DEVICES'] = ''
@@ -62,8 +66,9 @@ if __name__ == '__main__':
 
     if 'cgr_morgan' in args.views:
         from kirby.representations.reaction import _import_papers_chython
+        started = time.monotonic()
         _import_papers_chython()
-        print('Chython | graph import complete', flush=True)
+        print(f'Chython | graph import complete | {time.monotonic() - started:.1f} seconds', flush=True)
         fingerprints = create_cgr_morgan(list(CONTROLS))
         check_fingerprints(fingerprints, len(CONTROLS))
         print(f'CGR Morgan | {len(CONTROLS)} control reactions | 2,048 binary features', flush=True)

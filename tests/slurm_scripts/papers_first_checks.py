@@ -38,10 +38,12 @@ def _validate(run):
 
 
 def _commands(root, record, moleculeace):
+    from experiments.papers import check_reaction
+
     run = ['--run', str(root)]
     survey = [*run, '--record'] if record else run
     yield 'check_numbering', 60, []
-    yield 'check_reaction', 120, run
+    yield 'check_reaction', check_reaction.TIMEOUT_SECONDS, run
     yield 'check_molecular_views', 180, survey
     yield 'check_antibody_views', 180, survey
     yield 'search_start', 180, run
@@ -70,7 +72,13 @@ def _run(name, seconds, args, log, env):
 
 
 def _summary(name, log, failed, *, crashed=False):
+    progress = []
     with log.open('rb') as stream:
+        if name == 'check_reaction':
+            # Repeated tracebacks can push the early timings outside the tail.
+            progress = [line.decode(errors='replace').strip() for line in stream
+                        if line.startswith((b'Chython | ', b'RXNMapper | ', b'CGR Morgan | ', b'RXNFP | '))]
+            stream.seek(0)
         if crashed:
             # A native backtrace can end with pages of Python import frames.
             # The first frames identify the library even when the log is long.
@@ -85,15 +93,19 @@ def _summary(name, log, failed, *, crashed=False):
     elif failed:
         problems = [s for s in lines if ' | check required | ' in s]
         selected = problems or lines[-2:]
-        if name == 'check_reaction' and any(s.startswith('Timeout (') for s in lines):
-            frames = [s.strip() for s in lines if s.strip().startswith('File "')]
-            selected = list(dict.fromkeys([lines[0], *frames[:6], *frames[-4:], lines[-1]]))
+        if name == 'check_reaction':
+            snapshots = [i for i, s in enumerate(lines) if s.startswith('Timeout (')]
+            if snapshots:
+                latest = lines[snapshots[-1]:]
+                frames = [s.strip() for s in latest if s.strip().startswith('File "')]
+                selected = [*frames[:6], *frames[-4:], *selected]
+            selected = list(dict.fromkeys([*progress, *selected]))
     elif name == 'search_start':
         selected = ['Preview | ' + s for s in lines if ' would be ' in s]
     elif name == 'check_pretraining_encoders':
         selected = [s for s in lines if 'identifiable encoder files' in s]
     elif name == 'check_reaction':
-        selected = [s for s in lines if s.startswith(('Chython | ', 'CGR Morgan | ', 'RXNFP | '))]
+        selected = progress
     elif name == 'check_paper3_dependencies':
         selected = [s for s in lines if ' | ' in s]
     elif name in ('check_molecular_views', 'check_antibody_views'):

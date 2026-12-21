@@ -30,6 +30,7 @@ One-Hot Components:
 """
 
 import os
+import time
 import numpy as np
 from typing import List, Dict
 
@@ -273,6 +274,14 @@ def create_reactant_pdv(rxn_smiles: List[str]) -> np.ndarray:
     return X
 
 
+def _reaction_time(label, started):
+    """Separate package startup from the work on reactions in Papers logs."""
+    now = time.monotonic()
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        print(f'{label} | {now - started:.1f} seconds', flush=True)
+    return now
+
+
 def create_rxnfp(rxn_smiles: List[str]) -> np.ndarray:
     """Generate learned reaction fingerprints via IBM's RXNBERT (256D).
 
@@ -288,13 +297,17 @@ def create_rxnfp(rxn_smiles: List[str]) -> np.ndarray:
     Requires: pip install rxnfp
     Note: Auto-downloads HuggingFace model on first use (~500MB).
     """
+    started = time.monotonic()
     from rxnfp.transformer_fingerprints import (
         RXNBERTFingerprintGenerator, get_default_model_and_tokenizer,
     )
+    started = _reaction_time('RXNFP | import', started)
     model, tokenizer = get_default_model_and_tokenizer()
     gen = RXNBERTFingerprintGenerator(model, tokenizer)
+    started = _reaction_time('RXNFP | load model', started)
     from tqdm import tqdm
     fps = [gen.convert(rxn) for rxn in tqdm(rxn_smiles, desc='rxnfp')]
+    _reaction_time('RXNFP | fingerprints', started)
     return np.array(fps, dtype=np.float32)
 
 
@@ -911,6 +924,7 @@ def _map_reactions(rxn_smiles: List[str], batch_size: int = 10) -> List[str]:
     Returns:
         List of atom-mapped reaction SMILES (same length as input).
     """
+    started = time.monotonic()
     try:
         from rxnmapper import RXNMapper
     except ImportError:
@@ -922,7 +936,9 @@ def _map_reactions(rxn_smiles: List[str], batch_size: int = 10) -> List[str]:
     if not rxn_smiles:
         return []
 
+    started = _reaction_time('RXNMapper | import', started)
     rxn_mapper = RXNMapper()
+    started = _reaction_time('RXNMapper | load model', started)
     mapped = []
     papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
 
@@ -950,6 +966,7 @@ def _map_reactions(rxn_smiles: List[str], batch_size: int = 10) -> List[str]:
         if done < len(rxn_smiles) and done % 500 == 0:
             print(f"    rxnmapper progress: {done}/{len(rxn_smiles)}")
 
+    _reaction_time('RXNMapper | map atoms', started)
     return mapped
 
 
@@ -1068,6 +1085,7 @@ def create_cgr_morgan(rxn_smiles: List[str], radius: int = 2,
     if papers and len(mapped) != len(rxn_smiles):
         raise ValueError('Wrong number of mapped reactions for CGR Morgan')
 
+    started = time.monotonic()
     X = np.zeros((len(rxn_smiles), n_bits), dtype=np.float32)
     n_failed = 0
     for i, msmi in enumerate(mapped):
@@ -1080,6 +1098,7 @@ def create_cgr_morgan(rxn_smiles: List[str], radius: int = 2,
                 raise ValueError(f'CGR Morgan failed for reaction {i + 1}. {exc}') from exc
             n_failed += 1
 
+    _reaction_time('CGR Morgan | fingerprints', started)
     n_nonzero = int((X.sum(axis=1) > 0).sum())
     if n_failed > 0:
         print(f"  CGR Morgan: {n_failed}/{len(rxn_smiles)} reactions failed "

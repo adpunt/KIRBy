@@ -73,8 +73,14 @@ Only the 2 held reaction tasks request CGR Morgan in the current plan.
 
 The [local comparison](tests/test_papers_reaction_views.py) used fixed atom maps for the 3 control reactions.
 All 6,144 bits matched the original Chython 1.68 fingerprints with V8 active.
-The earlier timeouts reached RXNMapper after the graph import.
-The full check still needs to pass on ARC, including RXNMapper and RXNFP.
+The next ARC check passed the Chython import in `$NEW_RUN/logs/first_checks_r3v5mcc4/check_reaction.log`.
+At 90 seconds RXNMapper was importing Transformers.
+The check timed out after 120 seconds.
+ARC reported RXNMapper 0.4.3, RXNFP 0.1.0, Transformers 4.48.1 and PyTorch 2.2.2.
+The interactive and queued reaction checks now share a 600-second limit.
+The logs separate package imports, model loading, atom mapping and fingerprint calculations.
+This limit applies to the 3 control reactions only.
+Both reaction builds remain held until a recorded check passes on ARC.
 Inside an ARC allocation, repeat only the reaction check.
 
 ```bash
@@ -925,7 +931,7 @@ The command previews the initial search switches without opening any step.
 Only `--record` saves the survey results and reaction check status for scheduling first builds.
 No worker starts and no attempt is spent.
 The command prints the folder containing the complete logs.
-Each check has its own time limit of 60, 120 or 180 seconds.
+Numbering has a 60-second limit, reactions have a 600-second limit and the other checks have a 180-second limit.
 An unsuccessful check leaves the other checks available.
 
 After checking the interactive start time, use the command printed for ARC.
@@ -997,7 +1003,7 @@ export KIRBY_SKIP_INSTALLS=1
 source ./setup.sh
 timeout 60s python3 -u tests/experiments/papers/check_numbering.py
 timeout 180s python3 -u tests/experiments/papers/check_pretraining_encoders.py
-timeout 120s python3 -u tests/experiments/papers/check_reaction.py --run "${NEW_RUN:?Set NEW_RUN to the new Papers folder}"
+python3 -Bu tests/slurm_scripts/papers_first_checks.py --run "${NEW_RUN:?Set NEW_RUN to the new Papers folder}" --reaction-only --record
 timeout 180s python3 -u tests/experiments/papers/check_paper3_dependencies.py --data-dir /data/stat-ecr/scat9264/moleculeace_benchmark
 ```
 

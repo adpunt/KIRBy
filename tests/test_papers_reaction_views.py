@@ -217,7 +217,7 @@ def test_graph_control_before_claim_and_gpu_only_for_a_missing_view(tmp_path, mo
     def expired(command, check, timeout):
         assert command[1].endswith('check_reaction.py') and command[2:5] == ['--run', str(root), '--views']
         requests.append(command[5:])
-        assert check and timeout > 0
+        assert check and timeout == 600
         raise subprocess.TimeoutExpired(command, timeout)
 
     monkeypatch.setattr(check_reaction.subprocess, 'run', expired)

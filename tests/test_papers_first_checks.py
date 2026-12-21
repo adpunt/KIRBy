@@ -33,8 +33,10 @@ def test_reaction_timeout_holds_only_dependent_builds_until_recorded_success(tmp
     statuses = iter([None, 0, 0])
 
     def probe(name, seconds, argv, log, env):
-        assert name == 'check_reaction' and seconds == 120
-        log.write_text('Timeout (0:01:30)!\n  File "rxnmapper.py", line 16 in load\n')
+        assert name == 'check_reaction' and seconds == 600
+        log.write_text('Timeout (0:01:30)!\n  File "old.py", line 1 in startup\n'
+                       'RXNMapper | import | 146.2 seconds\n'
+                       'Timeout (0:01:30)!\n  File "rxnmapper.py", line 16 in load\n')
         return next(statuses)
 
     def held():
@@ -43,7 +45,9 @@ def test_reaction_timeout_holds_only_dependent_builds_until_recorded_success(tmp
 
     monkeypatch.setattr(checks, '_run', probe)
     assert checks.main([*args, '--record']) == 1
-    assert 'rxnmapper.py' in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert 'rxnmapper.py' in output and 'old.py' not in output
+    assert 'RXNMapper | import | 146.2 seconds' in output
     assert held() == list(tasks[:2])
     assert not resources.first_cuda_views(current, current.settings(), tasks[0])
     assert checks.main(args) == 0 and held() == list(tasks[:2])
@@ -74,7 +78,7 @@ def test_record_only_on_the_two_surveys(tmp_path, monkeypatch, capsys):
     assert checks.main(['--run', str(run), '--record', '--moleculeace-dir', str(tmp_path)]) == 0
     dest = ['--run', str(run)]
     assert seen == {
-        'check_numbering': (60, []), 'check_reaction': (120, dest),
+        'check_numbering': (60, []), 'check_reaction': (600, dest),
         'check_molecular_views': (180, [*dest, '--record']),
         'check_antibody_views': (180, [*dest, '--record']),
         'search_start': (180, dest), 'check_pretraining_encoders': (180, []),
