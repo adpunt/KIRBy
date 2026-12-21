@@ -160,6 +160,35 @@ def test_task_fits_with_real_adam_and_approved_settings(tmp_path, monkeypatch, o
             assert fit['initial_weights_sha256'] != scratch['initial_weights_sha256']
 
 
+@pytest.mark.parametrize('phase,invalid', [('training', float('nan')), ('holdout', float('inf'))])
+def test_pretraining_stops_at_bad_batch_before_publishing_weights(tmp_path, monkeypatch, phase, invalid):
+    import torch
+
+    objective = 'chembl_activity'
+    dataset, _, pt = _synthetic_fold(tmp_path, monkeypatch, objective, True)
+    args = pretraining.build_parser().parse_args(
+        [dataset, '--fold', '0', '--n-folds', '5', '--objective', objective,
+         *inputs.arguments(pt, objective), '--output', str(tmp_path)])
+    batches, scheduled = [], []
+
+    def batch_loss(*args):
+        # One training batch and one holdout batch per epoch in this fold.
+        failed = len(batches) == (2 if phase == 'training' else 3)
+        loss = torch.tensor(invalid if failed else 1., requires_grad=True)
+        batches.append(loss)
+        return loss, 1
+
+    monkeypatch.setattr(pretraining, 'batch_loss', batch_loss)
+    monkeypatch.setattr(torch.optim.lr_scheduler.ReduceLROnPlateau, 'step',
+                        lambda self, loss: scheduled.append(loss))
+    with pytest.raises(ValueError, match=f'fraction 0.15 nonfinite {phase} loss at epoch 2, batch 1'):
+        pretraining.run(args)
+    assert scheduled == [1.]
+    assert batches[0].grad is not None and batches[-1].grad is None
+    assert not list(tmp_path.rglob('fraction_*.pt'))
+    assert not (tmp_path / f'{dataset}__{objective}__f0.json').exists()
+
+
 @pytest.mark.parametrize('objective', sorted(pretraining.OBJECTIVES))
 @pytest.mark.parametrize('compare', [False, True], ids=['standalone', 'both_rates'])
 def test_pretraining_unit_restart(tmp_path, monkeypatch, objective, compare):
@@ -241,7 +270,7 @@ def test_pretraining_unit_restart(tmp_path, monkeypatch, objective, compare):
                 net[-1].weight.zero_()
                 net[-1].bias.fill_(prediction_bias(kw['learning_rate'], scratch))
         # A constant validation loss reaches patience after the first improvement.
-        epochs = 1 + settings['patience'] if compare and not fraction_hidden else 1
+        epochs = 1 + (pretraining.EARLY_STOP_PATIENCE if fraction_hidden else settings['patience'])
         return dict(state_dict=net.state_dict(), best_holdout_loss=float(loss.item()), epochs_run=epochs,
                     seconds=.1, history=[dict(epoch=i, train_loss=float(loss.item()),
                                              holdout_loss=float(loss.item())) for i in range(1, epochs + 1)])

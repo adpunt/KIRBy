@@ -60,13 +60,8 @@ def check_network(ckpt, identity, *, saving):
         require(ckpt.get('y_mean') == identity['target']['mean']
                 and ckpt.get('y_spread') == identity['target']['spread'],
                 'Incorrect activity scaling in pretraining checkpoint')
-    history = ckpt.get('history')
-    require(isinstance(history, list) and 0 < len(history) == ckpt.get('epochs_run')
-            <= identity['training_settings']['epochs']
-            and all(step['epoch'] == i and finite(step['train_loss']) and finite(step['holdout_loss'])
-                    for i, step in enumerate(history, 1))
-            and min(step['holdout_loss'] for step in history) == ckpt.get('best_holdout_loss'),
-            'Incomplete or invalid pretraining history')
+    settings = identity['training_settings']
+    _verify_history(ckpt, settings['epochs'], settings['early_stop_patience'], 'Pretraining')
 
 
 def publish_once(temp, path):
@@ -188,23 +183,25 @@ def _training_results(d, entry):
     return further, scratch
 
 
-def _verify_task_history(score, epochs, patience):
+def _verify_history(score, epochs, patience, phase):
     """Replay the strict improvement and stopping rules in train_network."""
     history = score.get('history')
-    require(isinstance(history, list) and len(history) == score['epochs_run'],
-            'Missing or incomplete task training history')
+    require(isinstance(history, list) and type(score.get('epochs_run')) is int
+            and 0 < len(history) == score['epochs_run'] <= epochs,
+            f'{phase} history is missing or incomplete')
     best, waited = math.inf, 0
     for epoch, step in enumerate(history, 1):
-        require(waited < patience, 'Task training continued past early stopping')
+        require(waited < patience, f'{phase} continued past early stopping')
         require(isinstance(step, dict) and type(step.get('epoch')) is int and step['epoch'] == epoch
                 and all(finite(step.get(k)) and step[k] >= 0 for k in ('train_loss', 'holdout_loss')),
-                f'Invalid task training history at epoch {epoch}')
+                f'{phase} history is invalid at epoch {epoch}')
         if step['holdout_loss'] < best:
             best, waited = step['holdout_loss'], 0
         else:
             waited += 1
-    require(best == score['best_holdout_loss'], 'Task training history has a different best loss')
-    require(len(history) == epochs or waited == patience, 'Task training history ended too soon')
+    require(finite(score.get('best_holdout_loss')) and best == score['best_holdout_loss'],
+            f'{phase} history has a different best loss')
+    require(len(history) == epochs or waited == patience, f'{phase} history ended too soon')
 
 
 def verify_scores(d, fraction):
@@ -234,10 +231,15 @@ def verify_scores(d, fraction):
     for epochs, loss in histories:
         require(type(epochs) is int and 0 < epochs <= d['training_settings']['epochs']
                 and finite(loss) and loss >= 0, 'Invalid training history')
+    # The result stores the pretraining summary. Only the worker reads the
+    # history from the checkpoint. The first finite epoch always improves.
+    settings = d['training_settings']
+    require(entry['pretraining_epochs_run'] >= min(settings['epochs'], settings['early_stop_patience'] + 1),
+            'Pretraining history ended too soon')
     if scratch:
         for result in further + scratch:
-            _verify_task_history(result, d['training_settings']['epochs'],
-                                 d['training_options']['further_training']['patience'])
+            _verify_history(result, settings['epochs'],
+                            d['training_options']['further_training']['patience'], 'Task training')
 
 
 def verify_result(d, result_path, *, publish=False):

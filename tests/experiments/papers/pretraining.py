@@ -794,7 +794,7 @@ def run(a):
             objective = MEAN_SQUARED_ERROR if loss == MEAN_SQUARED_ERROR else a.objective
             trained = train_network(net, objective, X_pre, target,
                                     pre_train_rows, pre_holdout_rows,
-                                    fraction_hidden=fraction,
+                                    fraction_hidden=fraction, check_losses=True,
                                     label=f'fraction {key} ')
             ckpt = {'state_dict': trained['state_dict'], 'identity': identity,
                     'input_width': 2 * int(X_pre.shape[1]),

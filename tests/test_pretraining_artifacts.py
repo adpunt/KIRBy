@@ -22,10 +22,10 @@ def checkpoint():
                     feat_mean=[0., 0.], feat_scale=[1., 1.],
                     training_settings=pretraining.training_settings())
     pairs = [('synthetic', 2), ('synthetic', 0)]
+    epochs = 1 + identity['training_settings']['early_stop_patience']
     ckpt = dict(identity, identity=identity, fraction_hidden=.15, feature_choice=pairs,
                 y_mean=1., y_spread=2., state_dict=_parameters(1),
-                epochs_run=1, best_holdout_loss=.1,
-                history=[dict(epoch=1, train_loss=.2, holdout_loss=.1)])
+                epochs_run=epochs, best_holdout_loss=.1, history=_history([.1] * epochs))
     pretraining.check_checkpoint(ckpt, identity, .15, pairs, saving=True)
     pretraining.check_checkpoint(ckpt, identity, .15, pairs)
     return ckpt, identity, pairs
@@ -93,6 +93,46 @@ def _history(losses):
     return [dict(epoch=i, train_loss=.3, holdout_loss=loss) for i, loss in enumerate(losses, 1)]
 
 
+@pytest.mark.parametrize('saving', [True, False], ids=['save', 'restart'])
+@pytest.mark.parametrize('damage', ['one_epoch', 'short', 'past_stop', 'past_limit', 'wrong_epoch',
+                                    'missing_loss', 'negative', 'nonfinite', 'float_count'])
+def test_pretraining_history_requires_the_correct_stopping_epoch(checkpoint, saving, damage):
+    ckpt, identity, pairs = checkpoint
+    history = ckpt['history']
+    if damage == 'one_epoch':
+        del history[1:]
+    elif damage == 'short':
+        history.pop()
+    elif damage == 'past_stop':
+        # An improvement after patience has expired cannot start another fit.
+        history = _history([.1] * len(history) + [.05] * len(history))
+        ckpt['best_holdout_loss'] = .05
+    elif damage == 'past_limit':
+        history = _history(range(identity['training_settings']['epochs'], -1, -1))
+        ckpt['best_holdout_loss'] = 0.
+    elif damage == 'wrong_epoch':
+        history[0]['epoch'] = True
+    elif damage == 'missing_loss':
+        del history[0]['train_loss']
+    elif damage == 'negative':
+        history[-1]['train_loss'] = -.1
+    elif damage == 'nonfinite':
+        history[-1]['holdout_loss'] = float('nan')
+    ckpt.update(history=history, epochs_run=float(len(history)) if damage == 'float_count' else len(history))
+    with pytest.raises(ValueError, match='Pretraining'):
+        pretraining.check_checkpoint(ckpt, identity, .15, pairs, saving=saving)
+
+
+def test_pretraining_improvement_resets_patience_and_can_reach_the_limit(checkpoint):
+    ckpt, identity, pairs = checkpoint
+    settings = identity['training_settings']
+    patience, limit = settings['early_stop_patience'], settings['epochs']
+    for losses in ([.2] * patience + [.1] * (patience + 1), range(limit - 1, -1, -1)):
+        ckpt.update(history=_history(losses), epochs_run=len(losses), best_holdout_loss=min(losses))
+        pretraining.check_checkpoint(ckpt, identity, .15, pairs, saving=True)
+        pretraining.check_checkpoint(ckpt, identity, .15, pairs)
+
+
 @pytest.fixture
 def paired():
     training = dict(learning_rates=[.001, .0001], batch_size=256, patience=20,
@@ -106,7 +146,8 @@ def paired():
                                    early_stopping_split='group-aware on the scaffold groups',
                                    epochs_run=21, best_holdout_loss=.2, seconds=.1,
                                    history=_history([.2] * 21))
-    entry = dict(pretraining_seconds=.2, pretraining_epochs_run=2, pretraining_best_holdout_loss=.3,
+    entry = dict(pretraining_seconds=.2, pretraining_epochs_run=1 + pretraining.EARLY_STOP_PATIENCE,
+                 pretraining_best_holdout_loss=.3,
                  no_further_training=dict(scored=False, reason='multiple outputs'),
                  trained_further_by_learning_rate=scores)
     scratch = {key: dict(score, history=_history([.2] * 21),
@@ -118,6 +159,13 @@ def paired():
                   training_options=dict(further_training=training), training_settings=pretraining.training_settings(),
                   per_fraction={'0.15': entry})
     return result, entry, scores
+
+
+def test_pretraining_summary_cannot_stop_before_patience(paired):
+    result, entry, _ = paired
+    entry['pretraining_epochs_run'] = result['training_settings']['early_stop_patience']
+    with pytest.raises(ValueError, match='Pretraining history ended too soon'):
+        artifacts.verify_scores(result, .15)
 
 
 def test_both_rates_may_have_different_scores_and_training_times(paired):
