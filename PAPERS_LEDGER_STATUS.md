@@ -1316,6 +1316,24 @@ The isolated copy passed 396 local checks of pretraining and the required search
 A worker check of a pretraining fit still needs 5 complete folds with exclusions in the same isolated folder.
 A successful audit exit alone allows pending folds.
 
+The [cached inputs](tests/experiments/papers/pretraining_task_smiles.py) reproduced the recorded sample order on all 11 local prediction tasks.
+hERG IC50 had 12,008 measurements before averaging.
+The [view comparison](tests/experiments/papers/check_pretraining_views.py) reproduced all 300 GraphMVP features for all 5,028 LogD molecules on the Mac.
+The comparison took 83.46 seconds.
+GraphMVP here is a candidate input view. The separate pretraining objective remains excluded.
+The comparison checks every value before missing value replacement and before averaging repeated measurements.
+Matching values alone cannot establish which weights produced the earlier file.
+The 32 synthetic checks covered changed sample order, nonfinite values, changed files and incomplete comparisons.
+
+For one comparison on an allocated CPU, use the isolated LogD check with the saved views.
+
+```bash
+timeout 180s python3 -Bu tests/experiments/papers/check_pretraining_views.py --run /data/stat-ecr/scat9264/papers/check_logd_b2026259 --dataset logd --view graphmvp
+```
+
+Exit code 0 means every value matched. Exit code 1 reports differences. Exit code 2 means the comparison was incomplete.
+The command does not replace any view or change the ledger.
+
 ### Early stopping questions from the worker check on 21 December
 
 Both questions affect checkpoint selection. No change has been made to either calculation.
