@@ -118,6 +118,20 @@ def missing_cuda_views(settings, task):
                  if name in rebuilds or not (folder / f'{name}.npy').is_file())
 
 
+def view_build_peers(current, settings, task):
+    """Which other tasks could write to this folder during an isolated check?"""
+    from experiments.papers.representation_cache import folder_name
+
+    folder = folder_name(task)
+    tasks = _view_groups(current)[folder]
+    if len(tasks) == 1 or _checks_only(settings, folder, tasks):
+        return ()
+    peers = tuple(t for t in tasks if t != task)
+    if any(_building(current, t) for t in peers):
+        raise ValueError(f'A worker is already building the shared {folder} views')
+    return peers
+
+
 def first_cuda_views(current, settings, task):
     """A different prediction task cannot turn a shared retry into a first GPU build."""
     from experiments.papers.representation_cache import first_build_pending, folder_name

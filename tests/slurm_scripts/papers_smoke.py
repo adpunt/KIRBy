@@ -62,7 +62,7 @@ def _isolated(root, dataset, step, unit):
     return view
 
 
-def _check(root, dataset, step, unit, seconds, mem_gb, *, retry_timeout):
+def _check(root, dataset, step, unit, seconds, mem_gb, *, retry_timeout, gpu):
     _command(step)
     if os.environ.get('KW_RUNNER_CMD'):
         raise ValueError('Unset KW_RUNNER_CMD for a worker smoke check')
@@ -102,12 +102,21 @@ def _check(root, dataset, step, unit, seconds, mem_gb, *, retry_timeout):
         raise ValueError(why)
     if not view.runnable_units(row, stage, mem_gb, unit):
         raise ValueError(f'{unit} unavailable for {mem_gb:g} GB')
-    if step != 'reps':
+    peers = ()
+    if step == 'reps':
+        from experiments.papers import resources
+        settings = view.settings()
+        peers = resources.view_build_peers(view, settings, dataset)
+        if gpu and not resources.first_cuda_views(view, settings, dataset):
+            raise ValueError('No missing neural views or confirmed private rebuilds eligible for a first GPU check')
+    else:
+        if gpu:
+            raise ValueError('GPU checks require a first view build')
         word, detail = checks.paper_status(view, dataset, 'reps', 'reps')
         if word != 'FINISHED':
             raise ValueError(f'Representation check {word}. {detail}')
     view.unit_timeout = seconds
-    return view.required_wall(row, step, unit), attempt
+    return view.required_wall(row, step, unit), attempt, (dataset, *peers)
 
 
 def preflight(root, dataset, step, unit, seconds, mem_gb, *, retry_timeout=False):
@@ -117,8 +126,13 @@ def preflight(root, dataset, step, unit, seconds, mem_gb, *, retry_timeout=False
 
 def prepare(root, dataset, step, unit, seconds, mem_gb, *, retry_timeout=False):
     """Bind a requested retry to one specific failed attempt and its search inputs."""
+    return checked_request(root, dataset, step, unit, seconds, mem_gb, retry_timeout=retry_timeout)[:2]
+
+
+def checked_request(root, dataset, step, unit, seconds, mem_gb, *, retry_timeout=False, gpu=False):
+    """Check the wall, retry and tasks sharing writable views from the same snapshot."""
     try:
-        return _check(root, dataset, step, unit, seconds, mem_gb, retry_timeout=retry_timeout)
+        return _check(root, dataset, step, unit, seconds, mem_gb, retry_timeout=retry_timeout, gpu=gpu)
     except (OSError, KeyError, TypeError, AttributeError, RuntimeError, OverflowError,
             ImportError, SystemExit) as exc:
         raise ValueError(f'Cannot verify isolated worker check. {exc}') from exc
@@ -136,9 +150,10 @@ def main(argv=None):
     if not os.environ.get('SLURM_JOB_ID'):
         parser.error('An allocated Slurm job is required')
     try:
-        required, attempt = prepare(args.run, args.dataset, args.step, args.unit,
-                                    args.seconds, base.this_mem_gb(),
-                                    retry_timeout=args.retry_timeout is not None)
+        required, attempt, _ = checked_request(args.run, args.dataset, args.step, args.unit,
+                                               args.seconds, base.this_mem_gb(),
+                                               retry_timeout=args.retry_timeout is not None,
+                                               gpu=os.environ.get('KIRBY_PAPERS_GPU') == '1')
         smoke_retry.check(args.retry_timeout, attempt)
         remaining = remaining_wall_s()
         if remaining is None or remaining <= required:

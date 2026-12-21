@@ -505,24 +505,25 @@ def cmd_smoke(a):
         sys.exit(f'Missing {script}. Nothing submitted.')
     identity = [str(root), a.dataset, a.step, a.unit]
     # Every unit for the same prediction task shares one claim.
-    job = 'kp_' + hashlib.sha256(json.dumps(identity[:2]).encode()).hexdigest()[:12]
+    def smoke_job(task):
+        return 'kp_' + hashlib.sha256(json.dumps([str(root), task]).encode()).hexdigest()[:12]
+
+    job = smoke_job(a.dataset)
 
     def ready():
         try:
-            seconds, attempt = papers_smoke.prepare(
-                root, a.dataset, a.step, a.unit, a.timeout, MEM_MB // 1024, retry_timeout=a.retry_timeout)
-            if a.gpu:
-                from experiments.papers import ledger, resources
-                if not resources.missing_cuda_views(ledger.read_settings(root), a.dataset):
-                    raise ValueError('No missing neural views or confirmed private rebuilds for this GPU check')
+            seconds, attempt, tasks = papers_smoke.checked_request(
+                root, a.dataset, a.step, a.unit, a.timeout, MEM_MB // 1024,
+                retry_timeout=a.retry_timeout, gpu=a.gpu)
         except (OSError, ValueError) as exc:
             sys.exit(f'Worker check unavailable. {exc}. Nothing submitted.')
         try:
             jobs = my_jobs(strict=True)
         except ValueError as exc:
             sys.exit(f'Cannot check existing worker jobs. {exc}. Nothing submitted.')
+        reserved = {smoke_job(task) for task in tasks}
         for other in jobs:
-            if other['name'] == job:
+            if other['name'] in reserved:
                 sys.exit(f"Already queued as {other['cluster']} job {other['id']}. Nothing submitted.")
         return seconds, attempt
 

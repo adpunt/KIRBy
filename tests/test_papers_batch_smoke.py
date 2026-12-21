@@ -323,6 +323,60 @@ def test_smoke_gpu_only_for_an_uncached_neural_view(root, monkeypatch):
     assert len(calls) == 2
 
 
+def _qm9_checks(root):
+    state = json.loads((root / 'ledger.json').read_text())
+    for task in ('qm9', 'qm9_mu', 'qm9_alpha'):
+        state['rows'][task] = dict(kind='dataset', dataset=task, mem='small', claim=None,
+                                   stages=[plan.OP._stage('reps', ['reps'])])
+    write(root / 'ledger.json', state)
+    return state
+
+
+@pytest.mark.parametrize('gpu', [False, True])
+def test_pending_smoke_check_reserves_shared_views(root, monkeypatch, gpu):
+    _qm9_checks(root)
+    queue, args, calls = _queue(root, monkeypatch, pending=True)
+    args[args.index('--dataset') + 1] = 'qm9'
+    queue.main(args)
+    args[args.index('--dataset') + 1] = 'qm9_mu'
+    with pytest.raises(SystemExit, match='Already queued'):
+        queue.main([*args, '--submit', *(['--gpu'] if gpu else [])])
+    assert len(calls) == 1 and calls[0][1] == '--test-only'
+
+
+def test_gpu_preview_and_dispatch_reject_shared_retry(root, monkeypatch):
+    state = _qm9_checks(root)
+    state['rows']['qm9']['stages'][0]['units']['reps'].update(status='failed', attempts=1)
+    write(root / 'ledger.json', state)
+    queue, args, calls = _queue(root, monkeypatch)
+    args[args.index('--dataset') + 1] = 'qm9_mu'
+    with pytest.raises(SystemExit, match='first GPU check'):
+        queue.main([*args, '--gpu', '--submit'])
+    assert not calls
+    monkeypatch.setenv('KIRBY_PAPERS_GPU', '1')
+    monkeypatch.setenv('SLURM_JOB_ID', 'synthetic')
+    monkeypatch.setenv('SLURM_MEM_PER_NODE', '65536')
+    monkeypatch.setattr(smoke, 'remaining_wall_s', lambda: 3600)
+    monkeypatch.setattr(smoke.checks, 'main', lambda *a: pytest.fail('GPU retry started'))
+    with pytest.raises(SystemExit):
+        smoke.main([str(root), 'qm9_mu', 'reps', 'reps', '600'])
+    assert smoke.preflight(root, 'qm9_mu', 'reps', 'reps', 600, 64) == 600
+
+
+def test_smoke_peer_claim_during_probe_prevents_submission(root, monkeypatch):
+    state = _qm9_checks(root)
+
+    def claim_peer():
+        state['rows']['qm9_alpha']['claim'] = {'job': 'arc:515'}
+        write(root / 'ledger.json', state)
+
+    queue, args, calls = _queue(root, monkeypatch, before_submit=claim_peer)
+    args[args.index('--dataset') + 1] = 'qm9'
+    with pytest.raises(SystemExit, match='shared qm9 views'):
+        queue.main([*args, '--submit'])
+    assert len(calls) == 1 and calls[0][1] == '--test-only'
+
+
 def test_isolated_arc_check_omits_the_htc_node(root, monkeypatch):
     queue, args, calls = _queue(root, monkeypatch)
     queue.main([*args, '--time', '23:59:00', '--submit'])

@@ -90,6 +90,20 @@ def test_blank_smoke_run_cannot_start_the_live_worker(run, monkeypatch):
     assert run.path.read_bytes() == before
 
 
+def test_standalone_comparisons_only_recover_after_checking_fold_inputs(run, monkeypatch):
+    from experiments.papers import paper2
+
+    for task, key in [('flab_expression_koenig', paper2.SCAFFOLD),
+                      ('logd', paper2.REMEDY), ('qm9', paper2.CENSUS)]:
+        dataset = run.state['rows'].setdefault(task, row(task, 1))
+        dataset['stages'].append(P.OP._stage('paper2', [key]))
+        path = paper2.result_file(run.root, task, key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(dict(result_status='ok')))
+    monkeypatch.setattr(run, 'read_result', lambda *args: pytest.fail('Recovered unverified comparison'))
+    assert not run.scan_disk()
+
+
 def test_tasks_keep_distinct_search_folds_on_restart(run):
     logs = set()
     for i, name in enumerate(TASKS):

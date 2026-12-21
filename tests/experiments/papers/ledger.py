@@ -1261,6 +1261,11 @@ class PapersLedger(L_mod.Ledger):
                     if self.unit_exp(k) in P.PAPER3_FULL_GRID_NOISE or k.startswith('n44_'):
                         # Only a current worker can verify the noise settings and fold selection.
                         continue
+                    if stage['name'] == 'paper2' and k in paper2.SCRIPTS:
+                        # These comparisons key saved folds by the loaded arrays,
+                        # labels and split. Recover in the worker after rechecking
+                        # those inputs, never from an unclaimed final JSON alone.
+                        continue
                     f = P.result_file(self.root, stage['name'], name, k)
                     if f is None or not f.exists():
                         continue
