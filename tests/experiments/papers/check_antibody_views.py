@@ -1,10 +1,10 @@
 """Check the ordered antibody survey on an allocated CPU before the first builds.
 
-Only --record saves the survey key in a new run. The record helps route
-builds. The worker still verifies every linked array with its normal loader.
+Only --record saves the survey key and holds a task with an unfinished
+sample order check. The worker still verifies every linked array.
 """
 import argparse
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from copy import deepcopy
 import io
 import json
@@ -81,34 +81,64 @@ def _pending(current, task):
             and views.first_build_pending(current.stage_of(row, 'reps')))
 
 
+def _begin_order_check(current, settings, task):
+    """A timeout or an exception leaves this task held, even with an older survey."""
+    with current.locked(write=False):
+        if _check_run(current) != settings or not _pending(current, task):
+            raise ValueError(f'First build changed before the check of {task}')
+        token = os.urandom(16).hex().encode()
+        views._write_record(resources.order_check_path(settings, task), token)
+        return token
+
+
+@contextmanager
+def _finish_order_check(current, settings, task, token, linked, order):
+    """Publish evidence and release the same request together under the claim lock."""
+    with current.locked(write=False):
+        if _check_run(current) != settings or not _pending(current, task):
+            raise ValueError(f'First build changed during the check of {task}')
+        marker = resources.order_check_path(settings, task)
+        if (marker.is_symlink() or not marker.is_file() or marker.stat().st_nlink != 1
+                or marker.stat().st_size != len(token) or marker.read_bytes() != token):
+            raise ValueError(f'Another sample order check superseded the check of {task}')
+        if (resources.check_view_files(settings, task, checking_order=True)[1] != linked
+                or (linked and views.build_order(marker.parent / task) != order)):
+            raise ValueError(f'Linked views changed during the check of {task}')
+        yield
+        marker.unlink()
+
+
 def _check_task(current, settings, task, record):
+    token = _begin_order_check(current, settings, task) if record else None
     from experiments._shared import _ab_row_identity, _rep_identity
 
     cache = Path(settings['cache_dir'])
     folder = cache / 'rep_cache' / task
-    _, linked = resources.check_view_files(settings, task)
+    _, linked = resources.check_view_files(settings, task, checking_order=True)
     candidates = [name for name in linked if name in resources.CUDA_VIEWS
                   and views._source(folder / f'{name}.npy')[1]]
-    if not candidates:
-        print(f'{task} | no older linked GPU views', flush=True)
-        return
-    heavy, light = _sequences(task, cache)
-    survey = antibody_cache.survey_path(settings['shared_cache'], heavy, light, candidates[0])
-    order = views.build_order(folder, _rep_identity(_ab_row_identity(heavy, light)))
-    if order is None:
-        raise ValueError(f'Missing order record for {task}')
-    evidence = antibody_cache.survey_record(settings, task, survey.parent.name, order)
-    missing = antibody_cache.missing_survey_copies(settings, task, folder, candidates, record=evidence)
+    order = None
+    if linked:
+        heavy, light = _sequences(task, cache)
+        order = views.build_order(folder, _rep_identity(_ab_row_identity(heavy, light)))
+        if order is None:
+            raise ValueError(f'Missing order record for {task}')
+    if candidates:
+        survey = antibody_cache.survey_path(settings['shared_cache'], heavy, light, candidates[0])
+        evidence = antibody_cache.survey_record(settings, task, survey.parent.name, order)
+        missing = antibody_cache.missing_survey_copies(settings, task, folder, candidates, record=evidence)
     if record:
         # Load the samples outside the lock. Refuse a changed request or any
         # intervening claim without modifying a unit or its attempt count.
-        with current.locked(write=False):
-            if _check_run(current) != settings or not _pending(current, task):
-                raise ValueError(f'First build changed during the check of {task}')
-            if missing != antibody_cache.missing_survey_copies(
-                    settings, task, folder, candidates, record=evidence):
-                raise ValueError(f'Survey files changed during the check of {task}')
-            views._write_record(folder / antibody_cache.SURVEY_RECORD, json.dumps(evidence).encode())
+        with _finish_order_check(current, settings, task, token, linked, order):
+            if candidates:
+                if missing != antibody_cache.missing_survey_copies(
+                        settings, task, folder, candidates, record=evidence):
+                    raise ValueError(f'Survey files changed during the check of {task}')
+                views._write_record(folder / antibody_cache.SURVEY_RECORD, json.dumps(evidence).encode())
+    if not candidates:
+        print(f'{task} | no older linked GPU views', flush=True)
+        return False
     print(f'{task} | {order[0]} samples | older GPU views {len(candidates)} | '
           f'missing ordered copies {len(missing)} | {", ".join(missing) or "none"}', flush=True)
     return True

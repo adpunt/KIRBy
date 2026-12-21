@@ -61,8 +61,7 @@ def missing_survey_copies(settings, task, folder, names, *, record=None):
                                   filename=SURVEY_RECORD, make_record=survey_record)
 
 
-def missing_ordered_copies(settings, task, folder, names, *, record, filename, make_record,
-                           reject_alias=False):
+def missing_ordered_copies(settings, task, folder, names, *, record, filename, make_record):
     """An older link with no ordered survey copy requires a private build.
 
     Recheck the linked source, folder order and survey absence at dispatch.
@@ -102,9 +101,8 @@ def missing_ordered_copies(settings, task, folder, names, *, record, filename, m
             except FileNotFoundError:
                 missing.append(name)
             else:
-                # The molecular worker also rebuilds when the ordered copy
-                # is itself a link or names the original file.
-                if reject_alias and (other.is_symlink() or other.samefile(path)):
+                # An alias of the original cannot confirm its order.
+                if other.is_symlink() or other.samefile(path):
                     missing.append(name)
     return tuple(missing)
 

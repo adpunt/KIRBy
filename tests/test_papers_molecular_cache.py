@@ -16,7 +16,7 @@ from experiments.papers import ledger, plan, representation_cache as views, reso
 SMILES = ['CC', 'CCC']
 
 
-def _run(tmp_path, monkeypatch, task='caco2', copy='missing', older=()):
+def _run(tmp_path, monkeypatch, task='caco2', copy='missing', older=(), *, old_gpu=True):
     root, shared = tmp_path / 'run', tmp_path / 'shared'
     cache = root / 'cache'
     original = shared / 'rep_cache' / task
@@ -25,7 +25,8 @@ def _run(tmp_path, monkeypatch, task='caco2', copy='missing', older=()):
     for view in views.required_views(task):
         path = original / f'{view}.npy'
         np.save(path, np.ones((2, 4)))
-        stamp = 1_760_000_000 if view in (name, 'ecfp4', *older) else 1_760_000_020
+        old = view in ('ecfp4', *older) or (old_gpu and view == name)
+        stamp = 1_760_000_000 if old else 1_760_000_020
         os.utime(path, (stamp, stamp))
     _shared._write_rep_identity_now(original, SMILES)
     os.utime(original / '_identity.json', (1_760_000_010, 1_760_000_010))
@@ -178,6 +179,80 @@ def test_no_publication_on_unverified_inputs_or_changed_claim(tmp_path, monkeypa
     assert not marker.exists() or marker.is_symlink()
     assert victim.read_bytes() == b'original'
     assert not resources.first_cuda_views(run, run.settings(), 'caco2')
+
+
+@pytest.mark.parametrize('interruption', ['wrong order', 'timeout', 'replaced'])
+def test_failed_order_check_holds_only_the_affected_build(tmp_path, monkeypatch, interruption):
+    from slurm_scripts import papers_views, queue_ledgers as queue
+
+    run, ordered, marker = _run(tmp_path, monkeypatch)
+    monkeypatch.setattr(queue, 'my_jobs', lambda strict: [])
+    assert probe.check(run.root, record=True) == 0
+    old = marker.read_bytes()
+    before = run.path.read_bytes()
+    settings = run.settings()
+
+    def interrupted(task, _):
+        assert resources.order_check_hold(settings, task)
+        if interruption == 'timeout':
+            raise KeyboardInterrupt
+        if interruption == 'replaced':
+            probe._begin_order_check(run, settings, task)
+            return SMILES
+        return SMILES[::-1]
+
+    with monkeypatch.context() as ctx:
+        ctx.setattr(probe, '_smiles', interrupted)
+        if interruption == 'timeout':
+            with pytest.raises(KeyboardInterrupt):
+                probe.check(run.root, record=True)
+        else:
+            assert probe.check(run.root, record=True) == 1
+    assert marker.read_bytes() == old
+    assert not resources.order_check_hold(settings, 'logd')
+    assert not resources.first_cuda_views(run, settings, 'caco2')
+    assert probe.check(run.root) == 0  # A read-only check cannot release work.
+    for gpu in (True, False):
+        for name in (None, 'caco2'):
+            assert not papers_views._snapshot(queue, run.root, gpu=gpu, only_task=name)[2]
+    assert queue.papers_available(run.root) == ([], 0)
+    assert run.claim('arc:27', 'host', dataset='caco2', stage_name='reps', only_unit='reps') is None
+    with pytest.raises(ValueError, match='Sample order check'):
+        resources.check_view_dependencies(run.root, settings, 'caco2')
+    assert run.path.read_bytes() == before
+    assert probe.check(run.root, task='caco2', record=True) == 0
+    assert not resources.order_check_hold(settings, 'caco2')
+    assert resources.first_cuda_views(run, settings, 'caco2') == (ordered.stem,)
+    assert papers_views._requests(queue, run.root, 1, gpu=False)
+    assert run.path.read_bytes() == before
+
+
+@pytest.mark.parametrize('task', ['caco2', 'logd', 'herg_ki', 'adme_hlm', 'adme_rlm', 'adme_mdr1'])
+def test_empty_and_dangling_csv_cannot_start_a_fresh_build(tmp_path, task):
+    cache = tmp_path / 'cache'
+    shared = tmp_path / 'shared'
+    cache.mkdir()
+    shared.mkdir()
+    settings = ledger.default_settings(cache, shared)
+    path = cache / mol.TABLES[task]
+    assert resources.view_files_ready(settings, task)
+    path.symlink_to(shared / path.name)
+    assert not resources.view_files_ready(settings, task)
+    path.touch()
+    assert not resources.view_files_ready(settings, task)
+    path.write_bytes(b'synthetic')
+    assert resources.view_files_ready(settings, task)
+
+
+def test_no_gpu_candidates_still_checks_source_order(tmp_path, monkeypatch):
+    run, _, marker = _run(tmp_path, monkeypatch, old_gpu=False)
+    with monkeypatch.context() as ctx:
+        ctx.setattr(probe, '_smiles', lambda *_: SMILES[::-1])
+        assert probe.check(run.root, record=True) == 1
+    assert not resources.view_files_ready(run.settings(), 'caco2')
+    assert probe.check(run.root, record=True) == 0
+    assert resources.view_files_ready(run.settings(), 'caco2')
+    assert not marker.exists()
 
 
 def test_cached_readers_use_worker_order_and_restore_stashes(tmp_path, monkeypatch):

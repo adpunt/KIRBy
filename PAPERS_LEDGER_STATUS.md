@@ -9,6 +9,29 @@ The classifier report found 0 saved folds and no scores in the documented locati
 The default LogD log was absent from the submission folder.
 Production waits for the server checks.
 
+### Sample order before the first build
+
+The [first checks](#short-checks-on-an-allocated-node) with `--record` now hold each prediction task while checking sample order.
+A failed or interrupted check leaves the affected build waiting on ARC and HTC.
+The other prediction tasks retain their places.
+Once the cause is known, repeat the relevant check with `--dataset TASK --record`.
+The read-only check leaves the hold unchanged.
+No attempt is spent on a held build.
+
+An empty cached measurement file or a broken link prevents a build for the 6 tasks using OpenADMET, hERG Ki and Polaris ADME.
+A missing private file can still be downloaded by the builder.
+An antibody survey link to the original file cannot verify sample order.
+An older linked GPU view without an independent copy still qualifies for a private build on HTC.
+
+The local checks passed 107 tests before the time limit.
+The remaining 27 tests passed separately.
+The local OpenADMET and hERG Ki checks confirmed the order of 5,028 LogD, 2,158 Caco-2 and 1,412 hERG Ki measurements.
+The Caco-2 cache lacked independent copies of SMI-TED and MolFormer.
+All 17 local antibody prediction tasks passed the check.
+The antibody cache lacked independent copies of 25 views on 8 prediction tasks.
+Both commands together took 121 seconds and left the ledger and settings unchanged.
+ARC still needs separate counts.
+
 ### Initial model comparisons on 21 December
 
 No new prediction tasks or model choices have been added.

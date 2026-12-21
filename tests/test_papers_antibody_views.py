@@ -108,6 +108,40 @@ def test_survey_key_never_authorizes_array_reuse(run):
         views.verify_loaded(path.parent, ['igt5'], data)
 
 
+@pytest.mark.parametrize('alias', ['symlink', 'samefile'])
+def test_gpu_rebuild_when_ordered_igt5_is_the_original(run, monkeypatch, alias):
+    assert probe.check(run.root, record=True) == 0
+    path = ab.survey_path(run.settings()['shared_cache'], HEAVY, LIGHT, 'igt5')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    original = marker(run).parent / path.name
+    if alias == 'symlink':
+        path.symlink_to(original.resolve())
+    else:
+        path.write_bytes(original.read_bytes())
+        same = Path.samefile
+        monkeypatch.setattr(Path, 'samefile',
+                            lambda p, other: same(original if p == path else p, other))
+    assert 'igt5' in gpu(run)
+
+
+def test_wrong_order_held_at_claim_and_new_check_releases_only_its_task(run, monkeypatch):
+    from slurm_scripts import papers_views, queue_ledgers as queue
+
+    monkeypatch.setattr(queue, 'my_jobs', lambda strict: [])
+    assert probe.check(run.root, record=True) == 0
+    with monkeypatch.context() as ctx:
+        ctx.setattr(probe, '_sequences', lambda *_: (HEAVY[::-1], LIGHT))
+        assert probe.check(run.root, record=True) == 1
+    assert not gpu(run)
+    assert not papers_views._snapshot(queue, run.root, gpu=False)[2]
+    assert not papers_views._snapshot(queue, run.root, gpu=True)[2]
+    assert run.claim('arc:42', 'host') is None
+    assert run.stage_of(run.row(TASK), 'reps')['units']['reps']['attempts'] == 0
+    assert probe.check(run.root, task=TASK, record=True) == 0
+    assert gpu(run) == {'esmc', 'igt5'}
+    assert papers_views._snapshot(queue, run.root, gpu=False)[2]
+
+
 @pytest.mark.parametrize('damage', ['key', 'linked', 'source', 'order', 'settings', 'partial', 'retry'])
 def test_damaged_or_obsolete_record_cannot_justify_gpu(run, damage):
     assert probe.check(run.root, record=True) == 0

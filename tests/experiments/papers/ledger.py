@@ -534,6 +534,11 @@ class PapersLedger(L_mod.Ledger):
         name = stage['name']
         if row['kind'] == 'dataset' and row['dataset'] not in P.PAPER2_DATASETS:
             return 'prediction task outside the Papers run list'
+        if name == 'reps' and stage['status'] == 'pending' and row['kind'] == 'dataset':
+            from experiments.papers.resources import order_check_hold
+            why = order_check_hold(st, row['dataset'])
+            if why:
+                return why
         if name in (P.PRETRAINING_STEP, f'search_{P.REPS_EXCLUDED_SEARCH}') and (
                 row['dataset'] not in P.PRETRAINING_DATASETS):
             return 'outside the pretraining prediction tasks'

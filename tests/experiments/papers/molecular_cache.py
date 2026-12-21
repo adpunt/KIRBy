@@ -11,6 +11,8 @@ SOURCES = {
     'logd': 'openadmet_train.csv',
     'herg_ki': 'chembl_herg_ki.csv',
 }
+TABLES = {**SOURCES, **dict.fromkeys(
+    ('adme_hlm', 'adme_rlm', 'adme_mdr1'), 'polaris_adme_fang.csv')}
 SURVEY_RECORD = '_molecular_survey.json'
 
 
@@ -21,11 +23,19 @@ def survey_key(smiles):
     return hashlib.sha256('\n'.join(smiles).encode()).hexdigest()[:16]
 
 
-def source_record(settings, task):
+def source_record(settings, task, *, allow_absent=False):
     """Only inspect metadata at dispatch. The CPU check reads the samples once."""
-    name = SOURCES[task]
+    name = TABLES[task]
     source = Path(settings['cache_dir']) / name
-    if source.is_symlink() and Path(os.readlink(source)) != Path(settings['shared_cache']).absolute() / name:
+    if allow_absent:
+        # A genuinely absent input can be downloaded into the private cache.
+        # A dangling link or an empty existing file cannot.
+        try:
+            source.lstat()
+        except FileNotFoundError:
+            return None
+    if source.is_symlink() and (not settings.get('shared_cache')
+            or Path(os.readlink(source)) != Path(settings['shared_cache']).absolute() / name):
         raise ValueError(f'Unexpected molecular input link at {source}')
     stamp = views._source_record(source)
     if not stamp or not source.is_file() or not source.stat().st_size:
@@ -43,4 +53,4 @@ def missing_survey_copies(settings, task, folder, names, *, record=None):
         return ()
     return antibody_cache.missing_ordered_copies(
         settings, task, folder, names, record=record, filename=SURVEY_RECORD,
-        make_record=survey_record, reject_alias=True)
+        make_record=survey_record)

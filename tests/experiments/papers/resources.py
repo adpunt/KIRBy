@@ -136,7 +136,8 @@ def first_cuda_views(current, settings, task):
     """A different prediction task cannot turn a shared retry into a first GPU build."""
     from experiments.papers.representation_cache import first_build_pending, folder_name
 
-    if not first_build_pending(current.stage_of(current.row(task), 'reps')):
+    if (not first_build_pending(current.stage_of(current.row(task), 'reps'))
+            or order_check_hold(settings, task)):
         return ()
     missing = missing_cuda_views(settings, task)
     if not missing:
@@ -151,16 +152,38 @@ def first_cuda_views(current, settings, task):
     return missing
 
 
-def check_view_files(settings, task):
+def order_check_path(settings, task):
+    """Keep a check separate from shared arrays and an earlier scheduling hint."""
+    return Path(settings['cache_dir']) / 'rep_cache' / f'.{task}.checking-order'
+
+
+def order_check_hold(settings, task):
+    """Only an explicit --record check can hold a first build or clear its hold."""
+    try:
+        order_check_path(settings, task).lstat()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        return f'Cannot read the sample order check for {task}. {exc}'
+    return f'Sample order check unfinished or failed for {task}. Repeat the check with --record.'
+
+
+def check_view_files(settings, task, *, checking_order=False):
     """Check the same array headers as the loader before reserving compute.
 
     A dangling link is a damaged source, not an empty place to write a build.
     Read the original order record before deciding which links may need work.
     """
-    from experiments.papers import representation_cache as views
+    from experiments.papers import molecular_cache, representation_cache as views
+    if not checking_order:
+        why = order_check_hold(settings, task)
+        if why:
+            raise ValueError(why)
     folder = Path(settings['cache_dir']) / 'rep_cache' / views.folder_name(task)
     if folder.is_symlink() or folder.parent.is_symlink():
         raise ValueError(f'Expected a private representation directory at {folder}')
+    if task in molecular_cache.TABLES:
+        molecular_cache.source_record(settings, task, allow_absent=True)
     existing, missing, linked = [], [], []
     for name in views.required_views(task):
         path = folder / f'{name}.npy'

@@ -1,7 +1,7 @@
 """Check ordered SMILES copies on an allocated CPU before the first view builds.
 
-Read only cached OpenADMET and hERG Ki inputs. Only --record writes a
-scheduling hint in the private run. No view is built or approved here.
+Read only cached OpenADMET and hERG Ki inputs. Only --record saves routing
+information and holds unfinished checks. No view is built or approved here.
 """
 import argparse
 from contextlib import redirect_stdout
@@ -16,7 +16,9 @@ if __package__ in (None, ''):
 
 from experiments.papers import ledger, molecular_cache, plan, resources
 from experiments.papers import representation_cache as views
-from experiments.papers.check_antibody_views import _check_run, _pending
+from experiments.papers.check_antibody_views import (
+    _begin_order_check, _check_run, _finish_order_check, _pending,
+)
 
 
 def _smiles(task, cache):
@@ -43,41 +45,43 @@ def _smiles(task, cache):
 
 
 def _check_task(current, settings, task, record):
+    token = _begin_order_check(current, settings, task) if record else None
     from experiments._shared import _rep_identity
 
     cache = Path(settings['cache_dir'])
     folder = cache / 'rep_cache' / task
-    _, linked = resources.check_view_files(settings, task)
+    _, linked = resources.check_view_files(settings, task, checking_order=True)
     candidates = [name for name in linked if name in resources.CUDA_VIEWS
                   and views._source(folder / f'{name}.npy')[1]]
-    if not candidates:
-        print(f'{task} | no older linked GPU views', flush=True)
-        return False
-
-    before = molecular_cache.source_record(settings, task)
-    smiles = _smiles(task, cache)
-    key = molecular_cache.survey_key(smiles)
-    order = views.build_order(folder, _rep_identity(smiles))
-    if order is None:
-        raise ValueError(f'Missing order record for {task}')
-    evidence = molecular_cache.survey_record(settings, task, key, order)
-    if before != molecular_cache.source_record(settings, task):
-        raise ValueError(f'Molecular inputs changed during the check of {task}')
-
-    def missing():
-        return molecular_cache.missing_survey_copies(
+    order = None
+    before = molecular_cache.source_record(settings, task, allow_absent=not linked)
+    if before:
+        smiles = _smiles(task, cache)
+        key = molecular_cache.survey_key(smiles)
+    if linked:
+        order = views.build_order(folder, _rep_identity(smiles))
+        if order is None:
+            raise ValueError(f'Missing order record for {task}')
+    if candidates:
+        evidence = molecular_cache.survey_record(settings, task, key, order)
+        absent = molecular_cache.missing_survey_copies(
             settings, task, folder, candidates, record=evidence)
-
-    absent = missing()
+    if before != molecular_cache.source_record(settings, task, allow_absent=not linked):
+        raise ValueError(f'Molecular inputs changed during the check of {task}')
     if record:
         # Read the CSV outside the lock. Recheck the claim, request, source
         # stamps and ordered copies before publishing in the private folder.
-        with current.locked(write=False):
-            if _check_run(current) != settings or not _pending(current, task):
-                raise ValueError(f'First build changed during the check of {task}')
-            if absent != missing():
-                raise ValueError(f'Ordered copies changed during the check of {task}')
-            views._write_record(folder / molecular_cache.SURVEY_RECORD, json.dumps(evidence).encode())
+        with _finish_order_check(current, settings, task, token, linked, order):
+            if before != molecular_cache.source_record(settings, task, allow_absent=not linked):
+                raise ValueError(f'Molecular inputs changed during the check of {task}')
+            if candidates:
+                if absent != molecular_cache.missing_survey_copies(
+                        settings, task, folder, candidates, record=evidence):
+                    raise ValueError(f'Ordered copies changed during the check of {task}')
+                views._write_record(folder / molecular_cache.SURVEY_RECORD, json.dumps(evidence).encode())
+    if not candidates:
+        print(f'{task} | no older linked GPU views', flush=True)
+        return False
     print(f'{task} | {order[0]} samples | older GPU views {len(candidates)} | '
           f'missing independent copies {len(absent)} | {", ".join(absent) or "none"}', flush=True)
     return True
