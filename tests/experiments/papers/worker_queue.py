@@ -5,6 +5,15 @@ from pathlib import Path
 import sys
 
 
+# Apply the same five minutes used for an isolated worker check. The worker
+# still tests the actual remaining allocation immediately before claiming.
+SETUP_SECONDS = 300
+
+
+def usable_seconds(wall):
+    return max(0, wall - SETUP_SECONDS)
+
+
 def prefix(root):
     token = hashlib.sha256(str(Path(root).resolve()).encode()).hexdigest()[:12]
     return f'kpw_{token}_'
@@ -32,7 +41,7 @@ def unmatched(requirements, workers):
     """Spend each pending wall once, longest fitting unit first."""
     remaining = sorted(requirements)
     for seconds in sorted(workers.values()):
-        index = bisect_left(remaining, seconds) - 1
+        index = bisect_left(remaining, usable_seconds(seconds)) - 1
         if index >= 0:
             remaining.pop(index)
     return remaining

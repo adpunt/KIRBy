@@ -7,7 +7,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from experiments import worker
-from experiments.papers import resources, worker_queue
+from experiments.papers import ledger, resources, worker_queue
 from slurm_scripts import queue_ledgers as queue
 
 
@@ -32,10 +32,41 @@ def test_reservations_on_one_run(tmp_path):
 
 def test_one_unit_for_each_sufficient_wall():
     required = [0, 120, 9000, 15000, 80000]
-    assert worker_queue.remaining(required, {'1': 15000, '2': 120, '3': 10000}, 2) == [15000, 80000]
+    assert worker_queue.remaining(required, {'1': 15000, '2': 420, '3': 10000}, 2) == [15000, 80000]
     assert worker_queue.remaining(required[1:], {'1': 120}, 4) == required[1:]
     assert worker_queue.remaining(required, {}, 2) is required
     assert required == [0, 120, 9000, 15000, 80000]
+
+
+@pytest.mark.parametrize('step,prefix', [('search_pruned', 'search'), ('full_check', 'full__dnn_')])
+def test_delayed_first_claim_needs_a_longer_wall(batch, monkeypatch, step, prefix, capsys):
+    root, run, jobs, sent = batch
+    current = ledger.PapersLedger(root)
+    row = dict(stages=[dict(name=step, units={
+        prefix + '_f0': dict(status='ok', seconds=35949),
+        prefix + '_f1': dict(status='pending')})])
+    required = current.required_wall(row, step, prefix + '_f1')
+    assert required == pytest.approx(43138.8)
+    assert worker_queue.unmatched([required], {'1': 43140}) == [required]
+    monkeypatch.setattr(queue, 'papers_run', lambda n, path: (path, [required]))
+    jobs.append(waiting(root))
+    run(1)
+    assert sent == ['47:59:00']
+    assert '1 units remain' in capsys.readouterr().out
+
+
+def test_setup_inclusive_boundary_matches_waiting_and_new_jobs(batch, monkeypatch, capsys):
+    root, run, jobs, sent = batch
+    # Exactly equal still fails the worker's strict remaining wall check.
+    requirements = [0, 42839, 42840]
+    assert worker_queue.unmatched(requirements, {'1': 43140}) == [0, 42840]
+    assert worker_queue.unmatched([0], {'1': 300}) == [0]
+    monkeypatch.setattr(queue, 'papers_run', lambda n, path: (path, requirements))
+    run(3)
+    assert sent == ['11:59:00', '11:59:00', '47:59:00']
+    output = capsys.readouterr().out
+    assert '11:59:00 fits 2 eligible units' in output
+    assert '47:59:00 fits 3 eligible units' in output
 
 
 def test_papers_order_ignores_another_tasks_failed_timing():

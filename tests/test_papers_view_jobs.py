@@ -97,10 +97,20 @@ def test_waiting_worker_needs_a_build_only_if_other_work_cannot_fit(root, monkey
     current, settings, pending = papers_views._snapshot(queue, root)
     work = [(current.row('logd'), dict(name='search_pruned'), 'search_f0')]
     monkeypatch.setattr(queue, 'papers_candidates', lambda *args: work)
-    for seconds, needed in [(3600, 1), (3599, 0)]:
+    for seconds, needed in [(3600, 1), (3599, 1), (3300, 1), (3299, 0)]:
         monkeypatch.setattr(current, 'required_wall', lambda *args: seconds)
         available, reserved = papers_views._available(queue, current, settings, pending, jobs)
         assert available == ['logd', 'caco2'] and reserved == needed
+    jobs[0]['name'] = worker_queue.prefix(root) + '300'
+    assert papers_views._available(queue, current, settings, pending, jobs)[1] == 0
+
+
+def test_reservation_cannot_use_the_setup_allowance(root, monkeypatch):
+    from slurm_scripts import queue_ledgers as queue
+
+    monkeypatch.setattr(queue, 'run', lambda *a, **kw: pytest.fail('Unexpected Slurm call'))
+    with pytest.raises(SystemExit, match='more than 300 seconds'):
+        queue.main(args(root, 1, wall='00:05:00'))
 
 
 def test_named_reservation_waits_for_a_general_batch(root, monkeypatch):

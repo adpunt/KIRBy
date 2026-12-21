@@ -83,7 +83,8 @@ def _available(queue, current, settings, pending, jobs):
     queued = {job['name'] for job in jobs}
     candidates = resources.view_candidates(current, settings, pending, queued)
     available = [task for task in pending if task in candidates]
-    workers = worker_queue.pending(current.root, jobs)
+    workers = {job: wall for job, wall in worker_queue.pending(current.root, jobs).items()
+               if worker_queue.usable_seconds(wall)}
     if not workers or not available:
         return available, 0
     # First builds on a fresh allocation have no measured wall requirement.
@@ -134,6 +135,10 @@ def report(queue, root, jobs):
 
 
 def _checked_commands(queue, args):
+    from experiments.papers.worker_queue import SETUP_SECONDS, usable_seconds
+
+    if not usable_seconds(queue.wall_seconds(args.time)):
+        raise ValueError(f'The first build needs more than {SETUP_SECONDS} seconds for setup and verification')
     root = args.run
     worker = queue.REPO / 'tests/slurm_scripts/papers_worker.sh'
     if not worker.is_file() or not (queue.REPO / 'setup.sh').is_file():

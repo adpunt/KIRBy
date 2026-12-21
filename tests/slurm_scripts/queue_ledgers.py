@@ -205,6 +205,7 @@ def split(n, clusters):
 def papers_batches(n, requirements, options, chosen):
     """Match proposed walls to distinct eligible units. Never assign tasks or alter priorities."""
     from bisect import bisect_left
+    from experiments.papers.worker_queue import usable_seconds
 
     needed = sorted(requirements)[:n]
     # A request beyond today's work is explicit and carries a warning. Give
@@ -214,7 +215,7 @@ def papers_batches(n, requirements, options, chosen):
 
     def assign(option, count):
         nonlocal covered
-        fits = bisect_left(needed, wall_seconds(option['wall']))
+        fits = bisect_left(needed, usable_seconds(wall_seconds(option['wall'])))
         take = min(count, fits - covered)
         if take > 0:
             if batches and batches[-1][0] == option:
@@ -228,7 +229,7 @@ def papers_batches(n, requirements, options, chosen):
     for option in sorted(chosen.values(), key=lambda o: wall_seconds(o['wall'])):
         assign(option, counts[option['cluster']])
     while covered < n:
-        longer = choose([o for o in options if wall_seconds(o['wall']) > needed[covered]])
+        longer = choose([o for o in options if usable_seconds(wall_seconds(o['wall'])) > needed[covered]])
         if not longer:
             sys.exit(f'Verified walls cover only {covered} of {n} Papers jobs. Nothing submitted.')
         assign(min(longer.values(), key=lambda o: o['start']), n - covered)
@@ -528,7 +529,8 @@ def cmd_smoke(a):
     required, retry_id = ready()
     # A single check ends after the requested unit. Leave room for setup, the
     # ledger and output validation in addition to the actual subprocess timeout.
-    overhead = 300
+    from experiments.papers.worker_queue import SETUP_SECONDS
+    overhead = SETUP_SECONDS
     cluster = 'htc' if a.gpu else 'arc'
     options = [o for o in probe(wall=a.time, gpu=a.gpu, clusters=(cluster,))
                if o['cluster'] == cluster and o['start'] and wall_seconds(o['wall']) > required + overhead]
@@ -638,19 +640,18 @@ def _submit_batch(a, smoke, papers, requirements, *, workers=None, longest=0):
             sys.exit(f'Cannot verify Paper 3 smoke run. {exc}. Nothing submitted.')
     options = (probe(wall=FULL_WALL, partitions=('medium', 'long'), clusters=('arc',))
                if a.long else probe(clusters=('arc',)))
-    if smoke:
-        options = [o for o in options if wall_seconds(o['wall']) > min(requirements)]
-    if papers:
+    if papers or smoke:
+        from experiments.papers import worker_queue
+
         shortest = min(requirements, default=longest)
-        options = [o for o in options if wall_seconds(o['wall']) > shortest]
-        if not options:
+        options = [o for o in options if worker_queue.usable_seconds(wall_seconds(o['wall'])) > shortest]
+        if not options and papers:
             sys.exit('No requested wall can fit an eligible Papers unit. Nothing submitted.')
     chosen = choose(options)
     if not chosen:
         sys.exit('No verified ARC start time. Nothing submitted.')
     log_dir = smoke / 'logs' if smoke else REPO / 'logs/ledger_workers'
     if papers:
-        from experiments.papers import worker_queue
         # Explicit requests for future jobs still use the longest known
         # requirement, even if waiting jobs cover all long units.
         requested = requirements + [longest] * max(0, a.n - len(requirements))
@@ -685,9 +686,11 @@ def _submit_batch(a, smoke, papers, requirements, *, workers=None, longest=0):
         cluster = o['cluster']
         if papers and n:
             limit = wall_seconds(o['wall'])
-            fits = sum(seconds < limit for seconds in requirements)
+            usable = worker_queue.usable_seconds(limit)
+            fits = sum(seconds < usable for seconds in requirements)
             print(f"{cluster} wall {o['wall']} fits {fits} eligible units, "
-                  f"including {requirements.count(0)} without matching timings.")
+                  f"including {requirements.count(0)} without matching timings. "
+                  f"Allow {worker_queue.SETUP_SECONDS} seconds for setup and verification.")
         print(f"{n} jobs on {cluster} {o['partition']}, {o['wall']}, {CPUS} CPUs, {MEM}, "
               f"estimated start {o['start']}")
         for _ in range(n):

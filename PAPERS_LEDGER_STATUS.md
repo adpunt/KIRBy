@@ -31,11 +31,20 @@ The local check passed 169 tests.
 
 ### Production search and progress updates
 
-Production experiments require `experiments_search=pruned` in both the ledger and worker.
+Commit `5edd9bfa` requires `experiments_search=pruned` in both the production ledger and worker.
 The fast search runs as a separate comparison.
 A malformed search setting reports the search name before the worker starts.
 Only the boolean `true` opens the initial model sweep.
 No S or T prediction task has been added to the sweep.
+
+The queue reserves the existing 300-second setup allowance when matching new and waiting workers to units.
+A simulated fold taking 35,949 seconds required 43,138.8 seconds under the worker's existing 20% allowance.
+The earlier check counted an 11-hour 59-minute wall with only 1.2 seconds left for setup.
+The corrected check selected the longer wall in simulations of both a pruned search and a full check.
+All 159 local queue and worker checks passed.
+Actual setup times on ARC and HTC are unmeasured.
+Slurm job names still carry the complete wall.
+The worker still checks the remaining wall before each claim.
 
 A synthetic 39-task ledger had completed the standard searches and the first Paper 3 steps.
 The same progress update checked the front of the queue once instead of 60 times.
@@ -245,7 +254,7 @@ The test also checked a failed rebuild and verified the two original files byte 
 | Pair classifier sweep | The folder appeared during ARC job `14231906`. Slurm reports a cancelled shell. No saved scores verified. | Check training counts, memory and recovery before restarting. Check all 3 held-out groups, refused targets, combined training, elapsed time and saved scores after a completed fit. |
 | November views | The history check at `b2026259` read the original lists for all 39 tasks. Original sample order is missing on 10 tasks. | Check current inputs in isolated workers. Separate build records from evidence for individual views. |
 | November searches | No earlier search approved. No completed Paper 3 units reported. | Fresh searches in a separate run. Keep the earlier files for inspection. |
-| Pretraining | All loss and further training decisions recorded below. | Verify both production molecule lists and the separate server test. |
+| Pretraining | The loss functions and further training settings are recorded below. | Check the two early stopping questions, both production molecule lists and the separate server test. |
 | Sequence models | Adelaide reported 72 queued framework jobs. The 12 possible interval model jobs remain unidentified. | Leave all jobs unchanged. Check the results before selecting defaults. |
 | Slurm account | Adelaide is considering `stat-cadd`. Slurm confirmed `stat-ecr` for job `9699879`. | Keep Slurm's default account selection. Check each cluster separately using `queue_ledgers.py check --summary`. |
 
@@ -1091,7 +1100,7 @@ Both checks preserved the ledger, progress document, events and settings.
 - The fold 0 review and later noise folds require the same verified reduced searches as the saved scores.
 - The queue uses successful timings from the same prediction task and matching work when checking a wall.
 - The queue matches short walls against separate eligible units before proposing longer walls for the remaining jobs.
-- An isolated batch check reserves 300 seconds beyond the worker timeout for setup and verification. Setup time on HTC remains unmeasured.
+- Isolated batch checks and production estimates allow 300 seconds for setup and verification.
 - A simulated queue with 1 short search and 2 longer searches received 1 short job and 2 longer jobs.
 - The queue refuses a second isolated check for the same prediction task while the earlier job is waiting or running.
 - The separate Paper 3 batch worker checks isolation before submission and on allocation.
@@ -1110,6 +1119,20 @@ The [ARC check](tests/slurm_scripts/runbook/PAPERS.md#check-the-november-run) us
 The hours required to rebuild any unverified views on ARC are unmeasured.
 
 ## Pretraining evidence
+
+### Early stopping questions from the worker check on 21 December
+
+Both questions affect checkpoint selection. No change has been made to either calculation.
+The effects on each task's score are unmeasured.
+
+| Calculation | Current [worker](tests/experiments/papers/pretraining.py) | Alternative |
+|---|---|---|
+| Validation loss during pretraining, further training and training from scratch | Equal weight per batch. With 257 single-target samples and 256 samples per batch, the final sample receives 50% of the weight. | Equal weight per scored entry. The final sample receives about 0.39% of the weight in the same example. |
+| Task label mean and spread during further training and training from scratch | All outer training samples, including the early stopping samples. | Fitting samples alone, with 0 early stopping labels. |
+
+The outer test labels stay separate in both cases.
+The earlier descriptor decision covers descriptor targets during pretraining.
+The two questions leave the chosen losses, learning rates, batch size and patience unchanged.
 
 The [late handoff](PRETRAINING_LEDGER_HANDOFF_2026-12-17.md) reported 725 of 1,824 configurations for LogD fold 0.
 The [current grid check](tests/test_papers_excluded_coverage.py) counts 7,080 configurations per outer fold for LogD with exclusions.
