@@ -99,12 +99,22 @@ def view_candidates(current, settings, ready_tasks, queued, *, live_jobs=()):
 
 
 def missing_cuda_views(settings, task):
-    """Only missing views can use a GPU. Comparing even a large cache is CPU work."""
+    """Use a GPU for missing views and confirmed private builds only."""
+    from experiments.papers.antibody_cache import missing_survey_copies
     from experiments.papers.representation_cache import folder_name, required_views
 
     folder = Path(settings['cache_dir']) / 'rep_cache' / folder_name(task)
-    return tuple(name for name in required_views(task)
-                 if name in CUDA_VIEWS and not (folder / f'{name}.npy').is_file())
+    names = [name for name in required_views(task) if name in CUDA_VIEWS]
+    rebuilds = ()
+    if names and settings.get('shared_cache'):
+        try:
+            rebuilds = missing_survey_copies(settings, task, folder, names)
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            # An obsolete scheduling record cannot justify a GPU or hold a
+            # CPU worker. The loader checks the original inputs separately.
+            pass
+    return tuple(name for name in names
+                 if name in rebuilds or not (folder / f'{name}.npy').is_file())
 
 
 def first_cuda_views(current, settings, task):

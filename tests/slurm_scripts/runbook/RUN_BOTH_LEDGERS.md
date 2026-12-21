@@ -118,7 +118,17 @@ python3 tests/slurm_scripts/queue_ledgers.py submit COUNT --papers-only --run "$
 
 Use a new run with private representation and search caches.
 Keep the November run and `CURRENT_PAPERS` unchanged.
-Run both checks from the repository after setup.
+On an allocated CPU, check older antibody views before reserving GPU jobs.
+This optional check reads the cached samples and saves the survey name and order check in each applicable private folder.
+Omit `--record` for a read-only check.
+
+```bash
+timeout 180s python3 -Bu tests/experiments/papers/check_antibody_views.py --run "${NEW_RUN:?Set NEW_RUN to the new Papers folder}" --record
+```
+
+The queue checks the ordered survey again when a GPU job starts.
+The worker still checks sample order and feature values before reuse.
+Run both queue checks from the repository after setup.
 
 ```bash
 python3 tests/slurm_scripts/queue_ledgers.py check --summary --views --run "${NEW_RUN:?Set NEW_RUN to the new Papers folder}"
@@ -127,7 +137,7 @@ python3 tests/slurm_scripts/queue_ledgers.py check --summary --gpu --run "$NEW_R
 
 Every available build has a CPU path.
 The GPU count is a subset of the CPU count.
-The GPU list includes only missing views whose builders explicitly select CUDA.
+The GPU list includes missing views and confirmed private rebuilds whose builders explicitly select CUDA.
 Checking cached values uses a CPU.
 An earlier file may still need a fresh calculation after the ordered input check.
 

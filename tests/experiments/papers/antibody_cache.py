@@ -3,6 +3,7 @@ import hashlib
 import json
 from numbers import Integral
 from pathlib import Path
+import re
 
 from experiments.papers.representation_cache import _stamp, check_vector
 
@@ -31,6 +32,64 @@ def survey_path(cache, heavy_seqs, light_seqs, name):
     content = '\n'.join(heavy) + '\n\n' + '\n'.join(light)
     key = hashlib.sha256(content.encode()).hexdigest()[:16]
     return Path(cache) / 'reps' / f'ab_{key}' / f'{name}.npy'
+
+
+# Only the explicit compute-node check writes this record. The queue cannot
+# reconstruct the survey name from the folder's different sample-order hash.
+# The loader never reads this record to accept or replace an array.
+SURVEY_RECORD = '_antibody_survey.json'
+
+
+def survey_record(settings, task, key, order):
+    from experiments.papers.representation_cache import first_build_request
+
+    if not isinstance(key, str) or not re.fullmatch('ab_[0-9a-f]{16}', key):
+        raise ValueError('Expected the ordered survey directory name')
+    root = Path(settings['cache_dir']).parent
+    request = first_build_request(root, settings, task)
+    payload = json.dumps([request, key, order]).encode()
+    return {'survey': key, 'request_and_order': hashlib.sha256(payload).hexdigest()}
+
+
+def missing_survey_copies(settings, task, folder, names, *, record=None):
+    """An older link with no ordered survey copy requires a private build.
+
+    Recheck the linked source, folder order and survey absence at dispatch.
+    Leave comparisons of existing survey arrays to the normal CPU checks.
+    """
+    from experiments.papers import representation_cache as views
+
+    if record is None:
+        marker = folder / SURVEY_RECORD
+        if not marker.is_file():
+            return ()
+        if (marker.is_symlink() or marker.stat().st_nlink != 1
+                or marker.stat().st_size > 512):
+            raise ValueError(f'Invalid survey record at {marker}')
+        record = json.loads(marker.read_bytes())
+    cache = Path(settings['cache_dir'])
+    shared = Path(settings['shared_cache']).absolute()
+    if (folder != cache / 'rep_cache' / task or cache.is_symlink()
+            or folder.is_symlink() or folder.parent.is_symlink()
+            or not isinstance(record, dict)):
+        raise ValueError('Expected a private antibody folder and survey record')
+    key = record.get('survey')
+    if record != survey_record(settings, task, key, views._stored_order(folder)):
+        raise ValueError(f'Changed survey request or sample order for {task}')
+    missing = []
+    for name in names:
+        path = folder / f'{name}.npy'
+        if name == 'esm2_entropy_top20' or not path.is_symlink():
+            continue
+        source, older = views._source(path)
+        if source != shared / 'rep_cache' / task / path.name:
+            raise ValueError(f'Check the shared folder of {path}')
+        if older:
+            try:
+                (shared / 'reps' / key / path.name).lstat()
+            except FileNotFoundError:
+                missing.append(name)
+    return tuple(missing)
 
 
 def rebuild_reason(source, values, heavy, light):

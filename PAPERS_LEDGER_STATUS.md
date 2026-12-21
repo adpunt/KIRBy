@@ -37,7 +37,7 @@ A malformed search setting reports the search name before the worker starts.
 Only the boolean `true` opens the initial model sweep.
 No S or T prediction task has been added to the sweep.
 
-The queue reserves the existing 300-second setup allowance when matching new and waiting workers to units.
+Commit `3496a374` reserves the existing 300-second setup allowance when matching new and waiting workers to units.
 A simulated fold taking 35,949 seconds required 43,138.8 seconds under the worker's existing 20% allowance.
 The earlier check counted an 11-hour 59-minute wall with only 1.2 seconds left for setup.
 The corrected check selected the longer wall in simulations of both a pruned search and a full check.
@@ -336,6 +336,7 @@ Use absolute paths from the login prompt and direct file checks with time limits
 
 | Choice | Evidence | Work waiting |
 |---|---|---|
+| Validation loss and task label scaling | [Early stopping questions](#early-stopping-questions-from-the-worker-check-on-21-december) | Pretraining, further training and matched fits from scratch |
 | Classifier activity values | [Pair labels](#classifier-checks-on-21-december) differ across the three conversions. The inclusive gap is unchanged. | Separate classifier sweep |
 | SVM limit for the separate classifier sweep | The 10,000-example limit blocks 6,093 fits. Running the same SVM above the limit would leave 0 blocked by the registry. Runtime is unmeasured. | The classifier sweep only |
 | ESM-2 position selection | The [Papers loader](tests/experiments/_shared.py) uses all sequences for the 20 positions. The [survey](tests/antibody_baseline_survey.py) uses training sequences. Score and timing differences are unmeasured. | `flab_binding_koenig`, `flab_expression_adams`, `tz_her2_multiclass`, `ginkgo_colloidal`, `ginkgo_hic` and `ginkgo_titer` |
@@ -452,6 +453,24 @@ An out-of-memory job needs a log check before another request.
 Use `ledger.py --run "$NEW_RUN" audit --jobs` to see the affected units and their logs.
 
 ### Short checks on an allocated node
+
+The [ordered antibody check](tests/experiments/papers/check_antibody_views.py) identifies older linked views needing private builds.
+Use the [runbook](tests/slurm_scripts/runbook/RUN_BOTH_LEDGERS.md#choose-workers-for-the-first-view-builds) on an allocated CPU.
+The check cannot release a search or approve an earlier result.
+The worker checks the survey again before claiming a GPU build.
+An updated survey can remove the need for the GPU.
+
+The local humanness worker reached the 150-second limit during the IgT5 rebuild.
+The source view stayed intact and no search ran.
+The local order check confirmed 564 samples and identified 8 missing ordered copies for GPU-capable views in 7.45 seconds.
+The earlier queue preview had identified 0 GPU builds for humanness.
+
+The separate local check of 17 antibody prediction tasks found 21 such views across 4 tasks.
+Koenig expression had 10 views, humanness had 8, AbCoV had 2 and Ginkgo HIC had 1.
+The preview retained all 17 CPU builds and raised the number eligible for GPU work from 16 builds to 17 builds.
+All 45 checked existing files retained their sizes and modification times.
+The checks passed 225 local tests.
+ARC needs a separate check of the server files.
 
 The [dependency check](tests/experiments/papers/check_paper3_dependencies.py) uses the worker's noise package and matched pair code.
 The noise check holds labels and training samples fixed while changing group membership.

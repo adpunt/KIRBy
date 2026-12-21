@@ -113,7 +113,7 @@ def _requests(queue, root, n, *, gpu=False):
 def report(queue, root, jobs):
     """Report the current options without reserving a job or moving a priority."""
     current, settings, pending = _snapshot(queue, root)
-    from experiments.papers import resources
+    from experiments.papers import representation_cache as views, resources
 
     queued = {job['name'] for job in jobs}
     reserved = sum(job_name(root, task) in queued for task in pending)
@@ -130,8 +130,15 @@ def report(queue, root, jobs):
     if general:
         print(f'{general} first builds needed by waiting ARC workers')
     for task in optional:
-        print(f'{task} | missing GPU-capable views | {", ".join(missing[task])}')
-    print('An earlier view can still require a private rebuild after the order and value checks.')
+        folder = Path(settings['cache_dir']) / 'rep_cache' / views.folder_name(task)
+        builds = [name for name in missing[task] if not (folder / f'{name}.npy').is_file()]
+        rebuilds = [name for name in missing[task] if name not in builds]
+        if builds:
+            print(f'{task} | missing GPU-capable views | {", ".join(builds)}')
+        if rebuilds:
+            print(f'{task} | GPU-capable views requiring private builds | {", ".join(rebuilds)}')
+    print('The worker verifies the order and values before reuse. '
+          'Check older antibody links on an allocated CPU with check_antibody_views.py.')
 
 
 def _checked_commands(queue, args):

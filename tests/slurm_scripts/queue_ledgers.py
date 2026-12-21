@@ -16,7 +16,7 @@ smoke checks one isolated worker unit and prints a proposal. Only --submit queue
 The worker runs papers_worker.sh for the selected Papers run. Delayed eligibility
 spaces requests by 10 seconds without charging that wait to a running job.
 
-QUEUE TIME. CPU jobs default to ARC. HTC GPU workers build missing neural views.
+QUEUE TIME. CPU jobs default to ARC. HTC GPU workers take missing neural views and confirmed private rebuilds.
 `sbatch --test-only` asks when a job of this shape would start and submits nothing.
 Each cluster supplies its partition limits. Of the requests
 starting within PREFER_LONG_H hours of the earliest, prefer the longest.
@@ -514,7 +514,7 @@ def cmd_smoke(a):
             if a.gpu:
                 from experiments.papers import ledger, resources
                 if not resources.missing_cuda_views(ledger.read_settings(root), a.dataset):
-                    raise ValueError('No missing neural views for this GPU check')
+                    raise ValueError('No missing neural views or confirmed private rebuilds for this GPU check')
         except (OSError, ValueError) as exc:
             sys.exit(f'Worker check unavailable. {exc}. Nothing submitted.')
         try:
@@ -955,7 +955,7 @@ def main(argv=None):
     smoke.add_argument('--unit', required=True)
     smoke.add_argument('--timeout', required=True, type=int, help='seconds for this unit')
     smoke.add_argument('--time', help='check a specific batch wall [days-]HH:MM:SS')
-    smoke.add_argument('--gpu', action='store_true', help='check a missing neural view build on HTC')
+    smoke.add_argument('--gpu', action='store_true', help='check a missing neural view or confirmed rebuild on HTC')
     smoke.add_argument('--retry-timeout', action='store_true',
                        help='retry one isolated search after checking the original timeout log')
     smoke.add_argument('--submit', action='store_true', help='submit after verifying the actual script')
@@ -974,7 +974,7 @@ def main(argv=None):
     p.add_argument('--run', type=named_run, help='select a Papers run without changing CURRENT_PAPERS')
     p.add_argument('--step', choices=['reps'], help='first view builds only, one prediction task per job')
     p.add_argument('--preview-id', help='submit only the first builds and job requests in this preview')
-    p.add_argument('--gpu', action='store_true', help='request 1 HTC GPU for each missing neural view build')
+    p.add_argument('--gpu', action='store_true', help='request 1 HTC GPU per eligible first view build')
     p.add_argument('--cluster', choices=CLUSTERS, help='measured cluster for the first view builds')
     p.add_argument('--time', help='measured wall for the first view builds in [days-]HH:MM:SS')
     p.add_argument('--timeout', type=int, help='seconds per Paper 3 smoke check')
@@ -990,7 +990,7 @@ def main(argv=None):
             a.step != 'reps' or not re.fullmatch('[a-f0-9]{16}', a.preview_id)):
         ap.error('Use --preview-id with --step reps and the exact ID from the preview')
     if a.cmd == 'smoke' and a.gpu and a.step != 'reps':
-        ap.error('GPU checks are for missing neural views. Use --step reps')
+        ap.error('GPU checks are for first view builds. Use --step reps')
     if a.cmd == 'submit' and (a.gpu or any(x is not None for x in (a.step, a.cluster, a.time))):
         cluster = 'htc' if a.gpu else 'arc'
         if a.cluster and a.cluster != cluster:
