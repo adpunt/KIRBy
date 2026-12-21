@@ -106,6 +106,8 @@ def _check(root, dataset, step, unit, seconds, mem_gb, *, retry_timeout, gpu):
     if step == 'reps':
         from experiments.papers import resources
         settings = view.settings()
+        # A broken link cannot be rebuilt in place, even on a GPU.
+        resources.check_view_files(settings, dataset)
         peers = resources.view_build_peers(view, settings, dataset)
         if gpu and not resources.first_cuda_views(view, settings, dataset):
             raise ValueError('No missing neural views or confirmed private rebuilds eligible for a first GPU check')

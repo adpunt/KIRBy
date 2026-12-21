@@ -309,6 +309,31 @@ def test_batch_preview_and_submit_use_verified_arc_job(root, monkeypatch, capsys
     assert before == (root / 'ledger.json').read_bytes()
 
 
+@pytest.mark.parametrize('gpu', [True, False])
+@pytest.mark.parametrize('during_estimate', [True, False])
+def test_broken_link_never_reserves_a_worker(root, monkeypatch, gpu, during_estimate):
+    from experiments.papers import representation_cache as views, resources
+
+    folder = root / 'cache' / 'rep_cache' / views.folder_name('logd')
+    folder.mkdir(exist_ok=True)
+    write(folder / '_identity.json', dict(n_rows=2, sha1='a' * 40,
+                                          stamped_by='the run that built the arrays'))
+    view = next(name for name in views.required_views('logd') if name in resources.CUDA_VIEWS)
+    path = folder / f'{view}.npy'
+
+    def damage():
+        path.symlink_to(root / 'unavailable.npy')
+
+    if not during_estimate:
+        damage()
+    queue, args, calls = _queue(root, monkeypatch, before_submit=damage if during_estimate else None)
+    with pytest.raises(SystemExit, match='Missing or invalid view'):
+        queue.main([*args, *(['--gpu'] if gpu else []), '--submit'])
+    assert len(calls) == int(during_estimate)
+    assert all('--test-only' in cmd for cmd in calls)
+    assert path.is_symlink() and not path.exists()
+
+
 def test_smoke_gpu_only_for_an_uncached_neural_view(root, monkeypatch):
     from experiments.papers import resources
 

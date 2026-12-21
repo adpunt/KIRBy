@@ -29,6 +29,11 @@ The restart checks used synthetic data.
 
 ### Queue checks on 21 December
 
+An isolated [view check](tests/slurm_scripts/papers_smoke.py) now checks every linked view before requesting a start and again before submission.
+An inaccessible file needs a cache check before either cluster can use the view.
+The earlier GPU check could mistake a broken link for a missing view.
+All 110 local checks passed in 20.87 seconds.
+
 Use [queue_ledgers.py](tests/slurm_scripts/queue_ledgers.py) for the Papers batches.
 The submission command now checks eligible units and waiting workers again after Slurm estimates start times.
 A running worker can claim the last fold while Slurm calculates the estimates.
