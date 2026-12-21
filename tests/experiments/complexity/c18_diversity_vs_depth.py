@@ -68,7 +68,7 @@ import numpy as np
 # Ranking metrics need graded scores: an AUROC read off hard 0/1 labels
 # collapses to the mean of sensitivity and specificity (hybrid.py:2661).
 from kirby.find_best_hybrid import (
-    _predict_for_metric, nested_cv_outer_folds, nested_cv_cache_namespace)
+    BUILTIN_METRICS, _predict_for_metric, nested_cv_outer_folds, nested_cv_cache_namespace)
 # 0/1 features are never scaled, continuous ones are standardised (Adelaide,
 # 2026-10-05; handoff 2.3 item 17). Replaces this file's StandardScaler.
 from kirby.scaling import FeatureScaler
@@ -312,6 +312,8 @@ def _score_prediction(model, X_val, y_val, metric_fn, task_type):
     Classification + multi-class: F1 needs class labels, not probabilities.
     Regression: anything that has .predict() works.
     """
+    if os.environ.get('KIRBY_PAPERS_RUN') and metric_fn is BUILTIN_METRICS['auc'][0]:
+        return metric_fn(y_val, _predict_for_metric(model, X_val, metric_fn))
     if task_type == 'classification' and hasattr(model, 'predict_proba'):
         try:
             probs = model.predict_proba(X_val)

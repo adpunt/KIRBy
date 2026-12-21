@@ -166,6 +166,7 @@ from experiments._shared import (
 from experiments.decided_grid import (
     decided_models, decided_search, decided_aug_conditions,
 )
+from kirby._ranking import AUROCError, binary_probabilities, checked_auc
 from kirby.find_best_hybrid import (
     nested_cv_outer_folds, nested_cv_cache_namespace, DEFAULT_N_FOLDS,
 )
@@ -193,7 +194,7 @@ ONE_FOLD_NOTE = 'one fold, no spread'
 # FIT / PREDICT
 # =========================================================================
 
-def _fit_predict(model_factory, X_tr, y_tr, X_va, task_type):
+def _fit_predict(model_factory, X_tr, y_tr, X_va, task_type, *, auroc_classes=None):
     """Fit on a training split and predict a held-out split.
 
     Returns (model, agg_pred, hard_pred, fit_s, predict_s).
@@ -204,17 +205,31 @@ def _fit_predict(model_factory, X_tr, y_tr, X_va, task_type):
       classification  -> the predict_proba matrix (n, n_classes)
     `hard_pred` is the raw predict() output, kept for majority voting.
     """
+    strict = auroc_classes is not None and os.environ.get('KIRBY_PAPERS_RUN')
+    if strict and (len(auroc_classes) != 2
+                   or not np.array_equal(np.unique(y_tr), np.sort(auroc_classes))):
+        raise AUROCError('C11 training split is missing a class for AUROC')
     model = model_factory()
     t0 = time.time()
     model.fit(X_tr, y_tr)
     fit_s = time.time() - t0
 
     t0 = time.time()
-    hard = model.predict(X_va)
+    # Some classifiers call predict_proba inside predict. Keep either failure
+    # out of the paths below that omit a failed member from the ensemble.
+    try:
+        hard = model.predict(X_va)
+    except Exception as exc:
+        if strict:
+            raise AUROCError('C11 classifier prediction failed') from exc
+        raise
     pred_s = time.time() - t0
 
     agg = hard
-    if task_type == 'classification' and hasattr(model, 'predict_proba'):
+    if strict:
+        agg = binary_probabilities(model, X_va, classes=auroc_classes)
+        pred_s = time.time() - t0
+    elif task_type == 'classification' and hasattr(model, 'predict_proba'):
         try:
             agg = model.predict_proba(X_va)
         except Exception:
@@ -253,6 +268,13 @@ def _to_metric_space(agg, task_type, metric_needs_proba, classes):
     agg = np.asarray(agg)
     if task_type != 'classification':
         return agg
+
+    if metric_needs_proba and os.environ.get('KIRBY_PAPERS_RUN'):
+        # Filters can operate on each column separately. Keep the original
+        # aggregate as computed, without renormalising or replacing votes.
+        if agg.ndim != 2 or agg.shape[1] != 2 or not np.isfinite(agg).all():
+            raise AUROCError('C11 needs a finite score for each class and sample')
+        return agg[:, 1]
 
     if agg.ndim == 1:
         # Members had no predict_proba, so these are hard labels. A mean of
@@ -525,6 +547,13 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     single_dim = sum(rep_dims[r] for r in single_reps)
 
     classes = np.unique(labels) if task_type == 'classification' else None
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    auroc = metric_needs_proba and papers
+    prediction_options = {'auroc_classes': classes} if auroc else {}
+
+    def score_prediction(y_true, predicted):
+        score = float(metric_fn(y_true, predicted))
+        return checked_auc(score) if auroc else score
 
     n_out = len(folds)
     sample_X = next(iter(reps.values()))
@@ -547,6 +576,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                                   labels[tr_idx], mode='full',
                                   task_type=task_type))
         except Exception as e:
+            if papers:
+                raise
             print(f"    inner split failed ({type(e).__name__}: {e})")
             inner = []
         inner_folds.append(inner)
@@ -596,6 +627,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         common = dict(train_idx=tr_idx, fold_i=f, n_outer_folds=n_out,
                       dataset_name=dataset_name, augmentations=augmentations,
                       task_type=task_type, metric=metric_name, seed=SEED)
+        if papers:
+            common['require_complete_search'] = True
         # Same arguments fold_standard_selection passes, so the call below is
         # served from the in-process memo; this one only reads the failures.
         try:
@@ -603,6 +636,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         except StaleResultDB:
             raise
         except Exception as e:
+            if papers:
+                raise  # A failed configuration can arrive as an incomplete search.
             srch = None
             fold_search_errors.append({
                 'fold': int(f), 'tier': 'general', 'augmentation_condition': None,
@@ -632,6 +667,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             except StaleResultDB:
                 raise
             except Exception as e:
+                if papers:
+                    raise
                 fold_search_errors.append({
                     'fold': int(f), 'tier': 'general',
                     'augmentation_condition': None, 'budget': budget,
@@ -695,6 +732,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                     lower_is_better=lower_is_better))
             build_s = time.time() - t0
         except Exception as e:
+            if papers:
+                raise
             rec['error'] = f'build {type(e).__name__}: {e}'
             print(f"    fold {f} {model_name} {entry.get('label')}: hybrid "
                   f"build failed ({e})")
@@ -715,14 +754,17 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             X_tr_s = sc.fit_transform(X_tr_h)
             X_va_s = sc.transform(X_va_h)
             model, agg, _h, a, b = _fit_predict(
-                models[model_name], X_tr_s, labels[tr_idx], X_va_s, task_type)
+                models[model_name], X_tr_s, labels[tr_idx], X_va_s, task_type,
+                **prediction_options)
             scored = _to_metric_space(agg, task_type, metric_needs_proba,
                                       classes)
-            rec['heldout_score'] = float(metric_fn(labels[va_idx], scored))
+            rec['heldout_score'] = score_prediction(labels[va_idx], scored)
             rec['fit_s'] = float(a + build_s)
             rec['predict_s'] = float(b)
             rec['model_bytes'] = _model_bytes(model)
         except Exception as e:
+            if papers:
+                raise
             rec['error'] = f'fit {type(e).__name__}: {e}'
             print(f"    fold {f} {model_name} {entry.get('label')}: hybrid fit "
                   f"failed ({e})")
@@ -785,16 +827,19 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                 try:
                     X_tr, X_va = _prep(X, tr_idx, va_idx)
                     model, agg, hard, a, b = _fit_predict(
-                        model_factory, X_tr, labels[tr_idx], X_va, task_type)
+                        model_factory, X_tr, labels[tr_idx], X_va, task_type,
+                        **prediction_options)
                     scored = _to_metric_space(agg, task_type,
                                               metric_needs_proba, classes)
-                    o_scores.append(float(metric_fn(labels[va_idx], scored)))
+                    o_scores.append(score_prediction(labels[va_idx], scored))
                     o_agg.append(np.asarray(agg))
                     o_hard.append(np.asarray(hard))
                     ft += a
                     pt += b
                     mbytes = max(mbytes, _model_bytes(model))
                 except Exception:
+                    if papers:
+                        raise
                     o_scores.append(float('nan'))
                     o_agg.append(None)
                     o_hard.append(None)
@@ -808,13 +853,16 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                     try:
                         Xi_tr, Xi_va = _prep(X, a_idx, b_idx)
                         _m, agg_i, hard_i, _, _ = _fit_predict(
-                            model_factory, Xi_tr, labels[a_idx], Xi_va, task_type)
+                            model_factory, Xi_tr, labels[a_idx], Xi_va, task_type,
+                            **prediction_options)
                         s_i = _to_metric_space(agg_i, task_type,
                                                metric_needs_proba, classes)
-                        isc.append(float(metric_fn(labels[b_idx], s_i)))
+                        isc.append(score_prediction(labels[b_idx], s_i))
                         ia.append(np.asarray(agg_i))
                         ih.append(np.asarray(hard_i))
                     except Exception:
+                        if papers:
+                            raise
                         isc.append(float('nan'))
                         ia.append(None)
                         ih.append(None)
@@ -955,12 +1003,15 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                     X_tr_p = pca.fit_transform(X_tr_s)
                     X_va_p = pca.transform(X_va_s)
                     model, agg, _h, a, b = _fit_predict(
-                        model_factory, X_tr_p, y_tr, X_va_p, task_type)
+                        model_factory, X_tr_p, y_tr, X_va_p, task_type,
+                        **prediction_options)
                 except Exception:
+                    if papers:
+                        raise
                     continue
                 scored = _to_metric_space(agg, task_type, metric_needs_proba,
                                           classes)
-                f_s.append(float(metric_fn(labels[va_idx], scored)))
+                f_s.append(score_prediction(labels[va_idx], scored))
                 f_fit.append(a)
                 f_pred.append(b)
                 n_comp_folds.append(int(n_comp))
@@ -1189,8 +1240,10 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         try:
             agg = agg_fn(P, w_kept)
             scored = _to_metric_space(agg, task_type, metric_needs_proba, classes)
-            return float(metric_fn(y_true, scored))
+            return score_prediction(y_true, scored)
         except Exception:
+            if papers:
+                raise
             return float('nan')
 
     def _run_process(model_key, rep_set, agg_name, agg_fn, hard=False):

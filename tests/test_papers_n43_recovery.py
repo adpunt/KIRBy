@@ -21,6 +21,10 @@ def trial(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'src/noise_inject'))
     monkeypatch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
     monkeypatch.setenv('KIRBY_PAPER3', '1')
+    identity = {}
+    additional_search.configure_identity(identity, TASK, 'paper3', 'n43__uniform')
+    for name, value in identity.items():
+        monkeypatch.setenv(name, value)
     monkeypatch.setenv('KIRBY_NOISE_ONLY_FOLDS', '0')
     monkeypatch.setenv('KIRBY_NOISE_N_FOLDS', '5')
     monkeypatch.setenv('KIRBY_NOISE_PROMOTE', 'n43')

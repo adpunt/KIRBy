@@ -22,6 +22,19 @@ def synthetic_names(monkeypatch):
     monkeypatch.setattr(audit, '_representations', lambda name: ['a', 'b'])
 
 
+@pytest.mark.parametrize('bad', [-.01, 1.01])
+def test_auroc_bounds_apply_to_each_inner_fold_only_for_auroc(bad):
+    values = [.5, .5, bad, .5, .5]
+    scores = dict(score_mean=float(np.mean(values)), score_std=float(np.std(values)))
+    for metric in ('auc', 'r2' if bad < 0 else 'rmse'):
+        record = dict(scores, metric=metric, ranking_metric=metric)
+        if metric == 'auc':
+            with pytest.raises(ValueError, match='inner scores'):
+                audit._checked_scores(record, metric, values, True)
+        else:
+            assert audit._checked_scores(record, metric, values, True) == 5
+
+
 def _snapshot(root):
     return {path.relative_to(root): (path.stat().st_mtime_ns, path.stat().st_size)
             for path in root.rglob('*')}
@@ -88,6 +101,20 @@ def test_complete_scores_are_evidence_only(tmp_path, name, monkeypatch, capsys):
     assert '1 of 1 completed' in text and 'No reuse approved' in text
     assert '0.25 to 0.25 ' + audit.require(name).metric in text
     assert ('similarity ' in text) == (name != 'tz_her2_multiclass')
+    assert _snapshot(tmp_path) == before
+
+
+def test_historical_auroc_keeps_its_original_path_and_withholds_scores(tmp_path, capsys):
+    from experiments.reduction_record import source_path as papers_path
+    name = 'humanness_therapeutic'
+    path, _ = _write(tmp_path, name)
+    assert path.name == f'{name}__ocv5f0s42.db'
+    assert papers_path(path.parent.parent, name, 5, 0) != path
+    before = _snapshot(tmp_path)
+    assert audit.run(tmp_path) == 1
+    out = capsys.readouterr().out
+    assert 'matching configurations' in out and 'unverified AUROC predictions' in out
+    assert '0.25 to 0.25' not in out
     assert _snapshot(tmp_path) == before
 
 

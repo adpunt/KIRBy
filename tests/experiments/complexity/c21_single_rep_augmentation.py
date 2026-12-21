@@ -111,8 +111,9 @@ from experiments._shared import (
     make_noise_donor, make_echo_donor, NOISE_DONOR, ECHO_DONOR)
 from experiments.decided_grid import (
     decided_search, decided_models, decided_aug_conditions, is_decided)
+from kirby._ranking import AUROCError, binary_probabilities
 from kirby.find_best_hybrid import (
-    Blueprint, _predict_for_metric, nested_cv_outer_folds)
+    BUILTIN_METRICS, Blueprint, _predict_for_metric, nested_cv_outer_folds)
 from kirby.scaling import FeatureScaler
 from experiments.complexity.complexity_helpers import DATASET_REPS
 
@@ -501,8 +502,16 @@ def _spread(scores):
     return float(np.std(vals))
 
 
+def _auroc_classes(y_fit, y_score):
+    classes = np.unique(y_fit)
+    if len(classes) != 2 or not np.array_equal(classes, np.unique(y_score)):
+        raise AUROCError('C21 AUROC requires both classes in the training and scoring splits')
+    return classes
+
+
 def _fold_rank_scores(train_reps, y_train, groups_train, evaluator,
-                      model_factory, metric_name, metric_fn, lower_is_better):
+                      model_factory, metric_name, metric_fn, lower_is_better,
+                      *, task_type=None):
     """One score per representation on this fold's TRAINING rows, higher is
     better, for a recipe whose representation count is below the pool.
 
@@ -517,6 +526,13 @@ def _fold_rank_scores(train_reps, y_train, groups_train, evaluator,
                               RANKING_METRICS)
     tr_i, va_i = internal_holdout_split(len(y_train), y_train, groups_train,
                                         0.2)
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    is_clf = papers and task_type == 'classification'
+    require_auc = papers and metric_name == 'auc'
+    if require_auc:
+        if not is_clf:
+            raise AUROCError('C21 AUROC needs a classification evaluator')
+        _auroc_classes(y_train[tr_i], y_train[va_i])
     scores = {}
     for name, X in train_reps.items():
         try:
@@ -524,22 +540,28 @@ def _fold_rank_scores(train_reps, y_train, groups_train, evaluator,
                 s = _evaluate_allocation(
                     X[tr_i], X[va_i], y_train[tr_i], y_train[va_i],
                     model=model_factory(), metric_fn=metric_fn,
-                    lower_is_better=lower_is_better)
+                    lower_is_better=lower_is_better, is_clf=is_clf)
             else:
-                graded = {}
+                graded = {'require_auc': True} if require_auc else {}
                 _, y_pred = _evaluate_allocation(
                     X[tr_i], X[va_i], y_train[tr_i], y_train[va_i],
                     internal_evaluator=evaluator, return_predictions=True,
-                    graded_out=graded)
+                    graded_out=graded, is_clf=is_clf)
+                if require_auc and graded.get('y') is None:
+                    raise AUROCError(f'C21 missing AUROC predictions for {name}')
                 y_use = (graded.get('y') if (metric_name in RANKING_METRICS
                                              and graded.get('y') is not None)
                          else y_pred)
                 raw = float(metric_fn(y_train[va_i], y_use))
                 s = -raw if lower_is_better else raw
+            if require_auc and not np.isfinite(s):
+                raise AUROCError(f'C21 invalid AUROC for {name}')
             # A score that could not be computed ranks last, not first: NaN
             # would sort unpredictably in build_fold_hybrid's ranking.
             scores[name] = float(s) if np.isfinite(s) else float('-inf')
         except Exception as e:
+            if require_auc:
+                raise
             print(f"      ranking score for {name} failed - {e}")
             scores[name] = float('-inf')
     return scores
@@ -562,14 +584,17 @@ def _fit_score_seeds(Xtr, ytr, Xva, yva, factory, metric_fn, n_seeds):
     The averaging happens before any delta is taken, so model stochasticity
     does not masquerade as an effect of the added columns.
     """
+    classes = None
+    if os.environ.get('KIRBY_PAPERS_RUN') and metric_fn is BUILTIN_METRICS['auc'][0]:
+        classes = _auroc_classes(ytr, yva)
     vals = []
     for s in range(n_seeds):
         m = _seeded(factory, 42 + s)
         m.fit(Xtr, ytr)
-        # _predict_for_metric, not .predict: on an AUROC dataset the hard class
-        # labels give a degraded AUROC, and every delta in this file is a
-        # difference of two of these scores.
-        vals.append(float(metric_fn(yva, _predict_for_metric(m, Xva, metric_fn))))
+        # All three comparisons use the same held-out class order for each seed.
+        predictions = (binary_probabilities(m, Xva, classes=classes)[:, 1]
+                       if classes is not None else _predict_for_metric(m, Xva, metric_fn))
+        vals.append(float(metric_fn(yva, predictions)))
     return float(np.mean(vals)), vals
 
 
@@ -801,7 +826,7 @@ def _score_hybrid_condition(cond_name, top_tier_reps, aug_dict, aug_condition,
                     if _rk not in rank_cache:
                         rank_cache[_rk] = _fold_rank_scores(
                             tr, y_train, g_tr, evaluator, model_factory,
-                            metric_name, metric_fn, lower_is_better)
+                            metric_name, metric_fn, lower_is_better, task_type=task_type)
                     rank_scores = rank_cache[_rk]
                     _ranked = sorted(rank_scores,
                                      key=lambda r: (-rank_scores[r], r))
@@ -873,6 +898,8 @@ def _score_hybrid_condition(cond_name, top_tier_reps, aug_dict, aug_condition,
                                     kept_augmentations=sorted(_ai.keys()),
                                     decoys=_d)
                 except Exception as e:
+                    if metric_name == 'auc' and os.environ.get('KIRBY_PAPERS_RUN'):
+                        raise
                     print(f"    {arm}/{model_name}: fold failed - {e}")
                     scores.append(float('nan'))
                     fold_rec['error'] = f'{type(e).__name__}: {e}'
@@ -1397,6 +1424,8 @@ def run(data, config, output_dir, dataset_name, top_n=DEFAULT_TOP_N,
                             'decoys': decoy_counts(aug_info),
                         })
                     except Exception as e:
+                        if metric_name == 'auc' and os.environ.get('KIRBY_PAPERS_RUN'):
+                            raise
                         print(f"    {model_name} fold {fold_idx}: augmentation failed - {e}")
                         scores_aug.append(float('nan'))
                         # Build failed: nothing was built, so the counts are

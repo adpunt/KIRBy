@@ -68,6 +68,7 @@ for p in (REPO / 'src', TESTS, TESTS / 'experiments'):
         sys.path.insert(0, str(p))
 
 import numpy as np   # noqa: E402
+from kirby._ranking import AUROCError, binary_probabilities, identity as ranking_identity
 
 SEED = 42
 #: Adelaide, 2026-11-05: "take N=5 models"; "the top 5".
@@ -187,11 +188,14 @@ class _Sklearn:
         self.m.fit(X, y)
         return self
 
-    def predict(self, X):
+    def predict(self, X, *, auroc=False):
         if self.scale:
             X = self.s.transform(X)
         if self.k is None:
             return np.asarray(self.m.predict(X))
+        if auroc:
+            # These models fit positions in the task's sorted class list.
+            return binary_probabilities(self.m, X, classes=np.arange(self.k))
         p = np.asarray(self.m.predict_proba(X))
         out = np.zeros((len(X), self.k))
         seen = getattr(self.m, 'classes_', np.arange(self.k))
@@ -249,12 +253,29 @@ META_LEARNERS = {
 }
 
 
+def _check_auroc_classes(labels, classes):
+    if classes is None or len(classes) != 2 or not np.array_equal(np.unique(labels), np.sort(classes)):
+        raise AUROCError('Meta-learner training split is missing a class for AUROC')
+
+
+def _check_auroc_matrix(pred, rows):
+    """Each candidate and each meta-learner supplies both class columns."""
+    p = np.asarray(pred)
+    if (p.shape != (rows, 2) or p.dtype.kind not in 'ufi'
+            or not np.isfinite(p).all() or (p < 0).any() or (p > 1).any()
+            or not np.allclose(p.sum(axis=1), 1)):
+        raise AUROCError('Expected two class probabilities per sample for meta-learner AUROC')
+
+
 def to_metric_space(pred, classes, needs_proba):
     """A meta-learner's output as the metric wants it. Regression passes through;
     classification gives the positive-class probability (or the whole matrix
     with more than two classes) to a probability metric, and hard labels to the
     others."""
     pred = np.asarray(pred)
+    if needs_proba and os.environ.get('KIRBY_PAPERS_RUN'):
+        _check_auroc_matrix(pred, len(pred))
+        return pred[:, 1]
     if pred.ndim == 1:
         return pred
     if needs_proba:
@@ -271,6 +292,18 @@ def score_meta_learners(X_tr, y_tr, X_te, y_te, inner_splits, *, metric_fn,
     """
     k = None if classes is None else len(classes)
     y_fit = y_tr if classes is None else np.searchsorted(classes, y_tr)
+    auroc = bool(needs_proba and os.environ.get('KIRBY_PAPERS_RUN'))
+    if auroc:
+        _check_auroc_classes(y_tr, classes)
+        inner_splits = list(inner_splits)
+        for itr, _ in inner_splits:
+            _check_auroc_classes(y_tr[itr], classes)
+
+    def score(model, x, y):
+        pred = (model.predict(x, auroc=True) if auroc and isinstance(model, _Sklearn)
+                else model.predict(x))
+        return float(metric_fn(y, to_metric_space(pred, classes, needs_proba)))
+
     out = {}
     for name, make in (learners or META_LEARNERS).items():
         rec = {'heldout_score': None, 'train_rows_cv_score': None, 'fit_s': None,
@@ -278,15 +311,15 @@ def score_meta_learners(X_tr, y_tr, X_te, y_te, inner_splits, *, metric_fn,
         try:
             t0 = time.time()
             m = make(k).fit(X_tr, y_fit)
-            rec['heldout_score'] = float(metric_fn(
-                y_te, to_metric_space(m.predict(X_te), classes, needs_proba)))
+            rec['heldout_score'] = score(m, X_te, y_te)
             rec['fit_s'] = round(time.time() - t0, 3)
             cv = []
             for itr, iva in inner_splits:
                 mi = make(k).fit(X_tr[itr], y_fit[itr])
-                cv.append(float(metric_fn(
-                    y_tr[iva], to_metric_space(mi.predict(X_tr[iva]), classes, needs_proba))))
+                cv.append(score(mi, X_tr[iva], y_tr[iva]))
             rec['train_rows_cv_score'] = float(np.mean(cv)) if cv else None
+        except AUROCError:
+            raise
         except Exception as exc:
             rec['error'] = f'{type(exc).__name__}: {exc}'
         out[name] = rec
@@ -315,7 +348,7 @@ def candidate_suffix(model, base_suffix=None):
 
 
 def search_candidates(data, labels, tr, fold, n_outer, dataset, candidates,
-                      recorded_models, base_suffix=None, log=print):
+                      recorded_models, base_suffix=None, log=print, *, require_complete_search=False):
     """{model: {'entry': best recipe or None, 'score', 'seconds', 'why_none'}}."""
     from experiments._shared import (_attach_evaluator_rep_scores, search_on_fold,
                                      top_base_reps, top_hybrids)
@@ -324,6 +357,8 @@ def search_candidates(data, labels, tr, fold, n_outer, dataset, candidates,
     common = dict(train_idx=np.asarray(tr), fold_i=fold, n_outer_folds=n_outer,
                   dataset_name=dataset, augmentations=data.get('augmentations'),
                   task_type=data.get('task_type') or 'auto', seed=SEED, tier='general')
+    if require_complete_search:
+        common['require_complete_search'] = True
     recorded_search = None
     for model in candidates:
         t0 = time.time()
@@ -363,7 +398,7 @@ def search_candidates(data, labels, tr, fold, n_outer, dataset, candidates,
                 else:
                     rec['why_none'] = 'the search scored no configuration for this model'
         except Exception as exc:
-            if type(exc).__name__ == 'StaleResultDB':
+            if require_complete_search or type(exc).__name__ == 'StaleResultDB':
                 raise
             rec['why_none'] = f'{type(exc).__name__}: {exc}'
         rec['seconds'] = round(time.time() - t0, 1)
@@ -435,15 +470,20 @@ def fixed_feature_set(reps, labels, groups, tr, te, blueprint, factory, *,
     return np.asarray(X_tr), np.asarray(X_te)
 
 
-def fit_predict_fixed(X_fit, y_fit, X_pred, factory, classes):
+def fit_predict_fixed(X_fit, y_fit, X_pred, factory, classes, *, needs_proba=False):
     """Fit on these fixed features, scaled on the fitting folds only, and predict.
     Returns n values, or n x K probabilities."""
     from kirby.scaling import FeatureScaler
+    auroc = bool(needs_proba and os.environ.get('KIRBY_PAPERS_RUN'))
+    if auroc:
+        _check_auroc_classes(y_fit, classes)
     sc = FeatureScaler()
     X_fit_s = sc.fit_transform(X_fit)
     X_pred_s = sc.transform(X_pred)
     model = factory()
     model.fit(X_fit_s, y_fit)
+    if auroc:
+        return binary_probabilities(model, X_pred_s, classes=classes)
     hard = np.asarray(model.predict(X_pred_s))
     if classes is None:
         return hard.astype(float)
@@ -474,15 +514,20 @@ def base_pair_tag(model, representation, values):
     return f'base_pair__{recipe_tag(model, representation)}__{digest.hexdigest()}'
 
 
-def cached_predict(path, compute):
+def cached_predict(path, compute, *, auroc_rows=None):
     """A saved prediction, or compute and save it. np.savez through a temporary
     name, so a job killed mid-write leaves nothing half-read."""
     path = Path(path)
     if path.exists():
         with np.load(path) as z:
-            return z['pred'], float(z['seconds'])
+            pred = z['pred']
+            if auroc_rows is not None:
+                _check_auroc_matrix(pred, auroc_rows)
+            return pred, float(z['seconds'])
     t0 = time.time()
     pred = compute()
+    if auroc_rows is not None:
+        _check_auroc_matrix(pred, auroc_rows)
     secs = time.time() - t0
     tmp = path.with_name(path.name + f'.{os.getpid()}.tmp.npz')
     np.savez(tmp, pred=pred, seconds=secs)
@@ -558,6 +603,11 @@ def run(a):
     metric_name, metric_fn, lower = get_domain_metric(data)
     needs_proba = metric_fn is BUILTIN_METRICS.get('auc', (None,))[0]
     classes = np.unique(labels) if task_type == 'classification' else None
+    auroc = bool(needs_proba and os.environ.get('KIRBY_PAPERS_RUN'))
+    if auroc:
+        # The prediction directory hashes base. Previous matrices can include
+        # one-hot labels produced when a probability call failed.
+        base.update(ranking_identity('auc'))
 
     folds = nested_cv_outer_folds(reps, labels, groups, n_outer, SEED, task_type)
     tr, te = (np.asarray(x) for x in folds[fold])
@@ -581,7 +631,7 @@ def run(a):
                                     reason=f'Cannot search all candidates: {unavailable}'))
         return
     searches = search_candidates(data, labels, tr, fold, n_outer, ds, list(factories),
-                                 recorded, base_suffix=suffix)
+                                 recorded, base_suffix=suffix, require_complete_search=auroc)
     missing = {m: r.get('why_none') for m, r in searches.items()
                if r['entry'] is None or not np.isfinite(r['score'])
                or r.get('base_rep') is None or not np.isfinite(r['base_score'])}
@@ -620,6 +670,11 @@ def run(a):
     ck = Path(a.output) / f'{ds}__{unit}.predictions' / identity.hexdigest()
     ck.mkdir(parents=True, exist_ok=True)
 
+    def predict(path, x, y, test, factory):
+        return cached_predict(
+            path, lambda: fit_predict_fixed(x, y, test, factory, classes, needs_proba=needs_proba),
+            auroc_rows=len(test) if auroc else None)
+
     train_pred, test_pred, per_model = {}, {}, {}
     for m in chosen:
         entry = searches[m]['entry']
@@ -637,15 +692,13 @@ def run(a):
         y_tr = labels[tr]
         secs = 0.0
         for j, (itr, iva) in enumerate(inner):
-            pred, s = cached_predict(
+            pred, s = predict(
                 ck / f'{tag}__inner{j}of{len(inner)}.npz',
-                lambda: fit_predict_fixed(X_fixed_tr[itr], y_tr[itr], X_fixed_tr[iva], fac, classes))
+                X_fixed_tr[itr], y_tr[itr], X_fixed_tr[iva], fac)
             oof[iva] = pred
             secs += s
         # Step 5: the same fixed features, every training fold.
-        pred, s = cached_predict(
-            ck / f'{tag}__heldout.npz',
-            lambda: fit_predict_fixed(X_fixed_tr, y_tr, X_fixed_te, fac, classes))
+        pred, s = predict(ck / f'{tag}__heldout.npz', X_fixed_tr, y_tr, X_fixed_te, fac)
         train_pred[m], test_pred[m] = oof, pred
         per_model[m] = {
             'heldout_score': float(metric_fn(labels[te], to_metric_space(pred, classes, needs_proba))),
@@ -670,10 +723,9 @@ def run(a):
     if pair is not None:
         rep = pair['representation']
         tag = base_pair_tag(pair['model'], rep, reps[rep])
-        pred, _s = cached_predict(
+        pred, _s = predict(
             ck / f'{tag}__heldout.npz',
-            lambda: fit_predict_fixed(reps[rep][tr], labels[tr], reps[rep][te],
-                                      factories[pair['model']], classes))
+            reps[rep][tr], labels[tr], reps[rep][te], factories[pair['model']])
         pair['heldout_score'] = float(metric_fn(labels[te], to_metric_space(pred, classes, needs_proba)))
     failed = {name: r.get('error') for name, r in meta.items()
               if r.get('error') or not all(r.get(k) is not None and np.isfinite(r[k])

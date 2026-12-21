@@ -20,7 +20,7 @@ import numpy as np
 from experiments.papers import audit, ledger, plan as P, saved_search, search_inputs
 from experiments.orchestrate.runner import log_path
 from experiments.reduced_search import clean_tier
-from experiments.reduction_record import source_path, standard_grid
+from experiments.reduction_record import standard_grid
 from kirby import result_cache
 from kirby.find_best_hybrid import (
     DEFAULT_N_FOLDS, _DEFAULT_STEP_SIZE, _distance_identity_token,
@@ -31,6 +31,13 @@ from kirby.registry import require
 
 STEP = 'search_full'
 OUTER = 5
+
+
+def source_path(cache, dataset, n, fold):
+    """The retired full search used the original fold names, even on AUROC tasks."""
+    from kirby.find_best_hybrid import nested_cv_cache_namespace
+    namespace = nested_cv_cache_namespace(fold, n, 42)
+    return Path(cache) / 'result_db' / f'{dataset}__{namespace}.db'
 
 
 def _searches(name, *, grids=None):
@@ -82,6 +89,7 @@ def _checked_scores(row, metric, values, has_blueprint):
     """Apply the same checks before claiming a unit and before fitting from its blueprint."""
     if (not isinstance(values, list) or not 2 <= len(values) <= DEFAULT_N_FOLDS
             or not all(type(x) in (int, float) and math.isfinite(x) for x in values)
+            or (metric == 'auc' and any(not 0 <= x <= 1 for x in values))
             or row['ranking_metric'] != metric or row['metric'] != metric
             or not has_blueprint
             or not all(isinstance(row[k], (float, int)) and math.isfinite(row[k])
@@ -298,6 +306,8 @@ def _fold(root, cache, name, key, unit, searches, files, *, archive=None):
         raise ValueError('shared search database')
     files.add(before[:2])
     issues = set()
+    if require(name).metric == 'auc':
+        issues.add('unverified AUROC predictions in the earlier full search')
     from experiments.dataset_policy import resolve_model_skips
     conflict = set(resolve_model_skips(name, 'none')) & set(next(iter(searches.values()))[2]['models'])
     if conflict:

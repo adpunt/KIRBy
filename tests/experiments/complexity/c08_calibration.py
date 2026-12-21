@@ -247,14 +247,7 @@ def _calibrate(X_train, X_val, y_train, y_val, train_groups, factory, fold_i,
         # predict_proba (hard labels would give a meaningless AUROC).
         if papers and not hasattr(model_conf, 'predict_proba'):
             raise ValueError('C08 classification requires predict_proba')
-        if papers and metric_fn is BUILTIN_METRICS['auc'][0]:
-            # _predict_for_metric can fall back to hard labels on failure.
-            # Keep the original prediction calls and order for stochastic fits.
-            score_probs = model_conf.predict_proba(X_val_s)
-            _check_predictions(score_probs, (len(y_val), 2), probabilities=True)
-            _from_kfh = score_probs[:, 1]
-        else:
-            _from_kfh = _predict_for_metric(model_conf, X_val_s, metric_fn)
+        _from_kfh = _predict_for_metric(model_conf, X_val_s, metric_fn)
         val_score = _heldout_score(metric_fn, y_val, _from_kfh, evidence)
 
         if not hasattr(model_conf, 'predict_proba'):
@@ -272,7 +265,12 @@ def _calibrate(X_train, X_val, y_train, y_val, train_groups, factory, fold_i,
         # are reported and assigned worst-case nonconformity (1.0) rather than
         # silently dropped (which would bias coverage).
         cal_probs = model_conf.predict_proba(X_cal)
-        class_to_col = {c: j for j, c in enumerate(model_conf.classes_)}
+        # XGBoost predicts the original task labels but keeps integer
+        # codes on classes_. Probability positions follow kirby_classes_.
+        classes = getattr(model_conf, 'kirby_classes_', None) if papers else None
+        if classes is None:
+            classes = model_conf.classes_
+        class_to_col = {c: j for j, c in enumerate(classes)}
         if papers:
             _check_predictions(cal_probs, (len(y_cal), len(class_to_col)), probabilities=True)
         cal_scores = np.empty(len(y_cal), dtype=float)
@@ -324,7 +322,6 @@ def _calibrate(X_train, X_val, y_train, y_val, train_groups, factory, fold_i,
 
     if is_classification:
         val_probs = model_conf.predict_proba(X_val_s)
-        classes = model_conf.classes_
         if papers:
             _check_predictions(val_probs, (len(y_val), len(classes)), probabilities=True)
         pred_sets = []

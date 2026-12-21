@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 from experiments.papers.additional_search import (
-    IMPORTANCE_FIELD, dispatched_ids, importance_identity, require_importance, worker_importance)
+    dispatched_ids, importance_identity, require_importance, worker_importance)
 
 
 def stamp():
@@ -27,8 +27,9 @@ def check_arrays(store, expected, path):
     if expected is not None:
         ids = json.loads(str(store.get('reduced_search_ids', 'null')))
         record = {'reduced_search_ids': ids}
-        if len(expected) == 1 and importance_identity(next(iter(expected))):
-            record[IMPORTANCE_FIELD] = json.loads(str(store.get(IMPORTANCE_FIELD, 'null')))
+        if len(expected) == 1:
+            for field in importance_identity(next(iter(expected))):
+                record[field] = json.loads(str(store.get(field, 'null')))
         check(record, expected, path)
 
 

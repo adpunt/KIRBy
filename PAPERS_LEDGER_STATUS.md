@@ -25,6 +25,47 @@ A synthetic Gaussian process test produced 9 warnings.
 The permutation importance check used identical labels for classification and regression.
 Both C18 and S02 matched the requested prediction type.
 
+Commit `09b62d0c` stops Papers searches on a failed configuration.
+A failed feature comparison can no longer qualify a second hybrid as distinct.
+The local check passed 169 tests.
+
+### AUROC and saved searches
+
+The 6 affected prediction tasks are `herg`, `flab_binding_adams`, `cdr_flexibility_h3`, `cdr_flexibility_l3`, `tz_her2_binary` and `humanness_therapeutic`.
+The search and several experiments could use predicted labels after a probability calculation failed.
+The November report cannot establish whether any score came from this fallback.
+
+The [prediction checks](tests/test_papers_binary_scores.py) require both probabilities in the original class order.
+Internal evaluators without probability support can return their binary decision scores.
+The worker records `auroc_predictions` for affected results.
+The 6 tasks use separate search files ending in `__auc1` before the extension.
+The separate files cover the full search comparisons, the additional searches and the scores used for pruning.
+The [historical audit](tests/experiments/papers/full_search_audit.py) reads the original November filenames and reports unverified AUROC predictions.
+The representation files and the other prediction tasks retain their names.
+The search audit checks every inner fold for an AUROC between 0 and 1.
+All 216 local checks of binary predictions, saved scores and search verification passed.
+The single-view and PCA checks cover all 39 prediction tasks.
+
+The [census test](tests/test_papers_attainable_auc.py) compares the attainable AUROC with every ordering of small sets of vectors.
+For two different vectors with one positive and one negative sample each, the earlier calculation gave 0.75 AUROC.
+The best attainable score is 0.50 AUROC.
+The number of pairs forced to tie remains 2 pairs.
+These numbers describe a synthetic check only.
+
+### Noise filenames and the reduced search check
+
+The LogD similarity search with changed labels can produce a filename of 256 bytes.
+The binary HER2 kNN search can reach 259 bytes before the AUROC change.
+The [filename checks](tests/test_papers_long_cache_paths.py) cover the 255-byte limit for the search, checkpoint and pruning files.
+Long names use a digest of the original name.
+The database retains the full search settings.
+
+The reduced search check previously required the C17 ranking limits before checking the worker command.
+All 18 local checks passed with the C17 decision still open.
+The worker still requires all three C17 limits before starting C17.
+
+### Paper 2 recovery
+
 Commit `220ed5d7` checks the saved C01, C02, C09 and C18 comparisons.
 C09 checks the saved C02 inputs before using the scores.
 The queue check no longer counts unavailable view builds as work ahead of a ready prediction task.

@@ -21,6 +21,7 @@ def _checksum(value):
 class SelectionCheckpoint:
     def __init__(self, data, config, directory, task, *, folds, factories, grid, metric, lower,
                  budgets, widths, limits, version, seed):
+        from kirby import _ranking
         from kirby.find_best_hybrid import _model_fingerprint
 
         name = 'c17_information_theoretic_decomposition'
@@ -33,7 +34,7 @@ class SelectionCheckpoint:
         identity = run_identity(
             name, task, data, config, version=version, storage=1, seed=seed,
             budgets=budgets, limits=limits, grid=grid, task_type=data['task_type'],
-            metric=metric, lower=bool(lower),
+            metric=metric, lower=bool(lower), **_ranking.identity(metric),
             labels=digest(data['labels']),
             groups=digest(data['groups']) if data['groups'] is not None else None,
             folds=[(digest(tr), digest(va)) for tr, va in folds],

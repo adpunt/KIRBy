@@ -409,6 +409,9 @@ def predict_mode_for(metric_name):
 
 
 def _predict(model, X, predict_mode):
+    if predict_mode == 'proba' and os.environ.get('KIRBY_PAPERS_RUN'):
+        from kirby._ranking import binary_scores
+        return binary_scores(model, X)
     if predict_mode == 'proba' and hasattr(model, 'predict_proba'):
         proba = model.predict_proba(X)
         if getattr(proba, 'ndim', 1) == 2 and proba.shape[1] == 2:
@@ -488,6 +491,12 @@ def cached_fit_predict(dataset, model_name, make_model, X_tr, y_tr, X_va,
            'y_tr': array_hash(y_tr), 'X_va': array_hash(X_va),
            'sample_weight': array_hash(sample_weight),
            'predict_mode': str(predict_mode)}
+    papers_auc = predict_mode == 'proba' and os.environ.get('KIRBY_PAPERS_RUN')
+    if papers_auc:
+        from kirby import _ranking
+        key.update(_ranking.identity('auc'))
+        if use_kernel:
+            raise _ranking.AUROCError('A regression SVM cannot score binary AUROC')
     if use_kernel:
         # A different computation from the usual fit (see
         # svm_kernel_fit_predict), so it never shares an entry with one.
@@ -503,7 +512,13 @@ def cached_fit_predict(dataset, model_name, make_model, X_tr, y_tr, X_va,
         else:
             m.fit(X_tr, y_tr, sample_weight=np.asarray(sample_weight))
         return np.asarray(_predict(m, X_va, predict_mode))
-    return cached(dataset, 'fit_predict', key, _compute)
+    predictions = cached(dataset, 'fit_predict', key, _compute)
+    if papers_auc:
+        values = np.asarray(predictions)
+        if (values.shape != (len(X_va),) or values.dtype.kind not in 'fiu'
+                or not np.isfinite(values).all() or np.any(values < 0) or np.any(values > 1)):
+            raise _ranking.AUROCError(f'Invalid saved AUROC probabilities for {dataset}, {model_name}')
+    return predictions
 
 
 # ── The SVM's kernel, computed once per feature matrix ────────────────────
@@ -885,6 +900,9 @@ def cached_hybrid_for_fold(dataset, train_reps, val_reps, y_train, bp,
            'metric': str(metric_name), 'lower_is_better': bool(lower_is_better),
            'want_feature_info': bool(want_feature_info),
            'rep_names': list(used) if names_matter else None}
+    if os.environ.get('KIRBY_PAPERS_RUN') and metric_name == 'auc':
+        from kirby import _ranking
+        key.update(_ranking.identity(metric_name))
 
     def _compute():
         return hybrid_for_fold(train_reps, val_reps, y_train, bp, groups_train,

@@ -75,7 +75,7 @@ from experiments._shared import (
     fold_reselection,
 )
 from experiments.decided_grid import decided_models
-from kirby.find_best_hybrid import (_predict_for_metric, get_model,
+from kirby.find_best_hybrid import (BUILTIN_METRICS, _predict_for_metric, get_model,
                                     nested_cv_outer_folds)
 from kirby.scaling import FeatureScaler
 
@@ -284,6 +284,8 @@ def _get_regularization_families(task_type='regression'):
 
 def _score_prediction(model, X_val, y_val, metric_fn, task_type):
     """Score predictions with metric-appropriate format (see c18 for rationale)."""
+    if os.environ.get('KIRBY_PAPERS_RUN') and metric_fn is BUILTIN_METRICS['auc'][0]:
+        return metric_fn(y_val, _predict_for_metric(model, X_val, metric_fn))
     if task_type == 'classification' and hasattr(model, 'predict_proba'):
         try:
             probs = model.predict_proba(X_val)

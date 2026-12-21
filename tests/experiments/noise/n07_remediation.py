@@ -545,6 +545,9 @@ def _predict_for_metric(model, X, metric_name):
     BUILTIN_METRICS take either class labels (f1/accuracy/mcc) or raw
     floats (rmse/r2/spearman/ci/pearson), which is what predict() returns.
     """
+    if metric_name == 'auc' and os.environ.get('KIRBY_PAPERS_RUN'):
+        from kirby._ranking import binary_scores
+        return binary_scores(model, X)
     if metric_name == 'auc' and hasattr(model, 'predict_proba'):
         proba = model.predict_proba(X)
         if getattr(proba, 'ndim', 1) == 2 and proba.shape[1] == 2:

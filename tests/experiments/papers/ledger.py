@@ -913,8 +913,9 @@ class PapersLedger(L_mod.Ledger):
                     return 'waiting for fold 0 with the current reduced search'
                 if first.get('noise_hybrid_roles') != roles:
                     return 'waiting for fold 0 with the current hybrid roles'
-                if not self._current_importance(row['dataset'], first):
-                    return 'waiting for fold 0 with classification feature importance'
+                issue = self._classification_issue(row['dataset'], first)
+                if issue:
+                    return f'waiting for fold 0 with {issue}'
                 if not self.first_files_current(row['dataset'], unit_key, first):
                     return 'waiting for the verified fold 0 score files'
             if unit_key.startswith('n44_variant_cleanups__'):
@@ -934,8 +935,9 @@ class PapersLedger(L_mod.Ledger):
                     return f'waiting for the standard cleanup run on {key} with the current reduced search'
                 if standard.get('noise_hybrid_roles') != roles:
                     return f'waiting for the standard cleanup run on {key} with the current hybrid roles'
-                if not self._current_importance(row['dataset'], standard):
-                    return f'waiting for {key} with classification feature importance'
+                issue = self._classification_issue(row['dataset'], standard)
+                if issue:
+                    return f'waiting for {key} with {issue}'
             required = {'hybrid_metric_scores': ('metric_folds', 'metric_repetitions'),
                         's05': ('s05_selection',), 's10': ('importance_exponent', 'weight_convention')}
             for key in required.get(unit_key, ()):
@@ -1058,9 +1060,13 @@ class PapersLedger(L_mod.Ledger):
             raise ValueError(f'Cannot verify reduced search for {name}. {exc}') from exc
 
     @staticmethod
-    def _current_importance(name, unit):
-        from experiments.papers.additional_search import importance_identity
-        return all(unit.get(k) == v for k, v in importance_identity(name).items())
+    def _classification_issue(name, unit):
+        from experiments.papers.additional_search import IMPORTANCE_FIELD, importance_identity
+        for key, value in importance_identity(name).items():
+            if unit.get(key) != value:
+                return ('classification feature importance' if key == IMPORTANCE_FIELD
+                        else 'verified AUROC predictions')
+        return None
 
     def validate_result(self, path, name, step, key, data, *, first_files=None):
         """Apply the same prediction task and fold checks at finish and on restart."""
@@ -1169,12 +1175,15 @@ class PapersLedger(L_mod.Ledger):
             self._previous_build_seconds = max(self._previous_build_seconds, float(seconds))
         if first or (stage_name == P.NOISE_REST_STEP and unit_key.startswith('n44__')):
             from experiments.papers.additional_search import IMPORTANCE_FIELD
+            from kirby import _ranking
             u.pop(IMPORTANCE_FIELD, None)
+            u.pop(_ranking.FIELD, None)
             if status == 'ok':
                 u['reduced_search_id'] = d['input_fingerprint']['reduced_search_ids'][name]
                 u['noise_hybrid_roles'] = d['input_fingerprint']['noise_hybrid_roles']
-                if IMPORTANCE_FIELD in d['input_fingerprint']:
-                    u[IMPORTANCE_FIELD] = d['input_fingerprint'][IMPORTANCE_FIELD]
+                for field in (IMPORTANCE_FIELD, _ranking.FIELD):
+                    if field in d['input_fingerprint']:
+                        u[field] = d['input_fingerprint'][field]
             else:
                 u.pop('reduced_search_id', None)
                 u.pop('noise_hybrid_roles', None)

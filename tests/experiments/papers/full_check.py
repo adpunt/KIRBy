@@ -216,6 +216,7 @@ def main(argv=None):
         return 0
 
     os.environ.update(_env(settings, cache))
+    os.environ['KIRBY_PAPERS_RUN'] = str(root)
     full_budget._check(task, fold, model, budget, source, settings['n_outer_folds'])
     _prepare(settings, cache)
     result = full_budget.run_one(task, fold, model, budget, source)

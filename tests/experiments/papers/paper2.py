@@ -157,7 +157,7 @@ def hold(settings, row, stage, key):
     return None
 
 
-def command(py, root, ds, key, settings, env):
+def command(py, root, ds, key, settings, env, *, verify_only=False):
     """Set the experiment options in the worker environment before dispatch."""
     choice = _pending_choice(ds, key)
     if choice:
@@ -170,8 +170,13 @@ def command(py, root, ds, key, settings, env):
         env['KIRBY_C16_SWEEPS'] = json.dumps(options.get('c16_sweeps') or {})
     if key == 'c17':
         from experiments.papers.feature_selection_results import VARIABLES, limits
-        for name, value in zip(VARIABLES.values(), limits(settings)):
-            env[name] = str(value)
+        # Checking the reduced search request does not execute C17. Keep
+        # undecided values absent and block every actual dispatch as before.
+        for name in VARIABLES.values():
+            env.pop(name, None)
+        if not verify_only or options.get('c17_mrmr') is not None:
+            for name, value in zip(VARIABLES.values(), limits(settings)):
+                env[name] = str(value)
     if key == 'c21':
         methods = (options.get('c21_admission') or {}).get(ds)
         if not methods:
@@ -470,10 +475,10 @@ def validate(data, ds, key, settings, *, complexity_dir=None):
     count = settings.get('n_outer_folds') or 5
     if data.get('result_status') not in (None, 'skipped', 'ok'):
         raise ValueError(f'Incomplete {key} result for {ds}')
-    if (additional_search.uses_importance('paper2', key) and not data.get('skipped')
-            and data.get('result_status') != 'skipped'):
+    if not data.get('skipped') and data.get('result_status') != 'skipped':
         evidence = data if key in SCRIPTS else data.get('input_fingerprint')
-        additional_search.require_importance(evidence, ds)
+        additional_search.require_importance(
+            evidence, ds, features=additional_search.uses_importance('paper2', key))
     if key in SCRIPTS and (data.get('prediction_task') != ds or data.get('result_status') != 'ok'):
         raise ValueError(f'Expected a complete {key} comparison for {ds}')
     if key in (CENSUS, REMEDY):
@@ -483,6 +488,16 @@ def validate(data, ds, key, settings, *, complexity_dir=None):
         if key == CENSUS:
             if not data.get('per_representation') or data.get('hybrid_search_failures'):
                 raise ValueError('Incomplete shared vector census')
+            if additional_search.importance_identity(ds, features=False):
+                from experiments.opig_shared_vectors_census import AUC_CEILING_METHOD, _current_ceilings
+                joined = data.get('whole_pool_concatenated') or []
+                if (tasks[0].get('metric') != 'auc'
+                        or tasks[0].get('auc_ceiling_method') != AUC_CEILING_METHOD
+                        or data.get('auc_ceiling_method') != AUC_CEILING_METHOD
+                        or not isinstance(joined, list) or len(joined) > 1
+                        or not _current_ceilings(data['per_representation'],
+                                                 joined[0] if joined else None, tasks[0])):
+                    raise ValueError(f'Missing or invalid attainable AUROC for {ds}')
         else:
             records = data.get('per_fold') or []
             groups = {r['arm'] for r in records}

@@ -16,7 +16,7 @@ from experiments.papers import full_search_audit as audit, plan, saved_search, s
 from experiments.papers.pruned_winners import standard_grid
 from experiments.reduced_search import clean_tier
 from experiments.reduction_record import source_path
-from kirby import result_cache
+from kirby import _ranking, result_cache
 from kirby.find_best_hybrid import DEFAULT_N_FOLDS, _rep_pool_key
 from kirby.registry import require
 
@@ -40,7 +40,8 @@ def _check(task, fold, model, budget, source, n):
     suffix = clean_tier(task).partition('__cond-')[2] or None
     expected = dict(identity, general=grid, space='full', pruning='calibrated', seed=42,
                     condition=suffix, excluded=[], widths=source['widths'],
-                    labels_hash=source['labels_hash'], groups_hash=source['groups_hash'])
+                    labels_hash=source['labels_hash'], groups_hash=source['groups_hash'],
+                    **_ranking.identity(spec.metric))
     views = record.get('views_sha256', {})
     hashes = [record.get(k + '_sha256') for k in ('train', 'heldout', 'labels', 'groups')]
     inner = record.get('inner_folds')

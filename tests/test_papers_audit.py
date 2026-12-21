@@ -334,14 +334,24 @@ def test_similarity_objective_precedes_condition(tmp_path, name, tier):
 def test_registered_vector_tasks_have_independent_search_files(tmp_path):
     from _papers_search_fixture import write_scores
     from experiments.dataset_policy import similarity_objective_undefined
+    from kirby.registry import require
     make(tmp_path, tasks=P.PAPER2_DATASETS)
     settings = ledger.read_settings(tmp_path)
     paths = set()
+    pruned = set()
     for task in P.PAPER2_DATASETS:
+        pruned.add(write_scores(tmp_path, task, 'pruned', 0,
+                                similarity=similarity_objective_undefined(task) is None))
+        audit.verify_search_scores(settings, task, 'search_pruned', 'search_f0')
         paths.add(write_scores(tmp_path, task, 'full', 0,
                                similarity=similarity_objective_undefined(task) is None))
-        audit.verify_search_scores(settings, task, 'search_full', 'search_f0')
-    assert len(paths) == len(P.PAPER2_DATASETS) == 39
+        if require(task).metric == 'auc':
+            with pytest.raises(ValueError, match='historical AUROC'):
+                audit.verify_search_scores(settings, task, 'search_full', 'search_f0')
+        else:
+            audit.verify_search_scores(settings, task, 'search_full', 'search_f0')
+    assert len(pruned) == len(paths) == len(P.PAPER2_DATASETS) == 39
+    assert pruned.isdisjoint(paths)
 
 
 def test_worker_can_publish_new_state_during_report(tmp_path, monkeypatch, capsys):

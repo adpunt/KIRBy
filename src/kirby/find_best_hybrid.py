@@ -78,6 +78,7 @@ warnings.filterwarnings('ignore')
 # kirby._warn is stdlib-only and imports nothing from the package, so this is
 # safe at module scope and does not pull lightgbm in ahead of torch.
 from kirby._warn import KirbyWarning, warn_once  # noqa: E402
+from kirby import _ranking  # noqa: E402
 from kirby.noise_spec import TrainingNoise, label_rows  # noqa: E402
 # ⛔ kirby.registry is NOT imported at module scope. It runs verify_registry()
 # on import, which imports BUILTIN_METRICS from this file, so importing it here
@@ -302,6 +303,14 @@ def _search_cache_path(dataset_name: str, tier: str,
     stem = f'{dataset_name}__{t}__{a}'
     if condition_suffix:
         stem = f'{stem}__{_sanitize_filename_part(condition_suffix)}'
+    # Changed labels, the learned search ID and a condition can together
+    # exceed a filesystem's 255-byte limit. Allow for the longest companion
+    # file. Keep the full condition and tier in the search metadata and DB.
+    if len(os.fsencode(stem + '.pruning.json')) > 255:
+        digest = hashlib.sha256(os.fsencode(stem)).hexdigest()
+        stem = f'{dataset_name}__sha256-{digest}'
+        if len(os.fsencode(stem + '.pruning.json')) > 255:
+            stem = f'sha256-{digest}'
     return _cache_base() / 'searches' / f'{stem}.pkl'
 
 
@@ -2422,7 +2431,7 @@ def _safe_roc_auc(y_true, y_pred):
 
     Binary: expects 1D scores/probabilities.
     Multi-class: expects (n, n_classes) probability matrix, uses OVR macro.
-    Falls back to 0.5 if computation fails.
+    Invalid predictions raise. A single-class fold has no defined AUROC.
     """
     n_classes = len(np.unique(y_true))
     if n_classes <= 2:
@@ -3181,7 +3190,8 @@ CLASSIFICATION_METRIC_SET = ('accuracy', 'balanced_accuracy', 'precision',
                              'recall', 'f1', 'roc_auc')
 
 
-def _compute_classic_metrics(model, X_val_s, y_val, y_pred, task_type) -> Dict[str, float]:
+def _compute_classic_metrics(model, X_val_s, y_val, y_pred, task_type, *,
+                             primary_auc=None) -> Dict[str, float]:
     """Compute the full classic metric set for one fold.
 
     Regression uses the continuous `y_pred`. Classification re-predicts labels
@@ -3190,6 +3200,8 @@ def _compute_classic_metrics(model, X_val_s, y_val, y_pred, task_type) -> Dict[s
     roc_auc with one class present) is omitted rather than failing the fold.
     """
     out: Dict[str, float] = {}
+    if primary_auc is not None:
+        out['roc_auc'] = _ranking.checked_auc(primary_auc)
     try:
         if task_type == 'classification':
             y_lab = model.predict(X_val_s)
@@ -3205,6 +3217,8 @@ def _compute_classic_metrics(model, X_val_s, y_val, y_pred, task_type) -> Dict[s
                 except Exception:
                     pass
             # roc_auc needs scores/probabilities, and at least 2 classes present.
+            if primary_auc is not None:
+                return out
             try:
                 if hasattr(model, 'predict_proba'):
                     y_score = model.predict_proba(X_val_s)
@@ -4244,6 +4258,8 @@ def _predict_for_metric(model, X, metric_fn):
     _auc_fn = BUILTIN_METRICS.get('auc', (None,))[0]
     needs_proba = (metric_fn is _auc_fn)
 
+    if needs_proba and os.environ.get('KIRBY_PAPERS_RUN'):
+        return _ranking.binary_scores(model, X)
     if needs_proba and hasattr(model, 'predict_proba'):
         try:
             y_prob = model.predict_proba(X)
@@ -6663,7 +6679,9 @@ def _evaluate_hybrid_config(
         # Full classic metric set for this fold, plus the designated
         # ranking metric itself (so the row is self-describing even when the
         # ranking metric is non-classic — spearman/ci/mcc).
-        _fold_metrics = _compute_classic_metrics(m, X_val_s, y_val, y_pred, task_type)
+        _fold_metrics = _compute_classic_metrics(
+            m, X_val_s, y_val, y_pred, task_type,
+            primary_auc=score if os.environ.get('KIRBY_PAPERS_RUN') and metric_name == 'auc' else None)
         if metric_name and np.isfinite(score):
             _fold_metrics.setdefault(metric_name, float(score))
 
@@ -6975,6 +6993,15 @@ def _evaluate_baselines(
     # so their value-type assumptions are untouched.
     baseline_fold_scores: Dict[str, Dict[str, list]] = {}
 
+    auc_folds = None
+    if (os.environ.get('KIRBY_PAPERS_RUN') and metric_name == 'auc'
+            and not _is_geometry_objective(objective)):
+        splitter, grouped = _make_cv_splitter(
+            groups, n_folds, seed, cv_splitter=cv_splitter, task_type=task_type,
+            input_kind=input_kind, label_horizon=label_horizon, shrink_to_fit=True)
+        auc_folds = splitter.get_n_splits(next(iter(base_reps.values())), labels,
+                                          groups if grouped else None)
+
     def _record_folds(_rep, _model, _folds):
         if _folds is not None and len(_folds) > 0:
             baseline_fold_scores.setdefault(_rep, {})[_model] = [
@@ -7141,6 +7168,9 @@ def _evaluate_baselines(
                 _cached = _load_cache_with_meta(
                     _cache_path, _baseline_meta,
                     kind='baseline', verbose=verbose)
+                if auc_folds is not None and not _ranking.baseline_complete(
+                        _cached, auc_folds, X.shape[-1]):
+                    _cached = None
                 if _cached is not None and isinstance(_cached, dict):
                     # A secondary-metric run must not be served an entry that
                     # predates secondary caching — it would silently drop the
@@ -7238,6 +7268,10 @@ def _evaluate_baselines(
             else:
                 mean_score, _, _fold_scores = result
             rounded_score = round(mean_score, 4)
+            if auc_folds is not None and not _ranking.baseline_complete(
+                    dict(score=rounded_score, fold_scores=_fold_scores, dimension=X.shape[-1]),
+                    auc_folds, X.shape[-1]):
+                raise _ranking.AUROCError(f'Incomplete AUROC baseline for {rep_name}, {model_name}')
             baselines[rep_name][model_name] = rounded_score
             _record_folds(rep_name, model_name, _fold_scores)
 
@@ -8196,6 +8230,7 @@ def _run_search(
     # and a silently wrong budget split at worst.
     _skip_alloc_precompute = (_is_geometry_objective(objective)
                               or _is_blend_objective(objective))
+    _papers_auc = bool(os.environ.get('KIRBY_PAPERS_RUN') and metric_name == 'auc')
 
     for fold_idx, (train_idx, _) in (
             [] if _skip_alloc_precompute else enumerate(_fold_splits_for_cache)):
@@ -8257,8 +8292,13 @@ def _run_search(
                        # A file written before 2026-09-13 holds an 'auc' read
                        # off hard classes. It is a MISS now, not a hit.
                        'ranking_metrics_graded': tuple(RANKING_METRICS)}
+                if _papers_auc:
+                    _am.update(_ranking.identity(metric_name))
                 _cached_alloc = _load_cache_with_meta(_ap, _am, kind='search',
                                                       verbose=False)
+                if _papers_auc and not _ranking.allocation_complete(
+                        _cached_alloc, fold_train_reps, expected_metrics=_alloc_metrics):
+                    _cached_alloc = None
             if _cached_alloc is not None:
                 # Stored and served UNSHIFTED, exactly as computed. The
                 # non-negative shift that used to sit here and on the miss path
@@ -8282,6 +8322,9 @@ def _run_search(
             if _alloc_pp is not None:
                 _alloc_part = _load_cache_with_meta(_alloc_pp, _am, kind='search',
                                                     verbose=False)
+                if _papers_auc and not _ranking.allocation_complete(
+                        _alloc_part, fold_train_reps, partial=True, expected_metrics=_alloc_metrics):
+                    _alloc_part = None
                 if _alloc_part is not None:
                     default_scores = _alloc_part['default_scores']
                     metric_scores = _alloc_part['metric_scores']
@@ -8315,7 +8358,7 @@ def _run_search(
                     # which representations survive the top-N restriction -- was
                     # (sensitivity + specificity) / 2, not AUROC. The direction
                     # was never wrong; the quantity was.
-                    _graded = {}
+                    _graded = {'require_auc': True} if _papers_auc else {}
                     _t_ev = time.time()
                     default_score, y_pred = _evaluate_allocation(
                         X_tr, X_va, _train_labels, _val_labels,
@@ -8333,6 +8376,9 @@ def _run_search(
                         + time.time() - _t_ev)
                     default_scores[rep_name] = max(default_score, 0.0)
                     _y_graded = _graded.get('y')
+                    if _papers_auc and (_y_graded is None or y_pred is None):
+                        raise _ranking.AUROCError(
+                            f'Missing AUROC predictions for {rep_name}, {ev}, fold {fold_idx}')
 
                     # Compute all metrics from same predictions
                     if y_pred is not None:
@@ -8352,18 +8398,24 @@ def _run_search(
                                 # split would fall back to default_scores.
                                 with _period_rows(_alloc_val_periods):
                                     raw = mfn(_val_labels, _y_for_metric)
+                                if _papers_auc and mn == 'auc':
+                                    raw = _ranking.checked_auc(raw)
                                 # Convert to "higher = better" comparable form.
                                 # No max(,0) clipping: negated RMSE=-0.5 means
                                 # "RMSE of 0.5" and must stay negative so reps
                                 # can be ranked correctly.
                                 metric_scores[mn][rep_name] = -raw if mlib else raw
                             except Exception:
+                                if _papers_auc and mn == 'auc':
+                                    raise
                                 # NaN, not 0.0. See the block below.
                                 metric_scores[mn][rep_name] = float('nan')
                     else:
                         for mn in _alloc_metrics:
                             metric_scores[mn][rep_name] = float('nan')
                 except Exception:
+                    if _papers_auc:
+                        raise
                     # A REPRESENTATION THAT COULD NOT BE SCORED IS NaN, NOT 0.0.
                     # 0.0 is a real score -- on an r2 or a correlation it means
                     # "no better than the mean", and after the shift below it is
@@ -10712,6 +10764,10 @@ def _find_best_hybrid_inner(
     _ds_cache = dataset_name
     if dataset_name and cache_namespace:
         _ds_cache = f'{dataset_name}__{_sanitize_filename_part(cache_namespace)}'
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        # All searches for one task and fold share the same database.
+        # Use the task metric before the geometry objective changes it.
+        _ds_cache = _ranking.search_key(_ds_cache, metric)
 
     def _passes_max_samples(name, spec):
         max_s = spec.get('_max_samples')
@@ -12762,7 +12818,9 @@ def _outer_fit_score(X_train, y_train, X_test, y_test, model_name, task_type,
     y_pred = _predict_for_metric(m, X_te, metric_fn)
     with _period_rows(_test_periods):
         score = float(metric_fn(y_test, y_pred))
-    metrics = _compute_classic_metrics(m, X_te, y_test, y_pred, task_type)
+    papers_auc = os.environ.get('KIRBY_PAPERS_RUN') and metric_fn is BUILTIN_METRICS['auc'][0]
+    metrics = _compute_classic_metrics(m, X_te, y_test, y_pred, task_type,
+                                       primary_auc=score if papers_auc else None)
     metrics['predictive'] = score
     # Recorded for EVERY winner, not only for blends: without it the pure
     # 'predictive' objective has no entry in the correlation column and cannot

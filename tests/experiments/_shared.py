@@ -10560,7 +10560,7 @@ def fingerprint_mismatch(stored, current):
                 return f'{key} changed: {stored.get(key)!r} -> {current.get(key)!r}'
     for key in ('n_samples', 'labels_hash', 'groups_hash', 'n_groups',
                 'n_splits', 'distance_metric', 'metric', 'task_type',
-                'noise_grid', 'feature_importance_task'):
+                'noise_grid', 'feature_importance_task', 'auroc_predictions'):
         if key in current and stored.get(key) != current.get(key):
             return f'{key} changed: {stored.get(key)!r} -> {current.get(key)!r}'
     _old = {tuple(r) for r in (stored.get('reps') or [])}

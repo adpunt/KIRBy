@@ -14,10 +14,15 @@ RULE = 'conditional_3_v1'
 
 
 def source_path(cache, dataset, n, fold):
+    from experiments import dataset_policy  # noqa: F401  register prediction tasks
+    from kirby import _ranking
     from kirby.find_best_hybrid import nested_cv_cache_namespace
+    from kirby.registry import lookup
 
     namespace = nested_cv_cache_namespace(fold, n, 42)
-    return Path(cache) / 'result_db' / f'{dataset}__{namespace}.db'
+    task = lookup(dataset)
+    key = _ranking.search_key(f'{dataset}__{namespace}', task.metric if task else None)
+    return Path(cache) / 'result_db' / f'{key}.db'
 
 
 def standard_grid(dataset):

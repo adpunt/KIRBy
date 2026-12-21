@@ -8,6 +8,8 @@ from tempfile import NamedTemporaryFile
 
 import numpy as np
 
+from kirby import _ranking
+
 PREFIX = 'Papers search inputs '
 
 
@@ -69,7 +71,7 @@ def record(name, data, train, heldout, *, fold, n, seed, suffix):
     count, splits = _inner_splits(labels[train], groups[train], task.task_type, seed)
     reps = data['reps']
     return dict(task=name, fold=int(fold), n_outer_folds=int(n), seed=int(seed),
-                metric=task.metric, condition=suffix,
+                metric=task.metric, condition=suffix, **_ranking.identity(task.metric),
                 space=search_space_mode(), pruning=search_pruning_mode(),
                 excluded=sorted(reps_excluded_env() or ()),
                 general=decided_search(name), distance=decided_search(name, 'general_distance'),
@@ -145,7 +147,7 @@ def _validate(saved, settings, task, search, fold, path):
     expected = dict(task=task, fold=fold, n_outer_folds=5, seed=42, space=cfg['space'],
                     pruning=cfg['pruning'], excluded=excluded, metric=require(task).metric,
                     condition=clean_tier(task).partition('__cond-')[2] or None,
-                    general=general, distance=distance)
+                    general=general, distance=distance, **_ranking.identity(require(task).metric))
     if not isinstance(saved, dict) or any(k not in saved or saved[k] != v for k, v in expected.items()):
         raise ValueError(f'Mismatched search inputs at {path}')
     check_view_order_and_distance(saved, names, path)
@@ -298,6 +300,7 @@ def check_full(details, name, fold, searches, saved):
     expected = dict(task=name, fold=fold, n_outer_folds=5, seed=42, metric=require(name).metric,
                     space='full', pruning=None, condition=suffix, excluded=[],
                     general=grids['general'], distance=grids['distance'], **saved)
+    expected.update(_ranking.identity(expected['metric']))
     wrong = [k for k, v in expected.items() if k not in details or details[k] != v]
     if wrong:
         raise ValueError(f'Logged search differs in {wrong}')

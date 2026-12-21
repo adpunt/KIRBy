@@ -10,6 +10,8 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from kirby import _ranking
+
 SEED = 42
 
 
@@ -30,7 +32,8 @@ def _baselines(namespace, reps, labels, groups, models, n_inner, metric, scored)
             meta['rep_hash'] = digest
             saved = _load_cache_with_meta(path, meta, ignore_keys=('code_timestamp',),
                                           kind='baseline')
-            if (not saved or len(saved.get('fold_scores') or []) != scored
+            if (not saved or (metric == 'auc' and not _ranking.baseline_complete(saved, scored, x.shape[1]))
+                    or len(saved.get('fold_scores') or []) != scored
                     or not np.isfinite(saved['fold_scores']).all()
                     or not np.isfinite(saved['score'])):
                 raise ValueError(f'Missing, mismatched or incomplete baseline {path}')
@@ -55,10 +58,12 @@ def _allocation_scores(namespace, reps, labels, groups, evaluators, n_inner, tas
         key = _fold_input_hash({k: x[tr] for k, x in reps.items()}, labels[tr], *carve)
         for ev in evaluators:
             path = _fold_score_cache_path(namespace, 'alloc', i, ev, key)
-            meta = dict(kind='fold_alloc', evaluator=ev, fold_idx=i, input_hash=key)
+            meta = dict(kind='fold_alloc', evaluator=ev, fold_idx=i, input_hash=key,
+                        **_ranking.identity(task.metric))
             saved = _load_cache_with_meta(path, meta)
             scores = (saved or {}).get('metric_scores', {}).get(task.metric, {})
-            if set(scores) != set(reps) or not np.isfinite(list(scores.values())).all():
+            if (set(scores) != set(reps) or not np.isfinite(list(scores.values())).all()
+                    or task.metric == 'auc' and not _ranking.allocation_complete(saved, reps)):
                 raise ValueError(f'Missing or incomplete allocation scores {path}')
             alloc[i, ev, task.metric] = scores
     return alloc
@@ -90,7 +95,7 @@ def read_search(ds, fold, n_outer, reps, labels, groups, models, *, complete_gri
     if groups is None or not reps or any(len(x) != len(labels) for x in [groups, *reps.values()]):
         raise ValueError('Inconsistent groups, labels or views in the training fold')
     task = require(ds)
-    namespace = f'{ds}__{nested_cv_cache_namespace(fold, n_outer, SEED)}'
+    namespace = _ranking.search_key(f'{ds}__{nested_cv_cache_namespace(fold, n_outer, SEED)}', task.metric)
     path = result_cache.db_path_for(namespace)
     grid = decided_search(ds, 'general')
     if list(grid['models']) != list(models) or list(grid['aug_conditions']) != ['none']:

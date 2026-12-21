@@ -245,6 +245,9 @@ def attribute_groups(inv, sizes, zero_row, keys, stereo_keys):
 
 # ===== THE CEILING ========================================================
 
+AUC_CEILING_METHOD = 'vector_positive_fraction_v1'
+
+
 def metric_ceiling(inv, labels, task_type, metric_name):
     """The best score any model can reach given that tied rows share a prediction.
 
@@ -254,9 +257,10 @@ def metric_ceiling(inv, labels, task_type, metric_name):
     each molecule's distance from its own group's mean, in the dataset's label
     units, and the ceiling on R2 follows from it.
 
-    Classification scored by AUC: a tied active and a tied inactive must receive
-    one identical score, so that pair counts 0.5 instead of 1. The ceiling is
-    1 - 0.5 * (tied active-inactive pairs / all active-inactive pairs).
+    For AUROC, putting vector A above B wins positives(A) * negatives(B)
+    pairs. The reverse wins positives(B) * negatives(A). Ordering vectors by
+    positive fraction maximises every comparison at once. Equal fractions
+    can share a score, including when the two vectors are distinct.
 
     Classification scored by accuracy: the best a model can do in a tied group is
     the group's commonest class.
@@ -282,20 +286,24 @@ def metric_ceiling(inv, labels, task_type, metric_name):
     classes = np.unique(y)
     out['n_classes'] = int(classes.size)
     if classes.size == 2:
+        from sklearn.metrics import roc_auc_score
+
         pos, neg = classes[1], classes[0]
         n_pos = int((y == pos).sum())
         n_neg = int((y == neg).sum())
         tied_pairs = 0
+        scores = np.empty(n, dtype=float)
         for members in groups:
-            if members.size < 2:
-                continue
             gp = int((y[members] == pos).sum())
+            scores[members] = gp / members.size
+            # Only identical vectors force a tie, even when two different
+            # vectors have the same positive fraction.
             tied_pairs += gp * (members.size - gp)
         total_pairs = n_pos * n_neg
         out['n_active_inactive_pairs'] = int(total_pairs)
         out['n_pairs_forced_to_tie'] = int(tied_pairs)
-        out['auc_ceiling'] = (float(1.0 - 0.5 * tied_pairs / total_pairs)
-                              if total_pairs else None)
+        out['auc_ceiling'] = float(roc_auc_score(y, scores))
+        out['auc_method'] = AUC_CEILING_METHOD
     correct = 0
     for members in groups:
         vals, cnt = np.unique(y[members], return_counts=True)
@@ -304,6 +312,20 @@ def metric_ceiling(inv, labels, task_type, metric_name):
     out['ceiling_metric'] = ('auc_ceiling' if metric_name == 'auc'
                              else 'accuracy_ceiling')
     return out
+
+
+def _current_ceilings(rows, pool_row, meta):
+    """An older census can retain its hybrid folds, which contain no AUROC ceiling."""
+    views = [row for row in rows if not row.get('is_hybrid')]
+    if meta.get('metric') != 'auc' and not any('ceiling_auc_ceiling' in r for r in views):
+        return True
+    if not views or (len(views) > 1 and pool_row is None):
+        return False
+    if pool_row is not None:
+        views.append(pool_row)
+    return all(r.get('ceiling_auc_method') == AUC_CEILING_METHOD
+               and type(r.get('ceiling_auc_ceiling')) in (int, float)
+               and 0.5 <= r['ceiling_auc_ceiling'] <= 1 for r in views)
 
 
 def label_disagreement(inv, sizes, labels):
@@ -1326,8 +1348,9 @@ def main():
                       count_knn_distance=COUNT_KNN_DISTANCE_HYBRID,
                       n_outer_folds=int(args.n_outer_folds))
         try:
-            if _ck.done(**_ckkey):
-                rows, pairs, pool_row, meta = _ck.get(**_ckkey)
+            saved = _ck.get(**_ckkey) if _ck.done(**_ckkey) else None
+            if saved is not None and _current_ceilings(saved[0], saved[2], saved[3]):
+                rows, pairs, pool_row, meta = saved
                 print('  finished in an earlier attempt, read back',
                       flush=True)
             else:
@@ -1351,6 +1374,8 @@ def main():
             all_failures.append(f)
         if meta.get('error'):
             print(f'  skipped: {meta["error"]}', flush=True)
+        if meta.get('metric') == 'auc' and _current_ceilings(rows, pool_row, meta):
+            meta['auc_ceiling_method'] = AUC_CEILING_METHOD
         all_rows.extend(rows)
         if not args.no_pairwise:
             all_pairs.extend(pairs)
@@ -1384,6 +1409,9 @@ def main():
                # per_dataset[...]['hybrid_failures'].
                'hybrid_search_failures': all_failures,
                'hybrid_n_outer_folds': args.n_outer_folds}
+    auc_tasks = [m for m in all_meta if m.get('metric') == 'auc']
+    if auc_tasks and all(m.get('auc_ceiling_method') == AUC_CEILING_METHOD for m in auc_tasks):
+        payload['auc_ceiling_method'] = AUC_CEILING_METHOD
     if all_failures:
         print(f'\n{len(all_failures)} per-fold hybrid search(es) or build(s) '
               f'failed; each is in the JSON under hybrid_search_failures:',

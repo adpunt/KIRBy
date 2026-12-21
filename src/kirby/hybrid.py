@@ -54,6 +54,7 @@ from kirby.scaling import FeatureScaler  # 0/1 features unscaled (2026-10-05)
 from sklearn.svm import SVR
 
 from kirby._warn import KirbyWarning, warn_once
+from kirby._ranking import AUROCError, binary_scores, checked_auc
 
 
 class SVRScaledTarget(SVR):
@@ -402,7 +403,7 @@ def _score_component(component, X_val_scaled, y_val, groups_val, is_clf,
                 from scipy.stats import spearmanr as _sp
                 r, _p = _sp(yv, np.asarray(y_pred))
                 s_ = float(r)
-        except PapersEvaluatorError:
+        except (PapersEvaluatorError, AUROCError):
             raise
         except Exception:
             return -np.inf
@@ -3252,13 +3253,20 @@ def _evaluate_allocation(X_train, X_val, y_train, y_val,
                 "is split equally under the requested allocation's name. Pass "
                 "both, or neither (the internal evaluator scores on "
                 "r2/accuracy).")
+        require_auc = bool(os.environ.get('KIRBY_PAPERS_RUN')
+                           and metric_name_for_fn(metric_fn) == 'auc')
         m = deepcopy(model)
         try:
             _fit_splitting_inside_training(m, X_train_scaled, y_train,
                                            groups_train)
-            y_pred = m.predict(X_val_scaled)
+            y_pred = (binary_scores(m, X_val_scaled, allow_margin=True)
+                      if require_auc else m.predict(X_val_scaled))
             score = metric_fn(y_val, y_pred)
+            if require_auc:
+                score = checked_auc(score)
         except (np.linalg.LinAlgError, ValueError, FloatingPointError, TypeError):
+            if require_auc:
+                raise
             # Numerical failure (e.g. LinAlgError on a pathological
             # feature matrix) or sklearn-internal TypeError from a broken model
             # factory. Treat this allocation as infeasible.
@@ -3730,11 +3738,16 @@ def _evaluate_allocation(X_train, X_val, y_train, y_val,
     # existing caller is untouched. Added 2026-09-13 -- before it, the
     # per-representation scores that SPLIT THE BUDGET on an auc dataset were
     # read off hard classes and stored under the name 'auc'.
-    if return_predictions and graded_out is not None and is_classification:
-        graded_out['y'] = _graded_scores_for_clf(m, X_val_scaled, y_pred)
-    if return_predictions and graded_predictions_for_clf and is_classification:
-        y_out = _graded_scores_for_clf(m, X_val_scaled, y_pred)
-        return (score, y_out)
+    if (return_predictions and is_classification
+            and (graded_out is not None or graded_predictions_for_clf)):
+        require_auc = (graded_out is not None and graded_out.get('require_auc')) or (
+            graded_predictions_for_clf and os.environ.get('KIRBY_PAPERS_RUN'))
+        graded = (binary_scores(m, X_val_scaled, allow_margin=True) if require_auc
+                  else _graded_scores_for_clf(m, X_val_scaled, y_pred))
+        if graded_out is not None:
+            graded_out['y'] = graded
+        if graded_predictions_for_clf:
+            return (score, graded)
     return (score, y_pred) if return_predictions else score
 
 
@@ -3777,13 +3790,20 @@ def _score_rep_for_budget(X_train, X_val, y_train, y_val,
             internal_evaluator=internal_evaluator,
             objective=objective, is_clf=is_clf, groups_val=groups_val,
             row_index_val=row_index_val, structural_pairs=structural_pairs)
-    _graded = {}
+    require_auc = bool(os.environ.get('KIRBY_PAPERS_RUN')
+                       and metric_name_for_fn(metric_fn) == 'auc')
+    _graded = {'require_auc': True} if require_auc else {}
     score, y_pred = _evaluate_allocation(
         X_train, X_val, y_train, y_val,
         internal_evaluator=internal_evaluator,
         objective=objective, is_clf=is_clf,
         return_predictions=True, graded_out=_graded,
         groups_train=groups_train)
+    if require_auc:
+        if _graded.get('y') is None:
+            raise AUROCError('Missing classifier scores for an AUROC budget allocation')
+        raw = checked_auc(metric_fn(np.asarray(y_val), _graded['y']))
+        return -raw if lower_is_better else raw
     if metric_fn is None or y_pred is None:
         return score
     # auc is scored from the graded vector, everything else from the hard

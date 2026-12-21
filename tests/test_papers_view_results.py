@@ -32,6 +32,8 @@ def single_views(ds, sizes):
                              result_version=c01.RESULT_VERSION, selection_scope='no_selection',
                              fit_scope='fold_train_rows', task_type=info.task_type,
                              outer_split=split, **metric))
+    if info.metric == 'auc':
+        result['input_fingerprint']['auroc_predictions'] = 'binary_probabilities_v1'
     scores = [0.7 + k / 100 for k in range(len(sizes))]
     for v in views:
         result[v] = dict(baselines={m: dict(
@@ -58,6 +60,9 @@ def grid_record(ds, sizes, widths, index):
 def test_every_single_view_and_every_model(ds):
     result = single_views(ds, [11, 10, 10, 10, 10])
     paper2.validate(result, ds, 'c01', {})
+    if require(ds).metric == 'auc':
+        with pytest.raises(ValueError, match='verified AUROC predictions'):
+            paper2.validate(dict(result, input_fingerprint=dict(n_samples=51)), ds, 'c01', {})
     meta = result['_meta']
     last = meta['representations'].pop()
     with pytest.raises(ValueError):
@@ -85,6 +90,10 @@ def test_pca_needs_all_budgets_and_actual_widths(ds, monkeypatch):
     if require(ds).task_type == 'classification':
         with pytest.raises(ValueError, match='classification feature importance'):
             paper2.validate(dict(result, input_fingerprint={}), ds, 'c02', {})
+    if require(ds).metric == 'auc':
+        with pytest.raises(ValueError, match='verified AUROC predictions'):
+            paper2.validate(dict(result, input_fingerprint={'feature_importance_task': 'classification'}),
+                            ds, 'c02', {})
     monkeypatch.setenv('KIRBY_SEARCH_BUDGETS', '25')
     monkeypatch.setenv('KIRBY_SEARCH_SPACE', 'fast')
     paper2.validate(result, ds, 'c02', {})

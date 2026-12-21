@@ -99,6 +99,7 @@ def _pruned_scores(store, name, details, base, models, budgets, distance, simila
 def write_scores(root, name, search, fold, *, models=None, budgets=None, input_record=None,
                  distance=True, similarity=True, complete_general=False, winners=False, **changes):
     from experiments._shared import DISTANCE_BUDGETS, FULL_BUDGETS
+    from kirby import _ranking
     from kirby.find_best_hybrid import _objective_metric_name
     from kirby.registry import require
 
@@ -125,6 +126,7 @@ def write_scores(root, name, search, fold, *, models=None, budgets=None, input_r
             task=name, fold=fold, n_outer_folds=settings['n_outer_folds'], seed=42,
             space=cfg['space'], pruning=cfg['pruning'], excluded=excluded,
             metric=base['metric'], general=general, widths=widths, distance=knn,
+            **_ranking.identity(base['metric']),
             condition=clean_tier(name).partition('__cond-')[2] or None, inner_folds=5,
             labels_hash=str(base['labels_hash']), groups_hash=str(base['groups_hash']),
             view_order=list(widths), distance_metric=_distance_identity_token(),

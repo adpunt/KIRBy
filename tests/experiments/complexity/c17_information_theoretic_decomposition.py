@@ -422,6 +422,8 @@ def _c17_predict(model, X, metric_fn):
     Every other case, regression included, is _predict_for_metric unchanged.
     """
     from kirby.find_best_hybrid import BUILTIN_METRICS
+    if os.environ.get('KIRBY_PAPERS_RUN') and metric_fn is BUILTIN_METRICS['auc'][0]:
+        return _predict_for_metric(model, X, metric_fn)
     if (metric_fn is BUILTIN_METRICS['auc'][0]
             and hasattr(model, 'predict_proba')):
         try:

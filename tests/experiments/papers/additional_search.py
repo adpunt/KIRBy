@@ -8,14 +8,19 @@ EXTRA = 'KIRBY_PAPERS_EXTRA_SEARCH'
 REDUCED = 'KIRBY_REDUCED_SEARCH'
 IMPORTANCE_ENV = 'KIRBY_PAPERS_IMPORTANCE_TASK'
 IMPORTANCE_FIELD = 'feature_importance_task'
+AUROC_ENV = 'KIRBY_PAPERS_AUROC'
 
 
-def importance_identity(task):
-    """Older predictive rebuilds silently fitted regression importance on class labels."""
+def importance_identity(task, *, features=True):
+    """Record classification feature importance and the source of binary AUROC scores."""
     from experiments.papers import plan
 
     if task in plan.PAPER2_DATASETS and plan.dataset_info(task)[1] == 'classification':
-        return {IMPORTANCE_FIELD: 'classification'}
+        from kirby import _ranking
+        from kirby.registry import require
+        result = {IMPORTANCE_FIELD: 'classification'} if features else {}
+        result.update(_ranking.identity(require(task).metric))
+        return result
     return {}
 
 
@@ -30,18 +35,40 @@ def uses_importance(step, unit):
 
 
 def worker_importance():
-    """Only downstream Papers experiments carry the new field in checkpoints."""
-    value = os.environ.get(IMPORTANCE_ENV)
-    if not value or not os.environ.get('KIRBY_PAPERS_RUN'):
+    """Bind worker checkpoints to exactly the checks used by this comparison."""
+    if not os.environ.get('KIRBY_PAPERS_RUN'):
         return {}
-    if value != 'classification':
+    value = os.environ.get(IMPORTANCE_ENV)
+    if value and value != 'classification':
         raise ValueError('Unexpected Papers feature importance task')
-    return {IMPORTANCE_FIELD: value}
+    result = {IMPORTANCE_FIELD: value} if value else {}
+    if os.environ.get(AUROC_ENV):
+        from kirby import _ranking
+        if os.environ[AUROC_ENV] != _ranking.VERSION:
+            raise ValueError('Unexpected Papers AUROC predictions')
+        result[_ranking.FIELD] = _ranking.VERSION
+    return result
 
 
-def require_importance(record, task):
-    for field, value in importance_identity(task).items():
+def configure_identity(env, task, step, unit):
+    """Single-view and nested comparisons can use AUROC without rebuilding importance."""
+    env.pop(IMPORTANCE_ENV, None)
+    env.pop(AUROC_ENV, None)
+    features = uses_importance(step, unit)
+    if features or step == 'paper2':
+        from kirby import _ranking
+        expected = importance_identity(task, features=features)
+        if IMPORTANCE_FIELD in expected:
+            env[IMPORTANCE_ENV] = expected[IMPORTANCE_FIELD]
+        if _ranking.FIELD in expected:
+            env[AUROC_ENV] = expected[_ranking.FIELD]
+
+
+def require_importance(record, task, *, features=True):
+    for field, value in importance_identity(task, features=features).items():
         if not isinstance(record, dict) or record.get(field) != value:
+            if field != IMPORTANCE_FIELD:
+                raise ValueError(f'{task} is missing verified AUROC predictions')
             raise ValueError(f'{task} is missing verified classification feature importance')
 
 

@@ -241,6 +241,8 @@ def verify_search_scores(settings, name, step, key):
     if not match or not 0 <= int(match[1]) < n:
         raise ValueError('Invalid search fold')
     cache = ledger.search_cache(settings, step[len('search_'):])
+    if step == 'search_full' and require(name).metric == 'auc':
+        raise ValueError('Unverified historical AUROC predictions. Inspect with audit --full-searches.')
     path = source_path(cache, name, n, int(match[1]))
     if path.is_symlink() or path.parent.is_symlink():
         raise ValueError(f'Cannot verify a linked result database at {path}')
@@ -427,6 +429,8 @@ def complete_general(settings, task, step, key):
     if task not in P.PAPER2_DATASETS or not fold or not 0 <= int(fold[1]) < settings['n_outer_folds']:
         raise ValueError('Invalid prediction task or fold')
     cache = ledger.search_cache(settings, search)
+    if step == 'search_full' and require(task).metric == 'auc':
+        raise ValueError('Unverified historical AUROC predictions. Inspect with audit --full-searches.')
     path = source_path(cache, task, settings['n_outer_folds'], int(fold[1]))
     if any(p.is_symlink() for p in (path, path.parent, path.parent.parent)):
         raise ValueError(f'Linked search database at {path}')

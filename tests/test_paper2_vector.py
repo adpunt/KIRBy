@@ -40,6 +40,8 @@ def c02(ds, sizes=None, widths=None):
              if ds == 'herg_ic50' else {})
     if info.task_type == 'classification':
         extra['input_fingerprint'] = {'feature_importance_task': 'classification'}
+        if info.metric == 'auc':
+            extra['input_fingerprint']['auroc_predictions'] = 'binary_probabilities_v1'
     folds = []
     for k, size in enumerate(sizes):
         n = sum(sizes) - size

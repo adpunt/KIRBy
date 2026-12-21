@@ -10,7 +10,7 @@ from experiments import _shared
 from experiments.papers import audit, full_search_audit as full, ledger, pruned_winners
 from experiments.papers import saved_search, search_inputs
 from experiments.reduced_search import clean_tier
-from kirby import result_cache
+from kirby import _ranking, result_cache
 from kirby.find_best_hybrid import (
     BUILTIN_METRICS, DEFAULT_N_FOLDS, HIGH_DIM_FILTER_THRESHOLD, SearchResult,
     _PERIOD_AWARE_METRIC_NAMES, _aggregate_results, _baseline_cache_path, _db_row_to_result,
@@ -112,9 +112,7 @@ def _load(path, task, reps, labels, groups, saved, grid, tier, objective, spec, 
                r['internal_evaluator'], bp.rep_count)
         if (m != row['model'] or m not in order or cfg not in order[m]
                 or any(row[k] != v for k, v in constants.items())
-                or row['ranking_metric'] != metric or len(scores) != scored
-                or not np.isfinite(scores).all() or r['score_mean'] != float(np.mean(scores))
-                or r['score_std'] != float(np.std(scores))
+                or full._checked_scores(row, metric, scores, bp is not None) != scored
                 or list(bp.reps) != list(reps) or bp.metric != metric or bp.lower_is_better != lower
                 or bp.task_type != spec.task_type or bp.objective != objective
                 or bp.input_kind != 'vector' or bp.tabular_transformation
@@ -168,10 +166,12 @@ def _allocation_scores(namespace, reps, labels, groups, evaluators, spec, scored
         for ev in sorted(evaluators):
             path = _fold_score_cache_path(namespace, 'alloc', i, ev, key)
             meta = dict(kind='fold_alloc', evaluator=ev, fold_idx=i, input_hash=key,
-                        metrics=metrics, ranking_metrics_graded=tuple(RANKING_METRICS))
+                        metrics=metrics, ranking_metrics_graded=tuple(RANKING_METRICS),
+                        **_ranking.identity(spec.metric))
             dependencies[path] = audit._stamp(path)
             saved = _load_cache_with_meta(path, meta)
-            if not saved or set(saved.get('metric_scores', {})) != set(metrics):
+            if (not saved or set(saved.get('metric_scores', {})) != set(metrics)
+                    or spec.metric == 'auc' and not _ranking.allocation_complete(saved, reps)):
                 raise ValueError(f'Missing or incompatible allocation scores at {path}')
             alloc[i, ev] = saved['default_scores']
             for name, scores in saved['metric_scores'].items():
@@ -205,6 +205,8 @@ def _baselines(namespace, reps, labels, groups, models, metric, objective, score
             saved = _load_cache_with_meta(path, meta, ignore_keys=('code_timestamp',),
                                           kind='baseline')
             if (not saved or saved.get('dimension') != x.shape[1]
+                    or (metric == 'auc' and objective != 'similarity'
+                        and not _ranking.baseline_complete(saved, scored, x.shape[1]))
                     or len(saved.get('fold_scores') or []) != scored):
                 raise ValueError(f'Missing or incomplete baseline at {path}')
             values = saved['fold_scores']

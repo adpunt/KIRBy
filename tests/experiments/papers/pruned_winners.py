@@ -143,6 +143,7 @@ def _file(root, task, fold):
 def _check(source, task, fold):
     from experiments import dataset_policy  # noqa: F401  register prediction tasks
     from experiments.papers import full_search_audit as full, plan, search_inputs
+    from kirby import _ranking
     from kirby.find_best_hybrid import DEFAULT_N_FOLDS
     from kirby.registry import require
 
@@ -160,7 +161,8 @@ def _check(source, task, fold):
     expected = dict(identity, seed=42, space='full', pruning='calibrated', excluded=[],
                     condition=clean_tier(task).partition('__cond-')[2] or None,
                     general=grid, distance=distance, widths=widths,
-                    labels_hash=source['labels_hash'], groups_hash=source['groups_hash'])
+                    labels_hash=source['labels_hash'], groups_hash=source['groups_hash'],
+                    **_ranking.identity(spec.metric))
     views = details['views_sha256']
     search_inputs.check_view_order_and_distance(details, widths, f'{task} pruned fold {fold}')
     hashes = [details[k + '_sha256'] for k in ('train', 'heldout', 'labels', 'groups', 'inner_splits')]

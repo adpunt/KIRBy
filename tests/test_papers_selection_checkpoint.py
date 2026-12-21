@@ -15,6 +15,10 @@ from test_papers_feature_selection_results import LIMITS, TASK, _writer, c17
 def test_experiment_settings_override_login_and_hold_only_c17(monkeypatch, tmp_path):
     row = dict(dataset=TASK)
     worker = dict.fromkeys(checks.VARIABLES.values(), '9000')
+    verify = worker.copy()
+    paper2.command('python', tmp_path, TASK, 'c17', {}, verify, verify_only=True)
+    assert not set(verify).intersection(checks.VARIABLES.values())
+    assert 'c17_mrmr' in paper2.hold({}, row, {}, 'c17')
     for values in (None, {}, dict.fromkeys(checks.VARIABLES, 0),
                    dict.fromkeys(checks.VARIABLES, True), dict.fromkeys(checks.VARIABLES, 3.5)):
         settings = dict(paper2=dict(c17_mrmr=values))
@@ -22,6 +26,9 @@ def test_experiment_settings_override_login_and_hold_only_c17(monkeypatch, tmp_p
         assert paper2.hold(settings, row, {}, 'c18') is None
         with pytest.raises(ValueError, match='c17_mrmr'):
             paper2.command('python', tmp_path, TASK, 'c17', settings, worker.copy())
+        if values is not None:
+            with pytest.raises(ValueError, match='c17_mrmr'):
+                paper2.command('python', tmp_path, TASK, 'c17', settings, worker.copy(), verify_only=True)
     options = dict(zip(checks.VARIABLES, LIMITS))
     settings = dict(paper2=dict(c17_mrmr=options))
     assert paper2.hold(settings, row, {}, 'c17') is None

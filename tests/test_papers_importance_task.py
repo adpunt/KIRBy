@@ -15,6 +15,7 @@ from experiments.complexity import c18_diversity_vs_depth as c18
 from experiments.noise import noise_cache, noise_identity
 from experiments.papers import additional_search as extra, ledger, paper2, plan, worker
 from experiments.similarity import s02_hybrid_similarity as s02
+from kirby import _ranking
 
 
 @pytest.mark.parametrize('objective', [None, 'predictive', 'similarity', {'predictive': 1.}])
@@ -83,9 +84,12 @@ def test_worker_marks_only_affected_comparisons(tmp_path, monkeypatch, task, ste
     monkeypatch.setattr(worker, 'read_settings', lambda root: settings)
     monkeypatch.setattr(worker, 'reduction_request', lambda *args: dict(
         datasets=[task], records={task: 'old-clean-search'}))
-    monkeypatch.setattr(worker.runner, 'common_env', lambda root: {extra.IMPORTANCE_ENV: 'inherited'})
+    monkeypatch.setattr(worker.runner, 'common_env', lambda root: {
+        extra.IMPORTANCE_ENV: 'inherited', extra.AUROC_ENV: 'inherited'})
     _, env, _ = worker.command_for(task, plan.build_row(task), step, key, tmp_path, verify_only=True)
     assert env.get(extra.IMPORTANCE_ENV) == ('classification' if mark else None)
+    auc = task == 'herg' and (mark or step == 'paper2')
+    assert env.get(extra.AUROC_ENV) == (_ranking.VERSION if auc else None)
     if extra.REDUCED in env:
         assert json.loads(env[extra.REDUCED])['records'][task] == 'old-clean-search'
 
@@ -98,6 +102,7 @@ def test_classification_resumes_refuse_unmarked_outputs(monkeypatch, tmp_path):
     monkeypatch.setenv('KIRBY_NOISE_ONLY_FOLDS', '0')
     monkeypatch.setenv('KIRBY_NOISE_HYBRID_ROLES', '{}')
     monkeypatch.delenv(extra.IMPORTANCE_ENV, raising=False)
+    monkeypatch.delenv(extra.AUROC_ENV, raising=False)
     data = {'labels': [0, 1], 'task_type': 'classification'}
     before = _shared.input_fingerprint(data)
     old = _checkpoint.run_identity('c02', 'herg', data)
@@ -106,14 +111,21 @@ def test_classification_resumes_refuse_unmarked_outputs(monkeypatch, tmp_path):
     summary.write_text(json.dumps(dict(input_fingerprint=before)))
     old_arrays = cliffs.arrays()
     monkeypatch.setenv(extra.IMPORTANCE_ENV, 'classification')
+    without_auc = _shared.input_fingerprint(data)
+    without_auc_arrays = cliffs.arrays()
+    monkeypatch.setenv(extra.AUROC_ENV, _ranking.VERSION)
     current = _shared.input_fingerprint(data)
+    assert _shared.fingerprint_mismatch(without_auc, current)
+    assert ledger.PapersLedger._classification_issue('herg', without_auc) == 'verified AUROC predictions'
+    with pytest.raises(ValueError, match='AUROC'):
+        cliffs.check_arrays(without_auc_arrays, ids, scores)
     assert _shared.fingerprint_mismatch(before, current)
     assert not _shared.fingerprint_mismatch(current, current)
     assert old != _checkpoint.run_identity('c02', 'herg', data)
     assert _checkpoint.env_identity()[extra.IMPORTANCE_ENV] == 'classification'
-    assert not ledger.PapersLedger._current_importance('herg', before)
-    assert ledger.PapersLedger._current_importance('herg', current)
-    assert ledger.PapersLedger._current_importance('logd', before)
+    assert ledger.PapersLedger._classification_issue('herg', before) == 'classification feature importance'
+    assert ledger.PapersLedger._classification_issue('herg', current) is None
+    assert ledger.PapersLedger._classification_issue('logd', before) is None
     with pytest.raises(ValueError, match='Stale'):
         noise_identity.check_ids(scores, ids)
     with pytest.raises(ValueError, match='feature_importance_task'):
@@ -128,9 +140,18 @@ def test_classification_resumes_refuse_unmarked_outputs(monkeypatch, tmp_path):
     new = tmp_path / 'new.jsonl'
     noise_identity.bind_scores(new, ids)
     noise_identity.check_ids(new, ids, inputs=dict(only_folds=[0], noise_hybrid_roles={},
-                                                  feature_importance_task='classification'))
+                                                  feature_importance_task='classification',
+                                                  **_ranking.identity('auc')))
     record = dict(prediction_task='herg', result_status='ok', per_representation=[{}],
                   per_dataset=[dict(dataset='herg')])
     with pytest.raises(ValueError, match='classification feature importance'):
         paper2.validate(record, 'herg', paper2.CENSUS, {})
-    paper2.validate(dict(record, **extra.metadata('herg')), 'herg', paper2.CENSUS, {})
+    from experiments.opig_shared_vectors_census import AUC_CEILING_METHOD
+    updated = dict(record, **extra.metadata('herg'))
+    with pytest.raises(ValueError, match='attainable AUROC'):
+        paper2.validate(updated, 'herg', paper2.CENSUS, {})
+    updated['auc_ceiling_method'] = AUC_CEILING_METHOD
+    updated['per_dataset'][0].update(metric='auc', auc_ceiling_method=AUC_CEILING_METHOD)
+    updated['per_representation'][0].update(
+        ceiling_auc_ceiling=0.5, ceiling_auc_method=AUC_CEILING_METHOD)
+    paper2.validate(updated, 'herg', paper2.CENSUS, {})
