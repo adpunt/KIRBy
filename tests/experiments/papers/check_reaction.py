@@ -61,6 +61,9 @@ if __name__ == '__main__':
     from kirby.representations.reaction import create_cgr_morgan, create_rxnfp
 
     if 'cgr_morgan' in args.views:
+        from kirby.representations.reaction import _import_papers_chython
+        _import_papers_chython()
+        print('Chython | graph import complete', flush=True)
         fingerprints = create_cgr_morgan(list(CONTROLS))
         check_fingerprints(fingerprints, len(CONTROLS))
         print(f'CGR Morgan | {len(CONTROLS)} control reactions | 2,048 binary features', flush=True)

@@ -15,6 +15,42 @@ TASK = 'buchwald_hartwig'
 SAMPLES = list(check_reaction.CONTROLS)
 
 
+def test_papers_cgr_preserves_fingerprints_without_starting_v8(tmp_path):
+    """Run the first import in a fresh interpreter. No model or dataset is needed."""
+    from importlib.util import find_spec
+    import os
+    from pathlib import Path
+
+    if find_spec('chython') is None:
+        pytest.skip('Optional Chython dependency unavailable')
+    # Fixed atom maps for the 3 controls separate graph conversion from RXNMapper.
+    # The original Chython 1.68 path with V8 active gave this exact fingerprint digest.
+    script = """
+import hashlib
+import numpy as np
+from py_mini_racer import py_mini_racer
+from kirby.representations import reaction
+
+original = py_mini_racer.MiniRacer
+def unexpected_v8(*args, **kwargs):
+    raise AssertionError('V8 startup attempted')
+py_mini_racer._build_ext_handle = unexpected_v8
+mapped = (
+    '[CH3:1][CH2:2][OH:3]>>[CH3:1][CH:2]=[O:3]',
+    '[CH3:1][CH:2]=[O:3]>>[CH3:1][CH2:2][OH:3]',
+    '[CH3:1][CH2:2][Cl:3].[OH2:4]>>[CH3:1][CH2:2][OH:4]',
+)
+bits = np.stack([reaction._cgr_morgan_single(s) for s in mapped])
+assert py_mini_racer.MiniRacer is original
+assert bits.shape == (3, 2048)
+assert hashlib.sha256(bits.tobytes()).hexdigest() == 'ca47a8eade82c101d979be8db24215f6dfbb509d2a830ef7e08e9c1fbd9249a6'
+"""
+    env = dict(os.environ, KIRBY_PAPERS_RUN=str(tmp_path),
+               PYTHONPATH=str(Path(reaction.__file__).resolve().parents[2]))
+    subprocess.run([sys.executable, '-Bc', script], env=env, cwd=tmp_path,
+                   check=True, timeout=60)
+
+
 @pytest.fixture
 def build(tmp_path, monkeypatch):
     root = tmp_path / 'papers'

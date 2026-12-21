@@ -2,7 +2,7 @@
 
 [Numbered questions and decisions](PAPERS_LEDGER_QUESTIONS.md)
 
-**Next on ARC** · Read the beginning of the reaction crash log and preview the available view builds.
+**Next on ARC** · Repeat the reaction check inside an allocated session. Submissions remain paused.
 Keep the November run, settings, claims, pointer and caches unchanged.
 The new run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`.
 Use `--run "$NEW_RUN"` for this run because `CURRENT_PAPERS` still points to the November run.
@@ -29,9 +29,8 @@ The 3 Ginkgo builds remain held after the order check.
 Question 4 covers position selection on 6 prediction tasks.
 The second timeout also occurred during mapping, before RXNFP.
 Neither timeout identifies the cause.
-The separate reaction check stopped after 32 seconds with signal 4, an illegal instruction.
-The last 2 lines show Python importing a module.
-The library responsible remains unconfirmed.
+The separate reaction check stopped after 32 seconds with signal 4.
+The [reaction log](#reaction-import-on-21-december) identifies a failed memory reservation by V8 during import.
 The 2 reaction builds are now held until a recorded check succeeds.
 No attempt was spent.
 
@@ -63,7 +62,20 @@ python3 "$Q" check --summary --views --run "$NEW_RUN"
 python3 "$Q" check --summary --gpu --run "$NEW_RUN"
 ```
 
-After correcting the import failure, repeat the reaction check inside an ARC allocation.
+### Reaction import on 21 December
+
+The first lines of `$NEW_RUN/logs/first_checks_ad_w83ov/check_reaction.log` report a failed V8 memory reservation in `py_mini_racer`.
+The log does not establish how much physical memory was in use.
+Chython 1.68 starts V8 while importing its 2D drawing code.
+The [Papers reaction code](src/kirby/representations/reaction.py) now loads Chython without starting the drawing engine.
+The change leaves the graph parser, atom mapping and fingerprint calculation unchanged.
+Only the 2 held reaction tasks request CGR Morgan in the current plan.
+
+The [local comparison](tests/test_papers_reaction_views.py) used fixed atom maps for the 3 control reactions.
+All 6,144 bits matched the original Chython 1.68 fingerprints with V8 active.
+The earlier timeouts reached RXNMapper after the graph import.
+The full check still needs to pass on ARC, including RXNMapper and RXNFP.
+Inside an ARC allocation, repeat only the reaction check.
 
 ```bash
 python3 -Bu tests/slurm_scripts/papers_first_checks.py --run "${NEW_RUN:?}" --reaction-only --record

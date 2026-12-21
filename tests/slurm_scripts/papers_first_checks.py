@@ -93,7 +93,7 @@ def _summary(name, log, failed, *, crashed=False):
     elif name == 'check_pretraining_encoders':
         selected = [s for s in lines if 'identifiable encoder files' in s]
     elif name == 'check_reaction':
-        selected = [s for s in lines if s.startswith(('CGR Morgan | ', 'RXNFP | '))]
+        selected = [s for s in lines if s.startswith(('Chython | ', 'CGR Morgan | ', 'RXNFP | '))]
     elif name == 'check_paper3_dependencies':
         selected = [s for s in lines if ' | ' in s]
     elif name in ('check_molecular_views', 'check_antibody_views'):

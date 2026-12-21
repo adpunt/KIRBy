@@ -581,8 +581,8 @@ def _rxn_to_cgr_smiles_batch(rxn_smiles: List[str]) -> List[str]:
     Returns:
         List of CGR-SMILES strings (empty string for failures).
     """
-    from chython import smiles as chython_smiles
     _patch_cgr_len()
+    from chython import smiles as chython_smiles
 
     if not rxn_smiles:
         return []
@@ -838,6 +838,28 @@ def create_diff_maccs(rxn_smiles: List[str]) -> np.ndarray:
 # =========================================================================
 
 
+def _import_papers_chython():
+    """Load Chython's graph operations without starting its optional V8 renderer.
+
+    Chython 1.68 constructs MiniRacer while importing algorithms.calculate2d.
+    V8 can abort the process before Python can handle a failed reservation.
+    Use Chython's RuntimeError path for unavailable drawing support during
+    import only. The actual SMILES parser and graph algorithms stay intact.
+    """
+    import sys
+    if not os.environ.get('KIRBY_PAPERS_RUN') or 'chython' in sys.modules:
+        return
+
+    from unittest.mock import patch
+    from py_mini_racer import py_mini_racer
+
+    def no_drawing(*args, **kwargs):
+        raise RuntimeError('Papers reaction fingerprints do not require 2D drawing')
+
+    with patch.object(py_mini_racer, 'MiniRacer', no_drawing):
+        import chython  # noqa: F401
+
+
 def _patch_cgr_len():
     """Patch CGRContainer.__len__ if missing.
 
@@ -845,6 +867,7 @@ def _patch_cgr_len():
     CGRs can trigger len(self) internally (via atoms_order/Morgan). Adding
     __len__ = len(self._atoms) fixes it across all chython versions.
     """
+    _import_papers_chython()
     from chython.containers.cgr import CGRContainer
     if not hasattr(CGRContainer, '__len__'):
         CGRContainer.__len__ = lambda self: len(self._atoms)
@@ -946,10 +969,10 @@ def _cgr_morgan_single(mapped_rxn_smi: str, radius: int = 2,
         A uint8 vector with n_bits entries. Papers builds raise on conversion errors.
     """
     try:
+        _patch_cgr_len()
         from chython import smiles as chython_smiles
     except ImportError:
         raise ImportError("CGR Morgan requires chython: pip install chython")
-    _patch_cgr_len()
 
     try:
         rxn = chython_smiles(mapped_rxn_smi)
@@ -1113,8 +1136,8 @@ def _cgr_graph(mapped_rxn_smi: str):
     CGR, with _cgr_morgan_single's invariants. adjacency[a] is a list of
     (neighbour, (order before, order after)). Raises when chython cannot
     parse or compose the reaction."""
-    from chython import smiles as chython_smiles
     _patch_cgr_len()
+    from chython import smiles as chython_smiles
     rxn = chython_smiles(mapped_rxn_smi)
     cgr = rxn.compose()
     atom_ids = list(cgr._atoms.keys())
