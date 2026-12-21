@@ -618,7 +618,11 @@ def _report(current, verify, errors):
     settings = current.settings(False)
     rows = current.state['rows']
     tasks = {name for name, row in rows.items() if row['kind'] == 'dataset'}
-    _coverage(tasks, settings, errors)
+    if P.model_sweep.SMOKE in settings:
+        name, key = P.model_sweep.check_smoke(current, settings)
+        print(f'Isolated model check | {name} | {key} | debug output only')
+    else:
+        _coverage(tasks, settings, errors)
     if verify:
         _verify_plan(current, tasks, settings, errors)
     totals, holds = defaultdict(Counter), defaultdict(Counter)
@@ -687,7 +691,9 @@ def _report(current, verify, errors):
     for failure in failed:
         print('Failed', failure)
     checkpoint = tasks.intersection(P.CHECKPOINT)
-    if settings.get('paper3_smoke') or settings.get('worker_smoke'):
+    if settings.get('worker_smoke'):
+        print('Smoke run. All worker results are for debugging only.')
+    elif settings.get('paper3_smoke'):
         print('Smoke run. Fold 0 results are for debugging only.')
     else:
         complete = current.checkpoint_ready() and not any(

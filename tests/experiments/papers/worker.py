@@ -92,6 +92,12 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
     env.pop('KIRBY_RUN', None)          # never the old experiments' ledger
     env['KIRBY_PAPERS_RUN'] = str(run_root)
     st = read_settings(run_root)
+    if P.model_sweep.SMOKE in st:
+        current = PapersLedger(run_root)
+        current.load()
+        if (stage_name != P.model_sweep.STEP
+                or P.model_sweep.check_smoke(current, st) != (row_name, unit_key)):
+            raise ValueError('Worker request differs from the isolated sweep fit')
     if row['kind'] == 'dataset' and (row['dataset'] != row_name or row_name not in P.PAPER2_DATASETS):
         raise ValueError(f'Unexpected prediction task {row_name}')
     P.model_sweep.check_dispatch(run_root, row, stage_name, st)
@@ -175,7 +181,7 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
         sweep = P.model_sweep
         if (row['kind'] != sweep.STEP or row_name != sweep.PREFIX + ds
                 or st.get('open', {}).get(sweep.STEP) is not True
-                or st.get('paper3_smoke') or st.get('worker_smoke')):
+                or st.get('paper3_smoke') or (st.get('worker_smoke') and sweep.SMOKE not in st)):
             raise ValueError('Initial model sweep is closed or belongs to another task')
         for key in ('KIRBY_SEARCH_SPACE', 'KIRBY_SEARCH_PRUNING', 'KIRBY_SEARCH_AUG'):
             env.pop(key, None)

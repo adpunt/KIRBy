@@ -545,6 +545,14 @@ class PapersLedger(L_mod.Ledger):
         if name in P.GATED_STEPS and (not isinstance(st.get('open'), dict)
                                       or st['open'].get(name) is not True):
             return f'step {name} is not open in RUN_SETTINGS.json'
+        if model_sweep.SMOKE in st:
+            try:
+                expected, key = model_sweep.check_smoke(self, st)
+                if name == model_sweep.STEP and row == self.row(expected) and key in stage['units']:
+                    return None
+            except (KeyError, TypeError, ValueError, OSError) as exc:
+                return str(exc)
+            return 'Only the selected model fit belongs in this isolated check'
         why = model_sweep.decision_hold(self, row, name, st)
         if why:
             return why
@@ -1419,6 +1427,36 @@ class PapersLedger(L_mod.Ledger):
         return added
 
 
+def make_sweep_smoke(source, root, task, unit):
+    """Check one planned fit without requiring the production sweep to be open."""
+    st = _smoke_settings(source, root)
+    original = PapersLedger(source)
+    original.load()
+    name = model_sweep.PREFIX + task
+    row = original.state['rows'].get(name)
+    step = original.stage_of(row, model_sweep.STEP) if row else None
+    if (model_sweep.SMOKE in st or original.state.get('kind') != 'papers'
+            or Path(original.state['root']).resolve() != source.resolve()
+            or not step or row['kind'] != model_sweep.STEP or row['dataset'] != task
+            or step['units'].keys() != model_sweep.units(task, st).keys()
+            or unit not in step['units'] or task in st.get('future_work', ())):
+        raise ValueError('Choose a planned initial model fit from sweep-report')
+    fill_missing_settings(st)
+    options = st[model_sweep.STEP][task]
+    options.pop('selection', None)
+    st[model_sweep.STEP] = {task: options}
+    st[model_sweep.SMOKE] = dict(task=task, unit=unit)
+    st.update(worker_smoke=True, experiments_search=None)
+    st['open'] = {key: key == model_sweep.STEP for key in st['open']}
+    rows = dict(P.sweep_rows(st))
+    rows[name]['priority'] = row['priority']
+    rows[name]['mem'] = row['mem']
+    _smoke_caches(st, root, (), P.SEARCHES)
+    current = PapersLedger(root)
+    current.init(rows, st, pointer=False)
+    return current
+
+
 def _smoke_settings(source, root):
     """Copy the source settings without copying any completed work."""
     if root.exists() or root.is_symlink():
@@ -1751,6 +1789,10 @@ def main(argv=None):
     p.add_argument('--datasets', nargs='+', default=None)
     p.add_argument('--check-searches', nargs='+', choices=SMOKE_SEARCH_STEPS,
                    help='open only the named search steps in this isolated run. full_check includes search_pruned')
+    p = sub.add_parser('sweep-smoke', help='check one initial model fit in a separate run')
+    p.add_argument('--source', required=True)
+    p.add_argument('--task', required=True)
+    p.add_argument('--unit', required=True)
     p = sub.add_parser('extend', help='add datasets, or new units and steps to existing ones; '
                                       'changes no setting and no finished unit')
     p.add_argument('--datasets', nargs='+', default=None)
@@ -1806,6 +1848,14 @@ def main(argv=None):
     if a.cmd == 'audit' and a.pretraining_lists:
         from experiments.papers.pretraining_files import report_lists
         raise SystemExit(report_lists(*a.pretraining_lists))
+    if a.cmd == 'sweep-smoke':
+        if not a.run:
+            sys.exit('sweep-smoke needs a new --run directory')
+        made = make_sweep_smoke(resolve_run(a.source), resolve_run(a.run), a.task, a.unit)
+        name, key = model_sweep.check_smoke(made, made.settings())
+        print(f'Isolated model check {made.root}. CURRENT_PAPERS unchanged.')
+        print(f'Use --dataset {name} --unit {key} for the isolated check.')
+        return
     if a.cmd in ('smoke', 'worker-smoke'):
         if not a.run:
             sys.exit(f'{a.cmd} requires a new --run directory')
@@ -1898,7 +1948,8 @@ def main(argv=None):
         results = model_sweep.comparison(root, a.task, L.settings())
         if not results or set(step['units']) != {r['unit'] for r in results}:
             sys.exit('Sweep settings differ from the ledger. Check extend --all --dry-run.')
-        review = model_sweep.review_id(a.task, step, results)
+        review = (None if L.settings(False).get('worker_smoke') else
+                  model_sweep.review_id(a.task, step, results))
         for item in results:
             unit = step['units'][item['unit']]
             print(json.dumps(dict(item, ledger_status=unit['status'], log=unit.get('log'), review_id=review),

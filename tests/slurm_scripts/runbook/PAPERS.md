@@ -173,6 +173,39 @@ The selection leaves the original fit keys unchanged.
 A changed score, time, fit or model list holds the affected searches and comparisons for review.
 For a newly registered main task use `extend --datasets TASK --dry-run` before `extend --datasets TASK`.
 Use `extend --all` to update existing tasks and include configured sweeps.
+
+### Check one initial model fit
+
+Keep `open.model_sweep` closed in the production run during the first check.
+Use a registered prediction task with every fit already planned.
+The report lists the planned fit keys even before the first fit.
+
+```bash
+python3 tests/experiments/papers/ledger.py --run "${NEW_RUN:?}" sweep-report "${TASK:?}"
+```
+
+Choose a fit key from the report and an unused folder outside the production run and caches.
+
+```bash
+python3 tests/experiments/papers/ledger.py --run "${CHECK:?}" sweep-smoke --source "${NEW_RUN:?}" --task "${TASK:?}" --unit "${FIT:?}"
+```
+
+The check copies the full fit settings.
+Only the selected fit can start.
+Use the printed `--dataset` and `--unit` values in an allocated ARC session.
+The isolated key differs from the production key.
+
+```bash
+python3 tests/slurm_scripts/see_every_kind.py model_sweep --run "${CHECK:?}" --dataset "${SWEEP_TASK:?}" --unit "${CHECK_FIT:?}" --unit-timeout 300
+python3 tests/experiments/papers/ledger.py --run "${CHECK:?}" audit --verify
+```
+
+The 300-second limit applies only to the crash check.
+The isolated score is debug output.
+The production reader rejects the isolated key.
+
+### Searches after the initial comparison
+
 Read `experiments_search` in the current settings before opening either paper.
 The reduced search requires `experiments_search` set to `pruned`.
 The reduced search requires the standard pruned search for every expected fold.

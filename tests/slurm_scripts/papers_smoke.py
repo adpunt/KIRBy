@@ -16,6 +16,8 @@ from experiments.worker import remaining_wall_s
 
 
 def _command(step):
+    if step == plan.model_sweep.STEP:
+        return [step]
     if step in plan.ACTIVE_SEARCH_STEPS:
         return ['searches', '--search', step.removeprefix('search_')]
     if step in ('reps', plan.FULL_CHECK_STEP):
@@ -39,7 +41,7 @@ def _isolated(root, dataset, step, unit):
     root = view.root
     cache = Path(settings['cache_dir'])
     reps = cache / 'rep_cache'
-    views = reps / representation_cache.folder_name(dataset)
+    views = reps if step == plan.model_sweep.STEP else reps / representation_cache.folder_name(dataset)
     if (not cache.is_absolute() or cache.resolve() != root / 'cache'
             or not reps.is_dir() or reps.is_symlink() or views.is_symlink()
             or (views / '_identity.json').is_symlink()):
@@ -69,9 +71,14 @@ def _check(root, dataset, step, unit, seconds, mem_gb, *, retry_timeout, gpu):
     if any(type(x) not in (int, float) or not math.isfinite(x) or x <= 0
            for x in (seconds, mem_gb)):
         raise ValueError('Specify a positive timeout and memory request')
-    if dataset not in plan.PAPER2_DATASETS:
+    sweep = step == plan.model_sweep.STEP
+    if sweep:
+        if gpu or retry_timeout or not dataset.startswith(plan.model_sweep.PREFIX):
+            raise ValueError('Expected one isolated CPU check for a named initial model fit')
+        expected = {unit}
+    elif dataset not in plan.PAPER2_DATASETS:
         raise ValueError(f'Unknown prediction task {dataset}')
-    if step == 'reps':
+    elif step == 'reps':
         expected = {'reps'}
     elif step == plan.FULL_CHECK_STEP:
         expected = set(plan.full_check_units(dataset, 5))
@@ -80,8 +87,10 @@ def _check(root, dataset, step, unit, seconds, mem_gb, *, retry_timeout, gpu):
     if unit not in expected:
         raise ValueError(f'Unknown unit {dataset} {step} {unit}')
     view = _isolated(root, dataset, step, unit)
+    if sweep and plan.model_sweep.check_smoke(view, view.settings(False)) != (dataset, unit):
+        raise ValueError('Worker request differs from the isolated sweep fit')
     row = view.row(dataset)
-    if (row['kind'] != 'dataset' or row['dataset'] != dataset or row['claim'] is not None
+    if ((not sweep and (row['kind'] != 'dataset' or row['dataset'] != dataset)) or row['claim'] is not None
             or any(work['status'] == 'running'
                    for stage in row['stages'] for work in stage['units'].values())):
         raise ValueError(f'Wrong or claimed prediction task {dataset}')
@@ -111,7 +120,7 @@ def _check(root, dataset, step, unit, seconds, mem_gb, *, retry_timeout, gpu):
         peers = resources.view_build_peers(view, settings, dataset)
         if gpu and not resources.first_cuda_views(view, settings, dataset):
             raise ValueError('No missing neural views or confirmed private rebuilds eligible for a first GPU check')
-    else:
+    elif not sweep:
         if gpu:
             raise ValueError('GPU checks require a first view build')
         word, detail = checks.paper_status(view, dataset, 'reps', 'reps')

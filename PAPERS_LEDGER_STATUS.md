@@ -24,6 +24,15 @@ Other prediction tasks retain their places.
 The local checks passed 240 tests in 77.51 seconds.
 All sweep scores in these tests were synthetic.
 
+`sweep-smoke` copies the settings for one planned fit into a separate run.
+The [worker check](tests/test_papers_sweep_smoke.py) uses a separate result key.
+The production ledger rejects the check's score.
+The source settings, model choices and run pointer stay unchanged.
+The local checks passed 337 tests in 90.62 seconds.
+The worker ran a synthetic fit.
+The shared checkout passed 245 checks in 41.09 seconds.
+No production sweep was submitted.
+
 ### Selected n44 cleanups on 21 December
 
 The previous n44 selection recorded the requested methods and definition names.

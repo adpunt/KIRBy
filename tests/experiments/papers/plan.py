@@ -603,7 +603,7 @@ def build_row(ds, n_folds=None, settings=None):
 
 def sweep_rows(settings):
     """Only approved task-specific fits. A sweep never enrolls a task in Paper 2."""
-    if settings.get('paper3_smoke') or settings.get('worker_smoke'):
+    if settings.get('paper3_smoke') or (settings.get('worker_smoke') and model_sweep.SMOKE not in settings):
         return
     for task in model_sweep.tasks(settings):
         name = model_sweep.PREFIX + task

@@ -15,6 +15,7 @@ import re
 
 STEP = 'model_sweep'
 PREFIX = 'sweep:'
+SMOKE = 'model_sweep_smoke'
 SCHEMA = 'papers_model_sweep_v1'
 ADAPTERS = {}
 _EXPERIMENTS = Path(__file__).resolve().parents[1]
@@ -59,6 +60,40 @@ def tasks(settings):
     return sorted(names)
 
 
+def _smoke_fit(settings, task, fits):
+    """Use the approved fit unchanged, with a key production cannot accept."""
+    marker = settings.get(SMOKE)
+    enabled = settings.get('open')
+    if (not isinstance(marker, dict) or marker.keys() != {'task', 'unit'}
+            or marker['task'] != task or not isinstance(marker['unit'], str)
+            or marker['unit'] not in fits or set(_configured(settings)) != {task}
+            or 'selection' in settings[STEP][task]
+            or settings.get('worker_smoke') is not True or settings.get('paper3_smoke', False) is not False
+            or settings.get('experiments_search') is not None or not isinstance(enabled, dict)
+            or enabled.get(STEP) is not True or any(v is not False for k, v in enabled.items() if k != STEP)):
+        raise ValueError('Expected one isolated initial model fit with all other steps closed')
+    source = marker['unit']
+    key = 'fit__' + hashlib.sha256(_json([SMOKE, task, source]).encode()).hexdigest()
+    return {key: fits[source]}
+
+
+def check_smoke(current, settings):
+    """Verify that even an explicitly named worker can only run this one fit."""
+    configured = tasks(settings)
+    if SMOKE not in settings or len(configured) != 1:
+        raise ValueError('Use sweep-smoke for one isolated initial model fit')
+    task, = configured
+    name = PREFIX + task
+    key, = units(task, settings)
+    rows = current.state['rows']
+    row = rows.get(name, {})
+    step = current.stage_of(row, STEP) if row else None
+    if (rows.keys() != {name} or row.get('dataset') != task or row.get('kind') != STEP
+            or not step or len(row['stages']) != 1 or step['units'].keys() != {key}):
+        raise ValueError('Expected only the selected fit in the isolated sweep ledger')
+    return name, key
+
+
 def units(task, settings):
     block = _configured(settings)
     if task not in block:
@@ -98,6 +133,8 @@ def units(task, settings):
         raise ValueError(f'Invalid initial model sweep settings for {task}: {exc}') from exc
     if not out:
         raise ValueError(f'No fits specified for {task}')
+    if SMOKE in settings:
+        return _smoke_fit(settings, task, out)
     return out
 
 

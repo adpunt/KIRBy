@@ -129,6 +129,11 @@ def paper_groups(current, args):
     from experiments.papers import plan
 
     tasks = current.state['rows']
+    if args.what == plan.model_sweep.STEP:
+        name, key = plan.model_sweep.check_smoke(current, current.settings())
+        if (args.dataset, args.unit) != (name, key):
+            raise ValueError('Name the exact --dataset and --unit printed by sweep-smoke')
+        return [[[(name, plan.model_sweep.STEP, key)]]]
     if args.dataset and args.dataset not in tasks:
         raise ValueError(f'Unknown prediction task {args.dataset}')
     steps = {'searches': plan.ACTIVE_SEARCH_STEPS, 'comparisons': ('paper3',)}.get(args.what, (args.what,))
@@ -365,7 +370,7 @@ def cmd_screen(args):
 
 def main(argv=None, *, expected_retry=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('what', choices=('screen', 'reps', 'searches', 'paper2', 'paper3',
+    ap.add_argument('what', choices=('screen', 'reps', 'model_sweep', 'searches', 'paper2', 'paper3',
                                      'comparisons', 'pretraining', 'full_check'))
     ap.add_argument('--run', type=Path, help='isolated Papers run folder')
     ap.add_argument('--dataset', help='one prediction task or comparison name in the ledger')
