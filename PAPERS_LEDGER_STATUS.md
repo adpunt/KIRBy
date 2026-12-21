@@ -11,6 +11,17 @@ Production waits for the server checks.
 
 ### Saved budgets and pruning settings
 
+The [restart test](tests/test_papers_pruning_restart.py) reproduced different pruning decisions from identical synthetic scores for 3,360 configurations.
+The uninterrupted search kept configurations with 2 views and 3 views.
+The earlier restart put saved scores first and kept only configurations with 3 views.
+The first budget had exact ties.
+
+The [standard pruned search](src/kirby/find_best_hybrid.py) now reads saved votes in the original order.
+The search repeats the vote once for earlier checkpoints without an order record.
+A second interruption preserves the later scores.
+All 81 local checks passed.
+The November searches remain unapproved for reuse.
+
 The search audit checked the current pruning rules.
 The full comparison previously checked the pruning file records without comparing the current rules.
 The [winner check](tests/experiments/papers/audit.py) now checks the search name, full schedule and ordered voting folds before reading a saved budget.

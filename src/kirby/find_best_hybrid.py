@@ -8921,8 +8921,13 @@ def _run_search(
 
     if _pruning_enabled:
         _n_configs_before_pruning = total
+        _verify_pruning = (bool(os.environ.get('KIRBY_PAPERS_RUN'))
+                           and os.environ.get('KIRBY_STANDARD_PRUNED') == '1')
         # Check if fold 0 is already done (from checkpoint)
-        if ckpt and ckpt.get('fold0_done'):
+        # Earlier Papers checkpoints could rank stored scores ahead of fresh
+        # scores. Replay those votes once without discarding the stored fits.
+        if (ckpt and ckpt.get('fold0_done')
+                and (not _verify_pruning or ckpt.get('papers_ordered_votes') is True)):
             fold0_results_saved = ckpt['fold0_results']  # list of (cfg_key, result)
             pruned_strategies = ckpt.get('pruned_strategies', set())
             pruned_by_axis = {k: set(v) for k, v in
@@ -9027,6 +9032,17 @@ def _run_search(
             else:
                 _iter_configs = configs
 
+            # The pruning sorts are stable. On exact ties, appending all
+            # database hits before fresh scores would let a restart change
+            # which configurations survive. Replay the same traversal and
+            # checkpoint decisions as a fresh Papers search, using each
+            # stored score only where the fit would have been evaluated.
+            _votes_to_replay = {}
+            if _verify_pruning:
+                _votes_to_replay = dict(fold0_results)
+                fold0_results = []
+                dropped_pairs = {}
+
             def _is_dropped(cfg):
                 grp = (cfg[5], cfg[7], cfg[8])
                 if grp not in dropped_pairs:
@@ -9044,7 +9060,16 @@ def _run_search(
                 # already done never fired that checkpoint's tail prune, and
                 # went on to evaluate a DIFFERENT set of configurations than the
                 # same run uninterrupted.
-                _skip = (ck in fold0_done_keys) or _is_dropped(cfg)
+                _skip = _is_dropped(cfg)
+                if _verify_pruning:
+                    _saved_vote = _votes_to_replay.pop(ck, None)
+                    if (not _skip and isinstance(_saved_vote, dict)
+                            and isinstance(_saved_vote.get('score_mean'), (int, float, np.number))
+                            and np.isfinite(_saved_vote['score_mean'])):
+                        fold0_results.append((ck, _saved_vote))
+                        _skip = True
+                elif ck in fold0_done_keys:
+                    _skip = True
                 if not _skip:
                     try:
                         result = _eval_cfg(cfg, fold_indices=_vote_fold_idx)
@@ -9110,7 +9135,9 @@ def _run_search(
                 if idx % _CHECKPOINT_INTERVAL == 0:
                     _save_checkpoint({
                         'fold0_done': False,
-                        'fold0_results': fold0_results,
+                        # Keep later scores across a second interruption.
+                        'fold0_results': (fold0_results + list(_votes_to_replay.items())
+                                          if _votes_to_replay else fold0_results),
                         # Keep tuple keys (pickle-safe, hashable). Load side
                         # accepts either tuple or list keys.
                         'dropped_pairs': {k: list(v)
@@ -9267,6 +9294,7 @@ def _run_search(
             # Save completed fold 0 + pruning decisions
             _save_checkpoint({
                 'fold0_done': True,
+                **({'papers_ordered_votes': True} if _verify_pruning else {}),
                 'fold0_results': fold0_results,
                 'pruned_strategies': pruned_strategies,
                 'pruned_by_axis': {k: list(v) for k, v in pruned_by_axis.items()},
@@ -9322,8 +9350,6 @@ def _run_search(
         # dataset and fold without parsing logs (papers ledger, 2026-11-03).
         # The SearchResult only carries fold0_pruned, a yes/no.
         if checkpoint_path is not None:
-            _verify_pruning = (os.environ.get('KIRBY_PAPERS_RUN')
-                               and os.environ.get('KIRBY_STANDARD_PRUNED') == '1')
             try:
                 import json as _json
                 from datetime import datetime as _dt
