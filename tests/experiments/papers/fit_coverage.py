@@ -181,6 +181,8 @@ def _c17(fits, model, budgets):
 
 def _c19(fits):
     # hERG IC50 is regression. Both the SVM and DNN accept sample weights.
+    from experiments.papers.training_weights_results import undefined_pruning
+
     conditions = ('unweighted', 'feature_weighted', 'sample_weighted', 'combined', 'importance_pruned')
     slots = fits['slots']
     if not {'base1', 'hybrid'}.issubset(slots):
@@ -190,6 +192,8 @@ def _c19(fits):
             return False
         for name in conditions:
             fit = slot['conditions'][name]
+            if undefined_pruning(name, fit):
+                continue
             if (fit.get('error') or fit.get('sample_weight_rejected') or fit.get('not_run')
                     or not _finite(fit.get('heldout'))):
                 return False

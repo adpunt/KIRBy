@@ -45,7 +45,25 @@ C01 now saves each view's statistics for reuse after a restart.
 [C24](tests/experiments/papers/transfer_results.py) checks 20 ordered pairs of folds per model and the summaries for each held-out fold.
 C24 saves the feature counts but omits the selected feature indices.
 
-Further Paper 2 checks cover C08 mismatched models on FXa and Mpro, C17 feature selection and C19 training weights.
+Commit `aa05699e` checks waiting ARC workers before a named ARC or HTC view submission.
+The shared working tree passed 74 worker and queue tests.
+The separate queue check passed 43 tests with simulated Slurm replies.
+
+The [C08 check](tests/experiments/papers/conformal_results.py) requires the calibration results and the held-out scores for each fitted model.
+The [C19 check](tests/experiments/papers/training_weights_results.py) requires the training median and the number of features strictly above the median.
+C19 fits a single qualifying feature and records an undefined comparison when no feature qualifies.
+The earlier code kept half the features in both cases.
+The isolated checkout passed 256 checks in 59.49 seconds.
+
+The following choices affect individual Paper 2 experiments.
+The main searches and the other experiments keep their existing requirements.
+
+| Experiment | Outline | Earlier code | What remains open |
+|---|---|---|---|
+| C08 on FXa and Mpro | Fit a different model | Take the first of 2 alternatives | Which other models to fit for each of the 3 models |
+| C19 on multiclass HER2 | Compare 5 training conditions | Omit sample weighting and the combined condition | How to weight training samples with unordered labels |
+
+Further Paper 2 checks cover C17 feature selection.
 The C17 limit of 200 selected features and the initial filter of 2,000 candidate features are different settings.
 The decision for the initial filter remains unverified.
 

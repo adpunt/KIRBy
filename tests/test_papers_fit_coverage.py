@@ -83,29 +83,13 @@ def _remove_svm(key, fold):
 
 
 def _without_checkpoint(key, model):
-    if key == 'c08':
-        other = 'dnn' if model == 'svm' else 'svm'
-        single = dict(heldout=dict(val_score=0.75))
-        conditions = {name: dict(fitted_model=other if name == 'mismatched' else model,
-                                  heldout=dict(val_score=0.65))
-                      for name in ('optimal', 'overfit', 'mismatched')}
-        conditions['underfit'] = {
-            'heldout': None,
-            'skipped_reason': 'no budget below the optimal budget of 10 features in the '
-                              'budget list [10, 25, 50, 100, 250, 500, 1000, 2000]; '
-                              'underfit condition not run'}
-        return dict(base=[dict(conditions=dict(single=single))],
-                    hybrids=[dict(budget=10, conditions=conditions)])
     if key == 'c17':
         return dict(base=[dict(rep='left', training_rows_score=0.72)],
                     budgets={'250': dict(hybrids=[
                         dict(arm='hybrid', heldout_score=0.65),
                         dict(arm='hybrid__general2', error=f'the per-fold search gave {model} '
                              '1 hybrid(s) with distinct features at budget 250')])})
-    assert key == 'c19'
-    names = ('unweighted', 'feature_weighted', 'sample_weighted', 'combined', 'importance_pruned')
-    return dict(slots={slot: dict(conditions={name: dict(heldout=0.64) for name in names})
-                       for slot in ('base1', 'base2', 'hybrid')})
+    raise AssertionError(key)
 
 
 def _summary(key):
@@ -127,13 +111,16 @@ def _summary(key):
     if key == 'c22':
         from test_papers_permutation_results import permutation_summary
         return permutation_summary()
+    if key in ('c08', 'c19'):
+        from test_papers_conformal_results import _result as conformal
+        from test_papers_training_weights_results import _result as training
+        with pytest.MonkeyPatch.context() as synthetic:
+            return (conformal if key == 'c08' else training)(synthetic, TASK)
     data.update(models=list(MODELS), per_fold=[])
     if key in RUNNERS:
         data.update(fitted_models=list(MODELS), model_training_size=max(sizes))
     if key == 'c17':
         data['budgets'] = [250]
-    if key == 'c08':
-        data.update(budget_list=[10, 25, 50, 100, 250, 500, 1000, 2000], total_dim=4096)
     for k, n in enumerate(sizes):
         if key in RUNNERS:
             rec = _record(key, n)
@@ -145,6 +132,33 @@ def _summary(key):
 
 def _validate(data, key):
     paper2.validate(data, TASK, key, {'n_outer_folds': 5})
+
+
+@pytest.mark.parametrize('key,task,reason', [
+    ('c08', 'chembl_qsar_fxa', 'mismatched models'),
+    ('c08', 'chembl_qsar_mpro', 'mismatched models'),
+    ('c19', 'tz_her2_multiclass', 'sample weights'),
+])
+def test_undecided_comparisons_cannot_be_claimed_executed_or_reused(tmp_path, key, task, reason):
+    row = {'dataset': task}
+    assert reason in paper2.hold({}, row, {}, key)
+    assert not paper2.hold({}, row, {}, 'c01')
+    assert not paper2.hold({}, {'dataset': 'chembl_qsar_d2'}, {}, key)
+    assert not paper2.hold({}, {'dataset': 'tz_her2_binary'}, {}, key)
+    with pytest.raises(ValueError, match=reason):
+        paper2.command('python', tmp_path, task, key, {}, {})
+    with pytest.raises(ValueError, match=reason):
+        paper2.validate(dict(dataset=task, skipped=True), task, key, {})
+
+
+def test_c19_only_empty_strict_selection_can_lack_a_score():
+    result = _summary('c19')
+    fit = result['per_fold'][0]['models']['svm']['slots']['hybrid']['conditions']['importance_pruned']
+    assert fit['n_above_median'] == 0 and fit['heldout'] is None
+    _validate(result, 'c19')
+    fit['n_above_median'] = 1
+    with pytest.raises(ValueError):
+        _validate(result, 'c19')
 
 
 def test_c01_ledger_reads_ic50_without_worker_alias(monkeypatch):

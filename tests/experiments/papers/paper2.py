@@ -104,9 +104,25 @@ def result_file(root, ds, key):
     return Path(root) / 'comparisons' / key / ds / (name + '.json')
 
 
+def _pending_choice(ds, key):
+    if key == 'c08':
+        from experiments.papers.plan import _registered_models
+        models = [model for model in _registered_models(ds) if model != 'knn']
+        if len(models) > 2:
+            return f'waiting for the C08 mismatched models for {ds}'
+    if key == 'c19':
+        from experiments.dataset_policy import MULTICLASS_DATASETS
+        if ds in MULTICLASS_DATASETS:
+            return f'waiting for the C19 sample weights for multiclass labels on {ds}'
+    return None
+
+
 def hold(settings, row, stage, key):
     ds = row['dataset']
     options = settings.get('paper2') or {}
+    choice = _pending_choice(ds, key)
+    if choice:
+        return choice
     if key == CENSUS and ds not in (options.get('census_tasks') or []):
         return 'waiting for the list of unfinished census prediction tasks'
     if key == SCAFFOLD and ds == 'flab_binding_koenig':
@@ -137,6 +153,9 @@ def hold(settings, row, stage, key):
 
 def command(py, root, ds, key, settings, env):
     """Set the experiment options in the worker environment before dispatch."""
+    choice = _pending_choice(ds, key)
+    if choice:
+        raise ValueError(choice)
     options = settings.get('paper2') or {}
     env['KIRBY_PAPER2_TASK'] = ds
     if key.startswith('meta_f'):
@@ -435,6 +454,9 @@ def _validate_vector(data, ds, key, settings, count):
 def validate(data, ds, key, settings, *, complexity_dir=None):
     from experiments.papers import additional_search
 
+    choice = _pending_choice(ds, key)
+    if choice:
+        raise ValueError(choice)
     count = settings.get('n_outer_folds') or 5
     if data.get('result_status') not in (None, 'skipped', 'ok'):
         raise ValueError(f'Incomplete {key} result for {ds}')
@@ -481,19 +503,25 @@ def validate(data, ds, key, settings, *, complexity_dir=None):
             validate_summary(data, key)
         except (KeyError, AttributeError, TypeError, IndexError) as exc:
             raise ValueError(f'Incomplete {key} fits for {ds} ({exc})') from exc
-    if key in ('c01', 'c02', 'c09', 'c18', 'c22', 'c24'):
+    if key in ('c01', 'c02', 'c08', 'c09', 'c18', 'c19', 'c22', 'c24'):
         if (data.get('skipped') or data.get('result_status') == 'skipped' or data.get('error')
                 or data.get('has_computed_results') is False):
             raise ValueError(f'Expected a complete {key} comparison for {ds}')
         if key == 'c01':
             from experiments.papers.view_results import validate_c01
             return validate_c01(data, ds, count)
+        if key == 'c08':
+            from experiments.papers.conformal_results import validate as calibration
+            return calibration(data, ds, count)
         if key == 'c09':
             from experiments.papers.formal_results import validate as formal
             return formal(data, ds, count, complexity_dir)
         if key == 'c18':
             from experiments.papers.diversity_results import validate as diversity
             return diversity(data, ds, count)
+        if key == 'c19':
+            from experiments.papers.training_weights_results import validate as training_weights
+            return training_weights(data, ds, count)
         if key == 'c22':
             from experiments.papers.permutation_results import validate as permutations
             return permutations(data, ds, count)
@@ -506,7 +534,7 @@ def validate(data, ds, key, settings, *, complexity_dir=None):
         return
     if key in ('c02', 'c04', 'c11', 'c16', 'c21', 's03') or key.startswith('meta_f'):
         return _validate_vector(data, ds, key, settings, count)
-    if key in (SCAFFOLD, 'c08', 'c17', 'c19'):
+    if key in (SCAFFOLD, 'c17'):
         records = data.get('per_fold') or []
         check_folds(records, count)
         if key == SCAFFOLD and any(r.get('dataset') != ds or r.get('search_failures')

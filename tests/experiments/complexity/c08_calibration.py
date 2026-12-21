@@ -31,7 +31,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 import numpy as np
-from scipy.stats import spearmanr
 from experiments.papers.model_limits import training_size
 from experiments._shared import (
     load_data, get_config, create_experiment_parser,
@@ -41,7 +40,7 @@ from experiments._shared import (
 )
 from experiments.decided_grid import decided_models, decided_search
 from kirby.scaling import FeatureScaler
-from kirby.find_best_hybrid import _predict_for_metric, nested_cv_outer_folds
+from kirby.find_best_hybrid import BUILTIN_METRICS, _predict_for_metric, nested_cv_outer_folds
 
 # Seed of the outer split and of every per-fold search's namespace
 # (ocv{n}f{i}s42), the same one the other aligned experiments use so they
@@ -56,6 +55,10 @@ C08_RESULT_IDENTITY = 'c08_per_fold_mismatched_other_model_2026-10-06'
 ONE_FOLD_NOTE = 'one fold, no spread'
 
 ALL_CONDITIONS = ('optimal', 'underfit', 'overfit', 'mismatched')
+NO_TREES = 'model has no per-tree predictions'
+TOO_FEW = 'fewer than three held-out samples'
+CONSTANT_RANKS = 'constant ranks'
+ONE_CLASS = 'only one held-out class'
 
 # DECIDED 2026-10-06 (Adelaide delegated): what 'mismatched' fits. Stored in
 # the result file.
@@ -125,18 +128,74 @@ def _train_row_score_at(search, model, entry, budget):
     usually not searched), with the reason.
     """
     if search is None:
+        if os.environ.get('KIRBY_PAPERS_RUN'):
+            raise ValueError('Missing C08 search for the selected hybrid')
         return None, 'the search for this augmentation condition is missing'
     try:
         th = top_hybrids(search, model, n=100000, budget=budget,
                          require_full=False)
     except Exception as e:
+        if os.environ.get('KIRBY_PAPERS_RUN'):
+            raise
         return None, f'{type(e).__name__}: {e}'
     keys = ('allocation_method', 'importance_method', 'internal_evaluator',
             'step_size', 'rep_count', 'rep_subset', 'tune')
     for cand in th['selected']:
         if all(cand.get(k) == entry.get(k) for k in keys):
             return cand['score_mean'], None
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        return None, f'the per-fold search did not use these settings at {budget} features'
     return None, f'the per-fold search did not run this recipe at {budget} features'
+
+
+def _check_predictions(values, shape, *, probabilities=False):
+    if np.shape(values) != shape or not np.isfinite(values).all():
+        raise ValueError('Missing or non-finite C08 predictions')
+    if probabilities and (not shape[1] or np.any(values < 0) or np.any(values > 1)
+                          or not np.allclose(values.sum(axis=1), 1)):
+        raise ValueError('Invalid C08 class probabilities')
+
+
+def _heldout_score(metric_fn, labels, predictions, evidence):
+    if not os.environ.get('KIRBY_PAPERS_RUN'):
+        return float(metric_fn(labels, predictions))
+    _check_predictions(predictions, (len(labels),))
+    if metric_fn is BUILTIN_METRICS['auc'][0] and len(np.unique(labels)) == 1:
+        evidence['val_score_undefined'] = ONE_CLASS
+        return float('nan')
+    if metric_fn is BUILTIN_METRICS['spearman'][0]:
+        from experiments.similarity.similarity_helpers import rank_correlation
+
+        if np.ptp(labels) == 0 or np.ptp(predictions) == 0:
+            evidence['val_score_undefined'] = CONSTANT_RANKS
+            return float('nan')
+        score = rank_correlation(labels, predictions)
+    else:
+        score = float(metric_fn(labels, predictions))
+    if not np.isfinite(score):
+        raise ValueError('Non-finite C08 held-out score')
+    return score
+
+
+def _uncertainty_correlation(uncertainty, errors, evidence):
+    from experiments.similarity.similarity_helpers import rank_correlation
+
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    if len(errors) < 3:
+        reason = TOO_FEW
+    elif uncertainty is None:
+        reason = NO_TREES
+    else:
+        if papers:
+            _check_predictions(uncertainty, (len(errors),))
+            _check_predictions(errors, (len(errors),))
+        corr = rank_correlation(uncertainty, errors)
+        if np.isfinite(corr):
+            return corr
+        reason = CONSTANT_RANKS
+    if papers:
+        evidence['ue_corr_undefined'] = reason
+    return float('nan')
 
 
 def _calibrate(X_train, X_val, y_train, y_val, train_groups, factory, fold_i,
@@ -174,6 +233,10 @@ def _calibrate(X_train, X_val, y_train, y_val, train_groups, factory, fold_i,
     X_ptrain, y_ptrain = X_train_s[ptrain_idx], y_train[ptrain_idx]
     X_cal, y_cal = X_train_s[cal_idx], y_train[cal_idx]
 
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    evidence = {}
+    if papers and (not len(y_ptrain) or not len(y_cal) or not len(y_val)):
+        raise ValueError('Empty C08 proper training, calibration or held-out split')
     model_conf = factory()
     model_conf.fit(X_ptrain, y_ptrain)
 
@@ -182,8 +245,17 @@ def _calibrate(X_train, X_val, y_train, y_val, train_groups, factory, fold_i,
         # val_score from model_conf so the performance number and the
         # calibration metrics come from the SAME model. For AUC metrics,
         # predict_proba (hard labels would give a meaningless AUROC).
-        _from_kfh = _predict_for_metric(model_conf, X_val_s, metric_fn)
-        val_score = float(metric_fn(y_val, _from_kfh))
+        if papers and not hasattr(model_conf, 'predict_proba'):
+            raise ValueError('C08 classification requires predict_proba')
+        if papers and metric_fn is BUILTIN_METRICS['auc'][0]:
+            # _predict_for_metric can fall back to hard labels on failure.
+            # Keep the original prediction calls and order for stochastic fits.
+            score_probs = model_conf.predict_proba(X_val_s)
+            _check_predictions(score_probs, (len(y_val), 2), probabilities=True)
+            _from_kfh = score_probs[:, 1]
+        else:
+            _from_kfh = _predict_for_metric(model_conf, X_val_s, metric_fn)
+        val_score = _heldout_score(metric_fn, y_val, _from_kfh, evidence)
 
         if not hasattr(model_conf, 'predict_proba'):
             # No predict_proba: report the score only.
@@ -201,6 +273,8 @@ def _calibrate(X_train, X_val, y_train, y_val, train_groups, factory, fold_i,
         # silently dropped (which would bias coverage).
         cal_probs = model_conf.predict_proba(X_cal)
         class_to_col = {c: j for j, c in enumerate(model_conf.classes_)}
+        if papers:
+            _check_predictions(cal_probs, (len(y_cal), len(class_to_col)), probabilities=True)
         cal_scores = np.empty(len(y_cal), dtype=float)
         n_unseen = 0
         for i in range(len(y_cal)):
@@ -219,8 +293,10 @@ def _calibrate(X_train, X_val, y_train, y_val, train_groups, factory, fold_i,
         residuals = cal_scores
     else:
         y_pred_val = model_conf.predict(X_val_s)
-        val_score = float(metric_fn(y_val, y_pred_val))
+        val_score = _heldout_score(metric_fn, y_val, y_pred_val, evidence)
         y_pred_cal = model_conf.predict(X_cal)
+        if papers:
+            _check_predictions(y_pred_cal, (len(y_cal),))
         residuals = np.abs(y_cal - y_pred_cal)
 
     # ⛔ A CALIBRATION HALF THIS SMALL CANNOT CARRY THE LEVEL ASKED FOR. n_cal
@@ -234,6 +310,8 @@ def _calibrate(X_train, X_val, y_train, y_val, train_groups, factory, fold_i,
     # it is not coverage at the stated level.
     # Conformal quantile with finite-sample correction (Romano et al. 2019).
     n_cal_used = len(residuals)
+    if papers:
+        _check_predictions(residuals, (len(y_cal),))
     _raw_level = np.ceil((n_cal_used + 1) * (1 - alpha)) / n_cal_used
     conformal_level = min(1.0, _raw_level)
     level_clamped = bool(_raw_level > 1.0)
@@ -247,6 +325,8 @@ def _calibrate(X_train, X_val, y_train, y_val, train_groups, factory, fold_i,
     if is_classification:
         val_probs = model_conf.predict_proba(X_val_s)
         classes = model_conf.classes_
+        if papers:
+            _check_predictions(val_probs, (len(y_val), len(classes)), probabilities=True)
         pred_sets = []
         for i in range(len(y_val)):
             pset = [classes[j] for j in range(len(classes))
@@ -263,11 +343,11 @@ def _calibrate(X_train, X_val, y_train, y_val, train_groups, factory, fold_i,
         cal_error = abs(picp - (1 - alpha))
         # Uncertainty-error: entropy of predicted probabilities vs correctness.
         pred_labels = model_conf.predict(X_val_s)
+        if papers:
+            _check_predictions(pred_labels, (len(y_val),))
         correct = (pred_labels == y_val).astype(float)
         entropy = -np.sum(val_probs * np.log(val_probs + 1e-12), axis=1)
-        ue_corr = float('nan')
-        if len(entropy) >= 3:
-            ue_corr = float(spearmanr(entropy, 1 - correct)[0])
+        ue_corr = _uncertainty_correlation(entropy, 1 - correct, evidence)
         return {
             'val_score': val_score, 'picp': picp,
             'avg_set_size': avg_set_size,
@@ -276,7 +356,7 @@ def _calibrate(X_train, X_val, y_train, y_val, train_groups, factory, fold_i,
             'n_cal': int(n_cal_used),
             'conformal_level_clamped': level_clamped,
             'n_classes': n_classes,
-            'ue_corr': ue_corr,
+            'ue_corr': ue_corr, **evidence,
         }, None
 
     interval_lo = y_pred_val - q
@@ -291,14 +371,22 @@ def _calibrate(X_train, X_val, y_train, y_val, train_groups, factory, fold_i,
     # Tracker C08d, owner delegated 2026-10-05: the uncertainty-error
     # correlation needs a model with per-tree predictions; on a model without
     # them it stays NaN (no new model is fitted for it).
-    ue_corr = float('nan')
+    uncertainty = None
     if hasattr(model_conf, 'estimators_') and len(errors) >= 3:
         try:
             tree_preds = np.array([t.predict(X_val_s)
                                    for t in model_conf.estimators_])
-            ue_corr = float(spearmanr(tree_preds.std(axis=0), errors)[0])
+            if papers:
+                if not len(tree_preds):
+                    raise ValueError('No C08 predictions from fitted trees')
+                _check_predictions(tree_preds, (len(tree_preds), len(errors)))
+            uncertainty = tree_preds.std(axis=0)
         except Exception:
-            ue_corr = float('nan')
+            if papers:
+                raise
+    ue_corr = _uncertainty_correlation(uncertainty, errors, evidence)
+    if papers:
+        evidence['target_range'] = target_range
     # 'val_score' was 'val_r2' until 2026-10-05: it holds the dataset's
     # metric, which is rmse or spearman, not R2.
     return {
@@ -307,7 +395,7 @@ def _calibrate(X_train, X_val, y_train, y_val, train_groups, factory, fold_i,
         'conformal_q': float(q), 'n_val': len(y_val),
         'n_cal': int(n_cal_used),
         'conformal_level_clamped': level_clamped,
-        'ue_corr': ue_corr,
+        'ue_corr': ue_corr, **evidence,
     }, None
 
 
@@ -391,6 +479,7 @@ def run(data, config, output_dir, dataset_name, conditions=None,
 
     task_type = data['task_type']
     is_classification = (task_type == 'classification')
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
 
     reps = data['reps']
     labels = np.asarray(data['labels'])
@@ -426,6 +515,8 @@ def run(data, config, output_dir, dataset_name, conditions=None,
     models_without_factory = {
         m: 'no model factory on this dataset (size guard or unknown name)'
         for m in models if m not in factories}
+    if papers and (not models or models_without_factory):
+        raise ValueError(f'Incomplete C08 model factories for {dataset_name}: {models_without_factory}')
     for m, why in models_without_factory.items():
         print(f"  {m}: {why}; not fitted")
 
@@ -463,6 +554,8 @@ def run(data, config, output_dir, dataset_name, conditions=None,
     search_kw = dict(dataset_name=dataset_name, augmentations=augs,
                      task_type=task_type, metric=metric_name, domain=domain,
                      seed=SEED)
+    if papers:
+        search_kw['require_complete_search'] = True
 
     per_fold = []
     for k, (tr, va) in enumerate(folds):
@@ -479,7 +572,11 @@ def run(data, config, output_dir, dataset_name, conditions=None,
             searches = fold_searches(
                 reps, labels, groups_arr, train_idx=tr, fold_i=k,
                 n_outer_folds=n_folds, tier='general', **search_kw)
+            if papers and (getattr(searches, 'failures', None) or searches.get('none') is None):
+                raise ValueError(f'Incomplete C08 search on fold {k}: {getattr(searches, "failures", None)}')
         except Exception as e:
+            if papers:
+                raise
             fold_rec['error'] = f'{type(e).__name__}: {e}'
             print(f"  fold {k}: per-fold search failed - {fold_rec['error']}")
             continue
@@ -491,6 +588,8 @@ def run(data, config, output_dir, dataset_name, conditions=None,
 
         for m in models:
             s = sel.get(m)
+            if papers and (not s or not s['base_detail']['selected'] or not s['hybrids']):
+                raise ValueError(f'Missing C08 views or hybrids for {m} on fold {k}')
             if s is None:
                 fold_rec['models'][m] = None
                 fold_rec.setdefault('model_errors', {})[m] = (
@@ -517,9 +616,13 @@ def run(data, config, output_dir, dataset_name, conditions=None,
                         tr_reps[rep], va_reps[rep], y_tr, y_va, g_tr,
                         factory, k, metric_fn, is_classification)
                 except Exception as ex:
+                    if papers:
+                        raise
                     res, why = None, f'{type(ex).__name__}: {ex}'
                 c['heldout'] = res
                 if why:
+                    if papers:
+                        raise ValueError(f'C08 fold {k} {m} base{i}: {why}')
                     c['error'] = why
                     print(f"    fold {k} {m:8s} base{i}: {why}")
                 else:
@@ -534,6 +637,8 @@ def run(data, config, output_dir, dataset_name, conditions=None,
             # ── the 2 best hybrids, each under optimal / underfit / overfit ──
             hyb_rows = []
             for i, e in enumerate(s['hybrids'], 1):
+                if papers and e.get('signature_error'):
+                    raise ValueError(f'C08 fold {k} {m} hybrid{i}: {e["signature_error"]}')
                 bp = e['blueprint']
                 aug_cond = e.get('aug_condition') or 'none'
                 row = {'slot': f'hybrid{i}',
@@ -603,6 +708,8 @@ def run(data, config, output_dir, dataset_name, conditions=None,
                             overfit_built = built
                         X_tr_h, X_va_h, fi = built
                     except Exception as ex:
+                        if papers:
+                            raise
                         c['heldout'] = None
                         c['error'] = f'{type(ex).__name__}: {ex}'
                         row['conditions'][cond] = c
@@ -627,9 +734,13 @@ def run(data, config, output_dir, dataset_name, conditions=None,
                             X_tr_h, X_va_h, y_tr, y_va, g_tr, fit_factory, k,
                             metric_fn, is_classification)
                     except Exception as ex:
+                        if papers:
+                            raise
                         res, why = None, f'{type(ex).__name__}: {ex}'
                     c['heldout'] = res
                     if why:
+                        if papers:
+                            raise ValueError(f'C08 fold {k} {m} hybrid{i} {cond}: {why}')
                         c['error'] = why
                         print(f"    fold {k} {m:8s} hybrid{i} {cond}: {why}")
                     else:
@@ -638,8 +749,9 @@ def run(data, config, output_dir, dataset_name, conditions=None,
                     row['conditions'][cond] = c
                 hyb_rows.append(row)
             if len(s['hybrids']) < 2:
+                samples = 'samples' if papers else 'rows'
                 fold_rec.setdefault('hybrid_shortfall', {})[m] = (
-                    f"the search on this fold's training rows gave "
+                    f"the search on this fold's training {samples} gave "
                     f"{len(s['hybrids'])} hybrid(s) with distinct features")
 
             fold_rec['models'][m] = {

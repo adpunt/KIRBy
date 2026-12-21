@@ -25,7 +25,7 @@ Conditions:
   1. feature_weighted: X * sqrt(importance) — rescale features
   2. sample_weighted: reliability scores as sample_weight in fit
   3. combined: feature_weighted + sample_weighted
-  4. importance_pruned: zero out features with importance < median
+  4. importance_pruned: for Papers, fit only features strictly above the median
 
 Usage:
     python c19_importance_weighted_training.py --dataset logd --mode intermediary
@@ -60,6 +60,7 @@ from kirby.find_best_hybrid import _predict_for_metric, nested_cv_outer_folds
 # finished file on its input fingerprint alone, which does not see that the
 # selection changed; this names the layout and the selection rule.
 C19_RESULT_IDENTITY = 'c19_per_fold_standard_selection_2026-10-06'
+PRUNING_UNDEFINED = 'No feature has importance strictly above the training median'
 ONE_FOLD_NOTE = 'one fold, no spread'
 SEED = 42
 
@@ -250,10 +251,25 @@ def _score_conditions(X_tr, X_va, y_tr, y_va, factory, conditions,
             # half the hybrid features score zero importance the median is
             # zero, '>=' passes every feature, and the delta reads as
             # "deleting made no difference" when nothing had been deleted.
-            mask = imp_weights > np.median(imp_weights)
-            if mask.sum() < 2:
-                # Every feature tied at the median. Delete the bottom half by
-                # rank instead, so the condition still deletes something.
+            papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+            if papers and (np.shape(imp_weights) != (Xt.shape[1],) or not np.isfinite(imp_weights).all()):
+                rec['error'] = 'Expected one finite training importance per feature'
+                out[cond] = rec
+                continue
+            median = np.median(imp_weights)
+            mask = imp_weights > median
+            if papers:
+                if not np.isfinite(median):
+                    rec['error'] = 'Nonfinite training importance median'
+                    out[cond] = rec
+                    continue
+                rec.update(importance_median=float(median), n_above_median=int(mask.sum()))
+                if not rec['n_above_median']:
+                    rec.update(n_features_fitted=0, undefined_reason=PRUNING_UNDEFINED)
+                    out[cond] = rec
+                    continue
+            elif mask.sum() < 2:
+                # Preserve the earlier rank fallback outside the Papers run.
                 order = np.argsort(imp_weights)
                 mask = np.zeros(len(imp_weights), dtype=bool)
                 mask[order[len(order) // 2:]] = True
@@ -305,8 +321,15 @@ def _base_importance_method(sel_m, dataset_name):
 # RUN
 # =========================================================================
 
+def _shortfall(count, budget, *, papers):
+    unit = 'samples' if papers else 'rows'
+    return (f"the search on this fold's training {unit} gave {count} hybrid(s) with distinct features"
+            + (f' at {budget} features' if budget else ''))
+
+
 def run(data, config, output_dir, dataset_name, **kwargs):
     """C19: Importance-weighted training."""
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
     print("\n" + "=" * 70)
     print("EXPERIMENT C19: IMPORTANCE-WEIGHTED TRAINING")
     print("=" * 70)
@@ -378,6 +401,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     search_kw = dict(dataset_name=dataset_name, augmentations=augmentations,
                      task_type=task_type, metric=metric_name, domain=domain,
                      seed=SEED)
+    if papers:
+        search_kw['require_complete_search'] = True
 
     per_fold = []
     for k, (tr, va) in enumerate(folds):
@@ -395,6 +420,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                 n_outer_folds=n_folds, models=models, budget=sel_budget,
                 **search_kw)
         except Exception as e:
+            if papers:
+                raise
             fold_rec['error'] = f'{type(e).__name__}: {e}'
             print(f"  fold {k}: per-fold search failed - {fold_rec['error']}")
             continue
@@ -421,6 +448,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
 
             # ── the 2 best hybrids ──
             for slot, e in zip(HYBRID_SLOTS, s['hybrids']):
+                if papers and e.get('signature_error'):
+                    raise ValueError(f"C19 fold {k} {m} {slot} feature comparison failed. {e['signature_error']}")
                 bp = e['blueprint']
                 aug_cond = e.get('aug_condition') or 'none'
                 row = {'kind': 'hybrid',
@@ -446,6 +475,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                             bp, model=factory(), metric_fn=metric_fn,
                             lower_is_better=lower_is_better))
                 except Exception as ex:
+                    if papers:
+                        raise
                     row['error'] = f'{type(ex).__name__}: {ex}'
                     print(f"    {m} {slot}: build failed - {row['error']}")
                     slots[slot] = row
@@ -474,10 +505,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                         print(f"      {cond}: {h:.4f}")
                 slots[slot] = row
             if len(s['hybrids']) < len(HYBRID_SLOTS):
-                fold_rec.setdefault('hybrid_shortfall', {})[m] = (
-                    f"the search on this fold's training rows gave "
-                    f"{len(s['hybrids'])} hybrid(s) with distinct features"
-                    + (f" at {sel_budget} features" if sel_budget else ''))
+                fold_rec.setdefault('hybrid_shortfall', {})[m] = _shortfall(
+                    len(s['hybrids']), sel_budget, papers=papers)
 
             # ── the 2 best single representations ──
             base_imp, base_imp_rule = _base_importance_method(s, dataset_name)
