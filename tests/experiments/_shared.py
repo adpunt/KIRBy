@@ -1645,6 +1645,9 @@ def search_on_fold(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
     if dataset_name is None:
         raise ValueError("search_on_fold requires dataset_name= (cache key)")
 
+    # Papers comparisons can also call this helper directly, outside the
+    # main search worker. A failed configuration cannot enter a ranking.
+    require_complete_search = require_complete_search or bool(os.environ.get('KIRBY_PAPERS_RUN'))
     train_idx = np.asarray(train_idx)
     labels = np.asarray(labels)
 
@@ -1826,6 +1829,7 @@ def fold_searches(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
     so one fold's search is run once per process however many models,
     budgets or selections ask for it.
     """
+    require_complete_search = require_complete_search or bool(os.environ.get('KIRBY_PAPERS_RUN'))
     memo_key = (
         os.environ.get("KIRBY_REDUCED_SEARCH"), dataset_name, tier, cache_namespace,
         require_complete_search,
@@ -2106,6 +2110,7 @@ def fold_standard_selection(reps, labels, groups, *, train_idx, fold_i,
     A model whose search failed maps to None, and the failure is printed.
     """
     from experiments.decided_grid import decided_models
+    require_complete_search = require_complete_search or bool(os.environ.get('KIRBY_PAPERS_RUN'))
     tier = 'general_distance' if distance else 'general'
     if models is None:
         models = [m for m in decided_models(dataset_name, tier) if m != 'knn']
@@ -2220,6 +2225,7 @@ def fold_neighbour_space_recipes(reps, labels, groups, *, train_idx, fold_i,
     different row sets never share one stored search under one fold name.
     """
     from experiments.decided_grid import decided_models, is_decided
+    require_complete_search = require_complete_search or bool(os.environ.get('KIRBY_PAPERS_RUN'))
     sel = fold_standard_selection(
         reps, labels, groups, train_idx=train_idx, fold_i=fold_i,
         n_outer_folds=n_outer_folds, dataset_name=dataset_name,
@@ -2380,10 +2386,11 @@ def hybrid_feature_signature(feat_info):
 def _distinct_feature_hybrids(pooled, n_hybrids, *, reps, labels, groups,
                               train_idx, augmentations, model, dataset_name,
                               task_type, metric, domain, lower_is_better):
-    """Walk the ranked candidates, building each on the fold's training rows,
-    and keep the first n_hybrids whose selected features differ. A candidate
-    whose build raises is kept with feature_signature None (it cannot be shown
-    to duplicate anything) and the error is recorded on it."""
+    """Keep the first n_hybrids with different training features.
+
+    Papers requires a successful comparison. Earlier experiments record
+    the exception on the candidate and continue.
+    """
     from kirby.find_best_hybrid import BUILTIN_METRICS
     tr = np.asarray(train_idx)
     y = np.asarray(labels)
@@ -2422,7 +2429,12 @@ def _distinct_feature_hybrids(pooled, n_hybrids, *, reps, labels, groups,
                     bp, model=(factory() if factory else None),
                     metric_fn=metric_fn, lower_is_better=lower_is_better))
             sig = hybrid_feature_signature(fi)
+            if os.environ.get('KIRBY_PAPERS_RUN') and not any(indices for _, indices in sig):
+                raise ValueError('no selected features to compare')
         except Exception as exc:
+            if os.environ.get('KIRBY_PAPERS_RUN'):
+                raise ValueError(f"{dataset_name} {model} hybrid {e.get('label')} "
+                                 f"feature comparison failed. {exc}") from exc
             err = f'{type(exc).__name__}: {exc}'
         if sig is not None and sig in seen:
             skipped.append({'label': e.get('label'),

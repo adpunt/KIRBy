@@ -61,7 +61,10 @@ def test_first_failed_configuration_stops_before_pruning_or_publication(
 
 @pytest.mark.parametrize('target', ['general', 'general_distance', 'similarity'])
 @pytest.mark.parametrize('failure', ['returned', 'raised'])
-def test_papers_fold_cannot_skip_incomplete_search(monkeypatch, target, failure):
+@pytest.mark.parametrize('explicit', [True, False])
+def test_papers_fold_cannot_skip_incomplete_search(monkeypatch, target, failure, explicit):
+    if not explicit:
+        monkeypatch.setenv('KIRBY_PAPERS_RUN', 'synthetic')
     for name in ('KIRBY_PAPERS_CLEAN_READ', 'KIRBY_REDUCED_SEARCH', 'KIRBY_SEARCH_BUDGETS'):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv('KIRBY_SEARCH_SPACE', 'full')
@@ -84,5 +87,50 @@ def test_papers_fold_cannot_skip_incomplete_search(monkeypatch, target, failure)
         _shared.fold_neighbour_space_recipes(
             {'x': np.ones((15, 20))}, np.arange(15.), np.arange(15), train_idx=np.arange(12),
             fold_i=0, n_outer_folds=5, dataset_name='caco2', task_type='regression',
-            metric='rmse', require_complete_search=True)
+            metric='rmse', require_complete_search=explicit)
     assert kinds[-1] == target
+
+
+@pytest.mark.parametrize('problem', ['error', 'empty'])
+def test_failed_comparison_is_not_evidence_of_distinct_features(monkeypatch, problem):
+    candidates = [dict(label='a', blueprint='a'), dict(label='b', blueprint='b')]
+
+    def build(*args, **kwargs):
+        if problem == 'error':
+            raise ValueError('comparison interrupted')
+        return None, None, {'x': {'selected_indices': []}}
+
+    monkeypatch.setattr(_shared, 'build_fold_hybrid', build)
+    monkeypatch.setattr(_shared, 'get_model_factories', lambda *args, **kwargs: {})
+    monkeypatch.setattr(_shared, 'fold_hybrid_scoring_kwargs', lambda *args, **kwargs: {})
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', 'synthetic')
+    with pytest.raises(ValueError, match='feature comparison failed'):
+        _shared._distinct_feature_hybrids(
+            candidates, 2, reps={'x': np.ones((15, 20))}, labels=np.arange(15.),
+            groups=None, train_idx=np.arange(12), augmentations=None, model='svm',
+            dataset_name='caco2', task_type='regression', metric='rmse',
+            domain='molecular', lower_is_better=True)
+
+
+def test_papers_does_not_reuse_a_partial_result_from_memory(monkeypatch):
+    for name in ('KIRBY_PAPERS_RUN', 'KIRBY_PAPERS_CLEAN_READ', 'KIRBY_REDUCED_SEARCH'):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(_shared, '_FOLD_SEARCH_MEMO', {})
+    calls = []
+
+    def run(*args, **kwargs):
+        if kwargs['require_complete_search']:
+            calls.append('complete')
+            raise ValueError('failed configuration')
+        calls.append('partial')
+        return {'none': None}
+
+    monkeypatch.setattr(_shared, 'search_on_fold', run)
+    args = (dict(x=np.ones((15, 20))), np.arange(15.), np.arange(15))
+    kw = dict(train_idx=np.arange(12), fold_i=0, n_outer_folds=5, dataset_name='caco2',
+              task_type='regression', metric='rmse')
+    assert _shared.fold_searches(*args, **kw) == {'none': None}
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', 'synthetic')
+    with pytest.raises(ValueError, match='failed configuration'):
+        _shared.fold_searches(*args, **kw)
+    assert calls == ['partial', 'complete']
