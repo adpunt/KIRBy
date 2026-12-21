@@ -82,19 +82,7 @@ def _remove_svm(key, fold):
     return fold
 
 
-def _without_checkpoint(key, model):
-    if key == 'c17':
-        return dict(base=[dict(rep='left', training_rows_score=0.72)],
-                    budgets={'250': dict(hybrids=[
-                        dict(arm='hybrid', heldout_score=0.65),
-                        dict(arm='hybrid__general2', error=f'the per-fold search gave {model} '
-                             '1 hybrid(s) with distinct features at budget 250')])})
-    raise AssertionError(key)
-
-
 def _summary(key):
-    data = dict(dataset=TASK, prediction_task=TASK, result_status='ok',
-                metric_name='rmse', lower_is_better=True)
     sizes = [9606, 9606, 9606, 9607, 9607]
     if key == 'c01':
         from test_papers_view_results import single_views
@@ -116,22 +104,19 @@ def _summary(key):
         from test_papers_training_weights_results import _result as training
         with pytest.MonkeyPatch.context() as synthetic:
             return (conformal if key == 'c08' else training)(synthetic, TASK)
-    data.update(models=list(MODELS), per_fold=[])
-    if key in RUNNERS:
-        data.update(fitted_models=list(MODELS), model_training_size=max(sizes))
     if key == 'c17':
-        data['budgets'] = [250]
-    for k, n in enumerate(sizes):
-        if key in RUNNERS:
-            rec = _record(key, n)
-        else:
-            rec = dict(n_train=n, models={m: _without_checkpoint(key, m) for m in MODELS})
-        data['per_fold'].append(dict(rec, fold=k))
-    return json.loads(json.dumps(data))
+        from test_papers_feature_selection_results import feature_selection_summary
+        return feature_selection_summary()
+    raise AssertionError(key)
 
 
 def _validate(data, key):
-    paper2.validate(data, TASK, key, {'n_outer_folds': 5})
+    settings = {'n_outer_folds': 5}
+    if key == 'c17':
+        from experiments.papers.feature_selection_results import VARIABLES
+        from test_papers_feature_selection_results import LIMITS
+        settings['paper2'] = {'c17_mrmr': dict(zip(VARIABLES, LIMITS))}
+    paper2.validate(data, TASK, key, settings)
 
 
 @pytest.mark.parametrize('key,task,reason', [
@@ -236,10 +221,10 @@ def test_paper2_verifies_training_maximum_and_fitted_model_marker(key):
 
 
 def test_paper2_distinguishes_absent_second_c17_hybrid_from_failure():
-    data = _summary('c17')
+    from test_papers_feature_selection_results import feature_selection_summary
+    _validate(_summary('c17'), 'c17')
+    data = feature_selection_summary(shortfall=True)
     pair = data['per_fold'][-1]['models']['svm']['budgets']['250']['hybrids']
-    _validate(data, 'c17')
-    pair[1] = dict(arm='hybrid__general2', heldout_score=0.53)
     _validate(data, 'c17')
     pair[1] = dict(arm='hybrid__general2', error='fit failed')
     with pytest.raises(ValueError):

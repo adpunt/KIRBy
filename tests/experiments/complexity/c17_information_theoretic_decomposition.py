@@ -84,8 +84,12 @@ _HYBRID_FIELDS = ('label', 'allocation_method', 'importance_method', 'budget',
 # =========================================================================
 
 def _env_int(name, default):
-    """Read an integer environment override, falling back to the shipped value."""
+    """Papers receives explicit limits from the run settings."""
     raw = os.environ.get(name)
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        if raw is None or not raw.strip().isdecimal() or int(raw) < 1:
+            raise ValueError(f'c17 requires a positive integer for {name}')
+        return int(raw)
     if raw is None or str(raw).strip() == '':
         return default
     try:
@@ -116,7 +120,16 @@ def _subsample_for_mi(X, y, max_rows=2000, seed=42):
     return X[idx], y[idx]
 
 
-def _greedy_mrmr(X, y, budget, k_mi=5, max_features=None):
+def _mrmr_shortfall(available, budget, cap):
+    return (f'mRMR ranking holds {available} features and this cell '
+            f'asks for {budget}. The ranking is capped at '
+            f'MRMR_MAX_BUDGET={cap} because the greedy loop '
+            f'is quadratic in it. The mrmr arm is absent above the cap; '
+            f'the other strategies still run at this budget.')
+
+
+def _greedy_mrmr(X, y, budget, k_mi=5, max_features=None, max_rows=2000,
+                 *, checkpoint=None, fold=None):
     """Greedy mRMR feature selection using KSG MI estimator.
 
     At each step, select the feature that maximizes:
@@ -133,44 +146,42 @@ def _greedy_mrmr(X, y, budget, k_mi=5, max_features=None):
 
     # COST-1: cap rows for MI estimation (rows only — feature indices and the
     # full-data downstream slice are unaffected). Keeps c17 finite at large n.
-    X, y = _subsample_for_mi(X, y)
+    X, y = _subsample_for_mi(X, y, max_rows=max_rows)
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
 
-    # Pre-filter for large feature sets: rank all features by MI(x_j, y)
-    # and keep top max_features for greedy selection
+    def estimate(column, target):
+        try:
+            result = estimate_mutual_information_knn(column, target, k=k_mi)
+            if papers and not np.isfinite(result):
+                raise ValueError('c17 mRMR received non-finite mutual information')
+            return result
+        except Exception:
+            if papers:
+                raise
+            return 0.0
+
+    def estimates(candidates, selected=None):
+        target = y if selected is None else X[:, selected]
+
+        def calculate(j):
+            return estimate(X[:, j:j+1], target)
+
+        if checkpoint is None:
+            return ((j, calculate(j)) for j in candidates)
+        reference = None if selected is None else int(feature_indices[selected])
+        return checkpoint.estimates(fold, feature_indices, candidates, reference, calculate)
+
+    # Keep the same order for the initial selection and every redundancy sum.
     feature_indices = np.arange(n_features)
+    relevance = np.zeros(n_features)
+    for j, value in estimates(range(n_features)):
+        relevance[j] = value
     if max_features is not None and n_features > max_features:
-        pre_mi = np.zeros(n_features)
-        for j in range(n_features):
-            try:
-                pre_mi[j] = estimate_mutual_information_knn(
-                    X[:, j:j+1], y, k=k_mi)
-            except Exception:
-                pre_mi[j] = 0.0
-        top_idx = np.argsort(pre_mi)[-max_features:]
+        top_idx = np.argsort(relevance)[-max_features:]
         feature_indices = top_idx
         X = X[:, top_idx]
         n_features = max_features
-        # COST-3 (2026-09-25): the pre-filter above already estimated
-        # MI(x_j, y) for every feature it kept, on exactly these rows, and
-        # MI(x_j, y) is what `relevance` holds. The loop below used to
-        # re-estimate it, paying max_features estimates a second time for
-        # numbers already in pre_mi. Carrying them over is exact -- same rows,
-        # same estimator, same k -- and saves max_features estimates per fold.
-        prefilter_relevance = pre_mi[top_idx]
-    else:
-        prefilter_relevance = None
-
-    # MI(x_j, y) for every candidate feature.
-    if prefilter_relevance is not None:
-        relevance = prefilter_relevance
-    else:
-        relevance = np.zeros(n_features)
-        for j in range(n_features):
-            try:
-                relevance[j] = estimate_mutual_information_knn(
-                    X[:, j:j+1], y, k=k_mi)
-            except Exception:
-                relevance[j] = 0.0
+        relevance = relevance[top_idx]
 
     selected = []
     remaining = list(range(n_features))
@@ -186,13 +197,7 @@ def _greedy_mrmr(X, y, budget, k_mi=5, max_features=None):
     # then relevance[j] - (running_redundancy[j] / len(selected)).
     # Avoids the O(budget² × n_remaining × MI_cost) re-summation that made
     # large budgets effectively non-terminating.
-    running_redundancy = {}
-    for j in remaining:
-        try:
-            running_redundancy[j] = estimate_mutual_information_knn(
-                X[:, j:j+1], X[:, best_first], k=k_mi)
-        except Exception:
-            running_redundancy[j] = 0.0
+    running_redundancy = dict(estimates(remaining, best_first))
 
     # Greedy selection
     for _ in range(budget - 1):
@@ -214,12 +219,8 @@ def _greedy_mrmr(X, y, budget, k_mi=5, max_features=None):
 
         # Update running redundancy for the remaining candidates against
         # the newly-selected feature.
-        for j in remaining:
-            try:
-                running_redundancy[j] += estimate_mutual_information_knn(
-                    X[:, j:j+1], X[:, best_j], k=k_mi)
-            except Exception:
-                pass
+        for j, value in estimates(remaining, best_j):
+            running_redundancy[j] += value
 
     # Map back to original feature indices if pre-filtered
     return [int(feature_indices[s]) for s in selected]
@@ -366,11 +367,17 @@ def _feature_measures(X_tr, X_va, y_va):
     try:
         mi = float(estimate_mutual_information_knn(_mi_X, _mi_y, k=5))
     except Exception:
+        if os.environ.get('KIRBY_PAPERS_RUN'):
+            raise
         mi = float('nan')
     try:
         erank = float(compute_effective_rank(X_va))
     except Exception:
+        if os.environ.get('KIRBY_PAPERS_RUN'):
+            raise
         erank = float('nan')
+    if os.environ.get('KIRBY_PAPERS_RUN') and not np.isfinite([mi, erank]).all():
+        raise ValueError('c17 held-out feature measures are non-finite')
     return {'mi': mi,
             'mi_density': (mi / n_feat) if n_feat > 0 else 0.0,
             'effective_rank': erank,
@@ -469,12 +476,79 @@ def _cell_summary(cells):
 # RUN
 # =========================================================================
 
+def _summarise(cells, budgets, factories, strategies, metric_name, n_outer):
+    # Per budget, per model, per method: the mean over folds.
+    per_budget = {
+        b: {m: {s: _cell_summary(cells[b][m][s]) for s in strategies}
+            for m in factories}
+        for b in budgets}
+
+    # Summary, one budget and one model at a time. Every number here is
+    # measured on held-out rows that took no part in choosing the features,
+    # for every method alike.
+    #
+    # There is deliberately no average across budgets. The MI estimate runs on
+    # at most 50 principal components, so at a budget above 50 the numerator
+    # stops growing with the budget while the denominator keeps growing. That
+    # makes the number comparable between the methods at one budget and
+    # meaningless between budgets, and averaging it mixes the two.
+    # 2026-10-05, owner delegated, 2026-10-05: the 'best_strategy_per_budget'
+    # label is removed. It picked the highest MI per feature, which favours
+    # whichever method built the fewest features (results audit C17a). The
+    # summary reports, for every method at every budget, the MI with the
+    # labels on the held-out rows (nats, mean over folds) and the width
+    # actually built (features, mean over folds and per fold). MI per feature
+    # is kept beside them for reference only.
+    # 2026-10-05: one more level, the decided model. The four methods'
+    # features, and so their MI and width, are the same under both models;
+    # the hybrids differ because each model has its own 2.
+    def _f(v):
+        return (float(v) if v is not None and not np.isnan(v)
+                else float('nan'))
+
+    summary = {
+        'mi_per_budget': {b: {m: {s: _f(per_budget[b][m][s]['mi'])
+                                  for s in strategies} for m in factories}
+                          for b in budgets},
+        'mi_unit': 'nats, held-out rows, mean over folds',
+        'heldout_score_per_budget': {
+            b: {m: {s: _f(per_budget[b][m][s]['downstream_score'])
+                    for s in strategies} for m in factories}
+            for b in budgets},
+        'heldout_score_metric': metric_name,
+        'width_built_per_budget': {
+            b: {m: {s: (float(np.mean(per_budget[b][m][s]
+                                      ['width_built_per_fold']))
+                        if per_budget[b][m][s]['width_built_per_fold']
+                        else float('nan'))
+                    for s in strategies} for m in factories}
+            for b in budgets},
+        'width_built_per_budget_per_fold': {
+            b: {m: {s: list(per_budget[b][m][s]['width_built_per_fold'])
+                    for s in strategies} for m in factories}
+            for b in budgets},
+        'mi_density_per_budget': {
+            b: {m: {s: _f(per_budget[b][m][s]['mi_density'])
+                    for s in strategies} for m in factories}
+            for b in budgets},
+        'mi_density_measured_on': 'held-out rows',
+        'mi_density_comparable_across_budgets': False,
+    }
+    if n_outer == 1:
+        summary['fold_spread'] = 'one fold, no spread'
+    return per_budget, summary
+
+
 def run(data, config, output_dir, dataset_name, **kwargs):
     """C17: Information-theoretic feature selection comparison."""
     print("\n" + "=" * 70)
     print("EXPERIMENT C17: INFORMATION-THEORETIC DECOMPOSITION")
     print("=" * 70)
     _t_run0 = time.time()
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    if papers:
+        from experiments.papers import feature_selection_results as coverage
+        from experiments._shared import hybrid_feature_signature
 
     # 2026-11-09: classification runs too (it was skipped). Everything that
     # depends on the task reads task_type: the outer split, the decided models'
@@ -642,6 +716,20 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     else:
         print(f"  mRMR: enabled (full feature set)")
     _mrmr_cells = [b for b in budgets if b <= MRMR_MAX_BUDGET]
+    if papers:
+        from experiments.papers.search_inputs import expected_grid
+        grid, _ = expected_grid(dataset_name, 'full')
+        if not factories or models_skipped or model_names != [m for m in grid['models'] if m != 'knn']:
+            raise ValueError(f'c17 missing or changed models for {dataset_name}')
+        if not _general or set(reps) != set(_general):
+            raise ValueError(f'c17 missing or changed general views for {dataset_name}')
+        if _decided_budgets != grid['budgets'] or _asked != grid['budgets']:
+            raise ValueError(f'c17 missing or changed budgets for {dataset_name}')
+        if max(_mrmr_cells, default=0) > mrmr_prefilter:
+            raise ValueError('c17 mRMR prefilter cannot supply the requested budgets')
+        if len(folds) != n_folds_requested:
+            raise ValueError(f'c17 expected {n_folds_requested} outer folds for {dataset_name}')
+        widths = {name: int(X.shape[1]) for name, X in reps.items()}
     if budgets and not _mrmr_cells:
         print(f"  mRMR: every decided budget {budgets} is above "
               f"MRMR_MAX_BUDGET={MRMR_MAX_BUDGET} features, so the mrmr method "
@@ -678,13 +766,30 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     # of n (the large-n wall-buster: ~thousands of h -> ~300h at n>=10k).
     # The returned indices are feature indices into the FULL feature axis.
     # This is a feature-selection row subsample, NOT an evaluation split.
-    MRMR_MAX_ROWS = 2000
+    # This limit controls training samples for selection only. The separate
+    # held-out measurement in _feature_measures keeps its own sample limit.
+    MRMR_MAX_ROWS = _env_int('KIRBY_C17_MRMR_MAX_SAMPLES', None) if papers else 2000
+    checkpoint = None
+    if papers:
+        from experiments.papers.selection_checkpoint import SelectionCheckpoint
+        checkpoint = SelectionCheckpoint(
+            data, config, output_dir, dataset_name, folds=folds, factories=factories,
+            grid=grid, metric=metric_name, lower=lower_is_better, budgets=budgets,
+            widths=widths, limits=(MRMR_MAX_BUDGET, mrmr_prefilter, MRMR_MAX_ROWS),
+            version=RESULT_IDENTITY, seed=SEED)
     fold_mrmr_ranking = []
     _t_mrmr0 = time.time()
     for _fi, (_tr, _va) in enumerate(folds):
         _t_fold0 = time.time()
-        _rank = None
-        if budgets:
+        _rank = [] if papers else None
+        if checkpoint is not None:
+            saved = checkpoint.read(kind='ranking', fold=_fi)
+            if saved is not None:
+                coverage.validate_ranking(saved, total_dim, max(_mrmr_cells, default=0))
+                fold_mrmr_ranking.append(saved)
+                print(f'  c17 fold {_fi} resumed mRMR ranking', flush=True)
+                continue
+        if budgets and (not papers or _mrmr_cells):
             _Xtr_s = fold_scalers[_fi].transform(X_concat[_tr])
             _ytr = labels[_tr]
             if _Xtr_s.shape[0] > MRMR_MAX_ROWS:
@@ -720,9 +825,15 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                       f"MRMR_MAX_BUDGET={MRMR_MAX_BUDGET}, budgets reach "
                       f"{max(budgets)})")
                 _rank = _greedy_mrmr(_X_rank, _y_rank, budget=_mrmr_budget,
-                                     k_mi=5, max_features=_mf)
+                                     k_mi=5, max_features=_mf, max_rows=MRMR_MAX_ROWS,
+                                     checkpoint=checkpoint, fold=_fi)
             except Exception as _e:
+                if papers:
+                    raise
                 print(f"  mRMR ranking failed on fold {_fi}: {_e}")
+        if papers:
+            coverage.validate_ranking(_rank, total_dim, max(_mrmr_cells, default=0))
+            checkpoint.save(_rank, kind='ranking', fold=_fi)
         print(f"    [timing] mRMR ranking fold {_fi}: "
               f"{time.time() - _t_fold0:.1f}s")
         fold_mrmr_ranking.append(_rank)
@@ -756,12 +867,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         # Raising instead means the cell is absent, which the caller already
         # handles, and absent is readable where a short arm is not.
         if len(rank) < budget:
-            raise RuntimeError(
-                f'mRMR ranking holds {len(rank)} features and this cell '
-                f'asks for {budget}. The ranking is capped at '
-                f'MRMR_MAX_BUDGET={MRMR_MAX_BUDGET} because the greedy loop '
-                f'is quadratic in it. The mrmr arm is absent above the cap; '
-                f'the other strategies still run at this budget.')
+            raise RuntimeError(_mrmr_shortfall(len(rank), budget, MRMR_MAX_BUDGET))
         # COST-2: slice the prefix-monotone ranking instead of re-running
         # greedy mRMR at this budget (identical result).
         idxs = rank[:budget]
@@ -807,10 +913,15 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             'methods_unavailable': {},
             'search_failures': [],
         }
+        if papers:
+            fold_rec['mrmr_ranking'] = fold_mrmr_ranking[k]
+            fold_rec['mrmr_n_samples'] = min(len(tr), MRMR_MAX_ROWS) if _mrmr_cells else 0
         print(f"\n  Fold {k} of {n_outer}: {len(tr)} training rows, "
               f"{len(va)} held-out rows")
 
         for budget in budgets:
+            if checkpoint is not None and checkpoint.recover_budget(fold_rec, budget, cells):
+                continue
             print(f"\n    Budget={budget}:")
             # The 2 best hybrids per decided model AT THIS BUDGET, from one
             # search on this fold's training rows (decided grid, pruning off;
@@ -824,12 +935,17 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                     n_outer_folds=n_outer, dataset_name=dataset_name,
                     models=list(factories), augmentations=augmentations,
                     task_type=task_type, metric=metric_name, seed=SEED,
-                    budget=budget)
+                    budget=budget, require_complete_search=papers)
+                if papers and (set(sel) != set(factories) or any(
+                        not slot or not slot.get('hybrids') for slot in sel.values())):
+                    raise ValueError(f'c17 incomplete fold {k} search at budget {budget}')
             except _StaleResultDB:
                 # A result store written by older code stops the run, as it
                 # does inside search_on_fold.
                 raise
             except Exception as _se:
+                if papers:
+                    raise
                 print(f"      per-fold search raised: "
                       f"{type(_se).__name__}: {_se}")
                 sel = {m: None for m in factories}
@@ -866,6 +982,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                     method_X[s] = (X_tr_s, X_va_s)
                     method_meas[s] = meas
                 except Exception as _me:
+                    if papers and not (s == 'mrmr' and budget > MRMR_MAX_BUDGET):
+                        raise
                     fold_rec['methods_unavailable'].setdefault(
                         str(budget), {})[s] = f'{type(_me).__name__}: {_me}'
                     print(f"      {s}: unavailable ({_me})")
@@ -875,6 +993,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             for m, factory in factories.items():
                 s_m = sel.get(m)
                 brec = {'hybrids': [], 'hybrids_skipped_identical_features': []}
+                if papers:
+                    brec['methods'] = {}
                 fold_rec['models'][m]['budgets'][str(budget)] = brec
                 if s_m is None:
                     brec['search_failed'] = True
@@ -913,6 +1033,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                             print(f"      {m:8s} {arm}: {why}")
                             continue
                         e = hybs[i]
+                        if papers and e.get('signature_error'):
+                            raise ValueError(f"c17 fold {k} {m}: {e['signature_error']}")
                         bp = e['blueprint']
                         aug_cond = e.get('aug_condition') or 'none'
                         hrow = {'arm': arm,
@@ -947,6 +1069,12 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                                 **fold_hybrid_scoring_kwargs(
                                     bp, model=factory(), metric_fn=metric_fn,
                                     lower_is_better=lower_is_better))
+                            if papers:
+                                signature = hybrid_feature_signature(_fi)
+                                if not signature or (e.get('feature_signature') is not None
+                                                     and signature != e['feature_signature']):
+                                    raise ValueError(f'c17 fold {k} {m} selected different features')
+                                hrow['feature_signature'] = signature
                             hrow['features_by_rep'] = {
                                 r: int(len(info['selected_indices']))
                                 for r, info in (_fi or {}).items()
@@ -970,6 +1098,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                                   f"MI={meas['mi']:.3f} "
                                   f"{metric_name}={score:.4f}")
                         except Exception as _he:
+                            if papers:
+                                raise
                             why = f'{type(_he).__name__}: {_he}'
                             hrow['error'] = why
                             cells[budget][m][arm].append(
@@ -991,6 +1121,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                         score = _model_score(X_tr_s, X_va_s, y_tr, y_va,
                                              factory, metric_fn,
                                              rescale=(s != 'pca'))
+                        if papers:
+                            brec['methods'][s] = dict(method_meas[s], heldout_score=score)
                         cells[budget][m][s].append(
                             dict(method_meas[s], fold=int(k),
                                  heldout_score=score))
@@ -1000,74 +1132,23 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                               f"{metric_name}={score:.4f} "
                               f"({time.time() - _t0:.1f}s)")
                     except Exception as _fe:
+                        if papers:
+                            raise
                         why = f'{type(_fe).__name__}: {_fe}'
                         cells[budget][m][s].append({'fold': int(k),
                                                     'error': why})
                         print(f"      {m:8s} {s}: FAILED: {why}")
 
+            if checkpoint is not None:
+                checkpoint.save_budget(fold_rec, budget)
         fold_rec['seconds'] = round(time.time() - _t_fold0, 1)
+        if papers:
+            coverage.validate_fold(fold_rec, k, list(factories), budgets, widths,
+                                   metric_name, lower_is_better, MRMR_MAX_BUDGET, MRMR_MAX_ROWS)
         per_fold.append(convert_numpy(fold_rec))
         print(f"  [timing] fold {k}: {fold_rec['seconds']:.1f}s")
 
-    # Per budget, per model, per method: the mean over folds.
-    per_budget = {
-        b: {m: {s: _cell_summary(cells[b][m][s]) for s in strategies}
-            for m in factories}
-        for b in budgets}
-
-    # Summary, one budget and one model at a time. Every number here is
-    # measured on held-out rows that took no part in choosing the features,
-    # for every method alike.
-    #
-    # There is deliberately no average across budgets. The MI estimate runs on
-    # at most 50 principal components, so at a budget above 50 the numerator
-    # stops growing with the budget while the denominator keeps growing. That
-    # makes the number comparable between the methods at one budget and
-    # meaningless between budgets, and averaging it mixes the two.
-    # 2026-10-05, owner delegated, 2026-10-05: the 'best_strategy_per_budget'
-    # label is removed. It picked the highest MI per feature, which favours
-    # whichever method built the fewest features (results audit C17a). The
-    # summary reports, for every method at every budget, the MI with the
-    # labels on the held-out rows (nats, mean over folds) and the width
-    # actually built (features, mean over folds and per fold). MI per feature
-    # is kept beside them for reference only.
-    # 2026-10-05: one more level, the decided model. The four methods'
-    # features, and so their MI and width, are the same under both models;
-    # the hybrids differ because each model has its own 2.
-    def _f(v):
-        return (float(v) if v is not None and not np.isnan(v)
-                else float('nan'))
-
-    summary = {
-        'mi_per_budget': {b: {m: {s: _f(per_budget[b][m][s]['mi'])
-                                  for s in strategies} for m in factories}
-                          for b in budgets},
-        'mi_unit': 'nats, held-out rows, mean over folds',
-        'heldout_score_per_budget': {
-            b: {m: {s: _f(per_budget[b][m][s]['downstream_score'])
-                    for s in strategies} for m in factories}
-            for b in budgets},
-        'heldout_score_metric': metric_name,
-        'width_built_per_budget': {
-            b: {m: {s: (float(np.mean(per_budget[b][m][s]
-                                      ['width_built_per_fold']))
-                        if per_budget[b][m][s]['width_built_per_fold']
-                        else float('nan'))
-                    for s in strategies} for m in factories}
-            for b in budgets},
-        'width_built_per_budget_per_fold': {
-            b: {m: {s: list(per_budget[b][m][s]['width_built_per_fold'])
-                    for s in strategies} for m in factories}
-            for b in budgets},
-        'mi_density_per_budget': {
-            b: {m: {s: _f(per_budget[b][m][s]['mi_density'])
-                    for s in strategies} for m in factories}
-            for b in budgets},
-        'mi_density_measured_on': 'held-out rows',
-        'mi_density_comparable_across_budgets': False,
-    }
-    if n_outer == 1:
-        summary['fold_spread'] = 'one fold, no spread'
+    per_budget, summary = _summarise(cells, budgets, factories, strategies, metric_name, n_outer)
 
     results = {
         'result_identity': RESULT_IDENTITY,
@@ -1105,6 +1186,12 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         'per_budget': convert_numpy(per_budget),
         'summary': convert_numpy(summary),
     }
+    if papers:
+        results.update(mrmr_prefilter=mrmr_prefilter, mrmr_max_rows=MRMR_MAX_ROWS,
+                       n_samples=len(labels))
+        results['selection'] = (
+            "For each model and budget, select the two best hybrids with distinct features "
+            "from the search on the outer fold's training samples.")
 
     for budget in budgets:
         print(f"\n  Budget={budget}:")

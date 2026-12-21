@@ -123,6 +123,12 @@ def hold(settings, row, stage, key):
     choice = _pending_choice(ds, key)
     if choice:
         return choice
+    if key == 'c17':
+        from experiments.papers.feature_selection_results import limits
+        try:
+            limits(settings)
+        except ValueError as exc:
+            return str(exc)
     if key == CENSUS and ds not in (options.get('census_tasks') or []):
         return 'waiting for the list of unfinished census prediction tasks'
     if key == SCAFFOLD and ds == 'flab_binding_koenig':
@@ -162,6 +168,10 @@ def command(py, root, ds, key, settings, env):
         env['KIRBY_PAPER2_META_LEARNERS'] = json.dumps(options.get('meta_learners'))
     if key == 'c16':
         env['KIRBY_C16_SWEEPS'] = json.dumps(options.get('c16_sweeps') or {})
+    if key == 'c17':
+        from experiments.papers.feature_selection_results import VARIABLES, limits
+        for name, value in zip(VARIABLES.values(), limits(settings)):
+            env[name] = str(value)
     if key == 'c21':
         methods = (options.get('c21_admission') or {}).get(ds)
         if not methods:
@@ -503,7 +513,7 @@ def validate(data, ds, key, settings, *, complexity_dir=None):
             validate_summary(data, key)
         except (KeyError, AttributeError, TypeError, IndexError) as exc:
             raise ValueError(f'Incomplete {key} fits for {ds} ({exc})') from exc
-    if key in ('c01', 'c02', 'c08', 'c09', 'c18', 'c19', 'c22', 'c24'):
+    if key in ('c01', 'c02', 'c08', 'c09', 'c17', 'c18', 'c19', 'c22', 'c24'):
         if (data.get('skipped') or data.get('result_status') == 'skipped' or data.get('error')
                 or data.get('has_computed_results') is False):
             raise ValueError(f'Expected a complete {key} comparison for {ds}')
@@ -516,6 +526,9 @@ def validate(data, ds, key, settings, *, complexity_dir=None):
         if key == 'c09':
             from experiments.papers.formal_results import validate as formal
             return formal(data, ds, count, complexity_dir)
+        if key == 'c17':
+            from experiments.papers.feature_selection_results import limits, validate as selection
+            return selection(data, ds, count, *limits(settings))
         if key == 'c18':
             from experiments.papers.diversity_results import validate as diversity
             return diversity(data, ds, count)
@@ -534,9 +547,9 @@ def validate(data, ds, key, settings, *, complexity_dir=None):
         return
     if key in ('c02', 'c04', 'c11', 'c16', 'c21', 's03') or key.startswith('meta_f'):
         return _validate_vector(data, ds, key, settings, count)
-    if key in (SCAFFOLD, 'c17'):
+    if key == SCAFFOLD:
         records = data.get('per_fold') or []
         check_folds(records, count)
-        if key == SCAFFOLD and any(r.get('dataset') != ds or r.get('search_failures')
-                                   or not r.get('models') for r in records):
+        if any(r.get('dataset') != ds or r.get('search_failures')
+               or not r.get('models') for r in records):
             raise ValueError('Incomplete scaffold comparison')

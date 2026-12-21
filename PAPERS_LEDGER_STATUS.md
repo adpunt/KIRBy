@@ -49,6 +49,7 @@ Commit `aa05699e` checks waiting ARC workers before a named ARC or HTC view subm
 The shared working tree passed 74 worker and queue tests.
 The separate queue check passed 43 tests with simulated Slurm replies.
 
+Commit `66cc8ec3` checks calibration and training weights.
 The [C08 check](tests/experiments/papers/conformal_results.py) requires the calibration results and the held-out scores for each fitted model.
 The [C19 check](tests/experiments/papers/training_weights_results.py) requires the training median and the number of features strictly above the median.
 C19 fits a single qualifying feature and records an undefined comparison when no feature qualifies.
@@ -63,9 +64,28 @@ The main searches and the other experiments keep their existing requirements.
 | C08 on FXa and Mpro | Fit a different model | Take the first of 2 alternatives | Which other models to fit for each of the 3 models |
 | C19 on multiclass HER2 | Compare 5 training conditions | Omit sample weighting and the combined condition | How to weight training samples with unordered labels |
 
-Further Paper 2 checks cover C17 feature selection.
-The C17 limit of 200 selected features and the initial filter of 2,000 candidate features are different settings.
-The decision for the initial filter remains unverified.
+### C17 feature selection
+
+The [June record](MASTER_ISSUES_2026_06_04.md) lists 2,000 ranking samples and 2,000 candidate features.
+Commit `617d518e` records the September limit of 200 selected features.
+The original answers for the Papers run remain unverified.
+Only C17 waits for `paper2.c17_mrmr` in the run settings.
+The worker passes `max_budget`, `prefilter` and `max_samples` from the same record.
+
+These counts apply to a joined view with more than 2,000 features.
+The counts include the redundancy estimates and exclude the initial relevance estimates.
+
+| Maximum budget | Candidate features | Largest eligible budget | Redundancy estimates per fold |
+|---:|---:|---:|---:|
+| 200 features | 500 features | 100 features | 44,950 |
+| 200 features | 2,000 features | 100 features | 194,950 |
+| 2,000 features | 2,000 features | 2,000 features | 1,999,000 |
+
+ARC time for 2,000 training samples or all training samples is unmeasured.
+The other methods keep every eligible budget.
+The [recovery test](tests/test_papers_selection_checkpoint.py) interrupted the ranking during a redundancy calculation.
+The resumed ranking reproduced the uninterrupted feature order with and without the initial filter.
+The test also recovered completed fits at 10 and 25 features after an interruption at 50 features.
 
 ### First searches by prediction task
 
