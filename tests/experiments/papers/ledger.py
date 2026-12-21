@@ -545,6 +545,9 @@ class PapersLedger(L_mod.Ledger):
         if name in P.GATED_STEPS and (not isinstance(st.get('open'), dict)
                                       or st['open'].get(name) is not True):
             return f'step {name} is not open in RUN_SETTINGS.json'
+        why = model_sweep.decision_hold(self, row, name, st)
+        if why:
+            return why
         if row['kind'] == 'dataset':
             from experiments.papers import search_start
             why = search_start.hold(st, row['dataset'], name)
@@ -1203,6 +1206,10 @@ class PapersLedger(L_mod.Ledger):
         row = self.row(name)
         first = self.first_noise(stage_name, unit_key)
         files = {}
+        if status == 'ok':
+            why = model_sweep.decision_hold(self, row, stage_name, self.settings(False))
+            if why:
+                status, error = 'failed', why
         if status == 'ok' and stage_name in P.RESULT_STEPS:
             f = P.result_file(self.root, stage_name, name, unit_key)
             if f is None or not f.exists():
@@ -1284,6 +1291,8 @@ class PapersLedger(L_mod.Ledger):
                 if stage['name'] not in P.RESULT_STEPS:
                     continue
                 if stage['name'] == model_sweep.STEP and self.hold_reason(row, stage):
+                    continue
+                if model_sweep.decision_hold(self, row, stage['name'], self._settings):
                     continue
                 for k, u in stage['units'].items():
                     if u['status'] in ('ok', 'skipped', 'running'):
@@ -1822,7 +1831,7 @@ def main(argv=None):
         check_new_paths(root, settings)
         rows = P.build_rows(a.datasets)
         from experiments.papers import search_start
-        settings[search_start.TASKS] = search_start.eligible(rows)
+        settings[search_start.TASKS] = search_start.eligible(rows, new_run=True)
         check_cache(cache, shared)
         check_extension_caches(settings)
         link_verified(cache, shared, [name for name, row in rows.items() if row['kind'] == 'dataset'])
@@ -1889,9 +1898,10 @@ def main(argv=None):
         results = model_sweep.comparison(root, a.task, L.settings())
         if not results or set(step['units']) != {r['unit'] for r in results}:
             sys.exit('Sweep settings differ from the ledger. Check extend --all --dry-run.')
+        review = model_sweep.review_id(a.task, step, results)
         for item in results:
             unit = step['units'][item['unit']]
-            print(json.dumps(dict(item, ledger_status=unit['status'], log=unit.get('log')),
+            print(json.dumps(dict(item, ledger_status=unit['status'], log=unit.get('log'), review_id=review),
                              sort_keys=True, allow_nan=False))
     elif a.cmd == 'status':
         L.load()

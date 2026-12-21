@@ -18,6 +18,7 @@ PREFIX = 'sweep:'
 SCHEMA = 'papers_model_sweep_v1'
 ADAPTERS = {}
 _EXPERIMENTS = Path(__file__).resolve().parents[1]
+_FRAMEWORK = re.compile(r'f[ _-]*4[14]|framework|compare_sequence_importance', re.I)
 
 
 def _json(value):
@@ -33,6 +34,15 @@ def _adapter(task):
             or task not in ADAPTERS):
         raise ValueError(f'No registered initial model sweep for {task}')
     return ADAPTERS[task]
+
+
+def _script(task, adapter):
+    """Reject framework experiments before a fit can take a queue slot."""
+    script = Path(adapter.SCRIPT).resolve()
+    if (not script.is_relative_to(_EXPERIMENTS) or script.suffix != '.py'
+            or not script.is_file() or _FRAMEWORK.search(str(script.relative_to(_EXPERIMENTS)))):
+        raise ValueError(f'Invalid initial model sweep script for {task}')
+    return script
 
 
 def _configured(settings):
@@ -54,9 +64,12 @@ def units(task, settings):
     if task not in block:
         return {}
     adapter = _adapter(task)
+    _script(task, adapter)
     options = block[task]
-    if not isinstance(options, dict) or not options:
+    if not isinstance(options, dict) or not options.keys() - {'selection'}:
         raise ValueError(f'Missing initial model sweep settings for {task}')
+    # Recording the decision must not change the identities of the reviewed fits.
+    options = {k: v for k, v in options.items() if k != 'selection'}
     out = {}
     try:
         for spec in adapter.units(json.loads(_json(options))):
@@ -74,7 +87,7 @@ def units(task, settings):
                 raise ValueError(f'Missing fit time limit or metric direction for {task}')
             if 'fold' in spec and (type(spec['fold']) is not int or spec['fold'] < 0):
                 raise ValueError(f'Invalid fold for {task}')
-            if spec.get('task', task) != task or 'f41' in spec['source'].lower():
+            if spec.get('task', task) != task or _FRAMEWORK.search(spec['source']):
                 raise ValueError(f'Wrong prediction task or source for {task}')
             identity = _json([SCHEMA, task, adapter.VERSION, spec])
             key = 'fit__' + hashlib.sha256(identity.encode()).hexdigest()
@@ -117,10 +130,7 @@ def command(py, root, task, key, settings, env):
     spec = _expected(task, key, settings)
     adapter = _adapter(task)
     output = result_file(root, task, key)
-    script = Path(adapter.SCRIPT).resolve()
-    if (not script.is_relative_to(_EXPERIMENTS) or script.suffix != '.py'
-            or not script.is_file() or 'f41' in script.name.lower()):
-        raise ValueError(f'Invalid initial model sweep script for {task}')
+    script = _script(task, adapter)
     argv = adapter.command(py, task, spec, output)
     if (not isinstance(argv, list) or not all(isinstance(a, str) for a in argv)
             or (argv[:2] != [py, str(script)] and argv[:3] != [py, '-u', str(script)])):
@@ -153,7 +163,92 @@ def comparison(root, task, settings):
             item.update(status='ok', heldout_score=data['heldout_score'], seconds=data['seconds'])
         except FileNotFoundError:
             pass
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, OverflowError, RecursionError) as exc:
             item.update(status='invalid', error=str(exc))
         records.append(item)
     return records
+
+
+def review_id(task, step, records):
+    """Identify the exact measurements shown to Adelaide for a single task."""
+    if (not records or not step or step.get('name') != STEP
+            or set(step['units']) != {item['unit'] for item in records}
+            or any(item['task'] != task or item['status'] != 'ok'
+                   or step['units'][item['unit']]['status'] != 'ok' for item in records)):
+        return None
+    # Each fit key already identifies the task, adapter version and all fit settings.
+    scores = sorted((item['unit'], item['heldout_score'], item['seconds']) for item in records)
+    return hashlib.sha256(_json([SCHEMA, task, scores]).encode()).hexdigest()
+
+
+def selection_hold(current, task, settings):
+    """A completed sweep alone cannot release a previously registered model list."""
+    from experiments.papers import plan
+
+    if settings.get('worker_smoke') or settings.get('paper3_smoke'):
+        return None
+    row = current.state['rows'].get(PREFIX + task)
+    try:
+        configured = _configured(settings)
+        if row is None and task not in configured and task not in ADAPTERS:
+            return None
+        if (not row or row.get('kind') != STEP or row.get('dataset') != task
+                or task not in configured):
+            return f'Check the initial model sweep for {task} with extend --all --dry-run'
+        step = current.stage_of(row, STEP)
+        fits = units(task, settings)
+        if not step or not fits or step['units'].keys() != fits.keys():
+            return f'Check the initial model sweep for {task} with extend --all --dry-run'
+        if any(item['status'] != 'ok' for item in step['units'].values()):
+            return f'Waiting for the initial model sweep for {task}'
+        choice = configured[task].get('selection')
+        if choice is None:
+            return f'Waiting for Adelaide to select 2 models after sweep-report {task}'
+        if not isinstance(choice, dict) or choice.keys() != {'models', 'review_id'}:
+            return f'Check the initial model selection for {task}'
+        models = choice['models']
+        tested = {spec['model'] for spec in fits.values()}
+        if (not isinstance(models, list) or len(models) != 2
+                or not all(isinstance(m, str) and m in tested for m in models)
+                or models[0] == models[1]):
+            return f'Expected 2 different tested models for {task}'
+        if tuple(models) != tuple(plan._registered_models(task)):
+            return f'The selected models for {task} differ from decided_grid.json'
+        records = comparison(current.root, task, settings)
+        expected = review_id(task, step, records)
+        if not expected or choice['review_id'] != expected:
+            return f'Check the current scores and times with sweep-report {task}'
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, OverflowError) as exc:
+        return f'Check the initial model sweep for {task}. {exc}'
+    return None
+
+
+def contributing_tasks(row, step):
+    if step in ('reps', STEP):
+        return ()
+    return (row['dataset'],) if row['kind'] == 'dataset' else row.get('datasets', ())
+
+
+def decision_hold(current, row, step, settings):
+    for task in contributing_tasks(row, step):
+        why = selection_hold(current, task, settings)
+        if why:
+            return why
+    return None
+
+
+def check_dispatch(root, row, step, settings):
+    """Recheck the actual selection and files after a worker has claimed a unit."""
+    from experiments.papers.ledger import PapersLedger
+
+    if settings.get('worker_smoke') or settings.get('paper3_smoke'):
+        return
+    tasks = contributing_tasks(row, step)
+    configured = _configured(settings)
+    if not any(task in configured or task in ADAPTERS for task in tasks):
+        return
+    current = PapersLedger(root)
+    current.load()
+    why = decision_hold(current, row, step, settings)
+    if why:
+        raise ValueError(why)

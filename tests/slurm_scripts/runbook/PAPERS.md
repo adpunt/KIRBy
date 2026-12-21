@@ -165,6 +165,14 @@ Default model comparisons and importance method comparisons run outside the ledg
 The initial model comparison has a separate entry for each prediction task.
 Use `ledger.py sweep-report TASK` to review scores and times before choosing models.
 The comparison makes no automatic selection.
+The report gives a `review_id` only after every scheduled fit has a verified score and time.
+After Adelaide chooses 2 models, record the names in `decided_grid.json` in the order Adelaide chose.
+Keep the sweep settings in `RUN_SETTINGS.json` under `model_sweep.TASK`.
+Add `selection.models` with the same names and `selection.review_id` with the ID from the report.
+The selection leaves the original fit keys unchanged.
+A changed score, time, fit or model list holds the affected searches and comparisons for review.
+For a newly registered main task use `extend --datasets TASK --dry-run` before `extend --datasets TASK`.
+Use `extend --all` to update existing tasks and include configured sweeps.
 Read `experiments_search` in the current settings before opening either paper.
 The reduced search requires `experiments_search` set to `pruned`.
 The reduced search requires the standard pruned search for every expected fold.

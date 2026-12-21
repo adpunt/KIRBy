@@ -46,6 +46,26 @@ def test_no_tasks_or_implicit_execution():
         sweep.tasks({'model_sweep': {'unknown': {'script': 'anything.py'}}})
 
 
+@pytest.mark.parametrize('source', ['F41', 'f44_importance_methods', 'F 44',
+                                    'framework/defaults', 'compare_sequence_importance.py'])
+def test_framework_cannot_supply_initial_fit_scores(settings, source):
+    settings[sweep.STEP]['example']['fits'][0]['source'] = source
+    with pytest.raises(ValueError, match='source'):
+        sweep.units('example', settings)
+
+
+@pytest.mark.parametrize('source', ['f41.py', 'F44_job.py', 'framework/measure.py'])
+def test_framework_script_is_rejected_before_claim(settings, monkeypatch, tmp_path, source):
+    monkeypatch.setattr(sweep, '_EXPERIMENTS', tmp_path)
+    path = tmp_path / source
+    path.parent.mkdir(exist_ok=True)
+    path.write_text('raise RuntimeError')
+    monkeypatch.setattr(Synthetic, 'SCRIPT', path)
+    with pytest.raises(ValueError, match='script'):
+        sweep.units('example', settings)
+    assert 'script' in sweep.hold(settings, 'example', 'fit')
+
+
 def test_identity_and_command(settings, tmp_path):
     original = deepcopy(settings)
     fits = sweep.units('example', settings)

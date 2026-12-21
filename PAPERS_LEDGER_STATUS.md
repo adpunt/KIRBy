@@ -9,6 +9,21 @@ The classifier report found 0 saved folds and no scores in the documented locati
 The default LogD log was absent from the submission folder.
 Production waits for the server checks.
 
+### Initial model comparisons on 21 December
+
+No new prediction tasks or model choices have been added.
+F41 and F44 remain separate framework experiments.
+An initial sweep has [one entry per prediction task](tests/experiments/papers/model_sweep.py).
+An earlier model list cannot release a new sweep's searches.
+
+After every scheduled fit has a verified score and time, `sweep-report` supplies a `review_id`.
+Adelaide selects 2 tested models for the prediction task before the main searches start.
+The [runbook](tests/slurm_scripts/runbook/PAPERS.md) gives the fields for recording the choice.
+A change to any fit, score, time or selected model holds the affected prediction task and dependent comparisons.
+Other prediction tasks retain their places.
+The local checks passed 240 tests in 77.51 seconds.
+All sweep scores in these tests were synthetic.
+
 ### Selected n44 cleanups on 21 December
 
 The previous n44 selection recorded the requested methods and definition names.

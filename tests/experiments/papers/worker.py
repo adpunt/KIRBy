@@ -94,6 +94,7 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
     st = read_settings(run_root)
     if row['kind'] == 'dataset' and (row['dataset'] != row_name or row_name not in P.PAPER2_DATASETS):
         raise ValueError(f'Unexpected prediction task {row_name}')
+    P.model_sweep.check_dispatch(run_root, row, stage_name, st)
     if row['kind'] == 'dataset' and not verify_only:
         from experiments.papers import search_start
         why = search_start.hold(st, row_name, stage_name)

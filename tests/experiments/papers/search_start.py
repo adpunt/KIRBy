@@ -41,9 +41,11 @@ def pending(task):
     return ', '.join(reasons)
 
 
-def eligible(rows):
+def eligible(rows, *, new_run=False):
     return sorted(task for task, row in rows.items()
-                  if row['kind'] == 'dataset' and task in plan.PAPER2_DATASETS and not pending(task))
+                  if row['kind'] == 'dataset' and task in plan.PAPER2_DATASETS
+                  and not (new_run and task in plan.model_sweep.ADAPTERS)
+                  and not pending(task))
 
 
 def hold(settings, task, step):
@@ -103,7 +105,10 @@ def _proposal(current, settings, steps):
         raise ValueError(f'Check existing {TASKS}. No task will be removed.')
     if TASKS not in settings and any(settings['open'].get(k) for k in STANDARD):
         raise ValueError('Check the already open searches before changing the list of prediction tasks')
-    proposal[TASKS] = released
+    # Preserve existing admissions. A changed or incomplete sweep still holds
+    # the affected task at claim time, including previously admitted tasks.
+    proposal[TASKS] = [task for task in released
+                       if task in old or not plan.model_sweep.selection_hold(current, task, settings)]
     proposal['open'].update(dict.fromkeys(steps, True))
     if proposal['open']['search_pruned'] is not True:
         raise ValueError('The full comparison needs the standard pruned search')
@@ -134,7 +139,8 @@ def _report(current, proposed):
     for task, row in reader.state['rows'].items():
         if row['kind'] != 'dataset':
             continue
-        choice = hold(proposed, task, 'search_pruned')
+        choice = (plan.model_sweep.selection_hold(reader, task, proposed)
+                  or hold(proposed, task, 'search_pruned'))
         if choice:
             waiting[choice.removeprefix(f'{task} is waiting for ')].append(task)
         for step in INITIAL:
@@ -156,8 +162,9 @@ def _report(current, proposed):
             if units:
                 ready.append(f'{task} {step} {len(units)} units')
     print('Search source for both papers and reduced-search verification | ' + proposed['experiments_search'])
-    print(f"{audit._count(len(proposed[TASKS]), 'prediction task')} with the required choices | " +
-          ', '.join(proposed[TASKS]))
+    ready_tasks = sorted(set(proposed[TASKS]).difference(t for group in waiting.values() for t in group))
+    print(f"{audit._count(len(ready_tasks), 'prediction task')} with the required choices | " +
+          ', '.join(ready_tasks))
     for why, tasks in sorted(waiting.items()):
         print(f"{why} | {audit._count(len(tasks), 'prediction task')} | " + ', '.join(sorted(tasks)))
     for step, tally in counts.items():

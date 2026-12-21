@@ -630,6 +630,7 @@ def _report(current, verify, errors):
             title = step['name']
             counts = totals[title]
             reason = None
+            review = None
             for key, unit in step['units'].items():
                 status = unit['status']
                 counts[status] += 1
@@ -663,6 +664,10 @@ def _report(current, verify, errors):
                                 invalid.update(((name, title, first_data[0]), (name, title, key)))
                     if verify and (name, title, key) not in invalid:
                         try:
+                            if review is None:
+                                review = P.model_sweep.decision_hold(current, row, title, settings) or ''
+                            if review:
+                                raise ValueError(review)
                             if _verify_unit(current, name, title, key):
                                 if title == 'reps':
                                     checked_builds += 1
