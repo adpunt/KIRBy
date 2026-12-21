@@ -8,6 +8,11 @@ from pathlib import Path
 import shlex
 import sys
 
+# setup.sh clears PYTHONPATH in the server environment. Both the command
+# line and the allocated worker need tests/ before the first Papers import.
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 
 def worker_args(root, task):
     return ['--run', str(root), '--dataset', task, '--stage', 'reps', '--unit', 'reps',

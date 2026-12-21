@@ -238,7 +238,9 @@ Removing duplicate molecules left the same 4,995 molecules in the same order, wi
 All 3 processed files retained their sizes and modification times.
 The new run skipped the earlier cache of 9,978 molecules before linking any views.
 The current local cache supplied 10 of 14 required views, with 4 views to build in the shared QM9 folder.
-All 5 earlier GPU-capable views had an ordered copy in the local survey.
+Including SMI-TED, the local survey had ordered copies for all 6 earlier GPU-capable views.
+A repeat check took 17.88 seconds.
+The worker still checks each linked file against the ordered copy.
 The 4 missing views were topological torsions, 3D pharmacophores, USRCAT and the Coulomb matrix.
 All 144 local checks passed.
 The server needs its own order check.
@@ -255,10 +257,11 @@ The test drive lacks hard links, so the lock test simulated the extra link count
 
 ### First builds for Caco-2, LogD and hERG Ki
 
-The [ordered SMILES check](tests/experiments/papers/check_molecular_views.py) found 8 older GPU-capable views on the Mac in 83.88 seconds.
-LogD had separate ordered copies for 4 views and hERG Ki had copies for 2 views.
+The [ordered SMILES check](tests/experiments/papers/check_molecular_views.py) initially counted 8 older GPU-capable views on the Mac.
+Both SMI-TED loaders support CUDA, bringing the total to 11 views.
+LogD had separate ordered copies for 5 views and hERG Ki had copies for 3 views.
 Caco-2 had an ordered copy for GROVER.
-Caco-2 lacked a copy for MolFormer.
+Caco-2 lacked separate ordered copies for MolFormer and SMI-TED.
 The [queue](tests/experiments/papers/resources.py) retained all 3 tasks for ARC and identified only Caco-2 for an optional HTC rebuild.
 
 The check reads the cached CSV files on an allocated CPU.
@@ -267,6 +270,16 @@ The worker verifies the sample order and array contents before reuse.
 ARC needs a separate check because the linked files may differ.
 All 35 local checks for the 2 surveys passed.
 The test drive required a simulated hard link.
+
+Mordred previously requested every CPU on the host.
+Papers now limits Mordred to the CPUs assigned to the worker.
+All 346 local checks of view builds and queue routing passed in 146.58 seconds.
+
+The first build command failed to import the Papers worker after `setup.sh` cleared `PYTHONPATH`.
+The [view jobs](tests/slurm_scripts/papers_views.py) now add the repository's test directory before checking the wall.
+A separate process reproduced the failure before the change.
+The same check reached the wall requirement after the change without contacting Slurm.
+All 50 first-build checks passed in 110.25 seconds.
 
 ### LogD and other molecular views
 

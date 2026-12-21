@@ -254,6 +254,23 @@ def test_mordred_distinguishes_parse_failure_from_undefined_descriptors(inputs, 
     np.testing.assert_array_equal(result, [[0, 0, 0, 1.5]])
 
 
+@pytest.mark.parametrize('allocated, expected', [(None, 1), ('2', 2), ('8', 3)])
+def test_mordred_respects_the_papers_cpu_allocation(inputs, monkeypatch, allocated, expected):
+    import pandas as pd
+
+    if allocated is None:
+        monkeypatch.delenv('SLURM_CPUS_PER_TASK', raising=False)
+    else:
+        monkeypatch.setenv('SLURM_CPUS_PER_TASK', allocated)
+    calc = SimpleNamespace(pandas=Mock(return_value=pd.DataFrame([[1.], [2.], [3.]])))
+    monkeypatch.setitem(sys.modules, 'mordred', SimpleNamespace(
+        Calculator=Mock(return_value=calc), descriptors=object()))
+    inputs.parse.return_value = inputs.before
+    result = molecular.create_mordred(['first', 'second', 'third'])
+    assert calc.pandas.call_args.kwargs == {'nproc': expected}
+    np.testing.assert_array_equal(result, [[1.], [2.], [3.]])
+
+
 def test_mol2vec_parse_failure_stops_before_encoding(inputs, monkeypatch):
     import pandas.io.formats.format as fmt
 

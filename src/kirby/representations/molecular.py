@@ -1162,7 +1162,13 @@ def create_mordred(smiles_list, ignore_3D=True):
         n_desc = len(calc.descriptors)
         return np.zeros((len(smiles_list), n_desc), dtype=np.float32)
 
-    df = calc.pandas(valid_mols)
+    # Mordred otherwise starts a process for every CPU on the host, including
+    # CPUs outside this worker's Slurm allocation. Keep local checks serial.
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        slots = int(os.environ.get('SLURM_CPUS_PER_TASK') or 1)
+        df = calc.pandas(valid_mols, nproc=max(1, min(slots, len(valid_mols))))
+    else:
+        df = calc.pandas(valid_mols)
     # mordred returns Missing/error objects for failed descriptors — coerce to NaN
     X_valid = df.apply(pd.to_numeric, errors='coerce').fillna(0.0).values.astype(np.float32)
     X_valid = np.nan_to_num(X_valid, nan=0.0, posinf=0.0, neginf=0.0)

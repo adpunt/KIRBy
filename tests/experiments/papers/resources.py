@@ -9,7 +9,7 @@ import time
 # The builders for these views explicitly select CUDA when available. Do not
 # assume an external library uses a GPU because a dependency imports torch.
 CUDA_VIEWS = frozenset("""
-    grover molformer chembert chemberta selformer graphmvp molclr
+    grover molformer chembert chemberta selformer graphmvp molclr smited
     reactant_grover reactiont5 cgr_morgan rxnfp
     nt_v2_250m nt_v2_500m mistral_dna grover_dna hyenadna dnabert2
     ablang2 igt5 esmc esmc_cdr esm3 esm3_cdr saprot saprot_cdr

@@ -16,7 +16,7 @@ from experiments.papers import ledger, plan, representation_cache as views, reso
 SMILES = ['CC', 'CCC']
 
 
-def _run(tmp_path, monkeypatch, task='caco2', copy='missing'):
+def _run(tmp_path, monkeypatch, task='caco2', copy='missing', older=()):
     root, shared = tmp_path / 'run', tmp_path / 'shared'
     cache = root / 'cache'
     original = shared / 'rep_cache' / task
@@ -25,7 +25,7 @@ def _run(tmp_path, monkeypatch, task='caco2', copy='missing'):
     for view in views.required_views(task):
         path = original / f'{view}.npy'
         np.save(path, np.ones((2, 4)))
-        stamp = 1_760_000_000 if view in (name, 'ecfp4') else 1_760_000_020
+        stamp = 1_760_000_000 if view in (name, 'ecfp4', *older) else 1_760_000_020
         os.utime(path, (stamp, stamp))
     _shared._write_rep_identity_now(original, SMILES)
     os.utime(original / '_identity.json', (1_760_000_010, 1_760_000_010))
@@ -97,6 +97,18 @@ def test_same_file_does_not_verify_the_original_order(tmp_path, monkeypatch, cop
     assert probe.check(run.root, record=True) == 0
     assert resources.first_cuda_views(run, run.settings(), 'caco2') == (
         () if copy == 'independent' else ('molformer',))
+
+
+def test_smited_is_gpu_eligible_only_when_a_build_is_needed(tmp_path, monkeypatch):
+    run, ordered, _ = _run(tmp_path, monkeypatch, copy='independent', older=('smited', 'mhg_gnn'))
+    folder = ordered.parents[2] / 'rep_cache' / 'caco2'
+    assert resources.first_cuda_views(run, run.settings(), 'caco2') == ()
+    # Both IBM SMI-TED loaders enable CUDA when available. MHG-GNN
+    # remains on the CPU even when its linked file needs a private rebuild.
+    assert probe.check(run.root, record=True) == 0
+    assert resources.first_cuda_views(run, run.settings(), 'caco2') == ('smited',)
+    ordered.with_name('smited.npy').write_bytes((folder / 'smited.npy').read_bytes())
+    assert resources.first_cuda_views(run, run.settings(), 'caco2') == ()
 
 
 def test_eligibility_rechecked_at_submission_and_allocation(tmp_path, monkeypatch):

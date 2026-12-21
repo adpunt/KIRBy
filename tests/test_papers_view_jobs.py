@@ -1,9 +1,11 @@
 """Representation jobs against a synthetic Papers run and a fake scheduler."""
 import json
+import os
 from pathlib import Path
 import re
 import shlex
 import shutil
+import subprocess
 import sys
 
 import pytest
@@ -50,6 +52,22 @@ def root(tmp_path, monkeypatch):
 def args(root, count=2, cluster='arc', wall='11:59:00'):
     return ['submit', str(count), '--papers-only', '--run', str(root), '--step', 'reps',
             '--cluster', cluster, '--time', wall]
+
+
+@pytest.mark.parametrize('cluster', ['arc', 'htc'])
+def test_first_build_cli_imports_papers_with_setup_environment(tmp_path, cluster):
+    # Stop on the setup allowance, before the ledger or scheduler is read.
+    env = os.environ.copy()
+    env.pop('PYTHONPATH', None)
+    script = REPO / 'tests/slurm_scripts/queue_ledgers.py'
+    command = args(tmp_path / 'new', count=1, cluster=cluster, wall='00:05:00')
+    if cluster == 'htc':
+        command.append('--gpu')
+    result = subprocess.run([sys.executable, '-B', str(script), *command, '--dry-run'],
+                            text=True, env=env, cwd=tmp_path, capture_output=True, timeout=15)
+    assert result.returncode == 1
+    assert 'more than 300 seconds' in result.stdout + result.stderr
+    assert not (tmp_path / 'new').exists()
 
 
 def snapshot(root):
