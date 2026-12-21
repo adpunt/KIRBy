@@ -22,7 +22,6 @@ from scipy.special import digamma
 from scipy.stats import spearmanr, f as f_dist
 from sklearn.decomposition import PCA
 from sklearn.preprocessing import StandardScaler
-from kirby.scaling import FeatureScaler  # 0/1 features unscaled (2026-10-05)
 from sklearn.model_selection import GroupKFold, GroupShuffleSplit
 from sklearn.metrics import r2_score
 from sklearn.neighbors import NearestNeighbors
@@ -39,6 +38,7 @@ from sklearn.neighbors import NearestNeighbors
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / 'src'))
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from kirby.scaling import FeatureScaler  # 0/1 features unscaled (2026-10-05)
 from kirby.similarity.distance_config import (
     DISTANCE_METRICS, DEFAULT_DISTANCE_METRIC,
     get_distance_metric, set_distance_metric,
