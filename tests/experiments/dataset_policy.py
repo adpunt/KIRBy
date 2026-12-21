@@ -991,6 +991,14 @@ SIMILARITY_UNDEFINED_OTHER = {
         "wildtype CDRH3, and a held-out block can hold a single shell. "
         "objective='similarity' predicts each sample from its five nearest "
         "neighbours in another shell, so one shell scores nothing"),
+    # Both outlines require random folds for the Adams scans. The loader
+    # assigns their five random fold IDs as groups. Every outer training
+    # split has four groups, one per inner validation fold. The similarity
+    # objective needs at least two groups in the validation fold itself.
+    **{name: (f"{name} uses 5 random folds as groups. Each inner validation "
+              "fold contains 1 group. The similarity objective requires "
+              "a neighbour from a different group.")
+       for name in ('flab_binding_adams', 'flab_expression_adams')},
     # Added 2026-10-06 (Adelaide delegated). Every ginkgo set uses the
     # competition's own 5 folds as its groups (pre_split; 5 groups counted on
     # all 8 sets, 193 to 242 antibodies). Inside an outer fold's training rows

@@ -29,9 +29,29 @@ Commit `09b62d0c` stops Papers searches on a failed configuration.
 A failed feature comparison can no longer qualify a second hybrid as distinct.
 The local check passed 169 tests.
 
+### Adams expression and binding
+
+[Paper 2](PAPER_2_OUTLINE.md) and [Paper 3](PAPER_3_OUTLINE.md) specify random folds for both Adams prediction tasks.
+The loader stores the 5 random fold assignments as group IDs.
+Each outer training set contains 4 groups.
+Each inner validation fold contains 1 group.
+The similarity objective requires a neighbour in a different group within the same validation fold.
+
+The [synthetic split check](tests/test_papers_adams_groups.py) found 0 defined scores across 40 inner validation folds.
+The old worker requested a similarity search and the audit required scores for every budget.
+The [dataset policy](tests/experiments/dataset_policy.py) records why the similarity objective is undefined.
+Both predictive searches remain required, including the kNN search.
+All 5 outer folds, all budgets and all planned similarity experiments remain.
+
+The before and after plans match on all 86 binding units and 103 expression units.
+The 10 Adams checks reproduced 8 failures before the change.
+All 261 local checks of the affected paths passed after the change.
+Server verification remains open.
+
 ### Retrying one timed search
 
-The [batch check](tests/slurm_scripts/runbook/RUN_BOTH_LEDGERS.md) accepts `--retry-timeout` for an isolated search after reading the original log.
+Commit `68cd7338` adds the retry to the [batch check](tests/slurm_scripts/runbook/RUN_BOTH_LEDGERS.md).
+The command accepts `--retry-timeout` for an isolated search after reading the original log.
 A worker timeout and a program exit can both give exit code 124.
 The worker now distinguishes the two cases.
 Only a verified timeout can use the remaining failed attempt.
