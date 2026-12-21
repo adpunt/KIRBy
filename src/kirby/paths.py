@@ -46,6 +46,27 @@ def data_dir(*parts: str, create: bool = True) -> Path:
     return p
 
 
+def check_input_write(path: Path) -> None:
+    """Allow cached reads through Papers links, but never fill a gap through one."""
+    run = os.environ.get('KIRBY_PAPERS_RUN')
+    if not run:
+        return
+    if '..' in path.parts or '..' in Path(run).parts:
+        raise ValueError(f'Parent traversal in Papers input path {path} or run {run}')
+    path = path.absolute()
+    root = Path(run).absolute()
+    if root not in path.parents:
+        raise ValueError(f'Refusing to write Papers input {path} outside {root}')
+    # Check the original path, including a dangling file or directory link.
+    for item in (path, *path.parents):
+        if item.is_symlink():
+            raise FileNotFoundError(f'Missing Papers input {path}. Refusing to write through {item}')
+        if item == root:
+            break
+    if path.is_file() and path.stat().st_nlink > 1:
+        raise ValueError(f'Refusing to overwrite linked Papers input {path}')
+
+
 def cache_dir(*parts: str, create: bool = True) -> Path:
     """A named directory under the cache root, created unless create=False."""
     p = cache_root().joinpath(*parts)

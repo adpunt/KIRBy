@@ -21,7 +21,7 @@ import numpy as np
 import pandas as pd
 from pathlib import Path
 from typing import Dict, List, Optional
-from kirby.paths import data_dir
+from kirby.paths import check_input_write, data_dir
 
 # Trastuzumab framework sequences (verified from source repo utils.py)
 VH_PRE = "EVQLVESGGGLVQPGGSLRLSCAASGFNIKDTYIHWVRQAPGKGLEWVARIYPTNGYTRYADSVKGRFTISADTSKNTAYLQMNSLRAEDTAVYYCSR"
@@ -43,7 +43,7 @@ CLASS_TO_INT = {'low': 0, 'mid': 1, 'high': 2}
 
 def _cache_dir() -> Path:
     """Get cache directory."""
-    return data_dir('trastuzumab')
+    return data_dir('trastuzumab', create=not os.environ.get('KIRBY_PAPERS_RUN'))
 
 
 def _download_csv(split: str) -> pd.DataFrame:
@@ -56,10 +56,14 @@ def _download_csv(split: str) -> pd.DataFrame:
     if cached.exists():
         return pd.read_csv(cached)
 
+    check_input_write(cached)
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        cache.mkdir(parents=True, exist_ok=True)
     url = f"{_GITHUB_RAW}/{split}.csv"
     print(f"  Downloading trastuzumab {split}...")
     resp = requests.get(url, timeout=120)
     resp.raise_for_status()
+    check_input_write(cached)
     cached.write_bytes(resp.content)
     return pd.read_csv(cached)
 

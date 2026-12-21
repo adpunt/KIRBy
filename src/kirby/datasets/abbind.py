@@ -24,7 +24,7 @@ from typing import Dict, List, Optional, Tuple
 from kirby.datasets.pdb_utils import (
     download_pdb, extract_chain_sequence, apply_mutation, build_pdb_resnum_mapping,
 )
-from kirby.paths import data_dir
+from kirby.paths import check_input_write, data_dir
 
 
 # PDB IDs that are NOT antibody-antigen complexes
@@ -38,7 +38,7 @@ _MUT_RE = re.compile(r'([A-Za-z]):([A-Z])(\d+)([A-Z])')
 
 def _cache_dir() -> Path:
     """Get cache directory."""
-    return data_dir('abbind')
+    return data_dir('abbind', create=not os.environ.get('KIRBY_PAPERS_RUN'))
 
 
 def _download_abbind_data() -> pd.DataFrame:
@@ -51,10 +51,14 @@ def _download_abbind_data() -> pd.DataFrame:
     if cached.exists():
         return pd.read_csv(cached, encoding='latin-1')
 
+    check_input_write(cached)
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        cache.mkdir(parents=True, exist_ok=True)
     url = f"{_GITHUB_RAW}/AB-Bind_experimental_data.csv"
     print(f"  Downloading AB-Bind data...")
     resp = requests.get(url, timeout=120)
     resp.raise_for_status()
+    check_input_write(cached)
     cached.write_bytes(resp.content)
     return pd.read_csv(cached, encoding='latin-1')
 
@@ -184,6 +188,7 @@ def load_abbind_dataset(
                 n_skipped += 1
                 continue
 
+            pdb_path = None
             try:
                 pdb_path = download_pdb(pdb_id)
 
@@ -214,6 +219,8 @@ def load_abbind_dataset(
                         'pdb_path': pdb_path,
                     }
             except Exception as e:
+                if pdb_path is None and os.environ.get('KIRBY_PAPERS_RUN'):
+                    raise
                 print(f"    WARNING: Failed to process PDB {pdb_id}: {e}")
                 pdb_cache[pdb_id] = None
 

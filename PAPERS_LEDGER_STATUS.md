@@ -25,6 +25,25 @@ Checksums of the ledger and settings matched before and after both calls.
 The Mac had 2 older molecular views and 25 older antibody views without independent copies in matching sample order.
 The server needs its own counts.
 
+Papers workers can read shared inputs.
+A missing file in a linked directory stops the reader before a replacement download.
+This protection includes the original antibody files, PDB structures, ChEMBL pair tables and molecular measurements.
+An unreadable pair table or a missing PDB download can no longer leave an apparently complete Papers task.
+The settings for deduplication and the activity gap are unchanged.
+
+All 17 local antibody tasks loaded with downloads blocked in 34 seconds.
+The combined ΔΔG loader retained 429 samples.
+The 3 ChEMBL task loaders passed the molecule order check in 20 seconds.
+
+| Prediction task | Measurements | Matched pairs |
+|---|---:|---:|
+| D2 | 6,333 | 35,484 |
+| FXa | 3,605 | 21,292 |
+| Mpro | 1,924 | 12,594 |
+
+The counts above are local checks of the readers.
+The ARC inputs still need verification.
+
 Commit `f009180c` makes a worker check the fold 0 priority again when Paper 3 opens during a unit.
 The published queue keeps later noise folds behind runnable Paper 2 work.
 The separate changes for opening individual sections remain in the shared checkout.
@@ -1389,7 +1408,8 @@ Only the pretraining step opens in the copy.
 The command prints a separate worker command for the requested unit.
 Use `ledger.py --run "${EXCLUDED:?}" audit --pretraining` after the worker returns.
 
-The isolated checkout passed 175 synthetic tests before adding the task file checks.
+Commit `ec558449` adds the isolated worker check.
+The shared checkout passed 234 synthetic checks of the task files, linked inputs, pretraining and saved searches.
 The normal saved-search reader recovered the selected DNN configuration on all 5 copied LogD folds without starting a fit.
 All 11 prediction tasks passed the synthetic checks for linked and private views.
 The external drive required simulated hard-link counts for 4 view checks and 1 task file check.

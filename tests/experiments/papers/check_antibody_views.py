@@ -39,7 +39,8 @@ def _sequences(task, cache):
 
     # Named jobs clear inherited cache overrides. Some sources catch missing
     # structures and continue, so check for blocked requests after loading too.
-    env = {'KIRBY_CACHE_DIR': str(cache), 'KIRBY_DATA_DIR': str(cache)}
+    env = {'KIRBY_CACHE_DIR': str(cache), 'KIRBY_DATA_DIR': str(cache),
+           'KIRBY_PAPERS_RUN': str(cache.parent)}
     with patch.dict(os.environ, env), redirect_stdout(io.StringIO()), patch.object(
             requests.Session, 'request', side_effect=ValueError('Missing cached antibody inputs')) as request:
         if task in cdr:

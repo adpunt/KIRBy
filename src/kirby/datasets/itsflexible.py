@@ -25,7 +25,7 @@ import numpy as np
 import pandas as pd
 from pathlib import Path
 from typing import Dict, List, Optional
-from kirby.paths import data_dir
+from kirby.paths import check_input_write, data_dir
 
 _GITHUB_RAW = (
     "https://raw.githubusercontent.com/oxpig/ITsFlexible/main/data"
@@ -48,7 +48,7 @@ LOOP_FILES = {
 
 
 def _cache_dir() -> Path:
-    return data_dir('itsflexible')
+    return data_dir('itsflexible', create=not os.environ.get('KIRBY_PAPERS_RUN'))
 
 
 def _download_csv(filename: str) -> pd.DataFrame:
@@ -61,10 +61,14 @@ def _download_csv(filename: str) -> pd.DataFrame:
     if cached.exists():
         return pd.read_csv(cached)
 
+    check_input_write(cached)
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        cache.mkdir(parents=True, exist_ok=True)
     url = f"{_GITHUB_RAW}/{filename}"
     print(f"  Downloading {filename}...")
     resp = requests.get(url, timeout=60)
     resp.raise_for_status()
+    check_input_write(cached)
     cached.write_bytes(resp.content)
 
     return pd.read_csv(cached)

@@ -22,7 +22,7 @@ import numpy as np
 import pandas as pd
 from pathlib import Path
 from typing import Dict
-from kirby.paths import data_dir
+from kirby.paths import check_input_write, data_dir
 
 # Map KIRBy dataset names → CSV column names
 GINKGO_PROPERTIES = {
@@ -40,7 +40,7 @@ GINKGO_PROPERTIES = {
 
 def _cache_dir() -> Path:
     """Cache dir."""
-    return data_dir('ginkgo_dev')
+    return data_dir('ginkgo_dev', create=not os.environ.get('KIRBY_PAPERS_RUN'))
 
 
 def _download_ginkgo() -> pd.DataFrame:
@@ -60,13 +60,18 @@ def _download_ginkgo() -> pd.DataFrame:
     ]
 
     for url in urls:
+        check_input_write(cached)
+        if os.environ.get('KIRBY_PAPERS_RUN'):
+            cache.mkdir(parents=True, exist_ok=True)
         try:
             print(f"  Downloading GDPa1 from {url}...")
             resp = requests.get(url, timeout=120)
             resp.raise_for_status()
+            check_input_write(cached)
             cached.write_bytes(resp.content)
             return pd.read_csv(cached)
         except Exception as e:
+            check_input_write(cached)
             print(f"  Failed: {e}")
             continue
 

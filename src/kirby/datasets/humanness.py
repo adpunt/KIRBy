@@ -22,7 +22,7 @@ import numpy as np
 import pandas as pd
 from pathlib import Path
 from typing import Dict, List, Optional
-from kirby.paths import data_dir
+from kirby.paths import check_input_write, data_dir
 
 # Species preset: OAS-derived test sets from Zenodo
 _ZENODO_URL = (
@@ -41,7 +41,7 @@ _BIOPHI_FASTA = f"{_BIOPHI_BASE}/imgt_mab_db.fa"
 
 def _cache_dir() -> Path:
     """Cache dir."""
-    return data_dir('humanness')
+    return data_dir('humanness', create=False)
 
 
 def _parse_fasta(fasta_path: Path) -> Dict[str, str]:
@@ -162,16 +162,21 @@ def _download_and_extract_species() -> Path:
     if extracted.exists() and any(extracted.iterdir()):
         return extracted
 
+    check_input_write(extracted)
     if not archive.exists():
+        check_input_write(archive)
+        cache.mkdir(parents=True, exist_ok=True)
         print(f"  Downloading humanness species data from Zenodo (1.3 GB)...")
         resp = requests.get(_ZENODO_URL, timeout=600, stream=True)
         resp.raise_for_status()
+        check_input_write(archive)
         with open(archive, 'wb') as f:
             for chunk in resp.iter_content(chunk_size=8192):
                 f.write(chunk)
         print(f"  Download complete: {archive}")
 
     print(f"  Extracting archive...")
+    check_input_write(extracted)
     extracted.mkdir(parents=True, exist_ok=True)
     with tarfile.open(archive, 'r:gz') as tar:
         tar.extractall(extracted)
@@ -283,9 +288,12 @@ def _load_therapeutic() -> Dict:
     # Download TSV and FASTA
     for url, path in [(_BIOPHI_TSV, tsv_path), (_BIOPHI_FASTA, fasta_path)]:
         if not path.exists():
+            check_input_write(path)
+            cache.mkdir(parents=True, exist_ok=True)
             print(f"  Downloading {path.name}...")
             resp = requests.get(url, timeout=60)
             resp.raise_for_status()
+            check_input_write(path)
             path.write_bytes(resp.content)
 
     # Parse TSV: INN_Number, Antibody, Species

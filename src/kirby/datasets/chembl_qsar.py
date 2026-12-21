@@ -23,7 +23,7 @@ import numpy as np
 import pandas as pd
 from pathlib import Path
 from typing import Dict, Optional
-from kirby.paths import data_dir
+from kirby.paths import check_input_write, data_dir
 
 _GITHUB_RAW = (
     "https://raw.githubusercontent.com/MarkusFerdinandDablander/"
@@ -66,7 +66,7 @@ TARGETS = {
 
 def _cache_dir() -> Path:
     """Cache directory for downloaded data."""
-    return data_dir('chembl_qsar')
+    return data_dir('chembl_qsar', create=False)
 
 
 def _download_csv(target_dir: str, filename: str) -> pd.DataFrame:
@@ -74,16 +74,18 @@ def _download_csv(target_dir: str, filename: str) -> pd.DataFrame:
     import requests
 
     cache = _cache_dir() / target_dir
-    cache.mkdir(parents=True, exist_ok=True)
     cached = cache / filename
 
     if cached.exists():
         return pd.read_csv(cached)
 
+    check_input_write(cached)
+    cache.mkdir(parents=True, exist_ok=True)
     url = f"{_GITHUB_RAW}/{target_dir}/{filename}"
     print(f"  Downloading {filename}...")
     resp = requests.get(url, timeout=60)
     resp.raise_for_status()
+    check_input_write(cached)
     cached.write_bytes(resp.content)
 
     return pd.read_csv(cached)
@@ -253,6 +255,9 @@ def load_chembl_qsar(
                 raise ValueError(f"Cannot find smiles columns in MMP CSV. "
                                  f"Columns: {list(mmp_df.columns)}")
 
+        if os.environ.get('KIRBY_PAPERS_RUN') and mmp_df.empty:
+            raise ValueError(f"Empty MMP table for {target}")
+
         for _, row in mmp_df.iterrows():
             s1 = row[col1]
             s2 = row[col2]
@@ -264,9 +269,13 @@ def load_chembl_qsar(
                 if delta >= ac_threshold:
                     n_acs += 1
 
+        if os.environ.get('KIRBY_PAPERS_RUN') and not mmp_pairs and max_samples is None:
+            raise ValueError(f"No matching MMP pairs for {target}")
         print(f"  {len(mmp_pairs)} MMP pairs, {n_acs} activity cliffs "
               f"(|delta pActivity| >= {ac_threshold})")
     except Exception as e:
+        if os.environ.get('KIRBY_PAPERS_RUN'):
+            raise
         print(f"  MMP loading failed: {e}")
 
     return {

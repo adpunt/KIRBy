@@ -51,7 +51,7 @@ import pandas as pd
 from kirby.datasets.pdb_utils import (
     download_pdb, extract_chain_sequence, apply_mutation, build_pdb_resnum_mapping,
 )
-from kirby.paths import data_dir
+from kirby.paths import check_input_write, data_dir
 
 # Gas constant in kcal/(mol·K)
 _R_KCAL = 1.9872036e-3
@@ -78,7 +78,7 @@ _AG_KEYWORDS = {
 
 def _cache_dir() -> Path:
     """Get cache directory for combined DDG data."""
-    return data_dir('ddg_combined')
+    return data_dir('ddg_combined', create=not os.environ.get('KIRBY_PAPERS_RUN'))
 
 
 def _download_skempi() -> pd.DataFrame:
@@ -91,10 +91,14 @@ def _download_skempi() -> pd.DataFrame:
     if cached.exists():
         return pd.read_csv(cached, sep=';')
 
+    check_input_write(cached)
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        cache.mkdir(parents=True, exist_ok=True)
     url = "https://life.bsc.es/pid/skempi2/database/download/skempi_v2.csv"
     print(f"  Downloading SKEMPI 2.0 from {url}...")
     resp = requests.get(url, timeout=120)
     resp.raise_for_status()
+    check_input_write(cached)
     cached.write_bytes(resp.content)
     return pd.read_csv(cached, sep=';')
 
@@ -309,6 +313,7 @@ def _process_skempi_entries(df: pd.DataFrame) -> List[Dict]:
 
         # Get or cache PDB data
         if pdb_id not in pdb_cache:
+            pdb_path = None
             try:
                 pdb_path = download_pdb(pdb_id)
                 ab_chains, ag_chains = _identify_ab_chains_skempi(row, pdb_groups)
@@ -342,6 +347,8 @@ def _process_skempi_entries(df: pd.DataFrame) -> List[Dict]:
                         'resnum_maps': resnum_maps,
                     }
             except Exception as e:
+                if pdb_path is None and os.environ.get('KIRBY_PAPERS_RUN'):
+                    raise
                 print(f"    WARNING: SKEMPI PDB {pdb_id}: {e}")
                 pdb_cache[pdb_id] = None
 
@@ -526,6 +533,7 @@ def _process_skempi_all_entries(df: pd.DataFrame) -> List[Dict]:
 
         # Cache PDB data: extract sequences for both chain groups
         if pdb_id not in pdb_cache:
+            pdb_path = None
             try:
                 pdb_path = download_pdb(pdb_id)
 
@@ -555,6 +563,8 @@ def _process_skempi_all_entries(df: pd.DataFrame) -> List[Dict]:
                         'wt_light': _concat_seqs(group2_chains),
                     }
             except Exception as e:
+                if pdb_path is None and os.environ.get('KIRBY_PAPERS_RUN'):
+                    raise
                 print(f"    WARNING: SKEMPI (full) PDB {pdb_id}: {e}")
                 pdb_cache[pdb_id] = None
 
@@ -684,6 +694,7 @@ def _process_abbind_entries() -> List[Dict]:
                 n_skipped += 1
                 continue
 
+            pdb_path = None
             try:
                 pdb_path = download_pdb(pdb_id)
 
@@ -714,6 +725,8 @@ def _process_abbind_entries() -> List[Dict]:
                         'pdb_path': pdb_path,
                     }
             except Exception as e:
+                if pdb_path is None and os.environ.get('KIRBY_PAPERS_RUN'):
+                    raise
                 print(f"    WARNING: AB-Bind PDB {pdb_id}: {e}")
                 pdb_cache[pdb_id] = None
 

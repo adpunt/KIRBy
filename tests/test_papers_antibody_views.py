@@ -171,12 +171,15 @@ def test_inputs_are_local_only_even_when_a_loader_handles_a_missing_file(tmp_pat
     import antibody_baseline_survey as survey
 
     def skipped(task):
+        assert os.environ['KIRBY_PAPERS_RUN'] == str(tmp_path.parent)
+        assert os.environ['KIRBY_DATA_DIR'] == os.environ['KIRBY_CACHE_DIR'] == str(tmp_path)
         try:
             requests.get('https://invalid.invalid/')
         except ValueError:
             pass
         return {'heavy_seqs': HEAVY, 'light_seqs': LIGHT}
 
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', 'other')
     monkeypatch.setattr(requests.Session, 'request', lambda *a, **kw: pytest.fail('Network call'))
     monkeypatch.setattr(survey, 'load_dataset', skipped)
     with pytest.raises(ValueError, match='Missing cached'):
@@ -185,3 +188,4 @@ def test_inputs_are_local_only_even_when_a_loader_handles_a_missing_file(tmp_pat
     (tmp_path / 'humanness').mkdir()
     with pytest.raises(ValueError, match='Missing cached'):
         probe._sequences(TASK, tmp_path)
+    assert os.environ['KIRBY_PAPERS_RUN'] == 'other'

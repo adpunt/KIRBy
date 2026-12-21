@@ -46,6 +46,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).parent.parent / 'src'))
 
 from kirby.find_best_hybrid import find_best_hybrid, SearchResult, Blueprint
+from kirby.paths import check_input_write
 
 warnings.filterwarnings('ignore')
 
@@ -196,21 +197,33 @@ def _standardise_smiles(smi: str) -> Optional[str]:
     return standardize_smiles(smi)
 
 
+def _input_csv(filename: str) -> Path:
+    """Read shared files in place and create only private Papers inputs."""
+    cache_dir = Path(os.environ.get(
+        'KIRBY_CACHE_DIR', str(Path.home() / '.cache' / 'kirby')))
+    cached = cache_dir / filename
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        if cached.exists():
+            return cached
+        check_input_write(cached)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    return cached
+
+
 def _download_openadmet() -> pd.DataFrame:
     """Download or load cached OpenADMET-ExpansionRx data."""
     import requests
 
-    cache_dir = Path(os.environ.get(
-        'KIRBY_CACHE_DIR', str(Path.home() / '.cache' / 'kirby')))
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    cached = cache_dir / 'openadmet_train.csv'
+    cached = _input_csv('openadmet_train.csv')
 
     if not cached.exists():
+        check_input_write(cached)
         url = ("https://huggingface.co/datasets/openadmet/"
                "openadmet-expansionrx-challenge-data/resolve/main/expansion_data_train.csv")
         print(f"  Downloading OpenADMET data from HuggingFace...")
         resp = requests.get(url, timeout=120)
         resp.raise_for_status()
+        check_input_write(cached)
         cached.write_bytes(resp.content)
 
     return pd.read_csv(cached)
@@ -281,10 +294,7 @@ def _fetch_chembl_herg_ki() -> Tuple[List[str], np.ndarray]:
     import requests
     import time as _time
 
-    cache_dir = Path(os.environ.get(
-        'KIRBY_CACHE_DIR', str(Path.home() / '.cache' / 'kirby')))
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    cached = cache_dir / 'chembl_herg_ki.csv'
+    cached = _input_csv('chembl_herg_ki.csv')
 
     if cached.exists():
         print(f"  Loading cached ChEMBL hERG Ki from {cached}")
@@ -314,6 +324,7 @@ def _fetch_chembl_herg_ki() -> Tuple[List[str], np.ndarray]:
         # Four tries per page, waiting 2, 4 then 8 seconds.
         data = None
         for _try in range(4):
+            check_input_write(cached)
             try:
                 resp = requests.get(base_url, params=params, timeout=60)
                 resp.raise_for_status()
@@ -369,6 +380,7 @@ def _fetch_chembl_herg_ki() -> Tuple[List[str], np.ndarray]:
 
     result = merged[['std_smiles', 'pchembl_value']].copy()
     result.columns = ['SMILES', 'pKi']
+    check_input_write(cached)
     result.to_csv(cached, index=False)
     print(f"    Cached {len(result)} compounds to {cached}")
 
@@ -394,14 +406,12 @@ def _load_polaris_adme(target_key: str):
 
     col_name, description = POLARIS_ADME_TARGETS[target_key]
 
-    cache_dir = Path(os.environ.get(
-        'KIRBY_CACHE_DIR', str(Path.home() / '.cache' / 'kirby')))
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    cached = cache_dir / 'polaris_adme_fang.csv'
+    cached = _input_csv('polaris_adme_fang.csv')
 
     if cached.exists():
         df = pd.read_csv(cached)
     else:
+        check_input_write(cached)
         import polaris as po
         print("  Downloading Polaris ADME-Fang dataset...")
         ds = po.load_dataset("biogen/adme-fang-v1")
@@ -411,6 +421,7 @@ def _load_polaris_adme(target_key: str):
             row = {col: table[col][i] for col in ds.columns}
             rows.append(row)
         df = pd.DataFrame(rows)
+        check_input_write(cached)
         df.to_csv(cached, index=False)
         print(f"  Cached {len(df)} rows to {cached}")
 

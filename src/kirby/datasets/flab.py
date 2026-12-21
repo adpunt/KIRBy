@@ -27,7 +27,7 @@ import numpy as np
 import pandas as pd
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
-from kirby.paths import data_dir
+from kirby.paths import check_input_write, data_dir
 
 _GITHUB_RAW = "https://raw.githubusercontent.com/Graylab/FLAb/main/data"
 
@@ -141,7 +141,7 @@ FLAB_DATASETS = {
 
 def _cache_dir() -> Path:
     """Get cache directory."""
-    return data_dir('flab')
+    return data_dir('flab', create=False)
 
 
 def _download_flab_csv(relative_path: str) -> pd.DataFrame:
@@ -156,12 +156,20 @@ def _download_flab_csv(relative_path: str) -> pd.DataFrame:
     if cached.exists():
         return pd.read_csv(cached)
 
+    is_zip = relative_path.endswith('.csv.zip')
+    output = cached.with_suffix('') if is_zip else cached
+    if is_zip and os.environ.get('KIRBY_PAPERS_RUN') and output.is_file():
+        return pd.read_csv(output)
+    if is_zip:
+        check_input_write(cached)
+    check_input_write(output)
+    cache.mkdir(parents=True, exist_ok=True)
     url = f"{_GITHUB_RAW}/{relative_path}"
     print(f"  Downloading FLAb: {relative_path}...")
 
-    is_zip = relative_path.endswith('.csv.zip')
     resp = requests.get(url, timeout=120)
     resp.raise_for_status()
+    check_input_write(output)
 
     if is_zip:
         with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
@@ -169,7 +177,7 @@ def _download_flab_csv(relative_path: str) -> pd.DataFrame:
             with zf.open(csv_name) as f:
                 df = pd.read_csv(f)
         # Cache the extracted CSV
-        df.to_csv(cached.with_suffix('').with_suffix('.csv') if is_zip else cached, index=False)
+        df.to_csv(output, index=False)
     else:
         cached.write_bytes(resp.content)
         df = pd.read_csv(cached)

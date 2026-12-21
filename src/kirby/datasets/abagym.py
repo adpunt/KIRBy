@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from kirby.datasets.pdb_utils import download_pdb, extract_chain_sequence, apply_mutation
-from kirby.paths import data_dir
+from kirby.paths import check_input_write, data_dir
 
 
 # The 5 antibody-side DMS experiments.
@@ -92,7 +92,7 @@ _THREE_TO_ONE = {
 
 def _cache_dir() -> Path:
     """Get cache directory."""
-    return data_dir('abagym')
+    return data_dir('abagym', create=not os.environ.get('KIRBY_PAPERS_RUN'))
 
 
 def _download_abagym_data() -> pd.DataFrame:
@@ -105,10 +105,14 @@ def _download_abagym_data() -> pd.DataFrame:
     if cached.exists():
         return pd.read_csv(cached)
 
+    check_input_write(cached)
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        cache.mkdir(parents=True, exist_ok=True)
     url = f"{_GITHUB_RAW}/AbAgym_data_non-redundant_interface.csv"
     print(f"  Downloading AbAgym interface data...")
     resp = requests.get(url, timeout=120)
     resp.raise_for_status()
+    check_input_write(cached)
     cached.write_bytes(resp.content)
     return pd.read_csv(cached)
 

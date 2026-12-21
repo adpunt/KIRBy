@@ -11,15 +11,14 @@ from pathlib import Path
 from typing import Dict, Optional
 
 import numpy as np
-from kirby.paths import data_dir
+from kirby.paths import check_input_write, data_dir
 
 
 def _pdb_cache_dir(cache_dir: Optional[Path] = None) -> Path:
     """Get PDB cache directory."""
     if cache_dir is not None:
-        cache_dir.mkdir(parents=True, exist_ok=True)
         return cache_dir
-    return data_dir('pdb')
+    return data_dir('pdb', create=False)
 
 
 def download_pdb(pdb_id: str, cache_dir: Optional[Path] = None) -> Path:
@@ -41,10 +40,13 @@ def download_pdb(pdb_id: str, cache_dir: Optional[Path] = None) -> Path:
     if local_path.exists():
         return local_path
 
+    check_input_write(local_path)
+    cache.mkdir(parents=True, exist_ok=True)
     url = f'https://files.rcsb.org/download/{pdb_id_lower}.pdb'
     print(f"  Downloading PDB {pdb_id} from RCSB...")
     resp = requests.get(url, timeout=60)
     resp.raise_for_status()
+    check_input_write(local_path)
     local_path.write_bytes(resp.content)
     return local_path
 
