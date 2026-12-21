@@ -89,6 +89,50 @@ def test_incomplete_pruning_record_cannot_prove_completion(tmp_path, field):
         audit.verify_search_scores(*args)
 
 
+def test_cached_winners_require_the_current_pruning_schedule(tmp_path, monkeypatch):
+    from experiments.papers import full_check, plan
+
+    _, (settings, name, *_) = _fold(tmp_path, winners=True)
+    args = tmp_path, settings, name, 0
+    source = pruned_winners.load(*args)
+    unit = plan.FULL_CHECK_UNIT.format(model=next(iter(source['models'])), fold=0)
+    expected = pruned_winners.bound_inputs(*args)
+    assert full_check.hold(tmp_path, settings, name, unit) is None
+
+    def no_scores(*args, **kwargs):
+        pytest.fail('A pruning settings check opened the score database')
+
+    monkeypatch.setattr(sqlite3, 'connect', no_scores)
+    engine = import_module('kirby.find_best_hybrid')
+    rule = engine.DEFAULT_PRUNING_SCHEDULE['axis_vote_rules']['rep_count']
+    # Change only a nested value. All saved files and the mode name stay unchanged.
+    with monkeypatch.context() as patch:
+        patch.setitem(rule, 'threshold', rule['threshold'] + 0.01)
+        with pytest.raises(ValueError, match='disagree with the pruning record'):
+            pruned_winners.bound_inputs(*args)
+        with pytest.raises(ValueError, match='disagree with the pruning record'):
+            pruned_winners.load(*args, verify=True)
+        assert 'pruning record' in full_check.hold(tmp_path, settings, name, unit)
+    assert pruned_winners.bound_inputs(*args) == expected
+    assert full_check.hold(tmp_path, settings, name, unit) is None
+
+
+@pytest.mark.parametrize('tier,field,value', [
+    ('general', 'search', 'another_fold'),
+    ('general_distance', 'vote_folds', [1, 0]),
+    ('general__obj-similarity', 'schedule', {'vote_folds': 2}),
+])
+def test_pruning_revisions_check_each_search_before_reuse(tmp_path, tier, field, value):
+    path, (_, name, *_) = _fold(tmp_path)
+    audit.pruning_revisions(path, name)
+    report = audit._pruning_path(path, tier, None)
+    info = json.loads(report.read_text())
+    info[field] = value
+    report.write_text(json.dumps(info))
+    with pytest.raises(ValueError, match='disagree with the pruning record'):
+        audit.pruning_revisions(path, name)
+
+
 @pytest.mark.parametrize('action', ['missing', 'changed', 'old', 'link'])
 def test_saved_budget_cannot_outlive_verified_pruning_files(tmp_path, action):
     path, (settings, name, *_) = _fold(tmp_path, winners=True)

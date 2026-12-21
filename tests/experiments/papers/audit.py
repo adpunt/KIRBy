@@ -9,6 +9,7 @@ import argparse
 import ast
 from collections import Counter, defaultdict
 from contextlib import closing
+from functools import lru_cache
 import json
 import math
 from pathlib import Path
@@ -140,6 +141,31 @@ def _pruning_path(path, tier, condition):
     return path.parent.parent / 'searches' / (stem + '.pruning.json')
 
 
+@lru_cache(maxsize=1024)
+def _read_pruning_record(report, revision):
+    """Cache only the saved values for this file revision."""
+    return json.loads(report.read_text())
+
+
+def _checked_pruning_record(report, title):
+    from kirby.find_best_hybrid import DEFAULT_PRUNING_SCHEDULE
+
+    if (report.parent.is_symlink() or report.is_symlink() or not report.is_file()
+            or report.stat().st_nlink != 1):
+        raise ValueError(f'Missing or linked {title} pruning record at {report}')
+    before = _stamp(report)
+    info = _read_pruning_record(report, before)
+    # The saved mode stays "calibrated" even when a nested vote rule changes.
+    # Compare the current schedule on every lookup, including cached winners.
+    if (not isinstance(info, dict)
+            or info.get('search') != report.name.removesuffix('.pruning.json')
+            or info.get('schedule') != DEFAULT_PRUNING_SCHEDULE
+            or info.get('vote_folds') != list(range(DEFAULT_PRUNING_SCHEDULE['vote_folds']))
+            or before != _stamp(report)):
+        raise ValueError(f'{title} search configurations disagree with the pruning record at {report}')
+    return before, info
+
+
 def pruning_revisions(path, name):
     """Keep a cheap record of each verified search when reading the winning budgets."""
     from experiments.papers import full_search_audit
@@ -147,21 +173,18 @@ def pruning_revisions(path, name):
 
     revisions = []
     condition = clean_tier(name).partition('__cond-')[2] or None
-    for tier, _ in full_search_audit._searches(name, grids=(None, None)):
+    searches = full_search_audit._searches(name, grids=(None, None))
+    for (tier, _), (title, _, _) in searches.items():
         report = _pruning_path(path, tier, condition)
-        if (report.parent.is_symlink() or report.is_symlink() or not report.is_file()
-                or report.stat().st_nlink != 1):
-            raise ValueError(f'Missing or linked pruning record at {report}')
-        revisions.append((report.name, *_stamp(report)[1:]))
+        revision, _ = _checked_pruning_record(report, title)
+        revisions.append((report.name, *revision[1:]))
     return tuple(revisions)
 
 
 def _check_pruned_search(db, path, name, saved, title, tier, objective, metric):
     """Check every surviving configuration without opening any saved models."""
     from experiments.papers import full_search_audit as full, saved_search
-    from kirby.find_best_hybrid import (
-        DEFAULT_PRUNING_SCHEDULE, _pruned_keys_sha256, _rep_pool_key,
-    )
+    from kirby.find_best_hybrid import _pruned_keys_sha256, _rep_pool_key
     from kirby.result_cache import KEY_COLS, canon
 
     grid = saved['distance' if title == 'kNN' else 'general']
@@ -207,16 +230,8 @@ def _check_pruned_search(db, path, name, saved, title, tier, objective, metric):
     # The writer records the requested set before consuming any cached
     # scores, including on resume and when no settings were dropped.
     report = _pruning_path(path, tier, saved['condition'])
-    stem = report.name.removesuffix('.pruning.json')
-    if (report.parent.is_symlink() or report.is_symlink() or not report.is_file()
-            or report.stat().st_nlink != 1):
-        raise ValueError(f'Missing or linked {title} pruning record at {report}')
-    before = _stamp(report)
-    info = json.loads(report.read_text())
-    if (not isinstance(info, dict) or info.get('search') != stem
-            or info.get('schedule') != DEFAULT_PRUNING_SCHEDULE
-            or info.get('vote_folds') != list(range(DEFAULT_PRUNING_SCHEDULE['vote_folds']))
-            or info.get('configs_before') != len(allowed)
+    before, info = _checked_pruning_record(report, title)
+    if (info.get('configs_before') != len(allowed)
             or info.get('configs_after') != len(seen)
             or info.get('survivors_sha256') != _pruned_keys_sha256(seen)
             or before != _stamp(report)):

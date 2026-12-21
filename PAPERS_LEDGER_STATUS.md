@@ -9,6 +9,17 @@ The classifier report found 0 saved folds and no scores in the documented locati
 The default LogD log was absent from the submission folder.
 Production waits for the server checks.
 
+### Saved budgets and pruning settings
+
+The search audit checked the current pruning rules.
+The full comparison previously checked the pruning file records without comparing the current rules.
+The [winner check](tests/experiments/papers/audit.py) now checks the search name, full schedule and ordered voting folds before reading a saved budget.
+The [local test](tests/test_papers_pruned_coverage.py) changed a pruning threshold after the first read.
+The second read stopped before opening the score database.
+The local checks passed 143 tests and the shared checkout passed 161 checks.
+The synthetic budget tests produced 31 warnings for 4 groups and 5 requested folds.
+The pruning rules and the reduced search remain unchanged.
+
 ### Sample order before the first build
 
 The [first checks](#short-checks-on-an-allocated-node) with `--record` now hold each prediction task while checking sample order.
