@@ -228,34 +228,6 @@ def _check_meta(data, settings, count, lower):
     _score(pair)
 
 
-def _check_c02(data, ds, models):
-    if data.get('models_dropped'):
-        raise ValueError('Missing c02 models')
-    for fold in data['per_fold']:
-        for model in models:
-            scores = (fold.get('standard_selection') or {}).get(model) or {}
-            if not scores.get('base') or not scores.get('hybrids'):
-                raise ValueError(f'Missing c02 comparison for {model}')
-            for item in scores['base'] + scores['hybrids']:
-                _score(item)
-                if ds in CHEMBL:
-                    _score(item, 'mae')
-                if ds in TZ:
-                    counts = item.get('by_mutation_count') or {}
-                    if not counts or sum(x.get('n_samples', 0) for x in counts.values()) != fold.get('n_val'):
-                        raise ValueError('Incomplete trastuzumab mutation counts')
-                    for bucket in counts.values():
-                        if bucket.get('n_samples', 0) <= 0:
-                            raise ValueError('Empty trastuzumab mutation count')
-                        if bucket.get('heldout_score') is not None or not bucket.get('reason'):
-                            _score(bucket)
-            budget = scores['hybrids'][0].get('budget')
-            pca = fold.get('pca') or {}
-            if budget not in data.get('budgets', []):
-                raise ValueError('Missing c02 hybrid budget')
-            _score((pca.get(str(budget)) or pca.get(budget) or {}).get(model))
-
-
 def _check_c04(data, ds, count, settings):
     from experiments.complexity.complexity_helpers import DATASET_REPS
     from experiments.decided_grid import decided_search, fast_space_lists, full_space_lists
@@ -448,7 +420,8 @@ def _validate_vector(data, ds, key, settings, count):
     if not models or sorted(actual) != sorted(models):
         raise ValueError(f'Wrong {key} models for {ds}')
     if key == 'c02':
-        _check_c02(data, ds, models)
+        from experiments.papers.view_results import validate_c02
+        validate_c02(data, ds, count, models)
     elif key == 'c11':
         _check_c11(data, models, count)
     elif key == 'c16':
@@ -459,7 +432,7 @@ def _validate_vector(data, ds, key, settings, count):
         _check_s03(data, models)
 
 
-def validate(data, ds, key, settings):
+def validate(data, ds, key, settings, *, complexity_dir=None):
     count = settings.get('n_outer_folds') or 5
     if data.get('result_status') not in (None, 'skipped', 'ok'):
         raise ValueError(f'Incomplete {key} result for {ds}')
@@ -502,20 +475,26 @@ def validate(data, ds, key, settings):
             validate_summary(data, key)
         except (KeyError, AttributeError, TypeError, IndexError) as exc:
             raise ValueError(f'Incomplete {key} fits for {ds} ({exc})') from exc
+    if key in ('c01', 'c02', 'c09', 'c18'):
+        if (data.get('skipped') or data.get('result_status') == 'skipped' or data.get('error')
+                or data.get('has_computed_results') is False):
+            raise ValueError(f'Expected a complete {key} comparison for {ds}')
+        if key == 'c01':
+            from experiments.papers.view_results import validate_c01
+            return validate_c01(data, ds, count)
+        if key == 'c09':
+            from experiments.papers.formal_results import validate as formal
+            return formal(data, ds, count, complexity_dir)
+        if key == 'c18':
+            from experiments.papers.diversity_results import validate as diversity
+            return diversity(data, ds, count)
     if data.get('skipped') or data.get('result_status') == 'skipped':
         if data.get('result_status') == 'ok':
             raise ValueError(f'Contradictory status for {key}')
         return
     if key in ('c02', 'c04', 'c11', 'c16', 'c21', 's03') or key.startswith('meta_f'):
         return _validate_vector(data, ds, key, settings, count)
-    if key == 'c01':
-        info = data['_meta']
-        if not info['models_fitted'] or not info['representations']:
-            raise ValueError('Missing c01 models or views')
-        for view in info['representations']:
-            for model in info['models_fitted']:
-                check_folds(data[view]['baselines'][model]['per_fold'], count)
-    if key in (SCAFFOLD, 'c08', 'c09', 'c17', 'c18', 'c19', 'c22', 'c24'):
+    if key in (SCAFFOLD, 'c08', 'c17', 'c19', 'c22', 'c24'):
         records = data.get('per_fold') or []
         check_folds(records, count)
         if key == SCAFFOLD and any(r.get('dataset') != ds or r.get('search_failures')

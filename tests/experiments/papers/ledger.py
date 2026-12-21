@@ -603,6 +603,15 @@ class PapersLedger(L_mod.Ledger):
                 if s['name'] in P.STEP_SEARCH and not self.searches_ready(row, s['name']):
                     continue
                 units = _Base.runnable_units(self, row, s)
+                if units and s['name'] == 'reps' and row['kind'] == 'dataset':
+                    # A broken link or an unverifiable older view cannot be
+                    # claimed by either device. Keep the unit for repair
+                    # without blocking all other tasks behind an unusable build.
+                    from experiments.papers.resources import check_view_files
+                    try:
+                        check_view_files(self.settings(reload=False), row['dataset'])
+                    except (OSError, ValueError):
+                        continue
                 if any(not self.unit_hold_reason(row, s, k) for k in units):
                     return True
         return False
@@ -1073,7 +1082,7 @@ class PapersLedger(L_mod.Ledger):
                 raise ValueError(why)
             full_check.validate(self.root, settings, name, key, data)
         elif step == 'paper2':
-            paper2.validate(data, name, key, settings)
+            paper2.validate(data, name, key, settings, complexity_dir=self.root / 'complexity')
         elif step == P.PRETRAINING_STEP:
             from experiments.papers import pretraining_ready
             from experiments.papers.pretraining_files import ledger_settings

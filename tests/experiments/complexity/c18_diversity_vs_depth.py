@@ -72,7 +72,7 @@ from kirby.find_best_hybrid import (
 # 0/1 features are never scaled, continuous ones are standardised (Adelaide,
 # 2026-10-05; handoff 2.3 item 17). Replaces this file's StandardScaler.
 from kirby.scaling import FeatureScaler
-from experiments.papers import fit_coverage
+from experiments.papers import diversity_results, fit_coverage
 from experiments.papers.model_limits import training_size
 from experiments._shared import (
     load_data, get_config, create_experiment_parser,
@@ -799,9 +799,16 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         kept = [b for b in budgets if b in set(asked)]
         if kept:
             budgets = kept
-    total_dim = sum(int(np.asarray(reps[r]).shape[1]) for r in general_names)
-    too_wide = sorted(b for b in budgets if b > total_dim)
-    budgets = sorted({b for b in budgets if b <= total_dim} or {min(budgets)})
+    widths = {r: int(np.asarray(X).shape[1]) for r, X in reps.items()}
+    total_dim = sum(widths[r] for r in general_names)
+    budgets, too_wide = diversity_results.budgets_at_width(budgets, total_dim)
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    if papers:
+        from experiments._shared import FULL_BUDGETS
+        if (models_without_factory or not general_names
+                or general_names != list(DATASET_REPS[dataset_name]['general'])
+                or (budgets, too_wide) != diversity_results.budgets_at_width(FULL_BUDGETS, total_dim)):
+            raise ValueError(f'Incomplete c18 models, general views or budgets for {dataset_name}')
     if too_wide:
         print(f"  budgets above the {total_dim} features of the general "
               f"representations left out: {too_wide}")
@@ -821,7 +828,20 @@ def run(data, config, output_dir, dataset_name, **kwargs):
 
     per_fold = []
     for k, (tr, va) in enumerate(folds):
-        rec = fit_coverage.saved_fold(ck, 'c18', k, len(tr), fit_fields, budgets)
+        checks = (k, models, budgets, general_names, widths, metric_name, bool(lower_is_better))
+        rec = None
+        if ck.done(fold=k):
+            if papers:
+                try:
+                    saved = ck.get(fold=k)
+                    diversity_results.validate_fold(saved, *checks)
+                    if saved['n_train'] != len(tr) or saved['n_val'] != len(va):
+                        raise ValueError('different training or held-out sample count')
+                    rec = saved
+                except (ValueError, KeyError, TypeError, IndexError, AttributeError, OverflowError) as exc:
+                    print(f'  c18 fold {k}: repeating incomplete fits ({exc})')
+            else:
+                rec = ck.get(fold=k)
         if rec is not None:
             print(f"  fold {k}: finished in an earlier attempt, read back")
         else:
@@ -834,8 +854,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                 general_names=general_names, metric_name=metric_name,
                 metric_fn=metric_fn, lower_is_better=lower_is_better,
                 task_type=task_type, decided_imp_methods=decided_imp_methods)
-            if fit_fields:
-                fit_coverage.validate_fold('c18', rec, models, budgets)
+            if papers:
+                diversity_results.validate_fold(rec, *checks)
             # A fold whose search failed for a model is in the result file but
             # not stored, so the next attempt searches it again.
             if not rec.get('search_failed'):

@@ -1190,7 +1190,8 @@ def run_all(dataset_name: str, output_dir: str,
                             'n_outer_folds': config['n_splits'],
                             'paper2': {'c16_sweeps': json.loads(os.environ.get('KIRBY_C16_SWEEPS', '{}')),
                                        'c21_admission': {dataset_name: os.environ.get(
-                                           'KIRBY_C21_STRATEGIES', '').split(',')}}})
+                                           'KIRBY_C21_STRATEGIES', '').split(',')}}},
+                                 complexity_dir=output_dir)
                     except (ValueError, TypeError, KeyError, IndexError) as exc:
                         _stale = f'Paper 2 result incomplete ({exc})'
             except (ValueError, OSError) as _e:

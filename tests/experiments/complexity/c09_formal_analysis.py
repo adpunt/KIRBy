@@ -1226,6 +1226,15 @@ def run(data, config, output_dir, dataset_name, sub_analyses=None,
             'c02 result file absent or unreadable, so the ANOVA over its grid '
             'was not computed. This is not "no variance explained".')
 
+    papers = os.environ.get('KIRBY_PAPER2_TASK') == dataset_name and not sub_analyses
+    if papers:
+        from experiments._shared import input_fingerprint
+        from experiments.papers import formal_results
+
+        formal_results.check_grid(exp2_results, dataset_name, n_requested, input_fingerprint(data, config))
+        if not exp6_results:
+            raise ValueError(f'c09 needs the c06 report for {dataset_name}')
+
     if 'anova' in all_subs and exp2_results:
         results['anova'] = _run_anova_decomposition(
             exp2_results, metric_name=metric_name)
@@ -1249,6 +1258,11 @@ def run(data, config, output_dir, dataset_name, sub_analyses=None,
     if not fold_subs:
         return results
 
+    if papers:
+        if models_dropped or 'bias_variance' not in fold_subs:
+            raise ValueError('c09 needs its own training and held-out fits for every model')
+        widths = {name: int(reps[name].shape[1]) for name in full_names}
+
     n_outer = len(folds)
     print(f"  models {models}; budgets {budgets} features; {len(reps)} "
           f"representations; {n_outer} outer fold(s) (asked {n_requested}); "
@@ -1265,6 +1279,15 @@ def run(data, config, output_dir, dataset_name, sub_analyses=None,
     per_fold = []
     for k, (tr, va) in enumerate(folds):
         rec = fit_coverage.saved_fold(ck, 'c09', k, len(tr), fit_fields, budgets)
+        if papers:
+            checks = (dataset_name, models, budgets, metric_name, bool(lower_is_better),
+                      widths, k, len(tr), len(va))
+            if rec is not None:
+                try:
+                    formal_results.validate_fold(rec, *checks)
+                except ValueError as exc:
+                    print(f'  c09 fold {k}: repeating incomplete measurements ({exc})')
+                    rec = None
         if rec is not None:
             print(f"  fold {k}: finished in an earlier attempt, read back")
         else:
@@ -1277,6 +1300,8 @@ def run(data, config, output_dir, dataset_name, sub_analyses=None,
                 metric=metric, full_names=full_names, do=fold_subs)
             if fit_fields:
                 fit_coverage.validate_fold('c09', rec, models, budgets)
+            if papers:
+                formal_results.validate_fold(convert_numpy(rec), *checks)
             if 'error_search' not in rec:
                 ck.put(convert_numpy(rec), fold=k)
         per_fold.append(rec)

@@ -1,0 +1,216 @@
+"""Check the single views and held-out PCA scores used in Paper 2."""
+
+import math
+
+from experiments.papers import fit_coverage, paper2
+
+
+def _views(dataset):
+    from experiments.complexity.complexity_helpers import DATASET_REPS
+
+    # The worker registers an alias for the list of names only. The audit
+    # reads the same names without registering a new dataset in this process.
+    name = 'herg_ki' if dataset == 'herg_ic50' else dataset
+    return sorted(DATASET_REPS[name]['general'])
+
+
+def _positive(value):
+    return type(value) is int and value > 0
+
+
+def _check_folds(data, sizes):
+    """Every V sample is held out once. One split is a standalone holdout."""
+    total = sum(sizes)
+    saved = (data.get('input_fingerprint') or {}).get('n_samples')
+    if (not all(_positive(n) for n in sizes)
+            or (len(sizes) > 1 and saved is not None and saved != total)):
+        raise ValueError('Inconsistent held-out sample counts')
+    return total if len(sizes) > 1 else saved
+
+
+def _metric(record, expected):
+    return (record['metric'] == expected.metric
+            and record['lower_is_better'] is expected.lower_is_better)
+
+
+def validate_c01(data, dataset, count):
+    import numpy as np
+
+    from experiments import dataset_policy  # noqa: F401
+    from experiments.complexity import c01_rep_characterization as writer
+    from experiments.decided_grid import decided_models
+    from kirby.registry import require
+
+    info = require(dataset)
+    models = sorted(decided_models(dataset))
+    try:
+        meta = data['_meta']
+        views = _views(dataset)
+        split = meta['outer_split']
+        sizes = split['held_out_rows_per_fold']
+        widths = data['_rep_dims']['per_rep']
+        if (not views or not models or meta['result_version'] != writer.RESULT_VERSION
+                or meta['task_type'] != info.task_type or not _metric(meta, info)
+                or meta['fit_scope'] != 'fold_train_rows' or meta['selection_scope'] != 'no_selection'
+                or split['splitter'] != 'nested_cv_outer_folds' or split['seed'] != writer.OUTER_SEED
+                or split['n_folds_requested'] != count or split['n_folds_used'] != count
+                or len(sizes) != count or sorted(meta['representations']) != views
+                or meta['representations_missing'] or meta['models_skipped']
+                or sorted(meta['models_decided']) != models or sorted(meta['models_fitted']) != models):
+            raise ValueError(f'Wrong c01 views, models, metric or split for {dataset}')
+        total = _check_folds(data, sizes)
+        for view in views:
+            width = widths[view]
+            fitted = data[view]['baselines']
+            if not _positive(width) or sorted(fitted) != models or data[view].get('error'):
+                raise ValueError(f'Incomplete c01 baselines for {dataset} {view}')
+            for model, result in fitted.items():
+                rows = result['per_fold']
+                paper2.check_folds(rows, count)
+                scores = [paper2._score(row, 'held_out_score') for row in rows]
+                if (not _metric(result, info) or result['n_features_offered'] != width
+                        or result['n_features_fitted_per_fold'] != [width] * count
+                        or result['fold_scores'] != scores
+                        or paper2._score(result, 'score_mean') != float(np.mean(scores))
+                        or (count > 1 and paper2._score(result, 'score_std') != float(np.std(scores)))
+                        or (count == 1 and result['score_std'] is not None)
+                        or any(row['n_features_fitted'] != width or row['n_held_out'] != size
+                               or not _positive(row['n_train'])
+                               or (total is not None and row['n_train'] + size != total)
+                               for row, size in zip(rows, sizes))):
+                    raise ValueError(f'Inconsistent c01 scores for {dataset} {view} {model}')
+    except (KeyError, IndexError, AttributeError, TypeError) as exc:
+        raise ValueError(f'Incomplete c01 result for {dataset} ({exc})') from exc
+
+
+def _task_scores(item, dataset, n_val):
+    if dataset in paper2.CHEMBL:
+        paper2._score(item, 'mae')
+    if dataset in paper2.TZ:
+        counts = item['by_mutation_count']
+        if (not counts or any(not _positive(group['n_samples']) for group in counts.values())
+                or sum(group['n_samples'] for group in counts.values()) != n_val):
+            raise ValueError('Incomplete trastuzumab mutation counts')
+        for group in counts.values():
+            if group.get('error') or group['heldout_score'] is not None or not group.get('reason'):
+                paper2._score(group)
+
+
+def _training_scores(record, dataset, models, budgets):
+    from experiments.complexity.c02_complexity_grid import CONFIGURATION_FIELDS
+    from kirby.registry import require
+
+    better = min if require(dataset).lower_is_better else max
+    best = {}
+    for result in record['configs']:
+        # The writer needs these fields when combining checkpoints. A missing
+        # field must be repaired at fold level before the summary is built.
+        if (not all(key in result for key in CONFIGURATION_FIELDS)
+                or 'n_features' not in result or result.get('error')):
+            raise ValueError(f'Incomplete c02 configuration for {dataset} fold {record["fold"]}')
+        # Only evaluated configurations contribute. Pruning can leave
+        # different configurations on different outer folds.
+        pair = result['model'], result['budget']
+        if pair[0] not in models or pair[1] not in budgets:
+            raise ValueError(f'Unexpected c02 configuration for {dataset}: {pair}')
+        score = result['score_mean']
+        if type(score) in (int, float) and math.isfinite(score):
+            best[pair] = better(best.get(pair, score), score)
+    if len(best) != len(models) * len(budgets):
+        raise ValueError(f'Missing c02 training scores for {dataset} fold {record["fold"]}')
+    return best
+
+
+def validate_c02_fold(record, dataset, index, count, n_train, n_val, models, widths, *, saved=False):
+    """Use the same requirements for a checkpoint, a new fit and the final report."""
+    from experiments import _shared
+    from experiments.complexity.c02_complexity_grid import SEED
+    from kirby.find_best_hybrid import nested_cv_cache_namespace
+
+    budgets = _shared.FULL_BUDGETS
+    fit_coverage.validate_fold('c02', record, models, budgets)
+    try:
+        if (record['fold'] != index or record['n_train'] != n_train or record['n_val'] != n_val
+                or not _positive(n_val) or record['selection_scope'] != 'fold_train_rows'
+                or record['cache_namespace'] != nested_cv_cache_namespace(index, count, SEED)
+                or not widths or any(not _positive(w) for w in widths.values())):
+            raise ValueError(f'Different c02 fold or views for {dataset} fold {index}')
+        width = sum(widths.values())
+        best = _training_scores(record, dataset, models, budgets)
+        for budget in budgets:
+            key = str(budget) if saved else budget
+            expected = min(budget, width, n_train - 1)
+            for model in models:
+                pca = record['pca'][key][model]
+                if not _positive(pca['n_components']) or pca['n_components'] != expected:
+                    raise ValueError(f'Wrong PCA width for {dataset} fold {index} {model} at {budget} features')
+                if paper2._score(record['heatmap'][model][key], 'score') != best[model, budget]:
+                    raise ValueError(f'Inconsistent c02 training score for {dataset} {model} at {budget} features')
+        for model in models:
+            selected = record['standard_selection'][model]
+            base, hybrids = selected['base'], selected['hybrids']
+            if (len(base) > _shared.STANDARD_N_BASE
+                    or (len(base) < _shared.STANDARD_N_BASE and not selected['base_shortfall'])
+                    or len({item['rep'] for item in base}) != len(base)
+                    or len(hybrids) > _shared.STANDARD_N_HYBRIDS
+                    or (len(hybrids) < _shared.STANDARD_N_HYBRIDS
+                        and not selected['hybrids_skipped_identical_features'])):
+                raise ValueError(f'Incomplete c02 selection for {dataset} fold {index} {model}')
+            for i, item in enumerate(base, 1):
+                if item['slot'] != f'base{i}' or item['n_features'] != widths[item['rep']]:
+                    raise ValueError(f'Wrong c02 base view for {dataset} fold {index} {model}')
+            for i, item in enumerate(hybrids, 1):
+                if (item['slot'] != f'hybrid{i}' or item['budget'] not in budgets
+                        or not _positive(item['n_features_built']) or item['aug_condition'] != 'none'):
+                    raise ValueError(f'Wrong c02 hybrid for {dataset} fold {index} {model}')
+            for item in base + hybrids:
+                paper2._score(item, 'train_score')
+                _task_scores(item, dataset, n_val)
+    except (KeyError, IndexError, AttributeError, TypeError) as exc:
+        raise ValueError(f'Incomplete c02 fold {index} for {dataset} ({exc})') from exc
+
+
+def validate_c02(data, dataset, count, models):
+    import numpy as np
+
+    from experiments import _shared
+    from experiments.complexity.c02_complexity_grid import RESULT_FORMAT, _configuration_means
+
+    try:
+        views = _views(dataset)
+        if (data['result_format'] != RESULT_FORMAT or data['models_dropped']
+                or data['selection_scope'] != 'fold_train_rows'
+                or data['budgets'] != _shared.FULL_BUDGETS or data['pca_representations'] != views
+                or any(data[key] != count for key in ('n_outer_folds', 'n_outer_folds_asked',
+                                                       'n_outer_folds_scored'))):
+            raise ValueError(f'Wrong c02 views, models, budgets or split for {dataset}')
+        widths = {name: data['rep_dims'][name] for name in views}
+        folds = data['per_fold']
+        total = _check_folds(data, [f['n_val'] for f in folds])
+        for index, fold in enumerate(folds):
+            n_train = total - fold['n_val'] if total is not None else fold['n_train']
+            validate_c02_fold(fold, dataset, index, count, n_train, fold['n_val'],
+                              models, widths, saved=True)
+        # c09 reads these means independently of c02's per-fold scores.
+        expected = _configuration_means(folds)
+        if len(expected) != len(data['configs']):
+            raise ValueError(f'Missing c02 configurations for {dataset}')
+        for original, stored in zip(expected, data['configs']):
+            if not original['fold_scores'] and math.isnan(stored['score_mean']):
+                # The writer uses NaN for a configuration without a score.
+                # Compare the other fields without mutating the saved record.
+                original = dict(original, score_mean=None)
+                stored = dict(stored, score_mean=None)
+            if original != stored:
+                raise ValueError(f'Inconsistent c02 scores supplied to c09 for {dataset}')
+        for key in map(str, _shared.FULL_BUDGETS):
+            for model in models:
+                entries = [fold['pca'][key][model] for fold in folds]
+                scores = [item['heldout_score'] for item in entries]
+                components = [item['n_components'] for item in entries]
+                if (data['pca_baseline_fold_scores'][key][model] != scores
+                        or data['pca_baseline_widths'][key][model] != components
+                        or data['pca_baselines'][key][model] != float(np.mean(scores))):
+                    raise ValueError(f'Inconsistent c02 PCA scores for {dataset} {model} at {key} features')
+    except (KeyError, IndexError, AttributeError, TypeError) as exc:
+        raise ValueError(f'Incomplete c02 result for {dataset} ({exc})') from exc

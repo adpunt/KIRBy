@@ -423,6 +423,41 @@ def _run_fold(k, tr, va, *, reps, labels, groups, augs, dataset_name,
     return _plain(rec)
 
 
+CONFIGURATION_FIELDS = ('model', 'allocation', 'importance', 'budget', 'internal_evaluator',
+                        'rep_count', 'rep_subset', 'step_size')
+
+
+def _configuration_means(ok):
+    # configs: one entry per configuration (as c09 reads it), its score the
+    # mean over outer folds of each fold's training-row score;
+    # 'fold_scores' are those per-outer-fold training-row scores.
+    agg = {}
+    for r in ok:
+        for c in r.get('configs', []):
+            key = tuple(c[field] for field in CONFIGURATION_FIELDS)
+            a = agg.setdefault(key, {
+                'model': c['model'], 'allocation': c['allocation'],
+                'importance': c['importance'], 'budget': c['budget'],
+                'internal_evaluator': c['internal_evaluator'],
+                'rep_count': c['rep_count'], 'rep_subset': c['rep_subset'],
+                'step_size': c['step_size'], 'fold_scores': [],
+                'outer_folds': [], '_nf': []})
+            if c['score_mean'] is not None and np.isfinite(c['score_mean']):
+                a['fold_scores'].append(float(c['score_mean']))
+                a['outer_folds'].append(r['fold'])
+            if c['n_features'] is not None:
+                a['_nf'].append(float(c['n_features']))
+    configs = []
+    for a in agg.values():
+        fs = a['fold_scores']
+        a['score_mean'] = float(np.mean(fs)) if fs else float('nan')
+        a['score_std'] = float(np.std(fs)) if len(fs) > 1 else None
+        a['n_features'] = float(np.mean(a['_nf'])) if a['_nf'] else None
+        del a['_nf']
+        configs.append(a)
+    return configs
+
+
 def run(data, config, output_dir, dataset_name, **kwargs):
     """Model x budget complexity grid, per outer fold."""
     print("\n" + "=" * 70)
@@ -474,6 +509,15 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         print(f"  representations outside DATASET_REPS['{dataset_name}']"
               f"['general'] left out of the base ranking and PCA: {extra}")
     pca_names = sorted(r for r in reps if r in general_names)
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    if papers:
+        from experiments._shared import FULL_BUDGETS
+        from experiments.papers.view_results import validate_c02_fold
+
+        if (models_dropped or not models or budgets != FULL_BUDGETS
+                or not pca_names or pca_names != sorted(general_names)):
+            raise ValueError(f'c02 needs all models, general views and budgets for {dataset_name}')
+        widths = {r: int(np.asarray(reps[r]).shape[1]) for r in pca_names}
     X_concat = np.hstack([np.asarray(reps[r], dtype=np.float32)
                           for r in pca_names])
     X_concat = np.nan_to_num(np.clip(X_concat, -1e10, 1e10), nan=0.0)
@@ -517,6 +561,12 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     per_fold = []
     for k, (tr, va) in enumerate(folds):
         rec = fit_coverage.saved_fold(ck, 'c02', k, len(tr), fit_fields, budgets)
+        if papers and rec is not None:
+            try:
+                validate_c02_fold(rec, dataset_name, k, n_outer, len(tr), len(va), models, widths)
+            except ValueError as exc:
+                print(f'  c02 fold {k}: repeating incomplete scores ({exc})')
+                rec = None
         if rec is not None:
             print(f"  fold {k}: finished in an earlier attempt, read back")
         else:
@@ -531,8 +581,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                 task_type=task_type, X_concat=X_concat, aug_tiers=aug_tiers,
                 dist_factories=dist_factories,
                 mutations=mutations[va] if mutations is not None else None)
-            if fit_fields:
-                fit_coverage.validate_fold('c02', rec, models, budgets)
+            if papers:
+                validate_c02_fold(rec, dataset_name, k, n_outer, len(tr), len(va), models, widths)
             if ('error_search' not in rec and not rec['search_failed_models']
                     and all(block and block['base'] and block['hybrids']
                             and all(entry.get('heldout_score') is not None for entry in
@@ -544,35 +594,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     ok = [r for r in per_fold if 'error_search' not in r]
 
     # --- Summaries over outer folds ----------------------------------------
-    # configs: one entry per configuration (as c09 reads it), its score the
-    # mean over outer folds of each fold's training-row score;
-    # 'fold_scores' are those per-outer-fold training-row scores.
-    agg = {}
-    for r in ok:
-        for c in r.get('configs', []):
-            key = (c['model'], c['allocation'], c['importance'], c['budget'],
-                   c['internal_evaluator'], c['rep_count'], c['rep_subset'],
-                   c['step_size'])
-            a = agg.setdefault(key, {
-                'model': c['model'], 'allocation': c['allocation'],
-                'importance': c['importance'], 'budget': c['budget'],
-                'internal_evaluator': c['internal_evaluator'],
-                'rep_count': c['rep_count'], 'rep_subset': c['rep_subset'],
-                'step_size': c['step_size'], 'fold_scores': [],
-                'outer_folds': [], '_nf': []})
-            if c['score_mean'] is not None and np.isfinite(c['score_mean']):
-                a['fold_scores'].append(float(c['score_mean']))
-                a['outer_folds'].append(r['fold'])
-            if c['n_features'] is not None:
-                a['_nf'].append(float(c['n_features']))
-    configs = []
-    for a in agg.values():
-        fs = a['fold_scores']
-        a['score_mean'] = float(np.mean(fs)) if fs else float('nan')
-        a['score_std'] = float(np.std(fs)) if len(fs) > 1 else None
-        a['n_features'] = float(np.mean(a['_nf'])) if a['_nf'] else None
-        del a['_nf']
-        configs.append(a)
+    configs = _configuration_means(ok)
 
     best_by_model = {}
     for m in models:

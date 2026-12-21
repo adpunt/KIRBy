@@ -465,6 +465,15 @@ def test_damaged_view_stops_only_its_build_before_submission_and_on_allocation(
     assert current.path.read_bytes() == before
     current.load()
     assert current.stage_of(current.row(task), 'reps')['units']['reps']['attempts'] == 0
+    # Caco-2 is still eligible. Once Caco-2 is finished, the remaining
+    # invalid request must not keep unrelated work waiting at the back.
+    assert current.front_of_queue_left()
+    other = current.stage_of(current.row('caco2'), 'reps')
+    other['status'] = 'done'
+    other['units']['reps']['status'] = 'ok'
+    assert not current.front_of_queue_left()
+    assert not current.checkpoint_ready()
+    assert current.path.read_bytes() == before
 
 
 def test_linked_structure_requiring_a_rebuild_checks_numbering_before_the_attempt(

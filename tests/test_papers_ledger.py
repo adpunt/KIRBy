@@ -39,8 +39,13 @@ def env(tmp_path, monkeypatch):
 
 
 def make(env, names=DS):
+    from experiments.papers.representation_cache import link_verified
+
     root = env / 'run'
     cache = root / 'cache'
+    # Both init and worker-smoke establish private view folders before
+    # linking other shared files. A symlink to the whole folder is unsafe.
+    link_verified(cache, env / 'thesis_cache', names)
     PL.prepare_cache(cache, env / 'thesis_cache')
     L = PL.PapersLedger(root)
     L.init(P.build_rows(names), PL.default_settings(cache, env / 'thesis_cache'))
@@ -120,8 +125,8 @@ def test_paper2_only_dataset_has_no_paper3(env):
 
 
 def test_cache_links_reps_and_leaves_searches_empty(env):
-    make(env)
     cache = env / 'run' / 'cache'
+    PL.prepare_cache(cache, env / 'thesis_cache')
     assert (cache / 'rep_cache').is_symlink() and (cache / 'QM9').is_symlink()
     assert not (cache / 'result_db').exists() and not (cache / 'baselines').exists()
     assert not (cache / 'tcga').exists() and not (cache / 'pdv_stale_20260918').exists()
@@ -417,19 +422,16 @@ def test_opening_paper2_runs_the_others_and_holds_it_until_named(env, monkeypatc
     assert 'Cannot verify c02' in L.unit_hold_reason(r, s, 'meta_f0')
     from test_paper2_vector import c02
     check = c02('herg_ki')
+    del check['per_fold'][0]['n_train']
     path.write_text(json.dumps(check))
-    assert 'sample count' in L.unit_hold_reason(r, s, 'meta_f0')
-    for fold in check['per_fold']:
-        fold.update(n_train=1000, n_val=250)
-    check['per_fold'][0].update(n_train=1001, n_val=249)
-    check['per_fold'][1].update(n_train=999, n_val=251)
+    assert 'Cannot verify c02' in L.unit_hold_reason(r, s, 'meta_f0')
+    check = c02('herg_ki', [249, 251, 250, 250, 250])
     path.write_text(json.dumps(check))
     assert 'gp accepts at most 1000 training samples' in L.unit_hold_reason(r, s, 'meta_f0')
     assert 'meta_f0' not in L.runnable_units(r, s)
     assert 'meta_f1' in L.runnable_units(r, s)
     assert 'meta_f2' in L.runnable_units(r, s)
-    for fold in check['per_fold']:
-        fold.update(n_train=1000, n_val=250)
+    check = c02('herg_ki', [250] * 5)
     path.write_text(json.dumps(check))
     assert L.unit_hold_reason(r, s, 'meta_f0') is None
     assert 'meta_f0' in L.runnable_units(r, s)

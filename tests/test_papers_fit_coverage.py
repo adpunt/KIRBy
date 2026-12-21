@@ -113,28 +113,30 @@ def _summary(key):
                 metric_name='rmse', lower_is_better=True)
     sizes = [9606, 9606, 9606, 9607, 9607]
     if key == 'c01':
-        data['_meta'] = dict(models_fitted=list(MODELS), models_decided=list(MODELS),
-                             models_skipped=[], representations=['left', 'right'],
-                             representations_missing=[])
-        for name in data['_meta']['representations']:
-            data[name] = {'baselines': {
-                model: dict(per_fold=[dict(fold=k, n_train=n, held_out_score=0.76)
-                                      for k, n in enumerate(sizes)]) for model in MODELS}}
-    else:
-        data.update(models=list(MODELS), per_fold=[])
+        from test_papers_view_results import single_views
+        return single_views(TASK, [12008 - size for size in sizes])
+    if key == 'c02':
+        from test_paper2_vector import c02
+        return c02(TASK, [12008 - size for size in sizes])
+    if key == 'c09':
+        from test_papers_formal_results import formal_summary
+        return formal_summary()
+    if key == 'c18':
+        from test_papers_diversity_results import diversity_summary
+        return diversity_summary()
+    data.update(models=list(MODELS), per_fold=[])
+    if key in RUNNERS:
+        data.update(fitted_models=list(MODELS), model_training_size=max(sizes))
+    if key == 'c17':
+        data['budgets'] = [250]
+    if key == 'c08':
+        data.update(budget_list=[10, 25, 50, 100, 250, 500, 1000, 2000], total_dim=4096)
+    for k, n in enumerate(sizes):
         if key in RUNNERS:
-            data.update(fitted_models=list(MODELS), model_training_size=max(sizes))
-        if key in ('c02', 'c09', 'c17', 'c18'):
-            data['budgets'] = [250]
-        if key == 'c08':
-            data.update(budget_list=[10, 25, 50, 100, 250, 500, 1000, 2000], total_dim=4096)
-        for k, n in enumerate(sizes):
-            if key in RUNNERS:
-                rec = _record(key, n)
-            else:
-                rec = dict(n_train=n, models={m: _without_checkpoint(key, m) for m in MODELS})
-            data['per_fold'].append(dict(rec, fold=k))
-    # The summary goes to JSON. c02/c18 checkpoint budget keys are integers.
+            rec = _record(key, n)
+        else:
+            rec = dict(n_train=n, models={m: _without_checkpoint(key, m) for m in MODELS})
+        data['per_fold'].append(dict(rec, fold=k))
     return json.loads(json.dumps(data))
 
 
@@ -163,7 +165,7 @@ def test_missing_for_both_models(key):
         data['_meta']['representations'].remove('right')
         del data['right']
     else:
-        data['budgets'].append(500)
+        data['budgets'].pop()
     with pytest.raises(ValueError):
         _validate(data, key)
 
@@ -306,7 +308,20 @@ def test_runner_replaces_incomplete_fold_and_reuses_completed_fit(monkeypatch, t
     folds = [(np.setdiff1d(rows, val), val) for val in np.array_split(rows, 5)]
     data = dict(reps={'view': rows[:, None]}, groups=rows, labels=rows.astype(float),
                 task_type='regression', dataset_name=TASK)
+    if key in ('c02', 'c09'):
+        data['reps'] = {'left': rows[:, None], 'right': rows[:, None]}
+        monkeypatch.setitem(DATASET_REPS, TASK, dict(general=['left', 'right'], augmentation=[]))
     config = dict(n_splits=5, budgets=decided_search(TASK)['budgets'], models=MODELS)
+    upstream = {}
+    if key == 'c09':
+        from experiments import _shared
+        from test_paper2_vector import c02
+
+        source = c02(TASK, [len(val) for _, val in folds], {'left': 1, 'right': 1})
+        source['input_fingerprint'] = _shared.input_fingerprint(data, config)
+        monkeypatch.setattr(runner, 'load_experiment_results',
+                            lambda path, *_: source if path == 'c02' else dict(families={}))
+        upstream.update(c02_results_dir='c02', c06_results_dir='c06')
     monkeypatch.setattr(runner, 'nested_cv_outer_folds', lambda *a: folds)
     calls = []
     damaged = False
@@ -320,12 +335,20 @@ def test_runner_replaces_incomplete_fold_and_reuses_completed_fit(monkeypatch, t
             raise NextFold
         assert set(kwargs['factories']) == set(MODELS)
         budgets = kwargs.get('budgets', [250])
-        record = _record(key, len(tr), budgets[0])
+        if key == 'c02':
+            from test_papers_view_results import grid_record
+            record = grid_record(TASK, [len(val) for _, val in folds], {'left': 1, 'right': 1}, k)
+            return _remove_svm(key, record) if damaged else record
+        if key == 'c09':
+            from test_papers_formal_results import formal_record as make_record
+        elif key == 'c18':
+            from test_papers_diversity_results import diversity_record as make_record
+        else:
+            return _remove_svm(key, _record(key, len(tr))) if damaged else _record(key, len(tr))
+        record = make_record(len(tr), budgets[0])
         for budget in budgets[1:]:
-            more = _record(key, len(tr), budget)
-            if key == 'c02':
-                record['pca'].update(more['pca'])
-            elif key == 'c09':
+            more = make_record(len(tr), budget)
+            if key == 'c09':
                 record['by_budget'].extend(more['by_budget'])
             elif key == 'c18':
                 for model in MODELS:
@@ -337,7 +360,7 @@ def test_runner_replaces_incomplete_fold_and_reuses_completed_fit(monkeypatch, t
     def attempt(expected, stop=NextFold):
         calls.clear()
         with pytest.raises(stop):
-            runner.run(data, config, str(tmp_path), TASK)
+            runner.run(data, config, str(tmp_path), TASK, **upstream)
         assert calls == expected
 
     attempt([0, 1])

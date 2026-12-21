@@ -12,11 +12,19 @@ sys.path.insert(0, str(HERE.parent / 'src'))
 from experiments.papers import paper2 as P2, plan, meta_learner_summary
 
 
-def c02(ds):
+def c02(ds, sizes=None, widths=None):
     from experiments import dataset_policy  # noqa: F401
+    from experiments._shared import FULL_BUDGETS
+    from experiments.complexity.complexity_helpers import DATASET_REPS
+    from experiments.complexity.c02_complexity_grid import RESULT_FORMAT, _configuration_means
     from experiments.decided_grid import decided_models
+    from kirby.find_best_hybrid import nested_cv_cache_namespace
     from kirby.registry import require
     models, info = decided_models(ds), require(ds)
+    views = sorted(DATASET_REPS['herg_ki' if ds == 'herg_ic50' else ds]['general'])
+    sizes = sizes or [10] * 5
+    widths = widths or {view: 1024 for view in views}
+    budgets = list(FULL_BUDGETS)
 
     def item(score):
         extra = {}
@@ -26,16 +34,40 @@ def c02(ds):
                 '2': dict(n_samples=2, heldout_score=None, reason='metric undefined')}
         if ds in P2.CHEMBL:
             extra['mae'] = score / 2
-        return dict(heldout_score=score, **extra)
+        return dict(heldout_score=score, train_score=score, **extra)
 
-    extra = dict(fitted_models=models, model_training_size=40) if ds == 'herg_ic50' else {}
-    counts = dict(n_train=40) if ds == 'herg_ic50' else {}
-    return dict(dataset=ds, models=models, metric_name=info.metric, **extra,
-                lower_is_better=info.lower_is_better, budgets=[25], result_status='ok',
-                per_fold=[dict(fold=k, n_val=10, **counts, standard_selection={
-                    m: dict(base=[item(1.0)], hybrids=[dict(item(.8), budget=25)])
-                    for m in models}, pca={'25': {m: dict(heldout_score=.9) for m in models}})
-                    for k in range(5)])
+    extra = (dict(fitted_models=models, model_training_size=sum(sizes) - min(sizes))
+             if ds == 'herg_ic50' else {})
+    folds = []
+    for k, size in enumerate(sizes):
+        n = sum(sizes) - size
+        folds.append(dict(
+            fold=k, n_val=size, n_train=n, selection_scope='fold_train_rows',
+            cache_namespace=nested_cv_cache_namespace(k, 5, 42), search_failed_models=[],
+            configs=[dict(model=m, budget=b, score_mean=.8, n_features=min(b, sum(widths.values())),
+                          allocation='performance_weighted', importance='lightgbm_gain',
+                          internal_evaluator='match', rep_count=None, rep_subset='all', step_size=None)
+                     for m in models for b in budgets],
+            standard_selection={
+                m: dict(base=[dict(item(1.0), slot=f'base{i}', rep=v, n_features=widths[v])
+                              for i, v in enumerate(views[:2], 1)],
+                        hybrids=[dict(item(.8), slot='hybrid1', budget=25, aug_condition='none',
+                                      n_features_built=25)],
+                        hybrids_skipped_identical_features=['same selected features'])
+                for m in models},
+            heatmap={m: {str(b): dict(score=.8) for b in budgets} for m in models},
+            pca={str(b): {m: dict(heldout_score=.9, n_components=min(n - 1, b, sum(widths.values())))
+                          for m in models} for b in budgets}))
+    return dict(dataset=ds, models=models, models_dropped=[], metric_name=info.metric, **extra,
+                result_format=RESULT_FORMAT, selection_scope='fold_train_rows',
+                n_outer_folds=5, n_outer_folds_asked=5, n_outer_folds_scored=5,
+                lower_is_better=info.lower_is_better, budgets=budgets, result_status='ok',
+                rep_dims=widths, pca_representations=views, configs=_configuration_means(folds),
+                pca_baseline_fold_scores={str(b): {m: [.9] * 5 for m in models} for b in budgets},
+                pca_baseline_widths={
+                    str(b): {m: [f['pca'][str(b)][m]['n_components'] for f in folds] for m in models}
+                    for b in budgets},
+                pca_baselines={str(b): {m: .9 for m in models} for b in budgets}, per_fold=folds)
 
 
 def meta_result(ds, candidates):
