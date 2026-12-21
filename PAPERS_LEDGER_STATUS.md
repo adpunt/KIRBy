@@ -1,5 +1,7 @@
 # Papers 2 and 3 ledger · 21 December 2026
 
+[Numbered questions and decisions](PAPERS_LEDGER_QUESTIONS.md)
+
 **Next on ARC** · Check the private run's first view builds and the [worker dependencies](#short-checks-on-an-allocated-node).
 Keep the November run, settings, claims, pointer and caches unchanged.
 Use a new folder for the Papers run after the [read-only checks](tests/slurm_scripts/runbook/PAPERS.md#check-the-november-run).
@@ -717,22 +719,22 @@ Use absolute paths from the login prompt and direct file checks with time limits
 
 | Choice | Evidence | Work waiting |
 |---|---|---|
-| Adams positions | [Scaffold check](#paper-2-comparisons-on-21-december). All 229 positions give 1,145 positional features. The outline specifies 1,140 features. Neither change in AUROC or Spearman correlation has been measured. | 2 Adams scaffold comparisons |
-| Partner features | All original LogD features plus both complete partners give 5,709 or 5,120 features. Adding selected partner features gives a different width per fold. Both RMSE values are unmeasured. | The partner comparison on LogD, Caco-2 and hERG Ki |
-| Transfer direction and sample overlap | [Transfer check](#blueprint-transfer-between-prediction-tasks). Keep the 12 directions or reverse the 12 directions to use LogD as the larger source. Both score changes are unmeasured. Equal sizes and repeated inputs need a separate rule. | Only the transfer comparison |
-| Validation loss and task label scaling | [Early stopping questions](#early-stopping-questions-from-the-worker-check-on-21-december) | Pretraining, further training and matched fits from scratch |
-| Classifier activity values | [Pair labels](#classifier-checks-on-21-december) differ across the three conversions. The inclusive gap is unchanged. | Separate classifier sweep |
-| SVM limit for the separate classifier sweep | The 10,000-example limit blocks 6,093 fits. Running the same SVM above the limit would leave 0 blocked by the registry. Runtime is unmeasured. | The classifier sweep only |
-| ESM-2 position selection | The [Papers loader](tests/experiments/_shared.py) uses all sequences for the 20 positions. The [survey](tests/antibody_baseline_survey.py) uses training sequences. Score and timing differences are unmeasured. | `flab_binding_koenig`, `flab_expression_adams`, `tz_her2_multiclass`, `ginkgo_colloidal`, `ginkgo_hic` and `ginkgo_titer` |
-| Graph kernel feature selection | The 95% sparsity filter uses held-out molecules. Training-only lists differed on every checked fold. The score difference is unmeasured. | 10 prediction tasks. The choice concerns the whole dataset, each outer training fold or each outer and inner training fold. |
-| Reaction component indicators | The loader reads the component categories from all reactions. Held-out additives account for 4 to 5 features per fold on Buchwald–Hartwig and 8 to 10 on Doyle plates. | Confirm the source of the category list before the 2 searches. The score difference between a fixed experimental design and training categories is unmeasured. |
-| Second model for `nt_promoter_tata` | [October results](scratchpad/precompute_cuts/DECISIONS.md) include LightGBM at 0.7173 MCC, SVM at 0.7104 MCC and DNN at 0.6995 MCC. The [December policy](tests/experiments/dataset_policy.py) excludes SVM. | Searches on one prediction task |
-| First models to test on each new prediction task | [Intake](INTAKE_TAKE2.md) and [ledger checks](tests/experiments/papers/model_sweep.py). No new task has been opened here. | Initial sweep, then selection of 2 models per prediction task |
-| Default models and importance methods for sequence classification and sequence labelling | The default model tests and the [importance method tests](tests/experiments/framework/F44.md) are separate framework experiments. | Future per-series and per-time-step searches |
-| Tasks and learners for the meta-learner with separate hybrids | Selection uses verified `c02` results and runtime. | Corresponding Paper 2 units |
-| Regularization settings for `c16` | The [ledger](tests/experiments/papers/paper2.py) waits for the settings for LightGBM, XGBoost, GP and DNN where applicable. | Each affected prediction task |
-| Augmentation in `c21` | [Paper 2](PAPER_2_OUTLINE.md) specifies one strong view and the hybrid. Prediction tasks, the view and the admission methods remain open. | `c21` only |
-| Noise grid cuts | Review fold 0 on hERG Ki, Caco-2, QM9 HLG and LogD. | Selection after the representative results arrive |
+| 2. Task label scaling | [Early stopping questions](#early-stopping-questions-from-the-worker-check-on-21-december) | Fine-tuning and matched fits from scratch |
+| 3. Graph kernel feature selection | The 95% sparsity filter uses held-out molecules. Training-only lists differed on every checked fold. The score difference is unmeasured. | 10 prediction tasks. The choice concerns the whole dataset, each outer training fold or each outer and inner training fold. |
+| 4. ESM-2 position selection | The [Papers loader](tests/experiments/_shared.py) uses all sequences for the 20 positions. The [survey](tests/antibody_baseline_survey.py) uses training sequences. Score and timing differences are unmeasured. | `flab_binding_koenig`, `flab_expression_adams`, `tz_her2_multiclass`, `ginkgo_colloidal`, `ginkgo_hic` and `ginkgo_titer` |
+| 5. Reaction component indicators | The loader reads the component categories from all reactions. Held-out additives account for 4 to 5 features per fold on Buchwald–Hartwig and 8 to 10 on Doyle plates. | Confirm the source of the category list before the 2 searches. The score difference between a fixed experimental design and training categories is unmeasured. |
+| 6. Second model for `nt_promoter_tata` | [October results](scratchpad/precompute_cuts/DECISIONS.md) include LightGBM at 0.7173 MCC, SVM at 0.7104 MCC and DNN at 0.6995 MCC. The [December policy](tests/experiments/dataset_policy.py) excludes SVM. | Searches on one prediction task |
+| 7. Partner features | All original LogD features plus both complete partners give 5,709 or 5,120 features. Adding selected partner features gives a different width per fold. Both RMSE values are unmeasured. | The partner comparison on LogD, Caco-2 and hERG Ki |
+| 8. Classifier activity values | [Pair labels](#classifier-checks-on-21-december) differ across the three conversions. The inclusive gap is unchanged. | Separate classifier sweep |
+| 9. SVM limit for the separate classifier sweep | The 10,000-example limit blocks 6,093 fits. Running the same SVM above the limit would leave 0 blocked by the registry. Runtime is unmeasured. | The classifier sweep only |
+| 10. Adams positions | [Scaffold check](#paper-2-comparisons-on-21-december). All 229 positions give 1,145 positional features. The outline specifies 1,140 features. Neither change in AUROC or Spearman correlation has been measured. | 2 Adams scaffold comparisons |
+| 11. Transfer direction and sample overlap | [Transfer check](#blueprint-transfer-between-prediction-tasks). Keep the 12 directions or reverse the 12 directions to use LogD as the larger source. Both score changes are unmeasured. Equal sizes and repeated inputs need a separate rule. | Only the transfer comparison |
+| 12. First models to test on each new prediction task | [Intake](INTAKE_TAKE2.md) and [ledger checks](tests/experiments/papers/model_sweep.py). No new task has been opened here. | Initial sweep, then selection of 2 models per prediction task |
+| 13. Default models and importance methods for sequence classification and sequence labelling | The default model tests and the [importance method tests](tests/experiments/framework/F44.md) are separate framework experiments. | Future per-series and per-time-step searches |
+| 14. Tasks and learners for the meta-learner with separate hybrids | Selection uses verified `c02` results and runtime. | Corresponding Paper 2 units |
+| 15. Regularization settings for `c16` | The [ledger](tests/experiments/papers/paper2.py) waits for the settings for LightGBM, XGBoost, GP and DNN where applicable. | Each affected prediction task |
+| 16. Augmentation in `c21` | [Paper 2](PAPER_2_OUTLINE.md) specifies one strong view and the hybrid. Prediction tasks, the view and the admission methods remain open. | `c21` only |
+| 17. Noise grid cuts | Review fold 0 on hERG Ki, Caco-2, QM9 HLG and LogD. | Selection after the representative results arrive |
 
 ## Search instructions
 
@@ -1660,19 +1662,14 @@ The command does not replace any view or change the ledger.
 
 ### Early stopping questions from the worker check on 21 December
 
-Both questions affect checkpoint selection.
-The validation loss also controls the learning rate schedule.
-No change has been made to either calculation.
-The effects on each task's score are unmeasured.
+[Question 1](PAPERS_LEDGER_QUESTIONS.md) is decided.
+The worker now averages validation loss across all predictions scored.
+The worker records the calculation in the training settings and checks the settings before reusing weights and scores.
+The [calculation check](tests/test_pretraining_train_network.py) passed for a final batch of 1 sample after a batch of 256 samples.
 
-| Calculation | Current [worker](tests/experiments/papers/pretraining.py) | Alternative |
-|---|---|---|
-| Validation loss during pretraining, further training and training from scratch | Equal weight per batch. With 257 single-target samples and 256 samples per batch, the final sample receives 50% of the weight. | Equal weight per scored entry. The final sample receives about 0.39% of the weight in the same example. |
-| Task label mean and spread during further training and training from scratch | All outer training samples, including the early stopping samples. | Fitting samples alone, with 0 early stopping labels. |
-
-The outer test labels stay separate in both cases.
-The earlier descriptor decision covers descriptor targets during pretraining.
-The two questions leave the chosen losses, learning rates, batch size and patience unchanged.
+[Question 2](PAPERS_LEDGER_QUESTIONS.md) concerns the labels used to calculate the mean and standard deviation during fine-tuning and training from scratch.
+The worker already excludes outer test labels.
+The worker still includes validation labels.
 
 The [late handoff](PRETRAINING_LEDGER_HANDOFF_2026-12-17.md) reported 725 of 1,824 configurations for LogD fold 0.
 The [current grid check](tests/test_papers_excluded_coverage.py) counts 7,080 configurations per outer fold for LogD with exclusions.

@@ -125,6 +125,25 @@ def test_early_stopping_stops_and_keeps_the_best_epoch():
     assert len(history) - (best_at + 1) == 2
 
 
+def test_validation_counts_each_prediction_including_the_short_last_batch(monkeypatch):
+    import torch
+
+    # Zero input and no bias keep every prediction at zero.
+    net = torch.nn.Linear(2, 1, bias=False)
+    X = np.zeros((258, 1), dtype=np.float32)
+    y = np.ones(258, dtype=np.float32)
+    y[-1] = 3.
+    scheduled = []
+    monkeypatch.setattr(torch.optim.lr_scheduler.ReduceLROnPlateau, 'step',
+                        lambda self, loss: scheduled.append(loss))
+    fit = pretraining.train_network(
+        net, pretraining.MEAN_SQUARED_ERROR, X, y, np.arange(1), np.arange(1, 258),
+        fraction_hidden=0., epochs=1, batch_size=256, check_losses=True)
+    expected = (256 + 9) / 257
+    assert scheduled == [expected]
+    assert fit['history'][0]['holdout_loss'] == fit['best_holdout_loss'] == expected
+
+
 def test_nothing_hidden_leaves_every_flag_at_zero():
     """`fraction_hidden=0.0` is how her own dataset's molecules are fed in.
 

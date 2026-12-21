@@ -89,13 +89,18 @@ def _publish(path, value):
 
 
 def preserve_previous_result(path):
-    """Keep the original two-rate report when a retry supplies the task histories."""
+    """Keep earlier reports when a retry adds histories or changes validation."""
     previous = storage.file(path).read_bytes()
     try:
         saved = json.loads(previous)
     except ValueError:
         return
-    if isinstance(saved, dict) and saved.get('result_schema') == inputs.PREVIOUS_FINE_TUNING_SCHEMA:
+    if not isinstance(saved, dict):
+        return
+    settings = saved.get('training_settings')
+    if (saved.get('result_schema') == inputs.PREVIOUS_FINE_TUNING_SCHEMA
+            or (saved.get('result_schema') in (inputs.FINE_TUNING_SCHEMA, inputs.RESULT_SCHEMA)
+                and (not isinstance(settings, dict) or 'validation_loss' not in settings))):
         archive = path.with_suffix(f'.json.{hashlib.sha256(previous).hexdigest()}.previous')
         temp = storage.file(archive.with_suffix(f'.{os.getpid()}.pending'))
         with storage.open_file(temp, 'wb') as handle:

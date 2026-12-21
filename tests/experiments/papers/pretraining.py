@@ -146,6 +146,7 @@ def training_settings():
                 plateau_patience=PLATEAU_PATIENCE, plateau_factor=PLATEAU_FACTOR,
                 dropout=DROPOUT, gradient_clip=GRAD_CLIP, pretraining_holdout=PRETRAIN_HOLDOUT_SHARE,
                 further_holdout=FURTHER_HOLDOUT_SHARE,
+                validation_loss='mean_per_scored_prediction',
                 **{'from': 'src/kirby/models/pretrain_chembl_dnn.py'})
 
 
@@ -286,18 +287,21 @@ def train_network(net, objective, X, target, train_rows, holdout_rows, *,
             n_batches += 1
         net.eval()
         with torch.no_grad():
-            holdout_total, holdout_batches = 0.0, 0
+            holdout_total, predictions = 0.0, 0
             holdout_rng = np.random.default_rng(SEED)
-            for start in range(0, len(holdout_rows), int(batch_size)):
+            for batch, start in enumerate(range(0, len(holdout_rows), int(batch_size)), 1):
                 rows = holdout_rows[start:start + int(batch_size)]
-                loss, _n = batch_loss(net, objective, X, target, rows,
-                                      fraction_hidden, holdout_rng)
+                loss, count = batch_loss(net, objective, X, target, rows,
+                                         fraction_hidden, holdout_rng)
                 value = float(loss.item())
                 if check_losses and not math.isfinite(value):
-                    raise ValueError(f'{label}nonfinite holdout loss at epoch {ran}, batch {holdout_batches + 1}')
-                holdout_total += value
-                holdout_batches += 1
-        holdout_loss = holdout_total / max(holdout_batches, 1)
+                    raise ValueError(f'{label}nonfinite holdout loss at epoch {ran}, batch {batch}')
+                # Each batch loss is a mean. For reconstruction only hidden values count.
+                holdout_total += value * count
+                predictions += count
+        if not predictions:
+            raise ValueError(f'{label}no scored validation predictions at epoch {ran}')
+        holdout_loss = holdout_total / predictions
         scheduler.step(holdout_loss)
         history.append({'epoch': ran,
                         'train_loss': total / max(n_batches, 1),
@@ -380,7 +384,7 @@ def predict_in_batches(net, X, batch_size=BATCH_SIZE):
 def write_result(path, result):
     path = storage.file(Path(path))
     storage.directory(path.parent)
-    if result.get('result_schema') == inputs.FINE_TUNING_SCHEMA and path.is_file():
+    if result.get('result_schema') in (inputs.FINE_TUNING_SCHEMA, inputs.RESULT_SCHEMA) and path.is_file():
         artifacts.preserve_previous_result(path)
     tmp = storage.file(path.with_suffix(f'.json.tmp.{os.getpid()}'))
     with storage.open_file(tmp, 'w') as handle:
