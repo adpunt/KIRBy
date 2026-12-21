@@ -111,6 +111,70 @@ def qm9_property_index(name):
     return lower.index(name.lower())
 
 
+def _open_qm9(QM9, data_dir):
+    """Read existing Papers inputs without letting PyG repair a shared tree."""
+    run = os.environ.get('KIRBY_PAPERS_RUN')
+    if run:
+        root = Path(data_dir)
+        # An earlier run may own the whole folder, individual files or just
+        # the processed directory. Only a fresh private build may write here.
+        shared = (not root.resolve().is_relative_to(Path(run).resolve())
+                  or any(p.is_symlink() for p in (root, root / 'raw', root / 'processed'))
+                  or any((root / 'processed').glob('*.pt')))
+        if shared:
+            class ExistingQM9(QM9):
+                # Dataset.__init__ tests both before downloading raw files
+                # or processing anything. It can load the saved data directly.
+                has_download = False
+                has_process = False
+
+            try:
+                return ExistingQM9(root=data_dir)
+            except (OSError, ValueError, RuntimeError) as exc:
+                raise RuntimeError(f'Cannot read existing QM9 inputs in {root}. '
+                                   f'Original files preserved. {exc}') from exc
+        return QM9(root=data_dir)
+
+    # Keep the earlier recovery behaviour for callers outside Papers.
+    try:
+        qm9 = QM9(root=data_dir)
+    except (ValueError, RuntimeError):
+        # Stale processed file from an older PyG version — delete and retry
+        import glob
+        processed_dir = osp.join(data_dir, 'processed')
+        stale = glob.glob(osp.join(processed_dir, '*.pt'))
+        if stale:
+            print(f"  Removing stale PyG cache ({len(stale)} files) and reprocessing...")
+            for f in stale:
+                os.remove(f)
+            qm9 = QM9(root=data_dir)
+        else:
+            raise
+
+    return qm9
+
+
+def _valid_molecules(qm9, data_dir):
+    """The sample depends on the complete, ordered list of RDKit-valid indices."""
+    local = Path(data_dir).parent / 'valid_qm9_indices.pth'
+    reference = Path(__file__).resolve().parents[3] / 'data' / local.name
+    filename = local if local.exists() else reference
+    if not filename.is_file():
+        if os.environ.get('KIRBY_PAPERS_RUN'):
+            raise FileNotFoundError(f'Missing QM9 index list at {local} and {reference}')
+        print("  WARNING: valid_qm9_indices.pth not found, using all molecules")
+        return qm9
+    indices = torch.load(str(filename), weights_only=True)
+    if (os.environ.get('KIRBY_PAPERS_RUN') and filename == local
+            and reference.is_file() and not reference.samefile(local)):
+        expected = torch.load(str(reference), weights_only=True)
+        if not torch.equal(torch.as_tensor(indices), torch.as_tensor(expected)):
+            raise ValueError(f'Conflicting QM9 molecule order in {local} and {reference}')
+    filtered = qm9.index_select(indices)
+    print(f"  Filtered to {len(filtered)} RDKit-valid molecules")
+    return filtered
+
+
 def load_qm9(n_samples=5000, property_idx=4, data_dir=None, random_seed=42):
     """
     Load QM9 dataset and extract SMILES + labels.
@@ -136,8 +200,6 @@ def load_qm9(n_samples=5000, property_idx=4, data_dir=None, random_seed=42):
     except ImportError as e:
         raise ImportError(f"QM9 loader requires torch-geometric: {e}")
 
-    import os.path as osp
-
     property_names = QM9_PROPERTY_NAMES
 
     # Fix PyTorch 2.6+ weights_only compatibility
@@ -147,48 +209,14 @@ def load_qm9(n_samples=5000, property_idx=4, data_dir=None, random_seed=42):
         data_dir = _default_qm9_dir()
     print(f"Loading QM9 (property: {property_names[property_idx]})...")
 
-    try:
-        qm9 = QM9(root=data_dir)
-    except (ValueError, RuntimeError):
-        # Stale processed file from an older PyG version — delete and retry
-        import glob
-        processed_dir = osp.join(data_dir, 'processed')
-        stale = glob.glob(osp.join(processed_dir, '*.pt'))
-        if stale:
-            print(f"  Removing stale PyG cache ({len(stale)} files) and reprocessing...")
-            for f in stale:
-                os.remove(f)
-            qm9 = QM9(root=data_dir)
-        else:
-            raise
+    qm9 = _valid_molecules(_open_qm9(QM9, data_dir), data_dir)
 
-    # Filter to RDKit-valid molecules (matches qsar_qm_models/process_and_train.py)
-    valid_indices_path = osp.join(osp.dirname(data_dir), 'valid_qm9_indices.pth')
-    if not osp.exists(valid_indices_path):
-        # Fallback: the file in KIRBy's own data/ directory, addressed from
-        # this file rather than from the process's working directory. As a
-        # relative path it was found only by a run started in the repo root:
-        # a run started anywhere else printed the WARNING below, kept all
-        # 130,831 molecules instead of the 129,428 RDKit-valid ones, and drew
-        # a DIFFERENT 10,000-molecule sample under the same dataset name. The
-        # representation cache stores no molecule identity, so the two samples
-        # are told apart only by their row count.
-        valid_indices_path = str(
-            Path(__file__).resolve().parents[3] / 'data' / 'valid_qm9_indices.pth')
-    if osp.exists(valid_indices_path):
-        valid_indices = torch.load(valid_indices_path, weights_only=True)
-        qm9 = qm9.index_select(valid_indices)
-        print(f"  Filtered to {len(qm9)} RDKit-valid molecules")
-    else:
-        print("  WARNING: valid_qm9_indices.pth not found, using all molecules")
-
-    # Use PyG's data.smiles attribute (matches qsar repo)
-    # Fall back to SDF extraction only if .smiles not available
-    has_smiles_attr = hasattr(qm9[0], 'smiles') and qm9[0].smiles is not None
-    if has_smiles_attr:
-        print("  Using PyG SMILES attribute")
-    else:
-        print("  PyG SMILES not available, extracting from SDF...")
+    # Raw SDF positions no longer identify the filtered molecules.
+    if getattr(qm9[0], 'smiles', None) is None:
+        raise RuntimeError(
+            "QM9 has no processed SMILES. Raw SDF positions cannot verify the "
+            "order of the filtered labels. Use a processed copy with data.smiles.")
+    print("  Using PyG SMILES attribute")
 
     total = len(qm9)
     if n_samples is not None and n_samples < total:
@@ -202,31 +230,10 @@ def load_qm9(n_samples=5000, property_idx=4, data_dir=None, random_seed=42):
     smiles_list = []
     targets = []
 
-    # SDF fallback SMILES (only loaded if needed)
-    sdf_smiles = None
-    if not has_smiles_attr:
-        # The SDF is read in raw file order, but `qm9` has already been cut
-        # down to the RDKit-valid molecules, so position i in one is not
-        # molecule i in the other. Indexing the SDF by the filtered position
-        # pairs every structure with a different molecule's label. Refuse
-        # rather than return silently mismatched structures and labels.
-        raise RuntimeError(
-            "QM9: the processed file carries no SMILES, and the SDF fallback "
-            "indexes raw file positions against RDKit-filtered positions "
-            f"({len(qm9)} of 133885 kept), which mismatches every structure "
-            "with another molecule's label. Rebuild the processed file with a "
-            "torch_geometric version that stores `data.smiles`.")
-        sdf_smiles = _load_smiles_from_sdf(data_dir)
-
     print(f"  Extracting {len(indices)} molecules...")
     for index in indices:
         data = qm9[index]
-
-        if has_smiles_attr:
-            smi = data.smiles
-        else:
-            smi = sdf_smiles[index] if index < len(sdf_smiles) else None
-
+        smi = data.smiles
         if smi is None:
             continue
 
@@ -280,36 +287,15 @@ def load_qm9_with_3d(n_samples=None, property_idx=4, data_dir=None,
     if data_dir is None:
         data_dir = _default_qm9_dir()
     print(f"Loading QM9 with 3D coords (property: {property_names[property_idx]})...")
-    try:
-        qm9 = QM9(root=data_dir)
-    except (ValueError, RuntimeError):
-        import glob
-        processed_dir = osp.join(data_dir, 'processed')
-        stale = glob.glob(osp.join(processed_dir, '*.pt'))
-        if stale:
-            for f in stale:
-                os.remove(f)
-            qm9 = QM9(root=data_dir)
-        else:
-            raise
-
-    # Filter to RDKit-valid molecules (matches qsar_qm_models)
-    valid_indices_path = osp.join(osp.dirname(data_dir), 'valid_qm9_indices.pth')
-    if not osp.exists(valid_indices_path):
-        # Same working-directory trap as in load_qm9 above.
-        valid_indices_path = str(
-            Path(__file__).resolve().parents[3] / 'data' / 'valid_qm9_indices.pth')
-    if osp.exists(valid_indices_path):
-        valid_indices = torch.load(valid_indices_path, weights_only=True)
-        qm9 = qm9.index_select(valid_indices)
-        print(f"  Filtered to {len(qm9)} RDKit-valid molecules")
-    else:
-        print("  WARNING: valid_qm9_indices.pth not found, using all molecules")
+    qm9 = _valid_molecules(_open_qm9(QM9, data_dir), data_dir)
 
     # Use PyG's data.smiles if available
     has_smiles_attr = hasattr(qm9[0], 'smiles') and qm9[0].smiles is not None
     sdf_smiles = None
     if not has_smiles_attr:
+        if os.environ.get('KIRBY_PAPERS_RUN'):
+            raise RuntimeError('QM9 has no processed SMILES. Raw SDF positions cannot '
+                               'verify the order of the filtered labels and coordinates.')
         print("  Extracting SMILES from SDF...")
         sdf_smiles = _load_smiles_from_sdf(data_dir)
 

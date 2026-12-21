@@ -226,6 +226,23 @@ The search with 3 views excluded and the isolated checks have separate switches.
 
 ### Checks on the molecular views
 
+The [QM9 loaders](src/kirby/datasets/qm9.py) could delete the original processed files after an incompatible PyG read.
+Both readers attempted deletion in a synthetic failure check.
+Papers now reads existing inputs without downloads, processing or deletion.
+The worker checks the ordered indices against the repository copy when both files exist.
+The 3D loader also refuses raw SDF positions when the processed data lack SMILES.
+
+The local check of gap, dipole moment and polarizability took 21.51 seconds.
+The 3 tasks used 129,428 distinct RDKit-valid indices and the same sample of 5,000 molecules.
+Removing duplicate molecules left the same 4,995 molecules in the same order, with 3 different sets of labels.
+All 3 processed files retained their sizes and modification times.
+The new run skipped the earlier cache of 9,978 molecules before linking any views.
+The current local cache supplied 10 of 14 required views, with 4 views to build in the shared QM9 folder.
+All 5 earlier GPU-capable views had an ordered copy in the local survey.
+The 4 missing views were topological torsions, 3D pharmacophores, USRCAT and the Coulomb matrix.
+All 144 local checks passed.
+The server needs its own order check.
+
 The latest isolated LogD worker on the Mac verified 13 linked views for 5,028 molecules in 66.8 seconds.
 Setup, the worker and the audit together took 79.4 seconds.
 All 232 selected local checks passed.

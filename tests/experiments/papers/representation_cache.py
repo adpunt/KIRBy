@@ -170,7 +170,7 @@ def load_view(path, identity, *, extra_inputs=None):
     check_linked_array(path)
     if before is None:
         raise ValueError(f'Missing view at {path}')
-    order = _stored_order(path.parent)
+    order = _requested_order(path.parent)
     if order != (identity['n_rows'], identity['sha1']):
         raise ValueError(f'Changed sample order at {path}')
     values = np.load(path, allow_pickle=False)
@@ -223,12 +223,23 @@ def _stored_order(folder):
     return _read(path, path.read_bytes())
 
 
+def _requested_order(folder):
+    """An older QM9 sample can exceed the current size even after deduplication."""
+    order = _stored_order(folder)
+    if folder.name == 'qm9':
+        from kirby.registry import QM9_SAMPLE_SIZE
+        if order[0] > QM9_SAMPLE_SIZE:
+            raise ValueError(f'Earlier QM9 views at {folder} have {order[0]} molecules. '
+                             f'The current sample has {QM9_SAMPLE_SIZE} molecules before deduplication')
+    return order
+
+
 def build_order(folder, expected=None):
     """An empty folder can be built. Never infer the original order from a later load."""
     folder = Path(folder)
     if next(arrays(folder), None) is None:
         return None
-    order = _stored_order(folder)
+    order = _requested_order(folder)
     if expected is not None and order != (expected['n_rows'], expected['sha1']):
         raise ValueError(f'The original sample order at {folder} differs from the current samples')
     return order
@@ -262,7 +273,7 @@ def check_arrays(folder, names):
     files = [(folder / f'{name}.npy') for name in names]
     stamps = [(path, _stamp(path)) for path in files]
     # A requested view proves the folder contains arrays without listing the directory.
-    order = _stored_order(folder) if any(stamp for _, stamp in stamps) else build_order(folder)
+    order = _requested_order(folder) if any(stamp for _, stamp in stamps) else build_order(folder)
     missing = [path.name for path, stamp in stamps if stamp is None]
     if missing:
         raise ValueError(f'Missing views in {folder} | {", ".join(missing)}')
