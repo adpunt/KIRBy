@@ -118,12 +118,14 @@ python3 tests/slurm_scripts/queue_ledgers.py submit COUNT --papers-only --run "$
 
 Use a new run with private representation and search caches.
 Keep the November run and `CURRENT_PAPERS` unchanged.
-On an allocated CPU, check older antibody views before reserving GPU jobs.
-This optional check reads the cached samples and saves the survey name and order check in each applicable private folder.
+On an allocated CPU, check the older antibody, Caco-2, LogD and hERG Ki views before reserving GPU jobs.
+Both optional checks read cached inputs and save the evidence for scheduling in each applicable private folder.
+The molecular check uses the existing CSV files without downloading replacements.
 Omit `--record` for a read-only check.
 
 ```bash
 timeout 180s python3 -Bu tests/experiments/papers/check_antibody_views.py --run "${NEW_RUN:?Set NEW_RUN to the new Papers folder}" --record
+timeout 180s python3 -Bu tests/experiments/papers/check_molecular_views.py --run "${NEW_RUN:?Set NEW_RUN to the new Papers folder}" --record
 ```
 
 The queue checks the ordered survey again when a GPU job starts.

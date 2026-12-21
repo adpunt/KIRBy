@@ -100,15 +100,16 @@ def view_candidates(current, settings, ready_tasks, queued, *, live_jobs=()):
 
 def missing_cuda_views(settings, task):
     """Use a GPU for missing views and confirmed private builds only."""
-    from experiments.papers.antibody_cache import missing_survey_copies
+    from experiments.papers import antibody_cache, molecular_cache
     from experiments.papers.representation_cache import folder_name, required_views
 
     folder = Path(settings['cache_dir']) / 'rep_cache' / folder_name(task)
     names = [name for name in required_views(task) if name in CUDA_VIEWS]
     rebuilds = ()
     if names and settings.get('shared_cache'):
+        survey = molecular_cache if task in molecular_cache.SOURCES else antibody_cache
         try:
-            rebuilds = missing_survey_copies(settings, task, folder, names)
+            rebuilds = survey.missing_survey_copies(settings, task, folder, names)
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
             # An obsolete scheduling record cannot justify a GPU or hold a
             # CPU worker. The loader checks the original inputs separately.

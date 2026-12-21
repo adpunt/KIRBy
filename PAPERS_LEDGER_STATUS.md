@@ -253,6 +253,21 @@ The local check read 27,791 samples of 500 bases each in 7.75 seconds without do
 All 34 local checks of Cohn and QM9 inputs passed.
 The test drive lacks hard links, so the lock test simulated the extra link count.
 
+### First builds for Caco-2, LogD and hERG Ki
+
+The [ordered SMILES check](tests/experiments/papers/check_molecular_views.py) found 8 older GPU-capable views on the Mac in 83.88 seconds.
+LogD had separate ordered copies for 4 views and hERG Ki had copies for 2 views.
+Caco-2 had an ordered copy for GROVER.
+Caco-2 lacked a copy for MolFormer.
+The [queue](tests/experiments/papers/resources.py) retained all 3 tasks for ARC and identified only Caco-2 for an optional HTC rebuild.
+
+The check reads the cached CSV files on an allocated CPU.
+The check saves scheduling evidence only in the private run.
+The worker verifies the sample order and array contents before reuse.
+ARC needs a separate check because the linked files may differ.
+All 35 local checks for the 2 surveys passed.
+The test drive required a simulated hard link.
+
 ### LogD and other molecular views
 
 The latest isolated LogD worker on the Mac verified 13 linked views for 5,028 molecules in 66.8 seconds.
@@ -483,7 +498,7 @@ Use `ledger.py --run "$NEW_RUN" audit --jobs` to see the affected units and thei
 
 ### Short checks on an allocated node
 
-The [ordered antibody check](tests/experiments/papers/check_antibody_views.py) identifies older linked views needing private builds.
+The [ordered antibody check](tests/experiments/papers/check_antibody_views.py) and the [molecular check](tests/experiments/papers/check_molecular_views.py) identify older linked views needing private builds.
 Use the [runbook](tests/slurm_scripts/runbook/RUN_BOTH_LEDGERS.md#choose-workers-for-the-first-view-builds) on an allocated CPU.
 The check cannot release a search or approve an earlier result.
 The worker checks the survey again before claiming a GPU build.

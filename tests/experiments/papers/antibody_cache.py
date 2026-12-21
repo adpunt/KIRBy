@@ -40,10 +40,11 @@ def survey_path(cache, heavy_seqs, light_seqs, name):
 SURVEY_RECORD = '_antibody_survey.json'
 
 
-def survey_record(settings, task, key, order):
+def ordered_record(settings, task, key, order, *, prefix):
+    """Bind a scheduling hint to the exact first build and its ordered inputs."""
     from experiments.papers.representation_cache import first_build_request
 
-    if not isinstance(key, str) or not re.fullmatch('ab_[0-9a-f]{16}', key):
+    if not isinstance(key, str) or not re.fullmatch(re.escape(prefix) + '[0-9a-f]{16}', key):
         raise ValueError('Expected the ordered survey directory name')
     root = Path(settings['cache_dir']).parent
     request = first_build_request(root, settings, task)
@@ -51,7 +52,17 @@ def survey_record(settings, task, key, order):
     return {'survey': key, 'request_and_order': hashlib.sha256(payload).hexdigest()}
 
 
+def survey_record(settings, task, key, order):
+    return ordered_record(settings, task, key, order, prefix='ab_')
+
+
 def missing_survey_copies(settings, task, folder, names, *, record=None):
+    return missing_ordered_copies(settings, task, folder, names, record=record,
+                                  filename=SURVEY_RECORD, make_record=survey_record)
+
+
+def missing_ordered_copies(settings, task, folder, names, *, record, filename, make_record,
+                           reject_alias=False):
     """An older link with no ordered survey copy requires a private build.
 
     Recheck the linked source, folder order and survey absence at dispatch.
@@ -60,7 +71,7 @@ def missing_survey_copies(settings, task, folder, names, *, record=None):
     from experiments.papers import representation_cache as views
 
     if record is None:
-        marker = folder / SURVEY_RECORD
+        marker = folder / filename
         if not marker.is_file():
             return ()
         if (marker.is_symlink() or marker.stat().st_nlink != 1
@@ -72,9 +83,9 @@ def missing_survey_copies(settings, task, folder, names, *, record=None):
     if (folder != cache / 'rep_cache' / task or cache.is_symlink()
             or folder.is_symlink() or folder.parent.is_symlink()
             or not isinstance(record, dict)):
-        raise ValueError('Expected a private antibody folder and survey record')
+        raise ValueError('Expected a private view folder and survey record')
     key = record.get('survey')
-    if record != survey_record(settings, task, key, views._stored_order(folder)):
+    if record != make_record(settings, task, key, views._stored_order(folder)):
         raise ValueError(f'Changed survey request or sample order for {task}')
     missing = []
     for name in names:
@@ -85,10 +96,16 @@ def missing_survey_copies(settings, task, folder, names, *, record=None):
         if source != shared / 'rep_cache' / task / path.name:
             raise ValueError(f'Check the shared folder of {path}')
         if older:
+            other = shared / 'reps' / key / path.name
             try:
-                (shared / 'reps' / key / path.name).lstat()
+                other.lstat()
             except FileNotFoundError:
                 missing.append(name)
+            else:
+                # The molecular worker also rebuilds when the ordered copy
+                # is itself a link or names the original file.
+                if reject_alias and (other.is_symlink() or other.samefile(path)):
+                    missing.append(name)
     return tuple(missing)
 
 
