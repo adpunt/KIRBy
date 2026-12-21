@@ -51,7 +51,8 @@ if __name__ == '__main__':
     parser.add_argument('--run', type=Path, required=True)
     parser.add_argument('--views', nargs='+', choices=VIEWS, default=VIEWS)
     args = parser.parse_args()
-    # Capture the active Python calls before the existing 120-second limit.
+    # A native import can crash before the timed traceback fires.
+    faulthandler.enable()
     faulthandler.dump_traceback_later(90)
     os.environ['KIRBY_PAPERS_RUN'] = str(args.run.resolve())
     if os.environ.get('KIRBY_PAPERS_GPU') != '1':

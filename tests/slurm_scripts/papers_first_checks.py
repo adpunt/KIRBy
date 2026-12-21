@@ -69,11 +69,20 @@ def _run(name, seconds, args, log, env):
                 child.wait()
 
 
-def _summary(name, log, failed):
+def _summary(name, log, failed, *, crashed=False):
     with log.open('rb') as stream:
+        if crashed:
+            # A native backtrace can end with pages of Python import frames.
+            # The first frames identify the library even when the log is long.
+            first = stream.read(16384).decode(errors='replace').splitlines()
         stream.seek(max(0, log.stat().st_size - 16384))
         lines = [s for s in stream.read().decode(errors='replace').splitlines() if s.strip()]
-    if failed:
+    if crashed:
+        frames = [s.strip() for s in first + lines if s.strip().startswith('File "')
+                  and 'importlib' not in s]
+        start = [s for s in first if s.strip()][:12]
+        selected = list(dict.fromkeys(start + frames[:5]))
+    elif failed:
         problems = [s for s in lines if ' | check required | ' in s]
         selected = problems or lines[-2:]
         if name == 'check_reaction' and any(s.startswith('Timeout (') for s in lines):
@@ -145,8 +154,11 @@ def check(run, *, record=False, moleculeace=None, reaction_only=False):
         elif record and name == 'check_reaction':
             _record_reaction(root, logs, passed=True)
         label = 'timeout' if status is None else (f'exit code {status}' if status else 'ok')
+        crashed = status is not None and status < 0
+        if crashed:
+            label = f'signal {-status} ({signal.strsignal(-status)})'
         print(f'{name} | {label} | {time.monotonic() - start:.1f} seconds', flush=True)
-        _summary(name, log, status != 0)
+        _summary(name, log, status != 0, crashed=crashed)
     if not moleculeace and not reaction_only:
         print('MoleculeACE and mmpdb unchecked. Supply --moleculeace-dir for both checks.')
     if problems:

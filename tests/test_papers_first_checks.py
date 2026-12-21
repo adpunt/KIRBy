@@ -84,6 +84,23 @@ def test_record_only_on_the_two_surveys(tmp_path, monkeypatch, capsys):
     assert 'No worker started.' in capsys.readouterr().out
 
 
+def test_early_native_crash_reports_the_signal_and_first_frames(tmp_path, monkeypatch, capsys):
+    run = _make(tmp_path)
+
+    def crash(name, seconds, args, log, env):
+        log.write_text('Caught signal 4\n/path/extension.so(+0x14)\n' +
+                       'libpython3.11.so(PyImport_ImportModuleLevelObject)\n' * 500 +
+                       '  File "loading.py", line 17 in read\n')
+        return -signal.SIGILL
+
+    monkeypatch.setattr(checks, '_run', crash)
+    assert checks.check(run, reaction_only=True) == 1
+    output = capsys.readouterr().out
+    assert 'check_reaction | signal 4' in output
+    assert 'extension.so' in output and 'loading.py' in output
+    assert output.count('PyImport_ImportModuleLevelObject') == 1
+
+
 def test_independent_probes_keep_their_logs_after_a_failure_and_a_timeout(tmp_path, monkeypatch, capsys):
     run = _make(tmp_path)
     completed = []

@@ -2,7 +2,7 @@
 
 [Numbered questions and decisions](PAPERS_LEDGER_QUESTIONS.md)
 
-**Next on ARC** · Repeat only the 3 control reactions and check available first builds.
+**Next on ARC** · Read the beginning of the reaction crash log and preview the available view builds.
 Keep the November run, settings, claims, pointer and caches unchanged.
 The new run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`.
 Use `--run "$NEW_RUN"` for this run because `CURRENT_PAPERS` still points to the November run.
@@ -29,19 +29,44 @@ The 3 Ginkgo builds remain held after the order check.
 Question 4 covers position selection on 6 prediction tasks.
 The second timeout also occurred during mapping, before RXNFP.
 Neither timeout identifies the cause.
-The next recorded check holds only the builds needing CGR Morgan or RXNFP while the check runs.
-The hold remains after a timeout or error until a recorded check succeeds.
-The earlier checks did not record a hold for reactions.
-After 90 seconds the check saves the active Python calls in the log.
+The separate reaction check stopped after 32 seconds with signal 4, an illegal instruction.
+The last 2 lines show Python importing a module.
+The library responsible remains unconfirmed.
+The 2 reaction builds are now held until a recorded check succeeds.
+No attempt was spent.
 
-Inside an allocated ARC session, use the existing run.
+### First view builds on 21 December
+
+The ARC estimate for 8 CPUs, 64 GiB and a 12-hour wall was 21 December at 22:31.
+The HTC estimate with 1 GPU and the same wall was 25 December at 02:50.
+The estimates were 76 hours and 19 minutes apart.
+The server reported 0 first builds queued at the time of the check.
+
+| State | Prediction tasks |
+|---|---:|
+| Available on ARC with no GPU work identified | 14 |
+| Available on ARC or HTC with a GPU | 18 |
+| Waiting for shared views | 2 |
+| Waiting for the ESM-2 position and order check | 3 |
+| Waiting for the reaction check | 2 |
+
+The [queue preview](tests/slurm_scripts/papers_views.py) checks each job with Slurm.
+Use fresh estimates and the preview ID before submitting.
+An earlier estimate gives no guarantee of completing a build within 12 hours.
 
 ```bash
 export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
-python3 -Bu tests/slurm_scripts/papers_first_checks.py --run "$NEW_RUN" --reaction-only --record
+LOG="$NEW_RUN/logs/first_checks_ad_w83ov/check_reaction.log"
+head -n 35 "$LOG" | cut -c 1-240
 Q=tests/slurm_scripts/queue_ledgers.py
 python3 "$Q" check --summary --views --run "$NEW_RUN"
 python3 "$Q" check --summary --gpu --run "$NEW_RUN"
+```
+
+After correcting the import failure, repeat the reaction check inside an ARC allocation.
+
+```bash
+python3 -Bu tests/slurm_scripts/papers_first_checks.py --run "${NEW_RUN:?}" --reaction-only --record
 ```
 
 The initialization messages about older files describe which arrays cannot be linked.
