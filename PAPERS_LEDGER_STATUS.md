@@ -31,7 +31,7 @@ The queue check no longer counts unavailable view builds as work ahead of a read
 The first LogD C01 check on the Mac reached the first view but saved no completed fit in 178 seconds.
 The general and augmentation views required two separate loads of 5,028 molecules.
 
-The [C01 check](tests/test_papers_c01_resume.py) now loads the 13 LogD views together.
+Commit `5a5718b5` loads the 13 LogD views together in the [C01 check](tests/test_papers_c01_resume.py).
 The first local check saved 11 fits in 178 seconds.
 The second check recovered all 11 fits and saved 6 more in 146 seconds.
 The third check recovered all 17 fits and saved 2 more in 102 seconds.
@@ -285,6 +285,10 @@ The [batch check](tests/experiments/papers/worker_queue.py) counts waiting ARC w
 General Papers jobs use `kpw_`, the run identifier and the wall in seconds.
 The log names remain unchanged.
 Waiting jobs have no assigned prediction task until allocation.
+The check for named builds on either cluster reserves enough builds for waiting ARC workers without other eligible work.
+Both submission commands check the same lock before requesting jobs.
+A worker with no other work checks the queue again after a slow named submission.
+The second check waits up to 40 seconds without holding the ledger lock.
 The ledger keeps the existing priority order after checking successful timings for the requested task.
 An earlier failure on another task previously changed the order of eligible folds.
 The [job report](tests/experiments/papers/job_status.py) now separates time from unit start to timeout from time spent on earlier work in the allocation.

@@ -116,3 +116,17 @@ def test_overlapping_submissions_do_not_hold_up_view_claims(batch):
         with resources.view_reservations(root) as ready:
             assert ready
     assert not sent
+
+
+def test_general_batch_reads_named_reservations_after_locking(batch, monkeypatch):
+    root, run, jobs, sent = batch
+    original = queue.papers_run
+
+    def check(n, path):
+        with resources.worker_submissions(path) as acquired:
+            assert not acquired
+        return original(n, path)
+
+    monkeypatch.setattr(queue, 'papers_run', check)
+    run(1)
+    assert sent == ['11:59:00']

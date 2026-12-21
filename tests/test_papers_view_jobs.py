@@ -67,6 +67,55 @@ def job_name(line):
 
 
 @pytest.mark.parametrize('gpu', [False, True])
+def test_only_spare_first_build_can_be_reserved(root, monkeypatch, capsys, gpu):
+    from experiments.papers import worker_queue
+    from slurm_scripts import papers_views, queue_ledgers as queue
+
+    general = dict(id='8', name=worker_queue.prefix(root) + '3600',
+                   cluster='arc', state='PD', reason='Priority')
+    jobs = [general, dict(general, id='9', reason='JobHeldUser'), dict(general, id='10', state='R'),
+            dict(general, id='11', name=worker_queue.prefix(root / 'earlier') + '3600')]
+    monkeypatch.setattr(queue, 'my_jobs', lambda strict: jobs)
+    before = snapshot(root)
+    with pytest.raises(ValueError, match='1 first builds available'):
+        papers_views._requests(queue, root, 2, gpu=gpu)
+    assert papers_views._requests(queue, root, 1, gpu=gpu)[0][0] == 'logd'
+    papers_views.report(queue, root, jobs)
+    out = capsys.readouterr().out
+    assert '1 available on ARC CPU' in out and '1 of the available builds' in out
+    jobs.append(dict(general, id='12', state='CF'))
+    with pytest.raises(ValueError, match='0 first builds available'):
+        papers_views._requests(queue, root, 1, gpu=gpu)
+    assert before == snapshot(root)
+
+
+def test_waiting_worker_needs_a_build_only_if_other_work_cannot_fit(root, monkeypatch):
+    from experiments.papers import worker_queue
+    from slurm_scripts import papers_views, queue_ledgers as queue
+
+    jobs = [dict(id='8', name=worker_queue.prefix(root) + '3600', cluster='arc', state='PD')]
+    current, settings, pending = papers_views._snapshot(queue, root)
+    work = [(current.row('logd'), dict(name='search_pruned'), 'search_f0')]
+    monkeypatch.setattr(queue, 'papers_candidates', lambda *args: work)
+    for seconds, needed in [(3600, 1), (3599, 0)]:
+        monkeypatch.setattr(current, 'required_wall', lambda *args: seconds)
+        available, reserved = papers_views._available(queue, current, settings, pending, jobs)
+        assert available == ['logd', 'caco2'] and reserved == needed
+
+
+def test_named_reservation_waits_for_a_general_batch(root, monkeypatch):
+    from experiments.papers import resources
+    from slurm_scripts import papers_views, queue_ledgers as queue
+
+    monkeypatch.setattr(papers_views, '_checked_commands', lambda *a: ([], []))
+    monkeypatch.setattr(queue, 'run', lambda *a, **kw: pytest.fail('Unexpected Slurm call'))
+    with resources.worker_submissions(root) as acquired:
+        assert acquired
+        with pytest.raises(SystemExit, match='Another batch'):
+            queue.main(args(root, 1))
+
+
+@pytest.mark.parametrize('gpu', [False, True])
 def test_repeating_the_preview_cannot_submit_the_next_task(root, monkeypatch, capsys, gpu):
     from slurm_scripts import queue_ledgers as queue
 

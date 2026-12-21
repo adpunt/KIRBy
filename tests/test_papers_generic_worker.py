@@ -119,6 +119,42 @@ def test_stalled_submission_leaves_searches_available_and_wait_bounded(allocatio
     assert _unit(current, 'logd')['attempts'] == 0
 
 
+@pytest.mark.parametrize('release, queued', [(True, False), (True, True), (False, False)])
+def test_idle_worker_rechecks_named_jobs_after_a_slow_submission(
+        allocation, monkeypatch, release, queued):
+    from contextlib import ExitStack
+    from types import SimpleNamespace
+
+    current, args, calls, _ = allocation('logd')
+    now = [0.]
+    listed = []
+    reservations = set()
+
+    def listing(force=False):
+        if force:
+            listed.append(now[0])
+        return {'arc': {'101'}, 'htc': set()}
+
+    def wait(seconds):
+        now[0] += seconds
+        if release and now[0] >= 30:
+            if queued:
+                reservations.add(resources.view_job_name(current.root, 'logd'))
+            locks.close()
+
+    monkeypatch.setattr(base, 'refresh_live_jobs', listing)
+    monkeypatch.setattr(base, 'queued_view_jobs', lambda: reservations)
+    monkeypatch.setattr(resources, 'time', SimpleNamespace(monotonic=lambda: now[0], sleep=wait))
+    monkeypatch.setattr(resources, 'check_view_dependencies', lambda *a: None)
+    with ExitStack() as locks:
+        assert locks.enter_context(resources.view_reservations(current.root, submitting=True))
+        assert worker.main([*args, '--max-units', '1']) == 0
+    assert listed == [base.LIVE_TTL_S, 30 if release else 3 * base.LIVE_TTL_S]
+    expected = release and not queued
+    assert calls == ([('logd', 'reps', 'reps')] if expected else [])
+    assert _unit(current, 'logd')['attempts'] == int(expected)
+
+
 @pytest.mark.parametrize('task', ['buchwald_hartwig', 'ginkgo_hic'])
 @pytest.mark.parametrize('device', ['cpu', 'gpu'])
 def test_failing_control_leaves_attempts_available_and_other_work_runs(

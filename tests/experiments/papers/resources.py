@@ -177,7 +177,7 @@ def view_reservations(root, *, submitting=False, wait=0):
 
 
 def worker_submissions(root):
-    """Serialise generic batches without holding up running workers."""
+    """Serialise named and general submissions without locking the ledger."""
     return _reservations(Path(root) / 'worker_submissions.lock', submitting=True, wait=0)
 
 
@@ -205,7 +205,7 @@ def _reservations(path, *, submitting, wait):
 
 
 @contextmanager
-def view_claim_window(current, step):
+def view_claim_window(current, step, *, retry=False):
     """Protect the listing through the claim, including tasks added by extend."""
     from experiments.orchestrate.ledger import LIVE_TTL_S
 
@@ -216,15 +216,17 @@ def view_claim_window(current, step):
     if settings.get('worker_smoke') or settings.get('paper3_smoke'):
         yield
         return
-    # Only dedicated builders wait for a submission, at most one queue
-    # listing lifetime. Other workers can take eligible searches immediately.
+    # Let general workers check searches immediately. If nothing else fits,
+    # allow one more check after the named submission's Slurm calls.
     wait = LIVE_TTL_S if step == 'reps' or not any(settings['open'].values()) else 0
+    if retry:
+        wait = 2 * LIVE_TTL_S
     with view_reservations(current.root, wait=wait) as acquired:
         current.view_submission_busy = not acquired
         try:
             if not acquired:
                 print('Named view submission in progress. Checking other work.', flush=True)
-            yield
+            yield not acquired
         finally:
             current.view_submission_busy = False
 

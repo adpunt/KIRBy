@@ -489,12 +489,13 @@ def main(argv=None):
                             failed_units=L.worker_failures,
                             max_units=a.max_units, one_stage=False, unit_timeout=a.unit_timeout)
     n_rows = 0
+    retry_views = False
     while True:
         found = {}
         L.load()
         if not a.no_sync:
             found = L.scan_disk()
-        with view_claim_window(L, a.stage):
+        with view_claim_window(L, a.stage, retry=retry_views) as views_busy:
             listed = L_mod.refresh_live_jobs(force=True)
             L.check_ended_workers(listed)
             if not a.stage or a.stage == P.PRETRAINING_STEP:
@@ -506,8 +507,15 @@ def main(argv=None):
                     L.apply_scan(found)
                 row_name = L.claim(job, host, a.dataset, mem_gb, a.stage, a.unit)
         if row_name is None:
+            if views_busy and not retry_views:
+                # No claim or ledger lock while waiting. Refresh Slurm and
+                # the remaining allocation before checking work again.
+                retry_views = True
+                print('Waiting for the named view submission before checking again.', flush=True)
+                continue
             print('no dataset with runnable work for this job (the rest is held or done); done', flush=True)
             break
+        retry_views = False
         n_rows += 1
         print(f'=== took {row_name}', flush=True)
         # Check priority again after each result while Paper 3 is open.

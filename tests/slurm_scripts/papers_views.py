@@ -76,17 +76,37 @@ def _snapshot(queue, root, *, gpu=False, only_task=None):
     return current, settings, pending
 
 
-def _requests(queue, root, n, *, gpu=False):
-    current, settings, pending = _snapshot(queue, root, gpu=gpu)
-    from experiments.papers.resources import view_candidates
+def _available(queue, current, settings, pending, jobs):
+    """Leave enough distinct work for the general ARC workers already waiting."""
+    from experiments.papers import resources, worker_queue
 
-    queued = {job['name'] for job in queue.my_jobs(strict=True)}
-    available = view_candidates(current, settings, pending, queued)
-    eligible = {task: key for task, key in pending.items() if task in available}
+    queued = {job['name'] for job in jobs}
+    candidates = resources.view_candidates(current, settings, pending, queued)
+    available = [task for task in pending if task in candidates]
+    workers = worker_queue.pending(current.root, jobs)
+    if not workers or not available:
+        return available, 0
+    # First builds on a fresh allocation have no measured wall requirement.
+    # Count other units only when a distinct waiting worker can fit each one.
+    other = [current.required_wall(row, step['name'], key)
+             for row, step, key in queue.papers_candidates(current, settings, jobs)
+             if step['name'] != 'reps' or row['dataset'] not in candidates]
+    covered = len(other) - len(worker_queue.unmatched(other, workers))
+    return available, min(len(available), len(workers) - covered)
+
+
+def _requests(queue, root, n, *, gpu=False):
+    current, settings, pending = _snapshot(queue, root)
+    from experiments.papers.resources import first_cuda_views
+
+    available, reserved = _available(queue, current, settings, pending, queue.my_jobs(strict=True))
+    limit = len(available) - reserved
+    eligible = [task for task in available if not gpu or first_cuda_views(current, settings, task)][:limit]
     if len(eligible) < n:
         raise ValueError(f'{len(eligible)} first builds available for {n} jobs. '
-                         f'{len(pending) - len(eligible)} already queued or waiting for shared views.')
-    return list(eligible.items())[:n]
+                         f'{len(pending) - len(available)} already queued or waiting for shared views. '
+                         f'{reserved} builds needed by waiting ARC workers.')
+    return [(task, pending[task]) for task in eligible[:n]]
 
 
 def report(queue, root, jobs):
@@ -96,16 +116,18 @@ def report(queue, root, jobs):
 
     queued = {job['name'] for job in jobs}
     reserved = sum(job_name(root, task) in queued for task in pending)
-    candidates = resources.view_candidates(current, settings, pending, queued)
-    available = [task for task in pending if task in candidates]
+    available, general = _available(queue, current, settings, pending, jobs)
+    limit = len(available) - general
     missing = {task: resources.first_cuda_views(current, settings, task) for task in available}
-    optional = [task for task in available if missing[task]]
-    print(f'First view builds | {len(available)} available on ARC CPU | '
+    optional = [task for task in available if missing[task]][:limit]
+    print(f'First view builds | {limit} available on ARC CPU | '
           f'{reserved} already queued | '
           f'{len(optional)} of the available builds can use HTC GPU')
     waiting = len(pending) - reserved - len(available)
     if waiting:
         print(f'{waiting} prediction tasks waiting for shared views')
+    if general:
+        print(f'{general} first builds needed by waiting ARC workers')
     for task in optional:
         print(f'{task} | missing GPU-capable views | {", ".join(missing[task])}')
     print('An earlier view can still require a private rebuild after the order and value checks.')
@@ -160,9 +182,12 @@ def submit(args, queue):
             [tasks, [cmd for cmd, _, _ in commands]]).encode()).hexdigest()[:16]
         if getattr(args, 'preview_id', None) is not None and args.preview_id != preview:
             raise ValueError('The tasks, views or job requests differ from the preview. Check both queues.')
-        from experiments.papers.resources import view_reservations
+        from experiments.papers.resources import view_reservations, worker_submissions
+        batch = nullcontext(True) if args.dry_run else worker_submissions(args.run)
         lock = nullcontext(True) if args.dry_run else view_reservations(args.run, submitting=True)
-        with lock as acquired:
+        with batch as free, lock as acquired:
+            if not free:
+                raise ValueError('Another batch is being submitted for this run')
             if not acquired:
                 raise ValueError('Another worker or submission is checking the view builds. '
                                  'Check the queue again.')

@@ -28,19 +28,21 @@ def pending(root, jobs):
     return workers
 
 
-def remaining(requirements, workers, n):
-    """Spend each pending wall once, longest fitting unit first.
-
-    The result is a wall estimate only. The actual workers keep the
-    ledger's priority order when they receive their allocations.
-    """
-    if not workers:
-        return requirements
+def unmatched(requirements, workers):
+    """Spend each pending wall once, longest fitting unit first."""
     remaining = sorted(requirements)
     for seconds in sorted(workers.values()):
         index = bisect_left(remaining, seconds) - 1
         if index >= 0:
             remaining.pop(index)
+    return remaining
+
+
+def remaining(requirements, workers, n):
+    """Estimate walls only. Allocated workers keep the ledger's priority order."""
+    if not workers:
+        return requirements
+    remaining = unmatched(requirements, workers)
     covered = len(requirements) - len(remaining)
     print(f'{len(workers)} waiting ARC workers cover {covered} distinct eligible units '
           f'by wall time. {len(remaining)} units remain for the next batch.')

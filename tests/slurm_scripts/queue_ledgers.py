@@ -420,25 +420,8 @@ def papers_available(root, *, view_snapshot=False):
             if step != plan.LEGACY_FULL_STEP:
                 work = current.stage_of(rows[name], step)['units'][key]
                 timeouts[id(work)] = name, elapsed[name, step, key]
-    eligible = []
-    for row in rows.values():
-        for step in row['stages']:
-            if step['name'] == plan.LEGACY_FULL_STEP or current.step_hold(row, step):
-                continue
-            for key in current.runnable_units(row, step, mem_gb=MEM_MB // 1024):
-                eligible.append((row, step, key))
-    builds = [row['dataset'] for row, step, _ in eligible if step['name'] == 'reps']
-    if builds:
-        from experiments.papers.resources import view_candidates, view_files_ready
-        jobs = my_jobs(strict=True)
-        queued = {job['name'] for job in jobs}
-        live = {(job['cluster'], job['id'].split('_', 1)[0]) for job in jobs if 'id' in job}
-        checked = [task for task in builds if view_files_ready(settings, task)]
-        builds = view_candidates(current, settings, checked, queued, live_jobs=live)
     ready, retries = [], 0
-    for row, step, key in eligible:
-        if step['name'] == 'reps' and row['dataset'] not in builds:
-            continue
+    for row, step, key in papers_candidates(current, settings):
         ready.append(current.required_wall(row, step['name'], key))
         work = step['units'][key]
         if id(work) in timeouts:
@@ -454,15 +437,45 @@ def papers_available(root, *, view_snapshot=False):
     return ready, running - retries
 
 
+def papers_candidates(current, settings, jobs=None):
+    """List work once per available unit, including shared view builds."""
+    from experiments.papers import plan
+
+    eligible = []
+    for row in current.state['rows'].values():
+        for step in row['stages']:
+            if step['name'] == plan.LEGACY_FULL_STEP or current.step_hold(row, step):
+                continue
+            for key in current.runnable_units(row, step, mem_gb=MEM_MB // 1024):
+                eligible.append((row, step, key))
+    builds = [row['dataset'] for row, step, _ in eligible if step['name'] == 'reps']
+    if builds:
+        from experiments.papers.resources import view_candidates, view_files_ready
+        if jobs is None:
+            jobs = my_jobs(strict=True)
+        queued = {job['name'] for job in jobs}
+        live = {(job['cluster'], job['id'].split('_', 1)[0]) for job in jobs if 'id' in job}
+        checked = [task for task in builds if view_files_ready(settings, task)]
+        builds = view_candidates(current, settings, checked, queued, live_jobs=live)
+    for row, step, key in eligible:
+        if step['name'] == 'reps' and row['dataset'] not in builds:
+            continue
+        yield row, step, key
+
+
+def _papers_root(selected):
+    if selected is not None:
+        return selected
+    pointer = (REPO / 'tests/results/CURRENT_PAPERS').read_text().strip()
+    if not pointer:
+        raise ValueError('empty CURRENT_PAPERS')
+    return (REPO / pointer).resolve()
+
+
 def papers_run(n, selected=None):
     """Check eligibility before probing partitions. Workers recheck at claim time."""
     try:
-        root = selected
-        if root is None:
-            pointer = (REPO / 'tests/results/CURRENT_PAPERS').read_text().strip()
-            if not pointer:
-                raise ValueError('empty CURRENT_PAPERS')
-            root = (REPO / pointer).resolve()
+        root = _papers_root(selected)
         requirements, running = papers_available(root)
     except (ImportError, OSError, ValueError, AttributeError, TypeError, KeyError) as exc:
         sys.exit(f'Cannot check {selected or "CURRENT_PAPERS"}. {exc}. Nothing submitted.')
@@ -570,19 +583,21 @@ def cmd_submit(a):
             import papers_views
         return papers_views.submit(a, sys.modules[__name__])
     smoke = getattr(a, 'paper3_smoke', None)
-    papers, requirements = papers_run(a.n, a.run) if a.papers_only else (None, [])
-    if not papers:
-        return _submit_batch(a, smoke, None, requirements)
+    if not a.papers_only:
+        return _submit_batch(a, smoke, None, [])
     from contextlib import nullcontext
+    sys.path.insert(0, str(REPO / 'tests'))
     from experiments.papers import resources, worker_queue
 
-    # Two consecutive batches must not both estimate their walls from
-    # the same short unit. Generic workers never acquire this lock.
-    lock = nullcontext(True) if a.dry_run else resources.worker_submissions(papers)
+    # Read named reservations and waiting workers under the same lock used
+    # by named submissions. Running workers never acquire this lock.
     try:
+        papers = _papers_root(a.run)
+        lock = nullcontext(True) if a.dry_run else resources.worker_submissions(papers)
         with lock as acquired:
             if not acquired:
                 sys.exit('Another batch is being submitted for this run. Nothing submitted.')
+            papers, requirements = papers_run(a.n, papers)
             workers = worker_queue.pending(papers, my_jobs(strict=True))
             available = worker_queue.remaining(requirements, workers, a.n)
             return _submit_batch(a, smoke, papers, available, workers=workers,

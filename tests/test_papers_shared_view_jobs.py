@@ -52,6 +52,22 @@ def test_first_build_by_priority_reserves_the_shared_folder(current, monkeypatch
     assert '2 prediction tasks waiting for shared views' in out
 
 
+@pytest.mark.parametrize('gpu', [False, True])
+def test_waiting_arc_worker_already_covers_the_only_shared_build(current, monkeypatch, capsys, gpu):
+    from experiments.papers import worker_queue
+
+    jobs = [dict(name=worker_queue.prefix(current.root) + '3600',
+                 id='11', cluster='arc', state='PD', reason='Priority')]
+    monkeypatch.setattr(queue_ledgers, 'my_jobs', lambda strict: jobs)
+    with pytest.raises(ValueError, match='0 first builds available'):
+        papers_views._requests(queue_ledgers, current.root, 1, gpu=gpu)
+    papers_views.report(queue_ledgers, current.root, jobs)
+    out = capsys.readouterr().out
+    assert '0 available on ARC CPU' in out and '0 of the available builds' in out
+    assert '1 first builds needed by waiting ARC workers' in out
+    assert '2 prediction tasks waiting for shared views' in out
+
+
 def test_generic_workers_respect_a_named_build_across_devices(current, monkeypatch):
     reserved = resources.view_job_name(current.root, 'qm9_alpha')
     monkeypatch.setattr(base, 'queued_view_jobs', lambda: {reserved})
