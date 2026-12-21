@@ -226,7 +226,7 @@ The search with 3 views excluded and the isolated checks have separate switches.
 
 ### Checks on the molecular views
 
-The [QM9 loaders](src/kirby/datasets/qm9.py) could delete the original processed files after an incompatible PyG read.
+Before commit `bbf320c4`, the [QM9 loaders](src/kirby/datasets/qm9.py) could delete the original processed files after an incompatible PyG read.
 Both readers attempted deletion in a synthetic failure check.
 Papers now reads existing inputs without downloads, processing or deletion.
 The worker checks the ordered indices against the repository copy when both files exist.
@@ -242,6 +242,18 @@ All 5 earlier GPU-capable views had an ordered copy in the local survey.
 The 4 missing views were topological torsions, 3D pharmacophores, USRCAT and the Coulomb matrix.
 All 144 local checks passed.
 The server needs its own order check.
+
+### Shared Genomic Benchmarks inputs
+
+The fallback downloader can remove an existing Cohn folder and overwrite the ZIP archive.
+The [Papers loader](src/kirby/datasets/nucleotide.py) checks both splits and classes before reuse.
+The downloader receives a fresh private directory under the run when the shared extraction is incomplete.
+The view builder and the searches share the verified private download.
+The local check read 27,791 samples of 500 bases each in 7.75 seconds without downloading any files.
+All 34 local checks of Cohn and QM9 inputs passed.
+The test drive lacks hard links, so the lock test simulated the extra link count.
+
+### LogD and other molecular views
 
 The latest isolated LogD worker on the Mac verified 13 linked views for 5,028 molecules in 66.8 seconds.
 Setup, the worker and the audit together took 79.4 seconds.

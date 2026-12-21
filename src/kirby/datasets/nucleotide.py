@@ -16,6 +16,7 @@ All loaders return a standard dict:
 """
 
 import os
+import stat
 import numpy as np
 from pathlib import Path
 from typing import Dict, List, Tuple
@@ -61,25 +62,13 @@ def assign_chromosome_groups(chromosomes: List[str]) -> Tuple[np.ndarray, int]:
 
 
 def _gb_cache_dir() -> Path:
-    """Stable, shared directory for extracted Genomic Benchmarks datasets.
-
-    Preference order:
-      1. $KIRBY_DATA_DIR/genomic_benchmarks
-      2. $KIRBY_CACHE_DIR/genomic_benchmarks         (server, set in setup.sh)
-      3. ~/.genomic_benchmarks                        (library default fallback)
-
-    Using a stable path (instead of letting the library default to a fresh
-    location each run) is what lets concurrent jobs and reruns share one
-    extracted copy rather than each re-downloading.
-    """
+    """The shared extraction directory is read-only for Papers workers."""
     env_root = os.environ.get('KIRBY_CACHE_DIR')
-    if env_root:
-        cache = Path(env_root) / 'genomic_benchmarks'
+    cache = (Path(env_root) / 'genomic_benchmarks' if env_root
+             else Path.home() / '.genomic_benchmarks')
+    if not os.environ.get('KIRBY_PAPERS_RUN'):
         cache.mkdir(parents=True, exist_ok=True)
-        return cache
-    fallback = Path.home() / '.genomic_benchmarks'
-    fallback.mkdir(parents=True, exist_ok=True)
-    return fallback
+    return cache
 
 
 def _gb_dataset_ready(data_dir: Path) -> bool:
@@ -107,7 +96,114 @@ def _gb_dataset_ready(data_dir: Path) -> bool:
     return False
 
 
-def _gb_download_guarded(name: str, gb_download) -> Path:
+# Released files before the Papers sample selection. See
+# PAPER2_DATASETS/nucleotide.md, "Dataset records" and "Cohn".
+_COHN_COUNTS = {'train': {'negative': 10422, 'positive': 10421},
+                'test': {'negative': 3474, 'positive': 3474}}
+
+
+def _gb_rows(folder: Path, *, papers=False):
+    """Read in the original label and file order. Validate Papers files in the same pass."""
+    if papers and (folder.is_symlink() or not folder.is_dir()):
+        return None
+    cohn = papers and folder.name == 'human_enhancers_cohn'
+    sequences, labels, classes = [], [], None
+    for split in ('train', 'test'):
+        root = folder / split
+        if papers and (root.is_symlink() or not root.is_dir()):
+            return None
+        if not root.exists():
+            continue
+        directories = sorted(d for d in root.iterdir() if d.is_dir())
+        if papers:
+            names = {d.name for d in directories}
+            if len(names) != 2 or (classes is not None and names != classes):
+                return None
+            if cohn and names != _COHN_COUNTS[split].keys():
+                return None
+            classes = names
+        for label, directory in enumerate(directories):
+            if papers and directory.is_symlink():
+                return None
+            files = sorted(directory.glob('*.txt'))
+            if papers and not files:
+                return None
+            if cohn and len(files) != _COHN_COUNTS[split][directory.name]:
+                return None
+            for path in files:
+                if papers and not stat.S_ISREG(path.lstat().st_mode):
+                    return None
+                seq = path.read_text().strip()
+                if papers and (not seq or (cohn and len(seq) != 500)):
+                    return None
+                if seq:
+                    sequences.append(seq)
+                    labels.append(label)
+    return sequences, labels
+
+
+def _papers_gb_input(run: Path, source: Path, name: str, gb_download):
+    """The downloader removes its destination and ZIP. Give it a fresh run folder."""
+    import fcntl
+    from tempfile import TemporaryDirectory
+
+    if name not in GB_TASKS or not run.is_absolute() or not run.is_dir():
+        raise ValueError(f'Invalid Papers run or Genomic Benchmarks task at {run / name}')
+    root = run / 'genomic_inputs'
+    private = root / name
+    lock = root / f'.{name}.lock'
+    for path in (run, root, private, lock):
+        if path.is_symlink():
+            raise ValueError(f'Linked Papers genomic input at {path}')
+
+    def existing():
+        rows = _gb_rows(private, papers=True)
+        if rows is None:
+            raise ValueError(f'Incomplete Papers genomic input at {private}')
+        return private, rows
+
+    if private.exists():
+        return existing()
+    rows = _gb_rows(source, papers=True)
+    if rows is not None:
+        return source, rows
+
+    root.mkdir(exist_ok=True)
+    # The build and search workers have different cache directories but one run.
+    flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(lock, flags, 0o600), 'r+b', buffering=0) as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError(f'Expected a private genomic input lock at {lock}')
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        if private.is_symlink():
+            raise ValueError(f'Linked Papers genomic input at {private}')
+        if private.exists():
+            return existing()
+        with TemporaryDirectory(dir=root) as tmp:
+            expected = Path(tmp) / name
+            extracted = Path(gb_download(name, version=0, dest_path=Path(tmp)))
+            rows = _gb_rows(expected, papers=True) if extracted == expected else None
+            if rows is None:
+                raise ValueError(f'Incomplete Genomic Benchmarks download for {name}')
+            if private.is_symlink() or private.exists():
+                raise ValueError(f'Unexpected Papers genomic input at {private}')
+            os.rename(expected, private)
+    return private, rows
+
+
+def _gb_download_guarded(name: str, gb_download, *, read_rows=False):
+    """Reuse validated Papers rows instead of reopening all 27,791 Cohn files."""
+    cache = _gb_cache_dir()
+    run = os.environ.get('KIRBY_PAPERS_RUN')
+    if run:
+        folder, rows = _papers_gb_input(Path(run), cache / name, name, gb_download)
+        return rows if read_rows else folder
+    folder = _gb_download_shared(name, gb_download, cache)
+    return _gb_rows(folder) if read_rows else folder
+
+
+def _gb_download_shared(name: str, gb_download, cache_dir: Path) -> Path:
     """Download/extract a Genomic Benchmark robustly under concurrency.
 
     The upstream genomic_benchmarks ``download_from_cloud_cache`` hardcodes
@@ -127,7 +223,6 @@ def _gb_download_guarded(name: str, gb_download) -> Path:
     The returned data is identical to calling gb_download directly (same Zenodo
     zip, same extracted layout); only the download timing/robustness changes.
     """
-    cache_dir = _gb_cache_dir()
     data_dir = cache_dir / name
 
     # Fast path: already extracted by a previous run/job — no download at all.
@@ -370,21 +465,7 @@ def load_genomic_benchmark(name: str) -> Dict:
             )
 
         print(f"  Using genomic-benchmarks package...")
-        data_dir = _gb_download_guarded(name, gb_download)
-        all_sequences = []
-        all_labels = []
-
-        for split_name in ['train', 'test']:
-            split_dir = data_dir / split_name
-            if not split_dir.exists():
-                continue
-            class_dirs = sorted(d for d in split_dir.iterdir() if d.is_dir())
-            for label_idx, class_dir in enumerate(class_dirs):
-                for txt_file in sorted(class_dir.glob('*.txt')):
-                    seq = txt_file.read_text().strip()
-                    if seq:
-                        all_sequences.append(seq)
-                        all_labels.append(label_idx)
+        all_sequences, all_labels = _gb_download_guarded(name, gb_download, read_rows=True)
     else:
         all_sequences = []
         all_labels = []
