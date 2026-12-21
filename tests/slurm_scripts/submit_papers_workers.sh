@@ -62,9 +62,31 @@ if [ -n "$pending" ]; then echo "Missing value for $pending." >&2; exit 2; fi
 # Match queue_ledgers.py. A stale submission environment can pin a job to a node.
 for option in ${!SBATCH_@}; do unset "$option"; done
 unset KIRBY_PAPERS_GPU
+set +u; NW=${#WARGS[@]}; set -u        # an empty array trips set -u on older bash
 if (( gpu )); then
     cluster="${cluster:-htc}"
     if [ "$cluster" != htc ]; then echo 'A GPU job needs HTC.' >&2; exit 2; fi
+    # worker.py restricts a GPU allocation to the reps step and its single
+    # reps unit. Match argparse's abbreviations before requesting a start.
+    for ((i = 0; i < NW; i++)); do
+        arg="${WARGS[$i]}"
+        case "${arg%%=*}" in
+            --st|--sta|--stag|--stage|--unit)
+                if [[ "$arg" == *=* ]]; then value="${arg#*=}"
+                else value="${WARGS[$((i+1))]:-}"
+                fi
+                if [ "$value" != reps ]; then
+                    echo 'A Papers GPU worker accepts only --stage reps and --unit reps.' >&2
+                    exit 2
+                fi
+                ;;
+            --s|--u|--un|--uni)
+                # --sleep and --unit-timeout share these prefixes.
+                echo "Ambiguous GPU worker option ${arg%%=*}. Use the full option name." >&2
+                exit 2
+                ;;
+        esac
+    done
     export KIRBY_PAPERS_GPU=1
 else
     cluster="${cluster:-arc}"
@@ -81,7 +103,6 @@ has --cpus-per-task || has -c || SFLAGS+=(--cpus-per-task=8)
 has --mem || SFLAGS+=(--mem=64G)
 if [ -n "$exclude" ]; then SFLAGS+=("--exclude=$exclude"); fi
 NAME=kp
-set +u; NW=${#WARGS[@]}; set -u        # an empty array trips set -u on older bash
 for ((i = 0; i < NW; i++)); do
     [ "${WARGS[$i]}" = "--dataset" ] && NAME="kp_${WARGS[$((i+1))]//:/_}"
 done
