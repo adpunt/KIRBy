@@ -22,10 +22,10 @@ from test_papers_pretraining_files import prepared  # noqa: F401
 engine = import_module('kirby.find_best_hybrid')
 
 
-def _stored(cache, ds, data, tr):
+def _stored(cache, ds, data, tr, fold=0):
     """Record synthetic scores in reverse order. All DNN configurations tie."""
     grid = decided_grid.decided_search(ds)
-    namespace = ds + '__ocv5f0s42'
+    namespace = ds + '__' + engine.nested_cv_cache_namespace(fold, 5, 42)
     y, g = data['labels'][tr], data['groups'][tr]
     reps = {name: x[tr] for name, x in data['reps'].items()}
     identity = dict(metric='rmse', task_type='regression', seed=42, n_folds=5,

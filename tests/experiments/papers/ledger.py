@@ -304,6 +304,9 @@ def settings_env(settings, search=None):
             # The names left out of this search's candidate list. Read by the
             # search itself, not by anything in this file.
             env['KIRBY_SEARCH_REPS_EXCLUDE'] = ','.join(excluded)
+    # The CSV readers and the checks of ordered samples must use the same
+    # directory even when the interactive shell was set up for a different run.
+    env['KIRBY_DATA_DIR'] = env['KIRBY_CACHE_DIR']
     return env
 
 

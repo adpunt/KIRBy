@@ -1352,6 +1352,53 @@ The hours required to rebuild any unverified views on ARC are unmeasured.
 
 ## Pretraining evidence
 
+### Isolated pretraining check on 21 December
+
+Pretraining remains closed.
+The [two early stopping questions](#early-stopping-questions-from-the-worker-check-on-21-december) and verification of the production molecule lists remain open.
+Commit `66ba8305` checks each training and validation loss during pretraining.
+A nonfinite value stops the fit.
+The [checkpoint reader](tests/experiments/papers/pretraining_artifacts.py) now rejects an impossible stopping epoch both on save and on restart.
+
+The [isolated check](tests/experiments/papers/pretraining_smoke.py) can use completed searches from the new production run.
+The November run, smoke runs and tasks with active claims cannot supply searches.
+For the selected prediction task, the view build and all 5 searches with exclusions must have passed.
+No new search starts.
+
+After the choices and file checks, preview the required space on an allocated CPU.
+The example uses the LogD activity objective on fold 0.
+Set `EXCLUDED` to a new sibling folder for the check.
+
+```bash
+python3 -Bu tests/experiments/papers/pretraining_smoke.py --source "${NEW_RUN:?}" --run "${EXCLUDED:?}" --dataset logd --unit chembl_activity__f0
+```
+
+The preview reports the file sizes and available space before training.
+If the production paths are unset, `--lists "$CHEMBL" "$CHEMBL_ZINC15"` checks both explicit files for the isolated run.
+The short API test list cannot supply production or ledger smoke inputs.
+
+Add `--prepare` to the same command after reviewing the preview.
+The command copies the databases, input records, baselines, allocation scores, task files and private views.
+The [task file check](tests/experiments/papers/pretraining_smoke_inputs.py) compares ordered SMILES with the original view build before copying.
+The worker checks the file contents again before launching the fit.
+Papers sets `KIRBY_DATA_DIR` for each worker so an interactive session cannot redirect the task reader to an earlier run.
+The [view check](tests/experiments/papers/pretraining_smoke_views.py) retains links only to verified files in the original shared cache.
+The source folder and `CURRENT_PAPERS` stay unchanged.
+The isolated ledger keeps all 20 pretraining units with no previous attempts.
+Only the pretraining step opens in the copy.
+The command prints a separate worker command for the requested unit.
+Use `ledger.py --run "${EXCLUDED:?}" audit --pretraining` after the worker returns.
+
+The isolated checkout passed 175 synthetic tests before adding the task file checks.
+The normal saved-search reader recovered the selected DNN configuration on all 5 copied LogD folds without starting a fit.
+All 11 prediction tasks passed the synthetic checks for linked and private views.
+The external drive required simulated hard-link counts for 4 view checks and 1 task file check.
+A local check of the original 13 LogD links preserved sample order for 5,028 molecules in 4.2 seconds.
+The first local check with the LogD CSV reached the 145-second limit during repeated checks of the same SMILES.
+Checking the order once and matching file contents on each copy passed in 56 seconds.
+The isolated file contained the same 464,076 bytes as the original.
+No production score or timing estimate follows from these checks.
+
 ### Selected features and learned views on 21 December
 
 The [budget in Paper 2](PAPER_2_OUTLINE.md#L107) is a maximum.
@@ -1397,7 +1444,9 @@ The command does not replace any view or change the ledger.
 
 ### Early stopping questions from the worker check on 21 December
 
-Both questions affect checkpoint selection. No change has been made to either calculation.
+Both questions affect checkpoint selection.
+The validation loss also controls the learning rate schedule.
+No change has been made to either calculation.
 The effects on each task's score are unmeasured.
 
 | Calculation | Current [worker](tests/experiments/papers/pretraining.py) | Alternative |
