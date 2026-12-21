@@ -32,6 +32,37 @@ def current(tmp_path, monkeypatch):
     return run
 
 
+def test_shared_qm9_views_keep_task_and_fold_specific_searches(current):
+    from experiments.papers import search_inputs, worker
+
+    assert {views.folder_name(task) for task in TASKS} == {'qm9'}
+    settings = current.settings()
+    databases, inputs, checks = set(), set(), set()
+    for task in TASKS:
+        row = current.row(task)
+        for search in ('pruned', 'fast'):
+            step = f'search_{search}'
+            units = current.stage_of(row, step)['units']
+            assert set(units) == {f'search_f{i}' for i in range(5)}
+            for fold in range(5):
+                argv, _, _ = worker.command_for(task, row, step, f'search_f{fold}', current.root,
+                                                verify_only=True)
+                assert argv[-5:] == [task, '--fold', str(fold), '--n-folds', '5']
+                database, record = search_inputs._paths(settings, task, search, fold)
+                assert database not in databases and record not in inputs
+                databases.add(database)
+                inputs.add(record)
+        full = current.stage_of(row, 'full_check')['units']
+        assert set(full) == set(plan.full_check_units(task, 5)) and full
+        for key in full:
+            path = plan.result_file(current.root, 'full_check', task, key)
+            assert path and path not in checks
+            checks.add(path)
+        excluded = current.stage_of(row, 'search_reps_excluded')['units']
+        assert len(excluded) == (5 if task in plan.PRETRAINING_DATASETS else 0)
+    assert len(databases) == len(inputs) == 30
+
+
 @pytest.mark.parametrize('gpu', [False, True])
 def test_first_build_by_priority_reserves_the_shared_folder(current, monkeypatch, capsys, gpu):
     root = current.root

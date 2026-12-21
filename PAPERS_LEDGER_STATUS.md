@@ -44,6 +44,20 @@ The restart checks used synthetic data.
 
 ### Queue checks on 21 December
 
+The [separate launcher](tests/slurm_scripts/submit_papers_workers.sh) now reserves a named GPU build through the same [view checks](tests/slurm_scripts/papers_views.py).
+The launcher looks for a waiting job on both clusters before submitting.
+The launcher repeats the eligibility check after the start estimate.
+An array or a second copy of the same named request could use more than one GPU for a single pending build.
+The named path refuses both requests.
+Use `queue_ledgers.py` for batches.
+
+All 48 simulated launcher checks and 62 existing view checks passed.
+The separate [QM9 check](tests/test_papers_shared_view_jobs.py) verified 30 distinct search commands, databases and input records.
+The 3 prediction tasks share views across 5 folds.
+Each task keeps separate pruned and fast searches and separate unpruned comparisons.
+Only HLG has 5 searches with excluded views for pretraining.
+The view and resource checks passed 26 tests after correcting the test for an empty step.
+
 An isolated [view check](tests/slurm_scripts/papers_smoke.py) now checks every linked view before requesting a start and again before submission.
 An inaccessible file needs a cache check before either cluster can use the view.
 The earlier GPU check could mistake a broken link for a missing view.

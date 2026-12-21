@@ -22,6 +22,7 @@ WARGS=(); SFLAGS=()
 seen=0
 cluster=
 gpu=0
+named_gpu=0
 exclude=
 pending=
 add_exclusions() {
@@ -61,7 +62,7 @@ done
 if [ -n "$pending" ]; then echo "Missing value for $pending." >&2; exit 2; fi
 # Match queue_ledgers.py. A stale submission environment can pin a job to a node.
 for option in ${!SBATCH_@}; do unset "$option"; done
-unset KIRBY_PAPERS_GPU
+unset KIRBY_PAPERS_GPU KIRBY_VIEW_REQUEST
 set +u; NW=${#WARGS[@]}; set -u        # an empty array trips set -u on older bash
 if (( gpu )); then
     cluster="${cluster:-htc}"
@@ -71,6 +72,13 @@ if (( gpu )); then
     for ((i = 0; i < NW; i++)); do
         arg="${WARGS[$i]}"
         case "${arg%%=*}" in
+            --da|--dat|--data|--datas|--datase|--dataset)
+                if (( named_gpu )) || [ "$N" != 1 ]; then
+                    echo "Request one GPU job for one prediction task." >&2
+                    exit 2
+                fi
+                named_gpu=1
+                ;;
             --st|--sta|--stag|--stage|--unit)
                 if [[ "$arg" == *=* ]]; then value="${arg#*=}"
                 else value="${WARGS[$((i+1))]:-}"
@@ -80,8 +88,8 @@ if (( gpu )); then
                     exit 2
                 fi
                 ;;
-            --s|--u|--un|--uni)
-                # --sleep and --unit-timeout share these prefixes.
+            --d|--s|--u|--un|--uni)
+                # --dry-run, --sleep and --unit-timeout share these prefixes.
                 echo "Ambiguous GPU worker option ${arg%%=*}. Use the full option name." >&2
                 exit 2
                 ;;
@@ -102,6 +110,26 @@ has --time || has -t || SFLAGS+=(--time=47:59:00)
 has --cpus-per-task || has -c || SFLAGS+=(--cpus-per-task=8)
 has --mem || SFLAGS+=(--mem=64G)
 if [ -n "$exclude" ]; then SFLAGS+=("--exclude=$exclude"); fi
+if (( named_gpu )); then
+    for option in "${SFLAGS[@]}"; do
+        case "${option%%=*}" in
+            --ar*|-a*|--job-n*|-J*|--export*|--wrap|--nodel*|-w*|:)
+                echo "A named GPU build needs one worker with the ledger job name and export." >&2
+                exit 2
+                ;;
+        esac
+    done
+    # A dry preview can run without a ledger or Slurm. Real submissions
+    # reserve the same build as queue_ledgers.py on both clusters.
+    if [ "${DRY:-0}" != 1 ]; then
+        exec python3 -B -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import papers_views, queue_ledgers
+papers_views.submit_named_gpu(queue_ledgers, sys.argv[2:])
+' "$HERE" "${WARGS[@]}" -- "${SFLAGS[@]}"
+    fi
+fi
 NAME=kp
 for ((i = 0; i < NW; i++)); do
     [ "${WARGS[$i]}" = "--dataset" ] && NAME="kp_${WARGS[$((i+1))]//:/_}"

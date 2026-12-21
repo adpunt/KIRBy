@@ -599,6 +599,15 @@ For a Papers-only submission, check the proposed cluster, partition and wall wit
 The script accepts a job count, worker arguments and then Slurm arguments after `--`.
 HTC jobs exclude `htc-g011`. ARC jobs omit the HTC node name.
 
+Use `queue_ledgers.py submit` with `--papers-only --run "$NEW_RUN" --step reps` and the measured wall for first builds.
+Add `--gpu` for missing neural views on HTC.
+The separate launcher accepts one GPU job per named prediction task.
+The launcher checks both clusters for existing jobs and checks the view files again after the start estimate.
+The ledger supplies the job name for the reservation.
+Arrays and custom job names cannot identify one reserved build.
+The separate launcher's `DRY=1` command shows the resource request without reading the ledger.
+Only a real request through the separate launcher assigns the reservation name.
+
 For one unit, name the prediction task, step and unit inside the session.
 The same prerequisites apply to every worker.
 
