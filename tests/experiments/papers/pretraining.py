@@ -33,6 +33,12 @@ import sys
 import time
 from pathlib import Path
 
+# The Papers worker resolves exact local model files before building any
+# pretraining features. Do not let a later model import update a cached ref.
+if __name__ == '__main__' and os.environ.get('KIRBY_PAPERS_RUN'):
+    os.environ['HF_HUB_OFFLINE'] = '1'
+    os.environ['TRANSFORMERS_OFFLINE'] = '1'
+
 HERE = Path(__file__).resolve().parent
 TESTS = HERE.parent.parent
 REPO = TESTS.parent
@@ -42,6 +48,7 @@ for p in (REPO / 'src', TESTS, TESTS / 'experiments'):
 
 import numpy as np   # noqa: E402
 from experiments.papers import pretraining_inputs as inputs, pretraining_artifacts as artifacts
+from experiments.papers import pretraining_storage as storage
 
 SEED = 42
 TIER = 'general'
@@ -371,12 +378,13 @@ def predict_in_batches(net, X, batch_size=BATCH_SIZE):
 # ── The unit ───────────────────────────────────────────────────────────────
 
 def write_result(path, result):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path = storage.file(Path(path))
+    storage.directory(path.parent)
     if result.get('result_schema') == inputs.FINE_TUNING_SCHEMA and path.is_file():
         artifacts.preserve_previous_result(path)
-    tmp = path.with_suffix(f'.json.tmp.{os.getpid()}')
-    tmp.write_text(json.dumps(result, indent=1, allow_nan=False, default=float) + '\n')
+    tmp = storage.file(path.with_suffix(f'.json.tmp.{os.getpid()}'))
+    with storage.open_file(tmp, 'w') as handle:
+        handle.write(json.dumps(result, indent=1, allow_nan=False, default=float) + '\n')
     os.replace(tmp, path)
 
 
@@ -422,7 +430,7 @@ def run(a):
     # The objective is part of the unit's name, so the four objectives of one
     # fold write four result files instead of overwriting one.
     unit = P.PRETRAINING_UNIT.format(objective=a.objective, fold=fold)
-    out_file = Path(a.output) / f'{ds}__{unit}.json'
+    out_file = storage.file(Path(a.output) / f'{ds}__{unit}.json')
     nets_dir = Path(a.output) / f'{ds}__{unit}.networks'
     base = dict(result_schema=inputs.result_schema(a.training_options), dataset=ds, fold=fold,
                 n_outer_folds=n_outer, objective=a.objective,
@@ -512,8 +520,6 @@ def run(a):
     if metric_name not in BUILTIN_METRICS:
         return stop(f'metric {metric_name!r} is not in BUILTIN_METRICS, so the '
                     f'rebuild has no metric to score its model branch with')
-    record, smiles, activity = load_inputs(a)
-    base['input_manifest'] = record
     rebuild_metric = BUILTIN_METRICS[metric_name][0]
     base.update(metric=metric_name, lower_is_better=bool(lower),
                 n_molecules=int(len(labels)), n_train=int(len(train_idx)),
@@ -556,9 +562,21 @@ def run(a):
                              f'at fraction {fraction:g} on {ds} fold {fold}')
     if {name for name, _ in pairs}.intersection(P.REPS_EXCLUDED_REPS):
         raise ValueError('Blueprint uses an excluded view')
+    # The saved selection includes views allocated zero features. None of
+    # their values enter the network or need building on the molecule list.
+    needed = list(dict.fromkeys(k for k, _ in pairs))
+    further = dict(a.training_options['further_training'])
+    compare_rates = 'learning_rates' in further
+    from experiments.papers import pretraining_encoders
+    sources = pretraining_encoders.prepare(needed) if compare_rates else {}
+    record, smiles, activity = load_inputs(a)
+    base['input_manifest'] = record
     identity = {k: base[k] for k in ('dataset', 'fold', 'n_outer_folds', 'objective',
                                      'seed', 'hidden_sizes', 'training_options',
                                      'input_manifest', 'training_settings')}
+    if sources:
+        base['encoder_sha256'] = identity['encoder_sha256'] = {
+            name: encoder.digest for name, encoder in sources.items()}
     if 'search_inputs_sha256' in base:
         identity['search_inputs_sha256'] = base['search_inputs_sha256']
     identity.update(input_width=2 * len(pairs),
@@ -573,9 +591,10 @@ def run(a):
     key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     nets_dir = nets_dir / key
     artifacts.check_folder(nets_dir)
+    storage.directory(nets_dir)
     base['network_id'] = key
-    choice_path = nets_dir / 'feature_choice.npz'
-    tmp_choice = choice_path.with_suffix(f'.{os.getpid()}.npz')
+    choice_path = storage.file(nets_dir / 'feature_choice.npz')
+    tmp_choice = storage.file(choice_path.with_suffix(f'.{os.getpid()}.npz'))
     write_feature_choice(
         tmp_choice,
         feature_info=feature_info, matrix_width=int(X_train_her.shape[1]),
@@ -608,8 +627,6 @@ def run(a):
                     augmentation_donors=list(feature_info['augmentation_info']))
 
     # ── The same features on the pretraining molecules ────────────────────
-    needed = [k for k, v in feature_info.items()
-              if isinstance(v, dict) and 'selected_indices' in v]
     from find_best_hybrid_molecular import FACTORY_REPS
     factory = [r for r in needed if r in FACTORY_REPS]
     if factory:
@@ -633,13 +650,11 @@ def run(a):
     directory = Path(a.output) / 'inputs'
     # An old whole-list .npy records neither the builder nor its library
     # versions. Matched fits use the resumable, versioned representation files.
-    further = dict(a.training_options['further_training'])
-    compare_rates = 'learning_rates' in further
     legacy_cache = None if compare_rates else os.environ.get('KIRBY_CACHE_DIR')
     X_pre, scaler, feature_digest = pretraining_features.build(
         smiles, feature_info, {name: int(train_reps[name].shape[1]) for name in needed},
         directory, cache=legacy_cache, train_indices=pre_train_rows,
-        standardize=a.training_options['standardize_features'])
+        standardize=a.training_options['standardize_features'], sources=sources if compare_rates else None)
     if X_pre.shape != (len(smiles), width):
         raise ValueError('Pretraining feature dimensions differ from the stored choice')
     base.update(pretraining_features_sha256=feature_digest)
@@ -700,7 +715,7 @@ def run(a):
     # ── One network per fraction of features hidden ───────────────────────
     import torch
     from kirby.feature_hiding import hide_features, network_input
-    nets_dir.mkdir(parents=True, exist_ok=True)
+    storage.directory(nets_dir)
     identity.update(output_width=out_width, target=target_record)
     identity.update(feature_choice_sha256=base['feature_choice_sha256'],
                     feat_mean=scaler.mean_.tolist() if scaler is not None else [0.] * width,
@@ -760,7 +775,7 @@ def run(a):
     per_fraction = {}
     for fraction in a.fractions_hidden:
         key = f'{fraction:g}'
-        ckpt_path = nets_dir / f'fraction_{key}.pt'
+        ckpt_path = storage.file(nets_dir / f'fraction_{key}.pt')
         if ckpt_path.is_symlink():
             raise ValueError('Linked pretraining checkpoint')
         print(f'{ds} fold {fold}: fraction {key} of features hidden', flush=True)
@@ -808,8 +823,9 @@ def run(a):
                 ckpt['y_mean'] = target_record['mean']
                 ckpt['y_spread'] = target_record['spread']
             check_checkpoint(ckpt, identity, fraction, pairs, saving=True)
-            tmp = ckpt_path.with_suffix(f'.{os.getpid()}.part')
-            torch.save(ckpt, tmp)
+            tmp = storage.file(ckpt_path.with_suffix(f'.{os.getpid()}.part'))
+            with storage.open_file(tmp, 'wb') as handle:
+                torch.save(ckpt, handle)
             artifacts.publish_once(tmp, ckpt_path)
             ckpt = torch.load(ckpt_path, map_location='cpu', weights_only=True)
             check_checkpoint(ckpt, identity, fraction, pairs)

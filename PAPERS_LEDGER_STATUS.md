@@ -532,6 +532,9 @@ A pending general worker has no assigned task.
 A later named request can leave the general worker without work.
 The pair classifier kernel needs host memory.
 No held jobs have changed.
+The [separate launcher](tests/slurm_scripts/submit_papers_workers.sh) now rejects requests for GPU jobs with a search or training unit.
+The launcher checks the step and unit before asking Slurm for a start time.
+All 67 local queue and launcher checks passed with simulated Slurm responses or dry runs.
 
 QM9 HLG, dipole moment and polarizability share one folder for molecular views.
 The [queue](tests/slurm_scripts/papers_views.py) reserves one builder while the folder has missing or linked views.
@@ -650,6 +653,7 @@ cd /data/stat-ecr/scat9264/KIRBy
 export KIRBY_SKIP_INSTALLS=1
 source ./setup.sh
 timeout 60s python3 -u tests/experiments/papers/check_numbering.py
+timeout 180s python3 -u tests/experiments/papers/check_pretraining_encoders.py
 timeout 120s python3 -u tests/experiments/papers/check_reaction.py --run /data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
 timeout 180s python3 -u tests/experiments/papers/check_paper3_dependencies.py --data-dir /data/stat-ecr/scat9264/moleculeace_benchmark
 ```
@@ -1286,6 +1290,31 @@ The [ARC check](tests/slurm_scripts/runbook/PAPERS.md#check-the-november-run) us
 The hours required to rebuild any unverified views on ARC are unmeasured.
 
 ## Pretraining evidence
+
+### Selected features and learned views on 21 December
+
+The [budget in Paper 2](PAPER_2_OUTLINE.md#L107) is a maximum.
+Three checks previously required exactly the budgeted number of features.
+The [worker](tests/experiments/papers/pretraining.py) and [ledger](tests/experiments/papers/pretraining_ready.py) now check the saved width against the actual feature count.
+The search record keeps the original budget.
+The worker skips a view assigned 0 features when building the pretraining list.
+The restart tests used 10 selected features under a 25-feature budget across all 4 objectives at both learning rates.
+
+The [encoder check](tests/experiments/papers/check_pretraining_encoders.py) found all 9 learned views on the Mac in 8.36 seconds.
+The separate local test encoded 20 control molecules with all 9 models in 59.52 seconds.
+Each view returned finite values.
+The tests establish which encoder files were available locally.
+Earlier feature values and server files need separate checks.
+
+The worker verifies the weights, vocabulary and source files before using each selected encoder.
+New files for a changed encoder occupy a separate folder.
+Every objective on a fold must use the same ordered features and encoder files.
+The [storage checks](tests/experiments/papers/pretraining_storage.py) reject links in private pretraining outputs and verify interrupted builds before cleanup.
+The tests used simulated hard link and pipe metadata where the external drive lacked support.
+The tests used real symbolic links.
+The isolated copy passed 396 local checks of pretraining and the required searches.
+A worker check of a pretraining fit still needs 5 complete folds with exclusions in the same isolated folder.
+A successful audit exit alone allows pending folds.
 
 ### Early stopping questions from the worker check on 21 December
 

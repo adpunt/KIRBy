@@ -1,5 +1,4 @@
 """Build a slice of SMI-TED with the complete list's encoding batches."""
-import fcntl
 import hashlib
 from importlib.machinery import PathFinder
 import json
@@ -8,6 +7,8 @@ from pathlib import Path
 import sys
 
 import numpy as np
+
+from experiments.papers import pretraining_storage as storage
 
 
 _CHECK = 65536
@@ -61,31 +62,29 @@ def _normalizer():
 
 def _valid_positions(smiles, folder):
     """Resume normalization checks after interruption. Only completed parts are visible."""
-    folder.mkdir(parents=True, exist_ok=True)
     valid = np.empty(len(smiles), dtype=bool)
     normalize = None
-    with (folder / 'validity.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with storage.locked(folder / 'validity.lock'):
         for start in range(0, len(smiles), _CHECK):
             stop = min(start + _CHECK, len(smiles))
-            path = folder / f'valid_{start}_{stop}.npz'
+            path = storage.file(folder / f'valid_{start}_{stop}.npz')
             part = smiles[start:stop]
             digest = hashlib.sha256(json.dumps(part).encode()).hexdigest()
             if path.exists():
-                with np.load(path, allow_pickle=False) as saved:
+                with storage.open_file(path, 'rb') as f, np.load(f, allow_pickle=False) as saved:
                     mask = saved['valid']
                     if (saved['digest'].item() != digest or mask.shape != (len(part),)
                             or mask.dtype != np.bool_):
                         raise ValueError(f'Invalid SMI-TED validity cache {path}')
                 valid[start:stop] = mask
                 continue
+            tmp = storage.file(path.with_suffix('.pending'))
             if normalize is None:
                 normalize = _normalizer()
             mask = np.fromiter((normalize(s) is not None for s in part), bool, count=len(part))
-            tmp = path.with_suffix('.pending')
-            with tmp.open('wb') as out:
+            with storage.open_file(tmp, 'wb') as out:
                 np.savez(out, digest=digest, valid=mask)
-            os.replace(tmp, path)
+            os.replace(storage.file(tmp), storage.file(path))
             valid[start:stop] = mask
             print(f'SMI-TED checked {stop:,} of {len(smiles):,} molecules', flush=True)
     return np.flatnonzero(valid)

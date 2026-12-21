@@ -1,5 +1,4 @@
 """Verify each fold's selection and the three networks trained on those features."""
-import fcntl
 import hashlib
 import json
 import math
@@ -8,6 +7,7 @@ from pathlib import Path
 import re
 
 from experiments.papers import pretraining_inputs as inputs
+from experiments.papers import pretraining_storage as storage
 
 
 def fingerprint(record):
@@ -71,9 +71,9 @@ def check_network(ckpt, identity, *, saving):
 
 def publish_once(temp, path):
     """Keep the first complete file if two workers finish the same work."""
-    with (path.parent / '.pretraining.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        require(not path.is_symlink(), f'Linked pretraining file at {path}')
+    with storage.locked(path.parent / '.pretraining.lock'):
+        storage.file(temp)
+        storage.file(path)
         if path.exists():
             temp.unlink()
         else:
@@ -82,24 +82,29 @@ def publish_once(temp, path):
 
 def _publish(path, value):
     """Publish immutable evidence without replacing an earlier selection."""
-    temp = path.with_suffix(f'.{os.getpid()}.pending')
-    temp.write_text(value)
-    publish_once(temp, path)
-    require(not path.is_symlink() and path.read_text() == value, f'Changed selection at {path}')
+    # Different objectives can reach the same fold on different nodes with
+    # identical process IDs. Lock before opening the shared pending name.
+    with storage.locked(path.parent / '.pretraining.lock'):
+        if not storage.file(path).exists():
+            temp = storage.file(path.with_suffix(f'.{os.getpid()}.pending'))
+            with storage.open_file(temp, 'w') as handle:
+                handle.write(value)
+            os.replace(temp, path)
+        require(path.read_text() == value, f'Changed selection at {path}')
 
 
 def preserve_previous_result(path):
     """Keep the original two-rate report when a retry supplies the task histories."""
-    require(not path.is_symlink(), f'Linked pretraining result at {path}')
-    previous = path.read_bytes()
+    previous = storage.file(path).read_bytes()
     try:
         saved = json.loads(previous)
     except ValueError:
         return
     if isinstance(saved, dict) and saved.get('result_schema') == inputs.PREVIOUS_FINE_TUNING_SCHEMA:
         archive = path.with_suffix(f'.json.{hashlib.sha256(previous).hexdigest()}.previous')
-        temp = archive.with_suffix(f'.{os.getpid()}.pending')
-        temp.write_bytes(previous)
+        temp = storage.file(archive.with_suffix(f'.{os.getpid()}.pending'))
+        with storage.open_file(temp, 'wb') as handle:
+            handle.write(previous)
         publish_once(temp, archive)
         require(archive.read_bytes() == previous, f'Changed pretraining report at {archive}')
 
@@ -110,9 +115,11 @@ def selection_path(result_path, d):
 
 def lock_selection(result_path, d, identity):
     """Every objective of one outer fold must use the same ordered features."""
-    selection = fingerprint({k: identity[k] for k in
-                             ('dataset', 'fold', 'n_outer_folds', 'seed', 'blueprint',
-                              'fold_sha256', 'heldout_sha256', 'task_sha256', 'pairs')})
+    fields = ('dataset', 'fold', 'n_outer_folds', 'seed', 'blueprint',
+              'fold_sha256', 'heldout_sha256', 'task_sha256', 'pairs')
+    if 'encoder_sha256' in identity:
+        fields += ('encoder_sha256',)
+    selection = fingerprint({k: identity[k] for k in fields})
     _publish(selection_path(result_path, d), selection)
     return selection
 
@@ -124,9 +131,10 @@ def check_folder(folder):
 
 def verify_selection(path, d, expected, pairs):
     from kirby.stored_feature_choice import feature_pairs, read_feature_choice
-    require(not path.is_symlink(), 'Linked pretraining feature choice')
+    storage.file(path)
     info, meta = read_feature_choice(path)
-    require(feature_pairs(info) == pairs and len(pairs) == d['blueprint_budget']
+    require(feature_pairs(info) == pairs and type(d['blueprint_budget']) is int
+            and 0 < len(pairs) == expected['width'] <= d['blueprint_budget']
             and len(set(pairs)) == len(pairs) and not meta['aug_order']
             and all(name in d['blueprint_reps'] and idx >= 0 for name, idx in pairs)
             and all(meta.get(k) == v for k, v in expected.items()),
@@ -241,7 +249,7 @@ def verify_result(d, result_path, *, publish=False):
             'Pretraining result schema differs from training options')
     for name in ('seconds', 'feature_build_seconds'):
         require(finite(d.get(name)) and d[name] >= 0, f'Invalid duration for {name}')
-    path = Path(result_path)
+    path = storage.file(Path(result_path))
     stem = f"{d['dataset']}__{d['objective']}__f{d['fold']}"
     require(path.name == stem + '.json' and not path.is_symlink() and not path.parent.is_symlink(),
             'Wrong pretraining result path')
@@ -249,7 +257,7 @@ def verify_result(d, result_path, *, publish=False):
         require(re.fullmatch('[0-9a-f]{64}', d[field]), f'Invalid {field}')
     folder = path.parent / (stem + '.networks') / d['network_id']
     check_folder(folder)
-    fixed = selection_path(path, d)
+    fixed = storage.file(selection_path(path, d))
     require(not fixed.is_symlink() and fixed.read_text() == d['selection_sha256'],
             'Different selection for this fold')
     target, objective = d['target'], d['objective']
@@ -260,7 +268,8 @@ def verify_result(d, result_path, *, publish=False):
             and d['n_pretraining_training_part'] == cut and d['n_pretraining_holdout'] == n - cut
             and d['n_train'] > 0 and d['n_heldout'] > 0
             and d['n_train'] + d['n_heldout'] == d['n_molecules']
-            and d['n_features'] == d['blueprint_budget'] and finite(d['blueprint_score_mean'])
+            and type(d['n_features']) is int and type(d['blueprint_budget']) is int
+            and 0 < d['n_features'] <= d['blueprint_budget'] and finite(d['blueprint_score_mean'])
             and target['kind'] == pt.OBJECTIVES[objective] == d['objective_is']
             and target['width'] == d['output_width'] > 0, 'Wrong fold, target or training settings')
     if objective == 'chembl_activity':
@@ -279,18 +288,21 @@ def verify_result(d, result_path, *, publish=False):
                     and target['standardize'] == pt.DESCRIPTOR_STANDARDIZE
                     and d['chemberta_limitation'] == pt.CHEMBERTA_LIMITATION,
                     'Invalid descriptor settings or missing ChemBERTa limitation')
-    choice = folder / 'feature_choice.npz'
+    choice = storage.file(folder / 'feature_choice.npz')
     require(Path(d['feature_choice']) == choice and not choice.is_symlink()
             and inputs.checked_digest(choice) == d['feature_choice_sha256'], 'Stored features changed')
+    if 'learning_rates' in d['training_options']['further_training']:
+        from experiments.papers.pretraining_encoders import check_record
+        check_record(d, choice)
     for fraction in inputs.FRACTIONS:
         entry = d['per_fraction'][f'{fraction:g}']
-        checkpoint = folder / f'fraction_{fraction:g}.pt'
+        checkpoint = storage.file(folder / f'fraction_{fraction:g}.pt')
         require(Path(entry['checkpoint']) == checkpoint and not checkpoint.is_symlink()
                 and inputs.checked_digest(checkpoint) == entry['checkpoint_sha256'],
                 'Pretraining checkpoint changed')
         verify_scores(d, fraction)
     signature = fingerprint(d)
-    proof = folder / f'verified-{signature}.sha256'
+    proof = storage.file(folder / f'verified-{signature}.sha256')
     if publish:
         _publish(proof, signature)
     require(not proof.is_symlink() and proof.read_text() == signature, 'Unverified pretraining result')

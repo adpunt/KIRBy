@@ -91,7 +91,9 @@ def _choice_metadata(path):
                 meta = json.loads(np.frombuffer(stream.read(dtype.itemsize), dtype=dtype, count=1).item())
             counts = meta['n_features_per_rep']
             expected = ['meta.npy', *(f'{_REP_PREFIX}{name}.npy' for name in counts)]
-            if (Counter(archive.namelist()) != Counter(expected)
+            if (type(meta['width']) is not int or meta['width'] <= 0
+                    or any(type(n) is not int or n < 0 for n in counts.values())
+                    or Counter(archive.namelist()) != Counter(expected)
                     or Counter(meta['rep_order']) != Counter(counts.keys())
                     or sum(counts.values()) != meta['width']):
                 raise ValueError('Incomplete stored feature choice')
@@ -101,7 +103,7 @@ def _choice_metadata(path):
 
 
 def _stored_choice(root, task, objective, fold, result):
-    from experiments.papers import audit, pretraining_artifacts, pretraining_inputs
+    from experiments.papers import audit, pretraining_artifacts, pretraining_inputs, pretraining_storage
     from experiments.reduced_search import clean_tier
     from kirby.find_best_hybrid import nested_cv_cache_namespace
     from kirby.stored_feature_choice import FORMAT
@@ -116,13 +118,18 @@ def _stored_choice(root, task, objective, fold, result):
     if Path(result['feature_choice']) != path or path.is_symlink() or not path.is_file():
         raise ValueError('Missing or unexpected stored feature choice')
     revision = audit._stamp(path)
+    pretraining_storage.file(path)
     if pretraining_inputs.checked_digest(path) != result['feature_choice_sha256']:
         raise ValueError('Stored feature choice changed')
     meta = _choice_metadata(path)
+    # The budget is a maximum. The network uses the actual selection width.
+    if (type(result.get('n_features')) is not int or type(result.get('blueprint_budget')) is not int
+            or not 0 < result['n_features'] <= result['blueprint_budget']):
+        raise ValueError('Stored features differ from the pretraining report')
     expected = dict(format=FORMAT, dataset=task, fold=fold, n_outer_folds=5, seed=42,
                     search_namespace=nested_cv_cache_namespace(fold, 5, 42), tier='general',
                     condition_suffix=clean_tier(task).partition('__cond-')[2] or None,
-                    model='dnn', aug_condition='none', aug_order=[], width=result['blueprint_budget'],
+                    model='dnn', aug_condition='none', aug_order=[], width=result['n_features'],
                     score_mean=result['blueprint_score_mean'], score_metric=result['metric'],
                     lower_is_better=result['lower_is_better'], n_train_molecules=result['n_train'],
                     extra={'step': plan.PRETRAINING_STEP, 'objective': objective})

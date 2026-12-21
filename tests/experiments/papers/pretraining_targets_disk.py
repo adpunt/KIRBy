@@ -1,5 +1,4 @@
 """Build the pretraining targets in molecule order and reuse them across folds."""
-import fcntl
 import hashlib
 import json
 import os
@@ -8,6 +7,7 @@ import shutil
 
 import numpy as np
 
+from experiments.papers import pretraining_storage as storage
 from kirby import pretraining_targets as targets
 
 
@@ -15,12 +15,16 @@ from kirby import pretraining_targets as targets
 _ROWS = 4096
 
 
-def _digest(path):
+def _digest_file(f):
     h = hashlib.sha256()
-    with Path(path).open('rb') as f:
-        for block in iter(lambda: f.read(1024 * 1024), b''):
-            h.update(block)
+    for block in iter(lambda: f.read(1024 * 1024), b''):
+        h.update(block)
     return h.hexdigest()
+
+
+def _digest(path):
+    with Path(path).open('rb') as f:
+        return _digest_file(f)
 
 
 def _key(record):
@@ -56,13 +60,15 @@ def _compute(smiles, folder, identity, key):
     # Count both copies, including the temporary uncompressed NumPy archives.
     required = output_bytes + 65536
     for rows in _slices(n):
-        if not _chunk(folder, rows).exists():
+        path = _chunk(folder, rows)
+        if not storage.file(path).exists():
+            storage.file(path.with_suffix('.part'))
             required += (rows.stop - rows.start) * (4 * width + ((width + 7) // 8 if descriptors else 0))
             required += 8192
     if shutil.disk_usage(folder).free < required:
         raise OSError(f'Need {required} free bytes for pretraining targets in {folder}')
     for rows in _slices(n):
-        path = _chunk(folder, rows)
+        path = storage.file(_chunk(folder, rows))
         if path.exists():
             continue
         if descriptors:
@@ -73,20 +79,20 @@ def _compute(smiles, folder, identity, key):
                 raise ValueError('RDKit functional groups changed during the build')
             values, unparsed, missing = (block[k] for k in ('values', 'unparsed', 'not_computed'))
         temp = path.with_suffix('.part')
-        with temp.open('wb') as f:
+        with storage.open_file(temp, 'wb') as f:
             np.savez(f, key=key, start=rows.start, values=values,
                      mask=np.packbits(missing, axis=1) if descriptors else np.empty(0, np.uint8),
                      unparsed=int(unparsed.sum()), missing=int(missing.sum()))
             f.flush()
             os.fsync(f.fileno())
-        os.replace(temp, path)
+        os.replace(storage.file(temp), storage.file(path))
 
 
 def _read(folder, rows, identity, key):
     path = _chunk(folder, rows)
     n, width = rows.stop - rows.start, len(identity['names'])
     descriptors = identity['objective'] == 'rdkit_descriptors'
-    with np.load(path, allow_pickle=False) as block:
+    with storage.open_file(path, 'rb') as f, np.load(f, allow_pickle=False) as block:
         values, packed = block['values'], block['mask']
         missing, unparsed = int(block['missing']), int(block['unparsed'])
         if (block['key'].item() != key or int(block['start']) != rows.start
@@ -143,6 +149,19 @@ def _statistics(folder, identity, key, training):
     return mean, np.where(spread > 0., spread, 1.)
 
 
+def _stage(folder, *, complete=False):
+    stage = folder / 'output'
+    if not complete:
+        storage.directory(stage)
+    elif not storage.has_directory(stage):
+        raise FileNotFoundError(stage)
+    expected = {storage.file(stage / name) for name in ('target.f32', 'manifest.json')}
+    found = set(stage.iterdir())
+    if found - expected or (complete and found != expected):
+        raise ValueError(f'Unexpected files in pretraining target output {stage}')
+    return stage
+
+
 def _publish(folder, destination, identity, key, training):
     names = identity['names']
     record = dict(names=names, width=len(names), molecules_rdkit_could_not_parse=0,
@@ -152,9 +171,8 @@ def _publish(folder, destination, identity, key, training):
         record.update(descriptor_list=identity['descriptor_list'], standardize=identity['standardize'])
         mean, spread = _statistics(folder, identity, key, training)
     stage = folder / 'output'
-    stage.mkdir(exist_ok=True)
     h = hashlib.sha256()
-    with (stage / 'target.f32').open('wb') as f:
+    with storage.open_file(stage / 'target.f32', 'wb') as f:
         for rows in _slices(identity['rows']):
             values, missing, unparsed, count = _read(folder, rows, identity, key)
             if descriptors:
@@ -170,11 +188,28 @@ def _publish(folder, destination, identity, key, training):
         f.flush()
         os.fsync(f.fileno())
     manifest = dict(identity=identity, record=record, sha256=h.hexdigest())
-    with (stage / 'manifest.json').open('w') as f:
+    with storage.open_file(stage / 'manifest.json', 'w') as f:
         json.dump(dict(manifest, checksum=_key(manifest)), f, allow_nan=False)
         f.flush()
         os.fsync(f.fileno())
-    os.rename(stage, destination)
+    if storage.has_directory(destination):
+        raise FileExistsError(destination)
+    os.rename(_stage(folder, complete=True), destination)
+
+
+def _cleanup(folder, n):
+    """Check all remaining batches before removing any, including on restart."""
+    if not storage.has_directory(folder):
+        return
+    expected = {_chunk(folder, rows) for rows in _slices(n)}
+    remaining = list(folder.iterdir())
+    for path in remaining:
+        if path not in expected:
+            raise ValueError(f'Unexpected pretraining target file at {path}')
+        storage.file(path)
+    for path in remaining:
+        storage.file(path).unlink()
+    folder.rmdir()
 
 
 def build(smiles, objective, training_part, directory, *, descriptor_list, standardize):
@@ -204,25 +239,24 @@ def build(smiles, objective, training_part, directory, *, descriptor_list, stand
                     rdkit=rdBase.rdkitVersion, numpy=np.__version__, dtype=np.dtype('f4').str,
                     builder=_digest(__file__), targets=_digest(targets.__file__))
     key = _key(identity)
-    root = Path(directory)
-    root.mkdir(parents=True, exist_ok=True)
+    root = storage.directory(directory)
     destination = root / key
     folder = root / (key + '.pending')
-    with (root / (key + '.lock')).open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        if not destination.exists():
-            folder.mkdir(exist_ok=True)
+    with storage.locked(root / (key + '.lock')):
+        if not storage.has_directory(destination):
+            storage.directory(folder)
+            _stage(folder)
             _compute(smiles, folder, identity, key)
             _publish(folder, destination, identity, key, training)
-        path = destination / 'target.f32'
-        manifest = json.loads((destination / 'manifest.json').read_text())
+        path = storage.file(destination / 'target.f32')
+        with storage.open_file(destination / 'manifest.json', 'r') as f:
+            manifest = json.load(f)
         checksum = manifest.pop('checksum', None)
-        if (checksum != _key(manifest) or manifest.get('identity') != identity
-                or path.stat().st_size != n * len(names) * 4
-                or manifest.get('sha256') != _digest(path)):
-            raise ValueError(f'Invalid pretraining target cache {destination}')
-        if folder.exists():
-            for rows in _slices(n):
-                _chunk(folder, rows).unlink(missing_ok=True)
-            folder.rmdir()
-        return np.memmap(path, mode='r', dtype=np.float32, shape=(n, len(names))), manifest['record']
+        with storage.open_file(path, 'rb') as f:
+            if (checksum != _key(manifest) or manifest.get('identity') != identity
+                    or os.fstat(f.fileno()).st_size != n * len(names) * 4
+                    or manifest.get('sha256') != _digest_file(f)):
+                raise ValueError(f'Invalid pretraining target cache {destination}')
+            matrix = np.memmap(f, mode='r', dtype=np.float32, shape=(n, len(names)))
+            _cleanup(folder, n)
+            return matrix, manifest['record']

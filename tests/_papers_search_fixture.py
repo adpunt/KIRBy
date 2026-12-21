@@ -9,7 +9,7 @@ from experiments.reduction_record import source_path
 from kirby.result_cache import ResultCache
 
 
-def write_pretraining_choice(root, choice, names):
+def write_pretraining_choice(root, choice, names, *, width=None):
     """Write a LogD fold 0 selection using the same NPZ writer as the worker."""
     import numpy as np
     from experiments.papers import pretraining_inputs
@@ -17,6 +17,8 @@ def write_pretraining_choice(root, choice, names):
     from kirby.stored_feature_choice import write_feature_choice
 
     score, budget, allocation, importance, evaluator, count = choice
+    if width is None:
+        width = budget
     reps = sorted(names)
     blueprint = Blueprint(reps, allocation, importance, budget, internal_evaluator=evaluator,
                           augmentation_strategy='none', metric='rmse', rep_count=count,
@@ -25,7 +27,7 @@ def write_pretraining_choice(root, choice, names):
     report = plan.result_file(root, plan.PRETRAINING_STEP, 'logd', 'hidden_features__f0')
     path = report.with_suffix('.networks') / network_id / 'feature_choice.npz'
     write_feature_choice(
-        path, feature_info={reps[0]: dict(selected_indices=np.arange(budget))}, matrix_width=budget,
+        path, feature_info={reps[0]: dict(selected_indices=np.arange(width))}, matrix_width=width,
         dataset='logd', fold=0, n_outer_folds=5, seed=42, search_namespace=nested_cv_cache_namespace(0, 5, 42),
         tier='general', aug_condition='none', model='dnn', score_mean=score, score_metric='rmse',
         lower_is_better=True, blueprint=blueprint, n_train_molecules=10,
@@ -33,7 +35,7 @@ def write_pretraining_choice(root, choice, names):
     return dict(network_id=network_id, feature_choice=str(path),
                 feature_choice_sha256=pretraining_inputs.digest(path), metric='rmse',
                 lower_is_better=True, n_train=10, blueprint_score_mean=score, blueprint_reps=reps,
-                blueprint_budget=budget, blueprint_allocation=allocation,
+                blueprint_budget=budget, n_features=width, blueprint_allocation=allocation,
                 blueprint_importance=importance, aug_condition='none')
 
 

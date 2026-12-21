@@ -44,7 +44,7 @@ def _settings(tmp_path, objective, monkeypatch):
                 further_training=dict(batch_size=8, learning_rate=.01, patience=2))
 
 
-def _synthetic_fold(tmp_path, monkeypatch, objective, compare):
+def _synthetic_fold(tmp_path, monkeypatch, objective, compare, *, budget=10):
     dataset = 'chembl_qsar_d2'
     pt = _settings(tmp_path, objective, monkeypatch)
     if compare:
@@ -68,8 +68,8 @@ def _synthetic_fold(tmp_path, monkeypatch, objective, compare):
     monkeypatch.setattr(fbh, 'get_model', lambda *a, **kw: object())
     monkeypatch.setattr(fbh, 'nested_cv_outer_folds',
                         lambda *a: [(np.arange(8), np.array([8, 9]))])
-    bp = SimpleNamespace(reps=['synthetic'], budget=10, objective='predictive',
-                         to_dict=lambda: dict(reps=['synthetic'], budget=10))
+    bp = SimpleNamespace(reps=['synthetic'], budget=budget, objective='predictive',
+                         to_dict=lambda: dict(reps=['synthetic'], budget=budget))
     def search(*args, **kw):
         np.testing.assert_array_equal(kw['train_idx'], np.arange(8))
         assert kw['downstream_model'] == 'dnn' and kw['fold_i'] == 0
@@ -163,7 +163,9 @@ def test_task_fits_with_real_adam_and_approved_settings(tmp_path, monkeypatch, o
 @pytest.mark.parametrize('objective', sorted(pretraining.OBJECTIVES))
 @pytest.mark.parametrize('compare', [False, True], ids=['standalone', 'both_rates'])
 def test_pretraining_unit_restart(tmp_path, monkeypatch, objective, compare):
-    dataset, data, pt = _synthetic_fold(tmp_path, monkeypatch, objective, compare)
+    # Both rates run on a shorter selection. No added features to fill the budget.
+    budget = 25 if compare else 10
+    dataset, data, pt = _synthetic_fold(tmp_path, monkeypatch, objective, compare, budget=budget)
     if compare:
         # Same name and shape, no proof of how the old features were built.
         old_list = [f'synthetic{i}' for i in range(12)]
@@ -273,6 +275,7 @@ def test_pretraining_unit_restart(tmp_path, monkeypatch, objective, compare):
         assert result['target']['kind'] == pretraining.OBJECTIVES[objective]
         assert result['target']['width'] == result['output_width'] == expected_width
         assert result['n_features'] == 10 and result['metric'] == 'rmse'
+        assert result['blueprint_budget'] == budget
         assert set(result['per_fraction']) == {f'{f:g}' for f in inputs.FRACTIONS}
         assert len(further_calls) == len(inputs.FRACTIONS) * len(rates)
         if compare:
@@ -354,7 +357,7 @@ def test_pretraining_unit_restart(tmp_path, monkeypatch, objective, compare):
     for change in (dict(metric='mae'), dict(search='pruned'), dict(search_space='fast'),
                    dict(search_pruning='calibrated'), dict(representations_left_out=''),
                    dict(blueprint_reps=['graph_kernel']), dict(result_schema='old'),
-                   dict(seed=5), dict(n_features=0), dict(n_heldout=0), dict(target={}),
+                   dict(seed=5), dict(n_features=0), dict(blueprint_budget=9), dict(n_heldout=0), dict(target={}),
                    dict(per_fraction={**second['per_fraction'], '0.25': {}})):
         invalid(dict(second, **change))
     if objective == 'rdkit_descriptors':

@@ -81,6 +81,23 @@ def test_exact_tie_on_other_evaluator_or_count_cannot_replace_the_saved_winner(c
     ready.verify_result(*args, dict(replacement, search_inputs_sha256=digest))
 
 
+def test_selected_width_can_be_below_the_budget_but_must_match_the_saved_choice(current):
+    run, _ = current
+    choices, names, digest = ready.inspect_fold(run.settings(), 'logd', 0, with_digest=True)
+    winner = next(c for c in choices if c[1] > 1)
+    budget = winner[1]
+    args = run, 'logd', 'hidden_features', 0
+    result = write_pretraining_choice(run.root, winner, names, width=budget - 1)
+    result['search_inputs_sha256'] = digest
+    ready.verify_result(*args, result)
+    for width in (0, True, budget, budget + 1):
+        with pytest.raises(ValueError, match='differ'):
+            ready.verify_result(*args, dict(result, n_features=width))
+    too_many = write_pretraining_choice(run.root, winner, names, width=budget + 1)
+    with pytest.raises(ValueError, match='differ'):
+        ready.verify_result(*args, dict(too_many, search_inputs_sha256=digest))
+
+
 def test_winner_requires_the_checked_selection_file_and_one_bounded_metadata_string(current, monkeypatch):
     from zipfile import ZipFile
     import numpy as np

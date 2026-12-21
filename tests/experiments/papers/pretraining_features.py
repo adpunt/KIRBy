@@ -4,9 +4,7 @@ Existing molecule-list caches stay read-only. Each new file contains one
 ordered part of one representation, shared by every task using the same list.
 Temporary matrices disappear when the worker exits, including on wall timeout.
 """
-from contextlib import contextmanager
 import errno
-import fcntl
 import hashlib
 import importlib.metadata
 import json
@@ -17,6 +15,8 @@ import shutil
 import tempfile
 
 import numpy as np
+
+from experiments.papers import pretraining_storage as storage
 
 # Preserve the molecular encoders' batches. A storage boundary must also
 # coincide with an encoding batch boundary.
@@ -86,14 +86,6 @@ def _reserve(file, directory, size, missing):
     _space(directory, size + missing)
 
 
-@contextmanager
-def _locked(folder):
-    folder.mkdir(parents=True, exist_ok=True)
-    with (folder / 'build.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        yield
-
-
 def _read_file(path, key, name, count, width):
     """Check identity and the archive checksum before returning any values."""
     with np.load(path, allow_pickle=False) as saved:
@@ -112,16 +104,30 @@ def _build(smiles, name):
     return get_representations(smiles, name, cache=False)[name]
 
 
-def _part(folder, key, name, width, smiles, part, encoder=None):
-    path = folder / f'{part.start}-{part.stop}.npz'
+def _part(folder, key, name, width, smiles, part, encoder=None, source=None):
+    path = storage.file(folder / f'{part.start}-{part.stop}.npz')
     count = part.stop - part.start
-    identity = json.dumps([key, name, width, part.start, part.stop])
+    identity = json.dumps([key, name, width, part.start, part.stop]
+                          + ([source.digest] if source else []))
     if path.is_file():
         return _read_file(path, identity, name, count, width)
-    with _locked(folder):
-        if path.is_file():
+    with storage.locked(folder / 'build.lock'):
+        if storage.file(path).is_file():
             return _read_file(path, identity, name, count, width)
+        temp = storage.file(path.with_suffix('.pending'))
+        if source:
+            source.check_objects()
         values = encoder(part) if encoder is not None else _build(smiles[part], name)
+        if source:
+            if (name == 'smited' and encoder is not None
+                    and encoder.positions.searchsorted(part.start) == encoder.positions.searchsorted(part.stop)):
+                # The global validity check found no molecules to encode in
+                # this block. Builder returns NaNs without loading weights.
+                if not np.isnan(values).all():
+                    raise ValueError('Unexpected values for invalid SMI-TED molecules')
+                source.check_objects()
+            else:
+                source.built()
         data = _check(values, name, count, width)
         if name in _BINARY:
             if not np.all((data == 0) | (data == 1)):
@@ -130,8 +136,7 @@ def _part(folder, key, name, width, smiles, part, encoder=None):
         else:
             stored = data
         _space(folder, stored.nbytes)
-        temp = path.with_suffix('.pending')
-        with temp.open('wb') as f:
+        with storage.open_file(temp, 'wb') as f:
             np.savez(f, identity=identity, data=stored)
             f.flush()
             os.fsync(f.fileno())
@@ -159,13 +164,13 @@ def _missing_bytes(folders, count, widths):
         if name in folders:
             per_molecule = (width + 7) // 8 if name in _BINARY else width * 4
             for part in _sections(count):
-                path = folders[name] / f'{part.start}-{part.stop}.npz'
+                path = storage.file(folders[name] / f'{part.start}-{part.stop}.npz')
                 if not path.is_file():
                     size += (part.stop - part.start) * per_molecule
     return size
 
 
-def build(smiles, feature_info, widths, directory, *, cache, train_indices, standardize):
+def build(smiles, feature_info, widths, directory, *, cache, train_indices, standardize, sources=None):
     """Return a temporary matrix, its scaler and the exact pre-scaling digest.
 
     Storage is independent of the training batch size. The original feature
@@ -179,7 +184,10 @@ def build(smiles, feature_info, widths, directory, *, cache, train_indices, stan
     pairs = feature_pairs(feature_info)
     if not count or not pairs or feature_info.get('augmentation_info'):
         raise ValueError('Expected training molecules and a stored base feature choice')
-    names = [k for k, v in feature_info.items() if isinstance(v, dict) and 'selected_indices' in v]
+    names = list(dict.fromkeys(k for k, _ in pairs))
+    # Keep the original ordering and values. apply_feature_selection expects
+    # a matrix for every named view, including any empty selections.
+    selected = {k: feature_info[k] for k in names}
     if set(names) != set(widths) or not all(re.fullmatch('[a-z0-9_]+', s) for s in names):
         raise ValueError('Representation names differ from the stored choice')
     if any(i < 0 or i >= widths[k] for k, i in pairs):
@@ -187,15 +195,25 @@ def build(smiles, feature_info, widths, directory, *, cache, train_indices, stan
     if type(standardize) is not bool:
         raise ValueError('Supply the feature scaling selection')
     digest = _molecule_hash(smiles)
+    if sources is not None:
+        from experiments.papers.pretraining_encoders import LEARNED
+        if cache is not None or set(sources) != LEARNED.intersection(names) or any(
+                value.name != name for name, value in sources.items()):
+            raise ValueError('Expected identities for all selected pretraining encoders')
+        for source in sources.values():
+            source.check_files()
+    sources = sources or {}
     existing = _legacy(cache, digest, widths, count)
     key = hashlib.sha256(f'{digest}/{_builder_hash()}/{_BLOCK}'.encode()).hexdigest()
-    root = Path(directory) / 'representations' / key
-    root.mkdir(parents=True, exist_ok=True)
+    root = storage.directory(Path(directory) / 'representations' / key)
     folders = {name: root / name for name in names if name not in existing}
+    for name, source in sources.items():
+        folders[name] /= source.digest
     if 'smited' in folders:
         from experiments.papers import pretraining_smited
         # SMI-TED chooses its batch boundaries from the full valid input.
-        folders['smited'] /= pretraining_smited.version()
+        if 'smited' not in sources:
+            folders['smited'] /= pretraining_smited.version()
     width = len(pairs)
     size = count * width * np.dtype(np.float32).itemsize
     missing = _missing_bytes(folders, count, widths)
@@ -216,9 +234,9 @@ def build(smiles, feature_info, widths, directory, *, cache, train_indices, stan
             if not reserved:
                 _space(root, size - output.tell())
             reps = {name: existing[name][part] if name in existing else
-                    _part(folders[name], key, name, widths[name], smiles, part, encoders.get(name))
-                    for name in names}
-            values = apply_feature_selection(reps, feature_info)
+                    _part(folders[name], key, name, widths[name], smiles, part, encoders.get(name),
+                          sources.get(name)) for name in names}
+            values = apply_feature_selection(reps, selected)
             del reps
             _check(values, 'hybrid', part.stop - part.start, width)
             if values.dtype != np.float32 or not np.isfinite(values).all():
@@ -240,5 +258,7 @@ def build(smiles, feature_info, widths, directory, *, cache, train_indices, stan
             values = scaler.transform(np.asarray(matrix[part], dtype=np.float64))
             matrix[part] = np.nan_to_num(values, nan=0., posinf=0., neginf=0.)
         matrix.flush()
+    for source in sources.values():
+        source.check_files()
     matrix.flags.writeable = False
     return matrix, scaler, hasher.hexdigest()
