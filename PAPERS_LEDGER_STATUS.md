@@ -2,14 +2,37 @@
 
 [Numbered questions and decisions](PAPERS_LEDGER_QUESTIONS.md)
 
-**Next on ARC** · Check the private run's first view builds and the [worker dependencies](#short-checks-on-an-allocated-node).
+**Next on ARC** · Check available first builds and the time spent mapping the 3 control reactions.
 Keep the November run, settings, claims, pointer and caches unchanged.
-Use a new folder for the Papers run after the [read-only checks](tests/slurm_scripts/runbook/PAPERS.md#check-the-november-run).
+The new run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`.
+Use `--run "$NEW_RUN"` for this run because `CURRENT_PAPERS` still points to the November run.
 
-The latest HTC report shows job `9699879` waiting for priority.
+### ARC checks on 21 December
+
+The new run contains 39 prediction tasks and 4 comparisons.
+Only view builds are open.
+The first checks used 0 attempts and submitted 0 jobs.
+The logs are in `$NEW_RUN/logs/first_checks_ltwth2ce`.
+
+| Check | Time | Result |
+|---|---:|---|
+| Antibody numbering | 4.5 seconds | ANARCI found 3 CDRs on each control sequence. |
+| Reaction views | 120.0 seconds | The check timed out during CGR Morgan mapping. The check never reached RXNFP. |
+| Molecular views | 59.8 seconds | The check recorded ordered SMILES for scheduling on 3 prediction tasks. |
+| Antibody views | 41.1 seconds | The sample order for the existing ESM-2 entropy view remains unverified on Ginkgo titer, colloidal and HIC. |
+| Search preview | 3.5 seconds | 100 pruned folds need views. Another 95 folds need settings. The full comparisons split into 200 units in each group. |
+| Pretraining encoders | 68.0 seconds | All 9 learned views have identifiable encoder files. |
+| Paper 3 dependencies | 41.1 seconds | The grouped flip check changed 18 labels across 5 synthetic folds. ARC found mmpdb 2.1 and 48,714 measurements across 30 MoleculeACE targets. |
+
+The 3 Ginkgo builds remain held after the order check.
+Question 4 covers position selection on 6 prediction tasks.
+The 2 reaction tasks need a successful mapping check before a build.
+The initialization messages about older files describe which arrays cannot be linked.
+The ledger builds only the views requested for each prediction task.
+
+The last individual HTC report showed job `9699879` waiting for priority.
 The classifier report found 0 saved folds and no scores in the documented locations.
-The default LogD log was absent from the submission folder.
-Production waits for the server checks.
+The [pretraining handoff](PRETRAINING_HANDOFF_2026-12-21.md#5-the-two-failed-jobs-and-why-the-testing-rule-exists) reports the causes of the earlier standalone LogD failures.
 
 ### Saved budgets and pruning settings
 
@@ -633,7 +656,7 @@ The test also checked a failed rebuild and verified the two original files byte 
 |---|---|---|
 | Caco-2 representations | HTC job `9699879` uses `stat-ecr`, short, 59-minute wall, waiting for priority. Slurm no longer shows a start time. | The reduced search chat owns the isolated check. Read the result before another request. |
 | LogD views | ARC job `14261792` passed on the first attempt in 66 seconds. All 13 views matched the ordered SMILES cache for 5,028 molecules and 2,413 scaffolds. | Keep `/data/stat-ecr/scat9264/papers/check_logd_b2026259` unchanged. The current worker adds source file checks. |
-| LogD fold 0 | ARC job `14261862` reached 2 baseline scores before the 300-second check ended. The separate HTC job `9699619` failed after 4 seconds. | ARC verified the saved search inputs. The full fold remains untested. The HTC log location remains unknown. |
+| LogD fold 0 | ARC job `14261862` reached 2 baseline scores before the 300-second check ended. The separate HTC job `9699619` failed after 4 seconds. | ARC verified the saved search inputs. The full fold still needs a completed search in the new run. |
 | Pair classifier sweep | The folder appeared during ARC job `14231906`. Slurm reports a cancelled shell. No saved scores verified. | Check training counts, memory and recovery before restarting. Check all 3 held-out groups, refused targets, combined training, elapsed time and saved scores after a completed fit. |
 | November views | The history check at `b2026259` read the original lists for all 39 tasks. Original sample order is missing on 10 tasks. | Check current inputs in isolated workers. Separate build records from evidence for individual views. |
 | November searches | No earlier search approved. No completed Paper 3 units reported. | Fresh searches in a separate run. Keep the earlier files for inspection. |
@@ -867,7 +890,7 @@ python3 -Bu tests/slurm_scripts/papers_first_checks.py --run "${NEW_RUN:?}" --re
 ```
 
 Use the printed path in each subsequent shell.
-The MoleculeACE path on ARC is unconfirmed.
+ARC confirmed the MoleculeACE path on 21 December.
 Without `--moleculeace-dir` the Paper 3 check tests only `grouped_flip`.
 Use the individual commands below for any remaining checks.
 
@@ -924,7 +947,7 @@ timeout 120s python3 -u tests/experiments/papers/check_reaction.py --run "${NEW_
 timeout 180s python3 -u tests/experiments/papers/check_paper3_dependencies.py --data-dir /data/stat-ecr/scat9264/moleculeace_benchmark
 ```
 
-The server location for the MoleculeACE files still needs confirmation.
+ARC read all 30 target files at `/data/stat-ecr/scat9264/moleculeace_benchmark` on 21 December.
 The checks claim no units and write no scores.
 The local dependency check read 48,714 activity measurements across 30 targets in the separate MoleculeACE benchmark.
 The complete check took 47 seconds on the Mac.
@@ -1679,7 +1702,9 @@ The [audit](tests/experiments/papers/audit.py) at `45fb7a7a` checks every config
 All 21 synthetic checks passed across the 11 prediction tasks and 10 deliberately damaged searches.
 The standalone HTC job `9699619` failed after 4 seconds.
 The [shared cache](setup.sh) and [ledger search cache](tests/experiments/papers/ledger.py) normally use different folders.
-The standalone job's error and actual cache path remain unverified.
+The [21 December handoff](PRETRAINING_HANDOFF_2026-12-21.md) reports that job `9699619` could not locate `setup.sh`.
+The same handoff reports a newline between Python and the script in job `9706693`.
+Neither failure establishes reuse of any standalone scores.
 The ledger requires the original search inputs and all recorded inner folds.
 No standalone result has been accepted.
 The [audit](tests/experiments/papers/audit.py) only counts configurations for the views and widths recorded before fitting.
