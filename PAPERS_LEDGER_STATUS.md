@@ -9,6 +9,41 @@ The classifier report found 0 saved folds and no scores in the documented locati
 The default LogD log was absent from the submission folder.
 Production waits for the server checks.
 
+### First view builds on 21 December
+
+Use the [short checks](#short-checks-on-an-allocated-node) on the new run after checking HTC job `9699879`.
+The first view build could import an older installed KIRBy before reading the checkout.
+An incompatible copy reproduced the failure at the import of `FeatureScaler`.
+Commit `d4565624` fixes the order for all scripts using the [shared loader](tests/experiments/_shared.py).
+The first build then passed the same check.
+
+The [combined check](tests/slurm_scripts/papers_first_checks.py) passed all 7 local checks in 151 seconds.
+The isolated copy used RXNFP 0.1.0 and the existing Mol2Vec file on the external drive.
+The first attempt reported both missing dependencies and completed the independent checks.
+The local run used all 39 prediction tasks.
+Checksums of the ledger and settings matched before and after both calls.
+The Mac had 2 older molecular views and 25 older antibody views without independent copies in matching sample order.
+The server needs its own counts.
+
+Commit `f009180c` makes a worker check the fold 0 priority again when Paper 3 opens during a unit.
+The published queue keeps later noise folds behind runnable Paper 2 work.
+The separate changes for opening individual sections remain in the shared checkout.
+Those changes depend on the matching updates to `ledger.py`, `audit.py`, `test_papers_dispatch.py` and `test_papers_paper3_start.py`.
+All 106 local checks of the combined changes passed.
+Pretraining keeps a separate queue rule.
+
+### Sequence importance on 21 December
+
+The F44 changes remain in the shared checkout, separate from the ledger changes.
+F44 checks imports before loading data and records versions for the requested models and importance methods.
+The local imports for both input types took 22 seconds together.
+The report retains elapsed seconds for failed comparisons and timeouts.
+The local checks covered all 51 per-series candidates and all 45 per-time-step candidates with synthetic inputs.
+The 67 tests of F44 and the first checks passed.
+Zero scores in the synthetic comparisons produced 438 warnings about equal feature allocation.
+No real importance comparison ran.
+No default models or importance methods were selected.
+
 ### Local checks on 21 December
 
 The main pruned search already requested classification importance.
@@ -604,6 +639,32 @@ An out-of-memory job needs a log check before another request.
 Use `ledger.py --run "$NEW_RUN" audit --jobs` to see the affected units and their logs.
 
 ### Short checks on an allocated node
+
+Use [papers_first_checks.py](tests/slurm_scripts/papers_first_checks.py) to run the controls in sequence with a separate log for each check.
+The command previews the initial search switches without opening any step.
+Only `--record` saves scheduling information for unclaimed first builds.
+No worker starts and no attempt is spent.
+The command prints the folder containing the complete logs.
+Each check has its own time limit of 60, 120 or 180 seconds.
+An unsuccessful check leaves the other checks available.
+
+After checking the interactive start time, use the command printed for ARC.
+Inside the allocated session, use the new folder only.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy
+export KIRBY_SKIP_INSTALLS=1
+source ./setup.sh
+export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
+if test ! -e "${NEW_RUN:?}" && test ! -L "$NEW_RUN"; then
+    python3 tests/experiments/papers/ledger.py init --run "$NEW_RUN" --no-pointer --shared-cache /data/stat-ecr/scat9264/.cache/kirby
+fi
+python3 -Bu tests/slurm_scripts/papers_first_checks.py --run "${NEW_RUN:?}" --record --moleculeace-dir /data/stat-ecr/scat9264/moleculeace_benchmark
+```
+
+The MoleculeACE path on ARC is unconfirmed.
+Without `--moleculeace-dir` the Paper 3 check tests only `grouped_flip`.
+Use the individual commands below for any remaining checks.
 
 The [ordered antibody check](tests/experiments/papers/check_antibody_views.py) and the [molecular check](tests/experiments/papers/check_molecular_views.py) identify older linked views needing private builds.
 Use the [runbook](tests/slurm_scripts/runbook/RUN_BOTH_LEDGERS.md#choose-workers-for-the-first-view-builds) on an allocated CPU.
