@@ -32,7 +32,7 @@ def _synthetic(n=80, n_feat=7, seed=0):
 
 def test_import():
     assert callable(s02.run)
-    assert s02._RESULT_FORMAT.endswith('2026_10_07')
+    assert s02._RESULT_FORMAT == 'per_fold_training_correlation'
 
 
 def test_hybrid_weights_one_per_feature_real_importance():
@@ -50,7 +50,8 @@ def test_hybrid_importance_is_one_fit_on_hybrid_training_rows(monkeypatch):
     X, y, tr, te = _synthetic()
     calls = []
 
-    def spy(X_train, y_train, method):
+    def spy(X_train, y_train, method, *, is_clf):
+        assert is_clf is False
         calls.append((np.array(X_train), np.array(y_train), method))
         return np.linspace(0.1, 1.0, X_train.shape[1])
 

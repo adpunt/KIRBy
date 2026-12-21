@@ -392,7 +392,7 @@ def _run_fold(data, dataset_name, fold_i, n_folds, train_idx, val_idx, *,
         try:
             if kind == 'single':
                 imp = compute_feature_importance(
-                    {payload: X[train_idx]}, y_tr, method=imp_method)
+                    {payload: X[train_idx]}, y_tr, method=imp_method, is_clf=is_clf)
                 w = importance_feature_weights(imp[payload])
                 arm['importance_method'] = imp_method
             else:

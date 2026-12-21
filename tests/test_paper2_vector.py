@@ -38,6 +38,8 @@ def c02(ds, sizes=None, widths=None):
 
     extra = (dict(fitted_models=models, model_training_size=sum(sizes) - min(sizes))
              if ds == 'herg_ic50' else {})
+    if info.task_type == 'classification':
+        extra['input_fingerprint'] = {'feature_importance_task': 'classification'}
     folds = []
     for k, size in enumerate(sizes):
         n = sum(sizes) - size

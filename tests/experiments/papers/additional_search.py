@@ -6,6 +6,43 @@ import os
 
 EXTRA = 'KIRBY_PAPERS_EXTRA_SEARCH'
 REDUCED = 'KIRBY_REDUCED_SEARCH'
+IMPORTANCE_ENV = 'KIRBY_PAPERS_IMPORTANCE_TASK'
+IMPORTANCE_FIELD = 'feature_importance_task'
+
+
+def importance_identity(task):
+    """Older predictive rebuilds silently fitted regression importance on class labels."""
+    from experiments.papers import plan
+
+    if task in plan.PAPER2_DATASETS and plan.dataset_info(task)[1] == 'classification':
+        return {IMPORTANCE_FIELD: 'classification'}
+    return {}
+
+
+def uses_importance(step, unit):
+    # The original search and the nested c23 evaluator already pass is_clf.
+    # c01 is single-view prediction. s01 uses no fitted importance.
+    from experiments.papers import plan
+
+    if step == 'paper2':
+        return unit not in ('c01', 'c23')
+    return step in ('paper3', plan.NOISE_REST_STEP) and unit != 's01'
+
+
+def worker_importance():
+    """Only downstream Papers experiments carry the new field in checkpoints."""
+    value = os.environ.get(IMPORTANCE_ENV)
+    if not value or not os.environ.get('KIRBY_PAPERS_RUN'):
+        return {}
+    if value != 'classification':
+        raise ValueError('Unexpected Papers feature importance task')
+    return {IMPORTANCE_FIELD: value}
+
+
+def require_importance(record, task):
+    for field, value in importance_identity(task).items():
+        if not isinstance(record, dict) or record.get(field) != value:
+            raise ValueError(f'{task} is missing verified classification feature importance')
 
 
 def mode(step, unit, task):
@@ -49,7 +86,10 @@ def record_id(task):
 
 def metadata(task):
     value = record_id(task)
-    return {'reduced_search_id': value} if value is not None else {}
+    result = worker_importance()
+    if value is not None:
+        result['reduced_search_id'] = value
+    return result
 
 
 def prepared_capacity(task, grid, namespace, outer):

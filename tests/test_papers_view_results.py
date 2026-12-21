@@ -82,6 +82,9 @@ def test_every_single_view_and_every_model(ds):
 @pytest.mark.parametrize('ds', plan.PAPER2_DATASETS)
 def test_pca_needs_all_budgets_and_actual_widths(ds, monkeypatch):
     result = c02(ds)
+    if require(ds).task_type == 'classification':
+        with pytest.raises(ValueError, match='classification feature importance'):
+            paper2.validate(dict(result, input_fingerprint={}), ds, 'c02', {})
     monkeypatch.setenv('KIRBY_SEARCH_BUDGETS', '25')
     monkeypatch.setenv('KIRBY_SEARCH_SPACE', 'fast')
     paper2.validate(result, ds, 'c02', {})

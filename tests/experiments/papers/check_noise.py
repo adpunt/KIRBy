@@ -391,6 +391,8 @@ def validate_result(path, dataset, unit_key, expected_folds, summary, *, options
         require(set(reduced_search_ids) == {dataset} and fp.get('reduced_search_ids') == reduced_search_ids,
                 'missing or changed reduced search settings')
         inputs = dict(only_folds=folds, noise_hybrid_roles=hybrid_roles(dataset, options))
+        from experiments.papers.additional_search import importance_identity
+        inputs.update(importance_identity(dataset))
         for name, value in inputs.items():
             require(fp.get(name) == value, f'missing or changed {name}')
     require(fp.get('labels_hash') is not None and fp.get('n_splits') == 5,

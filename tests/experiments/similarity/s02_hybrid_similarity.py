@@ -123,7 +123,7 @@ _IMPORTANCE_PRESCREEN_WIDTH = 2000
 _RESULT_FORMAT = 'per_fold_training_correlation'
 
 
-def _train_weights(X_train, y_train, method):
+def _train_weights(X_train, y_train, method, *, is_clf=False):
     """(weights, info) for one space: importance by `method`, fitted once on
     the space's TRAINING rows (all its features together). On failure weights
     is the error string. info records the width and how many features got
@@ -135,7 +135,7 @@ def _train_weights(X_train, y_train, method):
             'wider_than_importance_prescreen': bool(
                 X_train.shape[1] > _IMPORTANCE_PRESCREEN_WIDTH)}
     try:
-        w = np.asarray(_importance_weights(X_train, y_train, method),
+        w = np.asarray(_importance_weights(X_train, y_train, method, is_clf=is_clf),
                        dtype=np.float64)
     except Exception as e:
         return f'importance failed: {type(e).__name__}: {e}', info
@@ -297,12 +297,12 @@ def _plain(obj):
 # ONE OUTER FOLD
 # =============================================================================
 
-def _hybrid_weightings(Xtr, y_train, weight_methods):
+def _hybrid_weightings(Xtr, y_train, weight_methods, *, is_clf=False):
     """{method: (weights, info)} for one rebuilt hybrid: importance fitted
     once per method on the hybrid's own training-row feature matrix, all its
     features together (RESTORED 2026-10-07, Adelaide). One weight per hybrid
     feature, augmentation features included."""
-    return {wm: _train_weights(Xtr, y_train, wm) for wm in weight_methods}
+    return {wm: _train_weights(Xtr, y_train, wm, is_clf=is_clf) for wm in weight_methods}
 
 
 def _score_hybrid(data, entry, *, model, train_idx, test_idx, factories,
@@ -324,7 +324,7 @@ def _score_hybrid(data, entry, *, model, train_idx, test_idx, factories,
     out['build_seconds'] = round(time.time() - t0, 1)
     y = np.asarray(data['labels'])
     weightings = _hybrid_weightings(Xtr, y[np.asarray(train_idx)],
-                                    weight_methods)
+                                    weight_methods, is_clf=is_clf)
     out['scores'] = _score_space(Xtr, Xte, y[np.asarray(test_idx)], axes=axes,
                                  n_sample=n_sample, is_clf=is_clf,
                                  weightings=weightings)
@@ -518,7 +518,7 @@ def _fold_unit(data, dataset_name, *, fold_i, n_folds, train_idx, test_idx,
         X = np.asarray(reps[rep], dtype=np.float32)
         # Importance on this representation's own features, training rows.
         w_single = {_SINGLE_WEIGHT_METHOD: _train_weights(
-            X[tr], y[tr], _SINGLE_WEIGHT_METHOD)}
+            X[tr], y[tr], _SINGLE_WEIGHT_METHOD, is_clf=is_clf)}
         singles[rep] = {
             'selected_as': src, 'dim': int(X.shape[1]),
             'scores': _score_space(X[tr], X[te], y[te], axes=axes,

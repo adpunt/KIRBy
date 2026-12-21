@@ -80,7 +80,7 @@ HYBRID_FIELDS = ('label', 'allocation_method', 'importance_method', 'budget',
 # IMPORTANCE WEIGHT TRANSFORMS
 # =========================================================================
 
-def _compute_importance_weights(X, y, method='lightgbm_gain'):
+def _compute_importance_weights(X, y, method='lightgbm_gain', *, task_type):
     """Compute normalised sqrt-importance weights for features.
 
     Normalised to MEAN ≈ 1 (not sum=1) so that multiplying StandardScaler
@@ -88,7 +88,8 @@ def _compute_importance_weights(X, y, method='lightgbm_gain'):
     uniformly crushing the whole feature space toward zero.  The sum=1
     normalisation was the same no-op bug we already fixed in n12.
     """
-    imp_dict = compute_feature_importance({'_features': X}, y, method=method)
+    imp_dict = compute_feature_importance(
+        {'_features': X}, y, method=method, is_clf=task_type == 'classification')
     imp = imp_dict['_features']
     w = np.sqrt(np.maximum(imp, 0))
     w = w / (w.sum() + 1e-10)
@@ -182,7 +183,7 @@ MODELS_WITHOUT_SAMPLE_WEIGHT = {
 
 
 def _score_conditions(X_tr, X_va, y_tr, y_va, factory, conditions,
-                      importance_method, metric_fn, model_name=None):
+                      importance_method, metric_fn, model_name=None, *, task_type):
     """Fit and score one feature matrix under every weighting condition.
 
     The matrix, the scaling, the importance weights and the reliability
@@ -207,8 +208,8 @@ def _score_conditions(X_tr, X_va, y_tr, y_va, factory, conditions,
     # was recomputed inside every condition, with the same inputs.
     imp_weights, imp_error = None, None
     try:
-        imp_weights = _compute_importance_weights(X_tr_s, y_tr,
-                                                  method=importance_method)
+        imp_weights = _compute_importance_weights(
+            X_tr_s, y_tr, method=importance_method, task_type=task_type)
     except Exception as e:
         imp_error = f'importance ({importance_method}): {type(e).__name__}: {e}'
         print(f"      {imp_error}")
@@ -465,7 +466,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                 row['conditions'], row['scaling'] = _score_conditions(
                     X_tr_h, X_va_h, y_tr, y_va, factory, conditions,
                     getattr(bp, 'importance_method', None)
-                    or e.get('importance_method'), metric_fn, model_name=m)
+                    or e.get('importance_method'), metric_fn, model_name=m,
+                    task_type=task_type)
                 for cond in conditions:
                     h = row['conditions'][cond].get('heldout')
                     if h is not None:
@@ -491,7 +493,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                       f"features)")
                 row['conditions'], row['scaling'] = _score_conditions(
                     tr_reps[rep], va_reps[rep], y_tr, y_va, factory,
-                    conditions, base_imp, metric_fn, model_name=m)
+                    conditions, base_imp, metric_fn, model_name=m, task_type=task_type)
                 for cond in conditions:
                     h = row['conditions'][cond].get('heldout')
                     if h is not None:

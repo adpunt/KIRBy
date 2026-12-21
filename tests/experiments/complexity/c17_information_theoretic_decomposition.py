@@ -229,11 +229,9 @@ def _greedy_mrmr(X, y, budget, k_mi=5, max_features=None):
 # HYBRID ARM: per-fold feature importance, computed once
 # =========================================================================
 
-_C17_FOLD_IMPORTANCE = {}
-
-
 def _hybrid_fold_importance(fold_idx, train_reps, y_train, groups_train,
-                            blueprint, augs_train, dataset_name):
+                            blueprint, augs_train, dataset_name, *, task_type,
+                            fold_cache):
     """Per-feature importance for one fold of the hybrid arm, computed once.
 
     WHAT THIS REPLACES. create_hybrid recomputes per-feature importance over
@@ -242,8 +240,8 @@ def _hybrid_fold_importance(fold_idx, train_reps, y_train, groups_train,
     build_fold_hybrid once per (fold, budget), so with 3 folds and the budgets
     100 and 250 it paid for the same three importance vectors twice.
     (2026-10-05: it is now called once per fold, budget, decided model and
-    hybrid rank, so the saving is larger. The key below is the outer fold and
-    the importance method, both of which a per-fold recipe still fixes.)
+    hybrid rank, so the saving is larger.) The caller starts a new cache for
+    each outer fold, shared across its budgets, models and hybrid ranks.
 
     Measured 2026-09-25 on flab_thermo_tresanco, 672 rows, 5 representations of
     1000 features each: the hybrid arm took 746 s for its 3 folds at budget 100,
@@ -258,12 +256,10 @@ def _hybrid_fold_importance(fold_idx, train_reps, y_train, groups_train,
     build_fold_hybrid passes neither validation_split nor apply_filters, so both
     defaults hold and no feature filter is in play.
 
-    Before computing anything it looks for the vector find_best_hybrid's
-    pre-pass already wrote to disk (find_best_hybrid.py:6456). That file is
-    keyed by a hash of the exact matrices and labels the score is computed
-    from, so a hit can only be the right vector and a miss only costs a fresh
-    computation. On the run measured here that pre-pass reported "3/3
-    successful, 3 read from disk" in 1.3 s.
+    The vector search's saved importance identifies the inputs and method
+    but does not record whether the estimator was a classifier. Retain the
+    existing regression reads and compute classification importance once
+    per method on the current fold.
 
     Returns None -- which puts create_hybrid back on its own computation -- in
     the three cases this has not been checked against:
@@ -282,9 +278,9 @@ def _hybrid_fold_importance(fold_idx, train_reps, y_train, groups_train,
     if not method:
         return None
 
-    key = (dataset_name, fold_idx, method)
-    if key in _C17_FOLD_IMPORTANCE:
-        return _C17_FOLD_IMPORTANCE[key]
+    key = (task_type, method)
+    if key in fold_cache:
+        return fold_cache[key]
 
     from kirby.hybrid import compute_feature_importance, internal_holdout_split
     y_train = np.asarray(y_train)
@@ -294,7 +290,7 @@ def _hybrid_fold_importance(fold_idx, train_reps, y_train, groups_train,
     y_in = y_train[inner_tr]
 
     imp = None
-    if dataset_name:
+    if dataset_name and task_type == 'regression':
         try:
             from kirby.find_best_hybrid import (
                 _fold_input_hash, _fold_score_cache_path,
@@ -316,11 +312,12 @@ def _hybrid_fold_importance(fold_idx, train_reps, y_train, groups_train,
 
     if imp is None:
         _t0 = time.time()
-        imp = compute_feature_importance(reps_in, y_in, method=method)
+        imp = compute_feature_importance(reps_in, y_in, method=method,
+                                         is_clf=(task_type == 'classification'))
         print(f"      fold {fold_idx} importance ({method}): computed in "
               f"{time.time() - _t0:.1f}s")
 
-    _C17_FOLD_IMPORTANCE[key] = imp
+    fold_cache[key] = imp
     return imp
 
 
@@ -796,6 +793,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
 
     for k, (tr, va) in enumerate(folds):
         _t_fold0 = time.time()
+        fold_importance = {}
         y_tr, y_va = labels[tr], labels[va]
         tr_reps = {r: X[tr] for r, X in reps.items()}
         va_reps = {r: X[va] for r, X in reps.items()}
@@ -933,7 +931,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                             # _hybrid_fold_importance.
                             _imp = _hybrid_fold_importance(
                                 k, tr_reps, y_tr, g_tr, bp, tr_a,
-                                dataset_name)
+                                dataset_name, task_type=task_type,
+                                fold_cache=fold_importance)
                             X_tr_h, X_va_h, _fi = build_fold_hybrid(
                                 tr_reps, va_reps, y_tr, bp,
                                 augmentations_train=tr_a,

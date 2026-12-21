@@ -129,7 +129,7 @@ ARMS_NOT_RUN = {
 # PER-FOLD HELPERS
 # =========================================================================
 
-def _importance_for_reps(rep_arrays, labels, method, cache=None):
+def _importance_for_reps(rep_arrays, labels, method, cache=None, *, is_clf=False):
     """Per-representation importance, re-used inside one fold instead of refitted.
 
     ⛔ NOTHING IS APPROXIMATED HERE AND NO ARM'S FEATURES CHANGE. This returns
@@ -162,22 +162,22 @@ def _importance_for_reps(rep_arrays, labels, method, cache=None):
     which does no importance work at all, because the first already did it.
     """
     if cache is None:
-        return compute_feature_importance(rep_arrays, labels, method=method)
+        return compute_feature_importance(rep_arrays, labels, method=method, is_clf=is_clf)
     out, missing = {}, {}
     for name, X in rep_arrays.items():
-        if (method, name) in cache:
-            out[name] = cache[(method, name)]
+        if (method, name, is_clf) in cache:
+            out[name] = cache[(method, name, is_clf)]
         else:
             missing[name] = X
     if missing:
         for name, scores in compute_feature_importance(
-                missing, labels, method=method).items():
-            cache[(method, name)] = scores
+                missing, labels, method=method, is_clf=is_clf).items():
+            cache[(method, name, is_clf)] = scores
             out[name] = scores
     return out
 
 
-def _rank_reps_by_importance(reps, labels, method='lightgbm_gain', cache=None):
+def _rank_reps_by_importance(reps, labels, method='lightgbm_gain', cache=None, *, is_clf=False):
     """Rank reps by aggregate importance. Returns sorted list of (name, score).
 
     `method` is the search's own importance method, passed in by the caller. The
@@ -185,13 +185,13 @@ def _rank_reps_by_importance(reps, labels, method='lightgbm_gain', cache=None):
     way, or a win for the hybrid could be the allocation or could be the
     importance method and the two cannot be separated.
     """
-    imp_dict = _importance_for_reps(reps, labels, method, cache)
+    imp_dict = _importance_for_reps(reps, labels, method, cache, is_clf=is_clf)
     rep_scores = {name: float(np.sum(scores)) for name, scores in imp_dict.items()}
     return sorted(rep_scores.items(), key=lambda x: x[1], reverse=True)
 
 
 def _select_top_features(train_reps, val_reps, y_train, rep_subset, budget,
-                         method='lightgbm_gain', cache=None):
+                         method='lightgbm_gain', cache=None, *, is_clf=False):
     """Per-fold: select top features by train-only importance, apply to both.
 
     `method` is the search's own importance method — see _rank_reps_by_importance.
@@ -205,7 +205,7 @@ def _select_top_features(train_reps, val_reps, y_train, rep_subset, budget,
         return None, None, None
 
     rep_names = sorted(sub_tr.keys())
-    imp_dict = _importance_for_reps(sub_tr, y_train, method, cache)
+    imp_dict = _importance_for_reps(sub_tr, y_train, method, cache, is_clf=is_clf)
     imp_concat = np.concatenate([imp_dict[n] for n in rep_names])
 
     X_tr = np.hstack([sub_tr[n] for n in rep_names])
@@ -235,7 +235,7 @@ def _select_top_features(train_reps, val_reps, y_train, rep_subset, budget,
 
 
 def _uniform_allocation(train_reps, val_reps, y_train, rep_subset, budget,
-                        method='lightgbm_gain', cache=None):
+                        method='lightgbm_gain', cache=None, *, is_clf=False):
     """Per-fold: equal features per rep, top by train-only importance.
 
     `method` is the search's own importance method — see _rank_reps_by_importance.
@@ -275,7 +275,7 @@ def _uniform_allocation(train_reps, val_reps, y_train, rep_subset, budget,
         if n_sel <= 0:
             continue
         imp_dict = _importance_for_reps(
-            {name: train_reps[name]}, y_train, method, cache)
+            {name: train_reps[name]}, y_train, method, cache, is_clf=is_clf)
         imp = imp_dict[name]
         top_idx = np.argsort(imp)[::-1][:n_sel]
         tr_parts.append(train_reps[name][:, top_idx])
@@ -512,7 +512,8 @@ def _run_fold(k, tr, va, *, reps, labels, groups, dataset_name, n_outer,
             arms = brec['arms']
             # Rank representations on this fold's training rows only.
             fold_ranked = _rank_reps_by_importance(
-                tr_gen, y_tr, method=imp_method, cache=imp_cache)
+                tr_gen, y_tr, method=imp_method, cache=imp_cache,
+                is_clf=task_type == 'classification')
 
             # The budget filled from the best n representations, their
             # features ranked against each other (2026-10-30, Adelaide: the
@@ -524,7 +525,7 @@ def _run_fold(k, tr, va, *, reps, labels, groups, dataset_name, n_outer,
                 top_names = [name for name, _ in fold_ranked[:n_top]]
                 X_tr, X_va, wn = _select_top_features(
                     tr_gen, va_gen, y_tr, top_names, b,
-                    method=imp_method, cache=imp_cache)
+                    method=imp_method, cache=imp_cache, is_clf=task_type == 'classification')
                 arm = {'reps_used': top_names, 'n_reps_used': len(top_names),
                        'train_score': None,
                        'heldout_score': None, 'importance_method': imp_method}
@@ -634,7 +635,7 @@ def _run_fold(k, tr, va, *, reps, labels, groups, dataset_name, n_outer,
                     {r: tr_all[r] for r in nat_reps},
                     {r: va_all[r] for r in nat_reps},
                     y_tr, nat_reps, int(nat_width),
-                    method=imp_method, cache=imp_cache)
+                    method=imp_method, cache=imp_cache, is_clf=task_type == 'classification')
                 if X_tr is not None:
                     # scored_above_zero is not computed for this set (None).
                     arm.update(width_built=int(X_tr.shape[1]),
@@ -653,7 +654,7 @@ def _run_fold(k, tr, va, *, reps, labels, groups, dataset_name, n_outer,
             # not read the natural arm, so it runs when that arm failed.
             X_tr, X_va = _uniform_allocation(
                 tr_gen, va_gen, y_tr, list(general_names), b,
-                method=imp_method, cache=imp_cache)
+                method=imp_method, cache=imp_cache, is_clf=task_type == 'classification')
             arm = {'reps_used': list(general_names),
                    'n_reps_used': len(general_names), 'train_score': None,
                    'heldout_score': None, 'importance_method': imp_method,

@@ -516,7 +516,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                 try:
                     imp = compute_feature_importance(
                         {r: np.asarray(reps[r])[tr] for r in rep_names},
-                        labels[tr], method=wm, task_type=task_type)
+                        labels[tr], method=wm, is_clf=is_clf)
                     gini[wm] = {r: _gini(s) for r, s in imp.items()}
                     for r, g in gini[wm].items():
                         print(f"    {r}: Gini={g:.3f}")

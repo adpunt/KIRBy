@@ -101,6 +101,8 @@ def _write(monkeypatch, task=TASK, *, duplicate=False, fail_random=False, proble
     monkeypatch.setattr(engine, 'get_model', factory)
     monkeypatch.setattr(c33, 'build_fold_hybrid', build)
     result = c33.run(data, dict(n_splits=5, seed=42), None, task)
+    if data['task_type'] == 'classification':
+        result['input_fingerprint'] = {'feature_importance_task': 'classification'}
     if lower:
         assert {m for m, _ in calls} == {'svm', 'dnn'}
         assert all(n in (9606, 9607) for _, n in calls)

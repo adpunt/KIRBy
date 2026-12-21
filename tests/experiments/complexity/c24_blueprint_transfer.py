@@ -196,7 +196,7 @@ _C24_REUSE_FOLD_WORK = os.environ.get(
 
 
 def _c24_fold_importance(cache, row_key, reps_subset, y, groups_subset,
-                         blueprint):
+                         blueprint, *, task_type):
     """Importance vectors for one row set, computed once and kept.
 
     Returns None when reuse is off or the recipe names no importance method,
@@ -207,7 +207,7 @@ def _c24_fold_importance(cache, row_key, reps_subset, y, groups_subset,
     method = getattr(blueprint, 'importance_method', None)
     if not method:
         return None
-    key = (row_key, method)
+    key = (row_key, method, task_type)
     if key not in cache:
         # ⛔ THE ROWS MATTER. create_hybrid carves an internal holdout out of
         # the rows it is given and ranks features on the TRAINING side of that
@@ -219,7 +219,8 @@ def _c24_fold_importance(cache, row_key, reps_subset, y, groups_subset,
         inner_tr, _ = internal_holdout_split(len(y), y, groups_subset)
         cache[key] = compute_feature_importance(
             {r: v[inner_tr] for r, v in reps_subset.items()},
-            y[inner_tr], method=method)
+            y[inner_tr], method=method, is_clf=task_type == 'classification',
+            groups=groups_subset[inner_tr] if groups_subset is not None else None)
     return cache[key]
 
 
@@ -326,7 +327,7 @@ def _recipe_fields(bp, aug_cond):
     }
 
 
-def _best_entry_for_model(searches, model, lower_is_better):
+def _best_entry_for_model(searches, model, lower_is_better, *, task_type):
     """(aug_condition, best entry) for `model` over the conditions searched.
 
     Reads only `model`'s own entry. get_best_for_downstream falls back to
@@ -352,7 +353,13 @@ def _best_entry_for_model(searches, model, lower_is_better):
     cands.sort(key=lambda c: (c[1]['score_mean'] if lower_is_better
                               else -c[1]['score_mean'],
                               aug_pref.get(c[0], 99)))
-    return cands[0]
+    # c24 transfers between folds of one prediction task. An earlier recipe
+    # for a different task type cannot supply either side of the comparison.
+    chosen = cands[0]
+    if (os.environ.get('KIRBY_PAPERS_RUN')
+            and getattr(chosen[1]['blueprint'], 'task_type', None) != task_type):
+        raise ValueError(f'Expected a {task_type} blueprint for {model} in c24')
+    return chosen
 
 
 def _search_failures(searches, where):
@@ -570,7 +577,7 @@ def run(data, config, output_dir, dataset_name):
             precomputed_alloc_scores=(alloc_scores if alloc_scores is not None
                                       else getattr(bp, 'rep_scores', None)),
             precomputed_importance=_c24_fold_importance(
-                _imp_cache, imp_key, fit_reps, y_fit, g_fit, bp),
+                _imp_cache, imp_key, fit_reps, y_fit, g_fit, bp, task_type=task_type),
             **fold_hybrid_scoring_kwargs(
                 bp, model=factory(), metric_fn=metric_fn,
                 lower_is_better=lower_is_better))
@@ -608,8 +615,8 @@ def run(data, config, output_dir, dataset_name):
               f"{_time.time() - _ts:.0f}s")
 
         for m in models:
-            aug_cond, entry = _best_entry_for_model(searches, m,
-                                                    lower_is_better)
+            aug_cond, entry = _best_entry_for_model(
+                searches, m, lower_is_better, task_type=task_type)
             if entry is None:
                 print(f"    Fold {fold_i} {m}: no scored recipe, skipped")
                 fold_errors.append({'fold': int(fold_i), 'model': m,
@@ -711,7 +718,7 @@ def run(data, config, output_dir, dataset_name):
                       f"[{a}, {b}] done in {_time.time() - _tp:.0f}s")
                 for m in models:
                     aug_cond, entry = _best_entry_for_model(
-                        pair_searches, m, lower_is_better)
+                        pair_searches, m, lower_is_better, task_type=task_type)
                     if entry is None:
                         fold_errors.append({**where, 'model': m,
                                             'stage': 'pair_recipe_search',

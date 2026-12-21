@@ -86,6 +86,8 @@ def experiment(monkeypatch, tmp_path):
         state.path = Path(c06._checkpoint_path(tmp_path, task))
         result = c06.run(data, dict(n_splits=5, budgets=list(_shared.FULL_BUDGETS)),
                          str(tmp_path), task)
+        if task_type == 'classification':
+            result['input_fingerprint'] = {'feature_importance_task': 'classification'}
         return json.loads(json.dumps(c06.convert_numpy(dict(result, prediction_task=task))))
 
     state.run = run

@@ -433,9 +433,15 @@ def _validate_vector(data, ds, key, settings, count):
 
 
 def validate(data, ds, key, settings, *, complexity_dir=None):
+    from experiments.papers import additional_search
+
     count = settings.get('n_outer_folds') or 5
     if data.get('result_status') not in (None, 'skipped', 'ok'):
         raise ValueError(f'Incomplete {key} result for {ds}')
+    if (additional_search.uses_importance('paper2', key) and not data.get('skipped')
+            and data.get('result_status') != 'skipped'):
+        evidence = data if key in SCRIPTS else data.get('input_fingerprint')
+        additional_search.require_importance(evidence, ds)
     if key in SCRIPTS and (data.get('prediction_task') != ds or data.get('result_status') != 'ok'):
         raise ValueError(f'Expected a complete {key} comparison for {ds}')
     if key in (CENSUS, REMEDY):

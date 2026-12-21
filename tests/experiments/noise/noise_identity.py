@@ -84,7 +84,8 @@ def worker_inputs():
     raw = os.environ.get('KIRBY_NOISE_ONLY_FOLDS')
     if not roles and not raw:
         return {}
-    inputs = {}
+    from experiments.papers.additional_search import worker_importance
+    inputs = worker_importance()
     if roles:
         inputs['noise_hybrid_roles'] = json.loads(roles)
     if raw:

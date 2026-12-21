@@ -9,6 +9,32 @@ The classifier report found 0 saved folds and no scores in the documented locati
 The default LogD log was absent from the submission folder.
 Production waits for the server checks.
 
+### Local checks on 21 December
+
+The main pruned search already requested classification importance.
+Earlier predictive hybrid rebuilds could request regression importance on the same labels.
+The plan includes 13 classification prediction tasks in Paper 2 and 6 in Paper 3.
+The worker now records classification importance for the affected experiments.
+The ledger checks the saved scores and fold 0 records before allowing reuse.
+Earlier classification results without the new field require verification.
+The change leaves the main search files and the November run unchanged.
+
+The isolated checkout passed 766 local tests in 98.29 seconds.
+The test run excluded the ledger rewrite and the known LightGBM crash.
+A synthetic Gaussian process test produced 9 warnings.
+The permutation importance check used identical labels for classification and regression.
+Both C18 and S02 matched the requested prediction type.
+
+Commit `220ed5d7` checks the saved C01, C02, C09 and C18 comparisons.
+C09 checks the saved C02 inputs before using the scores.
+The queue check no longer counts unavailable view builds as work ahead of a ready prediction task.
+The first LogD C01 check on the Mac reached the first view but saved no completed fit in 178 seconds.
+The general and augmentation views required two separate loads of 5,028 molecules.
+
+Further Paper 2 checks cover C08 mismatched models on FXa and Mpro, C17 feature selection, C19 training weights and incomplete C22 and C24 comparisons.
+The C17 limit of 200 selected features and the initial filter of 2,000 candidate features are different settings.
+The decision for the initial filter remains unverified.
+
 ### First searches by prediction task
 
 Use the [search preview](tests/experiments/papers/search_start.py) on the new run after updating the checkout.

@@ -756,6 +756,8 @@ def cached_neighbours(dataset, setting, *, spaces_train, spaces_val, y_train,
     if setting.weighting != 'none':
         from kirby.similarity.preprocessing import importance_exponent_override
         key['importance_exponent'] = importance_exponent_override()
+        if is_clf:
+            key['feature_importance_task'] = 'classification'
 
     def _compute():
         return ss.neighbour_lists(setting, spaces_train=spaces_train,
@@ -811,6 +813,11 @@ def blueprint_fingerprint(bp, rep_order):
     computes.
     """
     fp = {f: getattr(bp, f, None) for f in BLUEPRINT_FIELDS}
+    if fp['task_type'] == 'classification':
+        from kirby.find_best_hybrid import _is_geometry_objective
+        # Geometry builds already fitted classification importance.
+        if not _is_geometry_objective(fp['objective']):
+            fp['feature_importance_task'] = 'classification'
     scores = getattr(bp, 'rep_scores', None)
     fp['rep_scores'] = (None if not scores else
                         [None if scores.get(r) is None else float(scores[r])

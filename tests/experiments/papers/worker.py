@@ -139,6 +139,13 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
                      'KIRBY_N44_CUTOFF_SWEEP', 'KIRBY_NOISE_HYBRID_ROLES'):
         env.pop(variable, None)
     env.update(settings_env(st, search))
+    # The checkpoint environment and completed outputs must agree on the
+    # task used for feature importance. Never inherit a previous unit's task.
+    env.pop(additional_search.IMPORTANCE_ENV, None)
+    if additional_search.uses_importance(stage_name, unit_key):
+        identity = additional_search.importance_identity(row['dataset'])
+        if identity:
+            env[additional_search.IMPORTANCE_ENV] = identity[additional_search.IMPORTANCE_FIELD]
     if stage_name in P.ACTIVE_SEARCH_STEPS:
         env.update(KIRBY_TUNE='0', KIRBY_RESULT_DB='1')
         env.pop('KIRBY_SEARCH_REVERSE', None)

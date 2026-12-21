@@ -757,13 +757,13 @@ def _forest_distance(L_rows, L_cols, oob_rows, oob_cols, chunk=125):
     return D
 
 
-def _importance_weights(Z_tr, y_train, method):
+def _importance_weights(Z_tr, y_train, method, *, is_clf=False):
     """Per-feature importance on the space's training rows, via the engine's
     own function (kirby.hybrid.compute_feature_importance, hybrid.py:4629).
     `y_train` is whatever the caller holds -- the noisy labels."""
     from kirby.hybrid import compute_feature_importance
     scores = compute_feature_importance({'space': Z_tr}, np.asarray(y_train),
-                                        method=method)
+                                        method=method, is_clf=is_clf)
     return np.asarray(scores['space'], dtype=np.float64)
 
 
@@ -928,7 +928,7 @@ def neighbour_lists(setting: SimilaritySetting, *, spaces_train: Dict,
     Z_va = None if Z_va is None else np.asarray(Z_va, dtype=np.float64)
     if setting.weighting != 'none':
         from kirby.similarity.preprocessing import fold_weights
-        w = _importance_weights(Z_tr, y_train, setting.weighting)
+        w = _importance_weights(Z_tr, y_train, setting.weighting, is_clf=is_clf)
         # Applied AFTER standardising, as fold_weights requires
         # (preprocessing.py:28-33): the caller's matrices are z-scored. The
         # exponent is the one the distance's family implies (1 under

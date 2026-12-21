@@ -6644,17 +6644,11 @@ def build_fold_hybrid(train_reps, val_reps, y_train, blueprint,
                 f"geometry and fits no downstream model, but model/metric_fn "
                 f"were passed. Under a geometry objective the dataset metric "
                 f"is a raising guard — pass neither.")
-        if is_clf is None:
-            # The recipe records 'classification' or 'regression' in
-            # `task_type`; there is no `is_clf` field on Blueprint, so the
-            # getattr this line used to do returned False for every recipe.
-            # Under a geometry objective that made the rebuild score each
-            # molecule's neighbours by Spearman on the class codes, while the
-            # search itself scored 2*(AUROC - 0.5) on them.
-            is_clf = (getattr(blueprint, 'task_type', 'regression')
-                      == 'classification')
-    elif is_clf is None:
-        is_clf = False
+    if is_clf is None:
+        # Both predictive importance and neighbour scores need the same
+        # task type as the search. A caller transferring a blueprint can
+        # supply the target task explicitly.
+        is_clf = getattr(blueprint, 'task_type', None) == 'classification'
 
     # A model with no metric_fn is worse than no model at all: create_hybrid's
     # model branch calls metric_fn(y_val, y_pred) and its except clause swallows
@@ -6803,8 +6797,8 @@ def build_fold_hybrid(train_reps, val_reps, y_train, blueprint,
         model=model,
         metric_fn=metric_fn,
         lower_is_better=lower_is_better,
-        **({'objective': objective, 'is_clf': is_clf}
-           if objective is not None else {}),
+        is_clf=is_clf,
+        **({'objective': objective} if objective is not None else {}),
     )
     # base_only=True: the augmentation block is appended just below from
     # augmentations_val (and any demoted reps). Without it
@@ -10448,7 +10442,8 @@ def input_fingerprint(data, config=None):
         'fold_fitted_reps': sorted(data.get('fold_fitted_reps') or []),
     }
     if os.environ.get('KIRBY_PAPERS_RUN'):
-        from experiments.papers.additional_search import dispatched_ids
+        from experiments.papers.additional_search import dispatched_ids, worker_importance
+        fp.update(worker_importance())
         reduced_ids = dispatched_ids()
         if reduced_ids:
             fp['reduced_search_ids'] = reduced_ids
@@ -10529,7 +10524,7 @@ def fingerprint_mismatch(stored, current):
                 return f'{key} changed: {stored.get(key)!r} -> {current.get(key)!r}'
     for key in ('n_samples', 'labels_hash', 'groups_hash', 'n_groups',
                 'n_splits', 'distance_metric', 'metric', 'task_type',
-                'noise_grid'):
+                'noise_grid', 'feature_importance_task'):
         if key in current and stored.get(key) != current.get(key):
             return f'{key} changed: {stored.get(key)!r} -> {current.get(key)!r}'
     _old = {tuple(r) for r in (stored.get('reps') or [])}

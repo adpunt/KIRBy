@@ -2,18 +2,21 @@
 import json
 from pathlib import Path
 
-from experiments.papers.additional_search import dispatched_ids
+from experiments.papers.additional_search import (
+    IMPORTANCE_FIELD, dispatched_ids, importance_identity, require_importance, worker_importance)
 
 
 def stamp():
     ids = dispatched_ids()
-    return {'reduced_search_ids': ids} if ids else {}
+    return {'reduced_search_ids': ids, **worker_importance()} if ids else {}
 
 
 def check(record, expected, path):
     if expected is not None and (not expected or not isinstance(record, dict)
                                  or record.get('reduced_search_ids') != expected):
         raise ValueError(f'{path} has missing or different reduced search IDs. Preserve the earlier results.')
+    if expected and len(expected) == 1:
+        require_importance(record, next(iter(expected)))
 
 
 def arrays():
@@ -23,7 +26,10 @@ def arrays():
 def check_arrays(store, expected, path):
     if expected is not None:
         ids = json.loads(str(store.get('reduced_search_ids', 'null')))
-        check({'reduced_search_ids': ids}, expected, path)
+        record = {'reduced_search_ids': ids}
+        if len(expected) == 1 and importance_identity(next(iter(expected))):
+            record[IMPORTANCE_FIELD] = json.loads(str(store.get(IMPORTANCE_FIELD, 'null')))
+        check(record, expected, path)
 
 
 def before_resume(output_dir, experiment, task, expected):

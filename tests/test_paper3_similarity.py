@@ -158,7 +158,7 @@ def test_fold_zero_and_budget_search(monkeypatch):
         done=lambda **k: False, put=lambda *a, **k: None))
     monkeypatch.setattr(_checkpoint, 'experiment_sidecar', lambda *a: None)
     monkeypatch.setattr(_checkpoint, 'run_identity', lambda *a, **k: None)
-    monkeypatch.setattr(s02, '_importance_weights', lambda x, *a: np.ones(x.shape[1]))
+    monkeypatch.setattr(s02, '_importance_weights', lambda x, *a, is_clf: np.ones(x.shape[1]))
     monkeypatch.setattr(s05, 'compute_feature_importance', importance)
     monkeypatch.setattr(s05, 'flatten_fold_weights', lambda fi: np.ones(3))
     rng = np.random.default_rng(2)

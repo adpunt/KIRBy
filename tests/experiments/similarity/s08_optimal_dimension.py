@@ -566,7 +566,7 @@ def _run_fold(data, dataset_name, *, fold_i, n_folds, train_idx, val_idx,
             row['mle_id_by_distance'] = _mle(A, axes['metrics'])
             try:
                 w = _cfi({rep: X[tr]}, y_tr, method=SINGLE_REP_IMPORTANCE,
-                         task_type=task_type)[rep]
+                         is_clf=is_clf)[rep]
                 row['importance_method'] = SINGLE_REP_IMPORTANCE
             except Exception as e:
                 w = None

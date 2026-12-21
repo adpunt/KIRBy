@@ -1092,7 +1092,7 @@ def _run_fold(data, dataset_name, fold_i, n_folds, train_idx, val_idx, *,
                 X = np.asarray(reps[payload])
                 A, B = scale_fold(X[train_idx], X[val_idx])
                 imp = compute_feature_importance(
-                    {payload: X[train_idx]}, y_tr, method=imp_method)
+                    {payload: X[train_idx]}, y_tr, method=imp_method, is_clf=is_clf)
                 w = np.asarray(_importance_weights(imp[payload]),
                                dtype=np.float64)
                 arm['importance_method'] = imp_method

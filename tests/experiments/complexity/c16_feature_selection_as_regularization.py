@@ -446,7 +446,8 @@ def _run_fold(k, train_idx, val_idx, *, reps, labels, groups, augmentations,
                             len(y_tr), y_tr, g_tr)
                         importance_by_imeth[_imeth] = compute_feature_importance(
                             {r: X[_inner_tr] for r, X in tr_reps.items()},
-                            y_tr[_inner_tr], method=_imeth)
+                            y_tr[_inner_tr], method=_imeth,
+                            is_clf=(task_type == 'classification'))
                     _pre_imp = importance_by_imeth[_imeth]
                 for pname, pval, factory in variants:
                     _t_cell = time.time()
