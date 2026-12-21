@@ -19,6 +19,38 @@ def _make(tmp_path, name='fresh'):
     return run
 
 
+def test_reaction_timeout_holds_only_dependent_builds_until_recorded_success(tmp_path, monkeypatch, capsys):
+    from experiments.papers import resources
+
+    root, shared = tmp_path / 'new', tmp_path / 'shared'
+    shared.mkdir()
+    tasks = ('buchwald_hartwig', 'bh_doyle_plates', 'logd')
+    ledger.main(['init', '--run', str(root), '--no-pointer', '--shared-cache', str(shared),
+                 '--datasets', *tasks])
+    current = ledger.PapersLedger(root)
+    original = current.load()
+    args = ['--run', str(root), '--reaction-only']
+    statuses = iter([None, 0, 0])
+
+    def probe(name, seconds, argv, log, env):
+        assert name == 'check_reaction' and seconds == 120
+        log.write_text('Timeout (0:01:30)!\n  File "rxnmapper.py", line 16 in load\n')
+        return next(statuses)
+
+    def held():
+        return [t for t in tasks if current.hold_reason(
+            current.row(t), current.stage_of(current.row(t), 'reps'))]
+
+    monkeypatch.setattr(checks, '_run', probe)
+    assert checks.main([*args, '--record']) == 1
+    assert 'rxnmapper.py' in capsys.readouterr().out
+    assert held() == list(tasks[:2])
+    assert not resources.first_cuda_views(current, current.settings(), tasks[0])
+    assert checks.main(args) == 0 and held() == list(tasks[:2])
+    assert checks.main([*args, '--record']) == 0 and held() == []
+    assert current.load() == original
+
+
 def test_record_only_on_the_two_surveys(tmp_path, monkeypatch, capsys):
     run = _make(tmp_path)
     paths = [run / name for name in ('ledger.json', 'RUN_SETTINGS.json', 'events.jsonl', 'PAPERS.md')]

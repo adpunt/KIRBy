@@ -45,11 +45,14 @@ def require_for(names, root):
 
 if __name__ == '__main__':
     import argparse
+    import faulthandler
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run', type=Path, required=True)
     parser.add_argument('--views', nargs='+', choices=VIEWS, default=VIEWS)
     args = parser.parse_args()
+    # Capture the active Python calls before the existing 120-second limit.
+    faulthandler.dump_traceback_later(90)
     os.environ['KIRBY_PAPERS_RUN'] = str(args.run.resolve())
     if os.environ.get('KIRBY_PAPERS_GPU') != '1':
         os.environ['CUDA_VISIBLE_DEVICES'] = ''
@@ -63,3 +66,4 @@ if __name__ == '__main__':
     if 'rxnfp' in args.views:
         check_rxnfp(create_rxnfp(list(CONTROLS)), len(CONTROLS))
         print(f'RXNFP | {len(CONTROLS)} control reactions | 256 finite features')
+    faulthandler.cancel_dump_traceback_later()

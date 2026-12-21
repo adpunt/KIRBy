@@ -157,15 +157,36 @@ def order_check_path(settings, task):
     return Path(settings['cache_dir']) / 'rep_cache' / f'.{task}.checking-order'
 
 
+def reaction_check_path(settings):
+    return Path(settings['cache_dir']) / 'rep_cache' / '.checking-reactions'
+
+
 def order_check_hold(settings, task):
     """Only an explicit --record check can hold a first build or clear its hold."""
     try:
         order_check_path(settings, task).lstat()
     except FileNotFoundError:
-        return None
+        pass
     except OSError as exc:
         return f'Cannot read the sample order check for {task}. {exc}'
-    return f'Sample order check unfinished or failed for {task}. Repeat the check with --record.'
+    else:
+        return f'Sample order check unfinished or failed for {task}. Repeat the check with --record.'
+
+    # Apply the same restriction before reserving a job and before claiming work.
+    # Already verified reaction views need no mapping or RXNFP calculation.
+    if task in ('buchwald_hartwig', 'bh_doyle_plates'):
+        from experiments.papers.check_reaction import VIEWS
+        marker = reaction_check_path(settings)
+        try:
+            marker.lstat()
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            return f'Cannot read the reaction check for {task}. {exc}'
+        if any(not (marker.parent / task / f'{view}.npy').is_file() for view in VIEWS):
+            return (f'Reaction check unfinished or failed for {task}. '
+                    'Repeat papers_first_checks.py with --reaction-only --record.')
+    return None
 
 
 def check_view_files(settings, task, *, checking_order=False):

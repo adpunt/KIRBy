@@ -2,7 +2,7 @@
 
 [Numbered questions and decisions](PAPERS_LEDGER_QUESTIONS.md)
 
-**Next on ARC** · Check available first builds and the time spent mapping the 3 control reactions.
+**Next on ARC** · Repeat only the 3 control reactions and check available first builds.
 Keep the November run, settings, claims, pointer and caches unchanged.
 The new run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`.
 Use `--run "$NEW_RUN"` for this run because `CURRENT_PAPERS` still points to the November run.
@@ -13,6 +13,7 @@ The new run contains 39 prediction tasks and 4 comparisons.
 Only view builds are open.
 The first checks used 0 attempts and submitted 0 jobs.
 The logs are in `$NEW_RUN/logs/first_checks_ltwth2ce`.
+The second ARC check reproduced both problems in `$NEW_RUN/logs/first_checks_uudy4qqb`.
 
 | Check | Time | Result |
 |---|---:|---|
@@ -26,7 +27,23 @@ The logs are in `$NEW_RUN/logs/first_checks_ltwth2ce`.
 
 The 3 Ginkgo builds remain held after the order check.
 Question 4 covers position selection on 6 prediction tasks.
-The 2 reaction tasks need a successful mapping check before a build.
+The second timeout also occurred during mapping, before RXNFP.
+Neither timeout identifies the cause.
+The next recorded check holds only the builds needing CGR Morgan or RXNFP while the check runs.
+The hold remains after a timeout or error until a recorded check succeeds.
+The earlier checks did not record a hold for reactions.
+After 90 seconds the check saves the active Python calls in the log.
+
+Inside an allocated ARC session, use the existing run.
+
+```bash
+export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
+python3 -Bu tests/slurm_scripts/papers_first_checks.py --run "$NEW_RUN" --reaction-only --record
+Q=tests/slurm_scripts/queue_ledgers.py
+python3 "$Q" check --summary --views --run "$NEW_RUN"
+python3 "$Q" check --summary --gpu --run "$NEW_RUN"
+```
+
 The initialization messages about older files describe which arrays cannot be linked.
 The ledger builds only the views requested for each prediction task.
 
@@ -868,7 +885,7 @@ Use `ledger.py --run "$NEW_RUN" audit --jobs` to see the affected units and thei
 
 Use [papers_first_checks.py](tests/slurm_scripts/papers_first_checks.py) to run the controls in sequence with a separate log for each check.
 The command previews the initial search switches without opening any step.
-Only `--record` saves scheduling information for unclaimed first builds.
+Only `--record` saves the survey results and reaction check status for scheduling first builds.
 No worker starts and no attempt is spent.
 The command prints the folder containing the complete logs.
 Each check has its own time limit of 60, 120 or 180 seconds.

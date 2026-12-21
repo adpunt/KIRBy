@@ -76,6 +76,9 @@ def _summary(name, log, failed):
     if failed:
         problems = [s for s in lines if ' | check required | ' in s]
         selected = problems or lines[-2:]
+        if name == 'check_reaction' and any(s.startswith('Timeout (') for s in lines):
+            frames = [s.strip() for s in lines if s.strip().startswith('File "')]
+            selected = list(dict.fromkeys([lines[0], *frames[:6], *frames[-4:], lines[-1]]))
     elif name == 'search_start':
         selected = ['Preview | ' + s for s in lines if ' would be ' in s]
     elif name == 'check_pretraining_encoders':
@@ -97,7 +100,26 @@ def _summary(name, log, failed):
         print('  ' + line[:320], flush=True)
 
 
-def check(run, *, record=False, moleculeace=None):
+def _record_reaction(root, logs, *, passed=False):
+    """A failed or interrupted control leaves only dependent builds waiting."""
+    from experiments.papers import ledger, representation_cache, resources
+    from experiments.papers.check_antibody_views import _check_run
+
+    current = ledger.PapersLedger(root)
+    with current.locked(write=False):
+        settings = _check_run(current)
+        marker = resources.reaction_check_path(settings)
+        token = logs.name.encode()
+        if not passed:
+            representation_cache._write_record(marker, token)
+        elif (marker.is_symlink() or not marker.is_file() or marker.stat().st_nlink != 1
+              or marker.stat().st_size != len(token) or marker.read_bytes() != token):
+            raise ValueError('A newer reaction check superseded this one')
+        else:
+            marker.unlink()
+
+
+def check(run, *, record=False, moleculeace=None, reaction_only=False):
     root = _validate(run)
     logs = Path(tempfile.mkdtemp(prefix='first_checks_', dir=root / 'logs'))
     print(f'Check logs | {logs}', flush=True)
@@ -108,15 +130,24 @@ def check(run, *, record=False, moleculeace=None):
         env.pop(key, None)
     problems = []
     for name, seconds, args in _commands(root, record, moleculeace):
+        if reaction_only and name != 'check_reaction':
+            continue
+        if record and name == 'check_reaction':
+            _record_reaction(root, logs)
         log = logs / f'{name}.log'
         start = time.monotonic()
         status = _run(name, seconds, args, log, env)
         if status != 0:
             problems.append(name)
+            if record and name == 'check_reaction':
+                print('Reaction builds needing CGR Morgan or RXNFP will wait. '
+                      'Retry with --reaction-only --record.', flush=True)
+        elif record and name == 'check_reaction':
+            _record_reaction(root, logs, passed=True)
         label = 'timeout' if status is None else (f'exit code {status}' if status else 'ok')
         print(f'{name} | {label} | {time.monotonic() - start:.1f} seconds', flush=True)
         _summary(name, log, status != 0)
-    if not moleculeace:
+    if not moleculeace and not reaction_only:
         print('MoleculeACE and mmpdb unchecked. Supply --moleculeace-dir for both checks.')
     if problems:
         print('Checks needing attention | ' + ', '.join(problems))
@@ -128,11 +159,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run', required=True)
     parser.add_argument('--record', action='store_true',
-                        help='Record the ordered survey keys for scheduling private view builds')
+                        help='Record survey keys and reaction readiness for scheduling view builds')
+    parser.add_argument('--reaction-only', action='store_true',
+                        help='Check CGR Morgan and RXNFP without repeating the other checks')
     parser.add_argument('--moleculeace-dir', help='Directory containing the 30 target CSV files')
     args = parser.parse_args(argv)
     try:
-        return check(args.run, record=args.record, moleculeace=args.moleculeace_dir)
+        return check(args.run, record=args.record, moleculeace=args.moleculeace_dir,
+                     reaction_only=args.reaction_only)
     except (KeyError, OSError, ValueError, RuntimeError) as exc:
         parser.error(str(exc))
 
