@@ -1,4 +1,4 @@
-# Papers 2 and 3 ledger · 18 December 2026
+# Papers 2 and 3 ledger · 21 December 2026
 
 **Next on ARC** · Check the private run's first view builds and the [worker dependencies](#short-checks-on-an-allocated-node).
 Keep the November run, settings, claims, pointer and caches unchanged.
@@ -8,6 +8,26 @@ The latest HTC report shows job `9699879` waiting for priority.
 The classifier report found 0 saved folds and no scores in the documented locations.
 The default LogD log was absent from the submission folder.
 Production waits for the server checks.
+
+### Checks on the molecular views
+
+The latest isolated LogD worker on the Mac verified 13 linked views for 5,028 molecules in 66.8 seconds.
+Setup, the worker and the audit together took 79.4 seconds.
+All 232 selected local checks passed.
+No search ran during this check.
+
+The [worker](tests/experiments/papers/descriptor_checks.py) checks the widths and finite values of 9 molecular views.
+The worker recalculates all-zero vectors for those views with the original builders.
+An all-zero vector can be correct for a short molecule.
+The [graph kernel](src/kirby/representations/molecular.py) checks every input before adding the molecule's histogram.
+The worker recalculates the ordered histograms when the final histogram is empty.
+The graph kernel now counts molecules per feature before allocating the filtered matrix.
+The calculation reproduced all 276 cached features on hERG Ki in 5.4 seconds and all 317 on Caco-2 in 11.2 seconds.
+The choice of molecules for feature selection remains open.
+
+The [test with two identical earlier files](tests/test_papers_cached_descriptors.py) found an incorrect zero vector.
+The worker replaced only the link inside the isolated run.
+The test also checked a failed rebuild and verified the two original files byte for byte.
 
 ## Work waiting on server output
 

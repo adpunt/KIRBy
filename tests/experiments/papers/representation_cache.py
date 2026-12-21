@@ -443,11 +443,17 @@ def verify_loaded(folder, names, data, *, rebuild=False):
             if linked.is_symlink() and _source(linked)[1]:
                 raise ValueError(f'Unverified sample order for earlier view at {linked}')
         return
+    from experiments.papers.descriptor_checks import descriptor_issue
+
     smiles = list(data['smiles'])
     key = hashlib.sha256('\n'.join(smiles).encode()).hexdigest()[:16]
     matched, unavailable = [], []
     for name in names:
         linked = folder / f'{name}.npy'
+        values = data['reps'][name]
+        issue = descriptor_issue(name, values, smiles)
+        if issue and (not rebuild or not linked.is_symlink()):
+            raise ValueError(f'Check {linked}. {issue}')
         if not linked.is_symlink():
             continue
         source, older = _source(linked)
@@ -460,9 +466,20 @@ def verify_loaded(folder, names, data, *, rebuild=False):
         before = _stamp(other)
         def rebuild_molecular(reason):
             from find_best_hybrid_molecular import get_representations
-            return _replace_conflict(folder, source, name, smiles, lambda: get_representations(
-                smiles, name, cache=False).get(name), reason)
 
+            def build():
+                fresh = get_representations(smiles, name, cache=False).get(name)
+                if fresh is not None:
+                    problem = descriptor_issue(name, fresh, smiles)
+                    if problem:
+                        raise ValueError(f'Failed to rebuild {linked}. {problem}')
+                return fresh
+
+            return _replace_conflict(folder, source, name, smiles, build, reason)
+
+        if issue:
+            data['reps'][name] = rebuild_molecular(issue)
+            continue
         if before is None or other.is_symlink() or other.samefile(linked):
             if older:
                 if not rebuild:
@@ -471,7 +488,6 @@ def verify_loaded(folder, names, data, *, rebuild=False):
             else:
                 unavailable.append(name)
             continue
-        values = data['reps'][name]
         try:
             stored = np.lib.format.open_memmap(other, mode='r')
             check_vector(other, stored, len(smiles))

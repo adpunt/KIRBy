@@ -64,7 +64,7 @@ def _safe_mol(smiles):
         return None
 
 
-def _generate_conformer(smiles, add_hs=True):
+def _generate_conformer(smiles, add_hs=True, *, parsed_mol=None):
     """Generate 3D conformer from SMILES. Returns (mol, conformer) or (None, None).
 
     Pipeline: _safe_mol → AddHs → EmbedMolecule(seed=42) → fallback useRandomCoords
@@ -72,7 +72,7 @@ def _generate_conformer(smiles, add_hs=True):
     """
     from rdkit.Chem import AllChem
 
-    mol = _safe_mol(smiles)
+    mol = _safe_mol(smiles) if parsed_mol is None else parsed_mol
     if mol is None or mol.GetNumAtoms() == 0:
         return None, None
 
@@ -93,9 +93,36 @@ def _generate_conformer(smiles, add_hs=True):
     try:
         conf = mol.GetConformer()
     except Exception:
+        if parsed_mol is not None and mol.GetNumConformers():
+            raise
         return None, None
 
     return mol, conf
+
+
+def _descriptor_failure(name, index, exc):
+    """A calculation error cannot stand in for a measured zero in Papers."""
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        raise ValueError(f'{name} failed at molecule index {index}. {exc}') from exc
+
+
+def _descriptor_input(smiles, name, index, *, conformer=False):
+    """Distinguish invalid inputs from a valid molecule without a conformer."""
+    if not os.environ.get('KIRBY_PAPERS_RUN'):
+        return _generate_conformer(smiles) if conformer else _safe_mol(smiles)
+    try:
+        mol = Chem.MolFromSmiles(smiles)
+        if mol is None or not mol.GetNumAtoms():
+            raise ValueError('Invalid or empty SMILES')
+        if not conformer:
+            return mol
+        mol = Chem.AddHs(mol)
+        # RDKit's USR and USRCAT require three atoms after adding hydrogens.
+        if name in ('usr', 'usrcat') and mol.GetNumAtoms() < 3:
+            return None, None
+        return _generate_conformer(smiles, add_hs=False, parsed_mol=mol)
+    except Exception as exc:
+        _descriptor_failure(name, index, exc)
 
 
 # Metals whose presence invalidates organic descriptors
@@ -376,15 +403,16 @@ def create_ecfp4(smiles_list, radius=2, n_bits=2048):
     fingerprints = []
     generator = rdFingerprintGenerator.GetMorganGenerator(radius=radius, fpSize=n_bits)
     
-    for i, smiles in enumerate(smiles_list):
-        mol = _safe_mol(smiles)
+    for index, smiles in enumerate(smiles_list):
+        mol = _descriptor_input(smiles, 'ecfp4', index)
         if mol is None:
             fingerprints.append(np.zeros(n_bits, dtype=np.float32))
             continue
         try:
             fp = generator.GetFingerprint(mol)
             fingerprints.append(np.array(fp))
-        except Exception:
+        except Exception as exc:
+            _descriptor_failure('ecfp4', index, exc)
             fingerprints.append(np.zeros(n_bits, dtype=np.float32))
     
     return np.array(fingerprints, dtype=np.float32)
@@ -405,15 +433,16 @@ def create_avalon(smiles_list, n_bits=2048):
     from rdkit.Avalon import pyAvalonTools
     fingerprints = []
 
-    for smiles in smiles_list:
-        mol = _safe_mol(smiles)
+    for index, smiles in enumerate(smiles_list):
+        mol = _descriptor_input(smiles, 'avalon', index)
         if mol is None:
             fingerprints.append(np.zeros(n_bits, dtype=np.float32))
             continue
         try:
             fp = pyAvalonTools.GetAvalonFP(mol, nBits=n_bits)
             fingerprints.append(np.array(fp, dtype=np.float32))
-        except Exception:
+        except Exception as exc:
+            _descriptor_failure('avalon', index, exc)
             fingerprints.append(np.zeros(n_bits, dtype=np.float32))
 
     return np.array(fingerprints, dtype=np.float32)
@@ -473,15 +502,16 @@ def create_atom_pair(smiles_list, n_bits=2048):
     fingerprints = []
     generator = rdFingerprintGenerator.GetAtomPairGenerator(fpSize=n_bits)
 
-    for smiles in smiles_list:
-        mol = _safe_mol(smiles)
+    for index, smiles in enumerate(smiles_list):
+        mol = _descriptor_input(smiles, 'atom_pair', index)
         if mol is None:
             fingerprints.append(np.zeros(n_bits, dtype=np.float32))
             continue
         try:
             fp = generator.GetFingerprint(mol)
             fingerprints.append(np.array(fp, dtype=np.float32))
-        except Exception:
+        except Exception as exc:
+            _descriptor_failure('atom_pair', index, exc)
             fingerprints.append(np.zeros(n_bits, dtype=np.float32))
 
     return np.array(fingerprints, dtype=np.float32)
@@ -502,15 +532,16 @@ def create_top_torsion(smiles_list, n_bits=2048):
     fingerprints = []
     generator = rdFingerprintGenerator.GetTopologicalTorsionGenerator(fpSize=n_bits)
 
-    for smiles in smiles_list:
-        mol = _safe_mol(smiles)
+    for index, smiles in enumerate(smiles_list):
+        mol = _descriptor_input(smiles, 'top_torsion', index)
         if mol is None:
             fingerprints.append(np.zeros(n_bits, dtype=np.float32))
             continue
         try:
             fp = generator.GetFingerprint(mol)
             fingerprints.append(np.array(fp, dtype=np.float32))
-        except Exception:
+        except Exception as exc:
+            _descriptor_failure('top_torsion', index, exc)
             fingerprints.append(np.zeros(n_bits, dtype=np.float32))
 
     return np.array(fingerprints, dtype=np.float32)
@@ -641,8 +672,8 @@ def create_coulomb_matrix(smiles_list, max_atoms=50):
     """
     features = []
 
-    for smiles in smiles_list:
-        mol, conf = _generate_conformer(smiles)
+    for index, smiles in enumerate(smiles_list):
+        mol, conf = _descriptor_input(smiles, 'coulomb_matrix', index, conformer=True)
         if mol is None or conf is None:
             features.append(np.zeros(max_atoms, dtype=np.float32))
             continue
@@ -673,7 +704,8 @@ def create_coulomb_matrix(smiles_list, max_atoms=50):
                 result[:len(eigvals)] = eigvals
 
             features.append(result.astype(np.float32))
-        except Exception:
+        except Exception as exc:
+            _descriptor_failure('coulomb_matrix', index, exc)
             features.append(np.zeros(max_atoms, dtype=np.float32))
 
     return np.array(features, dtype=np.float32)
@@ -695,15 +727,16 @@ def create_usr(smiles_list):
     from rdkit.Chem import rdMolDescriptors
 
     features = []
-    for smiles in smiles_list:
-        mol, conf = _generate_conformer(smiles)
+    for index, smiles in enumerate(smiles_list):
+        mol, conf = _descriptor_input(smiles, 'usr', index, conformer=True)
         if mol is None or conf is None:
             features.append(np.zeros(12, dtype=np.float32))
             continue
         try:
             usr = rdMolDescriptors.GetUSR(mol)
             features.append(np.array(usr, dtype=np.float32))
-        except Exception:
+        except Exception as exc:
+            _descriptor_failure('usr', index, exc)
             features.append(np.zeros(12, dtype=np.float32))
 
     return np.array(features, dtype=np.float32)
@@ -725,15 +758,16 @@ def create_usrcat(smiles_list):
     from rdkit.Chem import rdMolDescriptors
 
     features = []
-    for smiles in smiles_list:
-        mol, conf = _generate_conformer(smiles)
+    for index, smiles in enumerate(smiles_list):
+        mol, conf = _descriptor_input(smiles, 'usrcat', index, conformer=True)
         if mol is None or conf is None:
             features.append(np.zeros(60, dtype=np.float32))
             continue
         try:
             usrcat = rdMolDescriptors.GetUSRCAT(mol)
             features.append(np.array(usrcat, dtype=np.float32))
-        except Exception:
+        except Exception as exc:
+            _descriptor_failure('usrcat', index, exc)
             features.append(np.zeros(60, dtype=np.float32))
 
     return np.array(features, dtype=np.float32)
@@ -777,8 +811,8 @@ def create_pharmacophore3d(smiles_list):
     features = []
     factory = _get_pharmacophore_factory()
 
-    for smiles in smiles_list:
-        mol, conf = _generate_conformer(smiles)
+    for index, smiles in enumerate(smiles_list):
+        mol, conf = _descriptor_input(smiles, 'pharmacophore3d', index, conformer=True)
         if mol is None or conf is None:
             features.append(np.zeros(dim, dtype=np.float32))
             continue
@@ -818,7 +852,8 @@ def create_pharmacophore3d(smiles_list):
                                   np.array(pair_means, dtype=np.float32),
                                   np.array(pair_stds, dtype=np.float32)])
             features.append(vec.astype(np.float32))
-        except Exception:
+        except Exception as exc:
+            _descriptor_failure('pharmacophore3d', index, exc)
             features.append(np.zeros(dim, dtype=np.float32))
 
     return np.array(features, dtype=np.float32)
@@ -1002,14 +1037,35 @@ def create_maccs(smiles_list):
     fingerprints = []
     
     for i, smiles in enumerate(smiles_list):
-        mol = _safe_mol(smiles)
+        mol = _descriptor_input(smiles, 'maccs', i)
         if mol is None:
             fingerprints.append(np.zeros(167, dtype=np.float32))
             continue
-        fp = MACCSkeys.GenMACCSKeys(mol)
-        fingerprints.append(np.array(fp))
+        try:
+            fp = MACCSkeys.GenMACCSKeys(mol)
+            fingerprints.append(np.array(fp))
+        except Exception as exc:
+            _descriptor_failure('maccs', i, exc)
+            raise
 
     return np.array(fingerprints, dtype=np.float32)
+
+
+def _check_pdv_values(mol, names, values, index):
+    """Verify only RDKit's two possible error values, before float32 rounding."""
+    if len(values) != len(names):
+        raise ValueError(f'pdv returned {len(values)} of {len(names)} values at molecule index {index}')
+    for name, value in zip(names, values):
+        # MolecularDescriptorCalculator leaves -666 after an exception and
+        # uses 777 for a missing function. Either can also be a genuine score.
+        if value not in (-666, 777):
+            continue
+        from rdkit.Chem import Descriptors
+        try:
+            if getattr(Descriptors, name)(mol) != value:
+                raise ValueError(f'RDKit did not reproduce {value}')
+        except Exception as exc:
+            _descriptor_failure(f'pdv {name}', index, exc)
 
 
 def create_pdv(smiles_list, descriptor_list=None):
@@ -1058,11 +1114,18 @@ def create_pdv(smiles_list, descriptor_list=None):
 
     n_desc = len(descriptor_list)
     for i, smiles in enumerate(smiles_list):
-        mol = _safe_mol(smiles)
+        mol = _descriptor_input(smiles, 'pdv', i)
         if mol is None:
             descriptors.append(np.zeros(n_desc, dtype=np.float32))
             continue
-        desc = np.array(calc.CalcDescriptors(mol), dtype=np.float32)
+        try:
+            values = calc.CalcDescriptors(mol)
+        except Exception as exc:
+            _descriptor_failure('pdv', i, exc)
+            raise
+        if os.environ.get('KIRBY_PAPERS_RUN'):
+            _check_pdv_values(mol, descriptor_list, values, i)
+        desc = np.array(values, dtype=np.float32)
         desc = np.nan_to_num(desc, nan=0.0, posinf=0.0, neginf=0.0)
         descriptors.append(desc)
 
@@ -1089,7 +1152,7 @@ def create_mordred(smiles_list, ignore_3D=True):
     import pandas as pd
     from mordred import Calculator, descriptors
     calc = Calculator(descriptors, ignore_3D=ignore_3D)
-    mols = [_safe_mol(smi) for smi in smiles_list]
+    mols = [_descriptor_input(smi, 'mordred', i) for i, smi in enumerate(smiles_list)]
 
     # mordred crashes on None mols — filter them out and re-insert zero rows
     valid_idx = [i for i, m in enumerate(mols) if m is not None]
@@ -1714,7 +1777,7 @@ def create_mol2vec(smiles_list, model_path=None, radius=1, unseen='UNK'):
     
     embeddings = []
     for i, smiles in enumerate(smiles_list):
-        mol = _safe_mol(smiles)
+        mol = _descriptor_input(smiles, 'mol2vec', i)
         if mol is None:
             embeddings.append(np.zeros(_MOL2VEC_MODEL.wv.vector_size, dtype=np.float32))
             continue
@@ -3217,8 +3280,8 @@ def create_molclr(smiles_list, molclr_dir=None, model_type='gin', device=None):
         Chem.rdchem.BondDir.ENDDOWNRIGHT
     ]
 
-    def smiles_to_graph(smiles):
-        mol = _safe_mol(smiles)
+    def smiles_to_graph(smiles, index):
+        mol = _descriptor_input(smiles, 'molclr', index)
         if mol is None:
             return None
 
@@ -3273,7 +3336,7 @@ def create_molclr(smiles_list, molclr_dir=None, model_type='gin', device=None):
     graphs = []
     failed_indices = []
     for i, smi in enumerate(smiles_list):
-        g = smiles_to_graph(smi)
+        g = smiles_to_graph(smi, i)
         if g is None:
             failed_indices.append(i)
             # Create dummy graph
@@ -3497,8 +3560,8 @@ def create_graphmvp(smiles_list, graphmvp_dir=None, checkpoint_path=None,
     from torch_geometric.data import Data, Batch
     from ogb.utils.features import atom_to_feature_vector, bond_to_feature_vector
 
-    def smiles_to_graph(smiles):
-        mol = _safe_mol(smiles)
+    def smiles_to_graph(smiles, index):
+        mol = _descriptor_input(smiles, 'graphmvp', index)
         if mol is None:
             return None
 
@@ -3531,7 +3594,7 @@ def create_graphmvp(smiles_list, graphmvp_dir=None, checkpoint_path=None,
     graphs = []
     failed_indices = []
     for i, smi in enumerate(smiles_list):
-        g = smiles_to_graph(smi)
+        g = smiles_to_graph(smi, i)
         if g is None:
             failed_indices.append(i)
             # Create dummy graph
@@ -4442,7 +4505,8 @@ def create_graph_kernel(smiles_list, kernel='weisfeiler_lehman', n_iter=5,
     graphs_data = []
     
     for i, smiles in enumerate(smiles_list):
-        mol = _safe_mol(smiles)
+        # An omitted graph shifts every later histogram to the wrong molecule.
+        mol = _descriptor_input(smiles, 'graph_kernel', i)
         if mol is None:
             continue
         if mol.GetNumBonds() == 0:
@@ -4497,26 +4561,27 @@ def create_graph_kernel(smiles_list, kernel='weisfeiler_lehman', n_iter=5,
         vocabulary = discovered_labels
         print(f"  Extracted {len(vocabulary)} unique WL labels")
     
+    # Each histogram key denotes a positive count. Counting molecules with
+    # each key gives the same zero fraction without materialising the sparse
+    # matrix of every observed label during a cache check or rebuild.
+    if quality_filter and reference_vocabulary is None:
+        n_before = len(vocabulary)
+        n = len(smiles_list)
+        support = Counter()
+        for histogram in all_histograms:
+            support.update(histogram.keys())
+        vocabulary = {label for label in vocabulary
+                      if (n - support[label]) / n <= sparsity_threshold}
+        print(f"  Quality filter: {n_before} → {len(vocabulary)} features "
+              f"(removed {n_before - len(vocabulary)} with >{sparsity_threshold*100:.0f}% sparsity)")
+
     sorted_labels = sorted(vocabulary)
     features = np.zeros((len(smiles_list), len(sorted_labels)), dtype=np.float32)
-    
     for i, histogram in enumerate(all_histograms):
         for j, label in enumerate(sorted_labels):
             features[i, j] = histogram.get(label, 0)
 
     print(f"  Shape: {features.shape[0]} x {features.shape[1]}")
-
-    # Quality filter: remove sparse features (>95% zeros by default)
-    if quality_filter and reference_vocabulary is None:
-        n_before = features.shape[1]
-        sparsity = (features == 0).sum(axis=0) / features.shape[0]
-        keep_mask = sparsity <= sparsity_threshold
-        features = features[:, keep_mask]
-        # Also filter vocabulary to match
-        sorted_labels_filtered = [l for l, k in zip(sorted_labels, keep_mask) if k]
-        vocabulary = set(sorted_labels_filtered)
-        print(f"  Quality filter: {n_before} → {features.shape[1]} features "
-              f"(removed {n_before - features.shape[1]} with >{sparsity_threshold*100:.0f}% sparsity)")
 
     if return_vocabulary:
         return features, vocabulary

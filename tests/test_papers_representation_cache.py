@@ -556,7 +556,7 @@ def test_compare_molecular_values_in_original_order(tmp_path, folder, view, caps
 
     items = ['A', 'B', 'C']
     _shared._write_rep_identity_now(folder, items)
-    values = np.array([[1.2, np.nan], [3.4, 5.6], [7.8, 9.0]])
+    values = np.array([[1.2, 0.0 if view == 'graph_kernel' else np.nan], [3.4, 5.6], [7.8, 9.0]])
     source = folder / f'{view}.npy'
     np.save(source, _shared.as_rep_dtype(values))
     shared = tmp_path / 'shared'
