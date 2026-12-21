@@ -154,4 +154,6 @@ def test_classification_resumes_refuse_unmarked_outputs(monkeypatch, tmp_path):
     updated['per_dataset'][0].update(metric='auc', auc_ceiling_method=AUC_CEILING_METHOD)
     updated['per_representation'][0].update(
         ceiling_auc_ceiling=0.5, ceiling_auc_method=AUC_CEILING_METHOD)
-    paper2.validate(updated, 'herg', paper2.CENSUS, {})
+    # The AUROC evidence is current, but an empty census is still incomplete.
+    with pytest.raises(ValueError, match='(?i)census'):
+        paper2.validate(updated, 'herg', paper2.CENSUS, {})

@@ -105,6 +105,10 @@ def result_file(root, ds, key):
 
 
 def _pending_choice(ds, key):
+    if key == REMEDY:
+        return f'waiting for the partner features to add beside every original feature on {ds}'
+    if key == SCAFFOLD and ds in ('flab_binding_adams', 'flab_expression_adams'):
+        return f'waiting for the Adams positional view on {ds}. The data have 229 positions and the outline specifies 228.'
     if key == 'c08':
         from experiments.papers.plan import _registered_models
         models = [model for model in _registered_models(ds) if model != 'knn']
@@ -483,7 +487,8 @@ def validate(data, ds, key, settings, *, complexity_dir=None):
         raise ValueError(f'Expected a complete {key} comparison for {ds}')
     if key in (CENSUS, REMEDY):
         tasks = data.get('per_dataset') or []
-        if len(tasks) != 1 or tasks[0].get('dataset') != ds or tasks[0].get('error'):
+        if (not isinstance(tasks, list) or len(tasks) != 1 or not isinstance(tasks[0], dict)
+                or tasks[0].get('dataset') != ds or tasks[0].get('error')):
             raise ValueError(f'Missing {ds} comparison')
         if key == CENSUS:
             if not data.get('per_representation') or data.get('hybrid_search_failures'):
@@ -498,14 +503,13 @@ def validate(data, ds, key, settings, *, complexity_dir=None):
                         or not _current_ceilings(data['per_representation'],
                                                  joined[0] if joined else None, tasks[0])):
                     raise ValueError(f'Missing or invalid attainable AUROC for {ds}')
-        else:
-            records = data.get('per_fold') or []
-            groups = {r['arm'] for r in records}
-            if groups != {'C1', 'C2'} or any(r.get('dataset') != ds or r.get('search_failures') for r in records):
-                raise ValueError(f'Incomplete partner comparisons for {ds}')
-            for group in groups:
-                check_folds([r for r in records if r['arm'] == group], count)
-        return
+            from experiments.papers.census_results import validate as census
+            return census(data, ds, count)
+        from experiments.papers.remedy_results import validate as remedy
+        return remedy(data, ds, count)
+    if key == SCAFFOLD:
+        from experiments.papers.scaffold_results import validate as scaffold
+        return scaffold(data, ds, count)
     task = data.get('dataset') or (data.get('input_fingerprint') or {}).get('dataset')
     if (task or data.get('prediction_task')) != ds or data.get('prediction_task', ds) != ds:
         raise ValueError(f'Expected prediction task {ds}')
@@ -562,9 +566,3 @@ def validate(data, ds, key, settings, *, complexity_dir=None):
         return
     if key in ('c02', 'c04', 'c11', 'c16', 'c21', 's03') or key.startswith('meta_f'):
         return _validate_vector(data, ds, key, settings, count)
-    if key == SCAFFOLD:
-        records = data.get('per_fold') or []
-        check_folds(records, count)
-        if any(r.get('dataset') != ds or r.get('search_failures')
-               or not r.get('models') for r in records):
-            raise ValueError('Incomplete scaffold comparison')

@@ -143,10 +143,17 @@ def test_held_comparisons():
     assert P2.hold({'meta_learner': {'datasets': [ds]}}, {'dataset': ds}, stage, 'meta_f1')
 
 
-def test_per_task_scripts():
+def test_per_task_scripts(monkeypatch):
     remedy = {'herg_ki', 'caco2', 'logd'}
     names = [ds for ds in plan.PAPER2_DATASETS if P2.REMEDY in P2.scripts_for(ds, 'molecular')]
     assert set(names) == remedy
+    for ds in names:
+        assert 'partner features' in P2.hold({}, {'dataset': ds}, {}, P2.REMEDY)
+        with pytest.raises(ValueError, match='partner features'):
+            P2.command('python', Path('comparison'), ds, P2.REMEDY, {}, {})
+        with pytest.raises(ValueError, match='partner features'):
+            P2.validate({}, ds, P2.REMEDY, {})
+    monkeypatch.setattr(P2, '_pending_choice', lambda ds, key: None)
     folders = set()
     for ds in names:
         cmd, env, folder = P2.command('python', Path('comparison'), ds, P2.REMEDY, {}, {})
@@ -173,14 +180,16 @@ def test_c02_hours(tmp_path):
     assert item['hybrid'] == [.8] * 5
 
 
-def test_comparison_restart_rejects_partial_or_duplicate_fold():
+def test_comparison_restart_rejects_empty_folds_even_with_completion_marker(monkeypatch):
+    monkeypatch.setattr(P2, '_pending_choice', lambda ds, key: None)
     rows = [dict(dataset='logd', arm=name, fold=k)
             for name in ('C1', 'C2') for k in range(5)]
     doc = dict(prediction_task='logd', per_dataset=[dict(dataset='logd')], per_fold=rows)
     with pytest.raises(ValueError):
         P2.validate(doc, 'logd', P2.REMEDY, {})
     doc['result_status'] = 'ok'
-    P2.validate(doc, 'logd', P2.REMEDY, {})
+    with pytest.raises(ValueError):
+        P2.validate(doc, 'logd', P2.REMEDY, {})
     rows[-1]['fold'] = 1
     with pytest.raises(ValueError):
         P2.validate(doc, 'logd', P2.REMEDY, {})

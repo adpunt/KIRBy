@@ -29,6 +29,52 @@ Commit `09b62d0c` stops Papers searches on a failed configuration.
 A failed feature comparison can no longer qualify a second hybrid as distinct.
 The local check passed 169 tests.
 
+### Paper 2 comparisons on 21 December
+
+The [census](tests/experiments/opig_shared_vectors_census.py) now uses the same registered view names and loader order as the Papers worker.
+All 31 eligible prediction tasks matched the worker's lists of models and views.
+hERG IC50 takes the hERG Ki view names while keeping separate labels, samples and searches.
+The ledger still needs the list of unfinished census tasks.
+The census checks repeated molecular inputs using full InChIKeys.
+The first block identifies possible stereoisomers.
+The counts include individual views, pairs, all views together and each measured hybrid.
+Mixed groups have separate overlapping counts and remain unassigned.
+Zero vectors alone do not establish a failed calculation.
+
+The [scaffold check](tests/experiments/papers/scaffold_reference.py) compared the most frequent sequences with the position-wise consensus on each prediction task.
+Both calculations gave identical references on all 4 tasks.
+The check does not identify a published parent sequence.
+
+| Prediction task | Samples | Positions | Unchanged sequences | Single substitutions | Multiple substitutions |
+|---|---:|---:|---:|---:|---:|
+| Koenig binding | 4,275 | 228 | 0 | 4,275 | 0 |
+| Koenig expression | 4,275 | 228 | 0 | 4,275 | 0 |
+| Adams binding | 5,000 | 229 | 50 | 1,568 | 3,382 |
+| Adams expression | 5,000 | 229 | 55 | 1,566 | 3,379 |
+
+The 2 Adams scaffold comparisons wait for the position count.
+The 2 Koenig tasks match the 5 features and 1,140 positional features in [Paper 2](PAPER_2_OUTLINE.md).
+Koenig binding still needs C02.
+
+The [partner comparison](tests/experiments/opig_shared_vectors_remedy.py) previously lacked checks on Mordred and SMI-TED.
+The local check matched 150 LogD molecules exactly for Mordred in 74.61 seconds with 8 CPUs.
+The test drive required a temporary loopback connection for the local Python processes.
+SMI-TED encoded 2,158 Caco-2 molecules in the original order before comparing 150 molecules.
+The largest absolute feature difference was 0.0000124 against the existing tolerance of 0.0001.
+The check took 118.97 seconds with 4 CPU threads.
+These are checks of saved views only.
+
+The [outline](PAPER_2_OUTLINE.md#L304) keeps every feature of the original view.
+The older comparison could remove all original features during selection.
+The ledger holds the 3 partner comparisons until the choice of partner features is clear.
+No revised partner scores have been calculated.
+
+Commit `e9d2921a` keeps earlier comparison files intact.
+After an interruption the worker checks each saved fold against the loaded inputs.
+A final JSON file alone cannot restore an unfinished comparison.
+All 183 local ledger and comparison checks passed.
+A separate set of 131 queue checks covered simultaneous requests for shared QM9 views and earlier failed GPU builds.
+
 ### Blueprint transfer between prediction tasks
 
 The [read-only transfer check](tests/experiments/papers/blueprint_pairs.py) counted 105 directed pairs and 131 model comparisons in 3.63 seconds.
@@ -428,7 +474,9 @@ Use absolute paths from the login prompt and direct file checks with time limits
 
 | Choice | Evidence | Work waiting |
 |---|---|---|
-| Transfer direction and sample overlap | [Transfer check](#blueprint-transfer-between-prediction-tasks). Keep the 12 directions or reverse the 12 directions to use LogD as the larger source. Both score changes are unmeasured. I recommend the larger source. Equal sizes and repeated inputs need a separate rule. | Only the transfer comparison |
+| Adams positions | [Scaffold check](#paper-2-comparisons-on-21-december). All 229 positions give 1,145 positional features. The outline specifies 1,140 features. Neither change in AUROC or Spearman correlation has been measured. | 2 Adams scaffold comparisons |
+| Partner features | All original LogD features plus both complete partners give 5,709 or 5,120 features. Adding selected partner features gives a different width per fold. Both RMSE values are unmeasured. | The partner comparison on LogD, Caco-2 and hERG Ki |
+| Transfer direction and sample overlap | [Transfer check](#blueprint-transfer-between-prediction-tasks). Keep the 12 directions or reverse the 12 directions to use LogD as the larger source. Both score changes are unmeasured. Equal sizes and repeated inputs need a separate rule. | Only the transfer comparison |
 | Validation loss and task label scaling | [Early stopping questions](#early-stopping-questions-from-the-worker-check-on-21-december) | Pretraining, further training and matched fits from scratch |
 | Classifier activity values | [Pair labels](#classifier-checks-on-21-december) differ across the three conversions. The inclusive gap is unchanged. | Separate classifier sweep |
 | SVM limit for the separate classifier sweep | The 10,000-example limit blocks 6,093 fits. Running the same SVM above the limit would leave 0 blocked by the registry. Runtime is unmeasured. | The classifier sweep only |

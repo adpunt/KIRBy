@@ -160,7 +160,10 @@ warnings.filterwarnings('ignore')
 from experiments._shared import (add_distance_metric_arg,          # noqa: E402
                                  apply_distance_metric_arg,
                                  convert_numpy)
-import opig_shared_vectors_census as census                        # noqa: E402
+from experiments import opig_shared_vectors_census as census       # noqa: E402
+from experiments.papers import remedy_results                       # noqa: E402
+from experiments.papers.remedy_results import (                     # noqa: E402
+    C_SLOTS, DEFAULT_PARTNER_SETS, DEFAULT_TARGET, ONE_FOLD_NOTE, _spread, arm_rows)
 
 # ===== CONFIGURATION ======================================================
 
@@ -189,42 +192,6 @@ RESULT_LAYOUT = 'per_fold_standard_selection_2026_10_06b'
 
 DEFAULT_DATASETS = ['herg_ki']
 
-# The target and the three-representation sets. Changed 2026-10-05 from
-# chemberta / (ecfp4, pdv) / (ecfp4, usrcat), agreed 2026-09-16, because
-# chemberta and usrcat are not on herg_ki's pruned list (only
-# DATASET_REPS[ds]['general'] is used now). 'auto' picks the representation
-# on the list that merges the most genuinely different molecules. The second
-# pair swaps usrcat for mhg_gnn, which tied no herg_ki molecule in the census
-# of 29 Sep, as usrcat did. ⛔ Adelaide's choice; see the result file's
-# 'choice' block for what was picked.
-#
-# The pairs are per dataset since 2026-10-05: a named pair is only valid on
-# a dataset whose pruned list holds both names, and ginkgo_colloidal and
-# ginkgo_hic (the only datasets where B and D run, answer 4) hold protein
-# embeddings only. A dataset not named here gets one pair picked by
-# measurement (choose_representations).
-DEFAULT_TARGET = 'auto'
-DEFAULT_PARTNER_SETS = {
-    'herg_ki': (('ecfp4', 'pdv'), ('ecfp4', 'mhg_gnn')),
-    # ADDED 2026-11-02 (Adelaide: run this on Caco-2 and LogD too). Same shape
-    # as herg_ki: the first pair cannot separate the stereoisomers, the second
-    # can, so the two together say whether the score gain needs the shared rows
-    # broken. Counts are from the census of
-    # tests/results/comparisons/opig_shared_vectors_census.json; every name
-    # below is on the dataset's pruned ten (DATASET_REPS[ds]['general']).
-    #   caco2: the target 'auto' should pick graph_kernel, which merges 203 of
-    #     2,158 molecules, 177 of them stereoisomers. ecfp4 (179, all 177
-    #     stereo) with smited (177, all 177 stereo) cannot split those 177;
-    #     mhg_gnn merges none, so ecfp4 with mhg_gnn can.
-    #   logd: the target 'auto' should pick top_torsion, which merges 675 of
-    #     5,028, 631 of them stereoisomers. ecfp4 (641, 633 stereo) with
-    #     mordred (633, all 633 stereo) cannot split them; mhg_gnn merges none.
-    # 'auto' re-measures the target on the loaded matrices and raises if it
-    # picks a name that is also a partner here, so check what it prints.
-    'caco2': (('ecfp4', 'smited'), ('ecfp4', 'mhg_gnn')),
-    'logd': (('ecfp4', 'mordred'), ('ecfp4', 'mhg_gnn')),
-}
-
 # B and D run under the distance search, whose decided models include knn
 # (Step 9). Answer 1 gives knn and distance hybrids to
 # opig_shared_vectors_census only, so B and D score the dataset's two general
@@ -247,11 +214,6 @@ EXCLUDED_DONORS = ()
 # --skip-cache-check overrides either.
 REFUSE_UNCHECKED_COMPARED_REPS = True
 DEFAULT_OUTPUT = os.path.join(HERE, '..', 'results', 'comparisons')
-
-ONE_FOLD_NOTE = 'one fold, no spread'
-
-# The order slots are reported in, per model, for every C arm.
-C_SLOTS = ('hybrid1', 'hybrid2', 'base1', 'base2')
 
 # The four ranking rules f24 still runs. The two deeplift rules were dropped
 # 2026-09-07 for taking 10 of every 14 kept features from a planted pure-noise
@@ -382,7 +344,7 @@ def choose_representations(data, dataset_name, pool, donors,
     merged = {}
     if target is None:
         keys = census.input_keys(data, data.get('domain'))
-        stereo = census.stereo_stripped_keys(data, data.get('domain'))
+        stereo = census.stereo_stripped_keys(data, data.get('domain'), full_keys=keys)
         for r in pool:
             if r not in partitions:
                 continue
@@ -478,6 +440,13 @@ def tie_stats(X, decimals=None):
     A = np.asarray(X)
     if decimals is not None:
         A = np.round(A, decimals)
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        # Match the numeric equality used by the census, including signed zero.
+        inv, sizes = census.row_partition(A)
+        tied = sizes > 1
+        return {'n_rows': int(A.shape[0]), 'n_features': int(A.shape[1]),
+                'n_tied_rows': int(tied.sum()), 'n_tied_groups': int(np.unique(inv[tied]).size),
+                '_inv': inv}
     A = np.ascontiguousarray(A)
     keys = [hashlib.blake2b(row.tobytes(), digest_size=16).digest() for row in A]
     counts = Counter(keys)
@@ -640,7 +609,7 @@ def _fold_search_failures(pool_reps, labels, groups, tr, k, n_outer,
 
 
 def run_arm_fold(arm, pool_reps, data, dataset_name, folds, k, models, metric,
-                 target, args):
+                 target, args, input_id=None):
     """One outer fold of one C arm: A, 2 base representations, 2 hybrids.
 
     The search runs on this fold's training rows over the arm's pool
@@ -666,6 +635,8 @@ def run_arm_fold(arm, pool_reps, data, dataset_name, folds, k, models, metric,
     n_outer = len(folds)
     tr, te = folds[k]
     ns = arm_namespace(k, n_outer, arm, pool_reps)
+    if input_id:
+        ns += f'__inputs_{input_id[:24]}'
 
     rec = {'dataset': dataset_name, 'arm': arm, 'fold': int(k),
            'n_outer_folds': n_outer,
@@ -808,78 +779,6 @@ def run_arm_fold(arm, pool_reps, data, dataset_name, folds, k, models, metric,
                           for slot in C_SLOTS if slot in mrec['slots']),
               flush=True)
     return rec
-
-
-def _spread(values):
-    """Standard deviation over folds, or the one-fold note."""
-    vals = [v for v in values if v is not None and np.isfinite(v)]
-    if len(vals) < 2:
-        return ONE_FOLD_NOTE if len(vals) == 1 else None
-    return float(np.std(vals, ddof=1))
-
-
-def arm_rows(arm, fold_recs, target, metric_name, lower):
-    """One row per (model, slot) of one C arm, over the folds finished so far.
-
-    Each row carries the held-out score per fold, the target alone on the same
-    folds, the paired difference signed so positive is better, and for a
-    hybrid the recipe and the three tie counts per fold.
-    """
-    fold_recs = sorted(fold_recs, key=lambda r: r['fold'])
-    models = sorted({m for r in fold_recs for m in r['models']})
-    rows = []
-    for m in models:
-        for slot in C_SLOTS:
-            folds, scores, base_scores, reps, recipes, ties = [], [], [], [], [], []
-            for r in fold_recs:
-                mr = r['models'].get(m)
-                if not mr or slot not in mr['slots']:
-                    continue
-                e = mr['slots'][slot]
-                folds.append(r['fold'])
-                scores.append(e.get('heldout_score'))
-                base_scores.append(mr['target_alone'].get('heldout_score'))
-                reps.append(e.get('rep'))
-                if slot.startswith('hybrid'):
-                    recipes.append({kk: e.get(kk) for kk in (
-                        'label', 'allocation_method', 'importance_method',
-                        'budget_features', 'internal_evaluator',
-                        'representation_count', 'augmentation_condition',
-                        'n_features', 'features_by_rep',
-                        'training_rows_score')})
-                    ties.append(e.get('ties'))
-            if not folds:
-                continue
-            paired = [i for i, (h, b) in enumerate(zip(scores, base_scores))
-                      if h is not None and b is not None]
-            deltas = [((base_scores[i] - scores[i]) if lower
-                       else (scores[i] - base_scores[i])) for i in paired]
-            rows.append({
-                'comparison': f'{arm}__{slot}', 'arm': arm, 'slot': slot,
-                'search': 'general', 'sweep_point': None, 'model': m,
-                'condition_suffix': None,
-                'metric_name': metric_name, 'lower_is_better': bool(lower),
-                'target_representation': target,
-                'folds': folds,
-                'slot_fold_scores': scores,
-                'target_alone_fold_scores': base_scores,
-                'base_representation_per_fold': (reps if slot.startswith('base')
-                                                  else None),
-                'recipes_per_fold': (recipes if slot.startswith('hybrid')
-                                     else None),
-                'paired_folds': [folds[i] for i in paired],
-                'delta_vs_target_alone_per_fold': deltas,
-                'delta_vs_target_alone_mean': (float(np.mean(deltas))
-                                               if deltas else None),
-                'delta_vs_target_alone_spread': _spread(deltas),
-                'n_paired_folds': len(deltas),
-                'ties_per_fold': ties,
-                'donor_features_admitted': None,
-                'no_op': None,
-                'pool_representations': sorted(fold_recs[0]['representations']),
-                'selection_scope': 'fold_train_rows',
-            })
-    return rows
 
 
 # ===== ARMS B AND D: THE AUGMENTATION SWEEP ==============================
@@ -1250,9 +1149,12 @@ def write_output(path, rows, per_dataset, per_fold, *, complete=False):
             from experiments.papers.additional_search import metadata
             stamp = dict(result_status='ok', prediction_task=os.environ['KIRBY_PAPER2_TASK'])
             stamp.update(metadata(stamp['prediction_task']))
-        json.dump(convert_numpy({**stamp, 'result_layout': RESULT_LAYOUT,
-                                 'rows': rows, 'per_dataset': per_dataset,
-                                 'per_fold': per_fold}), f, indent=1)
+        result = convert_numpy({**stamp, 'result_layout': RESULT_LAYOUT,
+                                'rows': rows, 'per_dataset': per_dataset,
+                                'per_fold': per_fold})
+        if complete and os.environ.get('KIRBY_PAPERS_RUN'):
+            remedy_results.validate(result, stamp['prediction_task'], per_dataset[0]['n_outer_folds'])
+        json.dump(result, f, indent=1)
     os.replace(tmp, path)
 
 
@@ -1273,6 +1175,7 @@ def write_output(path, rows, per_dataset, per_fold, *, complete=False):
 #                 sample of rows is enough, as for chembert.
 _WHOLE_MATRIX_BUILDERS = {'graph_kernel': 'create_graph_kernel'}
 _SAMPLE_BUILDERS = {'mhg_gnn': 'create_mhg_gnn'}
+_PARTNER_BUILDERS = {'smited': 'create_smited', 'mordred': 'create_mordred'}
 
 
 def _compare(fresh, cached, rows_checked, tol):
@@ -1281,6 +1184,9 @@ def _compare(fresh, cached, rows_checked, tol):
                 'cached_shape': list(cached.shape),
                 'rebuilt_shape': list(fresh.shape), 'matches': False,
                 'note': 'the rebuilt matrix has a different shape'}
+    if not np.isfinite(fresh).all() or not np.isfinite(cached).all():
+        return {'checked': True, 'rows_checked': int(rows_checked), 'matches': False,
+                'note': 'a cached or rebuilt feature is nonfinite'}
     diff = np.abs(fresh - cached)
     n_bad = int((diff > tol).any(axis=1).sum()) if diff.size else 0
     return {'checked': True, 'rows_checked': int(rows_checked),
@@ -1289,7 +1195,7 @@ def _compare(fresh, cached, rows_checked, tol):
             'matches': bool(n_bad == 0)}
 
 
-def cache_check(data, rep_names, n_rows, tol=1e-4):
+def cache_check(data, rep_names, n_rows, tol=1e-4, *, compared=()):
     """Per representation: does the cached matrix match its builder today?
 
     Returns {rep: record}. Every name in rep_names gets a record, so a
@@ -1322,21 +1228,30 @@ def cache_check(data, rep_names, n_rows, tol=1e-4):
             continue
         whole = r in _WHOLE_MATRIX_BUILDERS
         fn_name = _WHOLE_MATRIX_BUILDERS.get(r) or _SAMPLE_BUILDERS.get(r)
+        if not fn_name and r in compared:
+            fn_name = _PARTNER_BUILDERS.get(r)
         if fn_name is None or not hasattr(M, fn_name):
             out[r] = {'checked': False,
                       'note': 'no builder in this check; the cached matrix '
                               'was not compared with the code'}
             continue
         rows = np.arange(n) if whole else idx
+        # SMI-TED pads within batches, whose boundaries depend on the full
+        # ordered input. Reproduce those batches before checking the sample.
+        full_input = r == 'smited' and r in compared
+        inputs = smiles if full_input else [smiles[i] for i in rows]
         try:
-            fresh = np.asarray(getattr(M, fn_name)([smiles[i] for i in rows]),
-                               dtype=np.float32)
+            fresh = np.asarray(getattr(M, fn_name)(inputs), dtype=np.float32)
+            if full_input:
+                if len(fresh) != n:
+                    raise ValueError(f'SMI-TED returned {len(fresh)} of {n} samples')
+                fresh = fresh[rows]
         except Exception as exc:
             out[r] = {'checked': False,
                       'error': f'{type(exc).__name__}: {exc}'}
             continue
         out[r] = _compare(fresh, np.asarray(cached)[rows], len(rows), tol)
-        out[r]['rebuilt'] = 'every row' if whole else 'a sample of rows'
+        out[r]['rebuilt'] = 'every row' if whole or full_input else 'a sample of rows'
     return out
 
 
@@ -1425,6 +1340,14 @@ def main():
     ap = add_distance_metric_arg(ap)
     args = ap.parse_args()
     apply_distance_metric_arg(args)
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    if papers:
+        ds = os.environ.get('KIRBY_PAPER2_TASK')
+        if (ds not in DEFAULT_PARTNER_SETS or args.datasets != [ds]
+                or args.compare != ['A', 'C'] or args.target != DEFAULT_TARGET
+                or args.partner_sets or args.reps or args.models or args.skip_cache_check
+                or args.no_ties or args.tie_decimals is not None or args.sweep_slice or args.smoke):
+            raise ValueError(f'Expected the complete Papers shared-vector comparison for {ds}')
 
     args.models = ([m.strip() for m in args.models.split(',') if m.strip()]
                    if args.models else None)
@@ -1585,6 +1508,8 @@ def main():
         want = sorted(set(pool) | set(donors))
         have = census.cached_reps(ds)
         missing = [r for r in want if r not in have]
+        if papers and missing:
+            raise ValueError(f'{ds} missing views for selecting the target. {", ".join(missing)}')
         if missing:
             print(f'{ds}: not cached, left out ({len(missing)}): '
                   f'{", ".join(missing)}', flush=True)
@@ -1594,6 +1519,12 @@ def main():
         print(f'\n=== {ds} ({time.time() - t0:.0f}s) ===', flush=True)
         data = load_data(ds, rep_preset='full', rep_names=pool + donors)
         reps_all = data['reps']
+        if papers and (data.get('domain') != 'molecular' or data.get('smiles') is None):
+            raise ValueError(f'{ds} needs SMILES to verify the compared views')
+        if papers and (set(reps_all) != set(want) or len(data['smiles']) != len(data['labels'])
+                       or not len(data['labels']) or any(np.ndim(x) != 2 or not x.shape[1]
+                           or len(x) != len(data['labels']) for x in reps_all.values())):
+            raise ValueError(f'{ds} needs every general view in sample order')
 
         # The whole experiment is about how many molecules a representation
         # merges, so a cached matrix that no longer matches its builder makes
@@ -1606,7 +1537,7 @@ def main():
                  else None)
         if not args.skip_cache_check and not args.count_only:
             fresh = cache_check(data, sorted(reps_all),
-                                n_rows=args.cache_check_rows)
+                                n_rows=args.cache_check_rows, compared=named if papers else ())
             unchecked = sorted(r for r, v in fresh.items()
                                if not v.get('checked'))
             if unchecked:
@@ -1620,6 +1551,8 @@ def main():
                     f'{r}: {fresh[r].get("rows_that_differ")} of '
                     f'{fresh[r].get("rows_checked")} sampled rows differ'
                     for r in stale)
+                if papers:
+                    raise RuntimeError(f'{ds}: cached views differ from current builders. {detail}')
                 raise RuntimeError(
                     f'{ds}: the cached matrix no longer matches what the '
                     f'builder returns for {", ".join(stale)} ({detail}). '
@@ -1651,6 +1584,8 @@ def main():
                 msg = (f'{ds}: the cached matrix of {", ".join(not_ok)} '
                        f'(target, partner or donor) was not compared with '
                        f'its builder ({why}). The tie counts depend on it.')
+                if papers:
+                    raise RuntimeError(msg)
                 if REFUSE_UNCHECKED_COMPARED_REPS:
                     raise RuntimeError(
                         msg + ' Make the builder available, or pass '
@@ -1689,6 +1624,8 @@ def main():
                                       data['groups'], n_outer_asked, SEED,
                                       task_type)
         n_outer = len(folds)
+        if papers and n_outer != n_outer_asked:
+            raise ValueError(f'{ds} needs {n_outer_asked} folds, received {n_outer}')
         if n_outer != n_outer_asked:
             print(f'  {n_outer_asked} outer folds asked, {n_outer} made (the '
                   f'splitter caps the count at the number of groups)',
@@ -1748,6 +1685,15 @@ def main():
                     'excluded_donors': list(EXCLUDED_DONORS),
                     'strategies': list(strategies) if run_aug else []},
                 'search_failures': [], 'shortfall': [], 'rule_missing': []}
+        if papers:
+            from experiments.papers.comparison_inputs import fold_ids
+            from experiments.papers.additional_search import metadata
+            inputs = fold_ids(data, folds, models=models, metric=metric_name,
+                              target=target, partners=partner_sets, **metadata(ds))
+            meta['n_samples'] = len(labels)
+            meta['molecular_keys_method'] = census.MOLECULAR_KEYS_METHOD
+            meta['search_grid'] = 'reduced'
+            remedy_results.validate_plan(meta, ds, n_outer_asked)
         all_meta.append(meta)
 
         # ---- C (and A): per fold, written after every fold -------------
@@ -1757,15 +1703,32 @@ def main():
                 for k in range(n_outer):
                     _key = dict(dataset=ds, arm=arm, fold=int(k),
                                 n_outer=int(n_outer), reps=sorted(rep_pool))
+                    if papers:
+                        _key.update(input_id=inputs[k])
+                    saved = None
                     if _ck.done(**_key):
-                        recs.append(_ck.get(**_key))
+                        try:
+                            saved = _ck.get(**_key)
+                            if papers:
+                                remedy_results.validate_fold(saved, meta, arm, k, len(folds[k][0]))
+                        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+                            if not papers:
+                                raise
+                            print(f'  Repeating {arm} fold {k}. {exc}', flush=True)
+                            saved = None
+                    if saved is not None:
+                        recs.append(saved)
                         print(f'  {arm} fold {k}: finished in an earlier '
                               f'attempt, read back', flush=True)
                     else:
                         print(f'  {arm} fold {k} of {n_outer} '
                               f'({time.time() - t0:.0f}s)', flush=True)
                         rec = run_arm_fold(arm, rep_pool, data, ds, folds, k,
-                                           models, metric, target, args)
+                                           models, metric, target, args,
+                                           input_id=inputs[k] if papers else None)
+                        if papers:
+                            rec = convert_numpy(rec)
+                            remedy_results.validate_fold(rec, meta, arm, k, len(folds[k][0]))
                         recs.append(rec)
                         if rec['search_failures']:
                             _failed.append(f'{ds}/{arm}/fold{k}')
@@ -1773,7 +1736,8 @@ def main():
                             # A fold whose search failed is in the result
                             # file but not stored, so the next attempt
                             # searches it again.
-                            _ck.put(convert_numpy(rec), **_key)
+                            if _ck.put(convert_numpy(rec), **_key) is False and papers:
+                                raise OSError(f'Could not save {ds} {arm} fold {k}')
                     meta['search_failures'] = [
                         f for (d_, _a), rs in c_records.items() if d_ == ds
                         for r in rs for f in r['search_failures']]

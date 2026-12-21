@@ -309,7 +309,7 @@ def _baseline_ranks(search, model, lower_is_better):
 
 
 def run_fold(ds, k, tr, te, reps, labels, groups, *, models, n_outer,
-             task_type, metric_name, metric_fn, lower_is_better):
+             task_type, metric_name, metric_fn, lower_is_better, input_id=None):
     """One outer fold: the standard selection, then every arm scored on the
     held-out rows.
 
@@ -347,17 +347,39 @@ def run_fold(ds, k, tr, te, reps, labels, groups, *, models, n_outer,
     g_te = None if groups_arr is None else groups_arr[te]
     y_tr, y_te = labels[tr], labels[te]
     ns = fold_namespace(k, n_outer)
+    if input_id:
+        ns += f'__inputs_{input_id[:24]}'
 
-    def _score(X_tr, X_te, model_name):
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+
+    def _score(X_tr, X_te, model_name, entry):
         """Fit on the training rows, score on the held-out rows. The engine's
         own held-out scorer: it fits FeatureScaler on the training rows (each
         0/1 feature passes through unscaled, every other feature is
         standardised -- answer 17), builds the model by name at this row
         count, and applies the dataset's metric."""
-        score, _ = _outer_fit_score(
-            X_tr, y_tr, X_te, y_te, model_name, task_type, metric_fn,
+        measure = metric_fn
+        if papers and metric_name == 'spearman':
+            from experiments.papers.scaffold_results import CONSTANT_RANKS
+            from experiments.similarity.similarity_helpers import rank_correlation
+
+            def measure(actual, predicted):
+                if (np.shape(predicted) != np.shape(actual) or not np.isfinite(predicted).all()
+                        or not np.isfinite(actual).all()):
+                    raise ValueError('Invalid held-out labels or predictions')
+                if np.ptp(actual) == 0 or np.ptp(predicted) == 0:
+                    entry['held_out_undefined'] = CONSTANT_RANKS
+                return rank_correlation(actual, predicted)
+
+        # The engine uses the identity of the AUROC function to request probabilities.
+        score, metrics = _outer_fit_score(
+            X_tr, y_tr, X_te, y_te, model_name, task_type, measure,
             seed=SEED, train_groups=g_tr, test_idx=np.asarray(te),
             test_groups=g_te)
+        if (papers and metric_name == 'auc' and len(np.unique(y_te)) == 1
+                and 'predictive' in metrics and score is not None and np.isnan(score)):
+            from experiments.papers.scaffold_results import ONE_CLASS
+            entry['held_out_undefined'] = ONE_CLASS
         return None if score is None or not np.isfinite(score) else float(score)
 
     fold_rec = {'fold': int(k), 'dataset': ds,
@@ -412,15 +434,15 @@ def run_fold(ds, k, tr, te, reps, labels, groups, *, models, n_outer,
         # The 2 single representations this fold's search ranked highest.
         for i, e in enumerate(selected, 1):
             rep = e['rep']
+            item = {'slot': f'base{i}', 'rep': rep, 'train_rows_score': e.get('score')}
             try:
-                sc = _score(tr_reps[rep], te_reps[rep], m)
+                sc = _score(tr_reps[rep], te_reps[rep], m, item)
             except Exception as ex:
                 row['not_scored'].append(
                     f'base{i} {rep}: {type(ex).__name__}: {ex}')
                 continue
-            row['base'].append({'slot': f'base{i}', 'rep': rep,
-                                'train_rows_score': e.get('score'),
-                                'held_out_score': sc})
+            item['held_out_score'] = sc
+            row['base'].append(item)
             print(f'    fold {k} {m:9s} base{i}   {rep:26s} '
                   f'{metric_name}={"—" if sc is None else f"{sc:.4f}"}',
                   flush=True)
@@ -430,14 +452,15 @@ def run_fold(ds, k, tr, te, reps, labels, groups, *, models, n_outer,
             if rep not in tr_reps:
                 row['not_scored'].append(f'{rep}: not built on this dataset')
                 continue
+            item = {'rep': rep}
             try:
-                sc = _score(tr_reps[rep], te_reps[rep], m)
+                sc = _score(tr_reps[rep], te_reps[rep], m, item)
             except Exception as ex:
                 row['not_scored'].append(
                     f'{rep} alone: {type(ex).__name__}: {ex}')
                 continue
             row['scaffold_alone'].append({
-                'rep': rep, 'held_out_score': sc,
+                **item, 'held_out_score': sc,
                 'train_rows_score': row['scaffold_train_rows_score'].get(rep),
                 'rank_on_train_rows': row['scaffold_rank'].get(rep),
                 'n_reps_ranked': row['n_reps_ranked']})
@@ -486,7 +509,7 @@ def run_fold(ds, k, tr, te, reps, labels, groups, *, models, n_outer,
                                           for r in SCAFFOLD_REPS)))
             rec['slot'] = f'hybrid{i}'
             try:
-                rec['held_out_score'] = _score(X_tr_h, X_te_h, m)
+                rec['held_out_score'] = _score(X_tr_h, X_te_h, m, rec)
             except Exception as ex:
                 rec['held_out_score'] = None
                 row['not_scored'].append(
@@ -784,10 +807,26 @@ def _run_one_dataset(ds, args, override, config, t0, ck):
           f'{len(SCAFFOLD_REPS)} scaffold-diff ({time.time()-t0:.0f}s) ===',
           flush=True)
     data = load_data(ds, rep_preset='full', rep_names=pool)
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    if papers:
+        from experiments.papers import scaffold_reference, scaffold_results
+        from experiments.papers.additional_search import metadata
+        missing = sorted(set(pool) - data['reps'].keys())
+        if missing:
+            raise ValueError(f'{ds} missing scaffold comparison views {missing}')
+        reference = scaffold_reference.report(data)
+        widths = scaffold_results.validate_reference(reference, ds, len(data['labels']))
+        source = metadata(ds)
+        if not source.get('reduced_search_id'):
+            raise ValueError(f'{ds} needs the reduced search for its scaffold comparison')
     scaffold, n_scaf = build_scaffold_reps(data['heavy_seqs'],
                                            data['light_seqs'])
     labels = np.asarray(data['labels'])
     n_rows = len(labels)
+    if papers and (n_scaf != n_rows or set(scaffold) != set(widths) or any(
+            np.shape(view) != (n_rows, widths[name]) or not np.isfinite(view).all()
+            for name, view in scaffold.items())):
+        raise ValueError(f'{ds} missing or invalid scaffold features')
     assert n_scaf == n_rows, (
         f'row misalignment: scaffold {n_scaf} vs labels {n_rows}')
     # The scaffold matrices are cast to the pipeline's representation dtype
@@ -859,40 +898,67 @@ def _run_one_dataset(ds, args, override, config, t0, ck):
     if n_outer == 1:
         block['spread_note'] = ONE_FOLD_NOTE
     out_path = os.path.join(args.output_dir, f'opig_scaffold_hybrid_{ds}.json')
+    if papers:
+        from experiments._shared import convert_numpy
+        from experiments.papers.comparison_inputs import fold_ids
+        block['reference'] = reference
+        block.update(source)
+        input_ids = fold_ids(data, folds, models=models, metric=metric_name, **source)
+        if n_outer != n_requested:
+            raise ValueError(f'{ds} scaffold comparison needs {n_requested} outer folds')
 
     for k, (tr, te) in enumerate(folds):
         ck_key = dict(dataset=ds, fold=int(k), n_outer_folds=int(n_outer))
+        if papers:
+            ck_key.update(input_id=input_ids[k])
         if ck is not None and ck.done(**ck_key):
-            block['per_fold'].append(ck.get(**ck_key))
-            print(f'  fold {k}: finished in an earlier attempt, read back',
-                  flush=True)
-            continue
+            try:
+                saved = ck.get(**ck_key)
+                if papers:
+                    scaffold_results.validate_fold(saved, block, k, len(tr), len(te))
+            except (KeyError, TypeError, ValueError, OverflowError) as exc:
+                if not papers:
+                    raise
+                print(f'  Repeating fold {k}. {exc}', flush=True)
+            else:
+                block['per_fold'].append(saved)
+                print(f'  fold {k}: finished in an earlier attempt, read back',
+                      flush=True)
+                continue
         print(f'\n  --- {ds} fold {k} of {len(folds)} '
               f'({time.time()-t0:.0f}s) ---', flush=True)
         fold_rec = run_fold(
             ds, k, np.asarray(tr), np.asarray(te), reps, labels, groups,
             models=models, n_outer=n_outer, task_type=task_type,
             metric_name=metric_name, metric_fn=metric_fn,
-            lower_is_better=lower_is_better)
+            lower_is_better=lower_is_better, input_id=input_ids[k] if papers else None)
+        if papers:
+            fold_rec = convert_numpy(fold_rec)
+            scaffold_results.validate_fold(fold_rec, block, k, len(tr), len(te))
         block['per_fold'].append(fold_rec)
         # Written after EVERY fold, not once at the end (dirty-run bug 12).
-        with open(out_path, 'w') as f:
+        with open(out_path + '.tmp', 'w') as f:
             json.dump(block, f, indent=1, default=_json_default)
+        os.replace(out_path + '.tmp', out_path)
         print(f'  wrote {out_path} after fold {k} '
               f'({time.time()-t0:.0f}s)', flush=True)
         # A fold whose search failed is in the JSON but not stored, so the
         # next attempt searches it again.
         if ck is not None and not fold_rec['search_failures']:
             from experiments._shared import convert_numpy
-            ck.put(convert_numpy(fold_rec), **ck_key)
+            if ck.put(convert_numpy(fold_rec), **ck_key) is False and papers:
+                raise OSError(f'Could not save {ds} scaffold fold {k}')
 
     # Recreate the final result even when all folds came from the checkpoint.
     if os.environ.get('KIRBY_PAPER2_TASK') == ds:
-        from experiments.papers.additional_search import metadata
-        block.update(metadata(ds))
+        if not papers:
+            from experiments.papers.additional_search import metadata
+            block.update(metadata(ds))
         block['prediction_task'] = ds
         block['result_status'] = ('failed' if any(
             fold['search_failures'] for fold in block['per_fold']) else 'ok')
+        if papers:
+            scaffold_results.validate(block, ds, n_requested)
         with open(out_path + '.tmp', 'w') as stream:
             json.dump(block, stream, indent=1, default=_json_default)
         os.replace(out_path + '.tmp', out_path)

@@ -67,9 +67,11 @@ os.environ["TOKENIZERS_PARALLELISM"] = "false"
 import sys
 import csv
 import json
+import re
 import time
 import argparse
 import warnings
+from collections import Counter, defaultdict
 from itertools import combinations
 
 import numpy as np
@@ -100,10 +102,18 @@ def roster(domains=DOMAINS):
             if name in reg and reg[name].domain in domains]
 
 
+def _view_list_key(dataset_name):
+    """Only the names of the views are shared. Keep task inputs and searches separate."""
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        from experiments.noise.noise_helpers import REP_LIST_FROM
+        return REP_LIST_FROM.get(dataset_name, dataset_name)
+    return dataset_name
+
+
 def pool_for(dataset_name, include_donors=True):
     """The pruned pool, plus the donor list this dataset augments from."""
     from experiments.complexity.complexity_helpers import DATASET_REPS
-    entry = DATASET_REPS[dataset_name]
+    entry = DATASET_REPS[_view_list_key(dataset_name)]
     names = list(entry.get('general') or [])
     if include_donors:
         for r in (entry.get('augmentation') or []):
@@ -114,7 +124,11 @@ def pool_for(dataset_name, include_donors=True):
 
 def cached_reps(dataset_name):
     """Representation names with a matrix already on disk for this dataset."""
-    from experiments._shared import _rep_cache_dir
+    from experiments._shared import _rep_cache_dir, _rep_cache_name
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        from experiments.papers.representation_cache import arrays
+        folder = _rep_cache_dir() / _rep_cache_name(dataset_name)
+        return {p.stem for p in arrays(folder) if p.is_file()}
     d = _rep_cache_dir() / dataset_name
     if not d.is_dir():
         return set()
@@ -153,12 +167,28 @@ def joint_partition(inv_a, inv_b):
     return inv, counts[inv]
 
 
+MOLECULAR_KEYS_METHOD = 'full_inchikey_first_block_v1'
+ANTIBODY_KEYS_METHOD = 'heavy_light_sequences_v1'
+_INCHIKEY = re.compile(r'[A-Z]{14}-[A-Z]{10}-[A-Z]')
+
+
+def _check_molecular_keys(data, keys):
+    smiles = data.get('smiles')
+    labels = data.get('labels')
+    if (smiles is None or not len(smiles) or len(keys) != len(smiles)
+            or (labels is not None and len(keys) != len(labels))):
+        raise ValueError('The census needs one full InChIKey per molecular input')
+    for index, key in enumerate(keys):
+        if not isinstance(key, str) or not _INCHIKEY.fullmatch(key):
+            raise ValueError(f'Invalid full InChIKey at molecular row {index}')
+
+
 def input_keys(data, domain):
     """One string per row that is the same for two rows holding the same input.
 
     Molecular: the InChIKey, so two spellings of one molecule match and two
     stereoisomers do not. Antibody: the heavy and light sequences joined.
-    Returns None when the dataset gives nothing to key on.
+    The Papers molecular census requires a valid full InChIKey for every row.
     """
     if domain == 'antibody':
         heavy = data.get('heavy_seqs')
@@ -166,27 +196,44 @@ def input_keys(data, domain):
         if heavy is None:
             return None
         light = light if light is not None else [''] * len(heavy)
+        if os.environ.get('KIRBY_PAPERS_RUN') and len(heavy) != len(light):
+            raise ValueError('The census needs matching heavy and light chain rows')
         return np.array([f'{h}|{l}' for h, l in zip(heavy, light)], dtype=object)
     smiles = data.get('smiles')
+    papers = domain == 'molecular' and os.environ.get('KIRBY_PAPERS_RUN')
     if smiles is None:
+        if papers:
+            raise ValueError('The census needs SMILES to calculate the full InChIKeys')
         return None
     from rdkit import Chem, RDLogger
     RDLogger.DisableLog('rdApp.*')
     keys = []
-    for s in smiles:
+    for index, s in enumerate(smiles):
+        if papers and (not isinstance(s, str) or not s.strip()):
+            raise ValueError(f'Missing SMILES for the InChIKey at molecular row {index}')
         m = Chem.MolFromSmiles(s) if s else None
+        if papers and m is None:
+            raise ValueError(f'Cannot calculate the InChIKey at molecular row {index}')
         keys.append(Chem.MolToInchiKey(m) if m is not None else f'UNPARSED:{s}')
+    if papers:
+        _check_molecular_keys(data, keys)
     return np.array(keys, dtype=object)
 
 
-def stereo_stripped_keys(data, domain):
-    """One string per molecule with stereochemistry removed.
+def stereo_stripped_keys(data, domain, *, full_keys=None):
+    """Paper 2 uses the first InChIKey block. Older scripts compare non-isomeric SMILES.
 
     Two molecules that differ only in stereochemistry get the same string here,
     which is what a stereo-blind representation sees. Antibody datasets get None.
     """
     if domain != 'molecular':
         return None
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        if full_keys is None:
+            full_keys = input_keys(data, domain)
+        else:
+            _check_molecular_keys(data, full_keys)
+        return np.array([key.split('-', 1)[0] for key in full_keys], dtype=object)
     smiles = data.get('smiles')
     if smiles is None:
         return None
@@ -200,12 +247,39 @@ def stereo_stripped_keys(data, domain):
     return np.array(keys, dtype=object)
 
 
-def attribute_groups(inv, sizes, zero_row, keys, stereo_keys):
+def _count_merged_group(counts, keys, first_blocks):
+    """Record a shared nonzero row with more than one distinct input.
+
+    A repeated key may also have another key in its first block, and a third
+    key outside that block. Count the evidence independently for such groups.
+    """
+    repeated = sum(n for n in Counter(keys).values() if n > 1)
+    evidence = {'repeated_input': repeated}
+    if first_blocks is None:
+        evidence['different_sequence'] = len(keys)
+    else:
+        by_block = defaultdict(set)
+        for key, block in zip(keys, first_blocks):
+            by_block[block].add(key)
+        evidence['same_first_block'] = sum(len(by_block[b]) > 1 for b in first_blocks)
+        evidence['different_first_block'] = len(keys) if len(by_block) > 1 else 0
+    if sum(evidence.values()) > len(keys):
+        counts['unassigned_rows'] += len(keys)
+        counts['unassigned_groups'] += 1
+        counts['evidence_overlaps'] = True
+        for name, n in evidence.items():
+            counts['unassigned_evidence'][name] += n
+    else:
+        for name, n in evidence.items():
+            counts['assigned'][name] += n
+
+
+def attribute_groups(inv, sizes, zero_row, keys, stereo_keys, *, include_causes=False):
     """Split the molecules that share a row into the three causes.
 
     Each GROUP of tied rows is attributed once, in this order, and the molecule
     counts follow from that:
-      all rows are all-zero            -> featurisation failed
+      all rows are all-zero            -> zero vector
       all rows hold the same input     -> the dataset holds it more than once
       otherwise                        -> the representation merged them
     A merged group is additionally marked stereo-only when every molecule in it
@@ -220,6 +294,17 @@ def attribute_groups(inv, sizes, zero_row, keys, stereo_keys):
            'n_stereo_only': 0,
            'n_merged_groups': 0,
            'n_stereo_only_groups': 0}
+    if include_causes:
+        if (keys is None or len(keys) != len(inv)
+                or (stereo_keys is not None and len(stereo_keys) != len(inv))):
+            raise ValueError('The census needs one input key per row')
+        molecular = stereo_keys is not None
+        axes = ('same_first_block', 'different_first_block') if molecular else ('different_sequence',)
+        evidence = dict.fromkeys(('repeated_input', *axes), 0)
+        counts = out['cause_counts'] = dict(
+            key_method=MOLECULAR_KEYS_METHOD if molecular else ANTIBODY_KEYS_METHOD,
+            assigned=dict(evidence, zero_rows=0), unassigned_rows=0, unassigned_groups=0,
+            unassigned_evidence=evidence, evidence_overlaps=False, n_groups=0)
     if not tied.any():
         return out
     order = np.argsort(inv, kind='stable')
@@ -240,6 +325,13 @@ def attribute_groups(inv, sizes, zero_row, keys, stereo_keys):
         if stereo_keys is not None and len(set(stereo_keys[members])) == 1:
             out['n_stereo_only'] += members.size
             out['n_stereo_only_groups'] += 1
+        if include_causes:
+            _count_merged_group(counts, keys[members],
+                                stereo_keys[members] if stereo_keys is not None else None)
+    if include_causes:
+        counts['n_groups'] = out['n_groups']
+        counts['assigned']['zero_rows'] = out['n_from_zero_rows']
+        counts['assigned']['repeated_input'] = out['n_from_repeated_input']
     return out
 
 
@@ -316,6 +408,10 @@ def metric_ceiling(inv, labels, task_type, metric_name):
 
 def _current_ceilings(rows, pool_row, meta):
     """An older census can retain its hybrid folds, which contain no AUROC ceiling."""
+    if (not isinstance(meta, dict) or not isinstance(rows, (list, tuple))
+            or any(not isinstance(r, dict) for r in rows)
+            or (pool_row is not None and not isinstance(pool_row, dict))):
+        return False
     views = [row for row in rows if not row.get('is_hybrid')]
     if meta.get('metric') != 'auc' and not any('ceiling_auc_ceiling' in r for r in views):
         return True
@@ -409,15 +505,17 @@ def freshness_check(data, rep_names, n_rows=200, tol=1e-4):
         if fresh.shape != (len(idx), cached.shape[1]):
             out[rep] = {'rows_checked': int(len(idx)),
                         'cached_width': int(cached.shape[1]),
-                        'rebuilt_width': int(fresh.shape[1]),
+                        'rebuilt_width': int(fresh.shape[1]) if fresh.ndim == 2 else None,
                         'matches': False,
                         'note': 'the rebuilt matrix is a different width'}
             continue
-        diff = np.abs(fresh - cached[idx])
-        n_bad = int((diff > tol).any(axis=1).sum())
+        with np.errstate(invalid='ignore', over='ignore'):
+            diff = np.abs(fresh - cached[idx])
+        nonfinite = ~np.isfinite(diff)
+        n_bad = int(((diff > tol) | nonfinite).any(axis=1).sum())
         out[rep] = {'rows_checked': int(len(idx)),
                     'rows_that_differ': n_bad,
-                    'largest_difference': float(diff.max()),
+                    'largest_difference': None if nonfinite.any() else float(diff.max()),
                     'matches': bool(n_bad == 0)}
     return out
 
@@ -465,7 +563,7 @@ def hybrid_pool(dataset_name):
     """
     from experiments.complexity.complexity_helpers import DATASET_REPS
     from experiments.decided_grid import decided_aug_conditions, is_decided
-    entry = DATASET_REPS.get(dataset_name) or {}
+    entry = DATASET_REPS.get(_view_list_key(dataset_name)) or {}
     general = list(entry.get('general') or [])
     # paratope and structural are left out of the added features
     # (HYBRID_EXCLUDED_ADDED_FEATURES, decided 2026-10-06).
@@ -481,7 +579,7 @@ def hybrid_pool(dataset_name):
 
 def hybrid_rows(dataset_name, base, augs, labels, groups, *, task_type,
                 metric_name, n_outer_folds, seed=42, checkpoint=None,
-                checkpoint_key=None, verbose=True):
+                checkpoint_key=None, verbose=True, keys=None, stereo_keys=None):
     """How many molecules the TOP HYBRIDS give one identical row, per outer fold.
 
     ⛔ top_base_reps IS DELIBERATELY NOT CALLED IN THIS FILE, AND A 2026-09-28
@@ -553,6 +651,23 @@ def hybrid_rows(dataset_name, base, augs, labels, groups, *, task_type,
     outer_folds = nested_cv_outer_folds(base, y, g, n_outer_folds, seed,
                                         task_type)
     n_outer = len(outer_folds)
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    if papers:
+        from experiments.papers.census_results import validate_fold
+        from experiments.papers.search_inputs import digest
+        if n_outer != n_outer_folds:
+            raise ValueError(f'{dataset_name} census needs {n_outer_folds} outer folds')
+        if keys is None or len(keys) != len(y):
+            raise ValueError(f'{dataset_name} census needs ordered input keys')
+        # Earlier fold records identified only the names of the views. A
+        # rebuilt view, changed label or different split changes the counts.
+        if checkpoint_key is not None:
+            checkpoint_key = dict(checkpoint_key, metric=metric_name, task_type=task_type,
+                                  seed=seed, labels=digest(y), groups=digest(g) if g is not None else None,
+                                  input_keys=digest(keys),
+                                  first_blocks=digest(stereo_keys) if stereo_keys is not None else None,
+                                  views=[(k, digest(v)) for k, v in base.items()],
+                                  donors=[(k, digest(v)) for k, v in (augs or {}).items()])
     if verbose and n_outer == 1:
         print('  one outer fold: a single grouped held-out split, no spread '
               'over folds', flush=True)
@@ -563,30 +678,48 @@ def hybrid_rows(dataset_name, base, augs, labels, groups, *, task_type,
         if checkpoint is not None and checkpoint_key is not None:
             fkey = dict(checkpoint_key, unit='hybrid_fold', fold=int(fold_i),
                         n_outer_folds=int(n_outer))
+            if papers:
+                fkey.update(train=digest(tr), held_out=digest(va))
             if checkpoint.done(**fkey):
-                f_rows, f_rec = checkpoint.get(**fkey)
-                rows.extend(f_rows)
-                records.append(f_rec)
-                if verbose:
-                    print(f'  fold {fold_i}: hybrid rows finished in an '
-                          f'earlier attempt, read back', flush=True)
-                continue
+                try:
+                    f_rows, f_rec = checkpoint.get(**fkey)
+                    if papers:
+                        validate_fold(f_rows, f_rec, dataset_name, fold_i, n_outer,
+                                      len(tr), len(va), base)
+                except (TypeError, ValueError, KeyError, IndexError, OverflowError) as exc:
+                    if not papers:
+                        raise
+                    print(f'  Repeating census fold {fold_i}. {exc}', flush=True)
+                else:
+                    rows.extend(f_rows)
+                    records.append(f_rec)
+                    if verbose:
+                        print(f'  fold {fold_i}: hybrid rows finished in an '
+                              f'earlier attempt, read back', flush=True)
+                    continue
         f_rows, f_rec, f_fail = _hybrid_rows_one_fold(
             dataset_name, base, augs, y, g, np.asarray(tr), np.asarray(va),
             fold_i=fold_i, n_outer=n_outer, task_type=task_type,
-            metric_name=metric_name, seed=seed, verbose=verbose)
+            metric_name=metric_name, seed=seed, verbose=verbose,
+            keys=keys if papers else None, stereo_keys=stereo_keys)
+        if papers and not f_fail:
+            f_rows, f_rec = convert_numpy(f_rows), convert_numpy(f_rec)
+            validate_fold(f_rows, f_rec, dataset_name, fold_i, n_outer, len(tr), len(va), base)
         rows.extend(f_rows)
         records.append(f_rec)
         failures.extend(f_fail)
         # Written per fold (dirty-run bug 12): a fold search can take hours,
         # and a kill after fold 3 used to throw away folds 0-2.
         if fkey is not None and not f_fail:
-            checkpoint.put((f_rows, f_rec), **fkey)
+            saved = checkpoint.put((f_rows, f_rec), **fkey)
+            if papers and saved is False:
+                raise OSError(f'{dataset_name} could not save census fold {fold_i}')
     return rows, records, failures
 
 
 def _hybrid_rows_one_fold(dataset_name, base, augs, y, g, tr, va, *, fold_i,
-                          n_outer, task_type, metric_name, seed, verbose):
+                          n_outer, task_type, metric_name, seed, verbose,
+                          keys=None, stereo_keys=None):
     """The hybrid rows of one outer fold. See hybrid_rows."""
     from experiments._shared import (fold_standard_selection, fold_searches,
                                      build_fold_hybrid,
@@ -704,6 +837,10 @@ def _hybrid_rows_one_fold(dataset_name, base, augs, y, g, tr, va, *, fold_i,
             raise
         except Exception as exc:
             conds, dist_err = {}, f'raised {type(exc).__name__}: {exc}'
+        if os.environ.get('KIRBY_PAPERS_RUN') and dist_err is not None and not wanted:
+            # A kNN-only distance search has no predictive model in wanted.
+            # A failed search must still appear in the failure list.
+            _missing('general_distance', None, dist_err, 'distance1')
         for m in models:
             if m not in dist_models:
                 _missing('general_distance', m, f'{m} is not one of the '
@@ -873,15 +1010,18 @@ def _hybrid_rows_one_fold(dataset_name, base, augs, y, g, tr, va, *, fold_i,
             # representation row look comparable when one was a total and the
             # other a part of it. They now carry the same name as the
             # per-representation total, 'n_molecules_sharing' and
-            # 'percent_molecules_sharing'. Splitting a hybrid's total by cause
-            # is not done: this function is not passed the InChIKeys or the
-            # stereochemistry-stripped keys that attribute_groups needs.
+            # 'percent_molecules_sharing'. Papers records causes separately
+            # for this same matrix of training and held-out rows.
             'n_molecules_sharing': tied,
             'percent_molecules_sharing': (round(100.0 * tied / n, 4)
                                           if n else None),
             'n_held_out': int(va.size),
             'n_held_out_merged': tied_va,
         })
+        if keys is not None:
+            rows[-1]['cause_counts'] = attribute_groups(
+                inv, sizes, ~np.any(X != 0, axis=1), keys, stereo_keys,
+                include_causes=True)['cause_counts']
         if verbose:
             print(f'    fold {fold_i} hybrid[{model_name or "similarity"}#'
                   f'{slot}] {X.shape[1]:>5}f  {tied:>5} of {n} share a '
@@ -899,9 +1039,16 @@ def census_one(dataset_name, rep_names, build_missing=False, verbose=True,
     """
     from experiments._shared import load_data, _resolve_dataset_metric
 
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    if papers:
+        from experiments.papers.representation_cache import required_views
+        if not with_hybrids or sorted(rep_names) != sorted(required_views(dataset_name)):
+            raise ValueError(f'{dataset_name} census needs all requested views and hybrids')
     if not build_missing:
         have = cached_reps(dataset_name)
         missing = [r for r in rep_names if r not in have]
+        if papers and missing:
+            raise ValueError(f'{dataset_name} census missing cached views: {", ".join(missing)}')
         rep_names = [r for r in rep_names if r in have]
         if missing and verbose:
             print(f'  not cached, skipped ({len(missing)}): '
@@ -925,24 +1072,34 @@ def census_one(dataset_name, rep_names, build_missing=False, verbose=True,
 
     data = load_data(dataset_name, rep_preset='full', rep_names=to_load)
     all_reps = dict(data.get('reps') or {})
+    if papers:
+        missing = [r for r in to_load if r not in all_reps]
+        if missing:
+            raise ValueError(f'{dataset_name} census missing loaded views: {", ".join(missing)}')
     reps = {k: v for k, v in all_reps.items() if k in rep_names}
     if not reps:
         return [], [], None, {'error': 'load_data returned no matrices'}
 
     labels = np.asarray(data['labels'])
     domain = data.get('domain')
+    if papers:
+        from experiments.dataset_policy import DATASET_REGISTRY_DATA
+        if domain != DATASET_REGISTRY_DATA[dataset_name].domain:
+            raise ValueError(f'{dataset_name} census has a missing or incorrect input domain')
     metric_name, task_type, _ = _resolve_dataset_metric(
         dataset_name=dataset_name, labels=labels,
         task_type=data.get('task_type'), domain=domain, metric='auto')
 
     keys = input_keys(data, domain)
-    stereo_keys = stereo_stripped_keys(data, domain)
+    stereo_keys = stereo_stripped_keys(data, domain, full_keys=keys)
     n_repeated_inputs = (int(len(labels) - len(set(keys.tolist())))
                          if keys is not None else None)
 
-    rows, partitions = [], {}
+    rows, partitions, zero_masks = [], {}, {}
     for rep in sorted(reps):
         X = np.asarray(reps[rep])
+        if papers and (X.ndim != 2 or X.shape[0] != labels.size or not X.shape[1]):
+            raise ValueError(f'{dataset_name} census {rep} shape {X.shape} against {labels.size} labels')
         if X.ndim != 2 or X.shape[0] != labels.size:
             rows.append({'dataset': dataset_name, 'representation': rep,
                          'error': f'shape {X.shape} against {labels.size} labels'})
@@ -950,13 +1107,17 @@ def census_one(dataset_name, rep_names, build_missing=False, verbose=True,
         inv, sizes = row_partition(X)
         partitions[rep] = inv
         zero_row = ~np.any(X != 0, axis=1)
+        if papers:
+            zero_masks[rep] = zero_row
         row = {'dataset': dataset_name, 'representation': rep,
                'domain': domain, 'metric': metric_name, 'task_type': task_type,
                'n_molecules': int(X.shape[0]), 'n_features': int(X.shape[1]),
                'n_distinct_vectors': int(np.unique(inv).size),
                'n_all_zero_rows': int(zero_row.sum()),
                'n_rows_with_nan': int(np.isnan(X).any(axis=1).sum())}
-        row.update(attribute_groups(inv, sizes, zero_row, keys, stereo_keys))
+        row.update(attribute_groups(inv, sizes, zero_row, keys, stereo_keys, include_causes=papers))
+        if papers and domain == 'molecular':
+            row['molecular_keys_method'] = MOLECULAR_KEYS_METHOD
         row['percent_molecules_sharing'] = round(
             100.0 * row['n_molecules_sharing'] / row['n_molecules'], 3)
         row.update(label_disagreement(inv, sizes, labels))
@@ -984,6 +1145,10 @@ def census_one(dataset_name, rep_names, build_missing=False, verbose=True,
             'n_tied_in_both': int((ta & tb).sum()),
             'n_still_tied_if_concatenated': int((sizes_j > 1).sum()),
         })
+        if papers:
+            pairwise[-1]['cause_counts'] = attribute_groups(
+                inv_j, sizes_j, zero_masks[a] & zero_masks[b], keys, stereo_keys,
+                include_causes=True)['cause_counts']
 
     pool_row = None
     if len(partitions) >= 2:
@@ -1000,11 +1165,17 @@ def census_one(dataset_name, rep_names, build_missing=False, verbose=True,
                          metric_ceiling(inv_all, labels, task_type,
                                         metric_name).items()
                          if k != 'n_molecules'})
+        if papers:
+            pool_row['cause_counts'] = attribute_groups(
+                inv_all, sizes_all, np.logical_and.reduce(list(zero_masks.values())),
+                keys, stereo_keys, include_causes=True)['cause_counts']
 
     meta = {'dataset': dataset_name, 'domain': domain, 'metric': metric_name,
             'task_type': task_type, 'n_molecules': int(labels.size),
             'n_rows_repeating_an_input_already_present': n_repeated_inputs,
             'representations_counted': sorted(partitions)}
+    if papers and domain == 'molecular':
+        meta['molecular_keys_method'] = MOLECULAR_KEYS_METHOD
     # Reaction datasets: how many distinct values each component takes. A
     # representation of one component can have no more distinct rows than
     # that, which print_dead needs to tell a broken matrix from a small input
@@ -1020,6 +1191,10 @@ def census_one(dataset_name, rep_names, build_missing=False, verbose=True,
             data, sorted(reps), n_rows=check_freshness)
         stale = [r for r, v in meta['cache_matches_the_code'].items()
                  if isinstance(v, dict) and v.get('matches') is False]
+        if papers:
+            for rep, result in meta['cache_matches_the_code'].items():
+                if isinstance(result, dict) and (result.get('error') or not result.get('matches')):
+                    raise ValueError(f'{dataset_name} census failed cache comparison for {rep}: {result}')
         if stale and verbose:
             print(f'  ⛔ CACHED MATRIX NO LONGER MATCHES THE CODE: '
                   f'{", ".join(stale)}', flush=True)
@@ -1050,8 +1225,14 @@ def census_one(dataset_name, rep_names, build_missing=False, verbose=True,
         # error (handoff 2.13: until 2026-10-05 a failed search was only
         # printed). main() does not checkpoint a dataset that has any.
         meta['hybrid_failures'] = []
-        base = {k: all_reps[k] for k in pool_general if k in all_reps}
-        augs = {k: all_reps[k] for k in pool_donors if k in all_reps} or None
+        if papers:
+            # The main search keeps loader order. In particular the antibody
+            # loader adds mutation views after the ordinary sequence views.
+            base = {k: v for k, v in all_reps.items() if k in pool_general}
+            augs = {k: v for k, v in all_reps.items() if k in pool_donors} or None
+        else:
+            base = {k: all_reps[k] for k in pool_general if k in all_reps}
+            augs = {k: all_reps[k] for k in pool_donors if k in all_reps} or None
         lost = [k for k in pool_general + pool_donors if k not in all_reps]
         if lost or not base:
             why = (f'hybrid pool members load_data returned no matrix for: '
@@ -1070,7 +1251,8 @@ def census_one(dataset_name, rep_names, build_missing=False, verbose=True,
                     dataset_name, base, augs, labels, data.get('groups'),
                     task_type=task_type, metric_name=metric_name,
                     n_outer_folds=n_outer_folds, checkpoint=checkpoint,
-                    checkpoint_key=checkpoint_key, verbose=verbose)
+                    checkpoint_key=checkpoint_key, verbose=verbose,
+                    keys=keys, stereo_keys=stereo_keys)
                 rows.extend(h_rows)
                 meta['hybrid_folds'] = h_records
                 meta['hybrid_failures'].extend(h_fail)
@@ -1095,9 +1277,13 @@ def print_worst(rows, top_n=25):
     real = [r for r in rows if r.get('n_representation_merged') is not None]
     real.sort(key=lambda r: -(r['n_representation_merged'] / max(r['n_molecules'], 1)))
     print('\n' + '=' * 96)
-    print('WORST: different molecules the representation itself merges')
-    print('One row is one (dataset, representation). The count excludes inputs the '
-          'dataset holds\ntwice and rows the featuriser left at zero.')
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        print('Original counts of shared nonzero vectors with more than one input key')
+        print('These totals include mixed groups. See cause_counts for unassigned rows.')
+    else:
+        print('WORST: different molecules the representation itself merges')
+        print('One row is one (dataset, representation). The count excludes inputs the '
+              'dataset holds\ntwice and rows the featuriser left at zero.')
     print('=' * 96)
     print(f'{"dataset":24s} {"representation":20s} {"merged":>8s} {"of":>8s} '
           f'{"%":>7s} {"stereo-only":>12s}')
@@ -1137,7 +1323,10 @@ def print_dead(rows, metas=()):
     if dead:
         print('\n' + '=' * 96)
         print('MATRICES THAT ARE ONE VECTOR FOR EVERY INPUT')
-        print('Every row identical. These are broken caches, not results.')
+        if os.environ.get('KIRBY_PAPERS_RUN'):
+            print('Check the source of the identical rows before interpreting the counts.')
+        else:
+            print('Every row identical. These are broken caches, not results.')
         print('=' * 96)
         for r in sorted(dead, key=lambda r: (r['dataset'], r['representation'])):
             print(f'  {r["dataset"]:24s} {r["representation"]:20s} '
@@ -1304,6 +1493,13 @@ def main():
           + (' (one grouped held-out split, no spread over folds)'
              if args.n_outer_folds == 1 else ''), flush=True)
 
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    if papers:
+        task = os.environ.get('KIRBY_PAPER2_TASK')
+        if not task or args.datasets != [task]:
+            ap.error('The Papers census needs the one prediction task requested by its worker')
+        if args.no_pairwise or not args.with_hybrids:
+            ap.error('The Papers census needs the pairwise and hybrid counts')
     datasets = args.datasets or roster(tuple(args.domains))
     override = ([r.strip() for r in args.reps.split(',') if r.strip()]
                 if args.reps else None)
@@ -1315,7 +1511,8 @@ def main():
     # what a fresh count gives. A dataset that raised is not stored, is retried
     # next time, and makes the script exit 1 after the JSON is written. A
     # dataset census_one itself skips (meta['error']) is stored: that skip is
-    # decided by the data, not by a failure.
+    # decided by the data, not by a failure. Papers always recounts the
+    # input views and accepts only individually verified hybrid folds.
     from experiments._checkpoint import script_checkpoint, exit_if_failed
     _ck = script_checkpoint(
         'opig_shared_vectors_census',
@@ -1348,7 +1545,9 @@ def main():
                       count_knn_distance=COUNT_KNN_DISTANCE_HYBRID,
                       n_outer_folds=int(args.n_outer_folds))
         try:
-            saved = _ck.get(**_ckkey) if _ck.done(**_ckkey) else None
+            # Papers counts current views on every attempt. Only complete,
+            # matching hybrid folds can be reused across attempts.
+            saved = _ck.get(**_ckkey) if not papers and _ck.done(**_ckkey) else None
             if saved is not None and _current_ceilings(saved[0], saved[2], saved[3]):
                 rows, pairs, pool_row, meta = saved
                 print('  finished in an earlier attempt, read back',
@@ -1363,7 +1562,7 @@ def main():
                 # A dataset with a failed search or build is not stored, so
                 # the next attempt retries it (its finished folds are read
                 # back). The failures are in this run's JSON either way.
-                if not meta.get('hybrid_failures'):
+                if not papers and not meta.get('hybrid_failures'):
                     _ck.put((rows, pairs, pool_row, meta), **_ckkey)
         except Exception as exc:                      # one dataset must not stop the rest
             print(f'  FAILED: {type(exc).__name__}: {exc}', flush=True)
@@ -1372,6 +1571,8 @@ def main():
             continue
         for f in meta.get('hybrid_failures') or []:
             all_failures.append(f)
+        if papers and (meta.get('hybrid_failures') or 'error' in meta):
+            _failed.append(ds)
         if meta.get('error'):
             print(f'  skipped: {meta["error"]}', flush=True)
         if meta.get('metric') == 'auc' and _current_ceilings(rows, pool_row, meta):
@@ -1409,9 +1610,18 @@ def main():
                # per_dataset[...]['hybrid_failures'].
                'hybrid_search_failures': all_failures,
                'hybrid_n_outer_folds': args.n_outer_folds}
+    if papers:
+        payload['what_is_counted'] = (
+            'Every row sharing a vector counts once. Zero vectors are counted separately. '
+            'The original view totals include mixed groups among merges. '
+            'In cause_counts the assigned counts and unassigned_rows sum to the total. '
+            'For mixed groups, unassigned_evidence counts rows independently and overlaps. '
+            'Same first block requires different full InChIKeys.')
     auc_tasks = [m for m in all_meta if m.get('metric') == 'auc']
     if auc_tasks and all(m.get('auc_ceiling_method') == AUC_CEILING_METHOD for m in auc_tasks):
         payload['auc_ceiling_method'] = AUC_CEILING_METHOD
+    if papers and not _failed and all_meta[0].get('domain') == 'molecular':
+        payload['molecular_keys_method'] = MOLECULAR_KEYS_METHOD
     if all_failures:
         print(f'\n{len(all_failures)} per-fold hybrid search(es) or build(s) '
               f'failed; each is in the JSON under hybrid_search_failures:',
@@ -1425,8 +1635,15 @@ def main():
         from experiments.papers.additional_search import metadata
         payload.update(result_status='ok', prediction_task=os.environ['KIRBY_PAPER2_TASK'])
         payload.update(metadata(payload['prediction_task']))
-    with open(jpath, 'w') as f:
-        json.dump(convert_numpy(payload), f, indent=1)
+    payload = convert_numpy(payload)
+    if papers and not _failed:
+        from experiments.papers.census_results import validate
+        validate(payload, task, args.n_outer_folds)
+    target = jpath + '.tmp' if papers else jpath
+    with open(target, 'w') as f:
+        json.dump(payload, f, indent=1)
+    if papers:
+        os.replace(target, jpath)
     print(f'\nwrote {jpath}')
 
     if all_rows:
@@ -1437,7 +1654,10 @@ def main():
         with open(cpath, 'w', newline='') as f:
             w = csv.DictWriter(f, fieldnames=fields)
             w.writeheader()
-            w.writerows(all_rows)
+            for row in all_rows:
+                if papers and 'cause_counts' in row:
+                    row = dict(row, cause_counts=json.dumps(row['cause_counts'], sort_keys=True))
+                w.writerow(row)
         print(f'wrote {cpath}')
     exit_if_failed(_failed, 'dataset')
 
