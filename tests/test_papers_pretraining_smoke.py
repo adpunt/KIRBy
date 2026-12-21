@@ -94,7 +94,7 @@ def test_five_searches_and_no_work_or_changes_in_the_source(source, tmp_path, ca
             smoke.prepare(source.root, root, TASK, UNIT, write=True)
     assert not root.exists()
     smoke.main([*args, '--prepare'])
-    assert f'--dataset {TASK} --unit {UNIT}' in capsys.readouterr().out
+    assert f'--dataset {TASK} --unit {UNIT} --unit-timeout 600' in capsys.readouterr().out
     assert before == {p: p.stat().st_mtime_ns for p in source.root.rglob('*')}
     assert ledger.CURRENT_PAPERS_FILE.read_text() == 'other\n'
     checked = ledger.PapersLedger(root)
@@ -120,6 +120,16 @@ def test_five_searches_and_no_work_or_changes_in_the_source(source, tmp_path, ca
     assert Path(env['KIRBY_PAPERS_RUN']) == root
     assert str(source.root) not in ' '.join(argv)
     assert Path(output).is_relative_to(root)
+    settings_path = root / ledger.SETTINGS_NAME
+    original_settings = settings_path.read_bytes()
+    incomplete = dict(settings)
+    del incomplete['pretraining_check_sha256']
+    settings_path.write_text(json.dumps(incomplete))
+    assert not checked.runnable_units(row, step, only_unit=UNIT)
+    with pytest.raises(ValueError, match='Changed pretraining source'):
+        worker.prepared_command(TASK, row, plan.PRETRAINING_STEP, UNIT, root)
+    settings_path.write_bytes(original_settings)
+    assert checked.runnable_units(row, step, only_unit=UNIT) == [UNIT]
     assert pretraining_ready.report(root) == 0
     assert '5 verified out of 5 completed units' in capsys.readouterr().out
     for key, value in env.items():

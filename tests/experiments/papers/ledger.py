@@ -1048,6 +1048,13 @@ class PapersLedger(L_mod.Ledger):
             if (not m or m[1] not in P.PRETRAINING_OBJECTIVES or
                     unit_key not in P.pretraining_units(row['dataset'])):
                 return 'earlier pretraining unit, use extend --all'
+            settings = self.settings(reload=False)
+            if settings.get('worker_smoke') or 'pretraining_check_sha256' in settings:
+                from experiments.papers.pretraining_smoke import recorded_source
+                try:
+                    recorded_source(settings, self.root, row['dataset'])
+                except pretraining_ready.ERRORS as exc:
+                    return f'Check the copied pretraining inputs. {exc}'
             return pretraining_ready.hold(self, row, m[1], int(m[2]))
         if stage['name'] in ('paper3', P.NOISE_REST_STEP):
             from experiments.papers import cliff_settings

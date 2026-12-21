@@ -1571,14 +1571,16 @@ No new search starts.
 
 After the choices and file checks, preview the required space on an allocated CPU.
 The example uses the LogD activity objective on fold 0.
-Set `EXCLUDED` to a new sibling folder for the check.
+Set `PRETRAINING_CHECK` to a new sibling folder for the check.
+The earlier `EXCLUDED` example uses a separate Caco-2 search folder.
 
 ```bash
-python3 -Bu tests/experiments/papers/pretraining_smoke.py --source "${NEW_RUN:?}" --run "${EXCLUDED:?}" --dataset logd --unit chembl_activity__f0
+python3 -Bu tests/experiments/papers/pretraining_smoke.py --source "${NEW_RUN:?}" --run "${PRETRAINING_CHECK:?}" --dataset logd --unit chembl_activity__f0
 ```
 
-The preview reports the file sizes and available space before training.
-If the production paths are unset, `--lists "$CHEMBL" "$CHEMBL_ZINC15"` checks both explicit files for the isolated run.
+The preview checks free space for the copy only.
+The user's quota and storage needed for training require separate checks.
+If the production paths are unset, `--lists "${CHEMBL_LIST:?}" "${CHEMBL_ZINC15_LIST:?}"` checks both explicit files for the isolated run.
 The short API test list cannot supply production or ledger smoke inputs.
 
 Add `--prepare` to the same command after reviewing the preview.
@@ -1591,7 +1593,16 @@ The source folder and `CURRENT_PAPERS` stay unchanged.
 The isolated ledger keeps all 20 pretraining units with no previous attempts.
 Only the pretraining step opens in the copy.
 The command prints a separate worker command for the requested unit.
-Use `ledger.py --run "${EXCLUDED:?}" audit --pretraining` after the worker returns.
+The printed command uses the existing limit of 600 seconds for a crash check.
+A timeout can occur before the first saved network.
+Use `python3 tests/experiments/papers/ledger.py --run "${PRETRAINING_CHECK:?}" audit --pretraining` after the worker returns.
+
+The [source record](tests/experiments/papers/pretraining_smoke.py) now identifies the configured molecule lists, build records and ChEMBL activity labels.
+The worker compares the copies of every search database, baseline, allocation score file and search input record before fitting.
+The [local tests](tests/test_papers_pretraining_smoke_identity.py) refused a valid replacement list at the same path.
+Older isolated copies without the list records need a fresh copy.
+The 187 local checks passed after correcting the preview's settings lookup.
+The server list paths remain unverified.
 
 Commit `ec558449` adds the isolated worker check.
 The shared checkout passed 234 synthetic checks of the task files, linked inputs, pretraining and saved searches.

@@ -114,6 +114,27 @@ def _copy_file(source, dest, expected):
     return digest.hexdigest()
 
 
+def _corpora(pt):
+    """Keep the exact validated builds, including ChEMBL labels, across the copy."""
+    records = {}
+    for name in ('chembl_activity', 'rdkit_descriptors'):
+        code = pretraining_inputs.CORPUS[name]
+        if pt['molecule_lists'].get(code) is None:
+            continue
+        reason = pretraining_files.hold(pt, name, list_only=True)
+        if reason:
+            raise ValueError(f'{name} | {reason}')
+        path = pretraining_inputs.molecule_path(pt, name)
+        # manifest reuses the digests checked by hold for unchanged files.
+        record = pretraining_inputs.manifest(path, name)
+        encoded = json.dumps(record, sort_keys=True).encode()
+        records[code] = dict(path=str(path), manifest_sha256=hashlib.sha256(encoded).hexdigest(),
+                             molecules_sha256=record['molecules_sha256'])
+        if name == 'chembl_activity':
+            records[code]['activity_sha256'] = record['activity_sha256']
+    return records
+
+
 def _inputs(settings, objective, lists):
     pt = pretraining_files.normalized(settings['pretraining'])
     if lists is not None:
@@ -129,6 +150,7 @@ def _inputs(settings, objective, lists):
         if reason:
             raise ValueError(f'{name} | {reason}')
     settings['pretraining'] = pt
+    return _corpora(pt)
 
 
 def _view_records(settings, task):
@@ -136,18 +158,50 @@ def _view_records(settings, task):
         Path(settings['cache_dir']), Path(settings['shared_cache']), task)
 
 
-def verify_inputs(settings, root, task):
-    """Reject a missing or changed task file before the worker can fetch a replacement."""
+def recorded_source(settings, root, task):
+    """Check the small source record even if its settings key was lost."""
     path = Path(root) / 'pretraining_source.json'
+    if 'pretraining_check_sha256' not in settings:
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            return None  # An ordinary ledger with its own searches.
     with storage.open_file(path, 'rb') as stream:
         record = stream.read(2 ** 20 + 1)
-    if (len(record) > 2 ** 20 or not settings.get('worker_smoke')
-            or hashlib.sha256(record).hexdigest() != settings['pretraining_check_sha256']):
+    if (len(record) > 2 ** 20 or settings.get('worker_smoke') is not True
+            or hashlib.sha256(record).hexdigest() != settings.get('pretraining_check_sha256')):
         raise ValueError(f'Changed pretraining source record at {path}')
     data = json.loads(record)
-    if data['task'] != task:
+    if (not isinstance(data, dict) or data.get('task') != task
+            or Path(settings['cache_dir']) != Path(root) / 'cache'
+            or data.get('unit') not in plan.pretraining_units(task, 5)):
         raise ValueError(f'Changed task inputs for {task}')
+    if not isinstance(data.get('corpora'), dict) or not data['corpora']:
+        raise ValueError(f'Missing pretraining molecule list records at {path}')
+    return data
+
+
+def verify_inputs(settings, root, task):
+    """Verify both the selected molecule lists and the private copies before dispatch."""
+    data = recorded_source(settings, root, task)
+    if data is None:
+        return
+    if data.get('corpora') != _corpora(pretraining_files.normalized(settings['pretraining'])):
+        raise ValueError(f'Changed pretraining molecule lists for {task}')
     pretraining_smoke_inputs.verify_files(settings, task, data['inputs'])
+    cache = Path(ledger.search_cache(settings, SEARCH))
+    files = _inventory(settings, task)
+    hashes = data.get('sha256')
+    if not isinstance(hashes, dict) or hashes.keys() != {str(p) for p in files}:
+        raise ValueError(f'Incomplete copy of the saved search for {task}')
+    # Use the worker's inventory, never filenames supplied by the source record.
+    for relative in files:
+        copied = cache / relative
+        # Keep these many smaller files out of the molecule list digest cache.
+        if pretraining_inputs.digest(copied) != hashes[str(relative)]:
+            raise ValueError(f'Changed pretraining search copy at {copied}')
+    if any(_stamp(cache / relative) != stamp for relative, stamp in files.items()):
+        raise ValueError(f'Changed pretraining search copy during verification for {task}')
 
 
 def prepare(source, run, task, unit, *, lists=None, write=False):
@@ -164,7 +218,7 @@ def prepare(source, run, task, unit, *, lists=None, write=False):
     if dict(isolated, cache_dir=original['cache_dir']) != original:
         raise ValueError('Production settings changed during the check')
     objective = plan.PRETRAINING_UNIT_RE.fullmatch(unit)[1]
-    _inputs(isolated, objective, lists)
+    corpora = _inputs(isolated, objective, lists)
     audit._verify_views(reader, task)
     records = _view_records(original, task)
     raw, raw_size = pretraining_smoke_inputs.snapshot(original, task)
@@ -191,14 +245,11 @@ def prepare(source, run, task, unit, *, lists=None, write=False):
     src = Path(ledger.search_cache(original, SEARCH))
     dest = Path(ledger.search_cache(isolated, SEARCH))
     hashes = {str(path): _copy_file(src / path, dest / path, stamp) for path, stamp in files.items()}
-    if _inventory(isolated, task).keys() != files.keys():
-        raise ValueError('Incomplete copy of the saved search')
     latest = _source(reader.root, task)
     pretraining_smoke_inputs.verify_files(original, task, raw)
     if (latest.settings(False) != original or _view_records(original, task) != records
             or _inventory(original, task) != files):
         raise ValueError('Source settings or files changed during the copy')
-    _inputs(isolated, objective, lists)
     row = plan.build_row(task, settings=isolated)
     row['priority'] = reader.row(task)['priority']
 
@@ -217,7 +268,7 @@ def prepare(source, run, task, unit, *, lists=None, write=False):
     step = checked.stage_of(row, plan.PRETRAINING_STEP)
     if unit not in checked.runnable_units(row, step, only_unit=unit):
         raise ValueError(f'The isolated ledger still holds {task} {unit}')
-    record = json.dumps(dict(source=str(reader.root), task=task, unit=unit, inputs=raw,
+    record = json.dumps(dict(source=str(reader.root), task=task, unit=unit, inputs=raw, corpora=corpora,
                              sha256=hashes), indent=1).encode()
     with storage.open_file(root / 'pretraining_source.json', 'xb') as out:
         out.write(record)
@@ -225,8 +276,9 @@ def prepare(source, run, task, unit, *, lists=None, write=False):
     verify_inputs(isolated, root, task)
     ledger.PapersLedger(root).init({task: row}, isolated, pointer=False)
     print(f'Isolated worker check at {root}. No production change or fit.')
+    print('The worker check allows 600 seconds. A timeout leaves the fit unverified.')
     print(shlex.join(['python3', 'tests/slurm_scripts/see_every_kind.py', 'pretraining',
-                      '--run', str(root), '--dataset', task, '--unit', unit]))
+                      '--run', str(root), '--dataset', task, '--unit', unit, '--unit-timeout', '600']))
 
 
 def main(argv=None):

@@ -353,9 +353,8 @@ def prepared_command(row_name, row, stage_name, unit_key, run_root, *, verify_on
         from experiments.papers.pretraining_ready import inspect_fold
         fold = int(P.PRETRAINING_UNIT_RE.fullmatch(unit_key)[2])
         settings = read_settings(run_root)
-        if 'pretraining_check_sha256' in settings:
-            from experiments.papers.pretraining_smoke import verify_inputs
-            verify_inputs(settings, run_root, row_name)
+        from experiments.papers.pretraining_smoke import verify_inputs
+        verify_inputs(settings, run_root, row_name)
         inspect_fold(settings, row_name, fold)
     if (env.get('KIRBY_PAPERS_CLEAN_READ') and not env.get(additional_search.REDUCED)
             and not env.get(additional_search.EXTRA) and (row['kind'] == 'dataset' or row.get('datasets'))):
