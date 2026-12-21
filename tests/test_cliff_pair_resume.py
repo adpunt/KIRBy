@@ -40,7 +40,8 @@ def test_resume_and_progress(tmp_path, monkeypatch, capsys):
             dict(target=name, fold=f, classifier_kind='twin', model='x',
                  representation='a', pair_input='twin', potency_cutoff_log_units=2.,
                  label_rule='threshold', held_out_group=g, matthews_correlation=v,
-                 n_pairs=10, n_cliff_pairs=3)
+                 n_pairs=10, n_cliff_pairs=3, share_cliff_pairs=.3,
+                 balanced_accuracy=.5, auroc=.5)
             for f in range(5) for g, v in groups])
     monkeypatch.setattr(sweep, 'run_target', fake)
     monkeypatch.setattr(sweep, '_settings', lambda: dict(

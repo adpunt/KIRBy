@@ -116,11 +116,16 @@ def fragment_fingerprints(fragment_smiles):
         if smi in cache:
             out[row] = cache[smi]
             continue
-        mol = Chem.MolFromSmiles(smi)
-        vec = np.zeros(FRAGMENT_BITS, dtype=np.float32)
-        if mol is not None:
-            arr = gen.GetFingerprintAsNumPy(mol)
+        try:
+            mol = Chem.MolFromSmiles(smi)
+            if mol is None or not mol.GetNumAtoms():
+                raise ValueError('Invalid fragment SMILES')
+            arr = np.asarray(gen.GetFingerprintAsNumPy(mol))
+            if arr.shape != (FRAGMENT_BITS,) or not np.all((arr == 0) | (arr == 1)):
+                raise ValueError(f'Expected a fingerprint with {FRAGMENT_BITS} binary entries')
             vec = np.asarray(arr, dtype=np.float32)
+        except Exception as exc:
+            raise ValueError(f'Fingerprint failed at fragment index {row}. {exc}') from exc
         cache[smi] = vec
         out[row] = vec
     return out
@@ -386,11 +391,7 @@ def scores(y_true, y_score, threshold=0.0, positive_rate=None):
                                    else float(matthews_corrcoef(y_true, pred)))
     out['balanced_accuracy'] = (None if one_class else
                                 float(balanced_accuracy_score(y_true, pred)))
-    try:
-        out['auroc'] = (None if one_class
-                        else float(roc_auc_score(y_true, y_score)))
-    except ValueError:
-        out['auroc'] = None
+    out['auroc'] = None if one_class else float(roc_auc_score(y_true, y_score))
     if positive_rate is not None:
         out['predicted_cliff_share'] = float(pred.mean())
     return out

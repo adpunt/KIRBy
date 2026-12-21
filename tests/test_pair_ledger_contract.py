@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from experiments.cliffs import cliff_classifier_sweep as sweep
+from experiments.papers import check_moleculeace_files as files
 from experiments.papers import paper3_results as ledger
 
 
@@ -33,6 +34,14 @@ def _synthetic_inputs(directory):
             ''.join(f'{smiles[i]},{labels[i]},{i % 2}\n' for i in index))
         np.savez(reps / f'sim_{name}.npz', smiles=smiles, y=labels,
                  groups=index % 5, synthetic=index[:, None])
+    # Model the preceding build step for these synthetic targets. Its
+    # actual file validation has separate tests in test_papers_moleculeace_inputs.
+    version = files.builder_id()
+    inputs = sweep.saved.inputs(NAMES, data, reps)
+    for name, key in inputs.items():
+        (reps / f'sim_{name}.verified.sha256').write_text(sweep.saved.digest([version, key]))
+    (directory / 'build_moleculeace.json').write_text(json.dumps(dict(
+        targets=NAMES, n_targets=len(NAMES), builder=version, inputs=inputs)))
     return data, reps
 
 
@@ -112,6 +121,19 @@ def test_saved_report_requires_original_inputs(reports):
             _validate(path, report)
     finally:
         missing.rename(npz)
+    _validate(path, report)
+
+
+def test_classifier_requires_the_same_verified_build_as_the_worker(reports):
+    path, _, report = reports
+    marker = path.parent / 'moleculeace_reps' / f'sim_{NAMES[0]}.verified.sha256'
+    original = marker.read_bytes()
+    try:
+        marker.write_bytes(b'0' * 64)
+        with pytest.raises(ValueError, match='verification'):
+            _validate(path, report)
+    finally:
+        marker.write_bytes(original)
     _validate(path, report)
 
 

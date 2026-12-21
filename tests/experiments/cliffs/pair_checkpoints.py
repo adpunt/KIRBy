@@ -59,9 +59,13 @@ def implementation():
     return digest([{path.name: _file(path) for path in paths}, versions])
 
 
-def identity(names, data_dir, rep_dir, axes, reps, smoke):
+def identity(names, data_dir, rep_dir, axes, reps, smoke, *, verified_inputs=None):
+    if verified_inputs is None:
+        verified_inputs = inputs(names, data_dir, rep_dir)
+    elif sorted(verified_inputs) != sorted(names) or not all(verified_inputs.values()):
+        raise ValueError('Incomplete MoleculeACE input verification')
     request = dict(axes=axes, targets=names, representations=reps,
-                   inputs=inputs(names, data_dir, rep_dir), implementation=implementation())
+                   inputs=verified_inputs, implementation=implementation())
     if smoke:
         request['smoke'] = True
     return request
@@ -99,6 +103,29 @@ def _group(row):
     return row['target'], row['held_out_group'], row['n_pairs'], row['n_cliff_pairs']
 
 
+def _valid_metrics(row):
+    """Only empty and one-class groups have undefined classifier scores."""
+    if not isinstance(row, dict):
+        return False
+    n, positives = row.get('n_pairs'), row.get('n_cliff_pairs')
+    if type(n) is not int or type(positives) is not int or not 0 <= positives <= n:
+        return False
+    try:
+        share = row['share_cliff_pairs']
+        mcc, accuracy, auroc = row['matthews_correlation'], row['balanced_accuracy'], row['auroc']
+    except KeyError:
+        return False
+    if n == 0:
+        if share is not None:
+            return False
+    elif type(share) not in (int, float) or share != positives / n:
+        return False
+    if positives in (0, n):
+        return mcc is None and accuracy is None and auroc is None
+    return (all(type(v) in (int, float) for v in (mcc, accuracy, auroc))
+            and -1 <= mcc <= 1 and 0 <= accuracy <= 1 and 0 <= auroc <= 1)
+
+
 def coverage(fits):
     """One hash per fold, including each available target and held-out group per fit."""
     return digest([(key, sorted(groups)) for key, groups in sorted(fits.items())])
@@ -108,7 +135,7 @@ def _all_scores(record, folds):
     """Compare actual fits and group sizes with the plan made before any predictions."""
     by_fold = {str(fold): {} for fold in folds}
     for row in record['rows']:
-        if type(row['fold']) is not int:
+        if type(row['fold']) is not int or not _valid_metrics(row):
             return False
         by_fold[str(row['fold'])].setdefault(score_key(row), []).append(_group(row))
     return record.get('_expected_scores') == {
@@ -183,9 +210,12 @@ class Fits:
                         continue
 
     def matches(self, key, scores):
+        if not all(_valid_metrics(row) for row in scores):
+            return False
         return self.expected is None or (
             key in self.expected
-            and all(row['fold'] == self.fold and score_key(row) == key for row in scores)
+            and all(type(row['fold']) is int and row['fold'] == self.fold
+                    and score_key(row) == key for row in scores)
             and sorted(_group(row) for row in scores) == sorted(self.expected[key]))
 
     def get(self, key):

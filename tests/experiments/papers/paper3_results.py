@@ -323,13 +323,15 @@ def _moleculeace(key, data, folds, *, directory=None, settings=None):
     targets = data['per_target']
     if key == 'cliff_classifier_sweep':
         from experiments.cliffs import cliff_classifier_sweep as sweep, pair_checkpoints, settings as cliff
+        from experiments.papers.check_moleculeace_files import verify_build
 
         _require(data.get('complete') is True, 'Incomplete classifier sweep')
         axes = sweep._settings(cliff.read(settings['paper3'].get('cliff_settings')))
         _require(data['axes'] == axes, 'Different pair classifier settings')
         request = pair_checkpoints.identity(
             sorted(MOLECULEACE_TARGETS), directory / 'moleculeace_benchmark',
-            directory / 'moleculeace_reps', axes, None, folds == [0])
+            directory / 'moleculeace_reps', axes, None, folds == [0],
+            verified_inputs=verify_build(directory))
         _require(all(request['inputs'].values()), 'Missing classifier inputs')
         scopes = data['axes']['pair_training_scope']
         wanted = set(MOLECULEACE_TARGETS) if 'per_target' in scopes else set()

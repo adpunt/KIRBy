@@ -51,6 +51,30 @@ The original script in `933a8511` wrote only completed targets.
 Fold files arrived with `e84cf5f5`.
 The absence of fold files alone cannot identify a failure.
 
+### Classifier checks on 21 December
+
+The [fragment calculation](tests/experiments/cliffs/cliff_pairs.py) now distinguishes a failed cut from a molecule without eligible cuts.
+The [classifier](tests/experiments/cliffs/cliff_classifiers.py) stops on a failed fingerprint.
+The [saved fit check](tests/experiments/cliffs/pair_checkpoints.py) requires MCC, balanced accuracy and AUROC for every group with both classes.
+The ledger checks the verified MoleculeACE build again when reading the report.
+All 102 selected local checks passed with synthetic inputs.
+
+The activity values in all 30 NPZ files matched the view builder's conversion of the CSV.
+The earlier classifier reader gave different last digits for 3,306 of 48,714 measurements.
+The local input check compared 559,447 pairs in 124.7 seconds without fitting classifiers.
+Each count below measures disagreements with the source decimals.
+
+| Activity values | Gap ≥ 1 log unit | Gap ≥ 2 log units | Gap ≤ 1 log unit |
+|---|---:|---:|---:|
+| Source decimals | 0 pairs | 0 pairs | 0 pairs |
+| View builder | 57 pairs | 15 pairs | 23 pairs |
+| Earlier classifier reader | 340 pairs | 130 pairs | 283 pairs |
+
+The view builder included all 649 pairs with a recorded difference of exactly 2 log units.
+The choice of numerical representation remains open.
+The comparison changed no saved inputs, classifier settings or thresholds.
+Training times for the three alternatives are not measured.
+
 The local [workload check](tests/experiments/cliffs/pair_workload.py) counted 115,010 requested fits across 30 targets and both training scopes.
 All 5 folds had enough pairs in both classes for each requested label rule and cutoff.
 The count took 150 seconds without fitting classifiers.
@@ -97,6 +121,7 @@ Use absolute paths from the login prompt and direct file checks with time limits
 
 | Choice | Evidence | Work waiting |
 |---|---|---|
+| Classifier activity values | [Pair labels](#classifier-checks-on-21-december) differ across the three conversions. The inclusive gap is unchanged. | Separate classifier sweep |
 | SVM limit for the separate classifier sweep | The 10,000-example limit blocks 6,093 fits. Running the same SVM above the limit would leave 0 blocked by the registry. Runtime is unmeasured. | The classifier sweep only |
 | ESM-2 position selection | The [Papers loader](tests/experiments/_shared.py) uses all sequences for the 20 positions. The [survey](tests/antibody_baseline_survey.py) uses training sequences. Score and timing differences are unmeasured. | `flab_binding_koenig`, `flab_expression_adams`, `tz_her2_multiclass`, `ginkgo_colloidal`, `ginkgo_hic` and `ginkgo_titer` |
 | Graph kernel feature selection | The 95% sparsity filter uses held-out molecules. Training-only lists differed on every checked fold. The score difference is unmeasured. | 10 prediction tasks. The choice concerns the whole dataset, each outer training fold or each outer and inner training fold. |

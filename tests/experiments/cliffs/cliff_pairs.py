@@ -75,33 +75,30 @@ MAX_SUBSTITUENT_SHARE = 0.5
 def _fragment(smiles):
     """One molecule's (core, substituent) readings under a single cut.
 
-    Returns a list of (core_smiles, substituent_smiles). An unparseable SMILES returns an
-    empty list rather than raising, so one bad molecule does not stop a target.
+    Returns an empty list for a valid molecule with no eligible cuts.
+    A failed calculation would change the pairs for the entire target.
     """
     from rdkit import Chem
     from rdkit.Chem import rdMMPA
 
     mol = Chem.MolFromSmiles(smiles)
-    if mol is None:
-        return []
+    if mol is None or not mol.GetNumAtoms():
+        raise ValueError('Invalid source SMILES')
     n_heavy = mol.GetNumHeavyAtoms()
     if n_heavy < 4:
         return []
-    try:
-        cuts = rdMMPA.FragmentMol(mol, maxCuts=1, resultsAsMols=False)
-    except Exception:
-        return []
+    cuts = rdMMPA.FragmentMol(mol, maxCuts=1, resultsAsMols=False)
 
     out = []
-    for first, second in cuts:
+    for cut, (first, second) in enumerate(cuts):
         text = second if second else first
         if not text or '.' not in text:
-            continue
+            raise ValueError(f'Expected two fragments at cut {cut}')
         left, right = text.split('.', 1)
         left_mol = Chem.MolFromSmiles(left)
         right_mol = Chem.MolFromSmiles(right)
-        if left_mol is None or right_mol is None:
-            continue
+        if any(part is None or not part.GetNumAtoms() for part in (left_mol, right_mol)):
+            raise ValueError(f'Invalid fragment at cut {cut}')
         if left_mol.GetNumHeavyAtoms() >= right_mol.GetNumHeavyAtoms():
             core, sub, sub_mol = left, right, right_mol
         else:
@@ -130,7 +127,11 @@ def build_pairs(smiles, y):
     y = np.asarray(y, dtype=float)
     by_core = defaultdict(dict)
     for idx, smi in enumerate(smiles):
-        for core, sub in _fragment(smi):
+        try:
+            fragments = _fragment(smi)
+        except Exception as exc:
+            raise ValueError(f'Fragmentation failed at molecule index {idx}. {exc}') from exc
+        for core, sub in fragments:
             # One molecule can reach the same core by two cuts; keep one reading.
             by_core[core].setdefault(idx, sub)
 
