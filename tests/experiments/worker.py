@@ -236,6 +236,11 @@ def work_row(L, row_name, job, host, mem_gb, a):
         with locked_patiently(L):
             row = L.row(row_name)
             stage, units = L.work_stage(row, mem_gb, a.stage, a.experiment)
+            # The settings used to list the next units can change during a
+            # fit. Let the calling ledger reconsider priority before a start.
+            return_to_queue = getattr(a, 'return_to_queue', None)
+            if return_to_queue is not None and return_to_queue():
+                return
             if stage is None:
                 print(f"{row_name}: no open step", flush=True)
                 return

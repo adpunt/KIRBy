@@ -512,6 +512,7 @@ def main(argv=None):
             with exp_worker.locked_patiently(L):
                 if found:
                     L.apply_scan(found)
+                paper3_open = L.settings()['open'].get('paper3')
                 row_name = L.claim(job, host, a.dataset, mem_gb, a.stage, a.unit)
         if row_name is None:
             if views_busy and not retry_views:
@@ -525,11 +526,16 @@ def main(argv=None):
         retry_views = False
         n_rows += 1
         print(f'=== took {row_name}', flush=True)
-        # Check priority again after each result while Paper 3 is open.
-        if not a.dataset and L.settings()['open'].get('paper3'):
-            wa.max_units = exp_worker._DONE[0] + 1
-        else:
-            wa.max_units = a.max_units
+        # A generic worker may hold this task for hours. If Paper 3 opens
+        # during the unit, give the representative tasks the very next
+        # claim. work_stage has refreshed the settings under the ledger lock.
+        wa.return_to_queue = None
+        wa.max_units = a.max_units
+        if not a.dataset:
+            if paper3_open:
+                wa.max_units = exp_worker._DONE[0] + 1
+            else:
+                wa.return_to_queue = lambda: L.settings(reload=False)['open'].get('paper3')
         try:
             if ready_for_worker(L, row_name, a.stage):
                 exp_worker.work_row(L, row_name, job, host, mem_gb, wa)

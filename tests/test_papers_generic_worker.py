@@ -217,6 +217,45 @@ def test_unrestricted_worker_controls_do_not_count_towards_the_unit_limit(
         assert _unit(current, name)['attempts'] == 0
 
 
+@pytest.mark.parametrize('named,opens', [(False, True), (True, True), (False, False)])
+def test_paper3_opening_during_a_fit_returns_generic_workers_to_the_queue(
+        allocation, monkeypatch, named, opens):
+    current, args, calls, _ = allocation('herg_ic50', 'logd')
+    assert 'herg_ic50' not in plan.CHECKPOINT and 'logd' in plan.CHECKPOINT
+    assert worker.main(args) == 0
+    assert _unit(current, 'logd')['status'] == 'ok'
+    calls.clear()
+    del args[args.index('--stage'):args.index('--stage') + 2]
+    if named:
+        args += ['--dataset', 'herg_ic50']
+    args += ['--max-units', '2']
+    settings = current.settings()
+    settings['open']['search_pruned'] = True
+    settings['experiments_search'] = 'pruned'
+    path = current.root / ledger.SETTINGS_NAME
+    path.write_text(json.dumps(settings))
+    monkeypatch.setattr(representation_cache, 'check_complete', lambda *args: None)
+    run = worker.runner.run_unit
+
+    def finish(*args, **kwargs):
+        result = run(*args, **kwargs)
+        if opens and len(calls) == 1:
+            settings['open']['paper3'] = True
+            path.write_text(json.dumps(settings))
+        return result
+
+    monkeypatch.setattr(worker.runner, 'run_unit', finish)
+    assert worker.main(args) == 0
+    second = 'logd' if opens and not named else 'herg_ic50'
+    assert [(task, step) for task, step, unit in calls] == [
+        ('herg_ic50', 'search_pruned'), (second, 'search_pruned')]
+    current.load()
+    assert all(row.get('claim') is None for row in current.state['rows'].values())
+    for task in ('logd', 'herg_ic50'):
+        units = current.stage_of(current.row(task), 'search_pruned')['units']
+        assert sum(u['attempts'] for u in units.values()) == sum(name == task for name, *_ in calls)
+
+
 def test_one_failed_fold_allows_the_same_fold_in_another_search(allocation, monkeypatch):
     current, args, calls, outcomes = allocation('logd')
     assert worker.main(args) == 0
