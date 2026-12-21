@@ -100,6 +100,19 @@ def rep_names_for(dataset_name):
     return list(entry['general'])
 
 
+def _check_flag_settings(output_dir, dataset_name, stored):
+    """Agreement must use flags produced under the settings its summary records."""
+    from experiments.cliffs.required import result_settings_mismatch
+    from experiments.noise.cliff_rules import GAP_COMPARISON
+
+    source = Path(output_dir) / 'cliff_sets' / f'{dataset_name}.json'
+    data = json.loads(source.read_text())
+    meta = data.get('meta') or {}
+    why = result_settings_mismatch('cliff_sets', stored, meta)
+    if why or meta.get('gap_comparison') != GAP_COMPARISON:
+        raise ValueError(f"Cannot use flags from {source}. {why or 'Different gap comparison'}")
+
+
 def _already_done(output_dir, exp_id, dataset_name, fingerprint, force_rerun):
     """Why this unit may be skipped, or None to run it.
 
@@ -118,7 +131,8 @@ def _already_done(output_dir, exp_id, dataset_name, fingerprint, force_rerun):
                                      fingerprint_mismatch)
     from experiments.cliffs.search_identity import before_resume
     before_resume(output_dir, exp_id, dataset_name, (fingerprint or {}).get('reduced_search_ids'))
-    if force_rerun:
+    papers = bool(os.getenv('KIRBY_PAPERS_RUN'))
+    if force_rerun and not papers:
         return None
     path = Path(output_dir) / _experiment_full_name(exp_id) / f'{dataset_name}.json'
     if not path.exists():
@@ -138,6 +152,19 @@ def _already_done(output_dir, exp_id, dataset_name, fingerprint, force_rerun):
         print(f'  RERUN {exp_id}: {path} predates inclusive gaps')
         return None
     meta = prev['meta']
+    if papers:
+        from experiments.cliffs import settings
+        from experiments.cliffs.required import result_settings_mismatch
+
+        if prev.get('skipped') or prev.get('result_status') == 'skipped':
+            return None
+        # A fresh fit replaces the row file. Protect earlier results even if
+        # the replacement would otherwise be forced.
+        why = result_settings_mismatch(exp_id, settings.read(), meta)
+        if why:
+            raise ValueError(f'{why}. Preserve the earlier result at {path}')
+        if force_rerun:
+            return None
     if os.environ.get('KIRBY_PAPER3') == '1' and meta.get('definition_scopes_run') != ['per_fold']:
         return None
     if exp_id == 'definition_agreement':
@@ -224,6 +251,8 @@ def run_all(dataset_name, output_dir, experiments=None, config=None,
     for exp_id in experiments:
         print('\n' + '-' * 70)
         t = time.time()
+        if exp_id == 'definition_agreement' and os.getenv('KIRBY_PAPERS_RUN'):
+            _check_flag_settings(output_dir, dataset_name, stored)
         skip = _already_done(output_dir, exp_id, dataset_name, fingerprint,
                              force_rerun)
         if skip is not None:

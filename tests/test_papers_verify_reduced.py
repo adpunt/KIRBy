@@ -109,7 +109,8 @@ def test_actual_worker_records_and_comparison_without_writes(tmp_path, productio
     assert verified == [(ds, i) for ds in P.PAPER2_DATASETS for i in range(5)]
     winners = 5 * sum(len(decided_models(ds)) for ds in P.PAPER2_DATASETS)
     assert f'{winners} best model scores' in capsys.readouterr().out
-    assert ('cross:hybrid_metric_scores', 'paper3', 'hybrid_metric_scores') in calls
+    for key in P.METRIC_UNITS:
+        assert calls['cross:' + key, 'paper3', key] == {'KIRBY_REDUCED_SEARCH'}
     assert any(step == P.NOISE_REST_STEP for _, step, _ in calls)
     assert any(key in P.CLIFF_EXPERIMENTS for _, _, key in calls)
     assert calls['herg_ic50', 'paper3', 's08'] == {'KIRBY_REDUCED_SEARCH'}
@@ -163,6 +164,26 @@ def test_exact_ties_and_matching_evaluator():
     assert check._winner_retained('svm', selected, lists)
     selected['top_budgets'] = [10]
     assert not check._winner_retained('svm', selected, lists)
+
+
+def test_missing_or_misdirected_recovery_fails_before_launch(tmp_path, production, monkeypatch, capsys):
+    name = 'cross:' + P.RECOVERY
+    missing = production.pop(name)
+    _save(tmp_path, production)
+    assert check.run(tmp_path) == 1
+    assert P.RECOVERY in capsys.readouterr().err
+    production[name] = missing
+    _save(tmp_path, production)
+    original = check.worker.prepared_command
+
+    def wrong(*args, **kwargs):
+        argv, env, out = original(*args, **kwargs)
+        if args[0] == name:
+            argv[argv.index('--recovery-from') + 1] = str(tmp_path / 'other.jsonl')
+        return argv, env, out
+    monkeypatch.setattr(check.worker, 'prepared_command', wrong)
+    assert check.run(tmp_path) == 1
+    assert 'original comparison' in capsys.readouterr().err
 
 
 def test_wrong_cross_task_list_or_reduced_pruning_fails(tmp_path, production, monkeypatch, capsys):

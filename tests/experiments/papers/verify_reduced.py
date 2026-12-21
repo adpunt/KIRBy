@@ -135,6 +135,17 @@ def _worker(root, rows, settings, checked, name, stage, key, mode=additional_sea
     if row['kind'] == 'cross':
         if argv[argv.index('--datasets') + 1] != ','.join(expected['datasets']):
             raise ValueError(f'{key} has different prediction tasks')
+        if key in P.METRIC_UNITS:
+            result = P.result_file(root, stage, name, key)
+            if argv[argv.index('--output-dir') + 1] != str(result.parent):
+                raise ValueError(f'{key} has the wrong output directory')
+            base = P.result_file(root, stage, f'cross:{P.METRICS}', P.METRICS)
+            if key == P.METRICS:
+                if '--scores-only' not in argv or '--recovery-from' in argv:
+                    raise ValueError('The main comparison must run independently of cleanup')
+            elif ('--scores-only' in argv or '--recovery-from' not in argv
+                  or argv[argv.index('--recovery-from') + 1] != str(base)):
+                raise ValueError('Recovery must read the original comparison scores')
     elif name not in argv:
         raise ValueError(f'{key} has the wrong prediction task for {name}')
     for ds in request['datasets']:
@@ -211,13 +222,13 @@ def _verify(root, rows, settings):
             if cliff:
                 _worker(root, rows, settings, checked, ds, 'paper3', cliff)
                 cliff_checked = True
-    key = 'hybrid_metric_scores'
-    name = 'cross:' + key
-    row = rows[name]
-    if (row['kind'] != 'cross' or row['dataset'] != key or key not in _units(row, 'paper3')
-            or row['datasets'] != list(P.COMPARISONS[key])):
-        raise ValueError(f'{key} needs the representative prediction tasks')
-    _worker(root, rows, settings, checked, name, 'paper3', key)
+    for key in P.METRIC_UNITS:
+        name = 'cross:' + key
+        row = rows.get(name)
+        if (not row or row['kind'] != 'cross' or row['dataset'] != key or key not in _units(row, 'paper3')
+                or row['datasets'] != list(P.COMPARISONS[key])):
+            raise ValueError(f'{key} needs the representative prediction tasks. Check extend --all --dry-run.')
+        _worker(root, rows, settings, checked, name, 'paper3', key)
     if stamps != _sources(root, settings):
         raise ValueError('Standard search files changed during verification')
     return sum(len(f['models']) for record in checked.values() for f in record['folds'])

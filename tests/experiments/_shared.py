@@ -1829,9 +1829,15 @@ def fold_searches(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
     so one fold's search is run once per process however many models,
     budgets or selections ask for it.
     """
+    from experiments.papers.search_inputs import digest
     require_complete_search = require_complete_search or bool(os.environ.get('KIRBY_PAPERS_RUN'))
     memo_key = (
         os.environ.get("KIRBY_REDUCED_SEARCH"), dataset_name, tier, cache_namespace,
+        # The active grid also applies when the caller supplies no budgets.
+        tuple(os.environ.get('KIRBY_SEARCH_' + key) for key in (
+            'SPACE', 'BUDGETS', 'PRUNING', 'AUG', 'REPS_EXCLUDE')),
+        os.environ.get('KIRBY_PAPERS_RUN'), os.environ.get('KIRBY_CACHE_DIR'),
+        None if groups is None else digest(groups),
         require_complete_search,
         int(fold_i), int(n_outer_folds), int(seed),
         tuple(budgets) if budgets is not None else None,
@@ -2200,7 +2206,8 @@ def fold_neighbour_space_recipes(reps, labels, groups, *, train_idx, fold_i,
                                  label_noise=None, verbose=False,
                                  condition_suffix=None, train_labels=None,
                                  noise_groups=None,
-                                 input_kind=None, label_horizon=None, require_complete_search=False):
+                                 input_kind=None, label_horizon=None, require_complete_search=False,
+                                 include_similarity=True):
     """Per outer fold: each decided model's 2 base representations, 2 general
     hybrids, and the recipes for the hybrid neighbour spaces.
 
@@ -2280,41 +2287,43 @@ def fold_neighbour_space_recipes(reps, labels, groups, *, train_idx, fold_i,
                    if dist_search is not None else set())
 
     sim_entry, sim_why = None, None
-    try:
-        from experiments.dataset_policy import similarity_objective_undefined
-        _undef = similarity_objective_undefined(
-            dataset_name, labels, None if task_type == 'auto' else task_type)
-    except Exception:
-        _undef = None
-    try:
-        if _undef:
-            # The skip list (dataset_policy.SIMILARITY_UNDEFINED_OTHER and the
-            # multiclass sets): the search could not score, so it is not run.
-            raise _SimilaritySkipped(_undef)
-        ss_ = fold_searches(reps, labels, groups, tier='general',
-                            objective='similarity', **common)
-        sim_search = ss_.get('none')
-        if sim_search is None:
-            sim_why = 'the per-fold similarity search failed'
-        else:
-            th = top_hybrids_across_models(
-                sim_search, n=1, require_full=False,
-                context=f'{dataset_name} similarity fold {fold_i}')
-            if th['selected']:
-                sim_entry = dict(th['selected'][0], aug_condition='none')
+    # The Papers metric comparison takes its similarity winner from the binary search.
+    if include_similarity:
+        try:
+            from experiments.dataset_policy import similarity_objective_undefined
+            _undef = similarity_objective_undefined(
+                dataset_name, labels, None if task_type == 'auto' else task_type)
+        except Exception:
+            _undef = None
+        try:
+            if _undef:
+                # The skip list (dataset_policy.SIMILARITY_UNDEFINED_OTHER and the
+                # multiclass sets): the search could not score, so it is not run.
+                raise _SimilaritySkipped(_undef)
+            ss_ = fold_searches(reps, labels, groups, tier='general',
+                                objective='similarity', **common)
+            sim_search = ss_.get('none')
+            if sim_search is None:
+                sim_why = 'the per-fold similarity search failed'
             else:
-                from experiments.similarity.similarity_helpers import (
-                    no_hybrid_reason)
-                sim_why = no_hybrid_reason(
-                    sim_search,
-                    'the per-fold similarity search scored no hybrid')
-    except _SimilaritySkipped as exc:
-        sim_why = f'not run on this dataset: {exc}'
-    except Exception as exc:
-        if require_complete_search:
-            raise
-        sim_why = (f'the per-fold similarity search raised '
-                   f'{type(exc).__name__}: {exc}')
+                th = top_hybrids_across_models(
+                    sim_search, n=1, require_full=False,
+                    context=f'{dataset_name} similarity fold {fold_i}')
+                if th['selected']:
+                    sim_entry = dict(th['selected'][0], aug_condition='none')
+                else:
+                    from experiments.similarity.similarity_helpers import (
+                        no_hybrid_reason)
+                    sim_why = no_hybrid_reason(
+                        sim_search,
+                        'the per-fold similarity search scored no hybrid')
+        except _SimilaritySkipped as exc:
+            sim_why = f'not run on this dataset: {exc}'
+        except Exception as exc:
+            if require_complete_search:
+                raise
+            sim_why = (f'the per-fold similarity search raised '
+                       f'{type(exc).__name__}: {exc}')
 
     out = {}
     for m, s_m in sel.items():
@@ -2358,7 +2367,7 @@ def fold_neighbour_space_recipes(reps, labels, groups, *, train_idx, fold_i,
                     'the per-fold distance search scored no hybrid for ' + m)
         if sim_entry is not None:
             recipes['hybrid_similarity'] = (sim_entry['blueprint'], 'none')
-        else:
+        elif include_similarity:
             unavailable['hybrid_similarity'] = sim_why
         out[m] = {
             'base': s_m['base'],

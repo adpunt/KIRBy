@@ -10,12 +10,15 @@ from test_papers_ledger import env, make, set_field, stage
 
 @pytest.fixture
 def selected(env, monkeypatch):
+    from experiments.cliffs import settings
     current = make(env, P.CHECKPOINT)
     choices = env / 'variants.json'
+    cliffs = env / 'cliffs.json'
+    cliffs.write_text(json.dumps(dict(settings.read(settings.SETTINGS_FILE), coefficients=['cosine'])))
     choices.write_text(json.dumps(dict(cliff_definitions='all', results=[
         dict(method='neighbor_residual/remove', dataset='logd', condition='gaussian')])))
     set_field(current, reduced_search_cutoff=.1, experiments_search='pruned',
-              paper3=dict(variant_cleanups=str(choices)))
+              paper3=dict(variant_cleanups=str(choices), cliff_settings=str(cliffs)))
     with current.locked():
         current.extend(P.CHECKPOINT)
     key, = P.cleanup_requests('logd', current.settings())

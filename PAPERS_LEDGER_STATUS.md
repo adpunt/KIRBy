@@ -9,9 +9,65 @@ The classifier report found 0 saved folds and no scores in the documented locati
 The default LogD log was absent from the submission folder.
 Production waits for the server checks.
 
+### Paper 3 comparison and recovery on 21 December
+
+The [noise plan](PAPER_3_NOISE_EXPERIMENTS.md) separates the similarity measurements from the later cleanup comparison.
+The [extension preview](tests/experiments/papers/preview_extend.py) adds one recovery unit to the local plan for 39 prediction tasks.
+The preview retired no units and left the ledger and settings unchanged.
+The plan still requires 124 standard noise units across 4 representative prediction tasks before the fold 0 review.
+
+| Ledger unit | Required first | Saved measurements |
+|---|---|---|
+| `hybrid_metric_scores` | Verified main searches on the 4 tasks, coefficients, fold count and repetition count | Similarity scores and a record of the features, folds, labels and injected noise |
+| `hybrid_metric_recovery` | Verified comparison scores and standard n44 results on fold 0 of all 4 tasks, then Adelaide's detector, cleanup and inner fold count | Matched scores and recovery percentages for each model and inner fold |
+
+Each unit writes a separate file under `comparisons/`.
+Recovery uses the same reduced searches and checks the original scores before fitting.
+The original measurements remain unchanged.
+The [local test](tests/test_papers_metric_steps.py) used synthetic inputs.
+The test refused changed features, groups or injected labels and checked repeat runs.
+
+Per fold, the [comparison](tests/experiments/cliffs/hybrid_metric_scores.py) requests the five hybrids in [Paper 3](PAPER_3_OUTLINE.md).
+The single views are ECFP4 and the best other view for each model.
+The [candidate checks](tests/test_papers_metric_candidates.py) confirmed the model order on all 4 prediction tasks.
+
+| Hybrid | Model | Budgets |
+|---|---|---|
+| Binary similarity | No fitted model | 7 budgets through 1,000 features |
+| Binary and count prediction | Both models separately | 7 budgets through 1,000 features |
+| Distance | kNN | 6 budgets through 500 features |
+| General prediction | SVM on hERG Ki and DNN on Caco-2, QM9 HLG and LogD | 7 budgets through 1,000 features |
+
+The 2,000-feature budget remains in the main general search and S08.
+The comparison checks the winning budget on restart and before recovery.
+Both measurements use the inclusive cliff threshold and exclude self-pairs.
+An undefined distance stops the affected calculation before neighbour selection.
+Failed measurements remain available for retry.
+The [local import check](tests/experiments/cliffs/hybrid_metric_scores.py) loaded all 9 metrics in 2.87 seconds.
+The isolated checkout passed 462 local tests in 125.19 seconds with 2 tests excluded.
+The shared checkout passed 111 local tests in 21.44 seconds.
+The import command requires no experiment settings.
+
+```bash
+python3 tests/experiments/cliffs/hybrid_metric_scores.py --check-environment-only
+```
+
+The [settings report](tests/experiments/papers/paper3_settings.py) reads the actual cliff settings files even with Paper 3 closed.
+The local file still contains `same_as_training`.
+The [16 December correction](PAPER3_IMPLEMENTATION/10_check_these_against_the_code.md) keeps C2 open.
+Check the server file before any production work using the held-out rule.
+The [LogD comparison](PAPER3_IMPLEMENTATION/11_cliff_coefficient_results.md) reports both rules.
+The separate pair classifier has no coefficient setting.
+
+Cliff cleanup and recovery now request only correction predictions used by the chosen cleanup.
+The saved time is unmeasured.
+The ledger checks the active cliff and similarity settings on reuse.
+The local checks do not verify ARC scores.
+
 ### First view builds on 21 December
 
 Use the [short checks](#short-checks-on-an-allocated-node) on the new run after checking HTC job `9699879`.
+Keep the same `NEW_RUN` path in the login shell and the interactive allocation.
 The first view build could import an older installed KIRBy before reading the checkout.
 An incompatible copy reproduced the failure at the import of `FeatureScaler`.
 Commit `d4565624` fixes the order for all scripts using the [shared loader](tests/experiments/_shared.py).
@@ -674,13 +730,15 @@ Inside the allocated session, use the new folder only.
 cd /data/stat-ecr/scat9264/KIRBy
 export KIRBY_SKIP_INSTALLS=1
 source ./setup.sh
-export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
+export NEW_RUN="${NEW_RUN:-/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7}"
+printf 'Papers run %s\n' "$NEW_RUN"
 if test ! -e "${NEW_RUN:?}" && test ! -L "$NEW_RUN"; then
     python3 tests/experiments/papers/ledger.py init --run "$NEW_RUN" --no-pointer --shared-cache /data/stat-ecr/scat9264/.cache/kirby
 fi
 python3 -Bu tests/slurm_scripts/papers_first_checks.py --run "${NEW_RUN:?}" --record --moleculeace-dir /data/stat-ecr/scat9264/moleculeace_benchmark
 ```
 
+Use the printed path in each subsequent shell.
 The MoleculeACE path on ARC is unconfirmed.
 Without `--moleculeace-dir` the Paper 3 check tests only `grouped_flip`.
 Use the individual commands below for any remaining checks.
@@ -734,7 +792,7 @@ export KIRBY_SKIP_INSTALLS=1
 source ./setup.sh
 timeout 60s python3 -u tests/experiments/papers/check_numbering.py
 timeout 180s python3 -u tests/experiments/papers/check_pretraining_encoders.py
-timeout 120s python3 -u tests/experiments/papers/check_reaction.py --run /data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
+timeout 120s python3 -u tests/experiments/papers/check_reaction.py --run "${NEW_RUN:?Set NEW_RUN to the new Papers folder}"
 timeout 180s python3 -u tests/experiments/papers/check_paper3_dependencies.py --data-dir /data/stat-ecr/scat9264/moleculeace_benchmark
 ```
 
@@ -1229,9 +1287,9 @@ The second model decision for `nt_promoter_tata` holds 10 comparisons in each st
 These counts describe planned work.
 The time saved across all budgets remains unmeasured.
 
-The ledger changes alone cover 3,820 units.
+The ledger changes alone cover 3,821 units after adding the recovery comparison on 21 December.
 The isolated local plan on 17 December includes the separate search chat's changes and contains 4,220 units.
-Every unit remains pending in the isolated copy.
+The 17 December copy had every unit pending.
 The audit found 39 eligible representation builds and 4,181 units on hold.
 The audit left the settings, ledger, progress and events unchanged.
 The initial model sweep has no finalized prediction tasks yet.
@@ -1246,7 +1304,7 @@ The initial model sweep has no finalized prediction tasks yet.
 | Pretraining search with exclusions | 55 |
 | Paper 2 experiments | 877 |
 | Pretraining | 220 |
-| Paper 3 experiments including noise fold 0 | 1,039 |
+| Paper 3 experiments including noise fold 0 and the new recovery comparison | 1,040 |
 | Noise folds 1 to 4 | 800 |
 
 ### Paper 3 before opening the gate
@@ -1259,7 +1317,7 @@ Paper 3 requires no sequence task, pretraining result or Paper 2 model selection
 The approved main search is `pruned`.
 The November setting `experiments_search` remains unset after extension.
 
-The local plan has 117 direct holds for settings before checking searches and dependencies.
+The local plan has 117 direct holds for settings and 1 hold for the source comparison scores.
 Each unit contributes only the first hold to the preview.
 
 | Work | Units | Required settings |
@@ -1268,6 +1326,7 @@ Each unit contributes only the first hold to the preview.
 | `s10` | 30 | `importance_exponent` and `weight_convention` |
 | Cliff experiments | 56 | Selection in `cliff_experiments` across 14 prediction tasks. Selected units also need their corresponding [cliff settings](tests/experiments/cliffs/required.py). |
 | Hybrid metric comparison | 1 | `metric_folds`, `metric_repetitions` and the coefficients |
+| Hybrid cleanup recovery | 1 | Original comparison scores, standard n44 results, detector, cleanup and `recovery_inner_folds` |
 
 The 30 `s09` summaries also wait for `s02`, `s05`, `s08` and `s10`.
 The noise grid has 800 standard fold 0 units.

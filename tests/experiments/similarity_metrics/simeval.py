@@ -24,7 +24,7 @@ from the evaluation side -- it can only appear as a candidate metric, never as a
 judge, because as a judge it would just be the circularity again.
 """
 import numpy as np
-from scipy.stats import spearmanr, rankdata
+from scipy.stats import rankdata
 from sklearn.model_selection import GroupKFold
 from sklearn.neighbors import KNeighborsRegressor, NearestNeighbors
 from sklearn.metrics import roc_auc_score, mean_squared_error
@@ -142,6 +142,17 @@ CONT_COEFFS = {'cosine': dist_cosine, 'euclidean': dist_euclidean}
 # uniform. Where a paper's quantity is lower-is-better (RMSE, violation, cliff
 # error), we negate and say so.
 
+def _rank_correlation(left, right):
+    """Spearman correlation with average ranks for ties, as in s02 and s08."""
+    if len(left) < 2:
+        return float('nan')
+    a = rankdata(left, method='average')
+    b = rankdata(right, method='average')
+    if not np.isfinite(a).all() or not np.isfinite(b).all() or np.ptp(a) == 0 or np.ptp(b) == 0:
+        return float('nan')
+    return float(np.corrcoef(a, b)[0, 1])
+
+
 def eval_knn_readacross(D, y, groups, k=5, n_splits=5):
     """Continuous MODI / kNN read-across. Golbraikh et al. JCIM 2014 (MODI) in
     its regression form; the direct downstream proxy the compass doc (2.4/2.5)
@@ -163,9 +174,9 @@ def eval_knn_readacross(D, y, groups, k=5, n_splits=5):
         m.fit(D[np.ix_(tr, tr)], y[tr])
         preds[te] = m.predict(D[np.ix_(te, tr)])
     ok = np.isfinite(preds)
-    rho, _ = spearmanr(preds[ok], y[ok])
+    rho = _rank_correlation(preds[ok], y[ok])
     rmse = float(np.sqrt(mean_squared_error(y[ok], preds[ok])))
-    return (float('nan') if not np.isfinite(rho) else float(rho)), -rmse
+    return rho, -rmse
 
 
 def eval_modi_binary(D, y, groups=None):
@@ -216,19 +227,17 @@ def eval_patterson(D, y, seed=0, n_pairs=20000, q=5.0):
 
 
 def cliff_ground_truth(D_struct_ref, y, tan_thr=0.55, k_mad=2.0):
-    """True activity cliffs by the Stumpfe & Bajorath standard: structurally
-    similar (ECFP4 Tanimoto >= 0.55) AND a large activity jump (> k_mad*MAD).
-    NOTE: the cliff DEFINITION uses ECFP4 Tanimoto because that is the field's
-    definition of an activity cliff -- but it defines the TARGET (which points
-    are cliffs), not the yardstick that ranks metrics. Each metric is then
-    judged on whether IT can find these cliffs from activity disagreement in ITS
-    own geometry. That is not circular: a metric never scores itself."""
-    mad = float(np.median(np.abs(y - np.median(y)))) or 1.0
+    """Flag both molecules in each pair meeting the similarity and gap thresholds.
+
+    The comparison uses ECFP4 Tanimoto >= 0.55 and a gap >= 2 MAD.
+    As in cliff_rules.gap_mad_multiple, a zero MAD gives a zero gap.
+    """
+    y = np.asarray(y, dtype=float).ravel()
+    mad = float(np.median(np.abs(y - np.median(y))))
     thr = k_mad * mad
     dy = np.abs(y[:, None] - y[None, :])
-    t = D_struct_ref.copy()
-    np.fill_diagonal(t, 0.0)
-    pair = (t >= tan_thr) & (dy > thr)
+    pair = (D_struct_ref >= tan_thr) & (dy >= thr)
+    np.fill_diagonal(pair, False)
     return pair.any(axis=1)
 
 
@@ -441,8 +450,7 @@ def diag_ecfp_agreement(D, tanimoto_ref, seed=0, n_pairs=20000):
     j = r.randint(0, n, n_pairs)
     m = i != j
     i, j = i[m], j[m]
-    rho, _ = spearmanr(D[i, j], 1.0 - tanimoto_ref[i, j])
-    return float('nan') if not np.isfinite(rho) else float(rho)
+    return _rank_correlation(D[i, j], 1.0 - tanimoto_ref[i, j])
 
 
 # ordered so the doc reads top (most trusted) to bottom. The two noise evals are

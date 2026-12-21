@@ -100,9 +100,11 @@ def _require(ok, reason):
         raise ValueError(reason)
 
 
-def _records(path):
+def _records(path, *, complete=False):
     with path.open() as stream:
         for line in stream:
+            if complete and not line.endswith('\n'):
+                raise ValueError(f'Incomplete line in {path}')
             if line.strip():
                 yield json.loads(line)
 
@@ -133,32 +135,58 @@ def _recovery(score, expected, models):
              'Incomplete recovery models or inner folds')
 
 
+def check_metric_score(s):
+    """Apply the same checks before append, on restart and during the ledger audit."""
+    key = s['dataset'], s['fold'], s['hybrid'], s['coefficient']
+    measurement = s['noise_condition'], s['noise_level'], s['repetition']
+    n = s['n_training_molecules']
+    _require(not s['metrics_that_raised'], f'Metric failed for {key}')
+    if measurement[0] is None:
+        # Correlations and AUROC can be undefined. Require each metric
+        # and an actual error measurement for every hybrid and coefficient.
+        for metric in ('knn_rho', 'knn_neg_rmse', 'modi', 'patterson', 'cliff_auroc',
+                       'violation_neg', 'bedroc', 'diag_ecfp_agreement'):
+            _require(type(s[metric]) in (int, float) and not math.isinf(s[metric]),
+                     f'Invalid {metric} for {key}')
+        _require(_finite(s['knn_neg_rmse']) and 0 <= s['n_cliffs'] <= n, f'Invalid scores for {key}')
+    else:
+        _require(type(measurement[2]) is int and type(measurement[1]) in (int, float),
+                 f'Invalid repetition or noise level for {key}')
+        for prefix, metric in [('noise_detect', 'noise_detect_auroc'), ('noise_recovery', 'noise_recovery')]:
+            _require(type(s[metric]) in (float, int) and not math.isinf(s[metric])
+                     and s[prefix + '_defined'] is _finite(s[metric]), f'Invalid {metric} for {key}')
+        _require(0 <= s['corrupted_molecules'] <= n
+                 and s['noise_detect_defined'] is (3 <= s['corrupted_molecules'] < n),
+                 f'Inconsistent corruption count for {key}')
+
+
 def _metrics(path, settings, reduced_search_ids=None):
     from experiments.cliffs import settings as cliff
     from experiments.decided_grid import decided_models
-    from experiments.papers.plan import COMPARISONS
+    from experiments.papers import cliff_settings, metric_source
+    from experiments.papers.plan import COMPARISONS, METRICS
 
     options = settings['paper3']
     folds = range(1 if settings.get('paper3_smoke') else options['metric_folds'])
-    datasets = COMPARISONS['hybrid_metric_scores']
+    datasets = COMPARISONS[METRICS]
     if reduced_search_ids is not None:
         _require(set(reduced_search_ids) == set(datasets), 'Missing reduced search IDs for the comparison')
     expected = set(product(datasets, folds))
     repetitions = options.get('metric_repetitions')
     _require(type(repetitions) is int and repetitions > 0, 'missing scores or metric_repetitions')
-    stored = cliff.read(options.get('cliff_settings'))
-    recovery = {k: stored.get(k) for k in ('outlier_detection_methods', 'label_handling_methods',
-                                          'recovery_inner_folds')}
+    stored = cliff_settings.read(options, METRICS)
     models = {ds: [m for m in decided_models(ds, 'general') if m != 'knn'] for ds in datasets}
-    include_recovery = all(recovery.values())
     # hybrid_metric_scores.main uses these two conditions at level 1 for the worker.
     required = {(None, None, None)} | set(product(('gaussian', 'outliers'), (1.,), range(repetitions)))
     seen = defaultdict(set)
     coefficients = defaultdict(set)
     candidates = defaultdict(dict)
     sizes = {}
-    for s in _records(path):
+    totals = {}
+    for s in _records(path, complete=reduced_search_ids is not None):
         search_identity.check(s, reduced_search_ids, path)
+        if reduced_search_ids is not None:
+            metric_source.check_definition(s, path)
         ds, fold = s['dataset'], s['fold']
         _require(type(fold) is int and (ds, fold) in expected, 'Unexpected task or fold')
         name = s['hybrid']
@@ -166,31 +194,22 @@ def _metrics(path, settings, reduced_search_ids=None):
         measurement = s['noise_condition'], s['noise_level'], s['repetition']
         _require(measurement in required and measurement not in seen[key], f'Unexpected or duplicate {key}')
         coefficients[ds, fold, name].add(s['coefficient'])
-        _require(not s['metrics_that_raised'], f'Metric failed for {key}')
         n = s['n_training_molecules']
-        _require(n > 0 and sizes.setdefault((ds, fold), n) == n, f'Inconsistent molecule count for {key}')
-        single = bool(s.get('provenance_single'))
+        _require(type(n) is int and n > 0 and sizes.setdefault((ds, fold), n) == n,
+                 f'Inconsistent molecule count for {key}')
+        if reduced_search_ids is not None:
+            total = s.get('n_molecules')
+            _require(type(total) is int and total > n and totals.setdefault(ds, total) == total,
+                     f'Inconsistent number of molecules for {key}')
+        single = s.get('provenance_single', False)
+        _require(type(single) is bool, f'Invalid single representation for {key}')
         rep = s['provenance_space'] if single else name
         desc = (single, rep, s['feature_kind'], s['n_features'])
         _require(desc[-1] > 0 and candidates[ds, fold].setdefault(name, desc) == desc,
                  f'Inconsistent features for {key}')
-        if measurement[0] is None:
-            # Correlations and AUROC can be undefined. Require each metric
-            # and an actual error measurement for every hybrid and coefficient.
-            for metric in ('knn_rho', 'knn_neg_rmse', 'modi', 'patterson', 'cliff_auroc',
-                           'violation_neg', 'bedroc', 'diag_ecfp_agreement'):
-                _require(type(s[metric]) in (int, float) and not math.isinf(s[metric]),
-                         f'Invalid {metric} for {key}')
-            _require(_finite(s['knn_neg_rmse']) and 0 <= s['n_cliffs'] <= n, f'Invalid scores for {key}')
-        else:
-            for prefix, metric in [('noise_detect', 'noise_detect_auroc'), ('noise_recovery', 'noise_recovery')]:
-                _require(type(s[metric]) in (float, int) and not math.isinf(s[metric])
-                         and s[prefix + '_defined'] is _finite(s[metric]), f'Invalid {metric} for {key}')
-            _require(0 <= s['corrupted_molecules'] <= n
-                     and s['noise_detect_defined'] is (3 <= s['corrupted_molecules'] < n),
-                     f'Inconsistent corruption count for {key}')
-            if include_recovery:
-                _recovery(s, recovery, models[ds])
+        if reduced_search_ids is not None:
+            metric_source.checked_inputs(s, path)
+        check_metric_score(s)
         seen[key].add(measurement)
 
     _require(set(candidates) == expected, f'missing scores for {sorted(expected - set(candidates))}')
@@ -198,8 +217,7 @@ def _metrics(path, settings, reduced_search_ids=None):
         _require(len(set(models[ds])) >= 2, f'Missing downstream models for {ds}')
         # Paper 3 requires each of the five hybrids, even if the recorded
         # count agrees with an incomplete set of scores.
-        required_hybrids = {'hybrid_bits', 'hybrid__distance1', 'hybrid__' + models[ds][0],
-                            *('hybrid_counts__' + m for m in models[ds])}
+        required_hybrids = set(metric_source.hybrid_names(models[ds]))
         refused = path.with_name(f'{ds}__refused.json')
         _require(not refused.exists() or not json.loads(refused.read_text()), f'Refusals in {refused}')
         counts_path = path.with_name(f'{ds}__counts.json')
@@ -207,13 +225,29 @@ def _metrics(path, settings, reduced_search_ids=None):
         search_identity.check(counts, reduced_search_ids, counts_path)
         counts.pop('reduced_search_ids', None)
         _require(set(counts) == set(map(str, folds)), f'Wrong fold counts for {ds}')
-        # Every molecule belongs to one held-out fold. A smoke test gives
-        # only the training count, so size-dependent limits are ambiguous.
+        # The coefficient limits apply to the full dataset even in a smoke run.
         total = (sum(sizes[ds, f] for f in folds) // (len(folds) - 1) if len(folds) > 1 else None)
+        if ds in totals:
+            total = totals[ds]
+            if len(folds) > 1:
+                _require(sum(sizes[ds, f] for f in folds) == total * (len(folds) - 1),
+                         f'Wrong training counts across folds for {ds}')
         for f in folds:
             descs = candidates[ds, f]
-            missing = required_hybrids - {name for name, desc in descs.items() if not desc[0]}
+            present = {name for name, desc in descs.items() if not desc[0]}
+            missing = required_hybrids - present
             _require(not missing, f'missing scores for {ds} fold {f} {sorted(missing)}')
+            if reduced_search_ids is not None:
+                _require(present == required_hybrids,
+                         f'Unexpected hybrids for {ds} fold {f} {sorted(present - required_hybrids)}')
+                # The base comparison needs ECFP4 and the best other base per model.
+                single = {name: desc[1] for name, desc in descs.items() if desc[0]}
+                _require(single.get('ecfp4') == 'ecfp4', f'missing scores for {ds} fold {f} ecfp4')
+                for model in models[ds]:
+                    other = single.get(f'base__{model}')
+                    _require(isinstance(other, str) and other.strip() and other != 'ecfp4',
+                             f'missing scores for {ds} fold {f} base__{model}')
+                _require(len(single) == 1 + len(models[ds]), f'Unexpected base comparison for {ds} fold {f}')
             n_single = sum(d[0] for d in descs.values())
             _require(n_single < len(descs) and counts[str(f)] == {
                 'hybrids': len(descs) - n_single, 'single': n_single}, f'Candidate count mismatch for {ds} fold {f}')
@@ -314,6 +348,7 @@ def _cliff_model_scores(target, folds, views, held):
 
 
 def _moleculeace(key, data, folds, *, directory=None, settings=None):
+    from experiments.papers import cliff_settings
     _require(data['n_targets'] == 30 and not data.get('targets_failed')
              and not data.get('targets_that_failed'), 'Expected 30 completed MoleculeACE datasets')
     if key == 'build_moleculeace':
@@ -322,11 +357,11 @@ def _moleculeace(key, data, folds, *, directory=None, settings=None):
         return verify_build(directory, data)
     targets = data['per_target']
     if key == 'cliff_classifier_sweep':
-        from experiments.cliffs import cliff_classifier_sweep as sweep, pair_checkpoints, settings as cliff
+        from experiments.cliffs import cliff_classifier_sweep as sweep, pair_checkpoints
         from experiments.papers.check_moleculeace_files import verify_build
 
         _require(data.get('complete') is True, 'Incomplete classifier sweep')
-        axes = sweep._settings(cliff.read(settings['paper3'].get('cliff_settings')))
+        axes = sweep._settings(cliff_settings.read(settings['paper3'], key))
         _require(data['axes'] == axes, 'Different pair classifier settings')
         request = pair_checkpoints.identity(
             sorted(MOLECULEACE_TARGETS), directory / 'moleculeace_benchmark',
@@ -349,7 +384,7 @@ def _moleculeace(key, data, folds, *, directory=None, settings=None):
         _require(data['definition_scopes_run'] == ['per_fold'], 'Wrong agreement scope')
     if key in ('moleculeace_agreement', 'moleculeace_cliff_model'):
         from experiments.cliffs import settings as cliff
-        stored = cliff.read(settings['paper3'].get('cliff_settings'))
+        stored = cliff_settings.read(settings['paper3'], key)
         views = moleculeace_views(stored)
         if key == 'moleculeace_cliff_model':
             from experiments.cliffs.moleculeace_cliff_model import BASELINE_RULES, MODELS
@@ -392,10 +427,17 @@ def _moleculeace(key, data, folds, *, directory=None, settings=None):
                      f'Missing or changed MoleculeACE inputs for {t["target"]}')
 
 
-def _cliffs(path, name, key, data, folds, reduced_search_ids=None):
+def _cliffs(path, name, key, data, folds, settings, reduced_search_ids=None):
     meta = data['meta']
     _require(meta['dataset'] == name and meta.get('gap_comparison') == '>='
-             and meta['definition_scopes_run'] == ['per_fold'], 'Expected inclusive per-fold cliff definitions')
+             and meta.get('definition_scopes_run') == ['per_fold'], 'Expected inclusive per-fold cliff definitions')
+    if reduced_search_ids is not None or 'open' in settings:
+        from experiments.cliffs.required import result_settings_mismatch
+        from experiments.papers import cliff_settings
+        current = cliff_settings.read(settings['paper3'], name)
+        why = result_settings_mismatch(key, current, meta)
+        if why:
+            raise ValueError(f'{name} {key} settings changed. {why}')
     if key == 'cliff_sets':
         import numpy as np
 
@@ -484,6 +526,7 @@ def similarity_inputs(directory, task, settings, reduced_id):
     if files != _similarity_files(directory, task):
         raise ValueError(f'{task} similarity scores changed during the summary')
     return inputs, dict(reduced_search_id=reduced_id, similarity_files=files,
+                        s05_settings=inputs['s05_knn_prediction']['paper3_settings'],
                         **additional_search.importance_identity(task))
 
 
@@ -515,8 +558,11 @@ def validate_result(path, name, key, data, settings, *, reduced_search_ids=None)
 
     path = Path(path)
     try:
-        if key == 'hybrid_metric_scores':
+        if key == plan.METRICS:
             return _metrics(path, settings, reduced_search_ids)
+        if key == plan.RECOVERY:
+            from experiments.papers import metric_source
+            return metric_source.verify(path, settings, reduced_search_ids)
         _require(isinstance(data, dict), 'Expected a result object')
         smoke = settings.get('paper3_smoke')
         if name == 'herg_ic50':
@@ -542,9 +588,9 @@ def validate_result(path, name, key, data, settings, *, reduced_search_ids=None)
             for target in CHEMBL_PAIRS:
                 _chembl(target, data[target], folds, settings)
         elif key in plan.CLIFF_EXPERIMENTS:
-            _cliffs(path, name, key, data, folds, reduced_search_ids)
+            _cliffs(path, name, key, data, folds, settings, reduced_search_ids)
         elif key in plan.PAPER3_EXPERIMENTS['similarity']:
-            from experiments.papers import additional_search
+            from experiments.papers import additional_search, similarity_settings
             if additional_search.uses_importance('paper3', key):
                 evidence = data if key == 's09' else data.get('input_fingerprint')
                 additional_search.require_importance(evidence, name)
@@ -552,6 +598,9 @@ def validate_result(path, name, key, data, settings, *, reduced_search_ids=None)
                 _require(data.get('reduced_search_id') == reduced_search_ids[name]
                          and data.get('similarity_files') == _similarity_files(path.parent.parent, name),
                          f'{name} s09 no longer matches its saved scores')
+                similarity_settings.verify(settings, name, 's05', data.get('s05_settings'))
+            if key in ('s05', 's10'):
+                similarity_settings.verify(settings, name, key, data.get('paper3_settings'))
             _similarity(name, key, data, folds)
         else:
             raise ValueError(f'Unknown Paper 3 experiment {key}')

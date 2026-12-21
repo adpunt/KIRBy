@@ -53,16 +53,22 @@ def test_metric_validation_checks_counts_and_every_line(tmp_path, monkeypatch):
         hybrids = ['hybrid_bits', 'hybrid__distance1', 'hybrid__' + models[0],
                    *('hybrid_counts__' + m for m in models)]
         counts = tmp_path / f'{name}__counts.json'
-        counts.write_text(json.dumps({'0': dict(hybrids=len(hybrids), single=0), 'reduced_search_ids': ids}))
+        singles = ['ecfp4', *('base__' + model for model in models)]
+        counts.write_text(json.dumps({'0': dict(hybrids=len(hybrids), single=len(singles)),
+                                      'reduced_search_ids': ids}))
         common = dict(dataset=name, fold=0, hybrid='test', coefficient='cosine', n_features=5,
-                      feature_kind='continuous', n_training_molecules=20, metrics_that_raised=None)
+                      feature_kind='continuous', n_training_molecules=20, n_molecules=25,
+                      comparison_inputs='a' * 64, metrics_that_raised=None)
         rows = [dict(common, noise_condition=None, noise_level=None, repetition=None, knn_rho=.1,
                      knn_neg_rmse=-.5, modi=.4, patterson=.5, cliff_auroc=.1, violation_neg=-1,
                      bedroc=.3, diag_ecfp_agreement=.2, n_cliffs=2)]
-        rows.extend(dict(common, noise_condition=c, noise_level=1., repetition=0,
+        rows.extend(dict(common, noise_condition=c, noise_level=1., repetition=0, comparison_inputs='a' * 64,
                          corrupted_molecules=5, noise_detect_defined=True, noise_detect_auroc=.8,
                          noise_recovery_defined=True, noise_recovery=.6) for c in ('gaussian', 'outliers'))
-        metrics.append_rows(path, [dict(row, hybrid=h) for h in hybrids for row in rows])
+        metrics.append_rows(path, [dict(row, hybrid=h, provenance_single=h in singles, provenance_space=h,
+                                        gap_comparison='>=', provenance_budget_features=25,
+                                        provenance_downstream_model='knn' if h == 'hybrid__distance1' else None)
+                                   for h in hybrids + singles for row in rows])
 
     def verify():
         paper3_results.validate_result(path, 'cross:hybrid_metric_scores', 'hybrid_metric_scores',
@@ -81,6 +87,10 @@ def test_metric_validation_checks_counts_and_every_line(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize('key', ['error_by_cliff_status', 'cliff_aware_cleanup', 'definition_agreement'])
 def test_summary_and_rows_must_agree_before_resume_or_replacement(tmp_path, key):
+    from test_papers_cliff_settings_reuse import _choices
+    choices = _choices()
+    selected = tmp_path / 'choices.json'
+    selected.write_text(json.dumps(choices))
     folder = tmp_path / key
     folder.mkdir()
     path = folder / 'toy.json'
@@ -88,7 +98,7 @@ def test_summary_and_rows_must_agree_before_resume_or_replacement(tmp_path, key)
     ids = {'toy': 'current'}
     fp = dict(reduced_search_ids=ids)
     meta = dict(dataset='toy', gap_comparison='>=', definition_scopes_run=['per_fold'],
-                n_rows=1, n_pair_comparisons=0)
+                n_rows=1, n_pair_comparisons=0, settings=dict(stored=choices))
     result = dict(meta=meta, input_fingerprint=fp)
     path.write_text(json.dumps(result))
     (folder / 'toy__pair_agreement.jsonl').write_text('')
@@ -96,10 +106,15 @@ def test_summary_and_rows_must_agree_before_resume_or_replacement(tmp_path, key)
     rows.write_text(json.dumps(dict(row, **fp)) + '\n')
 
     def verify():
-        paper3_results.validate_result(path, 'toy', key, result, {'paper3_smoke': True},
+        paper3_results.validate_result(path, 'toy', key, result,
+                                       dict(paper3_smoke=True, paper3=dict(cliff_settings=str(selected))),
                                        reduced_search_ids=ids)
 
     verify()
+    selected.write_text(json.dumps(dict(choices, pair_shares=[0.01])))
+    with pytest.raises(ValueError, match='pair_shares'):
+        verify()
+    selected.write_text(json.dumps(choices))
     rows.write_text(json.dumps(row) + '\n')
     with pytest.raises(ValueError, match='reduced search IDs'):
         verify()

@@ -583,7 +583,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                         with noise_timing.timed('correction_targets'):
                             targets = n44.n23.correction_targets_cached(
                                 dataset_name, X_tr, y_tr, g_tr,
-                                n07.targets_needed(list(n07.CLEANUPS)))
+                                n07.targets_needed(cleanups))
                     except Exception as exc:
                         errors[f'{where}|correction_targets'] = \
                             f'{type(exc).__name__}: {exc}'

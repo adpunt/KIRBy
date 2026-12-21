@@ -972,21 +972,14 @@ class PapersLedger(L_mod.Ledger):
                 issue = self._classification_issue(row['dataset'], standard)
                 if issue:
                     return f'waiting for {key} with {issue}'
-            required = {'hybrid_metric_scores': ('metric_folds', 'metric_repetitions'),
-                        's05': ('s05_selection',), 's10': ('importance_exponent', 'weight_convention')}
-            for key in required.get(unit_key, ()):
-                value = options.get(key)
-                if isinstance(value, dict):
-                    value = value.get(row['dataset'])
-                if value is None:
-                    return f'paper3.{key} is unset'
-            selection, choices = options.get('s05_selection'), options.get('s05_options')
-            if isinstance(selection, dict):
-                selection = selection.get(row['dataset'])
-            if isinstance(choices, dict):
-                choices = choices.get(row['dataset'])
-            if unit_key == 's05' and selection == 'equal' and not choices:
-                return 'paper3.s05_options is unset'
+            if unit_key == P.RECOVERY:
+                why = self.recovery_wait()
+                if why:
+                    return why
+            from experiments.papers import similarity_settings
+            problems = similarity_settings.issues(options, row['dataset'], unit_key)
+            if problems:
+                return problems[0]
             if unit_key in P.CLIFF_EXPERIMENTS and not self._settings.get('paper3_smoke'):
                 selected = options.get('cliff_experiments') or []
                 if unit_key not in selected and not (unit_key == 'cliff_sets' and 'definition_agreement' in selected):
@@ -1031,28 +1024,42 @@ class PapersLedger(L_mod.Ledger):
                     unit_key not in P.pretraining_units(row['dataset'])):
                 return 'earlier pretraining unit, use extend --all'
             return pretraining_ready.hold(self, row, m[1], int(m[2]))
-        # By the unit's own name, not by its category: unit_category reads
-        # the first letter for the older suites and raises on 'reps'.
-        from experiments.cliffs.settings import read
-        from experiments.cliffs.required import REQUIRED_SETTINGS
-        need = REQUIRED_SETTINGS.get(unit_key.split('__', 1)[0], ())
-        if unit_key in ('moleculeace_agreement', 'moleculeace_cliff_model'):
-            need = ('moleculeace_models', 'coefficients')
-        if unit_key == 'hybrid_metric_scores':
-            need = ('coefficients',)
-        if not need:
-            return None
-        cfg = read(options.get('cliff_settings'))
-        if unit_key == 'cliff_aware_cleanup' and cfg.get('five_test_configurations'):
-            if not self._settings.get('paper3_smoke'):
-                return 'five_test_configurations is for checks only'
-            if row['dataset'] not in ('herg_ki', 'qm9', 'logd'):
-                return 'outside the five test configurations'
-            need = ('coefficients',)
-        missing = [n for n in need if cfg.get(n) is None]
-        if missing:
-            return (f'{", ".join(missing)} has no value in '
-                    f'cliffs/CLIFF_SETTINGS.json')
+        if stage['name'] in ('paper3', P.NOISE_REST_STEP):
+            from experiments.papers import cliff_settings
+            smoke = self._settings.get('paper3_smoke')
+            problems = cliff_settings.issues(options, row['dataset'], unit_key, smoke=smoke)
+            if problems:
+                return problems[0]
+            if unit_key == 'cliff_aware_cleanup':
+                if smoke and cliff_settings.read(options, row['dataset']).get('five_test_configurations'):
+                    return None
+                if not self._verified_first_folds(('n44',)):
+                    return 'waiting for verified standard cleanups on fold 0 of the representative prediction tasks'
+        return None
+
+    def recovery_wait(self):
+        """The comparison metrics can finish before the choice of cleanup."""
+        from experiments.papers import metric_source
+
+        name = f'cross:{P.METRICS}'
+        base = self.state['rows'].get(name)
+        step = self.stage_of(base, 'paper3') if base else None
+        if (not step or base.get('claim') or step['status'] != 'done'
+                or step['units'].get(P.METRICS, {}).get('status') != 'ok'):
+            return 'waiting for the similarity comparison scores'
+        if not self._verified_first_folds(('n44',)):
+            return 'waiting for verified standard cleanups on fold 0 of the representative prediction tasks'
+        saved = step['units'][P.METRICS].get('metric_source')
+        if not saved:
+            return 'waiting for verified comparison inputs'
+        try:
+            path = P.result_file(self.root, 'paper3', name, P.METRICS)
+            st = self.settings(False)
+            if metric_source.revision(path, st, self.reduced_search_ids(name)) != saved:
+                return 'waiting for the current comparison scores, settings and reduced searches'
+            metric_source.check_choices(st['paper3'])
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError) as exc:
+            return f'Cannot verify the comparison scores. {exc}'
         return None
 
     def comparison_wait(self, row, key):
@@ -1109,10 +1116,17 @@ class PapersLedger(L_mod.Ledger):
             if not name.startswith(model_sweep.PREFIX):
                 raise ValueError('Expected an initial model sweep')
             return model_sweep.validate(data, name[len(model_sweep.PREFIX):], key, settings)
-        if key == 'hybrid_metric_scores':
-            from experiments.papers import paper3_results
-            return paper3_results.validate_result(
-                path, name, key, None, settings, reduced_search_ids=self.reduced_search_ids(name))
+        if key in P.METRIC_UNITS:
+            from experiments.papers import metric_source, paper3_results
+            ids = self.reduced_search_ids(name)
+            source = P.result_file(self.root, 'paper3', f'cross:{P.METRICS}', P.METRICS)
+            before = metric_source.revision(source, settings, ids)
+            paper3_results.validate_result(path, name, key, None, settings, reduced_search_ids=ids)
+            if metric_source.revision(source, settings, ids) != before:
+                raise ValueError(f'Comparison scores changed during verification of {key}')
+            if key == P.METRICS and isinstance(data, dict):
+                data['metric_source'] = before
+            return
         if not isinstance(data, dict):
             raise ValueError('Expected a result object')
         if 'prediction_task' in data and data['prediction_task'] != name:
@@ -1171,7 +1185,7 @@ class PapersLedger(L_mod.Ledger):
             if not check_noise.files_current(path, first_files):
                 raise ValueError(f'{path}: fold 0 files changed during verification')
             return data
-        data = {} if key == 'hybrid_metric_scores' else json.loads(path.read_text())
+        data = {} if key in P.METRIC_UNITS else json.loads(path.read_text())
         self.validate_result(path, name, step, key, data)
         return data
 
@@ -1205,6 +1219,10 @@ class PapersLedger(L_mod.Ledger):
         if status != 'ok' and self.experiment_skipped(unit_key):
             status, error = 'skipped', f'experiment skipped: {self.experiment_skipped(unit_key)}'
         u.update(status=status, ended=now(), rc=rc, error=error)
+        if unit_key == P.METRICS:
+            u.pop('metric_source', None)
+            if status == 'ok':
+                u['metric_source'] = d['metric_source']
         if self.worker_device and stage_name == 'reps' and seconds:
             self._previous_build_seconds = max(self._previous_build_seconds, float(seconds))
         if first or (stage_name == P.NOISE_REST_STEP and unit_key.startswith('n44__')):
@@ -1260,6 +1278,10 @@ class PapersLedger(L_mod.Ledger):
                     continue
                 for k, u in stage['units'].items():
                     if u['status'] in ('ok', 'skipped', 'running'):
+                        continue
+                    if k in P.METRIC_UNITS:
+                        # Only the worker records verified inputs after checking the
+                        # current searches, the comparison and the cleanup choices.
                         continue
                     if self.unit_exp(k) in P.PAPER3_FULL_GRID_NOISE or k.startswith('n44_'):
                         # Only a current worker can verify the noise settings and fold selection.

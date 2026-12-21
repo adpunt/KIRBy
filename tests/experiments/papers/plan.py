@@ -244,10 +244,14 @@ CLIFF_EXPERIMENTS = ('cliff_sets', 'definition_agreement', 'error_by_cliff_statu
                      'cliff_aware_cleanup')
 MOLECULEACE_CHECKS = ('build_moleculeace', 'moleculeace_agreement',
                       'moleculeace_cliff_model', 'cliff_classifier_sweep')
+METRICS = 'hybrid_metric_scores'
+RECOVERY = 'hybrid_metric_recovery'
+METRIC_UNITS = (METRICS, RECOVERY)
 COMPARISONS = {
     'opig_activity_cliff_qsar': ('chembl_qsar_d2', 'chembl_qsar_fxa', 'chembl_qsar_mpro'),
     'opig_moleculeace_cliff_check': (),
-    'hybrid_metric_scores': CHECKPOINT,
+    METRICS: CHECKPOINT,
+    RECOVERY: CHECKPOINT,
 }
 
 
@@ -258,10 +262,13 @@ def comparison_rows(names):
         if not datasets and not set(PAPER3_DATASETS).issubset(names):
             continue
         kind = 'opig' if exp.startswith('opig_') else 'cross'
+        after = [[ds, 'reps'] for ds in datasets]
+        if exp == RECOVERY:
+            after.append([f'cross:{METRICS}', 'paper3'])
         yield f'{kind}:{exp}', dict(
             kind=kind, dataset=exp, datasets=list(datasets), papers=[3],
             mem='small', priority=500 if kind == 'opig' else 600, claim=None,
-            stages=[OP._stage('paper3', [exp], after=[[ds, 'reps'] for ds in datasets])])
+            stages=[OP._stage('paper3', [exp], after=after)])
 
 
 def paper3_noise_kinds(exp, task_type):
@@ -714,7 +721,7 @@ def result_file(run_root, stage_name, ds, unit_key):
         return Path(run_root) / 'comparisons' / (unit_key + '.json')
     if unit_key in COMPARISONS:
         base = Path(run_root) / 'comparisons'
-        if unit_key == 'hybrid_metric_scores':
+        if unit_key in METRIC_UNITS:
             return base / unit_key / 'scores.jsonl'
         return base / f'{unit_key}.json'
     if unit_key in CLIFF_EXPERIMENTS:

@@ -239,6 +239,7 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
                  ','.join(str(h) for h in pt['hidden_sizes']),
                  '--output', str(out)], env, out)
     if stage_name in ('paper3', P.NOISE_REST_STEP):
+        from experiments.papers import cliff_settings, similarity_settings
         options = st.get('paper3') or {}
         env['KIRBY_PAPER3'] = '1'
         env['PYTHONPATH'] = os.pathsep.join(filter(None, (
@@ -247,18 +248,9 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
             env['KIRBY_NOISE_PROMOTE'] = unit_key
         if st.get('paper3_smoke'):
             env.update(KIRBY_PAPER3_SMOKE='1', KIRBY_NOISE_ONLY_FOLDS='0')
-        for key, var in [('cliff_settings', 'KIRBY_CLIFF_SETTINGS'),
-                         ('s05_selection', 'KIRBY_S05_SELECTION'),
-                         ('s05_options', 'KIRBY_S05_OPTIONS'),
-                         ('importance_exponent', 'KIRBY_IMPORTANCE_EXPONENT'),
-                         ('weight_convention', 'KIRBY_S10_WEIGHT_CONVENTION')]:
-            if key in ('importance_exponent', 'weight_convention') and unit_key != 's10':
-                continue
-            value = options.get(key)
-            if isinstance(value, dict):
-                value = value.get(ds)
-            if value is not None:
-                env[var] = ','.join(value) if isinstance(value, list) else str(value)
+        if unit_key.split('__', 1)[0] in cliff_settings.REQUIRED_SETTINGS:
+            env['KIRBY_CLIFF_SETTINGS'] = str(cliff_settings.path(options, ds))
+        env.update(similarity_settings.environment(options, ds, unit_key))
         if unit_key.startswith(('n44_cutoff_sweep__', 'n44_variant_cleanups__')):
             label, condition, _ = P.cleanup_requests(ds, st)[unit_key]
             if label == 'cutoff_sweep':
@@ -283,12 +275,16 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
             out = run_root / 'comparisons'
             if not verify_only:
                 out.mkdir(exist_ok=True, parents=True)
-            if unit_key == 'hybrid_metric_scores':
+            if unit_key in P.METRIC_UNITS:
                 argv = [py, '-u', str(HERE.parent / 'cliffs/hybrid_metric_scores.py'),
                         '--datasets', ','.join(row['datasets']),
                         '--n-folds', str(options['metric_folds']),
                         '--repetitions', str(options['metric_repetitions']),
                         '--output-dir', str(out / unit_key)]
+                if unit_key == P.METRICS:
+                    argv.append('--scores-only')
+                else:
+                    argv += ['--recovery-from', str(out / P.METRICS / 'scores.jsonl')]
                 if st.get('paper3_smoke'):
                     argv += ['--only-folds', '0']
             else:
@@ -353,6 +349,8 @@ def prepared_command(row_name, row, stage_name, unit_key, run_root, *, verify_on
         why = current.reduction_hold(reduction_request(current.settings(), row))
         if why:
             raise ValueError(why)
+    if unit_key == P.RECOVERY and not env.get(additional_search.REDUCED):
+        raise ValueError('Cleanup recovery needs the reduced searches for the comparison')
     for mode in (additional_search.REDUCED, additional_search.EXTRA):
         if not env.get(mode):
             continue
@@ -366,6 +364,12 @@ def prepared_command(row_name, row, stage_name, unit_key, run_root, *, verify_on
         request['records'] = {ds: reduced_record(ds, request, verify_only=verify_only)['id']
                               for ds in request['datasets']}
         env[mode] = json.dumps(request)
+        if unit_key == P.RECOVERY and mode == additional_search.REDUCED and not verify_only:
+            why = ledger.recovery_wait()
+            if why:
+                raise ValueError(why)
+            path = P.result_file(run_root, 'paper3', f'cross:{P.METRICS}', P.METRICS)
+            ledger.read_result(path, f'cross:{P.METRICS}', 'paper3', P.METRICS)
     return argv, env, directory
 
 

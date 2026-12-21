@@ -89,7 +89,7 @@ def mode(step, unit, task):
     if step in ('paper3', plan.NOISE_REST_STEP):
         if (unit.split('__', 1)[0] in plan.PAPER3_FULL_GRID_NOISE
                 or unit.startswith('n44_') or unit in plan.CLIFF_EXPERIMENTS
-                or unit == 'hybrid_metric_scores'):
+                or unit in plan.METRIC_UNITS):
             return REDUCED
         if task in MOLECULE_MEAN_SEARCH_DATASETS and unit in ('s02', 's05', 's08', 's10'):
             return REDUCED

@@ -1211,7 +1211,7 @@ def test_paper3_coverage_and_dispatch(env):
         argv, env_vars, out = command_for(name, row, 'paper3', key, L.root)
         assert Path(argv[2]).exists()
         assert env_vars['KIRBY_SEARCH_PRUNING'] == (
-            'none' if key == 'hybrid_metric_scores' else 'calibrated')
+            'none' if key in P.METRIC_UNITS else 'calibrated')
         assert out == L.root / 'comparisons'
         assert P.result_file(L.root, 'paper3', name, key).is_relative_to(out)
 
@@ -1329,12 +1329,13 @@ def test_comparison_refuses_incomplete_outputs(env, monkeypatch):
         hybrids = ['hybrid_bits', 'hybrid__distance1', 'hybrid__' + models[0],
                    *('hybrid_counts__' + m for m in models)]
         assert len(hybrids) == 5
+        singles = ['ecfp4', *('base__' + model for model in models)]
         output.with_name(ds + '__counts.json').write_text(json.dumps(
-            {'reduced_search_ids': ids, **{str(i): dict(hybrids=5, single=0) for i in range(5)}}))
+            {'reduced_search_ids': ids, **{str(i): dict(hybrids=5, single=len(singles)) for i in range(5)}}))
         for i in range(5):
             base = dict(dataset=ds, fold=i, hybrid='hybrid', coefficient='cosine', reduced_search_ids=ids,
-                        n_training_molecules=80, n_features=4, feature_kind='continuous',
-                        metrics_that_raised=None, provenance_single=False)
+                        n_molecules=100, n_training_molecules=80, n_features=4, feature_kind='continuous',
+                        comparison_inputs='a' * 64, metrics_that_raised=None, provenance_single=False)
             scores = [dict(base, noise_condition=None, noise_level=None, repetition=None,
                            knn_rho=.5, knn_neg_rmse=-1., modi=.5, patterson=-1.,
                            cliff_auroc=.7, n_cliffs=8, violation_neg=-.2, bedroc=.8,
@@ -1342,10 +1343,14 @@ def test_comparison_refuses_incomplete_outputs(env, monkeypatch):
             for condition in ('gaussian', 'outliers'):
                 full = condition == 'gaussian'
                 scores.append(dict(base, noise_condition=condition, noise_level=1., repetition=0,
+                                    comparison_inputs='a' * 64,
                                     noise_detect_auroc=float('nan') if full else .7,
                                     noise_detect_defined=not full, corrupted_molecules=80 if full else 4,
                                     noise_recovery=.2, noise_recovery_defined=True))
-            records.extend(dict(s, hybrid=h) for h in hybrids for s in scores)
+            records.extend(dict(s, hybrid=h, provenance_single=h in singles, provenance_space=h,
+                                gap_comparison='>=', provenance_budget_features=25,
+                                provenance_downstream_model='knn' if h == 'hybrid__distance1' else None)
+                           for h in hybrids + singles for s in scores)
     changed = [dict(s, hybrid='hybrid_similarity') if s['hybrid'] == 'hybrid_bits' else s
                for s in records]
     with L.locked():

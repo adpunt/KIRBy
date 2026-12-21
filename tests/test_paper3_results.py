@@ -178,12 +178,20 @@ def test_similarity_folds_and_errors(key):
         data['folds'] = [fold]
     if key == 's10':
         data = dict(dataset='synthetic', results=data)
-    validate('.', key, data)
-    with pytest.raises(ValueError, match='Incomplete'):
-        validate('.', key, data, smoke=False)
+    options = {}
+    if key in ('s05', 's10'):
+        from experiments.papers import similarity_settings
+        options = dict(s05_selection='training', importance_exponent=0.5, weight_convention='sum1')
+        data['paper3_settings'] = dict(similarity_settings.environment(options, 'synthetic', key),
+                                       KIRBY_PAPER3_SMOKE='1')
+        with pytest.raises(ValueError, match='changed settings'):
+            validate('.', key, dict(data, paper3_settings={}), **options)
+    validate('.', key, data, **options)
+    with pytest.raises(ValueError, match='Incomplete|KIRBY_PAPER3_SMOKE'):
+        validate('.', key, data, smoke=False, **options)
     fold['selection_error'] = 'failed'
     with pytest.raises(ValueError, match='Failed'):
-        validate('.', key, data)
+        validate('.', key, data, **options)
 
 
 def test_similarity_summary():

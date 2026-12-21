@@ -38,6 +38,8 @@ def _paper3(current):
     models = [k for k in sorted(tasks) if plan.model_hold(k)]
     if models:
         yield 'Paper 3 model checks required | ' + ', '.join(models)
+    from experiments.papers import paper3_settings
+    yield from paper3_settings.report(current.settings(False), sorted(tasks))
     reasons = Counter()
     for name, row in rows.items():
         if name not in tasks and row.get('dataset') not in plan.COMPARISONS:
@@ -94,7 +96,14 @@ def preview(root, names=None):
     current = ledger.PapersLedger(root)
     current.load()
     current.settings()
-    future, additions = project(current, names)
+    try:
+        future, additions = project(current, names)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        from experiments.papers import paper3_settings
+        report = paper3_settings.report(current.settings(False), current.state['rows'])
+        if report:
+            raise ValueError('\n'.join([*report, f'Cannot preview extension. {exc}'])) from exc
+        raise
     before, after = _units(current.state), _units(future.state)
     old, new = _counts(before), _counts(after)
     added = _counts(after.keys() - before.keys())

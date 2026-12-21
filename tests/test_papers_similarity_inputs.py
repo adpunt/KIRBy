@@ -13,7 +13,7 @@ from experiments.papers import paper3_results as check
 
 TASK = 'logd'
 IDENTITY = 'a' * 64
-SETTINGS = dict(n_outer_folds=5, paper3_smoke=True)
+SETTINGS = dict(n_outer_folds=5, paper3_smoke=True, paper3=dict(s05_selection='training'))
 
 
 @pytest.fixture
@@ -26,6 +26,7 @@ def results(tmp_path):
         if experiment.startswith('s02'):
             result['folds'] = [dict(fold=0, comparisons=['example'])]
         elif experiment.startswith('s05'):
+            result['paper3_settings'] = dict(KIRBY_S05_SELECTION='training', KIRBY_PAPER3_SMOKE='1')
             result['per_fold'] = {'0': dict(fold=0, arms={'example': {}})}
         else:
             result.update(folds=[dict(fold=0, prediction={'example': {}})],
@@ -45,6 +46,12 @@ def test_summary_requires_unchanged_input_files_and_search_identity(results):
         check.validate_result(path, TASK, 's09', record, SETTINGS, reduced_search_ids={TASK: IDENTITY})
 
     verify(summary)
+    changed = dict(SETTINGS, paper3=dict(s05_selection='equal',
+                                        s05_options=['distance_hybrid', 'similarity_hybrid']))
+    with pytest.raises(ValueError, match='KIRBY_S05_SELECTION'):
+        check.validate_result(path, TASK, 's09', summary, changed, reduced_search_ids={TASK: IDENTITY})
+    with pytest.raises(ValueError, match='KIRBY_S05_SELECTION'):
+        check.similarity_inputs(results, TASK, changed, IDENTITY)
     with pytest.raises(ValueError, match='no longer matches'):
         verify(dict(summary, reduced_search_id='b' * 64))
     input_path = results / check._SUMMARY_INPUTS[1] / f'{TASK}.json'
