@@ -458,6 +458,9 @@ class PapersLedger(L_mod.Ledger):
             unit = stage and stage['units'].get(unit_key)
             if not unit or not self.unit_runnable(unit):
                 return False
+            # Listing the other units can consume time inside the lock.
+            if not self.fits_wall(stage_name, unit_key, row=self.row(name)):
+                return False
         return super().start_unit(name, stage_name, unit_key, job, host, log)
 
     def set_remaining_wall(self, seconds):
@@ -496,7 +499,13 @@ class PapersLedger(L_mod.Ledger):
         """Use the worker's timing rule without starting a known overrun."""
         if self._wall_end is None:
             return True
-        return self.required_wall(row, step, unit) < self._wall_end - time.monotonic()
+        required = self.required_wall(row, step, unit)
+        if self.worker_device and not required:
+            # Without a matching duration, at least leave the existing allowance
+            # for setup and verification. Never borrow a different task's timing.
+            from experiments.papers.worker_queue import SETUP_SECONDS
+            required = SETUP_SECONDS
+        return required < self._wall_end - time.monotonic()
 
     def reset_unit(self, name, unit_key, stage_name=None):
         matches = [s for s in self.row(name)['stages'] if unit_key in s['units']

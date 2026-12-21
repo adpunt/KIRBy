@@ -480,12 +480,14 @@ def papers_run(n, selected=None):
         requirements, running = papers_available(root)
     except (ImportError, OSError, ValueError, AttributeError, TypeError, KeyError) as exc:
         sys.exit(f'Cannot check {selected or "CURRENT_PAPERS"}. {exc}. Nothing submitted.')
-    if running:
+    if n is not None and running:
         print(f'Excluded {running} units marked running. Use ledger.py audit --jobs to '
               'distinguish active jobs from stale claims.')
     count = len(requirements)
     if not count:
         sys.exit(f'No eligible Papers work for {MEM} jobs. Nothing submitted.')
+    if n is None:
+        return root, requirements
     print(f'Papers run {root} has {count} eligible units for {MEM} jobs before wall checks.')
     if n > count:
         print(f'Warning: {n} jobs requested for {count} eligible units. Request unchanged.', file=sys.stderr)
@@ -586,6 +588,29 @@ def cmd_smoke(a):
         'python3', 'tests/experiments/papers/ledger.py', '--run', str(root), 'audit', '--verify']))
 
 
+def _smoke_requirements(smoke, timeout):
+    """Recheck the isolated plan and only count unclaimed work."""
+    pointer = REPO / 'tests/results/CURRENT_PAPERS'
+    if pointer.exists():
+        current = pointer.read_text().strip()
+        if current and (REPO / Path(current).expanduser()).resolve() == smoke:
+            sys.exit('CURRENT_PAPERS names the live run. Use a separate Paper 3 smoke run.')
+    try:
+        from experiments.papers.ledger import check_paper3_smoke
+        current = check_paper3_smoke(smoke)
+        current.unit_timeout = timeout
+        requirements = [current.required_wall(row, step['name'], key)
+                        for row in current.state['rows'].values()
+                        if row.get('claim') is None
+                        for step in row['stages'] if not current.step_hold(row, step)
+                        for key in current.runnable_units(row, step, mem_gb=MEM_MB // 1024)]
+        if not requirements:
+            raise ValueError(f'No eligible Paper 3 smoke work for {MEM} jobs')
+        return requirements
+    except (OSError, KeyError, ValueError, AttributeError, TypeError, ImportError) as exc:
+        sys.exit(f'Cannot verify Paper 3 smoke run. {exc}. Nothing submitted.')
+
+
 def cmd_submit(a):
     if getattr(a, 'step', None) == 'reps':
         if __package__:
@@ -594,78 +619,62 @@ def cmd_submit(a):
             import papers_views
         return papers_views.submit(a, sys.modules[__name__])
     smoke = getattr(a, 'paper3_smoke', None)
-    if not a.papers_only:
-        return _submit_batch(a, smoke, None, [])
+    if not a.papers_only and not smoke:
+        return _submit_batch(a, None, [])
     from contextlib import nullcontext
     sys.path.insert(0, str(REPO / 'tests'))
     from experiments.papers import resources, worker_queue
 
-    # Read named reservations and waiting workers under the same lock used
-    # by named submissions. Running workers never acquire this lock.
+    # Named and general submissions share a lock. Running workers do not.
     try:
-        papers = _papers_root(a.run)
+        if smoke:
+            papers = Path(smoke).resolve()
+            # Verify the destination before opening even the submission lock.
+            requirements = _smoke_requirements(papers, a.timeout)
+        else:
+            papers = _papers_root(a.run)
         lock = nullcontext(True) if a.dry_run else resources.worker_submissions(papers)
         with lock as acquired:
             if not acquired:
                 sys.exit('Another batch is being submitted for this run. Nothing submitted.')
-            papers, requirements = papers_run(a.n, papers)
+            if not smoke:
+                papers, requirements = papers_run(a.n, papers)
             workers = worker_queue.pending(papers, my_jobs(strict=True))
-            available = worker_queue.remaining(requirements, workers, a.n)
-            return _submit_batch(a, smoke, papers, available, workers=workers,
-                                 longest=max(requirements))
+            available = (worker_queue.unmatched(requirements, workers) if smoke
+                         else worker_queue.remaining(requirements, workers, a.n))
+            if smoke and a.n > len(available):
+                sys.exit(f'{len(available)} eligible Paper 3 checks after waiting workers. '
+                         f'{a.n} jobs requested. Nothing submitted.')
+            return _submit_batch(a, papers, available, workers=workers, longest=max(requirements))
     except (OSError, ValueError) as exc:
         sys.exit(f'Cannot confirm the Papers batch. Check the queue before retrying. {exc}')
 
 
-def _submit_batch(a, smoke, papers, requirements, *, workers=None, longest=0):
-    if smoke:
-        smoke = Path(smoke).resolve()
-        pointer = REPO / 'tests/results/CURRENT_PAPERS'
-        if pointer.exists():
-            current = pointer.read_text().strip()
-            if current and (REPO / Path(current).expanduser()).resolve() == smoke:
-                sys.exit('CURRENT_PAPERS names the live run. Use a separate Paper 3 smoke run.')
-        sys.path.insert(0, str(REPO / 'tests'))
-        try:
-            from experiments.papers.ledger import check_paper3_smoke
-            current = check_paper3_smoke(smoke)
-            current.unit_timeout = a.timeout
-            requirements = [current.required_wall(row, step['name'], key)
-                            for row in current.state['rows'].values()
-                            if row.get('claim') is None
-                            for step in row['stages'] if not current.step_hold(row, step)
-                            for key in current.runnable_units(row, step, mem_gb=MEM_MB // 1024)]
-            if not requirements:
-                raise ValueError(f'No eligible Paper 3 smoke work for {MEM} jobs')
-        except (OSError, KeyError, ValueError, AttributeError, TypeError, ImportError) as exc:
-            sys.exit(f'Cannot verify Paper 3 smoke run. {exc}. Nothing submitted.')
+def _submit_batch(a, papers, requirements, *, workers=None, longest=0):
+    smoke = getattr(a, 'paper3_smoke', None)
     options = (probe(wall=FULL_WALL, partitions=('medium', 'long'), clusters=('arc',))
                if a.long else probe(clusters=('arc',)))
-    if papers or smoke:
+    if papers:
         from experiments.papers import worker_queue
 
         shortest = min(requirements, default=longest)
         options = [o for o in options if worker_queue.usable_seconds(wall_seconds(o['wall'])) > shortest]
-        if not options and papers:
+        if not options:
             sys.exit('No requested wall can fit an eligible Papers unit. Nothing submitted.')
     chosen = choose(options)
     if not chosen:
         sys.exit('No verified ARC start time. Nothing submitted.')
-    log_dir = smoke / 'logs' if smoke else REPO / 'logs/ledger_workers'
+    log_dir = REPO / 'logs/ledger_workers'
     if papers:
         # Explicit requests for future jobs still use the longest known
         # requirement, even if waiting jobs cover all long units.
         requested = requirements + [longest] * max(0, a.n - len(requirements))
         batches = papers_batches(a.n, requested, options, chosen)
-    else:
-        batches = [(chosen[c], n) for c, n in split(a.n, list(chosen)).items() if n]
-    if papers or smoke:
         # Match ledgers_worker.sh's clean environment, including the worker's run in its log.
         env = {k: v for k, v in os.environ.items() if not k.startswith(('KIRBY_', 'KW_'))}
-        env.update(KIRBY_REPO=str(REPO), KIRBY_PAPERS_RUN=str(papers or smoke))
-    if papers:
+        env.update(KIRBY_REPO=str(REPO), KIRBY_PAPERS_RUN=str(papers))
         env['KW_SLEEP'] = '0'
-        log_dir = REPO / 'logs/papers_workers'
+        log_dir = papers / 'logs' if smoke else REPO / 'logs/papers_workers'
         # Verify delayed eligibility before launching the first job.
         last = -1
         for o, n in batches:
@@ -676,8 +685,16 @@ def _submit_batch(a, smoke, papers, requirements, *, workers=None, longest=0):
                 rc, said = run(probe_cmd + [f'--begin=now+{last * 10}seconds', '--wrap=hostname'])
                 if rc or not START_RE.search(said):
                     sys.exit(f'Cannot verify delayed starts on {cluster}. Nothing submitted. {said}')
+        # A worker can take the last fold while Slurm estimates the starts,
+        # even when the waiting list stays unchanged. Recheck the same run.
+        latest = (_smoke_requirements(papers, a.timeout) if smoke
+                  else papers_run(None, papers)[1])
         if worker_queue.pending(papers, my_jobs(strict=True)) != workers:
             sys.exit('Waiting workers changed during the start checks. Check the queue again. Nothing submitted.')
+        walls = [wall_seconds(o['wall']) for o, n in batches for _ in range(n)]
+        requirements = worker_queue.recheck(requirements, latest, workers, walls)
+    else:
+        batches = [(chosen[c], n) for c, n in split(a.n, list(chosen)).items() if n]
     if not a.dry_run:
         log_dir.mkdir(parents=True, exist_ok=True)
     stagger = 0
@@ -707,20 +724,18 @@ def _submit_batch(a, smoke, papers, requirements, *, workers=None, longest=0):
                 cmd.extend([f'--job-name={name}', f'--output={log_dir}/kp_{cluster}_%j.out',
                             '--export=ALL,KW_SLEEP=0', str(REPO / 'tests/slurm_scripts/papers_worker.sh'),
                             '--run', str(papers)])
-            elif smoke:
-                cmd[-1:] = [str(REPO / 'tests/slurm_scripts/papers_worker.sh'),
-                            '--run', str(smoke), '--require-paper3-smoke', '--no-sync',
-                            '--unit-timeout', str(a.timeout)]
+                if smoke:
+                    cmd.extend(['--require-paper3-smoke', '--no-sync', '--unit-timeout', str(a.timeout)])
             stagger += 10
             if a.dry_run:
                 print(' '.join(cmd))
                 continue
-            rc, said = submit_worker(cmd, env=env if papers or smoke else None,
+            rc, said = submit_worker(cmd, env=env if papers else None,
                                      label='kp' if papers else 'kl', confirmed=confirmed)
             failures += int(rc != 0)
             confirmed += int(rc == 0)
             print(f'submitted {said}' if rc == 0 else f"FAILED: {' '.join(cmd)}\n  {said}", flush=True)
-    print_closed(papers or smoke)
+    print_closed(papers)
     if failures:
         sys.exit(f'Slurm rejected {failures} of {a.n} submissions.')
 

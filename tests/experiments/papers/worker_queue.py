@@ -59,3 +59,17 @@ def remaining(requirements, workers, n):
         print(f'Warning: {n} more jobs requested for {len(remaining)} units after the waiting workers. '
               'Request unchanged.', file=sys.stderr)
     return remaining
+
+
+def recheck(available, latest, waiting, walls):
+    """Do the proposed jobs still fit after running workers have advanced?"""
+    free = unmatched(latest, waiting)
+    count = len(walls)
+    if not latest or len(free) < min(count, len(available)):
+        raise ValueError('Fewer eligible units after checking start times. Nothing submitted.')
+    # Only an explicit request beyond the initial work may include future jobs.
+    # Check even those walls against the current longest unit.
+    needed = free[:count] + [max(latest)] * max(0, count - len(free))
+    if any(seconds >= usable_seconds(wall) for seconds, wall in zip(needed, sorted(walls))):
+        raise ValueError('The proposed walls no longer fit the eligible units. Nothing submitted.')
+    return free

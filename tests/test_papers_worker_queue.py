@@ -1,5 +1,6 @@
 """Waiting workers use different units when estimating a second batch."""
 from datetime import datetime, timedelta
+import json
 from pathlib import Path
 import sys
 
@@ -136,6 +137,117 @@ def test_waiting_list_changes_during_probe(batch, monkeypatch):
     with pytest.raises(SystemExit, match='Waiting workers changed'):
         run(1)
     assert not sent
+
+
+@pytest.mark.parametrize('initial,latest,request_n,reason', [
+    ([0], [], 1, 'Fewer eligible'),
+    ([0, 0], [0], 2, 'Fewer eligible'),
+    ([0], [42840], 1, 'walls no longer fit'),
+    ([0, 0, 0], [0, 56160, 56160], 2, 'walls no longer fit'),
+])
+def test_claim_or_measured_wall_changed_during_probes(
+        batch, monkeypatch, initial, latest, request_n, reason):
+    root, run, jobs, sent = batch
+    jobs.append(waiting(root, state='R'))
+    reads = iter((initial, latest))
+    monkeypatch.setattr(queue, 'papers_run', lambda n, path: (path, next(reads)))
+    with pytest.raises(SystemExit, match=reason):
+        run(request_n)
+    assert not sent
+
+
+def test_another_worker_taking_a_fold_does_not_block_a_batch_that_still_fits(batch, monkeypatch):
+    root, run, jobs, sent = batch
+    jobs.append(waiting(root, state='R'))
+    reads = iter(([0, 0, 56160], [0, 56160]))
+    monkeypatch.setattr(queue, 'papers_run', lambda n, path: (path, next(reads)))
+    run(1)
+    assert sent == ['11:59:00']
+    assert next(reads, None) is None
+
+
+def test_recheck_uses_longest_even_when_a_waiting_worker_covers_the_only_unit():
+    waiting = {'1': 172740}
+    assert worker_queue.recheck([], [200], waiting, [43140]) == []
+    with pytest.raises(ValueError, match='walls no longer fit'):
+        worker_queue.recheck([], [56160], waiting, [43140])
+
+
+def test_smoke_checks_share_waiting_list_and_cannot_reserve_future_work(batch, monkeypatch):
+    root, _, jobs, sent = batch
+    monkeypatch.setattr(queue, '_smoke_requirements', lambda *a: [120])
+
+    def submit(n):
+        queue.main(['submit', str(n), '--paper3-smoke', str(root), '--timeout', '120'])
+
+    with pytest.raises(SystemExit, match='1 eligible Paper 3'):
+        submit(2)
+    assert not sent
+    submit(1)
+    assert sent == ['11:59:00']
+    with pytest.raises(SystemExit, match='0 eligible Paper 3'):
+        submit(1)
+    assert sent == ['11:59:00']
+
+
+def test_smoke_rechecks_the_plan_when_a_worker_takes_the_last_unit(batch, monkeypatch):
+    root, _, jobs, sent = batch
+    readings = iter(([120], []))
+    monkeypatch.setattr(queue, '_smoke_requirements', lambda *a: next(readings))
+    with pytest.raises(SystemExit, match='Fewer eligible'):
+        queue.main(['submit', '1', '--paper3-smoke', str(root), '--timeout', '120'])
+    assert not sent
+
+
+@pytest.mark.parametrize('device', ['cpu', 'gpu'])
+def test_no_untimed_unit_at_the_end_of_a_wall(tmp_path, monkeypatch, device):
+    current = ledger.PapersLedger(tmp_path)
+    current.worker_device = device
+    step, key = ('reps', 'reps') if device == 'gpu' else ('search_pruned', 'search_f0')
+    unit = dict(status='pending', attempts=0, seconds=None)
+    row = dict(stages=[dict(name=step, units={key: unit})])
+    monkeypatch.setattr(current, 'row', lambda _: row)
+    now = [0.]
+    monkeypatch.setattr(ledger.time, 'monotonic', lambda: now[0])
+    current.set_remaining_wall(worker_queue.SETUP_SECONDS + 1)
+    assert current.required_wall(row, step, key) == 0
+    assert current.fits_wall(step, key, row=row)
+    now[0] = 1.
+    assert not current.fits_wall(step, key, row=row)
+    now[0] = worker_queue.SETUP_SECONDS
+    current.set_remaining_wall(None)
+    assert not current.start_unit('logd', step, key, 'arc:1', 'test')
+    assert unit['attempts'] == 0 and unit['status'] == 'pending'
+
+
+@pytest.mark.parametrize('change,reason', [
+    ('claim', 'No eligible Papers work'),
+    ('duration', 'walls no longer fit'),
+    ('closed', 'No eligible Papers work'),
+])
+def test_real_eligibility_after_the_final_simulated_start_check(tmp_path, change, reason):
+    from test_queue_ledgers import FAKE_SBATCH, fake, papers_fixture
+
+    root = papers_fixture(tmp_path, {'search_pruned': True})
+    target = root / ('RUN_SETTINGS.json' if change == 'closed' else 'ledger.json')
+    revised = json.loads(target.read_text())
+    if change == 'closed':
+        revised['open']['search_pruned'] = False
+    else:
+        steps = {s['name']: s['units'] for s in revised['rows']['logd']['stages']}
+        if change == 'duration':
+            steps['search_pruned']['search_f1'].update(status='ok', seconds=11 * 3600)
+        else:
+            for fold in (0, 2):
+                steps['search_pruned'][f'search_f{fold}'].update(status='running', attempts=2)
+    (tmp_path / 'revised.json').write_text(json.dumps(revised))
+    fake_scheduler = FAKE_SBATCH.replace(
+        '*--test-only*)', '*--test-only*)\n    if [[ "$*" == *--begin=* ]]; then '
+        f'cp revised.json tests/results/live/{target.name}; fi')
+    out, calls = fake(tmp_path, 'submit', '2', '--papers-only', sbatch=fake_scheduler, expect=1)
+    assert reason in out and any('--begin=' in line for line in calls)
+    assert all('--test-only' in line for line in calls)
+    assert json.loads(target.read_text()) == revised
 
 
 def test_overlapping_submissions_do_not_hold_up_view_claims(batch):

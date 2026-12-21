@@ -259,7 +259,7 @@ def test_generic_batch_stops_on_the_first_unknown_job(tmp_path, monkeypatch, cap
 
     attempts = []
     monkeypatch.setattr(queue, 'REPO', tmp_path)
-    monkeypatch.setattr(queue, 'papers_run', lambda n, path: (path, [0] * n))
+    monkeypatch.setattr(queue, 'papers_available', lambda path: ([0, 0, 0], 0))
     monkeypatch.setattr(queue, 'my_jobs', lambda **kwargs: [])
     (tmp_path / 'new').mkdir()
     monkeypatch.setattr(queue, 'probe', lambda **kwargs: [

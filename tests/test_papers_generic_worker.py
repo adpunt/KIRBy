@@ -308,8 +308,26 @@ def test_failed_build_time_still_matters_near_the_wall(allocation, monkeypatch):
 
 
 def test_missing_wall_query_preserves_the_previous_deadline(allocation, monkeypatch):
+    from types import SimpleNamespace
+
     current, args, calls, _ = allocation('logd', 'caco2')
-    monkeypatch.setattr(worker.exp_worker, 'remaining_wall_s', lambda: None if calls else 120)
+    # A 100-second build and 200 seconds of other work leave exactly
+    # the 120-second requirement when the next wall query fails.
+    monkeypatch.setattr(ledger, 'time', SimpleNamespace(monotonic=lambda: 300 if calls else 0))
+    monkeypatch.setattr(worker.exp_worker, 'remaining_wall_s', lambda: None if calls else 420)
     assert worker.main(args) == 0
     assert calls == [('logd', 'reps', 'reps')]
     assert _unit(current, 'caco2')['attempts'] == 0
+
+
+def test_untimed_build_cannot_use_an_attempt_inside_setup_allowance(allocation, monkeypatch):
+    from experiments.papers.worker_queue import SETUP_SECONDS
+
+    current, args, calls, _ = allocation('logd')
+    monkeypatch.setattr(worker.exp_worker, 'remaining_wall_s', lambda: SETUP_SECONDS)
+    assert worker.main(args) == 0
+    assert calls == [] and _unit(current, 'logd')['attempts'] == 0
+    monkeypatch.setattr(worker.exp_worker, 'remaining_wall_s', lambda: 3600)
+    assert worker.main(args) == 0
+    assert calls == [('logd', 'reps', 'reps')]
+    assert _unit(current, 'logd')['attempts'] == 1

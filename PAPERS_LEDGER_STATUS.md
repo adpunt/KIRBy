@@ -9,6 +9,26 @@ The classifier report found 0 saved folds and no scores in the documented locati
 The default LogD log was absent from the submission folder.
 Production waits for the server checks.
 
+### Queue checks on 21 December
+
+Use [queue_ledgers.py](tests/slurm_scripts/queue_ledgers.py) for the Papers batches.
+The submission command now checks eligible units and waiting workers again after Slurm estimates start times.
+A running worker can claim the last fold while Slurm calculates the estimates.
+The command stops if the proposed jobs would exceed the requested number of future jobs or the proposed walls no longer fit.
+The production command still accepts an explicit request for future jobs.
+Isolated Paper 3 checks count only work available now.
+The November run and all queue priorities remain unchanged.
+
+For a unit without a matching timing, the [worker](tests/experiments/papers/ledger.py) leaves the existing 300-second allowance for setup and verification.
+The allowance gives no estimate of the time needed to finish the unit.
+The worker checks the remaining wall again before spending an attempt.
+Measured times still use the same prediction task, step and model with the existing 20% allowance.
+
+All 109 local checks of the worker and submission commands passed in 28.30 seconds.
+The simulated queue covered new claims, longer fold times and a step closing during the last start check.
+The failed submission checks used simulated Slurm replies.
+No job was submitted.
+
 ### Paper 3 comparison and recovery on 21 December
 
 The [noise plan](PAPER_3_NOISE_EXPERIMENTS.md) separates the similarity measurements from the later cleanup comparison.
