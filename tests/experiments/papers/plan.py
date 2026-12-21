@@ -57,7 +57,6 @@ A prediction task waits for its registered models in tests/experiments/decided_g
 The check runs at every claim. To include newly finalized prediction tasks,
 use ledger.py extend --all once their loaders and representations are registered.
 """
-import hashlib
 import json
 import math
 import os
@@ -529,7 +528,10 @@ def _cleanup_variants(ds, path):
 
 
 def cleanup_selections(ds, settings):
-    """Key each selection by the same JSON content as n44.sweep_output."""
+    """Use the same selection and active cliff definitions as n44.sweep_output."""
+    from experiments.cliffs.required import n44_needs_definitions, n44_request_id
+    from experiments.papers import cliff_settings
+
     opts = settings.get('paper3') or {}
     cutoff = cleanup_cutoff(ds, settings)
     requests = {}
@@ -540,8 +542,10 @@ def cleanup_selections(ds, settings):
         requests['variant_cleanups'] = (None, spec, conditions)
     planned = {}
     for label, (cut, variants, conditions) in requests.items():
-        packed = json.dumps([cut, variants], sort_keys=True)
-        digest = hashlib.sha256(packed.encode()).hexdigest()
+        if not conditions:
+            continue
+        stored = cliff_settings.read(opts, ds) if n44_needs_definitions(variants) else None
+        digest = n44_request_id(cut, variants, stored)
         for condition in conditions:
             key = f'n44_{label}__{condition}__{digest}'
             planned[key] = (label, condition, digest, cut, variants)

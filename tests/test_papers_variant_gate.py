@@ -73,6 +73,47 @@ def test_later_variant_requires_current_first_and_later_standard_scores(selected
     assert 'fold 0' in current.unit_hold_reason(row, step, key, **options)
 
 
+@pytest.mark.parametrize('step', ['paper3', P.NOISE_REST_STEP])
+def test_cliff_selection_applies_to_each_task_before_claim_and_dispatch(selected, step):
+    from pathlib import Path
+    current, key = selected
+    options = current.settings()['paper3']
+    path = Path(options['cliff_settings'])
+    other = path.with_name('other.json')
+    other.write_bytes(path.read_bytes())
+    set_field(current, paper3=dict(options, cliff_settings={'logd': str(path), 'qm9': str(other)}))
+    row = current.row('logd')
+    other.write_text('{}')
+    args = ('logd', row, step, key, current.root)
+    assert worker.command_for(*args)[1]['KIRBY_N44_REQUEST_ID'] == key.rsplit('__', 1)[1]
+    stored = json.loads(path.read_text())
+    path.write_text(json.dumps(dict(stored, held_out_cliff_rule='unused')))
+    assert key in P.cleanup_requests('logd', current.settings())
+    path.write_text(json.dumps(dict(stored, coefficients=['tanimoto'])))
+    assert key not in P.cleanup_requests('logd', current.settings())
+    hold = current.unit_hold_reason(row, stage(current, 'logd', step), key, clean_checked=True)
+    assert 'extend --all' in hold
+    with pytest.raises(ValueError, match='extend --all'):
+        worker.command_for(*args)
+
+
+def test_only_n25_existing_does_not_depend_on_current_cliff_settings(selected, monkeypatch):
+    from pathlib import Path
+    from experiments.papers import cliff_settings
+    current, previous = selected
+    options = current.settings()['paper3']
+    path = Path(options['variant_cleanups'])
+    path.write_text(json.dumps(dict(json.loads(path.read_text()), cliff_definitions=['n25_existing'])))
+    Path(options['cliff_settings']).unlink()
+    key, = P.cleanup_requests('logd', current.settings())
+    assert key != previous
+    assert not cliff_settings.issues(options, 'logd', key)
+    monkeypatch.setenv('KIRBY_N44_REQUEST_ID', 'inherited')
+    _, variables, _ = worker.command_for('logd', current.row('logd'), 'paper3', key, current.root)
+    assert 'KIRBY_N44_REQUEST_ID' not in variables and 'KIRBY_CLIFF_SETTINGS' not in variables
+    assert variables['KIRBY_N44_SECOND_RUN'] == str(path)
+
+
 def test_later_standard_finish_records_and_invalidates_search(selected, monkeypatch):
     current, _ = selected
     key, step = 'n44__gaussian', P.NOISE_REST_STEP
@@ -95,14 +136,17 @@ def test_later_standard_finish_records_and_invalidates_search(selected, monkeypa
 def test_worker_checks_variant_output_before_taking_the_ledger_lock(selected, monkeypatch, step, folds):
     current, key = selected
     monkeypatch.setenv('KIRBY_NOISE_ONLY_FOLDS', '3')
+    monkeypatch.setenv('KIRBY_N44_REQUEST_ID', 'inherited')
     monkeypatch.setenv('KIRBY_SIMILARITY_SETTINGS', 'old')
     monkeypatch.setenv('KIRBY_NOISE_PROMOTE', 'n45')
     _, variables, _ = worker.command_for('logd', current.row('logd'), step, key, current.root)
     assert variables['KIRBY_NOISE_ONLY_FOLDS'] == folds
+    assert variables['KIRBY_N44_REQUEST_ID'] == key.rsplit('__', 1)[1]
+    assert variables['KIRBY_CLIFF_SETTINGS'] == current.settings()['paper3']['cliff_settings']
     assert variables['KIRBY_NOISE_PROMOTE'] == 'n44'
     assert 'KIRBY_SIMILARITY_SETTINGS' not in variables
     _, variables, _ = worker.command_for('logd', current.row('logd'), 'paper3', 's01', current.root)
-    assert not {'KIRBY_NOISE_ONLY_FOLDS', 'KIRBY_NOISE_PROMOTE',
+    assert not {'KIRBY_NOISE_ONLY_FOLDS', 'KIRBY_NOISE_PROMOTE', 'KIRBY_N44_REQUEST_ID',
                 'KIRBY_SIMILARITY_SETTINGS'}.intersection(variables)
     called = []
     def check(self, *args):

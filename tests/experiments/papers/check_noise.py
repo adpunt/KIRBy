@@ -187,6 +187,7 @@ def _check_variant_folds(saved, summary, spec, passes):
         key = record.get('ckpt_key')
         if (isinstance(fp, dict) and fp.get('second_run') == spec and fp.get('cutoff') is None
                 and fp.get('input') == summary['input_fingerprint']
+                and fp.get('n44_request_id') == summary.get('n44_request_id')
                 and fp.get('layout') == summary['result_layout']
                 and all(fp.get(k) == summary.get(k) for k in ('models', 'model_inputs', 'levels', 'n_folds'))
                 and fp.get('condition') == summary['noise_condition']
@@ -360,13 +361,16 @@ def validate_result(path, dataset, unit_key, expected_folds, summary, *, options
     path = Path(path)
     exp, _, condition = unit_key.partition('__')
     folds = list(expected_folds)
-    cutoff = spec = None
+    cutoff = spec = request_id = None
     if exp in ('n44_cutoff_sweep', 'n44_variant_cleanups'):
+        from experiments.cliffs.required import n44_needs_definitions
         from experiments.papers.plan import cleanup_selections
         selected = cleanup_selections(dataset, {'paper3': options}).get(unit_key)
         if not selected:
             raise ValueError(f'{path}: missing or stale cleanup request')
         label, condition, digest, cutoff, spec = selected
+        if n44_needs_definitions(spec):
+            request_id = digest
         exp = 'n44'
         if (path.parent.parent.name != digest or path.parent.parent.parent.name != label
                 or summary.get('skipped') or cutoff and folds != [cutoff['fold']]):
@@ -386,11 +390,16 @@ def validate_result(path, dataset, unit_key, expected_folds, summary, *, options
     require(not summary.get('skipped') and summary.get('result_status') == 'ok',
             'missing measurements')
     fp = summary.get('input_fingerprint') or {}
+    if exp == 'n44':
+        require(summary.get('n44_request_id') == fp.get('n44_request_id') == request_id,
+                'missing or changed n44 request ID')
     if reduced_search_ids is not None:
         from experiments.noise.noise_identity import check_ids, hybrid_roles
         require(set(reduced_search_ids) == {dataset} and fp.get('reduced_search_ids') == reduced_search_ids,
                 'missing or changed reduced search settings')
         inputs = dict(only_folds=folds, noise_hybrid_roles=hybrid_roles(dataset, options))
+        if request_id is not None:
+            inputs['n44_request_id'] = request_id
         from experiments.papers.additional_search import importance_identity
         inputs.update(importance_identity(dataset))
         for name, value in inputs.items():

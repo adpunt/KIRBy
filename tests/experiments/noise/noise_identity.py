@@ -82,10 +82,13 @@ def worker_inputs():
         return {}
     roles = os.environ.get('KIRBY_NOISE_HYBRID_ROLES')
     raw = os.environ.get('KIRBY_NOISE_ONLY_FOLDS')
-    if not roles and not raw:
+    request_id = os.environ.get('KIRBY_N44_REQUEST_ID')
+    if not roles and not raw and not request_id:
         return {}
     from experiments.papers.additional_search import worker_importance
     inputs = worker_importance()
+    if request_id:
+        inputs['n44_request_id'] = request_id
     if roles:
         inputs['noise_hybrid_roles'] = json.loads(roles)
     if raw:
@@ -142,15 +145,18 @@ def reuse_problem(path, experiment, dataset, condition, summary, ids):
     exp = experiment.split('_', 1)[0]
     if not ids or exp not in ('n43', 'n44', 'n45', 'n46', 'n47'):
         return None
-    if exp == 'n44' and (summary.get('cutoff_sweep') is not None
-                         or summary.get('cliff_definitions_named') is not None):
-        # A separate request with its own output directory and evidence checks.
+    if exp == 'n44' and os.environ.get('KIRBY_N44_CUTOFF_SWEEP'):
+        # The cutoff sweep has separate settings and evidence checks.
         return None
     from experiments.papers.check_noise import validate_result
     key = f'{exp}__{condition}' if condition else exp
     inputs = worker_inputs()
     options = {'hybrid_roles': inputs.get('noise_hybrid_roles')}
     try:
+        if exp == 'n44' and os.environ.get('KIRBY_N44_SECOND_RUN'):
+            options.update(variant_cleanups=os.environ['KIRBY_N44_SECOND_RUN'],
+                           cliff_settings=os.environ.get('KIRBY_CLIFF_SETTINGS'))
+            key = f'n44_variant_cleanups__{condition}__{Path(path).parent.parent.name}'
         validate_result(Path(path), dataset, key, inputs['only_folds'], summary,
                         options=options, reduced_search_ids=ids)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:

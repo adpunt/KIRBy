@@ -136,7 +136,7 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
                      'KIRBY_PAPER3', 'KIRBY_PAPER3_SMOKE', 'KIRBY_CLIFF_SETTINGS',
                      'KIRBY_S05_SELECTION', 'KIRBY_S05_OPTIONS', 'KIRBY_IMPORTANCE_EXPONENT',
                      'KIRBY_S10_WEIGHT_CONVENTION', 'KIRBY_N44_SECOND_RUN',
-                     'KIRBY_N44_CUTOFF_SWEEP', 'KIRBY_NOISE_HYBRID_ROLES'):
+                     'KIRBY_N44_CUTOFF_SWEEP', 'KIRBY_N44_REQUEST_ID', 'KIRBY_NOISE_HYBRID_ROLES'):
         env.pop(variable, None)
     env.update(settings_env(st, search))
     # The checkpoint environment and completed outputs must agree on the
@@ -248,15 +248,23 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
             env['KIRBY_NOISE_PROMOTE'] = unit_key
         if st.get('paper3_smoke'):
             env.update(KIRBY_PAPER3_SMOKE='1', KIRBY_NOISE_ONLY_FOLDS='0')
-        if unit_key.split('__', 1)[0] in cliff_settings.REQUIRED_SETTINGS:
+        if (unit_key.split('__', 1)[0] in cliff_settings.REQUIRED_SETTINGS
+                and not unit_key.startswith('n44_variant_cleanups__')):
             env['KIRBY_CLIFF_SETTINGS'] = str(cliff_settings.path(options, ds))
         env.update(similarity_settings.environment(options, ds, unit_key))
         if unit_key.startswith(('n44_cutoff_sweep__', 'n44_variant_cleanups__')):
-            label, condition, _ = P.cleanup_requests(ds, st)[unit_key]
+            from experiments.cliffs.required import n44_needs_definitions
+            selected = P.cleanup_selections(ds, st).get(unit_key)
+            if selected is None:
+                raise ValueError('The requested cleanup settings changed. Use extend --all.')
+            label, condition, digest, cut, spec = selected
             if label == 'cutoff_sweep':
-                env['KIRBY_N44_CUTOFF_SWEEP'] = json.dumps(P.cleanup_cutoff(ds, st))
+                env['KIRBY_N44_CUTOFF_SWEEP'] = json.dumps(cut)
             else:
                 env['KIRBY_N44_SECOND_RUN'] = str(options[label])
+                if n44_needs_definitions(spec):
+                    env['KIRBY_CLIFF_SETTINGS'] = str(cliff_settings.path(options, ds))
+                    env['KIRBY_N44_REQUEST_ID'] = digest
             unit_key = 'n44__' + condition
         if unit_key.split('__', 1)[0] in P.PAPER3_FULL_GRID_NOISE:
             from experiments.noise.noise_identity import hybrid_roles

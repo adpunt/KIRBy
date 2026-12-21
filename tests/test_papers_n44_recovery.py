@@ -30,6 +30,7 @@ def cleanups(tmp_path, monkeypatch):
     monkeypatch.setenv(additional_search.REDUCED,
                        json.dumps(dict(datasets=[ds], records={ds: 'a' * 64})))
     for key in (additional_search.EXTRA, 'KIRBY_N44_SECOND_RUN', 'KIRBY_N44_CUTOFF_SWEEP',
+                'KIRBY_N44_REQUEST_ID', 'KIRBY_CLIFF_SETTINGS',
                 'KIRBY_NOISE_CONTROLS', 'KIRBY_NOISE_N_FOLDS',
                 'KIRBY_SIMILARITY_SETTINGS', 'KIRBY_PAPER3_SMOKE'):
         monkeypatch.delenv(key, raising=False)
@@ -234,7 +235,10 @@ def test_variant_put_backs_recover_one_missing_control(cleanups, tmp_path, monke
     s = cleanups
     spec = tmp_path / 'selection.json'
     spec.write_text(json.dumps(dict(cliff_definitions='all', results=[dict(method='random/remove')])))
+    from experiments.cliffs import required, settings
     monkeypatch.setenv('KIRBY_N44_SECOND_RUN', str(spec))
+    monkeypatch.setenv('KIRBY_N44_REQUEST_ID',
+                       required.n44_request_id(None, json.loads(spec.read_text()), settings.read()))
     monkeypatch.setattr(n44, 'fold_cliff_context', lambda *a, **kw: ('fold', {}, {'fold': 0}))
 
     def masks(context, stored, wanted, labels, fold, draw):

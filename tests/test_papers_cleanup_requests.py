@@ -128,6 +128,9 @@ def variant_example(tmp_path, methods=('random/remove',), definitions='all'):
     fp = dict(second_run=spec, cutoff=None, input=summary['input_fingerprint'],
               layout=summary['result_layout'], condition='gaussian', models=summary['models'],
               model_inputs=summary['model_inputs'], n_folds=5, levels=summary['levels'])
+    if definitions != ['n25_existing']:
+        digest = key.rsplit('__', 1)[1]
+        summary['n44_request_id'] = fp['n44_request_id'] = summary['input_fingerprint']['n44_request_id'] = digest
     records = path.parent / f"logd__gaussian__{summary['result_layout']}__second_run.folds.jsonl"
     records.write_text(''.join(json.dumps(dict(ckpt_key=[0, level, rep], fingerprint=fp,
                                                value={'rf': {'base': ['a']}})) + '\n'
@@ -166,6 +169,9 @@ def test_variant_rejects_changed_methods_even_with_unchanged_cliff_definitions(t
     new_key, = P.cleanup_requests('logd', settings)
     new_path = P.result_file(tmp_path, 'paper3', 'logd', new_key)
     path.parent.parent.rename(new_path.parent.parent)
+    with pytest.raises(ValueError, match='n44 request ID'):
+        check.validate_result(new_path, 'logd', new_key, folds, summary, options=settings['paper3'])
+    summary['n44_request_id'] = summary['input_fingerprint']['n44_request_id'] = new_key.rsplit('__', 1)[1]
     with pytest.raises(ValueError, match='stale variant fold'):
         check.validate_result(new_path, 'logd', new_key, folds, summary, options=settings['paper3'])
 

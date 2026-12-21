@@ -142,6 +142,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from experiments._shared import (
     get_domain_metric, get_model_factories, input_fingerprint, convert_numpy,
 )
+from experiments.cliffs.required import n44_needs_definitions, n44_request_id
 from experiments.decided_grid import decided_models
 from experiments.dataset_policy import noise_groups_for
 from experiments.noise.noise_helpers import pass_configurations, paper3_layout
@@ -266,7 +267,7 @@ def _save_cliff_pass(checkpoint, record, fold, level, rep, detail):
     record['passes'][f'level={level:g}|draw={rep}'] = detail
 
 
-def fold_cliff_context(data, dataset_name, *, train_idx, fold_i, n_folds):
+def fold_cliff_context(data, dataset_name, *, train_idx, fold_i, n_folds, stored=None):
     """The CliffContext of one fold's TRAINING molecules, and its record.
 
     Built once per fold through the cliff study's own code
@@ -282,7 +283,8 @@ def fold_cliff_context(data, dataset_name, *, train_idx, fold_i, n_folds):
     from experiments.cliffs import definitions as CD
     from experiments.cliffs import settings as CS
     from experiments.noise import cliff_rules as cr
-    stored = CS.read()
+    if stored is None:
+        stored = CS.read()
     _ctx, whole, record = CD.context_for_fold(
         data, dataset_name, train_idx=np.asarray(train_idx), fold_i=int(fold_i),
         n_folds=int(n_folds), stored=stored, scope='whole_dataset',
@@ -1140,18 +1142,38 @@ def cutoff_sweep(data, dataset_name, *, fold, conditions, levels, cleanups):
                 levels=list(map(float, levels)), cleanups=list(cleanups))
 
 
-def sweep_output(output_dir):
-    """Keep the standard cleanup run separate from requested variants."""
-    import hashlib
-    if output_dir is None:
-        return None
+def _sweep_request():
+    """Check the planned selection before resuming and keep one copy for all folds."""
     raw = os.environ.get('KIRBY_N44_CUTOFF_SWEEP')
     spec = second_run_spec()
+    stored = None
+    papers = os.environ.get('KIRBY_PAPERS_RUN')
+    if papers and n44_needs_definitions(spec):
+        from experiments.cliffs import settings
+        stored = settings.read()
+        if not isinstance(stored, dict):
+            raise ValueError('Expected cliff settings for the selected n44 definitions')
+    digest = n44_request_id(json.loads(raw) if raw else None, spec, stored)
+    if papers and (stored is not None or 'KIRBY_N44_REQUEST_ID' in os.environ):
+        if stored is None or digest != os.environ.get('KIRBY_N44_REQUEST_ID'):
+            raise ValueError('Missing or changed n44 request ID for the selected cliff definitions')
+    return spec, stored, digest
+
+
+def _request_directory(output_dir, request):
+    if output_dir is None:
+        return None
+    spec, _, digest = request
+    raw = os.environ.get('KIRBY_N44_CUTOFF_SWEEP')
     if not raw and spec is None:
         return output_dir
-    settings = json.dumps([json.loads(raw) if raw else None, spec], sort_keys=True)
     folder = 'cutoff_sweep' if raw else 'variant_cleanups'
-    return os.path.join(output_dir, folder, hashlib.sha256(settings.encode()).hexdigest())
+    return os.path.join(output_dir, folder, digest)
+
+
+def sweep_output(output_dir):
+    """Keep the standard cleanup run separate from requested variants."""
+    return _request_directory(output_dir, _sweep_request()) if output_dir is not None else None
 
 
 def run(data, config, output_dir, dataset_name, **kwargs):
@@ -1165,7 +1187,9 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         kwargs['noise_conditions'] = [requested] if requested else choice['conditions']
         kwargs['cutoff'] = choice
         config = dict(config, only_folds=[choice['fold']])
-    output_dir = sweep_output(output_dir)
+    request = _sweep_request()
+    output_dir = _request_directory(output_dir, request)
+    kwargs['_sweep_request'] = request
     return sweep_conditions(
         _run_one_condition, EXP_ID, data, config, output_dir, dataset_name,
         default_conditions=default_conditions(data), kwargs=kwargs,
@@ -1173,6 +1197,10 @@ def run(data, config, output_dir, dataset_name, **kwargs):
 
 
 def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
+    spec, stored, digest = kwargs.get('_sweep_request') or _sweep_request()
+    if stored is not None and (digest != os.environ.get('KIRBY_N44_REQUEST_ID')
+                               or not output_dir or os.path.basename(os.path.normpath(output_dir)) != digest):
+        raise ValueError('Wrong output directory or request ID for the selected cliff definitions')
     print("\n" + "=" * 70)
     print("EXPERIMENT N44, DETECT AND CLEAN: EVERY DETECTOR x EVERY CLEANUP, THREE CHAINS")
     print("=" * 70)
@@ -1231,7 +1259,6 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
     except Exception:
         mcounts = None
     cliff_structure = cliff_structure_info = cliff_error = None
-    spec = second_run_spec()
     if spec is None:
         cliff_error = 'first run: no put-back (Adelaide, 2026-11-04)'
     wanted = None if spec is None else wanted_definitions(spec)
@@ -1239,8 +1266,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
     old_rule = (spec is not None and wanted != 'all'
                 and OLD_N25_DEFINITION in wanted)
     # every other definition, from the cliff study's code
-    new_rules = (spec is not None and (wanted == 'all' or bool(
-        set(wanted) - {OLD_N25_DEFINITION})))
+    new_rules = n44_needs_definitions(spec)
     cliff_records = {}
     try:
         if spec is None or wanted == 'all' or OLD_N25_DEFINITION not in wanted:
@@ -1278,6 +1304,8 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                    'cleanups': sorted(CLEANUPS), 'flag_shares': list(FLAG_SHARES),
                    'second_run': spec, 'condition': condition, 'cutoff': cutoff,
                    'passes': [[float(lv), int(dr)] for lv, dr in passes]}
+    if stored is not None:
+        fingerprint['n44_request_id'] = digest
     units = n07.FoldCheckpoint(output_dir, EXP_ID, dataset_name, file_cond,
                                tag='units', fingerprint=fingerprint)
     fold_ckpt = n07.FoldCheckpoint(output_dir, EXP_ID, dataset_name, file_cond,
@@ -1336,7 +1364,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                 with noise_timing.timed('cliff_context'):
                     fold_ctx, cliff_stored, crec = fold_cliff_context(
                         data, dataset_name, train_idx=train_idx,
-                        fold_i=fold_i, n_folds=n_folds)
+                        fold_i=fold_i, n_folds=n_folds, stored=stored)
                 if cliff_records[str(fold_i)]['context'] is None:
                     definition_ckpt.put(['context', int(fold_i)], crec)
                     cliff_records[str(fold_i)]['context'] = crec
@@ -1643,6 +1671,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
         'cliff_definitions_named': (None if spec is None else
                                     spec['cliff_definitions']),
         'cliff_definitions_by_fold': cliff_records,
+        **({'n44_request_id': digest} if stored is not None else {}),
         'units_computed_this_run': int(n_units_done),
         'units_resumed': int(n_units_resumed),
         **({'unavailable_model_inputs': unavailable_inputs} if papers else {}),

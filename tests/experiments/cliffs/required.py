@@ -49,6 +49,33 @@ def coefficient_choices(stored):
     return dict(coefficients=selected, coefficient_rules=_coefficient_rules(dict(stored, coefficients=selected)))
 
 
+def n44_needs_definitions(spec):
+    """Only the earlier n25 rule is independent of the cliff study."""
+    if spec is None:
+        return False
+    wanted = spec['cliff_definitions']
+    return wanted == 'all' or bool(set(wanted) - {'n25_existing'})
+
+
+def n44_request_id(cut, spec, stored=None):
+    """Include the active cliff definitions only for Papers requests using them."""
+    import hashlib
+    import json
+
+    request = [cut, spec]
+    if stored is not None and n44_needs_definitions(spec):
+        from experiments.cliffs.settings import values
+        from experiments.noise.cliff_rules import GAP_COMPARISON
+
+        # A held selection can be planned before all of its settings are known.
+        choices = {key: values(key, stored) if stored.get(key) is not None else None
+                   for key in DEFINITIONS}
+        choices['coefficient_rules'] = _coefficient_rules(dict(stored, coefficients=choices['coefficients']))
+        choices['gap_comparison'] = GAP_COMPARISON
+        request.append(choices)
+    return hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
+
+
 def settings_mismatch(unit, current, recorded):
     """Compare two settings dictionaries. Return the first mismatch or None.
 

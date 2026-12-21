@@ -134,6 +134,12 @@ def issues(options, task, unit, *, smoke=False):
     if not required:
         return []
     try:
+        if unit == 'n44_variant_cleanups' and options.get('variant_cleanups') is not None:
+            from experiments.cliffs.required import n44_needs_definitions
+            from experiments.papers.plan import _cleanup_variants
+            spec, conditions = _cleanup_variants(task, options['variant_cleanups'])
+            if conditions and not n44_needs_definitions(spec):
+                return []
         stored = read(options, task)
         filename = path(options, task)
     except (OSError, ValueError, TypeError, AttributeError, RuntimeError) as exc:

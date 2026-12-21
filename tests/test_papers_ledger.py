@@ -1406,9 +1406,12 @@ def test_requested_cleanup_runs_have_independent_outputs(env, monkeypatch):
         assert argv[-1] == cond and 'n44' in argv
         assert variables['KIRBY_NOISE_ONLY_FOLDS'] == ('3' if name == 'cutoff_sweep' else '0')
         with monkeypatch.context() as mp:
-            for var in ('KIRBY_N44_SECOND_RUN', 'KIRBY_N44_CUTOFF_SWEEP'):
+            for var in ('KIRBY_N44_SECOND_RUN', 'KIRBY_N44_CUTOFF_SWEEP', 'KIRBY_PAPERS_RUN',
+                        'KIRBY_CLIFF_SETTINGS', 'KIRBY_N44_REQUEST_ID'):
                 if var in variables:
                     mp.setenv(var, variables[var])
+                else:
+                    mp.delenv(var, raising=False)
             dest = Path(sweep_output(directory))
             assert dest.name == digest
             assert P.result_file(L.root, 'paper3', 'logd', key).parent.parent == dest

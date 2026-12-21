@@ -9,6 +9,24 @@ The classifier report found 0 saved folds and no scores in the documented locati
 The default LogD log was absent from the submission folder.
 Production waits for the server checks.
 
+### Selected n44 cleanups on 21 December
+
+The previous n44 selection recorded the requested methods and definition names.
+The previous selection missed changes to the coefficients and shares behind `all`.
+The [plan](tests/experiments/papers/plan.py) and [worker](tests/experiments/papers/worker.py) now use each prediction task's active cliff definitions.
+The saved request includes the limits on selected coefficients and the inclusive gap rule.
+The worker checks the request before resuming any fold.
+The [result check](tests/experiments/papers/check_noise.py) rejects missing or changed requests in the summary, score record or fold records.
+
+Changed definitions need `extend --all` in the new run.
+Earlier folders remain intact.
+The standard cleanups, cutoff sweep and selections using only `n25_existing` keep their earlier paths.
+The fold 0 pause still applies.
+No coefficient, share or cleanup was selected.
+
+The local checks passed 241 tests in 51.71 seconds.
+The restart checks used synthetic data.
+
 ### Queue checks on 21 December
 
 Use [queue_ledgers.py](tests/slurm_scripts/queue_ledgers.py) for the Papers batches.
