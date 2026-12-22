@@ -163,6 +163,32 @@ def batch(tmp_path, monkeypatch):
     return root, run, jobs, sent
 
 
+def test_general_wall_keeps_all_steps_under_ledger_control(batch, monkeypatch, capsys):
+    root, run, jobs, sent = batch
+    wall = '3-00:00:00'
+
+    def probe(*, wall, clusters):
+        assert clusters == ('arc',) and wall == '3-00:00:00'
+        return [dict(cluster='arc', partition=part, wall=wall, start=datetime(2026, 12, 24, hour))
+                for part, hour in [('medium', 18), ('long', 15)]]
+
+    monkeypatch.setattr(queue, 'probe', probe)
+    run(2, '--time', wall, '--dry-run')
+    commands = [s for s in capsys.readouterr().out.splitlines() if s.startswith('sbatch ')]
+    assert len(commands) == 2 and not sent
+    for command in commands:
+        assert '--clusters=arc -p long --time=3-00:00:00' in command
+        assert command.endswith(f'papers_worker.sh --run {root}')
+        assert not any(arg in command for arg in ('--dataset', '--stage', '--unit', 'KIRBY_VIEW_REQUEST'))
+    for extra in (['--long'], ['--gpu'], ['--cluster', 'htc']):
+        with pytest.raises(SystemExit) as exc:
+            run(2, '--time', wall, *extra)
+        assert exc.value.code == 2
+    assert not sent
+    run(2, '--time', wall)
+    assert sent == [wall, wall]
+
+
 def test_two_batches_on_one_queue(batch, capsys):
     root, run, jobs, sent = batch
     run(1, '--dry-run')

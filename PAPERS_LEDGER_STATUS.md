@@ -42,6 +42,11 @@ The count matches each waiting general ARC job to at most one eligible unit by w
 The count excludes running jobs, held jobs and jobs for other runs.
 Units without timings have no verified duration.
 Use `check` for fresh start estimates before submitting further jobs.
+Omit `--summary` when comparing all walls.
+For a specific measured wall, general ARC jobs accept `--time` with `--papers-only --run`.
+The ledger still assigns the work.
+The existing `--long` option still compares 47 hours 59 minutes on medium and long.
+The local queue checks used simulated replies from Slurm.
 
 The next server check needs a completed pruned fold and verified output in a separate run.
 The earlier LogD result with excluded views reached the first baseline only.

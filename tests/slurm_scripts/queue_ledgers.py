@@ -670,8 +670,12 @@ def cmd_submit(a):
 
 def _submit_batch(a, papers, requirements, *, workers=None, longest=0):
     smoke = getattr(a, 'paper3_smoke', None)
-    options = (probe(wall=FULL_WALL, partitions=('medium', 'long'), clusters=('arc',))
-               if a.long else probe(clusters=('arc',)))
+    if a.long:
+        options = probe(wall=FULL_WALL, partitions=('medium', 'long'), clusters=('arc',))
+    elif getattr(a, 'time', None):
+        options = probe(wall=a.time, clusters=('arc',))
+    else:
+        options = probe(clusters=('arc',))
     if papers:
         from experiments.papers import worker_queue
 
@@ -1013,7 +1017,7 @@ def main(argv=None):
     p.add_argument('--preview-id', help='submit only the first builds and job requests in this preview')
     p.add_argument('--gpu', action='store_true', help='request 1 HTC GPU per eligible first view build')
     p.add_argument('--cluster', choices=CLUSTERS, help='measured cluster for the first view builds')
-    p.add_argument('--time', help='measured wall for the first view builds in [days-]HH:MM:SS')
+    p.add_argument('--time', help='measured wall for general Papers jobs or first view builds in [days-]HH:MM:SS')
     p.add_argument('--timeout', type=int, help='seconds per Paper 3 smoke check')
     p.set_defaults(fn=cmd_submit)
     p = sub.add_parser('release')
@@ -1028,13 +1032,16 @@ def main(argv=None):
         ap.error('Use --preview-id with --step reps and the exact ID from the preview')
     if a.cmd == 'smoke' and a.gpu and a.step != 'reps':
         ap.error('GPU checks are for first view builds. Use --step reps')
-    if a.cmd == 'submit' and (a.gpu or any(x is not None for x in (a.step, a.cluster, a.time))):
+    if a.cmd == 'submit' and (a.gpu or a.step is not None or a.cluster is not None):
         cluster = 'htc' if a.gpu else 'arc'
         if a.cluster and a.cluster != cluster:
             ap.error('CPU view builds use ARC. Use --gpu for HTC')
         a.cluster = cluster
         if not (a.papers_only and a.run and a.step and a.cluster and a.time) or a.long:
             ap.error('Use --papers-only --run PATH --step reps --time WALL [--gpu] without --long')
+    if a.cmd == 'submit' and a.time is not None:
+        if not (a.papers_only and a.run) or a.long:
+            ap.error('Use --time with --papers-only --run PATH without --long')
         try:
             if not wall_seconds(a.time):
                 raise ValueError
