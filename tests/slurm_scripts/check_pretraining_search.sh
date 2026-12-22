@@ -6,7 +6,9 @@ cd "$(dirname "$0")/../.." || exit 2
 export KIRBY_SKIP_INSTALLS=1 KIRBY_LEDGER_MANAGED=1
 . ./setup.sh
 set -eu
-check="${NEW_RUN%/}_pretraining_check_${SLURM_JOB_ID}"
+# The ledger creates its own directory. Reserve only the parent for this attempt.
+attempt=$(mktemp -d "${NEW_RUN%/}_pretraining_check_${SLURM_JOB_ID}.XXXXXXXX")
+check="$attempt/run"
 echo "Commit $(git rev-parse --short HEAD) | isolated check $check"
 python -Bu tests/experiments/papers/ledger.py --run "$check" worker-smoke \
     --source "$NEW_RUN" --datasets logd --check-searches pretraining_searches
