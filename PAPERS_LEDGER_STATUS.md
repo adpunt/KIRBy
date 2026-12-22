@@ -2,7 +2,7 @@
 
 [Numbered questions and decisions](PAPERS_LEDGER_QUESTIONS.md)
 
-**Next on ARC** · Check the 3 Ginkgo builds and the isolated hERG Ki view check in session `14327266`.
+**Next on ARC** · Verify the isolated hERG Ki pruned search on fold 0 before opening the molecular and antibody searches.
 Keep the November run, settings, claims, pointer and caches unchanged.
 The new run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`.
 Use `--run "$NEW_RUN"` for this run because `CURRENT_PAPERS` still points to the November run.
@@ -14,7 +14,7 @@ Use `--run "$NEW_RUN"` for this run because `CURRENT_PAPERS` still points to the
 Adelaide ran `extend --all --dry-run` on the new run after the TATA change.
 The preview replaced 5 SVM comparisons with 5 DNN comparisons for vector TATA.
 The preview added 55 `pretraining_searches` units to the existing plan.
-The later ARC queue report listed `pretraining_searches` as closed.
+The later ARC status report confirmed 55 pending `pretraining_searches` units in the December run.
 The 55 earlier `search_reps_excluded` units remain in the plan.
 Both searches stay closed.
 Updating the list submits no jobs and leaves the 100 queued jobs in place.
@@ -90,8 +90,60 @@ The graph kernel and reaction checks used the training samples for feature selec
 The ESM-2 check used synthetic vectors and compared the positions with the existing training-only calculation.
 The Ginkgo check preserved the old file and required new ESM-2 inputs before searching.
 The ARC check still needs the actual ESM-2 model and sequence order.
-The 3 Ginkgo tasks need the antibody order check with `--record` before their first builds.
 The Paper 2 and Paper 3 experiments still need separate checks for views selected on each training split.
+
+#### Ginkgo checks on ARC
+
+The order check passed for all 3 Ginkgo tasks in ARC session `14327266`.
+The ledger can now assign the first builds.
+The checks recorded which saved copies were missing without changing the arrays.
+
+Each line gives one prediction task.
+
+| Task | Samples | Older GPU views missing ordered copies | New ESM-2 residue views needed |
+|---|---:|---:|---:|
+| Ginkgo titer | 239 antibodies | 9 views | 1 view |
+| Ginkgo colloidal | 242 antibodies | 8 views | 1 view |
+| Ginkgo HIC | 242 antibodies | 8 views | 1 view |
+
+The earlier status report showed 34 eligible builds and 100 waiting jobs before these checks.
+The 2 additional QM9 tasks still share the first QM9 build.
+
+#### Isolated hERG Ki check
+
+ARC session `14327266` verified all 15 views for 1,412 molecules across 769 scaffolds.
+The ordered SMILES cache matched 14 linked views.
+The check used the separate folder `/data/stat-ecr/scat9264/papers/check_pruned_herg_ki_14327266`.
+The production run still needs its own view verification.
+The fold 0 check uses SVM and DNN across all 8 feature budgets.
+The graph kernel features depend on the training molecules in each split.
+The earlier 276-feature matrix alone cannot verify the calculation on each training split.
+
+For a wall of 23 hours 59 minutes, ARC estimated 25 December at 09:51:54.
+HTC estimated 4 January at 17:25:56 for the same wall.
+The submission estimate for the 100 ARC jobs came before both dates.
+The proposed short check allows 11 hours 50 minutes for the search within a 12-hour wall.
+Submission of the short check is unconfirmed.
+Check the job name before repeating any request.
+
+```bash
+squeue -M arc -u "$USER" -n kp_2d798101444b -o '%i %j %P %T %S %R'
+```
+
+Read the isolated search and its saved scores after the job ends.
+The search report verifies the recorded views, training folds and scores at each budget.
+
+```bash
+CHECK=/data/stat-ecr/scat9264/papers/check_pruned_herg_ki_14327266
+python3 -Bu tests/experiments/papers/ledger.py --run "$CHECK" show herg_ki --step search_pruned
+python3 -Bu tests/experiments/papers/ledger.py --run "$CHECK" audit --verify
+python3 -Bu tests/experiments/papers/ledger.py --run "$CHECK" search-report herg_ki
+```
+
+Only fold 0 should have a result in the isolated check.
+Read both models' RMSE values for all 8 budgets before opening production searches.
+For a failed or interrupted check, read `$CHECK/logs/herg_ki__search_pruned__search_f0.log`.
+Keep the isolated scores separate from production.
 
 #### Isolated humanness check
 
@@ -121,7 +173,11 @@ ARC CPU builds remain eligible.
 The queue checks whether either file has changed since the comparison.
 The build still checks the actual values before reuse.
 The synthetic IgT5 check confirmed a difference and kept both files unchanged.
-The server reason for the missing match remains unconfirmed.
+The ARC check found ordered copies for all 8 older GPU views on humanness.
+All 8 copies differed at the precision used by the loader.
+The affected views were IgT5, AbRoBERTa, AbLang2, ESMC, ESM-2 per CDR, ESM-2 early, ProtT5 and ESM-2 middle layers.
+The check cannot establish whether a different sample order caused the differences.
+The production build can use an available GPU for the private copies.
 
 #### Molecular and antibody searches
 
@@ -132,7 +188,8 @@ Check the December run with the following preview.
 python3 -Bu tests/experiments/papers/search_start.py --run "${NEW_RUN:?}" --steps search_pruned --domains molecular antibody
 ```
 
-The preview distinguishes folds waiting for views from tasks waiting for a separate search preview.
+The ARC preview confirmed 70 molecular folds and 85 antibody folds waiting for views.
+The preview opened no searches.
 After the server check and review, adding `--apply` opens the 31 tasks for the first 155 pruned folds as their views finish.
 The 30 nucleotide folds and 10 reaction folds remain in the plan.
 All 39 view builds stay in the plan with their existing priorities.
