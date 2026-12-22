@@ -15,8 +15,12 @@ Adelaide ran `extend --all --dry-run` on the new run after the TATA change.
 The preview replaced 5 SVM comparisons with 5 DNN comparisons for vector TATA.
 The preview added 55 `pretraining_searches` units to the existing plan.
 The later ARC status report confirmed 55 pending `pretraining_searches` units in the December run.
-The 55 earlier `search_reps_excluded` units remain in the plan.
-Both searches stay closed.
+The pretraining chat confirmed that Adelaide opened `pretraining_searches` on 22 December.
+The 55 comparisons cover 5 folds on each of 11 prediction tasks.
+They wait for verified views and for other work at the front of the queue.
+The comparisons use separate search caches and need no pretraining molecule list.
+The 55 earlier `search_reps_excluded` units and the 220 `pretraining` units remain closed.
+The choice of search for the pretraining features follows the comparison.
 Updating the list submits no jobs and leaves the 100 queued jobs in place.
 The preview found 0 completed searches and 0 running search claims.
 The preview does not report running view builds.
@@ -53,7 +57,7 @@ Use the status command below for current counts.
 | Paper 2 | 877 units | 0 units | Open Paper 2 after checks. Each task needs 5 verified pruned folds. Some experiments need further choices. |
 | Paper 3, including noise fold 0 | 1,040 units | 0 units | Open Paper 3 after checks. Search-dependent units need verified folds. Some comparisons have separate requirements. |
 | Noise folds 1 to 4 | 800 units | 0 units | Check fold 0 on the 4 representative tasks and review the cuts. Keep later folds at the back. |
-| Pretraining search comparison in the preview | 55 folds | 0 folds | Compare pruned, full and reduced searches on 11 tasks with 3 views excluded. Closed. |
+| Pretraining search comparison | 55 folds | 0 folds | Now open at the back of the queue. Compare pruned, full and reduced searches with 3 views excluded. |
 | Earlier search for pretraining | 55 folds | 0 folds | Separate unpruned search on 11 tasks with 3 views excluded. Closed and behind the main work. |
 | Pretraining | 220 units | 0 units | Each task needs 5 verified searches with exclusions, verified molecule lists and the pretraining checks. |
 
