@@ -2,12 +2,39 @@
 
 [Numbered questions and decisions](PAPERS_LEDGER_QUESTIONS.md)
 
-**Next on ARC** · Read the humanness build log before continuing the pruned search check.
+**Next on ARC** · Check the 3 Ginkgo builds and the isolated hERG Ki view check in session `14327266`.
 Keep the November run, settings, claims, pointer and caches unchanged.
 The new run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`.
 Use `--run "$NEW_RUN"` for this run because `CURRENT_PAPERS` still points to the November run.
 
 ### ARC on 22 December
+
+#### Changes to the work listed in the December run
+
+Adelaide ran `extend --all --dry-run` on the new run after the TATA change.
+The preview replaced 5 SVM comparisons with 5 DNN comparisons for vector TATA.
+The preview added 55 `pretraining_searches` units to the existing plan.
+The later ARC queue report listed `pretraining_searches` as closed.
+The 55 earlier `search_reps_excluded` units remain in the plan.
+Both searches stay closed.
+Updating the list submits no jobs and leaves the 100 queued jobs in place.
+The preview found 0 completed searches and 0 running search claims.
+The preview does not report running view builds.
+The Paper 3 review still covers 124 standard noise units on 4 representative tasks for fold 0.
+
+Adelaide wrote “Let's do vector as they are currently done and in this case only let's just try sequences too”.
+Keep all 6 nucleotide tasks as vectors with their existing names and views.
+For TATA the vector models are LightGBM and DNN.
+The Paper 2 workflow also covers per-series models and vector models on transformed sequences.
+Both new comparisons need separate searches and caches with the same samples, labels, groups and folds.
+Neither comparison has a registered model sweep yet.
+The initial sample count and models for the new comparisons remain open.
+Adelaide has chosen no smaller set of tasks.
+
+The ARC queue showed all 100 jobs pending for priority on medium under `stat-ecr`.
+Both fair-share reports showed higher scores for `stat-cadd`.
+Start times for identical requests under both accounts remain unmeasured.
+Leave billing to Slurm.
 
 #### Work available to the 100 general jobs
 
@@ -26,7 +53,8 @@ Use the status command below for current counts.
 | Paper 2 | 877 units | 0 units | Open Paper 2 after checks. Each task needs 5 verified pruned folds. Some experiments need further choices. |
 | Paper 3, including noise fold 0 | 1,040 units | 0 units | Open Paper 3 after checks. Search-dependent units need verified folds. Some comparisons have separate requirements. |
 | Noise folds 1 to 4 | 800 units | 0 units | Check fold 0 on the 4 representative tasks and review the cuts. Keep later folds at the back. |
-| Search for pretraining | 55 folds | 0 folds | Separate unpruned search on 11 tasks with 3 views excluded. Closed and behind the main work. |
+| Pretraining search comparison in the preview | 55 folds | 0 folds | Compare pruned, full and reduced searches on 11 tasks with 3 views excluded. Closed. |
+| Earlier search for pretraining | 55 folds | 0 folds | Separate unpruned search on 11 tasks with 3 views excluded. Closed and behind the main work. |
 | Pretraining | 220 units | 0 units | Each task needs 5 verified searches with exclusions, verified molecule lists and the pretraining checks. |
 
 The November search results have no approval for this run.
@@ -43,12 +71,13 @@ The fast search and full comparison do not supply the main Paper 2 or Paper 3 re
 On 22 December Adelaide chose training samples in each outer and inner split for graph kernel features, ESM-2 positions and reaction features.
 The decisions cover 90 pruned folds.
 Adelaide chose DNN to join LightGBM on the vector TATA task.
-The local file `PAPER2_DATASETS/nucleotide.md` proposes separate sequence input.
-The ledger has the settings for all 195 main search folds.
-The existing ARC run needs an extension before the search preview.
+The vector plan at `65e73f78` has the settings for all 195 main search folds.
+The 14 molecular tasks account for 70 pruned folds.
+The 17 antibody tasks account for 85 pruned folds.
+Check the updated counts in the December run before opening searches.
 The TATA change replaces 5 pending SVM comparisons with 5 DNN comparisons.
 The 5 LightGBM comparisons stay in place.
-The extension must preserve the current jobs, claims, attempts and cached views.
+Keep all current jobs, claims, attempts and cached views.
 
 #### Local checks on 22 December
 
@@ -71,14 +100,35 @@ ARC job `14323208` passed ANARCI and reported loading 3 checkpoint files.
 The 600-second timeout ended the view build with exit code 124.
 The command stopped before submitting a pruned search.
 The production ledger spent 0 attempts.
-The calculation underway at the timeout needs the separate `logs/humanness_therapeutic__reps__reps.log` file.
+The [view check](tests/experiments/papers/representation_cache.py) found no matching ordered survey copy of IgT5.
+The private rebuild covered 564 antibodies with 506 distinct heavy and light sequence pairs.
+The log shows loading 3 checkpoint files took 13 seconds.
+The time to complete the rebuild is unmeasured.
+Keep the original arrays and the isolated folder intact.
+
+#### Molecular and antibody searches
+
+Use the existing ARC jobs for the main searches once a separate pruned fold passes verification.
+Check the December run with the following preview.
+
+```bash
+python3 -Bu tests/experiments/papers/search_start.py --run "${NEW_RUN:?}" --steps search_pruned --domains molecular antibody
+```
+
+The preview distinguishes folds waiting for views from tasks waiting for a separate search preview.
+After the server check and review, adding `--apply` opens the 31 tasks for the first 155 pruned folds as their views finish.
+The 30 nucleotide folds and 10 reaction folds remain in the plan.
+All 39 view builds stay in the plan with their existing priorities.
+Once the pruned search opens, further domain selections keep already open tasks.
+Opening the full comparison alone preserves the pruned task list.
+The local tests used synthetic views and submitted no jobs.
 
 #### Submission and check-in
 
 ARC accepted **100 general Papers jobs** on medium, IDs `14323472` through `14323571`.
 Each job requested 8 CPUs, 64 GiB and 47 hours 59 minutes.
 The submission estimate was 24 December at 15:00.
-The receipts establish submission only.
+The latest queue check showed all 100 jobs waiting for priority.
 The earlier preview for 34 named builds submitted no jobs.
 Do not repeat either request.
 
@@ -117,7 +167,7 @@ The local queue checks used simulated replies from Slurm.
 The next server check needs a completed pruned fold and verified output in a separate run.
 The earlier LogD result with excluded views reached the first baseline only.
 A timeout cannot confirm completion.
-After verification use [search_start.py](tests/experiments/papers/search_start.py) with `--steps search_pruned --apply` on the new run.
+After verification use [the molecular and antibody preview](#molecular-and-antibody-searches) before opening searches.
 This step keeps both papers and the remaining searches closed.
 The preview before the decisions showed 100 pruned folds waiting for views and 95 folds waiting for choices.
 

@@ -3,7 +3,8 @@
 **22 December** · Adelaide asked for the ledger first, then every open question, one at a time.
 The numbers identify topics in these notes.
 Adelaide answered questions 1 and 3 to 6.
-No further model or feature choice holds up the main searches on the 39 vector tasks.
+The main searches have all required choices for the 39 vector tasks.
+Adelaide also wants per-series models and vector models on transformed nucleotide sequences.
 The next open question concerns label standardisation for fine-tuning and training from scratch.
 
 After the [ledger checks](PAPERS_LEDGER_STATUS.md#work-available-to-the-100-general-jobs), return to each open topic.
@@ -47,7 +48,7 @@ This choice leaves the pretraining features and descriptor targets unchanged.
 
 The [local plan](PAPERS_LEDGER_STATUS.md#first-searches-by-prediction-task) has 195 standard pruned folds across 39 prediction tasks.
 Each fold tests 8 feature budgets for each model.
-Adelaide has chosen the settings for all 195 folds.
+The 195 folds include 30 folds on the 6 existing nucleotide vector tasks.
 The server still needs the updated plan and search check.
 Questions 1, 2 and 7 have no effect on the main searches.
 
@@ -89,9 +90,13 @@ Score and time differences are unmeasured.
 ### 6. Promoter TATA · 1 task · 5 folds · Decided on 22 December
 
 Adelaide wrote “If so, DNN  not SVm” for the vector task.
-Use LightGBM and DNN for TATA.
+The vector version of TATA uses LightGBM and DNN.
 The [December SVM exclusion](tests/experiments/dataset_policy.py) still applies to all nucleotide tasks.
-The local file `PAPER2_DATASETS/nucleotide.md` keeps the vector tasks and proposes separate per-series input.
+Adelaide confirmed both vector and per-series input for nucleotides.
+Keep the 6 existing vector tasks.
+Test sequences directly and as vectors after the per-series transformations.
+The new comparisons need separate searches and caches.
+The number of sequences and the first tasks to try remain open.
 No model for a new sequence task follows from the vector choice.
 The [October search](scratchpad/precompute_cuts/DECISIONS.md#L69) gave LightGBM 0.7173 MCC and DNN 0.6995 MCC.
 Random forest MCC is unmeasured in the October comparison.

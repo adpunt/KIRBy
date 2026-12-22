@@ -18,6 +18,7 @@ from experiments.papers import plan
 TASKS = 'open_search_tasks'
 INITIAL = ('search_pruned', plan.FULL_CHECK_STEP)
 STANDARD = (*INITIAL, 'search_fast', 'reduced_check')
+DOMAINS = ('molecular', 'antibody', 'nucleotide', 'reaction')
 
 # These views have a choice of training samples that affects scores.
 # Do not interpret a cached matrix as a choice of training samples.
@@ -61,7 +62,7 @@ def hold(settings, task, step):
     return None
 
 
-def _proposal(current, settings, steps):
+def _proposal(current, settings, steps, domains=None):
     from experiments.papers import ledger
 
     state = current.state
@@ -105,6 +106,29 @@ def _proposal(current, settings, steps):
     # the affected task at claim time, including previously admitted tasks.
     proposal[TASKS] = [task for task in released
                        if task in old or not plan.model_sweep.selection_hold(current, task, settings)]
+    if domains is None and 'search_pruned' not in steps:
+        # Opening a comparison alone cannot admit further pruned searches.
+        proposal[TASKS] = sorted(old)
+    if domains is not None:
+        # init records a provisional list even while all searches are closed.
+        # Once a search is open the list is shared. Only add to an active list.
+        if set(steps) != {'search_pruned'}:
+            raise ValueError('Use --domains with --steps search_pruned')
+        if not domains or set(domains).difference(DOMAINS):
+            raise ValueError('Select registered prediction task domains')
+        selected = {t for t in proposal[TASKS] if plan.dataset_info(t)[0] in domains}
+        if not selected:
+            raise ValueError('No prediction tasks with the required choices in the requested domains')
+        if any(settings['open'].get(k) for k in STANDARD if k != 'search_pruned'):
+            raise ValueError('Other open searches share the task list. Review the complete search preview.')
+        if settings['open'].get('search_pruned'):
+            selected.update(old)
+        else:
+            for task in set(tasks).difference(selected):
+                work = current.stage_of(rows[task], 'search_pruned')['units']
+                if any(u['status'] != 'pending' or u['attempts'] for u in work.values()):
+                    raise ValueError(f'Check existing pruned searches on {task} before changing the task list')
+        proposal[TASKS] = sorted(selected)
     proposal['open'].update(dict.fromkeys(steps, True))
     if proposal['open']['search_pruned'] is not True:
         raise ValueError('The full comparison needs the standard pruned search')
@@ -131,14 +155,18 @@ def _report(current, proposed):
     reader._settings = proposed
     waiting = defaultdict(list)
     counts = {step: Counter() for step in INITIAL}
+    by_domain = defaultdict(Counter)
     ready = []
     for task, row in reader.state['rows'].items():
         if row['kind'] != 'dataset':
             continue
-        choice = (plan.model_sweep.selection_hold(reader, task, proposed)
-                  or hold(proposed, task, 'search_pruned'))
+        domain = plan.dataset_info(task)[0]
+        choice = plan.model_sweep.selection_hold(reader, task, proposed) or pending(task)
+        deferred = not choice and task not in proposed[TASKS]
         if choice:
             waiting[choice.removeprefix(f'{task} is waiting for ')].append(task)
+        elif deferred:
+            waiting['waiting for a separate search preview'].append(task)
         for step in INITIAL:
             group = reader.stage_of(row, step)
             why = reader.step_hold(row, group)
@@ -146,7 +174,9 @@ def _report(current, proposed):
             for key, unit in group['units'].items():
                 status = unit['status']
                 if status == 'pending':
-                    if choice:
+                    if deferred:
+                        status = 'waiting for a separate search preview'
+                    elif choice:
                         status = 'waiting for settings'
                     elif key in units:
                         status = 'eligible'
@@ -155,6 +185,8 @@ def _report(current, proposed):
                     else:
                         status = 'held'
                 counts[step][status] += 1
+                if step == 'search_pruned':
+                    by_domain[domain][status] += 1
             if units:
                 ready.append(f'{task} {step} {len(units)} units')
     print('Search source for both papers and reduced-search verification | ' + proposed['experiments_search'])
@@ -163,6 +195,9 @@ def _report(current, proposed):
           ', '.join(ready_tasks))
     for why, tasks in sorted(waiting.items()):
         print(f"{why} | {audit._count(len(tasks), 'prediction task')} | " + ', '.join(sorted(tasks)))
+    for domain, tally in sorted(by_domain.items()):
+        print(f'{domain} | {sum(tally.values())} pruned folds | ' +
+              ' | '.join(f'{v} {k}' for k, v in tally.items()))
     for step, tally in counts.items():
         switch = 'open' if proposed['open'][step] is True else 'closed'
         print(f'{step} would be {switch} | {sum(tally.values())} units | ' +
@@ -170,7 +205,7 @@ def _report(current, proposed):
     print('Eligible before Slurm, wall and memory checks | ' + (', '.join(ready) or 'none'))
 
 
-def start(root, steps, *, apply=False):
+def start(root, steps, *, apply=False, domains=None):
     from experiments.papers import audit, ledger
 
     current = audit.Snapshot(root)
@@ -179,7 +214,7 @@ def start(root, steps, *, apply=False):
         raise ValueError('Use a separate settings file for the new run')
     before = path.read_bytes()
     current.load()
-    proposal = _proposal(current, json.loads(before), steps)
+    proposal = _proposal(current, json.loads(before), steps, domains)
     _report(current, proposal)
     if not apply:
         print('Preview only. No file changed and no job submitted.')
@@ -188,7 +223,7 @@ def start(root, steps, *, apply=False):
         raise ValueError('No prediction tasks have all required choices')
     with current.locked(write=False):
         if (path.is_symlink() or path.stat().st_nlink != 1 or path.read_bytes() != before
-                or _proposal(current, json.loads(before), steps) != proposal):
+                or _proposal(current, json.loads(before), steps, domains) != proposal):
             raise ValueError('The plan or settings changed. Review the preview again.')
         if json.loads(before) != proposal:
             with NamedTemporaryFile('w', dir=current.root, delete=False) as stream:
@@ -210,12 +245,15 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run', required=True, type=Path)
     parser.add_argument('--steps', nargs='+', choices=INITIAL)
+    parser.add_argument('--domains', nargs='+', choices=DOMAINS,
+                        help='Open pruned searches for these domains and keep already open tasks')
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args(argv)
     if args.apply and not args.steps:
         parser.error('Name the steps that passed their server checks with --steps')
     try:
-        start(args.run.resolve(), args.steps or INITIAL, apply=args.apply)
+        steps = args.steps or (('search_pruned',) if args.domains else INITIAL)
+        start(args.run.resolve(), steps, apply=args.apply, domains=args.domains)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, TimeoutError) as exc:
         parser.error(str(exc))
 

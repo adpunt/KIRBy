@@ -73,6 +73,65 @@ def test_fresh_plan_preview_is_read_only_and_retains_every_task(tmp_path, capsys
         assert current.runnable_units(row, current.stage_of(row, 'reps')) == ['reps']
 
 
+def test_pruned_domain_preview_and_release_preserve_other_work(tmp_path, capsys):
+    current = _make(tmp_path, None)
+    path = current.root / ledger.SETTINGS_NAME
+    before = (path.read_bytes(), current.path.read_bytes())
+    args = ['--run', str(current.root), '--steps', 'search_pruned',
+            '--domains', 'molecular', 'antibody']
+    search_start.main(args)
+    text = capsys.readouterr().out
+    assert 'molecular | 70 pruned folds | 70 waiting for views' in text
+    assert 'antibody | 85 pruned folds | 85 waiting for views' in text
+    assert '40 waiting for a separate search preview' in text
+    assert before == (path.read_bytes(), current.path.read_bytes())
+    search_start.main([*args, '--apply'])
+    settings = current.settings()
+    expected = sorted(t for t in plan.PAPER2_DATASETS if plan.dataset_info(t)[0] in ('antibody', 'molecular'))
+    assert len(expected) == 31 and settings[search_start.TASKS] == expected
+    assert [s for s, enabled in settings['open'].items() if enabled] == ['search_pruned']
+    assert current.path.read_bytes() == before[1]
+    for task in plan.PAPER2_DATASETS:
+        row = current.row(task)
+        assert current.runnable_units(row, current.stage_of(row, 'reps')) == ['reps']
+    _done(current, ('logd', 'humanness_therapeutic', 'nt_promoter_tata'))
+
+    def searches(task):
+        row = current.row(task)
+        return current.runnable_units(row, current.stage_of(row, 'search_pruned'))
+
+    assert len(searches('logd')) == len(searches('humanness_therapeutic')) == 5
+    assert not searches('nt_promoter_tata')
+    assert not searches('ginkgo_titer')
+    search_start.start(current.root, ['search_pruned'], domains=['nucleotide'], apply=True)
+    assert set(expected).issubset(current.settings()[search_start.TASKS])
+    assert len(searches('nt_promoter_tata')) == 5
+    assert 'bh_doyle_plates' not in current.settings()[search_start.TASKS]
+    accepted = current.settings()[search_start.TASKS]
+    search_start.start(current.root, ['full_check'], apply=True)
+    assert current.settings()[search_start.TASKS] == accepted
+
+
+def test_domain_release_cannot_expand_other_open_searches(tmp_path):
+    current = _make(tmp_path)
+    search_start.start(current.root, search_start.INITIAL, apply=True)
+    before = current.settings()
+    with pytest.raises(ValueError, match='Other open searches'):
+        search_start.start(current.root, ['search_pruned'], domains=['molecular'], apply=True)
+    assert current.settings() == before
+
+
+def test_domain_release_keeps_earlier_attempts_when_pruned_is_closed(tmp_path):
+    current = _make(tmp_path, ('logd', 'humanness_therapeutic'))
+    with current.locked():
+        group = current.stage_of(current.row('humanness_therapeutic'), 'search_pruned')
+        group['units']['search_f0'].update(status='failed', attempts=1)
+    before = current.settings(), current.path.read_bytes()
+    with pytest.raises(ValueError, match='Check existing pruned'):
+        search_start.start(current.root, ['search_pruned'], domains=['molecular'], apply=True)
+    assert (current.settings(), current.path.read_bytes()) == before
+
+
 def test_ready_worker_still_needs_views_and_the_same_task_after_allocation(tmp_path, capsys, monkeypatch):
     monkeypatch.setitem(search_start.OPEN_VIEWS, 'graph_kernel', 'graph kernel test hold')
     current = _make(tmp_path)
