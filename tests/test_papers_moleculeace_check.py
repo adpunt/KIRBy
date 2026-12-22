@@ -1,0 +1,79 @@
+"""Exercise the independent comparison without fitting models or contacting ARC."""
+from pathlib import Path
+from types import SimpleNamespace
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from experiments.papers import audit, ledger, moleculeace_check as check, plan, worker
+from experiments.papers.paper3_results import MOLECULEACE_TARGETS
+from slurm_scripts import see_every_kind
+
+
+@pytest.fixture
+def source(tmp_path, monkeypatch):
+    root, data = tmp_path / 'production', tmp_path / 'inputs'
+    data.mkdir()
+    for i, target in enumerate(sorted(MOLECULEACE_TARGETS)):
+        (data / f'{target}.csv').write_text(
+            'smiles,y [pEC50/pKi],cliff_mol\n' + 'C,1.0,0\n' * (1623 + int(i < 24)))
+    current = ledger.PapersLedger(root)
+    settings = ledger.default_settings(root / 'cache', None)
+    settings['open'][plan.PRETRAINING_COMPARISON] = True
+    current.init(plan.build_rows(plan.PAPER3_DATASETS), settings, pointer=False)
+    pointer = tmp_path / 'CURRENT_PAPERS'
+    pointer.write_text('November')
+    monkeypatch.setattr(ledger, 'CURRENT_PAPERS_FILE', pointer)
+    return root, tmp_path / 'check', data
+
+
+def test_only_the_independent_comparison_can_run(source):
+    root, dest, data = source
+    saved = {p: p.read_bytes() for p in (root / 'ledger.json', root / ledger.SETTINGS_NAME,
+                                        ledger.CURRENT_PAPERS_FILE)}
+    check.prepare(*source)
+    current = see_every_kind.papers_ledger(dest)
+    request = SimpleNamespace(what='comparisons', dataset=None, search=None, unit=None)
+    job = (check.NAME, 'paper3', check.UNIT)
+    assert see_every_kind.paper_groups(current, request) == [[[job]]]
+    assert see_every_kind.paper_status(current, *job) == ('READY', '')
+    assert audit.run(dest, verify=True) == 0
+    assert set(current.state['rows']) == {check.NAME}
+    settings = current.settings()
+    assert settings['worker_smoke'] and settings['experiments_search'] == 'pruned'
+    assert [k for k, v in settings['open'].items() if v] == ['paper3']
+    command, env, folder = worker.command_for(check.NAME, current.row(check.NAME), *job[1:], dest)
+    assert env['KIRBY_PAPER3'] == '1' and 'KIRBY_PAPER3_SMOKE' not in env
+    assert settings['n_outer_folds'] == 5
+    copies = folder / 'moleculeace_benchmark'
+    assert copies == dest / 'comparisons' / 'moleculeace_benchmark'
+    assert command[command.index('--data-dir') + 1] == str(copies)
+    assert '--targets' not in command and '--named-only' not in command
+    for f in check.benchmark.sources(data):
+        copied = copies / f.name
+        assert not copied.samefile(f) and f.read_bytes() == copied.read_bytes()
+    with pytest.raises(FileExistsError):
+        check.prepare(*source)
+    copied.write_bytes(copied.read_bytes().replace(b'1.0', b'2.0', 1))
+    assert audit.run(dest, verify=True) != 0
+    assert all(p.read_bytes() == content for p, content in saved.items())
+
+
+@pytest.mark.parametrize('problem', ['missing', 'bad label', 'truncated', 'source', 'input folder'])
+def test_no_claimable_check_on_bad_inputs_or_overlapping_paths(source, problem):
+    root, dest, data = source
+    sample = check.benchmark.sources(data)[0]
+    if problem == 'missing':
+        sample.rename(data / 'wrong_name.csv')
+    elif problem == 'bad label':
+        sample.write_text(sample.read_text().replace('1.0,0', '1.0,invalid', 1))
+    elif problem == 'truncated':
+        sample.write_text(sample.read_text()[:-8])
+    elif problem == 'source':
+        dest = root / 'check'
+    else:
+        dest = data / 'check'
+    with pytest.raises(ValueError):
+        check.prepare(root, dest, data)
+    assert not dest.exists()

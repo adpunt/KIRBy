@@ -204,6 +204,54 @@ Once the pruned search opens, further domain selections keep already open tasks.
 Opening the full comparison alone preserves the pruned task list.
 The local tests used synthetic views and submitted no jobs.
 
+The [preview](tests/experiments/papers/search_start.py) can also check all 39 vector tasks while hERG Ki is pending.
+Omitting `--domains` includes 30 nucleotide folds and 10 reaction folds.
+This command leaves all settings unchanged.
+
+```bash
+python3 -Bu tests/experiments/papers/search_start.py --run "${NEW_RUN:?}" --steps search_pruned
+```
+
+#### Independent MoleculeACE comparison
+
+The [Paper 3 comparison](PAPER_3_OUTLINE.md#L363) checks the cliff definitions against the published labels.
+The comparison requires no model fits, main searches or classifier decisions.
+The [separate check](tests/experiments/papers/moleculeace_check.py) copies all 30 benchmark files and verifies 48,714 measurements.
+The check keeps all 5 scaffold folds and all applicable rules.
+Only the comparison can run in this folder.
+No results from the check belong in the production ledger.
+
+On 22 December the local 50-second check completed 5 folds for CHEMBL1862 Ki before the time limit interrupted CHEMBL1871 Ki.
+The saved CHEMBL1862 Ki record passed all 650 comparisons and the file check.
+All 6 synthetic checks passed.
+ARC verification remains outstanding.
+
+Check the interactive start estimates on the login node.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy
+export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
+python3 tests/slurm_scripts/queue_ledgers.py check --summary --run "$NEW_RUN" --interactive --cpus 8 --mem 32G --time 00:59:00
+```
+
+Use the measured ARC interactive request.
+Inside the allocation, keep the folder for inspection after the timed check.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy
+export KIRBY_SKIP_INSTALLS=1
+source ./setup.sh
+export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
+export ACE="${NEW_RUN%/*}/check_moleculeace_${SLURM_JOB_ID:?}"
+python3 -Bu tests/experiments/papers/moleculeace_check.py --source "$NEW_RUN" --run "$ACE" --data-dir /data/stat-ecr/scat9264/moleculeace_benchmark &&
+python3 -Bu tests/slurm_scripts/see_every_kind.py comparisons --run "$ACE" --dataset opig:opig_moleculeace_cliff_check --unit opig_moleculeace_cliff_check --unit-timeout 600
+python3 -Bu tests/experiments/papers/ledger.py --run "$ACE" audit --verify
+tail -n 10 "$ACE/logs/opig_opig_moleculeace_cliff_check__paper3__opig_moleculeace_cliff_check.log"
+```
+
+The comparison saves each finished target in `comparisons/opig_moleculeace_cliff_check.json.partial.jsonl`.
+Inspect completed targets and the log before another attempt.
+
 #### Submission and check-in
 
 ARC accepted **100 general Papers jobs** on medium, IDs `14323472` through `14323571`.

@@ -638,6 +638,10 @@ def _report(current, verify, errors):
     if P.model_sweep.SMOKE in settings:
         name, key = P.model_sweep.check_smoke(current, settings)
         print(f'Isolated model check | {name} | {key} | debug output only')
+    elif 'moleculeace_check' in settings:
+        from experiments.papers import moleculeace_check
+        moleculeace_check.check_plan(current, settings)
+        print(f'Isolated MoleculeACE check | {len(MOLECULEACE_TARGETS)} targets | debug output only')
     else:
         _coverage(tasks, settings, errors)
     if verify:
