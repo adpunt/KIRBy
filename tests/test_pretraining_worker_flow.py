@@ -109,6 +109,23 @@ def test_only_hidden_binary_and_continuous_entries_contribute_to_one_mse(monkeyp
     np.testing.assert_allclose(predicted.grad.numpy()[hidden], [2/3, 4/3, -2])
 
 
+@pytest.mark.parametrize('constant', [False, True])
+def test_validation_labels_cannot_change_the_task_scale(constant):
+    groups = np.repeat(np.arange(10), 2)
+    labels = np.ones(20, dtype='f4') if constant else np.arange(20, dtype='f4')
+    scaled, train, validation, record = pretraining.task_labels(labels, groups)
+    assert set(groups[train]).isdisjoint(groups[validation])
+    assert record['mean'] == float(labels[train].mean())
+    assert record['standard_deviation'] == float(labels[train].std())
+    assert record['scale'] == (1.0 if constant else float(labels[train].std()))
+    labels[validation] += 10000
+    changed, _, _, other = pretraining.task_labels(labels, groups)
+    assert record == other
+    np.testing.assert_array_equal(scaled[train], changed[train])
+    np.testing.assert_allclose(changed[validation] * record['scale'] + record['mean'],
+                               labels[validation], rtol=1e-6)
+
+
 @pytest.mark.parametrize('objective', sorted(pretraining.OBJECTIVES))
 def test_task_fits_with_real_adam_and_approved_settings(tmp_path, monkeypatch, objective):
     """Run the same two learning rates through the real training and prediction code."""
@@ -221,7 +238,6 @@ def test_pretraining_unit_restart(tmp_path, monkeypatch, objective, compare):
         return predict(net, matrix)
     monkeypatch.setattr(pretraining, 'predict_in_batches', check_predict)
     labels = data['labels'][:8].astype('f4')
-    scaled = (labels - labels.mean()) / labels.std()
     def prediction_bias(rate, scratch):
         return rate * 1000 * (-1 if scratch else 1)
     expected_width = dict(hidden_features=10, chembl_activity=1, rdkit_descriptors=3,
@@ -245,6 +261,7 @@ def test_pretraining_unit_restart(tmp_path, monkeypatch, objective, compare):
             assert all(p.requires_grad for p in net.parameters())
             assert kw['patience'] == settings['patience'] and kw['batch_size'] == settings['batch_size']
             assert kind == pretraining.MEAN_SQUARED_ERROR
+            scaled = (labels - labels[train].mean()) / labels[train].std()
             np.testing.assert_allclose(target, scaled)
             if not task_inputs:
                 task_inputs.append((matrix.copy(), target.copy(), train.copy(), held.copy()))
@@ -283,7 +300,7 @@ def test_pretraining_unit_restart(tmp_path, monkeypatch, objective, compare):
         rate, state, tr, ho = call
         assert trained['scored'] is True
         # Independent predictions distinguish both rates and both starting points.
-        prediction = prediction_bias(rate, scratch) * labels.std() + labels.mean()
+        prediction = prediction_bias(rate, scratch) * labels[tr].std() + labels[tr].mean()
         expected = np.sqrt(np.mean((data['labels'][8:] - prediction)**2))
         assert trained['heldout_score'] == pytest.approx(expected)
         assert ('history' in trained) is compare
@@ -301,6 +318,12 @@ def test_pretraining_unit_restart(tmp_path, monkeypatch, objective, compare):
         inputs.validate_result(result, pt, dataset, objective, 0, 5, result_path=output)
         assert result['result_schema'] == inputs.result_schema(args.training_options)
         assert result['training_options']['further_training'] == settings
+        tr, ho = task_inputs[0][2:]
+        assert result['task_label_scale'] == dict(
+            fit_on='training_labels_only', n_training=len(tr), n_validation=len(ho),
+            mean=float(labels[tr].mean()), standard_deviation=float(labels[tr].std()),
+            scale=float(labels[tr].std()), early_stopping_split_sha256=artifacts.fingerprint(
+                dict(train=tr.tolist(), holdout=ho.tolist())))
         assert result['target']['kind'] == pretraining.OBJECTIVES[objective]
         assert result['target']['width'] == result['output_width'] == expected_width
         assert result['n_features'] == 10 and result['metric'] == 'rmse'
@@ -360,10 +383,18 @@ def test_pretraining_unit_restart(tmp_path, monkeypatch, objective, compare):
     saved = {p: (p.stat().st_mtime_ns, inputs.digest(p)) for p in files}
     if compare:
         previous = dict(first, result_schema=inputs.PREVIOUS_FINE_TUNING_SCHEMA)
-        old_bytes = json.dumps(previous).encode()
-        output.write_bytes(old_bytes)
         with pytest.raises(ValueError, match='result_schema'):
             inputs.validate_result(previous, pt, dataset, objective, 0, 5, result_path=output)
+        changed = dict(first, task_label_scale=dict(first['task_label_scale'],
+                                                    early_stopping_split_sha256='0' * 64))
+        with pytest.raises(ValueError, match='different splits'):
+            inputs.validate_result(changed, pt, dataset, objective, 0, 5, result_path=output)
+    unscaled = dict(first)
+    unscaled.pop('task_label_scale')
+    with pytest.raises(ValueError, match='training labels only'):
+        inputs.validate_result(unscaled, pt, dataset, objective, 0, 5, result_path=output)
+    old_bytes = json.dumps(previous if compare and objective == 'hidden_features' else unscaled).encode()
+    output.write_bytes(old_bytes)
     def unexpected(*args, **kwargs):
         pytest.fail('Rebuilt already verified inputs')
     monkeypatch.setattr(pretraining_features, '_build', unexpected)
@@ -371,8 +402,8 @@ def test_pretraining_unit_restart(tmp_path, monkeypatch, objective, compare):
     second = run()
     if compare:
         assert earlier.read_bytes() == previous_input
-        archive = output.with_suffix(f'.json.{hashlib.sha256(old_bytes).hexdigest()}.previous')
-        assert archive.read_bytes() == old_bytes
+    archive = output.with_suffix(f'.json.{hashlib.sha256(old_bytes).hexdigest()}.previous')
+    assert archive.read_bytes() == old_bytes
     assert calls == inputs.FRACTIONS
     assert further_calls == first_calls
     assert scratch_calls == first_scratch

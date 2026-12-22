@@ -709,19 +709,14 @@ def run(a):
     X_held_her = apply_feature_selection(held_reps, feature_info)
     X_train_her_scaled = on_the_pretraining_scale(X_train_her, scaler)
     X_held_her_scaled = on_the_pretraining_scale(X_held_her, scaler)
-    y_train_her = np.asarray(labels[train_idx], dtype=np.float32)
     y_held_her = np.asarray(labels[held_out])
-    y_mean = float(y_train_her.mean())
-    y_spread = float(y_train_her.std())
-    y_spread = y_spread if y_spread > 1e-8 else 1.0
-    y_fit = ((y_train_her - y_mean) / y_spread).astype(np.float32)
-    inner_train, inner_holdout = early_stopping_split(len(y_fit), train_groups)
+    y_fit, inner_train, inner_holdout, label_scale = task_labels(labels[train_idx], train_groups)
+    # The task scale affects the scores, but not the pretrained weights.
+    base['task_label_scale'] = label_scale
     if compare_rates:
         rates = further.pop('learning_rates')
         if further.pop('frozen_layers') != 0 or further.pop('compare_from_scratch') is not True:
             raise ValueError('Compare both starting points with all layers trainable')
-        split_hash = artifacts.fingerprint(dict(train=inner_train.tolist(),
-                                                holdout=inner_holdout.tolist()))
     else:
         rates = [further.pop('learning_rate')]
 
@@ -762,7 +757,7 @@ def run(a):
                 label=f'{label} at {rate:g} ', learning_rate=rate,
                 check_losses=compare_rates, **further)
             pred = predict_in_batches(net, X_held_her_scaled).reshape(-1)
-            pred = pred * y_spread + y_mean
+            pred = pred * label_scale['scale'] + label_scale['mean']
             score = {
                 'scored': True,
                 'heldout_score': float(metric_fn(y_held_her, pred)),
@@ -779,7 +774,7 @@ def run(a):
                 score.update(learning_rate=rate, frozen_layers=0,
                              history=trained['history'],
                              initial_weights_sha256=initial_hash,
-                             early_stopping_split_sha256=split_hash)
+                             early_stopping_split_sha256=label_scale['early_stopping_split_sha256'])
             scores[f'{rate:g}'] = score
             print(f'  {label} at {rate:g}: {metric_name} '
                   f'{score["heldout_score"]:.4f} in {trained["seconds"]} s', flush=True)
@@ -918,6 +913,22 @@ def early_stopping_split(n, groups):
     order = np.random.RandomState(SEED).permutation(n)
     cut = int(round((1.0 - FURTHER_HOLDOUT_SHARE) * n))
     return order[:cut], order[cut:]
+
+
+def task_labels(outer_training_labels, groups):
+    """Standardise training and validation labels using only the labels that update weights."""
+    labels = np.asarray(outer_training_labels, dtype=np.float32)
+    train, validation = early_stopping_split(len(labels), groups)
+    if not len(train) or not len(validation):
+        raise ValueError('Task training requires both training and validation molecules')
+    fitted = labels[train]
+    mean, std = float(fitted.mean()), float(fitted.std())
+    scale = std if std > 1e-8 else 1.0
+    record = dict(fit_on=artifacts.TASK_LABEL_SCALE, n_training=len(train),
+                  n_validation=len(validation), mean=mean, standard_deviation=std, scale=scale,
+                  early_stopping_split_sha256=artifacts.fingerprint(
+                      dict(train=train.tolist(), holdout=validation.tolist())))
+    return ((labels - mean) / scale).astype(np.float32), train, validation, record
 
 
 def fractions(text):

@@ -9,6 +9,8 @@ import re
 from experiments.papers import pretraining_inputs as inputs
 from experiments.papers import pretraining_storage as storage
 
+TASK_LABEL_SCALE = 'training_labels_only'
+
 
 def fingerprint(record):
     encoded = json.dumps(record, sort_keys=True, allow_nan=False, default=float)
@@ -98,9 +100,11 @@ def preserve_previous_result(path):
     if not isinstance(saved, dict):
         return
     settings = saved.get('training_settings')
+    label_scale = saved.get('task_label_scale')
     if (saved.get('result_schema') == inputs.PREVIOUS_FINE_TUNING_SCHEMA
             or (saved.get('result_schema') in (inputs.FINE_TUNING_SCHEMA, inputs.RESULT_SCHEMA)
-                and (not isinstance(settings, dict) or 'validation_loss' not in settings))):
+                and (not isinstance(settings, dict) or 'validation_loss' not in settings
+                     or not isinstance(label_scale, dict) or label_scale.get('fit_on') != TASK_LABEL_SCALE))):
         archive = path.with_suffix(f'.json.{hashlib.sha256(previous).hexdigest()}.previous')
         temp = storage.file(archive.with_suffix(f'.{os.getpid()}.pending'))
         with storage.open_file(temp, 'wb') as handle:
@@ -247,6 +251,27 @@ def verify_scores(d, fraction):
                             d['training_options']['further_training']['patience'], 'Task training')
 
 
+def _verify_task_label_scale(d):
+    record = d.get('task_label_scale')
+    require(isinstance(record, dict) and record.get('fit_on') == TASK_LABEL_SCALE,
+            'Task label scale must use training labels only')
+    require(all(type(record.get(k)) is int and record[k] > 0 for k in ('n_training', 'n_validation'))
+            and record['n_training'] + record['n_validation'] == d['n_train'],
+            'Task label counts differ from the outer training fold')
+    std = record.get('standard_deviation')
+    require(finite(record.get('mean')) and finite(std) and std >= 0
+            and finite(record.get('scale')) and record['scale'] == (std if std > 1e-8 else 1.0),
+            'Invalid task label scale')
+    split = record.get('early_stopping_split_sha256')
+    require(isinstance(split, str) and re.fullmatch('[0-9a-f]{64}', split),
+            'Missing task label split')
+    if 'learning_rates' in d['training_options']['further_training']:
+        # verify_scores already checks that every fit uses this same split.
+        require(all(score['early_stopping_split_sha256'] == split
+                    for score in d['from_scratch_by_learning_rate'].values()),
+                'Task label scale and training used different splits')
+
+
 def verify_result(d, result_path, *, publish=False):
     """Bind the worker's checked tensors to the result without loading torch in the ledger."""
     from experiments.papers import pretraining as pt
@@ -308,6 +333,7 @@ def verify_result(d, result_path, *, publish=False):
                 and inputs.checked_digest(checkpoint) == entry['checkpoint_sha256'],
                 'Pretraining checkpoint changed')
         verify_scores(d, fraction)
+    _verify_task_label_scale(d)
     signature = fingerprint(d)
     proof = storage.file(folder / f'verified-{signature}.sha256')
     if publish:

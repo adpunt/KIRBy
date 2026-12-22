@@ -2,15 +2,15 @@
 
 **22 December** · Adelaide asked for the ledger first, then every open question, one at a time.
 The numbers identify topics in these notes.
-Adelaide answered questions 1 and 3 to 6.
+Adelaide answered questions 1 to 6.
 The main searches have all required choices for the 39 vector tasks.
 Adelaide also wants per-series models and vector models on transformed nucleotide sequences.
-The next open question concerns label standardisation for fine-tuning and training from scratch.
+The next open question concerns a Paper 2 comparison on LogD, Caco-2 and hERG Ki.
 
 After the [ledger checks](PAPERS_LEDGER_STATUS.md#work-available-to-the-100-general-jobs), return to each open topic.
 Give the prediction task, the calculation affected, the options, the measured differences and a recommendation before asking for a decision.
 
-- Questions 2, 7 and 10 to 16 concern pretraining, Paper 2 and new prediction tasks.
+- Questions 7 and 10 to 16 concern Paper 2 and new prediction tasks.
 - Questions 8 and 9 concern the separate cliff classifier sweep.
 - Question 17 follows the representative noise results on fold 0.
 
@@ -29,18 +29,22 @@ The previous mean of the 2 batch losses gave 5.0000 MSE.
 The mean across all 257 predictions gives 1.0311 MSE.
 The effect on held-out RMSE is unmeasured.
 
-## 2. Which labels determine the mean and standard deviation for fine-tuning and training from scratch?
+## 2. Which labels determine the mean and standard deviation for fine-tuning and training from scratch? Decided on 22 December
+
+Adelaide replied “yes i agree with that” to using only the 3,228 training labels in the LogD example.
+For every fold, calculate the mean and standard deviation from the labels used to update the weights.
+Use the same values for fine-tuning and training from scratch at both learning rates.
 
 The local LogD fold 0 labels, scaffolds and split matched the saved search inputs.
-The worker keeps 1,006 outer test labels separate in both options.
+Both calculations exclude the 1,006 outer test labels.
 Of the other 4,022 samples, 3,228 update the weights and 794 determine when training stops.
 
 | Labels used | Mean in LogD units | Standard deviation in LogD units |
 |---|---:|---:|
-| All 4,022 outer training labels, as implemented | 2.10895 | 1.17086 |
-| Only the 3,228 labels used to update the weights | 2.10235 | 1.17371 |
+| Earlier calculation with all 4,022 outer training labels | 2.10895 | 1.17086 |
+| Approved calculation with the 3,228 labels used to update the weights | 2.10235 | 1.17371 |
 
-The second option uses the same mean and standard deviation for validation and for converting predictions back to LogD units.
+The [training code](tests/experiments/papers/pretraining.py) uses the same mean and standard deviation for validation and for converting predictions back to LogD units.
 The effect on held-out RMSE is unmeasured.
 This choice leaves the pretraining features and descriptor targets unchanged.
 

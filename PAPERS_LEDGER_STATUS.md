@@ -122,12 +122,15 @@ The earlier 276-feature matrix alone cannot verify the calculation on each train
 For a wall of 23 hours 59 minutes, ARC estimated 25 December at 09:51:54.
 HTC estimated 4 January at 17:25:56 for the same wall.
 The submission estimate for the 100 ARC jobs came before both dates.
-The proposed short check allows 11 hours 50 minutes for the search within a 12-hour wall.
-Submission of the short check is unconfirmed.
-Check the job name before repeating any request.
+ARC accepted job `14329711` on short with 8 CPUs, 64 GB of memory and a 12-hour wall.
+The separate check allows 11 hours 50 minutes for the search.
+ARC estimated a start on 22 December at 12:10:10.
+HTC estimated 25 December at 16:32:25 for the same request.
+The actual start and the fold 0 scores remain unconfirmed.
+The 100 general jobs can take work from the December run independently of this check.
 
 ```bash
-squeue -M arc -u "$USER" -n kp_2d798101444b -o '%i %j %P %T %S %R'
+squeue -M arc -u "$USER" -j 14329711 -o '%i %j %P %T %S %R'
 ```
 
 Read the isolated search and its saved scores after the job ends.
@@ -1066,13 +1069,11 @@ Use absolute paths from the login prompt and direct file checks with time limits
 
 ## Questions waiting for Adelaide
 
+Adelaide answered [questions 1 to 6](PAPERS_LEDGER_QUESTIONS.md).
+The remaining questions below leave the 39 main vector searches unchanged.
+
 | Choice | Evidence | Work waiting |
 |---|---|---|
-| 2. Task label scaling | [Early stopping questions](#early-stopping-questions-from-the-worker-check-on-21-december) | Fine-tuning and matched fits from scratch |
-| 3. Graph kernel feature selection | The 95% sparsity filter uses held-out molecules. Training-only lists differed on every checked fold. The score difference is unmeasured. | 10 prediction tasks. The choice concerns the whole dataset, each outer training fold or each outer and inner training fold. |
-| 4. ESM-2 position selection | The [Papers loader](tests/experiments/_shared.py) uses all sequences for the 20 positions. The [survey](tests/antibody_baseline_survey.py) uses training sequences. Score and timing differences are unmeasured. | `flab_binding_koenig`, `flab_expression_adams`, `tz_her2_multiclass`, `ginkgo_colloidal`, `ginkgo_hic` and `ginkgo_titer` |
-| 5. Reaction component indicators | The loader reads the component categories from all reactions. Held-out additives account for 4 to 5 features per fold on Buchwald–Hartwig and 8 to 10 on Doyle plates. | Confirm the source of the category list before the 2 searches. The score difference between a fixed experimental design and training categories is unmeasured. |
-| 6. Second model for `nt_promoter_tata` | [October results](scratchpad/precompute_cuts/DECISIONS.md) include LightGBM at 0.7173 MCC, SVM at 0.7104 MCC and DNN at 0.6995 MCC. The [December policy](tests/experiments/dataset_policy.py) excludes SVM. | Searches on one prediction task |
 | 7. Partner features | All original LogD features plus both complete partners give 5,709 or 5,120 features. Adding selected partner features gives a different width per fold. Both RMSE values are unmeasured. | The partner comparison on LogD, Caco-2 and hERG Ki |
 | 8. Classifier activity values | [Pair labels](#classifier-checks-on-21-december) differ across the three conversions. The inclusive gap is unchanged. | Separate classifier sweep |
 | 9. SVM limit for the separate classifier sweep | The 10,000-example limit blocks 6,093 fits. Running the same SVM above the limit would leave 0 blocked by the registry. Runtime is unmeasured. | The classifier sweep only |
@@ -2016,9 +2017,13 @@ The worker now averages validation loss across all predictions scored.
 The worker records the calculation in the training settings and checks the settings before reusing weights and scores.
 The [calculation check](tests/test_pretraining_train_network.py) passed for a final batch of 1 sample after a batch of 256 samples.
 
-[Question 2](PAPERS_LEDGER_QUESTIONS.md) concerns the labels used to calculate the mean and standard deviation during fine-tuning and training from scratch.
-The worker already excludes outer test labels.
-The worker still includes validation labels.
+Adelaide answered [question 2](PAPERS_LEDGER_QUESTIONS.md) on 22 December.
+Fine-tuning and training from scratch use only the labels that update the weights to calculate the mean and standard deviation.
+LogD fold 0 uses 3,228 training labels and excludes 794 validation labels and 1,006 test labels from both calculations.
+Earlier results missing this record need new task fits.
+The saved pretrained weights and main searches remain unchanged.
+All 17 [synthetic checks](tests/test_pretraining_worker_flow.py) passed locally in 41.50 seconds.
+The test RMSE difference remains unmeasured.
 
 The [late handoff](PRETRAINING_LEDGER_HANDOFF_2026-12-17.md) reported 725 of 1,824 configurations for LogD fold 0.
 The [current grid check](tests/test_papers_excluded_coverage.py) counts 7,080 configurations per outer fold for LogD with exclusions.
