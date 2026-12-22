@@ -1,11 +1,26 @@
-# Papers 2 and 3 ledger · 21 December 2026
+# Papers 2 and 3 ledger · 22 December 2026
 
 [Numbered questions and decisions](PAPERS_LEDGER_QUESTIONS.md)
 
-**Next on ARC** · Repeat the reaction check inside an allocated session. Submissions remain paused.
+**Next on ARC** · Preview and submit the available first view builds using current start estimates.
 Keep the November run, settings, claims, pointer and caches unchanged.
 The new run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`.
 Use `--run "$NEW_RUN"` for this run because `CURRENT_PAPERS` still points to the November run.
+
+### ARC on 22 December
+
+The recorded reaction check passed on `arc-c296` in 153.5 seconds.
+The log is `$NEW_RUN/logs/first_checks_fcphuhqu/check_reaction.log`.
+The previous 120-second limit would have stopped this check 33.5 seconds early.
+No repeat is needed.
+
+The recorded success releases the 2 reaction builds.
+If the other requests are unchanged, 34 first builds are available, 2 tasks wait for shared views and 3 Ginkgo tasks remain held.
+Use the count and wall from [the current queue check](tests/slurm_scripts/runbook/RUN_BOTH_LEDGERS.md#choose-workers-for-the-first-view-builds).
+The GPU count is included in the ARC count.
+The first batch covers view builds only.
+The [initial search preview](#first-searches-by-prediction-task) separates 100 pruned folds waiting for views from 95 pruned folds waiting for choices.
+The next independent server check is the standard pruned search on LogD fold 0 in a separate folder.
 
 ### ARC checks on 21 December
 
@@ -31,7 +46,7 @@ The second timeout also occurred during mapping, before RXNFP.
 Neither timeout identifies the cause.
 The separate reaction check stopped after 32 seconds with signal 4.
 The [reaction log](#reaction-import-on-21-december) identifies a failed memory reservation by V8 during import.
-The 2 reaction builds are now held until a recorded check succeeds.
+The failed check held both reaction builds until 22 December.
 No attempt was spent.
 
 ### First view builds on 21 December
@@ -69,7 +84,7 @@ The log does not establish how much physical memory was in use.
 Chython 1.68 starts V8 while importing its 2D drawing code.
 The [Papers reaction code](src/kirby/representations/reaction.py) now loads Chython without starting the drawing engine.
 The change leaves the graph parser, atom mapping and fingerprint calculation unchanged.
-Only the 2 held reaction tasks request CGR Morgan in the current plan.
+Only the 2 reaction tasks request CGR Morgan in the current plan.
 
 The [local comparison](tests/test_papers_reaction_views.py) used fixed atom maps for the 3 control reactions.
 All 6,144 bits matched the original Chython 1.68 fingerprints with V8 active.
@@ -80,14 +95,14 @@ ARC reported RXNMapper 0.4.3, RXNFP 0.1.0, Transformers 4.48.1 and PyTorch 2.2.2
 The interactive and queued reaction checks now share a 600-second limit.
 The logs separate package imports, model loading, atom mapping and fingerprint calculations.
 This limit applies to the 3 control reactions only.
-Both reaction builds remain held until a recorded check passes on ARC.
+The recorded check subsequently passed on 22 December.
 
 The 22 December retry in `$NEW_RUN/logs/first_checks_jrf9gj3y` ran on `arc-login02` under base Python 3.9.
 The import of `py_mini_racer` failed after 3.2 seconds.
 The previous ARC check loaded the same package under `py311-kirby`.
 The [first checks](tests/slurm_scripts/papers_first_checks.py) now reject a login session or the wrong cluster Python before opening the ledger.
 
-On the login node, check the current interactive start time.
+For a future reaction failure, first check the interactive start time on the login node.
 
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy
