@@ -81,9 +81,29 @@ The interactive and queued reaction checks now share a 600-second limit.
 The logs separate package imports, model loading, atom mapping and fingerprint calculations.
 This limit applies to the 3 control reactions only.
 Both reaction builds remain held until a recorded check passes on ARC.
-Inside an ARC allocation, repeat only the reaction check.
+
+The 22 December retry in `$NEW_RUN/logs/first_checks_jrf9gj3y` ran on `arc-login02` under base Python 3.9.
+The import of `py_mini_racer` failed after 3.2 seconds.
+The previous ARC check loaded the same package under `py311-kirby`.
+The [first checks](tests/slurm_scripts/papers_first_checks.py) now reject a login session or the wrong cluster Python before opening the ledger.
+
+On the login node, check the current interactive start time.
 
 ```bash
+cd /data/stat-ecr/scat9264/KIRBy
+git pull --ff-only
+export KIRBY_SKIP_INSTALLS=1
+source ./setup.sh
+python3 tests/slurm_scripts/queue_ledgers.py check --summary --interactive --cpus 8 --mem 32G --time 00:59:00
+```
+
+Run the printed session command. Inside the allocation, repeat only the reaction check.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy
+export KIRBY_SKIP_INSTALLS=1
+source ./setup.sh
+export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
 python3 -Bu tests/slurm_scripts/papers_first_checks.py --run "${NEW_RUN:?}" --reaction-only --record
 ```
 

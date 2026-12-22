@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,23 @@ TESTS = Path(__file__).resolve().parents[1]
 PAPERS = TESTS / 'experiments' / 'papers'
 if not __package__:
     sys.path.insert(0, str(TESTS))
+
+
+def _check_session():
+    """Keep login shells and base Python from recording failed ARC checks."""
+    host = socket.gethostname().split('.')[0]
+    login = host.startswith(('arc-login', 'htc-login'))
+    if not (login or re.fullmatch(r'(arc|htc)-[a-z]+[0-9]+', host)
+            or os.environ.get('SLURM_CLUSTER_NAME') in ('arc', 'htc')):
+        return
+    if login or not os.environ.get('SLURM_JOB_ID'):
+        raise ValueError(f'On {host}. Run the check inside an allocated session. '
+                         'No check recorded. Get the session command with\n'
+                         'python3 tests/slurm_scripts/queue_ledgers.py check --summary '
+                         '--interactive --cpus 8 --mem 32G --time 00:59:00')
+    if Path(sys.prefix).name != 'py311-kirby' or sys.version_info[:2] != (3, 11):
+        raise ValueError(f'On {host} with {sys.executable}. Run source ./setup.sh inside '
+                         'the allocation to activate py311-kirby. No check recorded.')
 
 
 def _validate(run):
@@ -141,6 +159,7 @@ def _record_reaction(root, logs, *, passed=False):
 
 
 def check(run, *, record=False, moleculeace=None, reaction_only=False):
+    _check_session()
     root = _validate(run)
     logs = Path(tempfile.mkdtemp(prefix='first_checks_', dir=root / 'logs'))
     print(f'Check logs | {logs}', flush=True)

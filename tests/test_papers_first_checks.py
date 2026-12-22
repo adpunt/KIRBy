@@ -19,6 +19,22 @@ def _make(tmp_path, name='fresh'):
     return run
 
 
+def test_wrong_shell_cannot_change_a_recorded_check(tmp_path, monkeypatch):
+    monkeypatch.setattr(checks, '_validate', lambda _: pytest.fail('Unexpected ledger access'))
+    monkeypatch.setenv('SLURM_JOB_ID', '123')
+    monkeypatch.setattr(checks.socket, 'gethostname', lambda: 'arc-login02.arc.ox.ac.uk')
+    with pytest.raises(ValueError, match='allocated session'):
+        checks.check(tmp_path, record=True, reaction_only=True)
+    monkeypatch.setattr(checks.socket, 'gethostname', lambda: 'arc-c297')
+    monkeypatch.setattr(checks.sys, 'prefix', '/opt/base')
+    with pytest.raises(ValueError, match='source ./setup.sh'):
+        checks.check(tmp_path, record=True, reaction_only=True)
+    assert not list(tmp_path.iterdir())
+    monkeypatch.setattr(checks.sys, 'prefix', '/data/stat-cadd/scat9264/py311-kirby')
+    monkeypatch.setattr(checks.sys, 'version_info', (3, 11, 3))
+    checks._check_session()
+
+
 def test_reaction_timeout_holds_only_dependent_builds_until_recorded_success(tmp_path, monkeypatch, capsys):
     from experiments.papers import resources
 
