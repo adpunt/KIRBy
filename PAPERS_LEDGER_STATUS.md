@@ -2,7 +2,7 @@
 
 [Numbered questions and decisions](PAPERS_LEDGER_QUESTIONS.md)
 
-**Next on ARC** · Verify the isolated hERG Ki pruned search on fold 0 before opening the molecular and antibody searches.
+**Next on ARC** · Preview all 39 vector tasks and verify the isolated hERG Ki pruned search before opening production searches.
 Keep the November run, settings, claims, pointer and caches unchanged.
 The new run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`.
 Use `--run "$NEW_RUN"` for this run because `CURRENT_PAPERS` still points to the November run.
@@ -35,7 +35,7 @@ Neither comparison has a registered model sweep yet.
 The initial sample count and models for the new comparisons remain open.
 Adelaide has chosen no smaller set of tasks.
 
-The ARC queue showed all 100 jobs pending for priority on medium under `stat-ecr`.
+The earlier ARC queue showed all 100 jobs pending for priority on medium under `stat-ecr`.
 Both fair-share reports showed higher scores for `stat-cadd`.
 Start times for identical requests under both accounts remain unmeasured.
 Leave billing to Slurm.
@@ -118,7 +118,9 @@ The 2 additional QM9 tasks still share the first QM9 build.
 ARC session `14327266` verified all 15 views for 1,412 molecules across 769 scaffolds.
 The ordered SMILES cache matched 14 linked views.
 The check used the separate folder `/data/stat-ecr/scat9264/papers/check_pruned_herg_ki_14327266`.
-The production run still needs its own view verification.
+The 12:14 production audit independently verified the files and headers for all 15 hERG Ki views.
+The production log confirms an ordered SMILES match for all 14 linked views.
+The loader checks sample order and values before fitting.
 The fold 0 check uses SVM and DNN across all 8 feature budgets.
 The graph kernel features depend on the training molecules in each split.
 The earlier 276-feature matrix alone cannot verify the calculation on each training split.
@@ -130,7 +132,8 @@ ARC accepted job `14329711` on short with 8 CPUs, 64 GB of memory and a 12-hour 
 The separate check allows 11 hours 50 minutes for the search.
 ARC estimated a start on 22 December at 12:10:10.
 HTC estimated 25 December at 16:32:25 for the same request.
-The actual start and the fold 0 scores remain unconfirmed.
+At the 12:11 check, ARC still showed job `14329711` waiting for priority with no start estimate.
+The isolated pruned search had no scores to review.
 The 100 general jobs can take work from the December run independently of this check.
 
 ```bash
@@ -257,7 +260,29 @@ Inspect completed targets and the log before another attempt.
 ARC accepted **100 general Papers jobs** on medium, IDs `14323472` through `14323571`.
 Each job requested 8 CPUs, 64 GiB and 47 hours 59 minutes.
 The submission estimate was 24 December at 15:00.
-The latest queue check showed all 100 jobs waiting for priority.
+At the 12:11 check on 22 December, 2 general ARC jobs were running and 98 were waiting for priority on medium.
+The ledger reported 1 completed view build, 2 running builds and 36 pending builds.
+The ledger recorded 0 failures and 0 skips.
+Of the pending builds, 34 were eligible and 2 were waiting.
+Those counts leave 64 waiting jobs without distinct work at that moment.
+The 55 pretraining search comparisons remain behind other eligible work.
+The 12:14 audit matched both running jobs to ARC on medium.
+Both jobs were on the first of 4 attempts.
+The audit found 0 wall timeouts and 0 unconfirmed jobs.
+The completed hERG Ki build passed the file and header checks.
+No production searches had finished.
+
+| ARC job | Prediction task | Latest log at 12:14 |
+|---|---|---|
+| `14323472` | Therapeutic humanness | ProtT5 was rebuilding a private view for 506 distinct sequence pairs from 564 antibodies. |
+| `14323473` | Ginkgo AC-SINS | ProstT5 reported 20 of 480 distinct sequences for the SaProt view. |
+
+The [ESM-2 views](src/kirby/representations/antibody.py) for humanness use the hidden states directly.
+The newly initialised `esm.pooler.dense` weights in the warning do not contribute to those features.
+The [ProstT5 calculation](src/kirby/representations/protein.py) saves each checked 3Di prediction before reporting progress every 20 sequences.
+The 4 representative tasks each had 0 of 31 verified noise comparisons on fold 0.
+All 800 later noise units were still held.
+
 The earlier preview for 34 named builds submitted no jobs.
 Do not repeat either request.
 
