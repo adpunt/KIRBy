@@ -1,5 +1,6 @@
 """Match waiting Papers workers to distinct eligible units before another batch."""
 from bisect import bisect_left
+from collections import Counter, defaultdict
 import hashlib
 from pathlib import Path
 import sys
@@ -45,6 +46,65 @@ def unmatched(requirements, workers):
         if index >= 0:
             remaining.pop(index)
     return remaining
+
+
+def report(current, jobs, candidates):
+    """Count distinct units and jobs for this run, without assigning work."""
+    from experiments.papers.resources import view_job_name
+
+    root = current.root
+    rows = current.state['rows']
+    names = {view_job_name(root, name) for name, row in rows.items() if row['kind'] == 'dataset'}
+    general = prefix(root)
+    active = {}
+    for job in jobs:
+        if job['cluster'] == 'arc' and job['name'].startswith(general):
+            kind = 'general'
+        elif job['name'] in names:
+            kind = 'views'
+        else:
+            continue
+        key = job['cluster'], job['id']
+        description = kind, job['cluster'], job['partition'], job['state'], job['reason']
+        if active.setdefault(key, description) != description:
+            raise ValueError(f'Conflicting listings for {key[0]} job {key[1]}')
+    waiting = pending(root, jobs)
+    counts = defaultdict(Counter)
+    failures = []
+    for name, row in rows.items():
+        for step in row['stages']:
+            for key, unit in step['units'].items():
+                counts[step['name']][unit['status']] += 1
+                if unit['status'] == 'failed':
+                    failures.append(f"{name} {step['name']} {key} | {unit.get('error') or 'unknown cause'}"
+                                    f" | log {unit.get('log') or 'unknown'}")
+    times = []
+    for row, step, key in candidates:
+        times.append(current.required_wall(row, step['name'], key))
+        counts[step['name']]['eligible'] += 1
+
+    print(f'Papers run {root}')
+    print('Step | ok | running | failed | skipped | pending | eligible including retries')
+    for title, tally in counts.items():
+        print(title, *(tally[k] for k in ('ok', 'running', 'failed', 'skipped', 'pending', 'eligible')),
+              sep=' | ')
+    for failure in failures:
+        print(failure)
+    print('Jobs for this run | cluster | partition | state | reason | count')
+    for group, total in sorted(Counter(active.values()).items()):
+        print(*group, total, sep=' | ')
+    if not active:
+        print('No matching general or named view jobs in the queues.')
+    remaining = unmatched(times, waiting)
+    covered = len(times) - len(remaining)
+
+    def count(n, noun):
+        return f'{n} {noun}' + ('' if n == 1 else 's')
+
+    print(f"{count(len(times), 'eligible unit')} now | {times.count(0)} without matching times")
+    print(f"{count(len(waiting), 'waiting ARC job')} | {covered} with distinct eligible work by wall time"
+          f" | {len(waiting) - covered} without current work | {count(len(remaining), 'unit')} beyond waiting jobs")
+    print('Running jobs can take further units. Use ledger.py audit --jobs to check running claims.')
 
 
 def remaining(requirements, workers, n):

@@ -2,25 +2,61 @@
 
 [Numbered questions and decisions](PAPERS_LEDGER_QUESTIONS.md)
 
-**Next on ARC** · Preview and submit the available first view builds using current start estimates.
+**Next on ARC** · Check the pruned search before opening the main searches for the queued jobs.
 Keep the November run, settings, claims, pointer and caches unchanged.
 The new run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`.
 Use `--run "$NEW_RUN"` for this run because `CURRENT_PAPERS` still points to the November run.
 
 ### ARC on 22 December
 
+ARC accepted **100 general Papers jobs** on medium, IDs `14323472` through `14323571`.
+Each job requested 8 CPUs, 64 GiB and 47 hours 59 minutes.
+The submission estimate was 24 December at 15:00.
+The receipts establish submission only.
+The earlier preview for 34 named builds submitted no jobs.
+Do not repeat either request.
+
+Adelaide wrote “I submit to ledger -> it allocates work”.
+Use general Papers jobs for production.
+The ledger chooses work at allocation and again as jobs finish units.
+The job has no fixed prediction task, step or fold.
+The ledger can use new prediction tasks once their plans and settings are ready.
+Each prediction task keeps its own searches.
+
+The production run had 34 eligible view builds at submission.
+The 20 builds with optional GPU work were among those 34 builds.
+Another 2 prediction tasks needed shared views.
+The order checks held 3 Ginkgo tasks.
+All other steps were closed.
+If all 100 jobs start together before more work opens, 66 jobs could finish without a unit.
+
+Check the jobs for this run from the server checkout after setup.
+
+```bash
+export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
+python3 tests/slurm_scripts/queue_ledgers.py status --run "$NEW_RUN"
+```
+
+The status command shows each step and the jobs for this run on both clusters.
+The count matches each waiting general ARC job to at most one eligible unit by wall time.
+The count excludes running jobs, held jobs and jobs for other runs.
+Units without timings have no verified duration.
+Use `check` for fresh start estimates before submitting further jobs.
+
+The next server check needs a completed pruned fold and verified output in a separate run.
+The earlier LogD result with excluded views reached the first baseline only.
+A timeout cannot confirm completion.
+After verification use [search_start.py](tests/experiments/papers/search_start.py) with `--steps search_pruned --apply` on the new run.
+This step keeps both papers and the remaining searches closed.
+The current preview has 100 pruned folds waiting for views and 95 folds waiting for choices.
+
 The recorded reaction check passed on `arc-c296` in 153.5 seconds.
 The log is `$NEW_RUN/logs/first_checks_fcphuhqu/check_reaction.log`.
 The previous 120-second limit would have stopped this check 33.5 seconds early.
 No repeat is needed.
 
-The recorded success releases the 2 reaction builds.
-If the other requests are unchanged, 34 first builds are available, 2 tasks wait for shared views and 3 Ginkgo tasks remain held.
-Use the count and wall from [the current queue check](tests/slurm_scripts/runbook/RUN_BOTH_LEDGERS.md#choose-workers-for-the-first-view-builds).
-The GPU count is included in the ARC count.
-The first batch covers view builds only.
-The [initial search preview](#first-searches-by-prediction-task) separates 100 pruned folds waiting for views from 95 pruned folds waiting for choices.
-The next independent server check is the standard pruned search on LogD fold 0 in a separate folder.
+The successful check released the 2 reaction builds.
+The [initial search preview](#first-searches-by-prediction-task) lists the choices for the remaining searches.
 
 ### ARC checks on 21 December
 

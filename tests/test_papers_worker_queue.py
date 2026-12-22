@@ -31,6 +31,57 @@ def test_reservations_on_one_run(tmp_path):
         worker_queue.pending(tmp_path, [waiting(tmp_path, seconds='bad')])
 
 
+def test_status_separates_general_jobs_and_future_work(tmp_path, monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    tasks = {}
+    available = []
+    for i in range(39):
+        step = dict(name='reps', units={'reps': dict(status='pending')})
+        search = dict(name='search_pruned', units={f'search_f{f}': dict(status='pending') for f in range(5)})
+        row = dict(kind='dataset', stages=[step, search])
+        tasks[str(i)] = row
+        if i < 34:
+            available.append((row, step, 'reps'))
+    snapshot = SimpleNamespace(root=tmp_path, state={'rows': tasks}, settings=lambda: {},
+                               required_wall=lambda *args: 0)
+    jobs = [waiting(tmp_path, n, seconds=172740, partition='medium') for n in range(100)]
+    jobs.extend([jobs[1], waiting(tmp_path / 'other', 105, partition='medium'),
+                 waiting(tmp_path, 106, partition='short', name=resources.view_job_name(tmp_path, '1'),
+                         cluster='htc', state='R', reason='None')])
+    monkeypatch.setattr(queue, 'papers_available', lambda root, view_snapshot: snapshot)
+    monkeypatch.setattr(queue, 'papers_candidates', lambda current, settings, jobs: available)
+    monkeypatch.setattr(queue, 'my_jobs', lambda strict: jobs)
+    monkeypatch.setattr(queue, 'paper_settings', lambda root: {'open': {'search_pruned': False}})
+    monkeypatch.setattr(queue, 'run', lambda *a, **k: pytest.fail('Unexpected Slurm request'))
+    queue.main(['status', '--run', str(tmp_path)])
+    output = capsys.readouterr().out
+    assert 'reps | 0 | 0 | 0 | 0 | 39 | 34' in output
+    assert 'search_pruned | 0 | 0 | 0 | 0 | 195 | 0' in output
+    assert 'general | arc | medium | PD | Priority | 100' in output
+    assert 'views | htc | short | R | None | 1' in output
+    assert '100 waiting ARC jobs | 34 with distinct eligible work by wall time | 66 without current work' in output
+    assert not list(tmp_path.iterdir())
+
+
+def test_status_observes_search_holds_and_failed_units(tmp_path, monkeypatch, capsys):
+    from test_queue_ledgers import papers_fixture
+
+    root = papers_fixture(tmp_path, {'search_pruned': True})
+    state = (root / 'ledger.json').read_bytes()
+    settings = (root / 'RUN_SETTINGS.json').read_bytes()
+    jobs = [waiting(root, partition='medium')]
+    monkeypatch.setattr(queue, 'my_jobs', lambda strict: jobs)
+    monkeypatch.setattr(queue, 'run', lambda *a, **k: pytest.fail('Unexpected Slurm request'))
+    queue.main(['status', '--run', str(root)])
+    output = capsys.readouterr().out
+    assert 'search_pruned | 0 | 2 | 2 | 0 | 1 | 2' in output
+    assert 'logd search_pruned search_f2' in output
+    assert '1 unit beyond waiting jobs' in output
+    assert state == (root / 'ledger.json').read_bytes()
+    assert settings == (root / 'RUN_SETTINGS.json').read_bytes()
+
+
 def test_one_unit_for_each_sufficient_wall():
     required = [0, 120, 9000, 15000, 80000]
     assert worker_queue.remaining(required, {'1': 15000, '2': 420, '3': 10000}, 2) == [15000, 80000]

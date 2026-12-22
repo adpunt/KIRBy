@@ -2,6 +2,7 @@
 """Queue jobs for both ledgers, and release the old held jobs into them.
 
     python3 tests/slurm_scripts/queue_ledgers.py check         submits and changes nothing
+    python3 tests/slurm_scripts/queue_ledgers.py status --run FOLDER    Papers units and jobs for this run
     python3 tests/slurm_scripts/queue_ledgers.py submit 20     20 jobs
     python3 tests/slurm_scripts/queue_ledgers.py submit 20 --papers-only --dry-run
     python3 tests/slurm_scripts/queue_ledgers.py smoke --run FOLDER --dataset caco2 --step reps --unit reps --timeout 600
@@ -462,6 +463,23 @@ def papers_candidates(current, settings, jobs=None):
         if step['name'] == 'reps' and row['dataset'] not in builds:
             continue
         yield row, step, key
+
+
+def cmd_status(a):
+    """Read one run and both queues. Do not probe starts, claim work or retry a timeout."""
+    try:
+        current = papers_available(a.run, view_snapshot=True)
+        from experiments.papers import worker_queue
+
+        settings = current.settings()
+        jobs = my_jobs(strict=True)
+        candidates = list(papers_candidates(current, settings, jobs))
+        if current.settings() != settings:
+            raise ValueError('Settings changed during the check. Repeat the status command.')
+        worker_queue.report(current, jobs, candidates)
+        print_closed(a.run)
+    except (OSError, ImportError, KeyError, ValueError, TypeError, AttributeError) as exc:
+        sys.exit(f'Cannot check Papers jobs for {a.run}. {exc}')
 
 
 def _papers_root(selected):
@@ -964,6 +982,9 @@ def main(argv=None):
     check.add_argument('--interactive', action='store_true', help='check interactive and devel')
     check.add_argument('--gpu', action='store_true', help='check 1 GPU on htc with the same CPU, memory and wall request')
     check.set_defaults(fn=cmd_check)
+    status = sub.add_parser('status', help='count current Papers units and jobs without probing starts')
+    status.add_argument('--run', required=True, type=named_run)
+    status.set_defaults(fn=cmd_status)
     smoke = sub.add_parser('smoke', help='check one isolated Papers worker unit on a batch partition')
     smoke.add_argument('--run', required=True, type=Path, help='existing worker-smoke run')
     smoke.add_argument('--dataset', required=True)
