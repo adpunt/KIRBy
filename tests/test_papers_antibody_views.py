@@ -47,6 +47,56 @@ def gpu(run):
     return set(resources.first_cuda_views(run, run.settings(), TASK))
 
 
+def test_optional_value_comparison_finds_rebuild_without_touching_views(run, capsys, monkeypatch):
+    shared = Path(run.settings()['shared_cache'])
+    originals = {}
+    for name in ('igt5', 'esmc'):
+        copy = ab.survey_path(shared, HEAVY, LIGHT, name)
+        copy.parent.mkdir(exist_ok=True, parents=True)
+        np.save(copy, np.full((2, 4), 2.0 if name == 'igt5' else 1.0))
+        for source in (copy, shared / 'rep_cache' / TASK / copy.name):
+            originals[source] = source.read_bytes()
+    state = run.path.read_bytes()
+    assert probe.check(run.root, task=TASK, record=True) == 0
+    before = marker(run).read_bytes()
+    assert not gpu(run)
+    assert probe.check(run.root, task=TASK, compare_values=True) == 0
+    assert 'different ordered copies 1 | igt5' in capsys.readouterr().out
+    assert marker(run).read_bytes() == before
+    assert probe.check(run.root, task=TASK, record=True, compare_values=True) == 0
+    assert run.path.read_bytes() == state
+    assert all(path.read_bytes() == data for path, data in originals.items())
+    with monkeypatch.context() as ctx:
+        ctx.setattr(ab, '_same_values', lambda *args: pytest.fail('Reading arrays during scheduling'))
+        assert gpu(run) == {'igt5'}
+    # An updated survey invalidates the earlier comparison before a claim.
+    np.save(ab.survey_path(shared, HEAVY, LIGHT, 'igt5'), np.ones((2, 4)))
+    assert not gpu(run)
+    assert probe.check(run.root, task=TASK, record=True, compare_values=True) == 0
+    assert not gpu(run)
+
+
+def test_value_check_requires_one_task_and_rejects_a_changed_survey(run, monkeypatch):
+    with pytest.raises(ValueError, match='--dataset'):
+        probe.check(run.root, compare_values=True, record=True)
+    shared = Path(run.settings()['shared_cache'])
+    survey = ab.survey_path(shared, HEAVY, LIGHT, 'igt5')
+    survey.parent.mkdir(parents=True, exist_ok=True)
+    np.save(survey, np.full((2, 4), 2.0))
+    compare = ab.different_copies
+
+    def changed(*args):
+        conflicts = compare(*args)
+        np.save(survey, np.ones((2, 4), dtype=np.float32))
+        return conflicts
+
+    monkeypatch.setattr(ab, 'different_copies', changed)
+    assert probe.check(run.root, task=TASK, compare_values=True, record=True) == 1
+    assert not marker(run).exists()
+    assert resources.order_check_hold(run.settings(), TASK)
+    assert not gpu(run)
+
+
 def test_order_check_routes_only_proven_builds_and_never_changes_a_view_or_claim(run):
     shared = Path(run.settings()['shared_cache'])
     files = [run.path, run.events, run.md, run.root / ledger.SETTINGS_NAME,

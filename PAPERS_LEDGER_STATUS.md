@@ -106,6 +106,23 @@ The log shows loading 3 checkpoint files took 13 seconds.
 The time to complete the rebuild is unmeasured.
 Keep the original arrays and the isolated folder intact.
 
+The initial order check looked for missing copies.
+A copy can exist and still disagree with the stored view.
+The optional [antibody check](tests/experiments/papers/check_antibody_views.py) compares older GPU views at the precision used by the loader.
+Run the comparison on an allocated CPU while the first production build is pending.
+
+```bash
+python3 -Bu tests/experiments/papers/check_antibody_views.py --run "${NEW_RUN:?}" --dataset humanness_therapeutic --compare-values --record
+```
+
+The report separates missing copies from copies with different values.
+Each confirmed difference allows a private build on an available GPU.
+ARC CPU builds remain eligible.
+The queue checks whether either file has changed since the comparison.
+The build still checks the actual values before reuse.
+The synthetic IgT5 check confirmed a difference and kept both files unchanged.
+The server reason for the missing match remains unconfirmed.
+
 #### Molecular and antibody searches
 
 Use the existing ARC jobs for the main searches once a separate pruned fold passes verification.

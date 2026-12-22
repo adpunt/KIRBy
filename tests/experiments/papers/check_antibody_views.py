@@ -108,7 +108,7 @@ def _finish_order_check(current, settings, task, token, linked, order):
         marker.unlink()
 
 
-def _check_task(current, settings, task, record):
+def _check_task(current, settings, task, record, *, compare_values=False):
     token = _begin_order_check(current, settings, task) if record else None
     from experiments._shared import _ab_row_identity, _rep_identity
 
@@ -118,6 +118,7 @@ def _check_task(current, settings, task, record):
     candidates = [name for name in linked if name in resources.CUDA_VIEWS
                   and views._source(folder / f'{name}.npy')[1]]
     order = None
+    different = {}
     if linked:
         heavy, light = _sequences(task, cache)
         order = views.build_order(folder, _rep_identity(_ab_row_identity(heavy, light)))
@@ -127,12 +128,18 @@ def _check_task(current, settings, task, record):
         survey = antibody_cache.survey_path(settings['shared_cache'], heavy, light, candidates[0])
         evidence = antibody_cache.survey_record(settings, task, survey.parent.name, order)
         missing = antibody_cache.missing_survey_copies(settings, task, folder, candidates, record=evidence)
+        if compare_values:
+            present = [name for name in candidates if name not in missing]
+            different = antibody_cache.different_copies(settings, folder, present, evidence, order[0])
+            if different:
+                evidence['different_copies'] = different
     if record:
         # Load the samples outside the lock. Refuse a changed request or any
         # intervening claim without modifying a unit or its attempt count.
         with _finish_order_check(current, settings, task, token, linked, order):
             if candidates:
-                if missing != antibody_cache.missing_survey_copies(
+                required = tuple(name for name in candidates if name in missing or name in different)
+                if required != antibody_cache.missing_survey_copies(
                         settings, task, folder, candidates, record=evidence):
                     raise ValueError(f'Survey files changed during the check of {task}')
                 views._write_record(folder / antibody_cache.SURVEY_RECORD, json.dumps(evidence).encode())
@@ -143,12 +150,17 @@ def _check_task(current, settings, task, record):
         return False
     print(f'{task} | {order[0]} samples | older GPU views {len(candidates)} | '
           f'missing ordered copies {len(missing)} | {", ".join(missing) or "none"}', flush=True)
+    if compare_values:
+        print(f'{task} | different ordered copies {len(different)} | {", ".join(different) or "none"}',
+              flush=True)
     return True
 
 
-def check(root, *, task=None, record=False):
+def check(root, *, task=None, record=False, compare_values=False):
     if not str(root).strip() or Path(root).is_symlink():
         raise ValueError('Expected a new Papers run')
+    if compare_values and not task:
+        raise ValueError('Use --dataset to compare saved values for one prediction task')
     current = ledger.PapersLedger(Path(root).resolve())
     current.load()
     settings = _check_run(current)
@@ -159,7 +171,7 @@ def check(root, *, task=None, record=False):
     failed = checked = 0
     for name in tasks:
         try:
-            if _check_task(current, settings, name, record):
+            if _check_task(current, settings, name, record, compare_values=compare_values):
                 checked += 1
         except (OSError, ValueError, ImportError, KeyError, RuntimeError) as exc:
             print(f'{name} | check required | {exc}', flush=True)
@@ -173,9 +185,12 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run', required=True)
     parser.add_argument('--dataset', help='Check one unclaimed first build')
+    parser.add_argument('--compare-values', action='store_true',
+                        help='Compare older GPU views with ordered survey copies for --dataset')
     parser.add_argument('--record', action='store_true', help='Save the survey name in the private view folder')
     args = parser.parse_args()
     try:
-        sys.exit(check(args.run, task=args.dataset, record=args.record))
+        sys.exit(check(args.run, task=args.dataset, record=args.record,
+                       compare_values=args.compare_values))
     except (OSError, ValueError, KeyError) as exc:
         sys.exit(str(exc))

@@ -61,11 +61,43 @@ def missing_survey_copies(settings, task, folder, names, *, record=None):
                                   filename=SURVEY_RECORD, make_record=survey_record)
 
 
+def _comparison_id(record, path, other):
+    """Scheduling only. Mount device numbers may differ across ARC and HTC."""
+    source, survey = _stamp(path), _stamp(other)
+    if source is None or survey is None or source[:2] == survey[:2]:
+        raise ValueError(f'Expected two independent copies for {path}')
+    fields = [record['request_and_order'], path.name, source[1:], survey[1:]]
+    return hashlib.sha256(json.dumps(fields).encode()).hexdigest()
+
+
+def different_copies(settings, folder, names, record, samples):
+    """Compare on an allocated CPU, outside the ledger lock. Never modify a view."""
+    import numpy as np
+    from kirby.representations.antibody import ANTIBODY_REPS
+    from kirby.representations.mutation import MUTATION_REPS
+
+    different = {}
+    for name in names:
+        if name not in ANTIBODY_REPS or name in MUTATION_REPS or name == 'esm2_entropy_top20':
+            continue
+        path = folder / f'{name}.npy'
+        other = Path(settings['shared_cache']) / 'reps' / record['survey'] / path.name
+        before = _comparison_id(record, path, other)
+        values = np.lib.format.open_memmap(path, mode='r')
+        check_vector(path, values, samples)
+        if not _same_values(values, other, samples):
+            different[name] = before
+        if before != _comparison_id(record, path, other):
+            raise ValueError(f'Files changed while comparing {path}')
+    return different
+
+
 def missing_ordered_copies(settings, task, folder, names, *, record, filename, make_record):
     """An older link with no ordered survey copy requires a private build.
 
     Recheck the linked source, folder order and survey absence at dispatch.
-    Leave comparisons of existing survey arrays to the normal CPU checks.
+    An optional CPU comparison identifies different copies without loading
+    arrays in the queue. The build always verifies the values independently.
     """
     from experiments.papers import representation_cache as views
 
@@ -83,6 +115,10 @@ def missing_ordered_copies(settings, task, folder, names, *, record, filename, m
             or folder.is_symlink() or folder.parent.is_symlink()
             or not isinstance(record, dict)):
         raise ValueError('Expected a private view folder and survey record')
+    record = dict(record)
+    different = record.pop('different_copies', {}) if filename == SURVEY_RECORD else {}
+    if not isinstance(different, dict):
+        raise ValueError('Invalid survey comparison record')
     key = record.get('survey')
     if record != make_record(settings, task, key, views._stored_order(folder)):
         raise ValueError(f'Changed survey request or sample order for {task}')
@@ -103,6 +139,8 @@ def missing_ordered_copies(settings, task, folder, names, *, record, filename, m
             else:
                 # An alias of the original cannot confirm its order.
                 if other.is_symlink() or other.samefile(path):
+                    missing.append(name)
+                elif name in different and different[name] == _comparison_id(record, path, other):
                     missing.append(name)
     return tuple(missing)
 
@@ -194,14 +232,32 @@ def mutation_identity(heavy_seqs, light_seqs, mutations):
     return digest.hexdigest()
 
 
+def _same_values(values, other, samples):
+    """Compare at the loader's precision with bounded temporary arrays."""
+    import numpy as np
+    from experiments._shared import as_rep_dtype
+
+    stored = np.lib.format.open_memmap(other, mode='r')
+    check_vector(other, stored, samples)
+    if values.shape != stored.shape:
+        return False
+    sample_bytes = max(values.nbytes, stored.nbytes) // len(stored)
+    batch = max(1, (4 * 1024 * 1024) // sample_bytes)
+    for start in range(0, len(stored), batch):
+        block = slice(start, start + batch)
+        current = as_rep_dtype(values[block])
+        earlier = as_rep_dtype(stored[block])
+        if current.dtype != earlier.dtype or not np.array_equal(current, earlier, equal_nan=True):
+            return False
+    return True
+
+
 def matches_survey(cache, path, values, heavy_seqs, light_seqs):
     """Check the loaded view against an independent survey file in the same order.
 
     This verifies array agreement only. The survey skips static entropy and
     its sequence key cannot verify the original mutation records.
     """
-    import numpy as np
-    from experiments._shared import as_rep_dtype
     from kirby.representations.antibody import ANTIBODY_REPS
     from kirby.representations.mutation import MUTATION_REPS
 
@@ -218,20 +274,8 @@ def matches_survey(cache, path, values, heavy_seqs, light_seqs):
         if source is None or survey is None or source[:2] == survey[:2]:
             return False
         check_vector(path, values, len(heavy_seqs))
-        # A single numeric .npy only. Archives and pickled objects cannot be mapped.
-        stored = np.lib.format.open_memmap(other, mode='r')
-        check_vector(other, stored, len(heavy_seqs))
-        if values.shape != stored.shape:
+        if not _same_values(values, other, len(heavy_seqs)):
             return False
-        # Bound the temporary arrays used during conversion and comparison.
-        sample_bytes = max(values.nbytes, stored.nbytes) // len(stored)
-        batch = max(1, (4 * 1024 * 1024) // sample_bytes)
-        for start in range(0, len(stored), batch):
-            block = slice(start, start + batch)
-            current = as_rep_dtype(values[block])
-            earlier = as_rep_dtype(stored[block])
-            if current.dtype != earlier.dtype or not np.array_equal(current, earlier, equal_nan=True):
-                return False
         return source == _stamp(path) and survey == _stamp(other)
     except (OSError, ValueError, EOFError, OverflowError):
         return False
