@@ -17,7 +17,11 @@ Usage:
 """
 
 import functools
+import hashlib
+import json
 import os
+from pathlib import Path
+import tempfile
 
 import numpy as np
 from typing import List, Optional
@@ -1357,21 +1361,35 @@ def embed_paratope(heavy_seqs: List[str], light_seqs: List[str]) -> np.ndarray:
 
 # ── Per-residue helpers for entropy/region pooling ────────────────────────
 
+_ENTROPY_MODEL = 'facebook/esm2_t33_650M_UR50D'
+_ENTROPY_RECIPE = 'imgt-first-entropy20-v1'
+
 
 def _extract_per_residue_esm2_chain(
     sequences: List[str],
     batch_size: int = 4,
 ) -> List[np.ndarray]:
     """Extract per-residue ESM-2 hidden states. Returns list of (L_i, 1280)."""
+    return list(_iter_per_residue_esm2_chain(sequences, batch_size))
+
+
+def _iter_per_residue_esm2_chain(sequences, batch_size=4, *, revision=None):
+    """Keep one batch in memory when writing a per-residue table."""
     import torch
     from transformers import AutoTokenizer, AutoModel
 
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-    model_name = 'facebook/esm2_t33_650M_UR50D'
-    tokenizer = AutoTokenizer.from_pretrained(model_name)
-    model = AutoModel.from_pretrained(model_name).eval().to(device)
+    options = {'revision': revision} if revision else {}
+    tokenizer = AutoTokenizer.from_pretrained(_ENTROPY_MODEL, **options)
+    if revision == 'main':  # The first tokenizer download resolves the revision.
+        revision = _entropy_revision()
+        if not revision:
+            raise ValueError('Cannot verify the downloaded ESM-2 revision')
+        options['revision'] = revision
+    model = AutoModel.from_pretrained(_ENTROPY_MODEL, **options).eval().to(device)
+    if revision and getattr(model.config, '_commit_hash', None) != revision:
+        raise ValueError('Loaded ESM-2 revision differs from the requested revision')
 
-    all_embs = []
     for start in range(0, len(sequences), batch_size):
         batch = sequences[start:start + batch_size]
         inputs = tokenizer(batch, return_tensors='pt', padding=True,
@@ -1382,12 +1400,11 @@ def _extract_per_residue_esm2_chain(
         for j in range(len(batch)):
             seq_len = len(batch[j])
             emb = hidden[j, 1:seq_len + 1, :].cpu().numpy().astype(np.float32)
-            all_embs.append(emb)
+            yield emb
 
     del model
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
-    return all_embs
 
 
 def _compute_entropy_from_maps(
@@ -1551,6 +1568,252 @@ def embed_esm2_per_region(heavy_seqs: List[str], light_seqs: List[str]) -> np.nd
 # =============================================================================
 # PER-FOLD FACTORIES (no data leakage — fit on train, transform both)
 # =============================================================================
+
+
+def _entropy_digest(value):
+    return hashlib.sha256(json.dumps(value, separators=(',', ':')).encode()).hexdigest()
+
+
+def _entropy_revision():
+    """Read the local Hugging Face revision without importing the model."""
+    home = os.getenv('HF_HOME', os.path.join(os.getenv('XDG_CACHE_HOME', '~/.cache'), 'huggingface'))
+    hub = os.getenv('TRANSFORMERS_CACHE') or os.getenv('HF_HUB_CACHE') or os.getenv(
+        'HUGGINGFACE_HUB_CACHE', os.path.join(home, 'hub'))
+    ref = Path(hub).expanduser() / ('models--' + _ENTROPY_MODEL.replace('/', '--')) / 'refs/main'
+    if not ref.exists():
+        return None  # First download can populate the cache during extraction.
+    revision = ref.read_text().strip()
+    if len(revision) != 40 or any(c not in '0123456789abcdef' for c in revision):
+        raise ValueError(f'Invalid ESM-2 revision in {ref}')
+    return revision
+
+
+def _entropy_inputs(heavy_seqs, light_seqs):
+    heavy = tuple(heavy_seqs)
+    light = tuple(light_seqs) if light_seqs is not None else ()
+    if not heavy or (light and len(light) != len(heavy)):
+        raise ValueError('Expected ordered heavy sequences and matching light sequences')
+    chains = (heavy, light) if _has_light(light) else (heavy,)
+    unique = list(dict.fromkeys(seq for chain in chains for seq in chain))
+    # The tokenizer reserves two of its 512 tokens for BOS and EOS.
+    if any(not isinstance(seq, str) or not 0 < len(seq) <= 510
+           or '\n' in seq or '\r' in seq for seq in unique):
+        raise ValueError('ESM-2 requires nonempty chains of at most 510 residues')
+    revision = _entropy_revision()
+    key = _entropy_digest([_ENTROPY_RECIPE, _ENTROPY_MODEL, revision, chains])
+    return chains, unique, revision, key
+
+
+def _entropy_folder(cache_dir, key):
+    path = Path(cache_dir).absolute() / ('esm2-' + key)
+    if '..' in path.parts or any(p.is_symlink() for p in (path, *path.parents)):
+        raise ValueError(f'Expected a private ESM-2 cache without links at {path}')
+    return path
+
+
+def _entropy_maps(unique, records):
+    if len(unique) != len(records):
+        raise ValueError('ESM-2 numbering does not match the ordered sequences')
+    maps = {}
+    for seq, pairs in zip(unique, records):
+        mapping = dict(pairs)
+        indices = list(mapping.values())
+        if (not mapping or len(mapping) != len(pairs)
+                or any(type(p) is not int or p <= 0 for p in mapping)
+                or any(type(i) is not int or not 0 <= i < len(seq) for i in indices)
+                or indices != sorted(set(indices))):
+            raise ValueError('Missing or invalid IMGT numbering for ESM-2 entropy')
+        maps[seq] = mapping
+    return maps
+
+
+def _entropy_file_stamp(path):
+    stat = path.stat()
+    return [stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
+
+
+class _ESM2EntropyTable:
+    """Only the frozen residue vectors and IMGT numbering are shared across folds."""
+
+    def __init__(self, chains, maps, values, identity):
+        self.identity = identity
+        self.shape = (len(chains[0]), 1280 * len(chains))
+        self._chains = chains
+        self._maps = maps
+        self._residues = {}
+        start = 0
+        for seq, mapping in maps.items():
+            end = start + len(mapping)
+            # The cache omits residues without a numbered position. Preserve
+            # the original ordering for both tie breaking and float32 pooling.
+            self._residues[seq] = ({p: i for i, p in enumerate(mapping)}, values[start:end])
+            start = end
+        self._last_entropy = (None, None)
+
+    def _indices(self, indices):
+        idx = np.asarray(indices)
+        if idx.ndim != 1 or (idx.size and (idx.dtype.kind not in 'iu'
+                or idx.min() < 0 or idx.max() >= len(self._chains[0]))):
+            raise ValueError('Expected valid sample indices for ESM-2 entropy')
+        return tuple(idx.tolist())
+
+    def _entropy(self, train_indices):
+        train = self._indices(train_indices)
+        if not train:
+            raise ValueError('ESM-2 entropy requires training samples')
+        previous, rankings = self._last_entropy
+        if train != previous:
+            rankings = []
+            for chain in self._chains:
+                sequences = [chain[i] for i in train]
+                rankings.append(_compute_entropy_from_maps(
+                    sequences, [self._maps[seq] for seq in sequences]))
+            self._last_entropy = (train, rankings)
+        return rankings
+
+    def vocabulary(self, train_indices):
+        """Top 20 training positions per chain, before individual sequence gaps."""
+        return tuple((role, pos)
+                     for role, scores in zip('HL', self._entropy(train_indices))
+                     for pos in sorted(scores, key=lambda p: -scores[p])[:20])
+
+    def view(self, train_indices, sample_indices=None):
+        """Use the factory's per-sequence top 20. Unseen positions score zero."""
+        rows = (range(len(self._chains[0])) if sample_indices is None
+                else self._indices(sample_indices))
+        values = np.empty((len(rows), self.shape[1]), dtype=np.float32)
+        for j, scores in enumerate(self._entropy(train_indices)):
+            chain = self._chains[j]
+            for row, i in enumerate(rows):
+                positions, tokens = self._residues[chain[i]]
+                selected = _get_top_k_variable_indices(positions, scores, 20, len(tokens))
+                values[row, j * 1280:(j + 1) * 1280] = _pool_indices(tokens, selected)
+        return values
+
+
+def _entropy_record(folder, key):
+    # The queue checks this small record under the ledger lock. Only a search
+    # or build needs to parse the much larger list of numbered positions.
+    index, data, positions = folder / 'index.json', folder / 'residues.npy', folder / 'positions.json'
+    if any(path.is_symlink() or not path.is_file() for path in (index, data, positions)):
+        raise ValueError(f'Missing or linked ESM-2 residue cache in {folder}')
+    record = json.loads(index.read_text())
+    if not isinstance(record, dict) or record.get('inputs') != key:
+        raise ValueError(f'Invalid ESM-2 inputs in {folder}')
+    checksum = record.pop('checksum', None)
+    if (record.get('stamp') != _entropy_file_stamp(data)
+            or record.get('positions_stamp') != _entropy_file_stamp(positions)
+            or checksum != _entropy_digest(record)):
+        raise ValueError(f'Invalid ESM-2 residue record in {folder}')
+    return record
+
+
+def _load_entropy_table(folder, chains, unique, key):
+    record = _entropy_record(folder, key)
+    records = json.loads((folder / 'positions.json').read_text())
+    if _entropy_digest([key, records, record['digest']]) != record['identity']:
+        raise ValueError(f'Invalid ESM-2 position maps in {folder}')
+    maps = _entropy_maps(unique, records)
+    values = np.load(folder / 'residues.npy', mmap_mode='r', allow_pickle=False)
+    if values.dtype != np.float32 or values.shape != (sum(map(len, maps.values())), 1280):
+        raise ValueError(f'Invalid ESM-2 residue array in {folder}')
+    return _ESM2EntropyTable(chains, maps, values, record['identity'])
+
+
+def esm2_entropy_cache_info(cache_dir):
+    """Return the unique current table's scheduling information without raw sequences."""
+    try:
+        root = _entropy_folder(cache_dir, '').parent
+        revision = _entropy_revision()
+        found = []
+        for child in root.glob('esm2-*'):
+            key = child.name[5:]
+            record = _entropy_record(_entropy_folder(root, key), key)
+            if (record['revision'] == revision and record['model'] == _ENTROPY_MODEL
+                    and record['recipe'] == _ENTROPY_RECIPE):
+                found.append({k: record[k] for k in (
+                    'n_samples', 'identity', 'inputs', 'ordered_sequences', 'order_sha1', 'width')})
+        return found[0] if len(found) == 1 else None
+    except (OSError, ValueError, TypeError, KeyError, EOFError):
+        return None
+
+
+def esm2_entropy_cache_exists(heavy_seqs, light_seqs, cache_dir):
+    """Check the ordered inputs, numbering and array header without loading ESM-2."""
+    try:
+        esm2_entropy_table(heavy_seqs, light_seqs, cache_dir, read_only=True)
+    except (OSError, ValueError, TypeError, KeyError, EOFError):
+        return False
+    return True
+
+
+def esm2_entropy_table(heavy_seqs, light_seqs, cache_dir=None, *, read_only=False):
+    """Build one table per ordered task. Searches use read_only=True on the private cache."""
+    chains, unique, revision, key = _entropy_inputs(heavy_seqs, light_seqs)
+    folder = _entropy_folder(cache_dir, key) if cache_dir is not None else None
+    if folder is not None and folder.exists():
+        return _load_entropy_table(folder, chains, unique, key)
+    if read_only:
+        raise FileNotFoundError(f'Build ESM-2 training inputs before searching. Missing {folder}')
+
+    records = [list(get_imgt_position_map(seq).items()) for seq in unique]
+    maps = _entropy_maps(unique, records)
+    shape = (sum(map(len, maps.values())), 1280)
+
+    def fill(values):
+        digest = hashlib.sha256()
+        start = 0
+        vectors = iter(_iter_per_residue_esm2_chain(unique, revision=revision or 'main'))
+        for seq in unique:
+            tokens = next(vectors, None)
+            if (tokens is None or tokens.shape != (len(seq), 1280) or tokens.dtype != np.float32
+                    or not np.isfinite(tokens).all()):
+                raise ValueError('Invalid ESM-2 residue vectors')
+            end = start + len(maps[seq])
+            values[start:end] = tokens[list(maps[seq].values())]
+            digest.update(values[start:end])
+            start = end
+        if next(vectors, None) is not None:
+            raise ValueError('Unexpected extra ESM-2 residue vectors')
+        return digest.hexdigest()
+
+    if folder is None:
+        values = np.empty(shape, dtype=np.float32)
+        identity = _entropy_digest([key, records, fill(values)])
+        return _ESM2EntropyTable(chains, maps, values, identity)
+
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=folder.parent, prefix='.esm2-') as temp:
+        data = Path(temp) / 'residues.npy'
+        values = np.lib.format.open_memmap(data, mode='w+', dtype=np.float32, shape=shape)
+        digest = fill(values)
+        values.flush()
+        del values
+        if revision is None:  # Bind the completed first download to its cached revision.
+            _, _, revision, key = _entropy_inputs(chains[0], chains[1] if len(chains) == 2 else None)
+            folder = _entropy_folder(cache_dir, key)
+        light = chains[1] if len(chains) == 2 else [''] * len(chains[0])
+        content = '\n'.join(chains[0]) + '\n\n' + '\n'.join(light)
+        order = hashlib.sha1()
+        for h, l in zip(chains[0], light):
+            order.update(f'{h}|{l}'.encode('utf-8', 'replace') + b'\x00')
+        positions = Path(temp) / 'positions.json'
+        positions.write_text(json.dumps(records, separators=(',', ':')))
+        record = dict(inputs=key, recipe=_ENTROPY_RECIPE, digest=digest, stamp=_entropy_file_stamp(data),
+                      positions_stamp=_entropy_file_stamp(positions),
+                      model=_ENTROPY_MODEL, revision=revision, n_samples=len(chains[0]),
+                      width=1280 * len(chains), order_sha1=order.hexdigest(),
+                      ordered_sequences=hashlib.sha256(content.encode()).hexdigest())
+        record['identity'] = _entropy_digest([key, records, digest])
+        record['checksum'] = _entropy_digest(record)
+        (Path(temp) / 'index.json').write_text(json.dumps(record, separators=(',', ':')))
+        try:
+            os.rename(temp, folder)
+        except OSError:
+            if not folder.is_dir() or folder.is_symlink():
+                raise
+            # Another builder published first. Validate the winning cache below.
+    return _load_entropy_table(folder, chains, unique, key)
 
 
 def make_esm2_entropy_factory(heavy_seqs: List[str], light_seqs: List[str]):

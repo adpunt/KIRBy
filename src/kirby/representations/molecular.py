@@ -4460,6 +4460,106 @@ def create_mole(smiles_list, pretrained_model=None, batch_size=32):
 # GRAPH KERNEL FEATURES
 # =============================================================================
 
+def _graph_kernel_histograms(smiles_list, n_iter):
+    """Generate the same WL label counts for fixed and fold-specific representations."""
+    from collections import Counter
+
+    print(f"Converting {len(smiles_list)} molecules to graphs...")
+    print(f"Computing WL histograms with {n_iter} iterations...")
+    for i, smiles in enumerate(smiles_list):
+        mol = _descriptor_input(smiles, 'graph_kernel', i)
+        if mol is None:
+            yield None
+            continue
+        if mol.GetNumBonds() == 0:
+            print(f"  graph_kernel: molecule {i} has no bonds ({smiles}); "
+                  f"using isolated-atom graph")
+
+        current_labels = {atom.GetIdx(): atom.GetSymbol() for atom in mol.GetAtoms()}
+        edges = {idx: [] for idx in current_labels}
+        for bond in mol.GetBonds():
+            i_atom, j_atom = bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()
+            edges[i_atom].append(j_atom)
+            edges[j_atom].append(i_atom)
+
+        histogram = Counter()
+        for iteration in range(n_iter + 1):
+            for label in current_labels.values():
+                histogram[f"{iteration}_{label}"] += 1
+            if iteration < n_iter:
+                new_labels = {}
+                for node, label in current_labels.items():
+                    neighbor_labels = sorted(current_labels[n] for n in edges[node])
+                    new_labels[node] = f"{label}_{'_'.join(neighbor_labels)}"
+                current_labels = new_labels
+        yield histogram
+
+
+class _GraphKernelTable:
+    """Unfiltered histograms in the original molecule order."""
+
+    def __init__(self, counts, labels):
+        self._counts = counts
+        self._labels = labels
+
+    def __len__(self):
+        return self._counts.shape[0]
+
+    def _indices(self, indices, *, training):
+        values = np.asarray(indices)
+        if values.ndim != 1 or (values.size and values.dtype.kind not in 'iu'):
+            raise ValueError('Expected a vector of integer molecule indices')
+        if training and not values.size:
+            raise ValueError('Graph kernel feature selection needs training molecules')
+        if values.size and (values.min() < 0 or values.max() >= len(self)):
+            raise ValueError('Graph kernel molecule index outside the input list')
+        return values.astype(np.intp, copy=False)
+
+    def _selected(self, train_indices):
+        train = self._indices(train_indices, training=True)
+        # Each molecule contributes once per feature, even if several atoms
+        # have the same label. Resampled molecules contribute on every visit.
+        support = self._counts[train].getnnz(axis=0)
+        kept = np.flatnonzero((train.size - support) / train.size <= 0.95)
+        return sorted(kept, key=self._labels.__getitem__)
+
+    def vocabulary(self, train_indices):
+        """Exact ordered WL labels retained by the training molecules."""
+        return tuple(self._labels[i] for i in self._selected(train_indices))
+
+    def view(self, train_indices, sample_indices=None):
+        """Apply the training feature list to all molecules or the requested samples."""
+        selected = self._selected(train_indices)
+        counts = self._counts
+        if sample_indices is not None:
+            counts = counts[self._indices(sample_indices, training=False)]
+        return counts[:, selected].toarray(order='C')
+
+
+def graph_kernel_table(smiles_list, n_iter=5):
+    """Build unfiltered sparse WL histograms once for outer and inner folds.
+
+    Only the training molecules supplied to view() or vocabulary() determine
+    which labels occur in at least 5% of the training samples.
+    """
+    from array import array
+    from scipy.sparse import csr_matrix
+
+    # Keep each long WL label once and store positive counts only.
+    labels = {}
+    indices, values, offsets = array('i'), array('f'), [0]
+    for i, histogram in enumerate(_graph_kernel_histograms(smiles_list, n_iter)):
+        if histogram is None:
+            raise ValueError(f'graph_kernel failed at molecule index {i}. Invalid SMILES')
+        for label, count in histogram.items():
+            indices.append(labels.setdefault(label, len(labels)))
+            values.append(count)
+        offsets.append(len(indices))
+    counts = csr_matrix((values, indices, offsets),
+                        shape=(len(smiles_list), len(labels)), dtype=np.float32)
+    return _GraphKernelTable(counts, tuple(labels))
+
+
 def create_graph_kernel(smiles_list, kernel='weisfeiler_lehman', n_iter=5,
                         n_features=None, reference_vocabulary=None,
                         return_vocabulary=False, quality_filter=True,
@@ -4505,66 +4605,14 @@ def create_graph_kernel(smiles_list, kernel='weisfeiler_lehman', n_iter=5,
         or tuple: (features, vocabulary) if return_vocabulary=True
     """
     from collections import Counter
-    
-    print(f"Converting {len(smiles_list)} molecules to graphs...")
-    
-    graphs_data = []
-    
-    for i, smiles in enumerate(smiles_list):
-        # An omitted graph shifts every later histogram to the wrong molecule.
-        mol = _descriptor_input(smiles, 'graph_kernel', i)
-        if mol is None:
-            continue
-        if mol.GetNumBonds() == 0:
-            # Bond-less molecules (e.g. inorganic salts like [Cl-].[Cl-].[Sr+2] in
-            # the FLuID hERG set) have no edges. Fall through and build an edge-less
-            # graph of isolated atoms rather than raising, which would fail the whole
-            # representation — and, if graph_kernel is the only uncached rep, take the
-            # entire dataset load down with it.
-            print(f"  graph_kernel: molecule {i} has no bonds ({smiles}); "
-                  f"using isolated-atom graph")
 
-        node_labels = {atom.GetIdx(): atom.GetSymbol() for atom in mol.GetAtoms()}
-        edges = {atom.GetIdx(): [] for atom in mol.GetAtoms()}
-        for bond in mol.GetBonds():
-            i_atom, j_atom = bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()
-            edges[i_atom].append(j_atom)
-            edges[j_atom].append(i_atom)
-        
-        graphs_data.append((node_labels, edges))
-    
-    print(f"Computing WL histograms with {n_iter} iterations...")
-    
-    all_histograms = []
-    discovered_labels = set()
-    
-    for graph_data in graphs_data:
-        node_labels, edges = graph_data
-        current_labels = node_labels.copy()
-        histogram = Counter()
-        
-        for iteration in range(n_iter + 1):
-            for label in current_labels.values():
-                label_str = f"{iteration}_{label}"
-                histogram[label_str] += 1
-                if reference_vocabulary is None:
-                    discovered_labels.add(label_str)
-            
-            if iteration < n_iter:
-                new_labels = {}
-                for node, label in current_labels.items():
-                    neighbor_labels = sorted([current_labels[n] for n in edges[node]])
-                    new_label = f"{label}_{'_'.join(neighbor_labels)}"
-                    new_labels[node] = new_label
-                current_labels = new_labels
-        
-        all_histograms.append(histogram)
-    
+    all_histograms = [histogram for histogram in _graph_kernel_histograms(smiles_list, n_iter)
+                      if histogram is not None]
     if reference_vocabulary is not None:
         vocabulary = reference_vocabulary
         print(f"  Using {len(vocabulary)} reference WL labels")
     else:
-        vocabulary = discovered_labels
+        vocabulary = {label for histogram in all_histograms for label in histogram}
         print(f"  Extracted {len(vocabulary)} unique WL labels")
     
     # Each histogram key denotes a positive count. Counting molecules with

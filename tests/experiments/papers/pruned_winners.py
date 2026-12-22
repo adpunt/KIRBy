@@ -173,7 +173,7 @@ def _check(source, task, fold):
     views = details['views_sha256']
     search_inputs.check_view_order_and_distance(details, widths, f'{task} pruned fold {fold}')
     hashes = [details[k + '_sha256'] for k in ('train', 'heldout', 'labels', 'groups', 'inner_splits')]
-    if (set(details) != set(expected) | {'inner_folds', 'views_sha256', 'train_sha256',
+    if (set(details).difference({'training_views'}) != set(expected) | {'inner_folds', 'views_sha256', 'train_sha256',
                                        'view_order', 'distance_metric', 'inner_splits_sha256',
                                        'heldout_sha256', 'labels_sha256', 'groups_sha256'}
             or _json({k: details[k] for k in expected}) != _json(expected)

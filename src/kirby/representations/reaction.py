@@ -785,26 +785,46 @@ def create_onehot_components(components: List[Dict[str, str]]) -> np.ndarray:
     Returns:
         np.ndarray of shape (n_reactions, sum_of_vocab_sizes), float32.
     """
-    if not components:
-        raise ValueError("Empty components list")
+    return ReactionComponentTable(components).view(np.arange(len(components)))
 
-    keys = sorted(components[0].keys())
-    vocabs = {}
-    for key in keys:
-        unique_vals = sorted(set(comp.get(key, '') for comp in components))
-        vocabs[key] = {val: i for i, val in enumerate(unique_vals)}
 
-    total_dim = sum(len(v) for v in vocabs.values())
-    X = np.zeros((len(components), total_dim), dtype=np.float32)
-    offset = 0
-    for key in keys:
-        vocab = vocabs[key]
-        for i, comp in enumerate(components):
-            val = comp.get(key, '')
-            if val in vocab:
-                X[i, offset + vocab[val]] = 1.0
-        offset += len(vocab)
-    return X
+class ReactionComponentTable:
+    """Encode every requested reaction with the training chemicals for each role."""
+
+    def __init__(self, components):
+        if not len(components):
+            raise ValueError('Empty components list')
+        self.components = tuple(dict(entry) for entry in components)
+
+    def __len__(self):
+        return len(self.components)
+
+    def _indices(self, indices):
+        idx = np.asarray(indices)
+        if (idx.ndim != 1 or (idx.size and (idx.dtype.kind not in 'iu'
+                or idx.min() < 0 or idx.max() >= len(self)))):
+            raise ValueError('Expected valid reaction indices')
+        return idx.astype(np.intp, copy=False)
+
+    def vocabulary(self, train_indices):
+        training = [self.components[i] for i in self._indices(train_indices)]
+        if not training:
+            raise ValueError('Expected training reactions')
+        return tuple((role, name) for role in sorted(training[0])
+                     for name in sorted({comp.get(role, '') for comp in training}))
+
+    def view(self, train_indices, sample_indices=None):
+        features = self.vocabulary(train_indices)
+        samples = range(len(self)) if sample_indices is None else self._indices(sample_indices)
+        lookup = {feature: i for i, feature in enumerate(features)}
+        roles = sorted({role for role, _ in features})
+        x = np.zeros((len(samples), len(features)), dtype=np.float32)
+        for row, i in enumerate(samples):
+            for role in roles:
+                j = lookup.get((role, self.components[i].get(role, '')))
+                if j is not None:
+                    x[row, j] = 1.0
+        return x
 
 
 # =========================================================================

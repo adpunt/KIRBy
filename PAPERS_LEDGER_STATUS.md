@@ -2,12 +2,78 @@
 
 [Numbered questions and decisions](PAPERS_LEDGER_QUESTIONS.md)
 
-**Next on ARC** · Check the pruned search before opening the main searches for the queued jobs.
+**Next on ARC** · Read the humanness build log before continuing the pruned search check.
 Keep the November run, settings, claims, pointer and caches unchanged.
 The new run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`.
 Use `--run "$NEW_RUN"` for this run because `CURRENT_PAPERS` still points to the November run.
 
 ### ARC on 22 December
+
+#### Work available to the 100 general jobs
+
+The submission check found 34 eligible units in the production run.
+The planned counts below come from the published plan at `f1f6e0b4`.
+The server has confirmed the 39 prediction tasks, 4 comparisons, 195 pruned folds and 400 full comparisons.
+Use the status command below for current counts.
+
+| Step | Planned | Eligible at submission | What comes first |
+|---|---:|---:|---|
+| Initial model sweep for new tasks | 0 fits | 0 fits | Register the new prediction task and candidates. Adelaide selects 2 models after the sweep. |
+| Build and check views | 39 tasks | 34 tasks | 2 QM9 tasks share views. 3 Ginkgo tasks need the ESM-2 order check. |
+| Pruned search | 195 folds | 0 folds | Verify a pruned fold on ARC. Open the step. Each task needs verified views and its settings. |
+| Full comparison | 400 comparisons | 0 comparisons | The corresponding pruned fold supplies each model's best budget. Check and open the step separately. |
+| Fast search | 195 folds | 0 folds | Separate comparison. Closed. |
+| Paper 2 | 877 units | 0 units | Open Paper 2 after checks. Each task needs 5 verified pruned folds. Some experiments need further choices. |
+| Paper 3, including noise fold 0 | 1,040 units | 0 units | Open Paper 3 after checks. Search-dependent units need verified folds. Some comparisons have separate requirements. |
+| Noise folds 1 to 4 | 800 units | 0 units | Check fold 0 on the 4 representative tasks and review the cuts. Keep later folds at the back. |
+| Search for pretraining | 55 folds | 0 folds | Separate unpruned search on 11 tasks with 3 views excluded. Closed and behind the main work. |
+| Pretraining | 220 units | 0 units | Each task needs 5 verified searches with exclusions, verified molecule lists and the pretraining checks. |
+
+The November search results have no approval for this run.
+The reduced searches take their settings from the standard pruned searches.
+The fast search and full comparison do not supply the main Paper 2 or Paper 3 results.
+
+| Prediction tasks | No further decision for the pruned search | Waiting for a choice |
+|---|---:|---|
+| Molecular | 14 of 14 tasks | None |
+| Antibody | 17 of 17 tasks | None |
+| Nucleotide | 6 of 6 vector tasks | None |
+| Reaction | 2 of 2 tasks | None |
+
+On 22 December Adelaide chose training samples in each outer and inner split for graph kernel features, ESM-2 positions and reaction features.
+The decisions cover 90 pruned folds.
+Adelaide chose DNN to join LightGBM on the vector TATA task.
+The local file `PAPER2_DATASETS/nucleotide.md` proposes separate sequence input.
+The ledger has the settings for all 195 main search folds.
+The existing ARC run needs an extension before the search preview.
+The TATA change replaces 5 pending SVM comparisons with 5 DNN comparisons.
+The 5 LightGBM comparisons stay in place.
+The extension must preserve the current jobs, claims, attempts and cached views.
+
+#### Local checks on 22 December
+
+With synthetic data the ledger offered all 195 pruned folds after the view builds.
+The TATA extension kept an existing claim, its attempt count and the 5 LightGBM comparisons.
+The extension left the main searches closed.
+The separate search preview added TATA to the earlier list.
+
+The graph kernel and reaction checks used the training samples for feature selection in each split.
+The ESM-2 check used synthetic vectors and compared the positions with the existing training-only calculation.
+The Ginkgo check preserved the old file and required new ESM-2 inputs before searching.
+The ARC check still needs the actual ESM-2 model and sequence order.
+The 3 Ginkgo tasks need the antibody order check with `--record` before their first builds.
+The Paper 2 and Paper 3 experiments still need separate checks for views selected on each training split.
+
+#### Isolated humanness check
+
+The isolated folder is `/data/stat-ecr/scat9264/papers/check_pruned_humanness_20261222_035224`.
+ARC job `14323208` passed ANARCI and reported loading 3 checkpoint files.
+The 600-second timeout ended the view build with exit code 124.
+The command stopped before submitting a pruned search.
+The production ledger spent 0 attempts.
+The calculation underway at the timeout needs the separate `logs/humanness_therapeutic__reps__reps.log` file.
+
+#### Submission and check-in
 
 ARC accepted **100 general Papers jobs** on medium, IDs `14323472` through `14323571`.
 Each job requested 8 CPUs, 64 GiB and 47 hours 59 minutes.
@@ -53,7 +119,7 @@ The earlier LogD result with excluded views reached the first baseline only.
 A timeout cannot confirm completion.
 After verification use [search_start.py](tests/experiments/papers/search_start.py) with `--steps search_pruned --apply` on the new run.
 This step keeps both papers and the remaining searches closed.
-The current preview has 100 pruned folds waiting for views and 95 folds waiting for choices.
+The preview before the decisions showed 100 pruned folds waiting for views and 95 folds waiting for choices.
 
 The recorded reaction check passed on `arc-c296` in 153.5 seconds.
 The log is `$NEW_RUN/logs/first_checks_fcphuhqu/check_reaction.log`.

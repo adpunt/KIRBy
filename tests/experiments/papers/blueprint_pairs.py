@@ -165,6 +165,13 @@ def view_widths(run, pairs):
             return None
         if folder.is_symlink() or folder.parent.is_symlink() or cache.is_symlink():
             raise ValueError(f'Expected a private view folder at {folder}')
+        if name == views.ENTROPY_VIEW:
+            info = views.entropy_cache_info(folder)
+            if info is None:
+                return None
+            if info['n_samples'] != samples:
+                raise ValueError(f'Different ESM-2 sample count at {folder}')
+            return info['width']
         path = folder / (name + '.npy')
         before = views._stamp(path)
         if before is None:

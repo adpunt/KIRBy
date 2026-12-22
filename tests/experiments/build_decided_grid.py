@@ -109,6 +109,10 @@ def build():
     for r in _section(text, 'Step 1:'):
         out[r[0]] = {'models': _bold(r[-1]).split('+')}
 
+    # Adelaide, 22 December 2026. Retain LightGBM and use DNN in place of
+    # the October SVM on the vector TATA task. The distance search uses kNN.
+    out['nt_promoter_tata']['models'] = ['lightgbm', 'dnn']
+
     budgets = {r[0]: _range(_bold(r[-1]), GENERAL_BUDGETS)
                for r in _section(text, 'Step 2 (v3')}
 

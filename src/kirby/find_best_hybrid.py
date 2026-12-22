@@ -507,6 +507,8 @@ def _cache_stats_summary() -> str:
 # caller who asks for none of them would otherwise be served a file written by
 # a caller who asked for one.
 _OPT_IN_META_KEYS = (
+    'training_view_id',
+    'training_view_ids',
     'tune',
     'tune_n_iter',
     'tune_knn_k',
@@ -1046,6 +1048,9 @@ def _make_search_meta(
     tabular_transformation: bool = False,
 ) -> Dict[str, Any]:
     meta_extra: Dict[str, Any] = {}
+    training_ids = _training_view_ids(base_reps)
+    if training_ids:
+        meta_extra['training_view_ids'] = training_ids
     if input_kind != INPUT_KIND_VECTOR:
         meta_extra['input_kind'] = input_kind
         if tabular_transformation:
@@ -1605,6 +1610,37 @@ def _load_or_compute_folds(
     if verbose:
         print(f"  Saved folds cache to {path.name}")
     return folds
+
+
+def _training_view_ids(views):
+    """The outer matrix alone does not identify the columns on inner folds."""
+    ids = []
+    for name, x in views.items():
+        if getattr(x, 'kirby_training_split', None) is None:
+            continue
+        identity = getattr(x, 'kirby_training_id', None)
+        if not isinstance(identity, str) or not identity:
+            raise ValueError(f'{name} needs kirby_training_id for cached inner folds')
+        ids.append((name, identity))
+    return tuple(sorted(ids))
+
+
+def _training_split(x, train_idx, val_idx=None):
+    """Use the training samples to build a view when the view requests it.
+
+    Keep ordinary indexing for fixed and lazy views. A fitted view can have
+    different columns on different folds, so build both parts together.
+    """
+    split = getattr(x, 'kirby_training_split', None)
+    if split is not None:
+        train, val = split(train_idx, val_idx)
+        if len(train) != len(train_idx):
+            raise ValueError('Training view has the wrong number of training rows')
+        if val_idx is not None and (val is None or len(val) != len(val_idx)
+                                   or train.shape[1:] != val.shape[1:]):
+            raise ValueError('Validation view must match the training columns and validation rows')
+        return train, val
+    return x[train_idx], None if val_idx is None else x[val_idx]
 
 
 def _fit_model(m, X, y, groups=None):
@@ -5840,7 +5876,7 @@ def _evaluate_single(
     scores = []
     sec_scores = {name: [] for name in (secondary_metric_fns or {})}
 
-    # Decide filter params up-front (const per rep, reused across folds)
+    # Reuse the filter parameters, but check the training width on each fold.
     #
     # ⛔ NEVER ON A PER-SERIES OR PER-TIME-STEP VIEW. The cut is
     # `X_train[:, top_idx]`, which on a (samples, time steps, features) view
@@ -5852,7 +5888,6 @@ def _evaluate_single(
     # The baseline is scored at the view's full width instead, which is what
     # every narrower representation gets.
     _hd_grid_view = _is_grid_view(X)
-    _apply_hd_filter = (not _hd_grid_view) and X.shape[-1] > HIGH_DIM_FILTER_THRESHOLD
     if _hd_grid_view and X.shape[-1] > HIGH_DIM_FILTER_THRESHOLD:
         warn_once(
             f'a per-series or per-time-step view of {int(X.shape[-1])} '
@@ -5860,17 +5895,10 @@ def _evaluate_single(
             f'{HIGH_DIM_FILTER_THRESHOLD}, and that filter cuts the LAST axis '
             f'of a 2-D matrix only. The baseline for this view is scored at '
             f'its full width; nothing is cut.')
-    if _apply_hd_filter:
-        _hd_target_n = 500 if len(y) >= 1000 else 200
-        if _hd_target_n >= X.shape[-1]:
-            _apply_hd_filter = False
-        else:
-            # task_type comes from find_best_hybrid / the caller. The
-            # label-count guess that used to stand in for it was removed on
-            # 2026-12-16; a caller that threads nothing gets regression.
-            _hd_task_type = (task_type
-                             if task_type in ('classification', 'regression')
-                             else 'regression')
+    _hd_target_n = 500 if len(y) >= 1000 else 200
+    _hd_task_type = (task_type
+                     if task_type in ('classification', 'regression')
+                     else 'regression')
 
     # 0/1 features are left raw and the rest standardised, feature by feature,
     # decided on each fold's training rows (kirby.scaling.FeatureScaler,
@@ -5887,7 +5915,7 @@ def _evaluate_single(
     # practitioner holding noisy labels actually has.
 
     for train_idx, val_idx in splitter.split(*split_args):
-        X_train, X_val = X[train_idx], X[val_idx]
+        X_train, X_val = _training_split(X, train_idx, val_idx)
         y_train = label_rows(_y_tr_src, train_idx)
         y_val = (_noisy_held_out(train_labels, val_idx, train_idx)
                  if (score_on_noisy_labels and train_labels is not None)
@@ -5895,7 +5923,8 @@ def _evaluate_single(
 
         # Per-fold high-dim filter — fit LGBM on train only, pick top N
         # features, apply to this fold's train and val.
-        if _apply_hd_filter:
+        if (not _hd_grid_view and X_train.shape[-1] > HIGH_DIM_FILTER_THRESHOLD
+                and X_train.shape[-1] > _hd_target_n):
             top_idx = _select_top_features_per_fold(
                 X_train, y_train, _hd_target_n, _hd_task_type)
             X_train = X_train[:, top_idx]
@@ -6236,8 +6265,9 @@ def _evaluate_hybrid_config(
 
     for fold_idx in _eval_fold_indices:
         train_idx, val_idx = fold_splits[fold_idx]
-        train_reps = {k: v[train_idx] for k, v in base_reps.items()}
-        val_reps = {k: v[val_idx] for k, v in base_reps.items()}
+        train_reps, val_reps = {}, {}
+        for k, v in base_reps.items():
+            train_reps[k], val_reps[k] = _training_split(v, train_idx, val_idx)
         # Label-noise contract: the hybrid is BUILT and the model TRAINED on
         # (possibly noisy) train labels; scoring at the bottom of this loop always
         # uses the clean val labels.
@@ -6391,8 +6421,8 @@ def _evaluate_hybrid_config(
                 # _subset_name_hex. Taken from the live matrices, so it reflects
                 # what this run will actually evaluate.
                 _subset_widths = {
-                    n: int(base_reps[n].shape[-1])
-                    for n in _predicted_subset if n in base_reps
+                    n: int(train_reps[n].shape[-1])
+                    for n in _predicted_subset if n in train_reps
                 }
                 _subset_hex = _subset_name_hex(_predicted_subset, _subset_widths)
                 _subset_hashes = tuple((name, 0) for name in sorted(_predicted_subset))
@@ -6438,6 +6468,9 @@ def _evaluate_hybrid_config(
                     struct_pairs_id=_struct_pairs_id,
                     objective=objective,
                 )
+                _training_ids = _training_view_ids(base_reps)
+                if _training_ids:
+                    _he_expected_meta['training_view_ids'] = _training_ids
                 _cached_eval = _load_cache_with_meta(
                     _he_cache_path, _he_expected_meta,
                     kind='hybrid_eval', verbose=False)
@@ -7070,6 +7103,7 @@ def _evaluate_baselines(
         and dataset_name is not None
         and metric_name is not None
     )
+    _training_ids = dict(_training_view_ids(base_reps)) if _baseline_cache_enabled else {}
 
     # Frozen reps: standard global-array evaluation
     for rep_name, X in base_reps.items():
@@ -7165,6 +7199,8 @@ def _evaluate_baselines(
                 if tune_per_fold and tune_knn_k:
                     _baseline_meta['tune_knn_k'] = True
                 _baseline_meta['rep_hash'] = _rep_hash
+                if rep_name in _training_ids:
+                    _baseline_meta['training_view_id'] = _training_ids[rep_name]
                 _cached = _load_cache_with_meta(
                     _cache_path, _baseline_meta,
                     kind='baseline', verbose=verbose)
@@ -7211,15 +7247,16 @@ def _evaluate_baselines(
                 _sargs = (X, labels, groups) if _use_g else (X, labels)
                 _sac_folds = []
                 for _tr, _va in _spl.split(*_sargs):
-                    _sc = FeatureScaler().fit(X[_tr])
+                    _Xtr, _Xva = _training_split(X, _tr, _va)
+                    _sc = FeatureScaler().fit(_Xtr)
                     # Impute, like the fine-tuned geometry branch below and like
                     # _evaluate_single. This was the only one of the three that
                     # did not: a representation carrying NaN gave a NaN distance
                     # matrix, a NaN correlation on every fold and a NaN baseline,
                     # and dropped out of the comparator pool without a word.
                     # Fixed 2026-09-10 (metric-direction audit).
-                    _Xt_b, _Xv_b, _ = _impute_nan(_sc.transform(X[_tr]),
-                                                  _sc.transform(X[_va]))
+                    _Xt_b, _Xv_b, _ = _impute_nan(_sc.transform(_Xtr),
+                                                  _sc.transform(_Xva))
                     _sac_folds.append(_geo_fold_score(_Xv_b, _va, _is_clf_b, _tr))
                 _m, _nd, _nt = _geometry_fold_mean(_sac_folds)
                 rounded_score = round(_m, 4) if np.isfinite(_m) else float('nan')
@@ -8024,7 +8061,8 @@ def _run_search(
         _imp_t0 = time.time()
         _n_imp_cached = 0
         for fold_idx, (train_idx, _) in enumerate(_fold_splits_for_cache):
-            fold_train_reps = {k: v[train_idx] for k, v in base_reps.items()}
+            fold_train_reps = {k: _training_split(v, train_idx)[0]
+                               for k, v in base_reps.items()}
             # Feature importance is a TRAIN-side quantity: under label noise it must
             # be computed from the noisy train labels, like everything else the model
             # is allowed to see.
@@ -8234,7 +8272,8 @@ def _run_search(
 
     for fold_idx, (train_idx, _) in (
             [] if _skip_alloc_precompute else enumerate(_fold_splits_for_cache)):
-        fold_train_reps = {k: v[train_idx] for k, v in base_reps.items()}
+        fold_train_reps = {k: _training_split(v, train_idx)[0]
+                           for k, v in base_reps.items()}
         # Allocation scores are fitted inside the train fold (they get split again
         # internally), so under label noise they too must see only noisy labels.
         fold_train_labels = _train_label_src[train_idx]
@@ -8546,7 +8585,8 @@ def _run_search(
     if _needs_geom_rank:
         _geom_t0 = time.time()
         for fold_idx, (train_idx, _) in enumerate(_fold_splits_for_cache):
-            fold_train_reps = {k: v[train_idx] for k, v in base_reps.items()}
+            fold_train_reps = {k: _training_split(v, train_idx)[0]
+                               for k, v in base_reps.items()}
             fold_train_labels = _train_label_src[train_idx]
             if fold_reps and fold_idx in fold_reps:
                 for rep_name, (ft_train, _) in fold_reps[fold_idx].items():

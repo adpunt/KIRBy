@@ -122,12 +122,33 @@ def on_disk(dataset, names):
     d = _rep_cache_dir() / _rep_cache_name(dataset)
     on_load = built_on_load(dataset, names)
     rest = [r for r in names if r not in on_load]
-    cached = [r for r in rest if (d / f'{r}.npy').exists()]
-    if cached and os.environ.get('KIRBY_PAPERS_RUN'):
-        from experiments.papers.representation_cache import check_arrays
-        check_arrays(d, cached)
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        from experiments.papers.representation_cache import check_arrays, view_present
+        cached = [r for r in rest if view_present(d, r)]
+        if cached:
+            check_arrays(d, cached)
+    else:
+        cached = [r for r in rest if (d / f'{r}.npy').exists()]
     missing = [r for r in rest if r not in cached]
     return cached, missing, on_load
+
+
+def _build_missing(dataset, names):
+    """Allow residue extraction only during the requested Papers build."""
+    from experiments.papers.representation_cache import ENTROPY_VIEW
+
+    key = 'KIRBY_PAPERS_BUILD_ENTROPY'
+    if not os.environ.get('KIRBY_PAPERS_RUN') or ENTROPY_VIEW not in names:
+        return load_data(dataset, rep_preset='all', rep_names=names)
+    previous = os.environ.get(key)
+    try:
+        os.environ[key] = '1'
+        return load_data(dataset, rep_preset='all', rep_names=names)
+    finally:
+        if previous is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = previous
 
 
 def build(dataset, names):
@@ -135,7 +156,7 @@ def build(dataset, names):
     if not names:
         return []
     try:
-        load_data(dataset, rep_preset='all', rep_names=names)
+        _build_missing(dataset, names)
         return []
     except Exception:
         print(f"  {dataset}: the pool raised as one call — retrying one at a "
@@ -148,7 +169,7 @@ def build(dataset, names):
         if not still_missing:
             continue
         try:
-            load_data(dataset, rep_preset='all', rep_names=[r])
+            _build_missing(dataset, [r])
         except Exception:
             print(f"  {dataset}/{r}: FAILED", flush=True)
             traceback.print_exc()

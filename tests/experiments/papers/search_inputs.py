@@ -56,7 +56,7 @@ def record(name, data, train, heldout, *, fold, n, seed, suffix):
     from experiments import dataset_policy  # noqa: F401  register prediction tasks
     from experiments.decided_grid import (decided_search, reps_excluded_env, search_pruning_mode,
                                           search_space_mode)
-    from experiments.papers import plan
+    from experiments.papers import plan, training_views
     from kirby.find_best_hybrid import _canonical_bytes, _distance_identity_token, _hash_bytes
     from kirby.registry import require
 
@@ -69,7 +69,11 @@ def record(name, data, train, heldout, *, fold, n, seed, suffix):
     labels = np.asarray(data['labels'])
     groups = np.asarray(data['groups'])
     count, splits = _inner_splits(labels[train], groups[train], task.task_type, seed)
-    reps = data['reps']
+    training_views.attach(data)
+    # The searches must receive the exact outer view recorded here. Its
+    # training subset also knows how to fit the view again for inner folds.
+    reps = data['reps'] = training_views.for_fold(data['reps'], train)
+    fitted = {k: x.record for k, x in reps.items() if k in training_views.RULES}
     return dict(task=name, fold=int(fold), n_outer_folds=int(n), seed=int(seed),
                 metric=task.metric, condition=suffix, **_ranking.identity(task.metric),
                 space=search_space_mode(), pruning=search_pruning_mode(),
@@ -82,7 +86,9 @@ def record(name, data, train, heldout, *, fold, n, seed, suffix):
                 labels_sha256=digest(labels), groups_sha256=digest(groups),
                 view_order=list(reps), distance_metric=_distance_identity_token(),
                 widths={k: int(v.shape[-1]) for k, v in reps.items()},
-                views_sha256={k: digest(v) for k, v in reps.items()})
+                views_sha256={k: v.inputs.source if k in fitted else digest(v)
+                              for k, v in reps.items()},
+                **({'training_views': fitted} if fitted else {}))
 
 
 def log(*args, **kwargs):
@@ -131,6 +137,8 @@ def check_view_order_and_distance(saved, names, description):
         raise ValueError(f'Missing or different view_order for {description}')
     if saved.get('distance_metric') != _distance_identity_token():
         raise ValueError(f'Missing or different distance_metric for {description}')
+    from experiments.papers import training_views
+    training_views.check(saved, names, description)
 
 
 def _validate(saved, settings, task, search, fold, path):
@@ -238,8 +246,12 @@ def _compare_task_inputs(settings, search, actual):
                     [name for name in prior['view_order'] if name in shared]):
                 wrong.append('view_order')
             for name in sorted(shared):
+                fitted = actual.get('training_views', {}).get(name)
+                other_fit = prior.get('training_views', {}).get(name)
                 if (actual['views_sha256'][name] != prior['views_sha256'][name]
-                        or actual['widths'][name] != prior['widths'][name]):
+                        or ((not fitted or fold == actual['fold'])
+                            and actual['widths'][name] != prior['widths'][name])
+                        or (fold == actual['fold'] and fitted != other_fit)):
                     wrong.append(name)
             if wrong:
                 raise ValueError(f'{task} {search} fold {actual["fold"]} differs from {other} '
@@ -304,6 +316,8 @@ def check_full(details, name, fold, searches, saved):
     wrong = [k for k, v in expected.items() if k not in details or details[k] != v]
     if wrong:
         raise ValueError(f'Logged search differs in {wrong}')
+    from experiments.papers import training_views
+    training_views.check(details, saved['widths'], name)
     views = details['views_sha256']
     hashes = [details[k + '_sha256'] for k in ('train', 'heldout', 'labels', 'groups')]
     if set(views) != set(saved['widths']) or any(

@@ -4908,7 +4908,7 @@
     ],
     "models": [
      "lightgbm",
-     "svm"
+     "dnn"
     ],
     "rep_counts": [
      null
@@ -4941,7 +4941,7 @@
     ],
     "models": [
      "lightgbm",
-     "svm"
+     "dnn"
     ],
     "rep_counts": [
      null

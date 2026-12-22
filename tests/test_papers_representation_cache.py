@@ -419,14 +419,14 @@ def test_changed_original_order_fails_even_after_link(tmp_path, folder):
 
 
 @pytest.mark.parametrize('problem', [
-    'changed_source', 'broken_link', 'changed_order', 'private_marker', 'static_entropy',
+    'changed_source', 'broken_link', 'changed_order', 'private_marker', 'linked_entropy_inputs',
 ])
 def test_damaged_view_stops_only_its_build_before_submission_and_on_allocation(
         tmp_path, folder, problem, monkeypatch, capsys):
     from experiments.papers import resources
     from slurm_scripts import papers_views, queue_ledgers
 
-    task, view = (('ginkgo_hic', 'esm2_entropy_top20') if problem == 'static_entropy'
+    task, view = (('ginkgo_hic', 'structural') if problem == 'linked_entropy_inputs'
                   else ('logd', 'grover'))
     root = tmp_path.resolve() / 'run'
     source = _dated_view(tmp_path, task, ['A', 'B'], view)
@@ -448,6 +448,8 @@ def test_damaged_view_stops_only_its_build_before_submission_and_on_allocation(
         other = dest / 'ecfp4.npy'
         _shared._publish_papers_view(other, np.ones((2, 3)), ['A', 'B'])
         other.with_suffix('.build.json').write_text('invalid')
+    elif problem == 'linked_entropy_inputs':
+        (dest / cache.ENTROPY_INPUTS).symlink_to(source.parent)
     monkeypatch.setattr(queue_ledgers, 'run', lambda *a, **k: pytest.fail('Unexpected scheduler call'))
     monkeypatch.setattr(queue_ledgers, 'my_jobs', lambda **kw: [])
     monkeypatch.delenv('KIRBY_PAPERS_GPU', raising=False)
@@ -478,12 +480,15 @@ def test_damaged_view_stops_only_its_build_before_submission_and_on_allocation(
 
 def test_linked_structure_requiring_a_rebuild_checks_numbering_before_the_attempt(
         tmp_path, folder, monkeypatch):
+    from _papers_search_fixture import write_entropy
     from experiments.papers import check_numbering, resources
 
     task = 'ginkgo_hic'
+    heavy, light = ['AC', 'CA'], ['DE', 'ED']
     for name in cache.required_views(task):
-        _dated_view(tmp_path, task, ['A', 'B'], name, earlier=False)
+        _dated_view(tmp_path, task, _shared._ab_row_identity(heavy, light), name, earlier=False)
     dest = _private_run(tmp_path, task)
+    write_entropy(dest, heavy, light)
     settings = ledger.read_settings(tmp_path / 'run')
     assert (dest / 'structural.npy').is_symlink()
     assert not resources.missing_cuda_views(settings, task)
@@ -494,6 +499,95 @@ def test_linked_structure_requiring_a_rebuild_checks_numbering_before_the_attemp
     monkeypatch.setattr(check_numbering, '_check_worker', missing)
     with pytest.raises(ValueError, match='ANARCI unavailable'):
         resources.check_view_dependencies(tmp_path / 'run', settings, task)
+
+
+def test_ginkgo_order_check_releases_residue_build_and_preserves_old_view(tmp_path, folder, monkeypatch):
+    from experiments.papers import check_antibody_views, check_numbering, resources, training_views
+    from kirby.representations import antibody
+
+    task, name = 'ginkgo_hic', cache.ENTROPY_VIEW
+    heavy, light = ['AC', 'CA'], ['DE', 'ED']
+    items = _shared._ab_row_identity(heavy, light)
+    root = tmp_path / 'run'
+    settings = ledger.default_settings(root / 'cache', tmp_path / 'shared')
+    settings['open_search_tasks'] = []
+    for view in cache.required_views(task):
+        _dated_view(tmp_path, task, items, view, earlier=view == name)
+    source = folder.parent / task / f'{name}.npy'
+    original = source.read_bytes()
+    dest = cache.link_verified(root / 'cache', tmp_path / 'shared', [task]) / task
+    old = dest / source.name
+    assert not old.exists()
+    old.symlink_to(source)  # This link already exists on the server.
+    for search in plan.SEARCHES:
+        ledger._search_reps(settings, search, create=True)
+    current = ledger.PapersLedger(root)
+    current.init(plan.build_rows([task]), settings, pointer=False)
+    marker = resources.order_check_path(settings, task)
+    marker.write_text('previous check failed')
+    monkeypatch.setenv('KIRBY_CACHE_DIR', str(root / 'cache'))
+    monkeypatch.delenv('KIRBY_PAPERS_BUILD_ENTROPY', raising=False)
+    monkeypatch.setattr(check_antibody_views, '_sequences', lambda *_: (heavy[::-1], light))
+    assert check_antibody_views.check(root, task=task, record=True) == 1
+    assert marker.exists()
+    monkeypatch.setattr(check_antibody_views, '_sequences', lambda *_: (heavy, light))
+    assert check_antibody_views.check(root, task=task, record=True) == 0
+    assert not marker.exists()
+    assert precompute_reps.on_disk(task, [name]) == ([], [name], [])
+    assert resources.missing_cuda_views(settings, task) == (name,)
+    with pytest.raises(ValueError, match='Missing views'):
+        cache.check_complete(root / 'cache', task)
+    with pytest.raises(ValueError, match='ESM-2 residue'):
+        cache.load_view(old, _shared._rep_identity(items))
+    with pytest.raises(ValueError, match='ESM-2 training fold'):
+        _shared._publish_papers_view(old, np.ones((2, 2560)), items, replace_link=source)
+
+    calls = []
+    monkeypatch.setattr(check_numbering, '_check_worker', lambda: None)
+    monkeypatch.setattr(antibody, 'get_imgt_position_map', lambda seq: {1: 0})
+    monkeypatch.setattr(antibody, '_iter_per_residue_esm2_chain',
+                        lambda seqs, **kw: (np.ones((len(s), 1280), dtype=np.float32) for s in seqs))
+
+    def load(dataset, rep_preset, rep_names):
+        calls.append(os.environ.get('KIRBY_PAPERS_BUILD_ENTROPY'))
+        view = training_views.entropy_view(dest, heavy, light)
+        return dict(domain='antibody', heavy_seqs=heavy, light_seqs=light, reps={name: view})
+
+    monkeypatch.setattr(precompute_reps, 'load_data', load)
+    assert precompute_reps.run(task, override=[name]) == []
+    assert calls == ['1', None]
+    assert not resources.missing_cuda_views(settings, task)
+    assert cache.check_complete(root / 'cache', task) == cache.build_order(dest)
+    search = Path(ledger.search_cache(settings, 'pruned')) / 'rep_cache' / task
+    assert cache.entropy_cache_info(search) == cache.entropy_cache_info(dest)
+    data = load(task, 'all', [name])
+    with pytest.raises(ValueError, match='ESM-2'):
+        cache.verify_loaded(dest, [name], dict(data, heavy_seqs=heavy[::-1]))
+    with pytest.raises(ValueError, match='ESM-2'):
+        cache.verify_loaded(dest, [name], dict(data, reps={name: np.ones((2, 2560))}))
+    assert old.is_symlink() and old.samefile(source) and source.read_bytes() == original
+    record = dest / '_identity.json'
+    record.write_text(json.dumps(dict(json.loads(record.read_text()), sha1='a' * 40)))
+    with pytest.raises(ValueError, match='ESM-2 sample order'):
+        cache.check_complete(root / 'cache', task)
+
+
+@pytest.mark.parametrize('previous', [None, '0'])
+def test_residue_build_permission_restored_after_exception(folder, monkeypatch, previous):
+    key = 'KIRBY_PAPERS_BUILD_ENTROPY'
+    if previous is None:
+        monkeypatch.delenv(key, raising=False)
+    else:
+        monkeypatch.setenv(key, previous)
+
+    def fail(*args, **kwargs):
+        assert os.environ[key] == '1'
+        raise RuntimeError('interrupted')
+
+    monkeypatch.setattr(precompute_reps, 'load_data', fail)
+    with pytest.raises(RuntimeError, match='interrupted'):
+        precompute_reps._build_missing('ginkgo_hic', [cache.ENTROPY_VIEW])
+    assert os.environ.get(key) == previous
 
 
 @pytest.mark.parametrize('change', ['source', 'link', 'lost_record'])

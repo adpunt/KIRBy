@@ -40,14 +40,15 @@ def _first_task(current, tasks):
 
 def _checks_only(settings, folder, tasks):
     """A linked view can still require a private rebuild after loading."""
-    from experiments.papers.representation_cache import check_arrays, required_views
+    from experiments.papers.representation_cache import ENTROPY_VIEW, check_arrays, required_views
 
     dest = Path(settings['cache_dir']) / 'rep_cache' / folder
     names = dict.fromkeys(name for task in tasks for name in required_views(task))
     try:
         if dest.is_symlink() or dest.parent.is_symlink() or not dest.is_dir():
             return False
-        for path in [dest / '_identity.json', *(dest / f'{name}.npy' for name in names)]:
+        arrays = (dest / f'{name}.npy' for name in names if name != ENTROPY_VIEW)
+        for path in [dest / '_identity.json', *arrays]:
             if path.is_symlink() or path.stat().st_nlink != 1:
                 return False
         return check_arrays(dest, names) is not None
@@ -101,7 +102,7 @@ def view_candidates(current, settings, ready_tasks, queued, *, live_jobs=()):
 def missing_cuda_views(settings, task):
     """Use a GPU for missing views and confirmed private builds only."""
     from experiments.papers import antibody_cache, molecular_cache
-    from experiments.papers.representation_cache import folder_name, required_views
+    from experiments.papers.representation_cache import folder_name, required_views, view_present
 
     folder = Path(settings['cache_dir']) / 'rep_cache' / folder_name(task)
     names = [name for name in required_views(task) if name in CUDA_VIEWS]
@@ -114,8 +115,7 @@ def missing_cuda_views(settings, task):
             # An obsolete scheduling record cannot justify a GPU or hold a
             # CPU worker. The loader checks the original inputs separately.
             pass
-    return tuple(name for name in names
-                 if name in rebuilds or not (folder / f'{name}.npy').is_file())
+    return tuple(name for name in names if name in rebuilds or not view_present(folder, name))
 
 
 def view_build_peers(current, settings, task):
@@ -139,7 +139,11 @@ def first_cuda_views(current, settings, task):
     if (not first_build_pending(current.stage_of(current.row(task), 'reps'))
             or order_check_hold(settings, task)):
         return ()
-    missing = missing_cuda_views(settings, task)
+    try:
+        missing = missing_cuda_views(settings, task)
+    except (OSError, ValueError):
+        # The view file check reports a damaged cache. Keep other tasks eligible.
+        return ()
     if not missing:
         return ()
     for other in _view_groups(current)[folder_name(task)]:
@@ -207,6 +211,10 @@ def check_view_files(settings, task, *, checking_order=False):
         molecular_cache.source_record(settings, task, allow_absent=True)
     existing, missing, linked = [], [], []
     for name in views.required_views(task):
+        if name == views.ENTROPY_VIEW:
+            if not views.view_present(folder, name):
+                missing.append(name)
+            continue
         path = folder / f'{name}.npy'
         if path.is_symlink():
             linked.append(name)
@@ -220,11 +228,7 @@ def check_view_files(settings, task, *, checking_order=False):
         if existing:
             views.check_arrays(folder, existing)
         for name in linked:
-            path = folder / f'{name}.npy'
-            _, older = views._source(path)
-            if older and name == 'esm2_entropy_top20':
-                raise ValueError(f'Unverified ordered antibody inputs at {path}. '
-                                 'The survey has no matching static entropy view.')
+            views._source(folder / f'{name}.npy')
     except (EOFError, OverflowError, RecursionError) as exc:
         raise ValueError(f'Unreadable representation record for {task}. {exc}') from exc
     return missing, linked
@@ -306,8 +310,8 @@ def check_view_dependencies(root, settings, task):
 
     missing, linked = check_view_files(settings, task)
     # The loader may have to rebuild linked structural and CDR views after
-    # comparing them with the survey. It cannot rebuild a static entropy link.
-    check_numbering.require_for([*missing, *(n for n in linked if n != 'esm2_entropy_top20')])
+    # comparing them with the survey. Missing ESM-2 residues need numbering too.
+    check_numbering.require_for([*missing, *linked])
     check_reaction.require_for(missing, root)
 
 

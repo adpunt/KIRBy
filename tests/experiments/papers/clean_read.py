@@ -8,7 +8,7 @@ import numpy as np
 
 from experiments import _shared
 from experiments.papers import audit, full_search_audit as full, ledger, pruned_winners
-from experiments.papers import saved_search, search_inputs
+from experiments.papers import saved_search, search_inputs, training_views
 from experiments.reduced_search import clean_tier
 from kirby import _ranking, result_cache
 from kirby.find_best_hybrid import (
@@ -16,7 +16,7 @@ from kirby.find_best_hybrid import (
     _PERIOD_AWARE_METRIC_NAMES, _aggregate_results, _baseline_cache_path, _db_row_to_result,
     _fold_input_hash, _fold_score_cache_path, _geometry_fold_mean, _hash_array, _load_cache_with_meta,
     _make_baseline_meta, _make_cv_splitter, _objective_metric_name, _rep_pool_key,
-    _sac_not_a_prediction_metric, nested_cv_cache_namespace, nested_cv_outer_folds,
+    _sac_not_a_prediction_metric, _training_split, nested_cv_cache_namespace, nested_cv_outer_folds,
 )
 from kirby.hybrid import RANKING_METRICS, internal_holdout_split
 from kirby.registry import require
@@ -68,7 +68,7 @@ def read(task, reps, labels, groups, train, fold, n, seed, suffix, namespace,
            json.dumps(saved, sort_keys=True))
     entry = _shared._FOLD_SEARCH_MEMO.get(key)
     if entry is None:
-        training = {k: x[train] for k, x in reps.items()}
+        training = training_views.training_subset(data['reps'], train)
         dependencies = {}
         cached = _load(path, task, training, labels[train], groups[train], saved, grid,
                        tier, objective, spec, dependencies)
@@ -162,7 +162,7 @@ def _allocation_scores(namespace, reps, labels, groups, evaluators, spec, scored
     alloc = {}
     for i, (tr, _) in enumerate(splits):
         carve = internal_holdout_split(len(tr), labels[tr], groups[tr], dataset_name=namespace)
-        key = _fold_input_hash({k: x[tr] for k, x in reps.items()}, labels[tr], *carve)
+        key = _fold_input_hash({k: _training_split(x, tr)[0] for k, x in reps.items()}, labels[tr], *carve)
         for ev in sorted(evaluators):
             path = _fold_score_cache_path(namespace, 'alloc', i, ev, key)
             meta = dict(kind='fold_alloc', evaluator=ev, fold_idx=i, input_hash=key,
@@ -201,6 +201,8 @@ def _baselines(namespace, reps, labels, groups, models, metric, objective, score
             meta = _make_baseline_meta(namespace, name, x.shape, model, metric, DEFAULT_N_FOLDS,
                                        42, labels, groups, objective=objective)
             meta['rep_hash'] = digest
+            if getattr(x, 'kirby_training_id', None):
+                meta['training_view_id'] = x.kirby_training_id
             dependencies[path] = audit._stamp(path)
             saved = _load_cache_with_meta(path, meta, ignore_keys=('code_timestamp',),
                                           kind='baseline')

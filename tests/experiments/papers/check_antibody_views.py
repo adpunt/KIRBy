@@ -114,7 +114,7 @@ def _check_task(current, settings, task, record):
 
     cache = Path(settings['cache_dir'])
     folder = cache / 'rep_cache' / task
-    _, linked = resources.check_view_files(settings, task, checking_order=True)
+    to_build, linked = resources.check_view_files(settings, task, checking_order=True)
     candidates = [name for name in linked if name in resources.CUDA_VIEWS
                   and views._source(folder / f'{name}.npy')[1]]
     order = None
@@ -136,6 +136,8 @@ def _check_task(current, settings, task, record):
                         settings, task, folder, candidates, record=evidence):
                     raise ValueError(f'Survey files changed during the check of {task}')
                 views._write_record(folder / antibody_cache.SURVEY_RECORD, json.dumps(evidence).encode())
+    if views.ENTROPY_VIEW in to_build:
+        print(f'{task} | ESM-2 residue vectors need a private build', flush=True)
     if not candidates:
         print(f'{task} | no older linked GPU views', flush=True)
         return False

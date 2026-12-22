@@ -596,7 +596,9 @@ def _verify_views(current, task):
     missing, linked = resources.check_view_files(settings, task)
     if missing:
         folder = reps / views.folder_name(task)
-        raise ValueError(f'Missing views in {folder} | {", ".join(name + ".npy" for name in missing)}')
+        paths = [views.ENTROPY_INPUTS if name == views.ENTROPY_VIEW else name + '.npy'
+                 for name in missing]
+        raise ValueError(f'Missing views in {folder} | {", ".join(paths)}')
     for search in row['stages']:
         name = search['name']
         if name in P.ACTIVE_SEARCH_STEPS and search['units']:

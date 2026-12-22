@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from experiments import _shared, reduced_search
-from experiments.papers import audit, clean_read, ledger, pruned_winners, search_inputs
+from experiments.papers import audit, clean_read, ledger, pruned_winners, search_inputs, training_views
 from experiments.papers import full_search_audit as full
 from kirby.hybrid import RANKING_METRICS, internal_holdout_split
 from kirby.result_cache import ResultCache
@@ -20,12 +20,13 @@ def _allocations(namespace, data, train, evaluators, spec):
     metrics = tuple(sorted(k for k, (fn, _) in engine.BUILTIN_METRICS.items()
                            if fn is not engine._sac_not_a_prediction_metric
                            and k not in engine._PERIOD_AWARE_METRIC_NAMES))
-    reps = {k: x[train] for k, x in data['reps'].items()}
+    reps = training_views.training_subset(data['reps'], train)
     y, g = data['labels'][train], data['groups'][train]
     splitter, _ = engine._make_cv_splitter(g, 5, 42, task_type=spec.task_type, shrink_to_fit=True)
     for i, (tr, _) in enumerate(splitter.split(next(iter(reps.values())), y, g)):
         carve = internal_holdout_split(len(tr), y[tr], g[tr], dataset_name=namespace)
-        key = engine._fold_input_hash({k: x[tr] for k, x in reps.items()}, y[tr], *carve)
+        key = engine._fold_input_hash({k: engine._training_split(x, tr)[0] for k, x in reps.items()},
+                                      y[tr], *carve)
         for ev in evaluators:
             path = engine._fold_score_cache_path(namespace, 'alloc', i, ev, key)
             meta = dict(kind='fold_alloc', evaluator=ev, fold_idx=i, input_hash=key,
@@ -57,7 +58,9 @@ def fold(tmp_path, monkeypatch):
     tr, va = engine.nested_cv_outer_folds(data['reps'], data['labels'], data['groups'],
                                           5, 42, spec.task_type)[0]
     suffix = reduced_search.clean_tier(task).partition('__cond-')[2]
+    data['smiles'] = ['CC', 'CCC', 'CN'] * 10
     inputs = search_inputs.record(task, data, tr, va, fold=0, n=5, seed=42, suffix=suffix)
+    del data['smiles']
     _, marker = search_inputs._paths(settings, task, 'pruned', 0)
     marker.parent.mkdir(parents=True)
     marker.write_text(json.dumps(inputs))
@@ -73,6 +76,8 @@ def fold(tmp_path, monkeypatch):
                                                   metric, 5, 42, data['labels'][tr],
                                                   data['groups'][tr], objective=objective)
                 meta['rep_hash'] = engine._hash_array(x[tr])
+                if name in inputs.get('training_views', {}):
+                    meta['training_view_id'] = x.training(tr).kirby_training_id
                 assert engine._save_cache_with_meta(base, meta, dict(
                     score=1., fold_scores=[1.]*5, dimension=x.shape[1], secondary={}))
             for b in grid['budgets']:

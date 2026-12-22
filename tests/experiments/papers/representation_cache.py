@@ -9,6 +9,8 @@ from tempfile import NamedTemporaryFile
 
 
 COMPONENT_VIEWS = frozenset(('onehot_components', 'component_descriptors', 'ligand_descriptors'))
+ENTROPY_VIEW = 'esm2_entropy_top20'
+ENTROPY_INPUTS = '_esm2_entropy_inputs'
 # An ordinary BERT fallback and the native encoder both return 768 features.
 # A sample order or a successful read cannot distinguish the two.
 DNABERT2_ENCODER = hashlib.sha256(
@@ -73,9 +75,10 @@ def folder_name(task):
 
 
 def arrays(folder):
-    """Ignore incomplete builds and metadata created by macOS on external drives."""
+    """An earlier whole-dataset entropy array cannot supply a training fold."""
     return (p for p in folder.glob('*.npy')
-            if not p.name.startswith('._') and not p.name.endswith('.tmp.npy'))
+            if p.stem != ENTROPY_VIEW and not p.name.startswith('._')
+            and not p.name.endswith('.tmp.npy'))
 
 
 def _stamp(path):
@@ -185,6 +188,8 @@ def load_view(path, identity, *, extra_inputs=None):
 
 def check_linked_array(path):
     """Reject a changed source on every subsequent read, including resumed searches."""
+    if path.stem == ENTROPY_VIEW:
+        raise ValueError(f'Use ESM-2 residue vectors for training folds instead of {path}')
     if path.stem in PRIVATE_BUILDERS:
         check_view_inputs(path, None)
     if not path.is_symlink():
@@ -237,7 +242,7 @@ def _requested_order(folder):
 def build_order(folder, expected=None):
     """An empty folder can be built. Never infer the original order from a later load."""
     folder = Path(folder)
-    if next(arrays(folder), None) is None:
+    if next(arrays(folder), None) is None and not (folder / ENTROPY_INPUTS).exists():
         return None
     order = _requested_order(folder)
     if expected is not None and order != (expected['n_rows'], expected['sha1']):
@@ -245,10 +250,43 @@ def build_order(folder, expected=None):
     return order
 
 
+def entropy_cache_info(folder):
+    """Check the private residue cache against the same ordered samples as other views."""
+    root = folder / ENTROPY_INPUTS
+    if folder.is_symlink() or root.is_symlink() or (root.exists() and not root.is_dir()):
+        raise ValueError(f'Expected a private ESM-2 view directory at {root}')
+    if not root.is_dir():
+        return None
+    # The search directories link rep_cache to this run's private directory.
+    if folder.parent.is_symlink():
+        run = os.environ.get('KIRBY_PAPERS_RUN')
+        if not run or folder.parent.resolve() != Path(run).resolve() / 'cache' / 'rep_cache':
+            raise ValueError(f'Unexpected representation link at {folder.parent}')
+        root = root.resolve()
+    from kirby.representations.antibody import esm2_entropy_cache_info
+
+    info = esm2_entropy_cache_info(root)
+    if info is not None:
+        if (info['n_samples'], info['order_sha1']) != _requested_order(folder):
+            raise ValueError(f'Changed ESM-2 sample order at {root}')
+        if info['width'] not in (1280, 2560):
+            raise ValueError(f'Unexpected ESM-2 view width at {root}')
+    return info
+
+
+def view_present(folder, name):
+    """A training fold needs ESM-2 residues even if an older matrix still exists."""
+    if name == ENTROPY_VIEW:
+        return entropy_cache_info(folder) is not None
+    return (folder / f'{name}.npy').is_file()
+
+
 def check_vector(path, values, n_samples):
     """The Papers vector tasks store a matrix of samples by features."""
     import numpy as np
 
+    if path.stem == ENTROPY_VIEW:
+        raise ValueError(f'A single matrix cannot supply every ESM-2 training fold at {path}')
     if not isinstance(values, np.ndarray) or values.ndim != 2 or not values.shape[1]:
         raise ValueError(f'Expected a vector view with at least one feature at {path}')
     if not n_samples or values.shape[0] != n_samples:
@@ -270,11 +308,14 @@ def _header(path, stamp, samples):
 
 def check_arrays(folder, names):
     """Read the array headers. The actual sample order is checked when loading."""
-    files = [(folder / f'{name}.npy') for name in names]
+    names = tuple(names)
+    files = [(folder / f'{name}.npy') for name in names if name != ENTROPY_VIEW]
     stamps = [(path, _stamp(path)) for path in files]
     # A requested view proves the folder contains arrays without listing the directory.
     order = _requested_order(folder) if any(stamp for _, stamp in stamps) else build_order(folder)
     missing = [path.name for path, stamp in stamps if stamp is None]
+    if ENTROPY_VIEW in names and entropy_cache_info(folder) is None:
+        missing.append(ENTROPY_INPUTS)
     if missing:
         raise ValueError(f'Missing views in {folder} | {", ".join(missing)}')
     for path, stamp in stamps:
@@ -322,9 +363,12 @@ def first_build_pending(stage):
 
 def first_build_request(root, settings, task):
     """Rechecked by the worker under the ledger lock, including the view list."""
-    request = [str(root), task, required_views(task), settings.get('shared_cache'),
+    names = required_views(task)
+    request = [str(root), task, names, settings.get('shared_cache'),
                settings['cache_dir'], settings['n_outer_folds'], settings.get('aug_conditions'),
                bool(settings.get('worker_smoke')), bool(settings.get('paper3_smoke'))]
+    if ENTROPY_VIEW in names:
+        request.append(ENTROPY_INPUTS)
     return hashlib.sha256(json.dumps(request).encode()).hexdigest()
 
 
@@ -400,13 +444,23 @@ def _source(linked):
 
 
 def _verify_antibody(folder, names, data, rebuild):
-    from experiments._shared import _ab_row_identity
+    from experiments._shared import _ab_row_identity, _rep_identity
     from experiments.papers.antibody_cache import matches_survey, rebuild_reason, survey_path
     from kirby.representations.antibody import ANTIBODY_REPS
 
     heavy, light = data['heavy_seqs'], data['light_seqs']
     matched, unavailable = [], []
     for name in names:
+        if name == ENTROPY_VIEW:
+            info = entropy_cache_info(folder)
+            view = data['reps'][name]
+            order = _rep_identity(_ab_row_identity(heavy, light))
+            if (info is None or info['order_sha1'] != order['sha1']
+                    or info['width'] != (2560 if light is not None and any(light) else 1280)
+                    or getattr(view, 'shape', None) != (order['n_rows'], info['width'])
+                    or getattr(getattr(view, 'table', None), 'identity', None) != info['identity']):
+                raise ValueError(f'Unverified ordered ESM-2 residue inputs at {folder}')
+            continue
         linked = folder / f'{name}.npy'
         if not linked.is_symlink():
             continue
@@ -414,17 +468,15 @@ def _verify_antibody(folder, names, data, rebuild):
         reason = rebuild_reason(source, data['reps'][name], heavy, light)
         if not older and not reason:
             # A newer date does not resolve a disagreement with an independent
-            # copy indexed by the complete ordered input. The survey has no
-            # equivalent static entropy view.
+            # copy indexed by the complete ordered input.
             other = survey_path(source.parents[2], heavy, light, name)
-            if (name == 'esm2_entropy_top20' or not other.is_file()
-                    or other.is_symlink() or other.samefile(linked)):
+            if not other.is_file() or other.is_symlink() or other.samefile(linked):
                 unavailable.append(name)
                 continue
         if not reason and matches_survey(source.parents[2], linked, data['reps'][name], heavy, light):
             matched.append(name)
             continue
-        if not rebuild or name not in ANTIBODY_REPS or name == 'esm2_entropy_top20':
+        if not rebuild or name not in ANTIBODY_REPS:
             raise ValueError(f'Unverified ordered antibody inputs at {linked}')
         from experiments.papers.check_numbering import require_for
         require_for([name])

@@ -1650,6 +1650,9 @@ def search_on_fold(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
     require_complete_search = require_complete_search or bool(os.environ.get('KIRBY_PAPERS_RUN'))
     train_idx = np.asarray(train_idx)
     labels = np.asarray(labels)
+    from experiments.papers import training_views
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        reps = training_views.for_fold(reps, train_idx)
 
     metric, task_type = _resolve_search_metric(
         labels, task_type=task_type, metric=metric, domain=domain,
@@ -1749,7 +1752,7 @@ def search_on_fold(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
         augs = augmentations if aug_cond != 'none' else None
         try:
             _kw = dict(
-                base_reps={k: v[train_idx] for k, v in reps.items()},
+                base_reps=training_views.training_subset(reps, train_idx),
                 labels=labels[train_idx],
                 groups=(np.asarray(groups)[train_idx]
                         if groups is not None else None),
@@ -1831,6 +1834,9 @@ def fold_searches(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
     """
     from experiments.papers.search_inputs import digest
     require_complete_search = require_complete_search or bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        from experiments.papers import training_views
+        reps = training_views.for_fold(reps, train_idx)
     memo_key = (
         os.environ.get("KIRBY_REDUCED_SEARCH"), dataset_name, tier, cache_namespace,
         # The active grid also applies when the caller supplies no budgets.
@@ -1854,6 +1860,8 @@ def fold_searches(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
         # steps, not its width. view_width reads shape[-1] and touches no data;
         # on a 2-D vector matrix it is the same number as before.
         tuple(sorted((k, view_width(v)) for k, v in reps.items())),
+        tuple((k, v.inputs.source) for k, v in reps.items() if hasattr(v, 'inputs')
+              and hasattr(v.inputs, 'source')),
         tuple(sorted(augmentations.keys())) if augmentations else None,
         # The training ROWS, not how many there are. `int(len(train_idx))` said
         # only the count, so two folds of the same size -- which is every fold
@@ -5469,6 +5477,11 @@ def _load_data_impl(dataset_name: str, rep_preset: str = 'fast',
         # Pass 1: standard antibody reps (heavy_seqs, light_seqs)
         for rn in _wanted_reps:
             if rn in ANTIBODY_REPS:
+                if rn == 'esm2_entropy_top20' and os.environ.get('KIRBY_PAPERS_RUN'):
+                    from experiments.papers.training_views import entropy_view
+                    folder = _rep_cache_dir() / _rep_cache_name(dataset_name)
+                    reps[rn] = entropy_view(folder, heavy_seqs, light_seqs)
+                    continue
                 try:
                     fn = ANTIBODY_REPS[rn]
                     reps[rn] = _cache_rep(dataset_name, rn,

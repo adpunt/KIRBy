@@ -39,6 +39,22 @@ def write_pretraining_choice(root, choice, names, *, width=None):
                 blueprint_importance=importance, aug_condition='none')
 
 
+def write_entropy(folder, heavy, light):
+    """Use the residue cache writer with synthetic position maps and vectors."""
+    from unittest.mock import patch
+    import numpy as np
+    from experiments.papers import representation_cache as cache
+    from kirby.representations import antibody
+
+    def encode(sequences, **kwargs):
+        for seq in sequences:
+            yield np.ones((len(seq), 1280), dtype=np.float32)
+
+    with patch.object(antibody, 'get_imgt_position_map', lambda seq: {1: 0}), \
+            patch.object(antibody, '_iter_per_residue_esm2_chain', encode):
+        return antibody.esm2_entropy_table(heavy, light, folder.resolve() / cache.ENTROPY_INPUTS)
+
+
 def write_views(settings, task):
     """Supply the checked view files for a synthetic completed representation step."""
     from pathlib import Path
@@ -47,9 +63,18 @@ def write_views(settings, task):
 
     folder = Path(settings['cache_dir']) / 'rep_cache' / cache.folder_name(task)
     folder.mkdir(parents=True, exist_ok=True)
+    names = cache.required_views(task)
+    identity = dict(n_rows=2, sha1='a' * 40)
+    if cache.ENTROPY_VIEW in names:
+        from experiments import _shared
+        heavy, light = ['AC', 'CA'], ['DE', 'ED']
+        identity = _shared._rep_identity(_shared._ab_row_identity(heavy, light))
+        write_entropy(folder, heavy, light)
     (folder / '_identity.json').write_text(json.dumps(dict(
-        n_rows=2, sha1='a' * 40, stamped_by='the run that built the arrays')))
-    for name in cache.required_views(task):
+        **identity, stamped_by='the run that built the arrays')))
+    for name in names:
+        if name == cache.ENTROPY_VIEW:
+            continue
         path = folder / f'{name}.npy'
         if not path.exists():
             np.save(path, np.ones((2, 1)))
@@ -137,6 +162,11 @@ def write_scores(root, name, search, fold, *, models=None, budgets=None, input_r
             view_order=list(widths), distance_metric=_distance_identity_token(),
             views_sha256=dict.fromkeys(widths, '0' * 64),
             **{k + '_sha256': '0' * 64 for k in ('train', 'heldout', 'labels', 'groups', 'inner_splits')})
+        from experiments.papers.training_views import RULES
+        if input_record is None and RULES.keys() & widths.keys():
+            details['training_views'] = {
+                k: dict(rule=RULES[k], features_sha256='1' * 64, values_sha256='2' * 64)
+                for k in RULES.keys() & widths.keys()}
         inputs = path.parent.parent / 'papers_inputs' / (path.stem + '.json')
         inputs.parent.mkdir(exist_ok=True, parents=True)
         inputs.write_text(json.dumps(details))

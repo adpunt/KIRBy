@@ -30,6 +30,8 @@ def _baselines(namespace, reps, labels, groups, models, n_inner, metric, scored)
             # The usual loader ignores neural feature hashes. This comparison
             # reuses the original saved matrices and requires exact equality.
             meta['rep_hash'] = digest
+            if getattr(x, 'kirby_training_id', None):
+                meta['training_view_id'] = x.kirby_training_id
             saved = _load_cache_with_meta(path, meta, ignore_keys=('code_timestamp',),
                                           kind='baseline')
             if (not saved or (metric == 'auc' and not _ranking.baseline_complete(saved, scored, x.shape[1]))
@@ -43,7 +45,7 @@ def _baselines(namespace, reps, labels, groups, models, n_inner, metric, scored)
 
 def _allocation_scores(namespace, reps, labels, groups, evaluators, n_inner, task, scored):
     """Read the evaluator's own scores on the same inner training splits as KIRBy."""
-    from kirby.find_best_hybrid import (_make_cv_splitter, _fold_input_hash,
+    from kirby.find_best_hybrid import (_make_cv_splitter, _fold_input_hash, _training_split,
                                         _fold_score_cache_path, _load_cache_with_meta)
     from kirby.hybrid import internal_holdout_split
 
@@ -55,7 +57,7 @@ def _allocation_scores(namespace, reps, labels, groups, evaluators, n_inner, tas
     alloc = {}
     for i, (tr, _) in enumerate(splits):
         carve = internal_holdout_split(len(tr), labels[tr], groups[tr], dataset_name=namespace)
-        key = _fold_input_hash({k: x[tr] for k, x in reps.items()}, labels[tr], *carve)
+        key = _fold_input_hash({k: _training_split(x, tr)[0] for k, x in reps.items()}, labels[tr], *carve)
         for ev in evaluators:
             path = _fold_score_cache_path(namespace, 'alloc', i, ev, key)
             meta = dict(kind='fold_alloc', evaluator=ev, fold_idx=i, input_hash=key,
@@ -264,7 +266,8 @@ def get_fold_best_search(reps, labels, groups, *, train_idx, fold_i, n_outer_fol
         if actual != saved:
             raise ValueError(f'{dataset_name} fold {fold_i} has different pretraining search inputs')
         provenance['search_inputs_sha256'] = digest if selected else pretraining_artifacts.fingerprint(saved)
-    train = {k: np.asarray(x)[train_idx] for k, x in reps.items()}
+    from experiments.papers.training_views import training_subset
+    train = training_subset(reps, train_idx)
     search = read_search(dataset_name, fold_i, n_outer_folds, train,
                          np.asarray(labels)[train_idx], np.asarray(groups)[train_idx],
                          grid['models'], complete_grid=search_pruning_mode() is None,

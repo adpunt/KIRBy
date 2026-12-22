@@ -1,5 +1,18 @@
 # Papers ledger questions
 
+**22 December** · Adelaide asked for the ledger first, then every open question, one at a time.
+The numbers identify topics in these notes.
+Adelaide answered questions 1 and 3 to 6.
+No further model or feature choice holds up the main searches on the 39 vector tasks.
+The next open question concerns label standardisation for fine-tuning and training from scratch.
+
+After the [ledger checks](PAPERS_LEDGER_STATUS.md#work-available-to-the-100-general-jobs), return to each open topic.
+Give the prediction task, the calculation affected, the options, the measured differences and a recommendation before asking for a decision.
+
+- Questions 2, 7 and 10 to 16 concern pretraining, Paper 2 and new prediction tasks.
+- Questions 8 and 9 concern the separate cliff classifier sweep.
+- Question 17 follows the representative noise results on fold 0.
+
 ## 1. How should the worker average validation loss? Decided on 21 December
 
 Adelaide wrote “sure average over every prediction being scored”.
@@ -30,15 +43,18 @@ The second option uses the same mean and standard deviation for validation and f
 The effect on held-out RMSE is unmeasured.
 This choice leaves the pretraining features and descriptor targets unchanged.
 
-## Which choices hold up the main searches?
+## Choices for the main searches
 
 The [local plan](PAPERS_LEDGER_STATUS.md#first-searches-by-prediction-task) has 195 standard pruned folds across 39 prediction tasks.
 Each fold tests 8 feature budgets for each model.
-After server checks and verified view builds, 100 folds on 20 tasks need no further choices.
-Questions 3 to 6 affect the remaining 95 folds.
+Adelaide has chosen the settings for all 195 folds.
+The server still needs the updated plan and search check.
 Questions 1, 2 and 7 have no effect on the main searches.
 
-### 3. Graph kernel · 10 tasks · 50 folds
+### 3. Graph kernel · 10 tasks · 50 folds · Decided on 22 December
+
+Adelaide chose C. Use training molecules in each outer and inner split to select features.
+Keep features present in at least 5% of the training molecules.
 
 The [filter](src/kirby/representations/molecular.py) removes features absent from more than 95% of molecules.
 Which molecules determine the feature list?
@@ -50,7 +66,9 @@ Which molecules determine the feature list?
 On hERG Ki and Caco-2, the list changed on all 10 outer folds and all 50 inner folds.
 The score and time differences are unmeasured.
 
-### 4. ESM-2 · 6 tasks · 30 folds
+### 4. ESM-2 · 6 tasks · 30 folds · Decided on 22 December
+
+Adelaide chose C. Use training sequences in each outer and inner split to select the 20 positions.
 
 Which sequences should determine the 20 most variable positions for each heavy or light sequence?
 The [current view](src/kirby/representations/antibody.py) uses all sequences.
@@ -59,17 +77,22 @@ Choosing once per outer fold still includes inner validation sequences.
 Choosing again for each inner fold excludes the inner validation sequences.
 Score and time differences are unmeasured.
 
-### 5. Reaction indicators · 2 tasks · 10 folds
+### 5. Reaction features · 2 tasks · 10 folds · Decided on 22 December
 
-Should the [category list](src/kirby/datasets/reaction_yields.py) come from a fixed experimental design or the training reactions in each fold?
-The worker currently reads all reactions.
-Training-only categories omit 4 to 5 test-only additives per Buchwald–Hartwig fold and 8 to 10 per Doyle plates fold.
-An unseen additive would have zeroes across the additive features.
+Adelaide wrote “yes it should only use the training”.
+In each outer and inner split, use only the training reactions to choose the [yes/no features for chemicals](src/kirby/representations/reaction.py).
+Keep every test reaction.
+A chemical found only in the test set has no feature of its own.
+All other features for the same role are zero for an unseen chemical.
 Score and time differences are unmeasured.
 
-### 6. Promoter TATA · 1 task · 5 folds
+### 6. Promoter TATA · 1 task · 5 folds · Decided on 22 December
 
-Which model joins LightGBM after the [December SVM exclusion](tests/experiments/dataset_policy.py)?
+Adelaide wrote “If so, DNN  not SVm” for the vector task.
+Use LightGBM and DNN for TATA.
+The [December SVM exclusion](tests/experiments/dataset_policy.py) still applies to all nucleotide tasks.
+The local file `PAPER2_DATASETS/nucleotide.md` keeps the vector tasks and proposes separate per-series input.
+No model for a new sequence task follows from the vector choice.
 The [October search](scratchpad/precompute_cuts/DECISIONS.md#L69) gave LightGBM 0.7173 MCC and DNN 0.6995 MCC.
 Random forest MCC is unmeasured in the October comparison.
 

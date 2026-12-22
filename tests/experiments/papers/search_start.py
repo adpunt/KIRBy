@@ -21,11 +21,7 @@ STANDARD = (*INITIAL, 'search_fast', 'reduced_check')
 
 # These views have a choice of training samples that affects scores.
 # Do not interpret a cached matrix as a choice of training samples.
-OPEN_VIEWS = {
-    'graph_kernel': 'graph kernel feature selection',
-    'esm2_entropy_top20': 'ESM-2 position selection',
-    'onehot_components': 'reaction component categories',
-}
+OPEN_VIEWS = {}
 
 
 def pending(task):
