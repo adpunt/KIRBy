@@ -146,6 +146,46 @@ def _stored_choice(root, task, objective, fold, result):
             bp['internal_evaluator'], bp.get('rep_count'))
 
 
+def _comparison(current, settings, task, fold):
+    """Reuse verification across objectives only while all fold files are unchanged."""
+    from experiments.papers import audit, full_budget, pretraining_searches
+    from experiments.reduction_record import _revision
+
+    unit = plan.SEARCH_UNIT.format(fold=fold)
+    base, output, _ = pretraining_searches._location(Path(current.root).resolve(), task, unit)
+    marker = base / 'inputs.json'
+    before = audit._stamp(output)
+    digest = json.loads(output.read_text())['reduction']['id']
+    if not isinstance(digest, str) or not re.fullmatch('[a-f0-9]{16}', digest):
+        raise ValueError('Invalid fold reduction identifier')
+    paths = [full_budget._database(base / 'pruned', task, 5, fold)]
+    for kind in ('full', 'reduced'):
+        for model in plan._registered_models(task):
+            cache = base / kind / model / digest
+            pretraining_searches.full_check._plain(base, cache)
+            paths.append(full_budget._database(cache, task, 5, fold))
+
+    def revision():
+        return (audit._stamp(output), audit._stamp(marker), _revision(paths),
+                tuple(audit._search_stamp(p) for p in paths))
+
+    stamp = revision()
+    if before != stamp[0] or marker.is_symlink():
+        raise ValueError('Changed comparison or linked inputs')
+    key = (task, fold, plan.blueprint_search(settings), json.dumps(settings['searches'], sort_keys=True))
+    if not hasattr(current, '_pretraining_comparisons'):
+        current._pretraining_comparisons = {}
+    cached = current._pretraining_comparisons.get(key)
+    if cached and cached[0] == stamp:
+        return cached[1]
+    _, _, inputs, choices, fingerprint = pretraining_searches.selected(current.root, settings, task, fold)
+    if revision() != stamp:
+        raise ValueError('Comparison changed during verification')
+    summary = choices, set(inputs['widths']), fingerprint
+    current._pretraining_comparisons[key] = stamp, summary
+    return summary
+
+
 def hold(current, row, objective, fold, *, result=None):
     """Check a specific outer fold separately from the step's five-fold dependency."""
     settings = current.settings(False)
@@ -153,13 +193,18 @@ def hold(current, row, objective, fold, *, result=None):
     if why:
         return why
     task = row['dataset']
-    if not current.searches_ready(row, plan.PRETRAINING_STEP):
-        return f'Waiting for all 5 {STEP} folds on {task}'
     try:
-        if result is None:
+        source = plan.blueprint_search(settings)
+        step = STEP if source == plan.REPS_EXCLUDED_SEARCH else plan.PRETRAINING_COMPARISON
+        if not current.searches_ready(row, plan.PRETRAINING_STEP):
+            return f'Waiting for all 5 {step} folds on {task}'
+        if step == plan.PRETRAINING_COMPARISON:
+            choices, names, digest = _comparison(current, settings, task, fold)
+        elif result is None:
             inspect_fold(settings, task, fold)
         else:
             choices, names, digest = inspect_fold(settings, task, fold, with_digest=True)
+        if result is not None:
             if result.get('search_inputs_sha256') != digest:
                 raise ValueError('Stored pretraining search inputs differ from the current fold')
             choice = _stored_choice(current.root, task, objective, fold, result)
@@ -167,7 +212,7 @@ def hold(current, row, objective, fold, *, result=None):
                     or result['aug_condition'] != 'none'):
                 raise ValueError('Stored features or DNN score differ from the current search')
     except ERRORS as exc:
-        return f'Pretraining held for {task} fold {fold} in {STEP}. {exc}'
+        return f'Pretraining held for {task} fold {fold}. {exc}'
     return None
 
 
@@ -206,7 +251,10 @@ def prepare(current, *, dataset=None):
                 continue
             checked.add(m[2])
             try:
-                inspect_fold(settings, task, int(m[2]))
+                if plan.blueprint_search(settings) == plan.REPS_EXCLUDED_SEARCH:
+                    inspect_fold(settings, task, int(m[2]))
+                else:
+                    _comparison(current, settings, task, int(m[2]))
             except ERRORS:
                 # The ledger reports the same cached reason for the affected units.
                 continue
@@ -295,7 +343,13 @@ def report(root):
     st = current.settings()
     rows = current.state['rows']
     tasks = [ds for ds in plan.PRETRAINING_DATASETS if ds in rows]
-    totals = {STEP: Counter(), plan.PRETRAINING_STEP: Counter()}
+    try:
+        source = plan.blueprint_search(st)
+    except ValueError as exc:
+        print(exc)
+        return 1
+    step = plan.PRETRAINING_COMPARISON if source in plan.BLUEPRINT_SEARCHES else STEP
+    totals = {step: Counter(), plan.PRETRAINING_STEP: Counter()}
     verified = Counter()
     problems = []
     if not tasks:
@@ -309,7 +363,7 @@ def report(root):
     for ds, row in rows.items():
         if row['kind'] != 'dataset':
             continue
-        expected = {STEP: {plan.SEARCH_UNIT.format(fold=i) for i in range(5)},
+        expected = {step: {plan.SEARCH_UNIT.format(fold=i) for i in range(5)},
                     plan.PRETRAINING_STEP: set(plan.pretraining_units(ds, 5))}
         for name, keys in expected.items():
             if ds not in tasks:
@@ -333,7 +387,10 @@ def report(root):
                     except ERRORS as exc:
                         problems.append(f'{ds} {name} {key} | {exc}')
     print(f'Run {root} | {len(tasks)} pretraining prediction tasks')
-    print('Pretraining search cache | ' + ledger.search_cache(st, plan.REPS_EXCLUDED_SEARCH))
+    if step == STEP:
+        print('Pretraining search cache | ' + ledger.search_cache(st, plan.REPS_EXCLUDED_SEARCH))
+    else:
+        print(f'Pretraining DNN blueprint | {source} from {step}')
     for name, counts in totals.items():
         value = (st.get('open') or {}).get(name)
         gate = 'open' if value is True else 'closed' if value is False else 'missing or invalid gate'
@@ -377,7 +434,7 @@ def report(root):
         reason = pretraining_files.hold(pt, objective)
         print(f'{objective} | {reason or "input checks passed"}')
         inputs += int(reason is None)
-    print(f'{verified[STEP]} of {len(tasks) * 5} required search folds verified. '
+    print(f'{verified[step]} of {len(tasks) * 5} required search folds verified. '
           'Each prediction task needs all 5 folds before pretraining.')
     for msg in problems:
         print(msg)

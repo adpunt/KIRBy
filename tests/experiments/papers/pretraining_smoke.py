@@ -34,11 +34,12 @@ def _source(source, task):
     if (settings.get('worker_smoke') or task not in plan.PRETRAINING_DATASETS
             or task not in reader.state['rows']):
         raise ValueError('Expected a production pretraining prediction task')
+    required = STEP if plan.blueprint_search(settings) == SEARCH else plan.PRETRAINING_COMPARISON
     ledger.check_extension_caches(settings)
     row = reader.row(task)
     if row.get('claim') is not None or row.get('dataset') != task or row['kind'] != 'dataset':
         raise ValueError(f'Expected an unclaimed prediction task for {task}')
-    for name, keys in (('reps', {'reps'}), (STEP, {plan.SEARCH_UNIT.format(fold=i) for i in range(5)})):
+    for name, keys in (('reps', {'reps'}), (required, {plan.SEARCH_UNIT.format(fold=i) for i in range(5)})):
         step = reader.stage_of(row, name)
         if (not step or step['status'] != 'done' or set(step['units']) != keys
                 or any(u['status'] != 'ok' for u in step['units'].values())):
@@ -76,10 +77,37 @@ def _scores(cache, namespace, record):
                 yield from files
 
 
+def _cache(settings):
+    if plan.blueprint_search(settings) == SEARCH:
+        return Path(ledger.search_cache(settings, SEARCH))
+    return Path(settings['cache_dir']).parent
+
+
 def _inventory(settings, task):
-    cache = Path(ledger.search_cache(settings, SEARCH))
+    cache = _cache(settings)
     files, records = {}, []
     for fold in range(5):
+        if plan.blueprint_search(settings) != SEARCH:
+            from experiments.papers import pretraining_searches as checks
+            unit = plan.SEARCH_UNIT.format(fold=fold)
+            base, report, _ = checks._location(cache, task, unit)
+            chosen, grid, record, _, _ = checks.selected(cache, settings, task, fold)
+            records.append(record)
+            for path in (report, base / 'inputs.json'):
+                files[path] = _stamp(path)
+            data = json.loads(report.read_text())
+            stores = [base / 'pruned'] + [base / kind / model / data['reduction']['id']
+                                         for model, kind, _ in checks._grids(data['pruned'], data['reduction'])]
+            for folder in stores:
+                db = checks.full_budget._database(folder, task, 5, fold)
+                files[db] = _stamp(db)
+            if plan.blueprint_search(settings) == 'pruned':
+                saved = checks.reduction_record.standard_search(
+                    checks.full_budget._database(chosen, task, 5, fold), task, grid, verify_only=True)
+                grid = dict(grid, internal_evaluators=sorted({s.values[2] for s in saved.scores}))
+            for path in _scores(chosen, db.stem, dict(record, general=grid)):
+                files[path] = _stamp(path)
+            continue
         db, marker = search_inputs._paths(settings, task, SEARCH, fold)
         files[db], files[marker] = _stamp(db), _stamp(marker)
         record, _ = search_inputs._saved(settings, task, SEARCH, fold)
@@ -112,6 +140,51 @@ def _copy_file(source, dest, expected):
             or pretraining_inputs.digest(dest) != digest.hexdigest()):
         raise ValueError(f'Search changed during the copy of {source}')
     return digest.hexdigest()
+
+
+def _copy_comparisons(src, dest, settings, task, files):
+    """Rebuild the private reports because copied databases have different file revisions."""
+    from experiments.papers import pretraining_searches as checks
+
+    hashes = {}
+    for fold in range(5):
+        unit = plan.SEARCH_UNIT.format(fold=fold)
+        base, output, _ = checks._location(dest, task, unit)
+        prefix = base.relative_to(dest)
+        original = json.loads((src / output.relative_to(dest)).read_text())
+        old = original['reduction']['id']
+        pending = []
+        for path, stamp in files.items():
+            if not path.is_relative_to(prefix):
+                continue
+            rel = path.relative_to(prefix)
+            if rel.parts[0] in ('full', 'reduced'):
+                pending.append((path, stamp))
+            else:
+                hashes[str(path)] = _copy_file(src / path, dest / path, stamp)
+        reduction = checks.reduction_record.pretraining_fold_record(base / 'pruned', task, fold)
+        new = reduction['id']
+        for path, stamp in pending:
+            kind, model, identifier, *tail = path.relative_to(prefix).parts
+            if identifier != old:
+                raise ValueError('Different pretraining search before copy')
+            target = prefix / kind / model / new / Path(*tail)
+            hashes[str(target)] = _copy_file(src / path, dest / target, stamp)
+        report = checks._report(settings, base, task, fold, fit=False)
+        for key in ('source_key', 'id'):
+            original['reduction'][key] = reduction[key]
+        for model, kind, _ in checks._grids(original['pruned'], reduction):
+            original[kind][model]['db'] = report[kind][model]['db']
+        if checks.full_check._json(report) != checks.full_check._json(original):
+            raise ValueError('Copied scores differ from the original pretraining comparison')
+        checks.full_check._save(dest, output, report)
+        hashes[str(output.relative_to(dest))] = pretraining_inputs.digest(output)
+        selected, _, _, _, _ = checks.selected(dest, settings, task, fold)
+        (selected / 'rep_cache').symlink_to(Path(settings['cache_dir']) / 'rep_cache',
+                                           target_is_directory=True)
+    if set(hashes) != {str(p) for p in _inventory(settings, task)}:
+        raise ValueError('Incomplete private pretraining comparison')
+    return hashes
 
 
 def _corpora(pt):
@@ -189,7 +262,7 @@ def verify_inputs(settings, root, task):
     if data.get('corpora') != _corpora(pretraining_files.normalized(settings['pretraining'])):
         raise ValueError(f'Changed pretraining molecule lists for {task}')
     pretraining_smoke_inputs.verify_files(settings, task, data['inputs'])
-    cache = Path(ledger.search_cache(settings, SEARCH))
+    cache = _cache(settings)
     files = _inventory(settings, task)
     hashes = data.get('sha256')
     if not isinstance(hashes, dict) or hashes.keys() != {str(p) for p in files}:
@@ -242,9 +315,12 @@ def prepare(source, run, task, unit, *, lists=None, write=False):
     ledger._smoke_caches(dict(isolated, shared_cache=None), root, [], plan.SEARCHES)
     pretraining_smoke_views.copy_views(original, isolated, task)
     pretraining_smoke_inputs.copy_inputs(original, isolated, task, raw)
-    src = Path(ledger.search_cache(original, SEARCH))
-    dest = Path(ledger.search_cache(isolated, SEARCH))
-    hashes = {str(path): _copy_file(src / path, dest / path, stamp) for path, stamp in files.items()}
+    src, dest = _cache(original), _cache(isolated)
+    required = STEP if plan.blueprint_search(original) == SEARCH else plan.PRETRAINING_COMPARISON
+    if required == STEP:
+        hashes = {str(path): _copy_file(src / path, dest / path, stamp) for path, stamp in files.items()}
+    else:
+        hashes = _copy_comparisons(src, dest, isolated, task, files)
     latest = _source(reader.root, task)
     pretraining_smoke_inputs.verify_files(original, task, raw)
     if (latest.settings(False) != original or _view_records(original, task) != records
@@ -259,7 +335,7 @@ def prepare(source, run, task, unit, *, lists=None, write=False):
 
     checked = Preview(root)
     checked.state = dict(kind='papers', root=str(root), rows={task: row})
-    for name in ('reps', STEP):
+    for name in ('reps', required):
         step = checked.stage_of(row, name)
         step.update(status='done', ended=ledger.now())
         for item in step['units'].values():

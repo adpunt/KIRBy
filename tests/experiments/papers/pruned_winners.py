@@ -49,21 +49,28 @@ def _database(settings, task, fold):
 def record(settings, task, fold, *, inner_folds=None, verify=False):
     """The caller checks completion in the ledger. No other fold enters the comparison."""
     from experiments import dataset_policy  # noqa: F401  register prediction tasks
+    from experiments.papers import full_search_audit as full
+
+    path = _database(settings, task, fold)
+    return record_from_path(path, task, fold, settings['n_outer_folds'], full._representations(task),
+                            inner_folds=inner_folds, verify=verify)
+
+
+def record_from_path(path, task, fold, n, names, *, inner_folds, verify):
     from experiments.papers import audit, full_search_audit as full
     from kirby.registry import require
 
-    path = _database(settings, task, fold)
     revision = audit._search_stamp(path)
     grid = standard_grid(task)
     if len(set(grid['budgets'])) != 8 or grid['aug_conditions'] != ['none']:
         raise ValueError('Expected the full clean grid with 8 budgets')
     spec = require(task)
-    info = dict(task=task, fold=fold, n_outer_folds=settings['n_outer_folds'], metric=spec.metric,
+    info = dict(task=task, fold=fold, n_outer_folds=n, metric=spec.metric,
                 lower_is_better=spec.lower_is_better)
     try:
         read = _read.__wrapped__ if verify else _read
         summary, scored = read(path, revision, _json(info), _json(grid), _json(full._constants(task)),
-                               tuple(full._representations(task)))
+                               tuple(names))
     except (sqlite3.Error, SyntaxError, TypeError, AttributeError, OverflowError) as exc:
         raise ValueError(f'Cannot verify pruned search at {path}. {exc}') from exc
     if audit._search_stamp(path) != revision:

@@ -539,7 +539,7 @@ class PapersLedger(L_mod.Ledger):
             why = order_check_hold(st, row['dataset'])
             if why:
                 return why
-        if name in (P.PRETRAINING_STEP, f'search_{P.REPS_EXCLUDED_SEARCH}') and (
+        if name in (P.PRETRAINING_COMPARISON, P.PRETRAINING_STEP, f'search_{P.REPS_EXCLUDED_SEARCH}') and (
                 row['dataset'] not in P.PRETRAINING_DATASETS):
             return 'outside the pretraining prediction tasks'
         if row['dataset'] in (st.get('future_work') or []):
@@ -586,6 +586,23 @@ class PapersLedger(L_mod.Ledger):
             if not fits or set(fits) != stage['units'].keys():
                 return 'Initial model sweep changed. Check the settings before extend --all.'
             return None
+        if name == P.PRETRAINING_COMPARISON:
+            why = excluded_search_hold(st)
+            if why:
+                return why
+            if st.get('paper3_smoke'):
+                return 'Pretraining comparisons require five outer folds'
+            if reps and reps['status'] == 'done':
+                from experiments.papers.representation_cache import check_complete
+                try:
+                    check_complete(st['cache_dir'], row['dataset'])
+                except (ValueError, OSError, KeyError, EOFError, OverflowError) as exc:
+                    return str(exc)
+        if name == P.PRETRAINING_STEP:
+            try:
+                P.blueprint_search(st)
+            except ValueError as exc:
+                return str(exc)
         if name in P.SEARCH_STEPS or name == P.PRETRAINING_STEP:
             search = P.REPS_EXCLUDED_SEARCH if name == P.PRETRAINING_STEP else name[len('search_'):]
             why = search_settings_hold(st, search)
@@ -705,18 +722,25 @@ class PapersLedger(L_mod.Ledger):
 
         Which search that is comes from plan.STEP_SEARCH: paper2, paper3 and
         paper3_noise_rest read the one experiments_search names, and
-        pretraining reads search_reps_excluded whatever
-        experiments_search says. With no step named, the search
+        pretraining reads its selected comparison or the earlier
+        search across all budgets independently of experiments_search. With no step named, the search
         experiments_search names, as before."""
         chosen = P.STEP_SEARCH.get(stage_name)
         if chosen is None:
             chosen = self.settings(reload=False).get('experiments_search')
         if row['kind'] != 'dataset':
             return all(self.searches_ready(self.row(ds), stage_name) for ds in row['datasets'])
-        s = self.stage_of(row, f'search_{chosen}') if chosen else None
+        st = self.settings(reload=False)
+        step = f'search_{chosen}'
+        if stage_name == P.PRETRAINING_STEP:
+            try:
+                if P.blueprint_search(st) in P.BLUEPRINT_SEARCHES:
+                    step = P.PRETRAINING_COMPARISON
+            except ValueError:
+                return False
+        s = self.stage_of(row, step) if chosen else None
         if s is None:
             return False
-        st = self.settings(reload=False)
         folds = [0] if st.get('paper3_smoke') else range(st['n_outer_folds'])
         return all(s['units'].get(P.SEARCH_UNIT.format(fold=i), {}).get('status') == 'ok'
                    for i in folds)
@@ -1170,7 +1194,10 @@ class PapersLedger(L_mod.Ledger):
             if step == 'paper2' or key in P.PAPER3_EXPERIMENTS['similarity']:
                 if data.get('reduced_search_id') != reduced_ids[name]:
                     raise ValueError(f'{name} {key} has missing or changed reduced search settings')
-        if step == P.FULL_CHECK_STEP:
+        if step == P.PRETRAINING_COMPARISON:
+            from experiments.papers import pretraining_searches
+            pretraining_searches.validate(self.root, settings, name, key, data)
+        elif step == P.FULL_CHECK_STEP:
             from experiments.papers import full_check
             why = self.comparison_wait(self.row(name), key)
             if why:
@@ -1506,7 +1533,7 @@ def _smoke_caches(st, root, names, searches):
         prepare_cache(search_cache(st, name), shared)
 
 
-SMOKE_SEARCH_STEPS = (*P.ACTIVE_SEARCH_STEPS, P.FULL_CHECK_STEP)
+SMOKE_SEARCH_STEPS = (*P.ACTIVE_SEARCH_STEPS, P.FULL_CHECK_STEP, P.PRETRAINING_COMPARISON)
 
 
 def make_worker_smoke(source, root, datasets=None, *, check_searches=None):
@@ -1534,7 +1561,12 @@ def make_worker_smoke(source, root, datasets=None, *, check_searches=None):
         if st.get('aug_conditions') != ['none']:
             raise ValueError('Check the source search settings before using the worker')
         for step in sorted(requested - {P.FULL_CHECK_STEP}):
-            why = search_settings_hold(st, step[len('search_'):])
+            if step == P.PRETRAINING_COMPARISON:
+                if set(names).difference(P.PRETRAINING_DATASETS):
+                    raise ValueError('Use --datasets with registered pretraining tasks')
+                why = excluded_search_hold(st)
+            else:
+                why = search_settings_hold(st, step[len('search_'):])
             if why:
                 raise ValueError(why)
         st['open'] = {step: step in requested for step in st['open']}

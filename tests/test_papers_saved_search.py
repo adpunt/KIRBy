@@ -22,9 +22,9 @@ from test_papers_pretraining_files import prepared  # noqa: F401
 engine = import_module('kirby.find_best_hybrid')
 
 
-def _stored(cache, ds, data, tr, fold=0):
+def _stored(cache, ds, data, tr, fold=0, *, grid=None):
     """Record synthetic scores in reverse order. All DNN configurations tie."""
-    grid = decided_grid.decided_search(ds)
+    grid = grid or decided_grid.decided_search(ds)
     namespace = ds + '__' + engine.nested_cv_cache_namespace(fold, 5, 42)
     y, g = data['labels'][tr], data['groups'][tr]
     reps = {name: x[tr] for name, x in data['reps'].items()}
@@ -368,3 +368,105 @@ def test_a_second_search_in_the_same_database_is_not_read(run):
         db.commit()
     with pytest.raises(ValueError, match='no completed general search'):
         _lookup(ds, data, tr)
+
+
+def test_pretraining_reads_each_verified_comparison(tmp_path, run, prepared, monkeypatch):
+    from experiments.papers import pretraining_searches as comparisons, worker, pretraining_ready
+
+    _, data, train = run
+    task = 'logd'
+    unit = 'search_f0'
+    settings = ledger.read_settings(tmp_path)
+    settings['open'][plan.PRETRAINING_COMPARISON] = True
+    settings['open']['pretraining'] = True
+    pt, repo = prepared
+    pt['molecule_lists'] = {k: str(repo / v) for k, v in pt['molecule_lists'].items()}
+    settings['pretraining'] = pt
+    monkeypatch.setitem(noise_helpers.DATASET_REPS, task,
+                        dict(general=[*data['reps'], *plan.REPS_EXCLUDED_REPS]))
+    monkeypatch.setenv('KIRBY_SEARCH_PRUNING', 'calibrated')
+    base, path, fold = comparisons._location(tmp_path, task, unit)
+    _, held = engine.nested_cv_outer_folds(data['reps'], data['labels'], data['groups'],
+                                           5, 42, 'regression')[0]
+    record = search_inputs.record(task, data, train, held, fold=fold, n=5, seed=42, suffix=None)
+    base.mkdir(parents=True)
+    (base / 'inputs.json').write_text(json.dumps(record))
+    def write(cache, grid):
+        monkeypatch.setenv('KIRBY_CACHE_DIR', str(cache))
+        _stored(cache, task, data, train, grid=grid)
+    write(base / 'pruned', dict(record['general'], allocation_methods=['power_2'],
+          importance_methods=['deeplift'], rep_counts=[2], internal_evaluators=['rf']))
+    def fit(ds, fold_i, model, source, grid):
+        import os
+        write(Path(os.environ['KIRBY_CACHE_DIR']), grid)
+    monkeypatch.setattr(comparisons.full_budget, 'run_grid', fit)
+    report = comparisons._report(settings, base, task, fold, fit=True)
+    comparisons.full_check._save(tmp_path, path, report)
+    current = ledger.PapersLedger(tmp_path)
+    current.state = dict(kind='papers', rows=plan.build_rows([task]))
+    row = current.row(task)
+    for name in ('reps', plan.PRETRAINING_COMPARISON):
+        step = current.stage_of(row, name)
+        step['status'] = 'done'
+        for item in step['units'].values():
+            item['status'] = 'ok'
+    with pytest.raises(ValueError, match='blueprint_search'):
+        plan.blueprint_search(settings)
+    (tmp_path / ledger.SETTINGS_NAME).write_text(json.dumps(settings))
+    current.settings()
+    assert not current.searches_ready(row, 'pretraining')
+    assert 'blueprint_search' in current.hold_reason(row, current.stage_of(row, 'pretraining'))
+    fingerprints = set()
+    for kind in plan.BLUEPRINT_SEARCHES:
+        pt['blueprint_search'] = kind
+        (tmp_path / ledger.SETTINGS_NAME).write_text(json.dumps(settings))
+        current.settings()
+        assert current.searches_ready(row, 'pretraining')
+        assert not pretraining_ready.hold(current, row, 'chembl_activity', 0)
+        _, env, _ = worker.prepared_command(task, row, 'pretraining', 'chembl_activity__f0', tmp_path)
+        for key, value in env.items():
+            if key.startswith('KIRBY_'):
+                monkeypatch.setenv(key, value)
+        _, meta = _lookup(task, data, train)
+        assert meta['score_mean'] == .75
+        fingerprints.add(meta['search_inputs_sha256'])
+    assert len(fingerprints) == 3
+    data['reps']['view0'][held[0], 0] += 1
+    with pytest.raises(ValueError, match='different pretraining search inputs'):
+        _lookup(task, data, train)
+
+
+def test_copy_comparisons_rechecks_all_five_folds(tmp_path, run, monkeypatch):
+    import os
+    from experiments.papers import pretraining_searches as checks, pretraining_smoke as smoke
+
+    _, data, _ = run
+    task = 'logd'
+    settings = ledger.read_settings(tmp_path)
+    settings['pretraining']['blueprint_search'] = 'reduced'
+    monkeypatch.setitem(noise_helpers.DATASET_REPS, task,
+                        dict(general=[*data['reps'], *plan.REPS_EXCLUDED_REPS]))
+    folds = engine.nested_cv_outer_folds(data['reps'], data['labels'], data['groups'], 5, 42, 'regression')
+    def fit(ds, fold, model, source, grid):
+        _stored(Path(os.environ['KIRBY_CACHE_DIR']), ds, data, folds[fold][0], fold, grid=grid)
+    monkeypatch.setattr(checks.full_budget, 'run_grid', fit)
+    for i, (train, held) in enumerate(folds):
+        monkeypatch.setenv('KIRBY_SEARCH_PRUNING', 'calibrated')
+        base, output, _ = checks._location(tmp_path, task, f'search_f{i}')
+        base.mkdir(parents=True)
+        record = search_inputs.record(task, data, train, held, fold=i, n=5, seed=42, suffix=None)
+        (base / 'inputs.json').write_text(json.dumps(record))
+        monkeypatch.setenv('KIRBY_CACHE_DIR', str(base / 'pruned'))
+        fit(task, i, None, None, dict(record['general'], allocation_methods=['power_2'],
+            importance_methods=['deeplift'], rep_counts=[2], internal_evaluators=['rf']))
+        report = checks._report(settings, base, task, i, fit=True)
+        checks.full_check._save(tmp_path, output, report)
+    for kind in plan.BLUEPRINT_SEARCHES:
+        settings['pretraining']['blueprint_search'] = kind
+        dest = tmp_path / kind
+        isolated = dict(settings, cache_dir=str(dest / 'cache'), worker_smoke=True)
+        (dest / 'cache' / 'rep_cache').mkdir(parents=True)
+        files = smoke._inventory(settings, task)
+        hashes = smoke._copy_comparisons(tmp_path, dest, isolated, task, files)
+        assert hashes == {str(k): smoke.pretraining_inputs.digest(dest / k)
+                          for k in smoke._inventory(isolated, task)}

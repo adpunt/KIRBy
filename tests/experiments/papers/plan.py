@@ -14,6 +14,8 @@ Each prediction task has a separate search and results.
     search_fast     the engine's fast tier
     full_check      one unpruned general search per model and outer fold at
                     the best budget from the corresponding pruned search
+    pretraining_searches  pruned, full and reduced searches with exclusions.
+                    Each outer fold uses only its own pruned scores.
     search_reps_excluded  a search with three representations left out of the
                     candidate list: mordred, graph_kernel and dimenetpp
                     (Adelaide, 2026-12-15). The three names are in
@@ -28,7 +30,7 @@ Each prediction task has a separate search and results.
                     RUN_SETTINGS.json, chosen from results and runtime (2026-11-05)
     pretraining     one unit per objective per outer fold for 4 objectives
                     on 11 prediction tasks. Every unit reads the corresponding
-                    search_reps_excluded blueprint. pretraining_inputs.py
+                    DNN blueprint for the selected search. pretraining_inputs.py
                     checks each required setting before the worker starts.
     paper3          the Paper 3 run list's experiments that run on one dataset.
                     The noise grid (n43-n47) runs fold 0 only here
@@ -99,7 +101,7 @@ REPS_EXCLUDED_REPS = ('mordred', 'graph_kernel', 'dimenetpp')
 # of the candidate list. The raise stays in settings_env for a search added
 # later whose settings she has not written.
 SEARCH_SETTINGS_UNDECIDED = {}
-# The step beside paper2 that reads search_reps_excluded. Adelaide named it
+# The step beside paper2 that reads the DNN blueprint. Adelaide named it
 # 'pretraining' on 2026-12-16: "i don't know what there is to name. maybe
 # "pretraining"?".
 #
@@ -114,6 +116,21 @@ SEARCH_SETTINGS_UNDECIDED = {}
 # and closed by default, and each unit is also held while the objective or the
 # file of pretraining molecules has no value in RUN_SETTINGS.json
 # (ledger.pretraining_hold).
+PRETRAINING_COMPARISON = 'pretraining_searches'
+BLUEPRINT_SEARCHES = ('pruned', 'full', 'reduced')
+
+
+def blueprint_search(settings):
+    """Preserve earlier runs only while the comparison is closed and no source is specified."""
+    pt = settings.get('pretraining') or {}
+    if 'blueprint_search' not in pt and not (settings.get('open') or {}).get(PRETRAINING_COMPARISON):
+        return REPS_EXCLUDED_SEARCH
+    source = pt.get('blueprint_search')
+    if source not in BLUEPRINT_SEARCHES:
+        raise ValueError('Set pretraining.blueprint_search to pruned, full or reduced')
+    return source
+
+
 PRETRAINING_STEP = 'pretraining'
 PRETRAINING_UNIT = '{objective}__f{fold}'
 PRETRAINING_UNIT_RE = re.compile(r'^([a-z_]+)__f(\d+)$')
@@ -150,20 +167,20 @@ NOISE_FIRST_FOLDS = (0,)
 # (Adelaide, 2026-12-16: "it doesn't hurt to add it to the bottom of the queue
 # now, and keep it at the bottom so stuff chips away at this massive task").
 # The noise grid's folds 1-4 were already there (2026-12-14).
-BACK_OF_QUEUE = (NOISE_REST_STEP, f'search_{REPS_EXCLUDED_SEARCH}', PRETRAINING_STEP)
+BACK_OF_QUEUE = (NOISE_REST_STEP, PRETRAINING_COMPARISON, f'search_{REPS_EXCLUDED_SEARCH}', PRETRAINING_STEP)
 STEPS = ('reps', 'search_pruned', 'search_fast', FULL_CHECK_STEP,
-         f'search_{REPS_EXCLUDED_SEARCH}', 'paper2', PRETRAINING_STEP, 'paper3', NOISE_REST_STEP)
+         PRETRAINING_COMPARISON, f'search_{REPS_EXCLUDED_SEARCH}', 'paper2', PRETRAINING_STEP, 'paper3', NOISE_REST_STEP)
 # Steps the settings file can hold. reps is never held.
-GATED_STEPS = ACTIVE_SEARCH_STEPS + (FULL_CHECK_STEP, 'paper2', PRETRAINING_STEP,
+GATED_STEPS = ACTIVE_SEARCH_STEPS + (PRETRAINING_COMPARISON, FULL_CHECK_STEP, 'paper2', PRETRAINING_STEP,
                                      'paper3', model_sweep.STEP)
 # Steps whose units each write one result file the ledger checks.
-RESULT_STEPS = (FULL_CHECK_STEP, 'paper2', PRETRAINING_STEP, 'paper3',
+RESULT_STEPS = (PRETRAINING_COMPARISON, FULL_CHECK_STEP, 'paper2', PRETRAINING_STEP, 'paper3',
                 NOISE_REST_STEP, model_sweep.STEP)
 # Steps that read the search experiments_search names and wait for its folds.
 EXPERIMENT_STEPS = ('paper2', 'paper3', NOISE_REST_STEP)
 # The search whose folds a step waits for on its own dataset. None: the one
-# experiments_search names. pretraining waits for search_reps_excluded
-# whatever experiments_search says.
+# experiments_search names. The pretraining comparison has its own dependency
+# in PapersLedger.searches_ready when a blueprint source is selected.
 STEP_SEARCH = dict({s: None for s in EXPERIMENT_STEPS},
                    **{PRETRAINING_STEP: REPS_EXCLUDED_SEARCH})
 SEARCH_UNIT = OP.SEARCH_UNIT
@@ -571,6 +588,10 @@ def build_row(ds, n_folds=None, settings=None):
         if st == FULL_CHECK_STEP:
             stages.append(OP._stage(st, full_check_units(ds, n)))
             continue
+        if st == PRETRAINING_COMPARISON:
+            if ds in PRETRAINING_DATASETS:
+                stages.append(OP._stage(st, [SEARCH_UNIT.format(fold=i) for i in range(n)]))
+            continue
         applicable = st != f'search_{REPS_EXCLUDED_SEARCH}' or ds in PRETRAINING_DATASETS
         stages.append(OP._stage(st, [SEARCH_UNIT.format(fold=i) for i in range(n)]
                                 if applicable else []))
@@ -706,6 +727,10 @@ def result_file(run_root, stage_name, ds, unit_key):
     into the cache, not the run)."""
     if stage_name not in RESULT_STEPS:
         return None
+    if stage_name == PRETRAINING_COMPARISON:
+        if ds not in PRETRAINING_DATASETS or unit_key not in {SEARCH_UNIT.format(fold=i) for i in range(5)}:
+            raise ValueError(f'Invalid pretraining comparison for {ds} {unit_key}')
+        return Path(run_root) / stage_name / ds / f'{unit_key}.json'
     if stage_name == FULL_CHECK_STEP:
         if ds not in PAPER2_DATASETS or not FULL_CHECK_UNIT_RE.fullmatch(unit_key):
             raise ValueError(f'Invalid comparison for {ds} {unit_key}')

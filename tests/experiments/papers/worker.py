@@ -10,7 +10,7 @@ each one, go on until nothing is left for this job or the job ends.
     python tests/experiments/papers/worker.py --dry-run
 
 The steps are plan.py's: reps, search_pruned, search_fast, full_check,
-search_reps_excluded (the search with three representations left out of the
+pretraining_searches, search_reps_excluded (the search with three representations left out of the
 candidate list), paper2, pretraining (one unit per objective per outer fold),
 paper3 and paper3_noise_rest.
 
@@ -89,6 +89,7 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
     """(argv, env, result_dir) for one unit."""
     run_root = Path(run_root)
     env = runner.common_env(run_root)
+    env.pop('KIRBY_PRETRAINING_SOURCE', None)
     env.pop('KIRBY_RUN', None)          # never the old experiments' ledger
     env['KIRBY_PAPERS_RUN'] = str(run_root)
     st = read_settings(run_root)
@@ -115,9 +116,8 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
     if stage_name in P.SEARCH_STEPS:
         search = stage_name[len('search_'):]
     elif stage_name == P.PRETRAINING_STEP:
-        # This step reads search_reps_excluded's blueprints, so it runs in that
-        # search's own cache (plan.STEP_SEARCH), not the one experiments_search
-        # names.
+        # All pretraining searches share the exclusions. Select the fold's
+        # directory after checking the requested objective and fold.
         search = P.STEP_SEARCH[P.PRETRAINING_STEP]
     elif stage_name in P.EXPERIMENT_STEPS:
         why = experiment_search_hold(st)
@@ -164,6 +164,12 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
             env['KIRBY_SEARCH_PRUNING'] = 'none'
     py = sys.executable
     ds = row['dataset']
+    if stage_name == P.PRETRAINING_COMPARISON:
+        from experiments.papers import pretraining_searches
+        output = P.result_file(run_root, stage_name, ds, unit_key)
+        env.update(pretraining_searches.environment(run_root, st, ds, unit_key))
+        return ([py, '-u', str(HERE / 'pretraining_searches.py'), '--run', str(run_root),
+                 '--dataset', ds, '--unit', unit_key], env, output.parent)
     if stage_name == P.FULL_CHECK_STEP:
         from experiments.papers import full_check
         if (row['kind'] != 'dataset' or st.get('paper3_smoke')
@@ -234,6 +240,16 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
             raise ValueError(f'{unit_key!r} names the objective {objective!r}, '
                              f'which is not one of {P.PRETRAINING_OBJECTIVES}')
         pt = ledger_settings(st.get('pretraining') or {}, objective)
+        source = P.blueprint_search(st)
+        if source in P.BLUEPRINT_SEARCHES:
+            from experiments.papers.pretraining_searches import selected
+            cache, _, inputs, _, _ = selected(run_root, st, ds, int(fold))
+            data_dir = st['cache_dir']
+            if st.get('worker_smoke'):
+                data_dir = env['KIRBY_CACHE_DIR']
+            env.update(KIRBY_CACHE_DIR=str(cache), KIRBY_DATA_DIR=data_dir,
+                       KIRBY_PRETRAINING_SOURCE=source,
+                       KIRBY_SEARCH_PRUNING=inputs['pruning'] or 'none')
         out = run_root / P.PRETRAINING_DIR
         return ([py, '-u', str(HERE / 'pretraining.py'), ds,
                  '--fold', fold,
@@ -355,7 +371,8 @@ def prepared_command(row_name, row, stage_name, unit_key, run_root, *, verify_on
         settings = read_settings(run_root)
         from experiments.papers.pretraining_smoke import verify_inputs
         verify_inputs(settings, run_root, row_name)
-        inspect_fold(settings, row_name, fold)
+        if P.blueprint_search(settings) == P.REPS_EXCLUDED_SEARCH:
+            inspect_fold(settings, row_name, fold)
     if (env.get('KIRBY_PAPERS_CLEAN_READ') and not env.get(additional_search.REDUCED)
             and not env.get(additional_search.EXTRA) and (row['kind'] == 'dataset' or row.get('datasets'))):
         current = PapersLedger(run_root)
@@ -412,7 +429,7 @@ def main(argv=None):
     ap.add_argument('--dataset', default=None)
     ap.add_argument('--stage', default=None, choices=P.STEPS + (P.model_sweep.STEP, P.LEGACY_FULL_STEP),
                     help='reps, search_pruned, search_fast, full_check, '
-                         'search_reps_excluded, paper2, pretraining, '
+                         'pretraining_searches, search_reps_excluded, paper2, pretraining, '
                          'paper3 or paper3_noise_rest')
     ap.add_argument('--unit', default=None, help='only this unit, preserving earlier attempts')
     ap.add_argument('--max-units', type=int, default=None)

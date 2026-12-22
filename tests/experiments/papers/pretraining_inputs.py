@@ -216,10 +216,12 @@ def validate_result(d, pt, dataset, objective, fold, n_folds, *, result_path=Non
         record = manifest(path, objective)
         task = require(dataset)
         opts = options(pt, objective)
+        source = plan.blueprint_search({'pretraining': pt})
         expected = dict(dataset=dataset, objective=objective, fold=int(fold),
                         result_schema=result_schema(opts), metric=task.metric,
                         lower_is_better=task.lower_is_better,
-                        search=plan.REPS_EXCLUDED_SEARCH, search_space='full', search_pruning='none',
+                        search=source, search_space='full',
+                        search_pruning='calibrated' if source == 'pruned' else 'none',
                         n_outer_folds=n_folds, model='dnn', hidden_sizes=SIZES,
                         fractions_hidden=FRACTIONS, result_status='ok',
                         input_manifest=record, pretraining_molecules=str(path),

@@ -30,7 +30,7 @@ def standard_grid(dataset):
     from experiments._shared import FULL_BUDGETS
 
     return dict(
-        full_space_lists(), models=list(decided_models(dataset)), budgets=list(FULL_BUDGETS)
+        full_space_lists(use_environment=False), models=list(decided_models(dataset)), budgets=list(FULL_BUDGETS)
     )
 
 
@@ -70,6 +70,18 @@ def _revision(paths):
         for p in paths
         for wal in [Path(str(p) + '-wal')]
     )
+
+
+def pretraining_fold_record(cache, dataset, fold):
+    """Read only the pruned training scores for the requested outer fold."""
+    from experiments.papers import plan
+    if dataset not in plan.PRETRAINING_DATASETS or type(fold) is not int or not 0 <= fold < 5:
+        raise ValueError('Expected a pretraining task and one of five outer folds')
+    paths = (source_path(cache, dataset, 5, fold),)
+    grid = standard_grid(dataset)
+    relevant = {k: grid[k] for k in ('models', 'budgets', *(f + 's' for f in FIELDS))}
+    return _prepare(dataset, paths, _revision(paths), json.dumps(relevant, sort_keys=True),
+                    verify_only=True)
 
 
 def reduced_record(dataset, request, *, verify_only=False):

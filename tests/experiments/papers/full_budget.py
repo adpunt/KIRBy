@@ -109,8 +109,24 @@ def _read(path, task, model, source, grid, *, partial=False):
                for k, (a, _, i, e, c) in expected.items() if scores[k] == best]
     trials = [(k, scores[k], inner[k]) for k in sorted(scores)]
     digest = hashlib.sha256(json.dumps(trials, separators=(',', ':')).encode()).hexdigest()
-    return dict(score=best, winners=winners, configurations=len(scores), db=str(path),
-                scores_sha256=digest)
+    result = dict(score=best, winners=winners, configurations=len(scores), db=str(path),
+                  scores_sha256=digest)
+    if len(grid['budgets']) > 1:
+        choose = min if source['lower_is_better'] else max
+        by_budget = {}
+        for budget in grid['budgets']:
+            keys = [k for k, cfg in expected.items() if cfg[1] == budget]
+            score = choose(scores[k] for k in keys)
+            by_budget[str(budget)] = dict(
+                score=score, configurations=len(keys),
+                winners=[dict(allocation_method=a, importance_method=i,
+                              internal_evaluator=e, rep_count=c)
+                         for k in keys if scores[k] == score
+                         for a, _, i, e, c in [expected[k]]])
+        result.update(budgets=by_budget, top_budgets=[
+            b for b in grid['budgets'] if by_budget[str(b)]['score'] == best])
+        result.pop('winners')
+    return result
 
 
 def inspect_store(task, fold, model, budget, source, cache, *, n=5):
@@ -121,12 +137,6 @@ def inspect_store(task, fold, model, budget, source, cache, *, n=5):
 
 def run_one(task, fold, model, budget, source, *, n=5):
     """Run just the predictive general comparison in the caller's dedicated cache."""
-    from experiments._shared import search_on_fold
-    from experiments.noise.noise_helpers import (
-        load_noise_data, molecule_mean_data, MOLECULE_MEAN_SEARCH_SUFFIX)
-    from experiments.orchestrate.plan import MOLECULE_MEAN_SEARCH_DATASETS
-    from kirby.find_best_hybrid import nested_cv_outer_folds
-
     required = dict(KIRBY_SEARCH_SPACE='full', KIRBY_SEARCH_PRUNING='none',
                     KIRBY_TUNE='0', KIRBY_SEARCH_AUG='none')
     if (any(os.environ.get(k) != v for k, v in required.items())
@@ -135,9 +145,51 @@ def run_one(task, fold, model, budget, source, *, n=5):
                                                 'KIRBY_SEARCH_REPS_EXCLUDE'))):
         raise ValueError('Expected an isolated full search without pruning, tuning or exclusions')
     grid = _check(task, fold, model, budget, source, n)
+    return run_grid(task, fold, model, source, grid, n=n)
+
+
+def run_grid(task, fold, model, source, grid, *, n=5):
+    """Run one verified general search on exactly the original training samples."""
     path = _database(os.environ['KIRBY_CACHE_DIR'], task, n, fold)
+    resumed = path.exists()
     if path.exists():
         _read(path, task, model, source, grid, partial=True)
+
+    data, train, actual = fold_inputs(task, fold, n)
+    labels, groups = np.asarray(data['labels']), data['groups']
+    spec = require(task)
+    suffix = actual['condition']
+    horizon = int(data.get('label_horizon') or 0)
+    from experiments._shared import search_on_fold
+    expected = dict(source['input_record'], pruning=None)
+    if actual != expected:
+        wrong = sorted(k for k in actual.keys() | expected.keys() if actual.get(k) != expected.get(k))
+        raise ValueError(f'{task}: inputs differ from the pruned search in {wrong}')
+    start = time.monotonic()
+    result = search_on_fold(
+        data['reps'], labels, groups, train_idx=np.asarray(train), fold_i=fold, n_outer_folds=n,
+        dataset_name=task, augmentations=data.get('augmentations'), task_type=spec.task_type,
+        metric=spec.metric, seed=42, verbose=True, condition_suffix=suffix,
+        input_kind='vector', label_horizon=horizon, models=[model], budgets=grid['budgets'],
+        fixed_grid=({k: v for k, v in grid.items() if k != 'aug_conditions'}
+                    if len(grid['budgets']) > 1 else None),
+        tier='general', objective='predictive', require_complete_search=True)
+    seconds = time.monotonic() - start
+    if result.failures or set(result) != {'none'} or result['none'] is None:
+        raise ValueError(f'{task}: failed general search {result.failures}')
+    if result['none'].config_failures:
+        raise ValueError(f"{task}: failed configuration {result['none'].config_failures[0]}")
+    result = dict(_read(path, task, model, source, grid), seconds=seconds)
+    if len(grid['budgets']) > 1:
+        result['resumed'] = resumed
+    return result
+
+
+def fold_inputs(task, fold, n):
+    from experiments.noise.noise_helpers import (
+        load_noise_data, molecule_mean_data, MOLECULE_MEAN_SEARCH_SUFFIX)
+    from experiments.orchestrate.plan import MOLECULE_MEAN_SEARCH_DATASETS
+    from kirby.find_best_hybrid import nested_cv_outer_folds
 
     data, _ = load_noise_data(task)
     suffix = None
@@ -156,20 +208,4 @@ def run_one(task, fold, model, budget, source, *, n=5):
         data['reps'], labels, groups, n, 42, spec.task_type,
         input_kind='vector', label_horizon=horizon)[fold]
     actual = search_inputs.record(task, data, train, heldout, fold=fold, n=n, seed=42, suffix=suffix)
-    expected = dict(source['input_record'], pruning=None)
-    if actual != expected:
-        wrong = sorted(k for k in actual.keys() | expected.keys() if actual.get(k) != expected.get(k))
-        raise ValueError(f'{task}: inputs differ from the pruned search in {wrong}')
-    start = time.monotonic()
-    result = search_on_fold(
-        data['reps'], labels, groups, train_idx=np.asarray(train), fold_i=fold, n_outer_folds=n,
-        dataset_name=task, augmentations=data.get('augmentations'), task_type=spec.task_type,
-        metric=spec.metric, seed=42, verbose=True, condition_suffix=suffix,
-        input_kind='vector', label_horizon=horizon, models=[model], budgets=[budget],
-        tier='general', objective='predictive', require_complete_search=True)
-    seconds = time.monotonic() - start
-    if result.failures or set(result) != {'none'} or result['none'] is None:
-        raise ValueError(f'{task}: failed general search {result.failures}')
-    if result['none'].config_failures:
-        raise ValueError(f"{task}: failed configuration {result['none'].config_failures[0]}")
-    return dict(_read(path, task, model, source, grid), seconds=seconds)
+    return data, train, actual

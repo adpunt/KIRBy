@@ -128,5 +128,13 @@ def preview(root, names=None):
     selected = {k: pt.get(k) for k in ('standardize_features', 'further_training',
                                        'molecule_lists', 'losses')}
     lines.append('Pretraining settings after extension | ' + json.dumps(selected, sort_keys=True))
-    lines.append('Pretraining search cache | ' + ledger.search_cache(settings, plan.REPS_EXCLUDED_SEARCH))
+    try:
+        source = plan.blueprint_search(settings)
+    except ValueError as exc:
+        lines.append(str(exc))
+    else:
+        if source in plan.BLUEPRINT_SEARCHES:
+            lines.append(f'Pretraining DNN blueprint | {source} from {plan.PRETRAINING_COMPARISON}')
+        else:
+            lines.append('Pretraining search cache | ' + ledger.search_cache(settings, plan.REPS_EXCLUDED_SEARCH))
     return '\n'.join(lines)

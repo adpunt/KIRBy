@@ -289,7 +289,7 @@ def test_progress_table(env):
         stage(L, 'herg_ki', 'search_fast')['units']['search_f1'].update(status='failed')
     lines = PL.render_progress(L.state).splitlines()
     assert lines[0].split() == ['dataset', 'reps', 'search_pruned', 'search_fast', 'full_check',
-                                'search_reps_excluded', 'paper2', 'pretraining',
+                                'pretraining_searches', 'search_reps_excluded', 'paper2', 'pretraining',
                                 'paper3', 'paper3_noise_rest', 'running', 'failed', 'skipped',
                                 'hours']
     row = next(x.split() for x in lines if x.startswith('herg_ki'))
@@ -298,7 +298,7 @@ def test_progress_table(env):
                                  P.NOISE_REST_STEP))
     # One pretraining unit per outer fold per objective, so the step plans 20.
     assert npt == len(P.PRETRAINING_OBJECTIVES) * 5 == 20
-    assert row == ['herg_ki', '1/1', '0/5', '0/5', '0/10', '0/5', f'0/{n2}', f'0/{npt}',
+    assert row == ['herg_ki', '1/1', '0/5', '0/5', '0/10', '0/5', '0/5', f'0/{n2}', f'0/{npt}',
                    f'0/{n3}', f'0/{nr}', '1', '1', '0', '2.0']
 
 
@@ -380,7 +380,7 @@ META_KEYS = [f'meta_f{i}' for i in range(5)]
 def test_meta_learner_is_in_the_paper2_step_and_no_step_of_its_own(env):
     L = make(env)
     assert P.STEPS == ('reps', 'search_pruned', 'search_fast', 'full_check',
-                       'search_reps_excluded', 'paper2', 'pretraining', 'paper3',
+                       'pretraining_searches', 'search_reps_excluded', 'paper2', 'pretraining', 'paper3',
                        'paper3_noise_rest')
     units = list(stage(L, 'herg_ki', 'paper2')['units'])
     assert units[-5:] == META_KEYS
@@ -874,19 +874,16 @@ def test_the_gate_holds_the_pretraining_step_beside_paper2(env):
 
 
 def test_the_new_search_and_the_pretraining_wait_at_the_back_of_the_queue(env, monkeypatch):
-    """Three steps are at the back of the queue (plan.BACK_OF_QUEUE): folds 1-4
-    of the noise grid, the search with three representations left out of the
-    candidate list, and the pretraining. Each is held while any dataset has a
-    unit a job could start in any other step, and all three are released
-    together once nothing in front is runnable."""
+    """The noise and pretraining steps wait for other runnable work."""
     monkeypatch.setattr(P, 'models_recorded', lambda ds: True)
     L = make(env)
-    assert P.BACK_OF_QUEUE == (P.NOISE_REST_STEP, f'search_{P.REPS_EXCLUDED_SEARCH}',
+    assert P.BACK_OF_QUEUE == (P.NOISE_REST_STEP, P.PRETRAINING_COMPARISON, f'search_{P.REPS_EXCLUDED_SEARCH}',
                                P.PRETRAINING_STEP)
     p = L.root / PL.SETTINGS_NAME
     s = json.loads(p.read_text())
     s['open'].update({k: True for k in s['open']})
     s['experiments_search'] = 'pruned'
+    s['pretraining']['blueprint_search'] = 'reduced'
     p.write_text(json.dumps(s))
     L.settings()
     # Every step open and the reps units still pending: work a job could start.

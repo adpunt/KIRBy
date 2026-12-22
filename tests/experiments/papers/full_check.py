@@ -114,12 +114,12 @@ def environment(root, settings, task, unit):
     return _env(settings, _request(root, settings, task, unit)[-1])
 
 
-def _prepare(settings, cache):
+def _prepare(settings, cache, *, representation_root=None):
     """Use the same representations and shared inputs as the pruned search."""
     shared = settings.get('shared_cache')
     ledger.check_cache(cache, shared)
     cache.mkdir(parents=True, exist_ok=True)
-    reps = Path(ledger.search_cache(settings, 'pruned')).absolute() / 'rep_cache'
+    reps = Path(representation_root or ledger.search_cache(settings, 'pruned')).absolute() / 'rep_cache'
     link = cache / 'rep_cache'
     if link.is_symlink():
         if not reps.is_dir() or link.resolve() != reps.resolve():

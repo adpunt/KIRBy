@@ -69,7 +69,7 @@ def _allocation_scores(namespace, reps, labels, groups, evaluators, n_inner, tas
     return alloc
 
 
-def read_search(ds, fold, n_outer, reps, labels, groups, models, *, complete_grid=False):
+def read_search(ds, fold, n_outer, reps, labels, groups, models, *, complete_grid=False, verified_grid=None):
     """Read verified general results without starting a new search on a miss."""
     from kirby import result_cache
     from kirby.find_best_hybrid import (DEFAULT_N_FOLDS, _canonical_bytes, _db_row_to_result,
@@ -97,7 +97,7 @@ def read_search(ds, fold, n_outer, reps, labels, groups, models, *, complete_gri
     task = require(ds)
     namespace = _ranking.search_key(f'{ds}__{nested_cv_cache_namespace(fold, n_outer, SEED)}', task.metric)
     path = result_cache.db_path_for(namespace)
-    grid = decided_search(ds, 'general')
+    grid = decided_search(ds, 'general') if verified_grid is None else verified_grid
     if list(grid['models']) != list(models) or list(grid['aug_conditions']) != ['none']:
         raise ValueError(f'{ds}: expected the recorded models and unaugmented general search')
     if path.is_symlink() or path.parent.is_symlink():
@@ -124,6 +124,7 @@ def read_search(ds, fold, n_outer, reps, labels, groups, models, *, complete_gri
     scored = len(source.scores[0].folds)
     if complete_grid:
         _check_grid(source, grid, reps, path)
+    if complete_grid or verified_grid is not None:
         constants = full_search_audit._constants(ds)
     mismatch = [k for k, v in expected.items() if source.identity.get(k) != v]
     if mismatch:
@@ -136,7 +137,7 @@ def read_search(ds, fold, n_outer, reps, labels, groups, models, *, complete_gri
             continue
         r = dict(_db_row_to_result(row), tune=False)
         bp = r['blueprint']
-        if complete_grid:
+        if complete_grid or verified_grid is not None:
             # Pretraining can read the saved search directly, without the
             # ledger's check of all three searches. Check the general scores
             # and the actual blueprint used to select the features here too.
@@ -233,15 +234,27 @@ def get_fold_best_search(reps, labels, groups, *, train_idx, fold_i, n_outer_fol
     # The Papers pretraining worker also has the pre-fit record of the whole fold.
     root = os.environ.get('KIRBY_PAPERS_RUN')
     provenance = {}
+    selected = os.environ.get('KIRBY_PRETRAINING_SOURCE')
+    if selected and (not root or not os.environ.get('KIRBY_SEARCH_REPS_EXCLUDE')
+                     or downstream_model != 'dnn'):
+        raise ValueError('Expected the pretraining DNN and search exclusions')
     if root and os.environ.get('KIRBY_SEARCH_REPS_EXCLUDE'):
         from experiments.papers import ledger, pretraining_artifacts, search_inputs
         from kirby.find_best_hybrid import nested_cv_outer_folds
 
         settings = ledger.read_settings(Path(root))
         search = plan.REPS_EXCLUDED_SEARCH
-        if Path(ledger.search_cache(settings, search)).absolute() != Path(os.environ['KIRBY_CACHE_DIR']).absolute():
+        if selected:
+            from experiments.papers import pretraining_searches
+            if selected != plan.blueprint_search(settings):
+                raise ValueError('Pretraining search changed after dispatch')
+            cache, grid, saved, choices, digest = pretraining_searches.selected(
+                root, settings, dataset_name, fold_i)
+        else:
+            cache = Path(ledger.search_cache(settings, search))
+            saved, _ = search_inputs._saved(settings, dataset_name, search, fold_i)
+        if cache.resolve() != Path(os.environ['KIRBY_CACHE_DIR']).resolve():
             raise ValueError('The pretraining search uses a different run cache')
-        saved, _ = search_inputs._saved(settings, dataset_name, search, fold_i)
         expected, heldout = nested_cv_outer_folds(reps, labels, groups, n_outer_folds, seed, task_type)[fold_i]
         if not np.array_equal(expected, train_idx):
             raise ValueError(f'{dataset_name} fold {fold_i} has different training samples')
@@ -250,11 +263,12 @@ def get_fold_best_search(reps, labels, groups, *, train_idx, fold_i, n_outer_fol
                                       n=n_outer_folds, seed=seed, suffix=condition_suffix)
         if actual != saved:
             raise ValueError(f'{dataset_name} fold {fold_i} has different pretraining search inputs')
-        provenance['search_inputs_sha256'] = pretraining_artifacts.fingerprint(saved)
+        provenance['search_inputs_sha256'] = digest if selected else pretraining_artifacts.fingerprint(saved)
     train = {k: np.asarray(x)[train_idx] for k, x in reps.items()}
     search = read_search(dataset_name, fold_i, n_outer_folds, train,
                          np.asarray(labels)[train_idx], np.asarray(groups)[train_idx],
-                         grid['models'], complete_grid=search_pruning_mode() is None)
+                         grid['models'], complete_grid=search_pruning_mode() is None,
+                         verified_grid=grid if selected else None)
     by_config = {(v['allocation_method'], v['budget'], v['importance_method'],
                   v['internal_evaluator'], v['blueprint'].rep_count): v
                  for v in search.all_results if v['model'] == downstream_model}
@@ -267,6 +281,11 @@ def get_fold_best_search(reps, labels, groups, *, train_idx, fold_i, n_outer_fol
     entry = get_best_for_downstream(search, downstream_model)
     if not entry or entry['model'] != downstream_model:
         raise ValueError(f'Missing {downstream_model} blueprint on {dataset_name}')
+    if selected:
+        bp = entry['blueprint']
+        if (entry['score_mean'], bp.budget, bp.allocation_method, bp.importance_method,
+                bp.internal_evaluator, bp.rep_count) not in choices:
+            raise ValueError('DNN blueprint differs from the selected comparison')
     return search, dict(tier='general', aug_condition='none', score_mean=entry['score_mean'],
                         model=downstream_model, budget=None, best_config=entry,
                         fold=int(fold_i), n_outer_folds=int(n_outer_folds), **provenance)

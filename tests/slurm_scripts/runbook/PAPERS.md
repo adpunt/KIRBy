@@ -152,9 +152,10 @@ The elapsed hours per search unit cover all applicable searches for one predicti
 | `search_pruned` | Full search space with calibrated pruning, one unit per outer fold | Successful representations and registered models |
 | `search_fast` | Fast tier, one unit per outer fold | Same |
 | `full_check` | General predictive search without pruning at the best budget for each model and outer fold | Verified pruned fold on the same prediction task |
+| `pretraining_searches` | Compare pruned, full and reduced general searches separately on each pretraining fold | Verified representations and registered models on the 11 pretraining tasks |
 | `search_reps_excluded` | Full search space without pruning, omitting `mordred`, `graph_kernel` and `dimenetpp` | Same, limited to 11 pretraining tasks |
 | `paper2` | Vector experiments, comparisons and one meta-learner unit per outer fold | All 5 selected search folds and applicable settings |
-| `pretraining` | One unit per objective and outer fold | All 5 `search_reps_excluded` folds and verified inputs |
+| `pretraining` | One unit per objective and outer fold | All 5 folds of the selected search and verified inputs |
 | `paper3` | Similarity, small-molecule activity cliffs, comparisons and noise fold 0 | Selected search folds and applicable settings |
 | `paper3_noise_rest` | Noise folds 1 to 4 in `noise_rest/` | Verified fold 0 and queue conditions below |
 | `model_sweep` | Initial model comparison for a finalized prediction task | Registered implementation, settings for every fit and an open step |
@@ -365,6 +366,40 @@ python tests/experiments/papers/meta_learner_summary.py
 
 ## Pretraining
 
+The [pretraining search comparison](../../experiments/papers/pretraining_searches.py) adds 55 units through `extend --all`.
+The gate `open.pretraining_searches` starts closed.
+One unit covers one prediction task and outer fold.
+All three searches exclude `mordred`, `graph_kernel` and `dimenetpp` before feature selection.
+
+The pruned search uses calibrated pruning on the training molecules of the current outer fold.
+Each downstream model's full search uses the best budget from that fold, with the smallest budget winning an exact tie.
+The reduced search applies [the same rule](../../../PAPER3_IMPLEMENTATION/clean_cutoffs.md) to that fold's pruned scores alone.
+All eight budgets remain available to every registered model.
+The ledger checks the saved scores against `pretraining_searches/<task>/search_f<fold>.json`.
+The comparisons have separate files under `cache_pretraining_searches`.
+When `open.pretraining_searches` is true, training waits for an explicit `pretraining.blueprint_search` in `RUN_SETTINGS.json`.
+The comparison itself can run while the choice is open.
+
+Each value selects the DNN blueprint for the current task and outer fold.
+
+| `pretraining.blueprint_search` | DNN scores used |
+|---|---|
+| `pruned` | Calibrated pruning across all eight budgets |
+| `full` | All configurations at the best DNN budget from the pruned search |
+| `reduced` | The reduced search across all eight budgets |
+
+All four objectives use the same choice. The ledger waits for five verified comparison units on the task.
+The worker checks the fold inputs and DNN score before applying the blueprint.
+A change of source invalidates the previous result even when the winning scores match.
+The private copy script `pretraining_smoke.py` verifies all five folds and copies the selected DNN inputs.
+The script checks each copied database against the production scores before creating the private ledger.
+
+For the interactive search check, set `NEW_RUN` to the production Papers folder and run
+`bash tests/slurm_scripts/check_pretraining_search.sh` inside the allocation.
+The script creates a separate ledger beside the production folder.
+The script checks the LogD representations and starts the fold 0 comparison, allowing 600 seconds per unit.
+A timeout after scoring confirms startup only. The production gate remains closed.
+
 The [ledger handoff](../../../PRETRAINING_LEDGER_HANDOFF_2026-12-17.md) adds 55 search units and 220 pretraining units across 11 prediction tasks.
 Both steps start closed when added to the November plan.
 Only a JSON boolean `true` opens a step.
@@ -373,7 +408,7 @@ The command returns a nonzero status for missing settings, invalid files or fail
 Pending work can still have valid inputs.
 
 The [plan](../../experiments/papers/plan.py) has 220 units across 11 prediction tasks, 4 objectives and 5 outer folds.
-Each unit uses the DNN blueprint from the same task and fold of `search_reps_excluded`.
+Earlier runs without the setting and with the comparison closed continue to read `search_reps_excluded`.
 The DNN has hidden sizes of 256, 128 and 64 units.
 Every unit runs all 3 fractions of features hidden, 15%, 30% and 60%.
 
@@ -415,7 +450,7 @@ The original test build record also identifies a renamed copy through the molecu
 The 979 molecules in the test list do not define a length requirement.
 Check the recorded sources against the downloads separately.
 
-The [fold check](../../experiments/papers/pretraining_ready.py) requires the full unpruned general search with the specified exclusions.
+The [fold check](../../experiments/papers/pretraining_ready.py) verifies the selected search and the specified exclusions.
 A saved pretraining result must agree with the best DNN score and feature settings for the current prediction task and fold.
 The result and saved network also record the search input hash for the entire fold.
 Any change to a view, sample order, label, group or fold prevents reuse.

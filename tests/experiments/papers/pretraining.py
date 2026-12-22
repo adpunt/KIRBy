@@ -2,7 +2,7 @@
 """Pretrain on the selected features for one prediction task, objective and outer fold.
 
 The worker passes the molecule list, training options and fold. Each fold
-uses its own DNN blueprint from the full search without pruning, with
+uses its own DNN blueprint from the selected search, with
 mordred, graph_kernel and dimenetpp excluded. Each of the 4 objectives
 has a separate result file.
 
@@ -436,6 +436,14 @@ def run(a):
     unit = P.PRETRAINING_UNIT.format(objective=a.objective, fold=fold)
     out_file = storage.file(Path(a.output) / f'{ds}__{unit}.json')
     nets_dir = Path(a.output) / f'{ds}__{unit}.networks'
+    source = os.environ.get('KIRBY_PRETRAINING_SOURCE', P.REPS_EXCLUDED_SEARCH)
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        from experiments.papers import ledger
+        if P.blueprint_search(ledger.read_settings(os.environ['KIRBY_PAPERS_RUN'])) != source:
+            raise ValueError('Pretraining blueprint source changed after dispatch')
+    if source != P.REPS_EXCLUDED_SEARCH and (
+            source not in P.BLUEPRINT_SEARCHES or not os.environ.get('KIRBY_PAPERS_RUN')):
+        raise ValueError('Expected a verified pretraining search in the Papers run')
     base = dict(result_schema=inputs.result_schema(a.training_options), dataset=ds, fold=fold,
                 n_outer_folds=n_outer, objective=a.objective,
                 objective_is=OBJECTIVES[a.objective],
@@ -445,7 +453,7 @@ def run(a):
                 model='dnn', hidden_sizes=list(a.hidden_sizes), seed=SEED,
                 training_settings=training_settings(),
                 training_options=a.training_options,
-                search=P.REPS_EXCLUDED_SEARCH,
+                search=source,
                 search_space=os.environ.get('KIRBY_SEARCH_SPACE'),
                 search_pruning=os.environ.get('KIRBY_SEARCH_PRUNING'),
                 representations_left_out=os.environ.get('KIRBY_SEARCH_REPS_EXCLUDE'),
@@ -467,12 +475,13 @@ def run(a):
 
     if ds not in P.PRETRAINING_DATASETS or not 0 <= fold < n_outer:
         raise ValueError('Unknown pretraining prediction task or fold')
-    if base['search_space'] != 'full' or base['search_pruning'] != 'none':
-        raise ValueError('Expected the full pretraining search without pruning')
+    pruning = 'calibrated' if source == 'pruned' else 'none'
+    if base['search_space'] != 'full' or base['search_pruning'] != pruning:
+        raise ValueError(f'Expected the full pretraining space with pruning={pruning}')
     if set((base['representations_left_out'] or '').split(',')) != set(P.REPS_EXCLUDED_REPS):
         raise ValueError('Expected the pretraining search exclusions')
 
-    # ── This fold's molecules, and its blueprint from the fourth search ────
+    # Use only the selected search for this outer fold.
     data, rep_names = load_noise_data(ds)
     suffix = None
     if ds in MOLECULE_MEAN_SEARCH_DATASETS:
@@ -511,7 +520,7 @@ def run(a):
         dataset_name=ds, augmentations=data.get('augmentations'),
         task_type=task_type, seed=SEED, verbose=False, condition_suffix=suffix)
     if search is None:
-        return stop(f'the stored {P.REPS_EXCLUDED_SEARCH} search holds no '
+        return stop(f'the stored {source} search holds no '
                     f'blueprint for model {a.model_name!r} on this fold')
     if os.environ.get('KIRBY_PAPERS_RUN'):
         base['search_inputs_sha256'] = meta['search_inputs_sha256']
