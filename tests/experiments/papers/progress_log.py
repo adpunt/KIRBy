@@ -1,0 +1,251 @@
+"""Small observations from Papers unit logs. Each attempt has its own history."""
+from dataclasses import asdict, dataclass
+from datetime import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import time
+
+from experiments.orchestrate import runner
+
+
+# Cap the work per running unit on login and compute nodes.
+TAIL = 65536
+_HEADER = re.compile(r'^=== (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) ')
+_PASS = re.compile(r'^(?:Evaluating \d+ configs \(all |Adaptive pruning: evaluating fold 0 |'
+                   r'Evaluating full-dimension baselines|Models: \[|\[dedup\] |Loading \S+ \()')
+_SCORE = re.compile(r'^\[(\d{1,10})/(\d{1,10})\] ([^\s/]+)/.*?/b=(\d+)/ev=\S+: (score=|FAILED)')
+_PRUNE = re.compile(r'^fold 0: (\d{1,10})/(\d{1,10})\b')
+_VIEW = re.compile(r'^(?:([\w.+-]+) )?[Pp]rogress: (\d{1,10})/(\d{1,10})\b')
+_EPOCH = re.compile(r'^([\w .+-]*?)epoch (\d{1,10}): train ')
+_FIT = re.compile(r'^step seconds: .* total (\d{1,9}(?:\.\d+)?)$')
+
+
+@dataclass
+class Sample:
+    at: int
+    inode: int
+    size: int
+    modified: int
+    since: int
+    label: str = ''
+    count: int = 0
+    total: int = 0
+    part: str = ''
+    event: int = 0
+    # A new comparison may use exactly the same model and number of configurations.
+    boundary: int = 0
+
+
+def timestamp(value):
+    try:
+        return int(datetime.fromisoformat(value).timestamp())
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
+
+
+def _tail(path):
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise ValueError(f'Expected a regular file at {path}')
+    with path.open('rb') as stream:
+        info = os.fstat(stream.fileno())
+        offset = max(0, info.st_size - TAIL)
+        stream.seek(offset)
+        data = stream.read(TAIL)
+    if offset:
+        # Do not treat a cut line as a fresh count.
+        cut = data.find(b'\n') + 1 or len(data)
+        offset += cut
+        data = data[cut:]
+    return info, offset, data
+
+
+def _history(path, started, now):
+    try:
+        _, _, data = _tail(path)
+    except FileNotFoundError:
+        return []
+    samples = []
+    for line in data.splitlines():
+        try:
+            point = Sample(**json.loads(line))
+        except (ValueError, TypeError, RecursionError):
+            continue  # A writer may still be appending the final line.
+        if (not all(type(v) is int and v >= 0 for k, v in vars(point).items()
+                    if k not in ('label', 'part'))
+                or not all(isinstance(v, str) for v in (point.label, point.part))
+                or not started <= point.since <= point.at <= now
+                or (samples and point.at <= samples[-1].at)):
+            continue
+        if samples and (samples[-1].inode != point.inode or samples[-1].size > point.size
+                        or samples[-1].boundary != point.boundary):
+            samples.clear()
+        samples.append(point)
+    return samples
+
+
+def _append(path, record):
+    path.parent.mkdir(exist_ok=True)
+    flags = os.O_APPEND | os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    fd = os.open(path, flags, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError(f'Expected a private progress log at {path}')
+        data = (json.dumps(record, separators=(',', ':')) + '\n').encode()
+        if os.write(fd, data) != len(data):
+            raise OSError('Short write to the progress log')
+    finally:
+        os.close(fd)
+
+
+def _directory(root):
+    logs = Path(root) / 'logs'
+    if logs.is_symlink() or (logs / 'progress').is_symlink():
+        raise ValueError('Use the private logs directory for this run')
+    return logs / 'progress'
+
+
+def _writable(root):
+    if Path(root).resolve().name == 'run_2026_11_03':
+        raise ValueError('The November run is read only')
+
+
+def step_counts(root, state, now):
+    """Save one small summary per explicit check, independent of job updates."""
+    _writable(root)
+    folder = _directory(root)
+    path = folder / 'checks.jsonl'
+    counts = {}
+    for row in state['rows'].values():
+        for step in row['stages']:
+            counts[step['name']] = counts.get(step['name'], 0) + sum(
+                work['status'] == 'ok' for work in step['units'].values())
+    prior = None
+    try:
+        _, _, data = _tail(path)
+    except FileNotFoundError:
+        data = b''
+    for line in reversed(data.splitlines()):
+        try:
+            prev = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if (isinstance(prev, dict) and type(prev.get('at')) is int and 0 < prev['at'] <= now
+                and isinstance(prev.get('ok'), dict)
+                and all(type(n) is int for n in prev['ok'].values())):
+            prior = prev
+            break
+    if not prior or prior['at'] != now:
+        _append(path, dict(at=now, ok=counts))
+    if prior:
+        return now - prior['at'], {k: v - prior['ok'].get(k, 0) for k, v in counts.items()}
+
+
+def _measure(info, offset, data, started, now, history):
+    """Only compare counters when the intervening output is visible."""
+    point = Sample(now, info.st_ino, offset + len(data), int(info.st_mtime), now)
+    previous = history[-1] if history else None
+    if previous and (point.inode != previous.inode or not offset <= previous.size <= point.size):
+        history.clear()
+        previous = None
+    point.boundary = offset
+    if point.modified < started:
+        raise ValueError('waiting for the current attempt to write its log')
+    timings = []
+    seconds = None
+    current = True
+    for raw in data.splitlines(keepends=True):
+        end = offset + len(raw)
+        line = raw.decode(errors='replace').strip()
+        header = _HEADER.match(line)
+        if header:
+            # The command is appended to the same log on every retry.
+            current = (timestamp(header[1]) or 0) >= started
+        offset = end
+        if not current:
+            continue
+        if header or _PASS.match(line):
+            point.label = point.part = ''
+            point.count = point.total = 0
+            point.event = point.boundary = end
+            timings.clear()
+            seconds = None
+        elif match := _FIT.match(line):
+            seconds = float(match[1])
+            point.event = end
+        else:
+            if match := _SCORE.match(line):
+                count, total = int(match[1]), int(match[2])
+                part = f'{match[3]} {match[4]} features'
+                label = 'configuration'
+                if match[5] == 'FAILED':
+                    label = 'failed configuration'
+            elif match := _PRUNE.match(line):
+                label, part = 'pruning configuration', ''
+                count, total = int(match[1]), int(match[2])
+            elif match := _VIEW.match(line):
+                label, part = match[1] or 'view', ''
+                count, total = int(match[2]), int(match[3])
+            elif match := _EPOCH.match(line):
+                label, part = 'epoch', match[1].strip()
+                count, total = int(match[2]), 0
+            else:
+                continue
+            if (point.label and (point.label != label or point.total != total or count < point.count
+                                 or (label == 'epoch' and point.part != part))):
+                point.boundary = end
+            if (point.part != part or point.label != label or point.total != total
+                    or count != point.count + 1):
+                timings.clear()
+            if label == 'configuration' and seconds:
+                timings.append(seconds)
+            seconds = None
+            if point.count != count or point.label != label or point.total != total:
+                point.event = end
+            point.label, point.part, point.count, point.total = label, part, count, total
+    if not current:
+        raise ValueError('waiting for the current attempt to write its log')
+    if previous:
+        if point.boundary > previous.size:
+            history.clear()
+        else:
+            point.boundary = previous.boundary
+            if point.event <= previous.size:
+                point.since = previous.since
+                point.event = previous.event
+                if not point.label:
+                    point.label, point.part = previous.label, previous.part
+                    point.count, point.total = previous.count, previous.total
+    return point, timings
+
+
+def observe(root, name, step, key, work, now, *, record=False):
+    """Return the current position, earlier checks and recent per-configuration seconds."""
+    started = timestamp(work.get('started'))
+    if started is None or started > now:
+        raise ValueError('unit start time unavailable')
+    folder = _directory(root)
+    log = runner.log_path(root, name, step, key)
+    if log.parent != folder.parent or (work.get('log') and Path(work['log']) != log):
+        raise ValueError('unexpected unit log path')
+    identity = (name, step, key, work.get('job'), work.get('attempts'), work['started'])
+    token = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+    path = folder / f'{token}.jsonl'
+    info, offset, data = _tail(log)
+    history = _history(path, started, now)
+    point, timings = _measure(info, offset, data, started, now, history)
+    if record and (not history or point.at > history[-1].at):
+        _writable(root)
+        _append(path, asdict(point))
+    return point, history, timings
+
+
+def record(root, name, row, step, key):
+    """Called outside the ledger lock at the usual five-minute update."""
+    work = next(s for s in row['stages'] if s['name'] == step)['units'][key]
+    if work.get('status') == 'running':
+        observe(root, name, step, key, work, int(time.time()), record=True)

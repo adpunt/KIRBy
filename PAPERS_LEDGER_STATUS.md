@@ -12,6 +12,55 @@ Use `--run "$NEW_RUN"` for this run because `CURRENT_PAPERS` still points to the
 
 ### ARC on 23 December
 
+#### Progress and slow jobs
+
+Run the same command for each check.
+Add `--details` to include every running unit.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy
+export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
+python3 -Bu tests/slurm_scripts/queue_ledgers.py status --run "$NEW_RUN" --track
+```
+
+The first check saves completed counts for each step.
+Each later check shows the change since the preceding check.
+The [job report](tests/experiments/papers/job_progress.py) prints every warning, including the job, prediction task, step, unit, elapsed time and remaining wall.
+Slurm supplies the remaining wall for the whole job.
+A count such as 1,763 of 1,920 configurations describes the current search.
+A single fold can have several searches.
+The search can pass over saved configurations.
+
+| Warning | What to check |
+|---|---|
+| SLOW | Time per configuration, sample or epoch doubled between measured intervals of at least 5 minutes each. |
+| SLOW | Elapsed time exceeded the longest successful matching fold on the same cluster by more than 20%. |
+| WALL RISK | The current count and speed suggest this part may exceed the remaining wall. |
+| WALL RISK | The longest matching fold exceeds elapsed time plus remaining wall, or at most 5 minutes remain. |
+| QUIET | The unit log has no new output for at least 10 minutes. A single long fit can explain the gap. |
+| CHECK PROGRESS | Output continued for at least 10 minutes without a measured advance. Some calculations report no counts. |
+| CHECK JOB | The job update is missing or at least 10 minutes old, or Slurm could not confirm the running allocation. Check `audit --jobs`. |
+| CHECK LOG | The report cannot read or verify the current attempt's log. |
+| FAILED FIT | The last reported configuration failed. Check the unit log. |
+
+These warnings affect reporting only.
+The checks leave priorities, attempts, settings and caches unchanged.
+New jobs save [progress](tests/experiments/papers/progress_log.py) every 5 minutes in the run's `logs/progress/` directory.
+Jobs already running under earlier code get observations at each `--track` check.
+The report without `--track` is read only.
+The command `ledger.py --run "$NEW_RUN" progress --details` shows counts without querying Slurm.
+The queue command also accepts an isolated check folder.
+
+#### Latest hERG Ki and QM9 checks
+
+The latest hERG Ki log showed configuration 1,763 of 1,920 in a later search.
+ARC job `14329711` had run for 6 hours, 45 minutes and 29 seconds of a 12-hour allocation.
+The ledger had no verified standard pruned fold.
+The QM9 preview still used the earlier SMILES because ARC had local ChEMBL checks in `pretraining_inputs.py`.
+The ChEMBL checks and the QM9 correction change separate lines.
+
+#### Earlier checks
+
 ARC reported revision `6882e345`.
 All 25 completed view builds passed the file and header checks.
 10 builds were running and 4 failed.

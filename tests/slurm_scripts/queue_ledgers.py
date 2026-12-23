@@ -242,22 +242,25 @@ def my_jobs(*, strict=False):
     jobs = []
     for cluster in CLUSTERS:
         rc, text = run(['squeue', f'--clusters={cluster}', '-u', os.environ.get('USER', ''),
-                        '-h', '-o', '%i|%j|%t|%r|%m|%E|%P|%a'])
+                        '-h', '-o', '%i|%j|%t|%r|%m|%E|%P|%a|%L|%S'],
+                       env=dict(os.environ, SLURM_TIME_FORMAT='standard'))
         if rc:
             sys.exit(f'Could not check jobs on {cluster}. squeue returned {text[:200]}')
         for line in text.splitlines():
             if not line.strip() or line.strip() == f'CLUSTER: {cluster}':
                 continue
             parts = [value.strip() for value in line.split('|')]
-            if strict and (len(parts) not in (7, 8) or not all(parts[:3])):
+            if strict and (len(parts) not in (7, 8, 10) or not all(parts[:3])):
                 raise ValueError(f'Incomplete job listing on {cluster}. {line[:200]}')
-            if len(parts) not in (7, 8):
+            if len(parts) not in (7, 8, 10):
                 continue
             jid, name, state, reason, mem, dep, partition = parts[:7]
-            account = parts[7] if len(parts) == 8 and parts[7] else 'unknown'
+            account = parts[7] if len(parts) >= 8 and parts[7] else 'unknown'
             jobs.append({'cluster': cluster, 'id': jid, 'name': name, 'state': state,
                          'reason': reason, 'mem_mb': mem_mb(mem), 'dep': dep,
-                         'partition': partition, 'account': account})
+                         'partition': partition, 'account': account,
+                         'left': parts[8] if len(parts) == 10 else None,
+                         'start': parts[9] if len(parts) == 10 else None})
     return jobs
 
 
@@ -468,6 +471,19 @@ def papers_candidates(current, settings, jobs=None):
 def cmd_status(a):
     """Read one run and both queues. Do not probe starts, claim work or retry a timeout."""
     try:
+        config = paper_settings(a.run) or {}
+        if config.get('worker_smoke') is True or config.get('paper3_smoke') is True:
+            sys.path.insert(0, str(REPO / 'tests'))
+            from experiments.papers import job_progress, ledger
+
+            current = ledger.PapersLedger(a.run)
+            state = current.load()
+            if state.get('kind') != 'papers' or current.settings() != config:
+                raise ValueError('Check the isolated run and its settings')
+            print(f'Isolated Papers check {a.run}')
+            print(ledger.render_progress(state))
+            job_progress.report(current.root, state, my_jobs(strict=True), record=a.track, details=True)
+            return
         current = papers_available(a.run, view_snapshot=True)
         from experiments.papers import worker_queue
 
@@ -477,6 +493,8 @@ def cmd_status(a):
         if current.settings() != settings:
             raise ValueError('Settings changed during the check. Repeat the status command.')
         worker_queue.report(current, jobs, candidates)
+        from experiments.papers import job_progress
+        job_progress.report(current.root, current.state, jobs, record=a.track, details=a.details)
         print_closed(a.run)
     except (OSError, ImportError, KeyError, ValueError, TypeError, AttributeError) as exc:
         sys.exit(f'Cannot check Papers jobs for {a.run}. {exc}')
@@ -988,6 +1006,8 @@ def main(argv=None):
     check.set_defaults(fn=cmd_check)
     status = sub.add_parser('status', help='count current Papers units and jobs without probing starts')
     status.add_argument('--run', required=True, type=named_run)
+    status.add_argument('--track', action='store_true', help='save current counts under logs/progress')
+    status.add_argument('--details', action='store_true', help='show all running units and their time left')
     status.set_defaults(fn=cmd_status)
     smoke = sub.add_parser('smoke', help='check one isolated Papers worker unit on a batch partition')
     smoke.add_argument('--run', required=True, type=Path, help='existing worker-smoke run')

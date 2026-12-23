@@ -96,6 +96,12 @@ def log_path(run_root, row_name, stage_name, unit_key):
 
 def _tail(path, n=25):
     try:
+        if n == 1:
+            # A five-minute update needs just the end of a long search log.
+            with Path(path).open('rb') as stream:
+                stream.seek(max(0, os.fstat(stream.fileno()).st_size - 65536))
+                lines = stream.read(65536).decode(errors='replace').splitlines()
+                return lines[-1] if lines else ''
         lines = Path(path).read_text(errors='replace').splitlines()
     except OSError:
         return ''
@@ -192,6 +198,13 @@ def run_unit(row_name, row, stage_name, unit_key, run_root, heartbeat=None,
                 last = time.time()
                 el = (time.time() - t0) / 60
                 print(f"    ... {row_name} {unit_key} {el:.0f} min: {_tail(log, 1)[:150]}", flush=True)
+                if env.get('KIRBY_PAPERS_RUN') == str(run_root) and 'KIRBY_RUN' not in env:
+                    # Keep progress reads and writes outside the ledger lock.
+                    try:
+                        from experiments.papers.progress_log import record
+                        record(run_root, row_name, row, stage_name, unit_key)
+                    except Exception as exc:
+                        print(f'    Could not save progress for {row_name} {unit_key}. {exc}', flush=True)
                 if heartbeat:
                     try:
                         keep = heartbeat()

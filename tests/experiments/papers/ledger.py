@@ -1844,7 +1844,9 @@ def main(argv=None):
     p.add_argument('--dry-run', action='store_true',
                    help='show new and retired units without changing any files')
     sub.add_parser('replan', help='rebuild rows and settings from the current code; no worker may be running')
-    sub.add_parser('progress')
+    progress = sub.add_parser('progress')
+    progress.add_argument('--details', action='store_true', help='show all running units and their counts')
+    progress.add_argument('--track', action='store_true', help='save current counts under logs/progress')
     p = sub.add_parser('search-report', help='check pruned budgets and unpruned comparisons')
     p.add_argument('task', nargs='?', help='one prediction task, with scores for every budget')
     p = sub.add_parser('pretraining-report', help='show verified held-out scores at both learning rates')
@@ -1982,7 +1984,11 @@ def main(argv=None):
     L = PapersLedger(root)
     if a.cmd == 'progress':
         L.load()
+        from experiments.papers import job_progress
+        if a.track and not a.run:
+            sys.exit('Name the run with --run before saving progress.')
         print(render_progress(L.state))
+        job_progress.report(L.root, L.state, record=a.track, details=a.details)
     elif a.cmd == 'sweep-report':
         L.load()
         name = model_sweep.PREFIX + a.task

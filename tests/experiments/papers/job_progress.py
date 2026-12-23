@@ -1,0 +1,201 @@
+"""Report work since the last check without altering a Papers unit or its priority."""
+from collections import Counter
+import math
+import time
+
+from experiments.orchestrate.runner import PROGRESS_EVERY_S
+from experiments.papers import progress_log as logs
+from experiments.worker import parse_slurm_time
+
+
+# Reporting only. The ledger's rules for claiming or retrying work are independent.
+QUIET_SECONDS = 2 * PROGRESS_EVERY_S
+SLOW_FACTOR = 2
+
+
+def _duration(seconds):
+    if seconds is None:
+        return 'unknown'
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return f'{seconds} s'
+    if seconds < 3600:
+        return f'{seconds // 60} min'
+    return f'{seconds // 3600} h {seconds // 60 % 60} min'
+
+
+def _longest(step, key, cluster):
+    """Compare successful folds of the same task, step, model and objective."""
+    stem, marker, fold = key.rpartition('_f')
+    if not marker or not fold.isdigit():
+        return None
+    times = []
+    for other, work in step['units'].items():
+        prefix, _, suffix = other.rpartition('_f')
+        seconds = work.get('seconds')
+        if (work['status'] == 'ok' and prefix == stem and suffix.isdigit()
+                and (work.get('job') or '').partition(':')[0] == cluster
+                and type(seconds) in (int, float) and math.isfinite(seconds) and seconds > 0):
+            times.append(seconds)
+    return max(times, default=None)
+
+
+def _pace(point, history, timings):
+    """Get seconds per position in this part of the search or view build."""
+    if not point.label or point.label == 'failed configuration':
+        return None, None
+    later = point
+    intervals = []
+    for old in reversed(history):
+        if (old.label, old.total, old.part) != (point.label, point.total, point.part):
+            break
+        if old.count > later.count:
+            break
+        elapsed = later.at - old.at
+        if elapsed >= PROGRESS_EVERY_S and old.count < later.count:
+            intervals.append(elapsed / (later.count - old.count))
+            later = old
+            if len(intervals) == 2:
+                return tuple(intervals)
+    if intervals:
+        return intervals[0], None
+    # Existing jobs can already have timings before the first ledger check.
+    # Use consecutive scores of one model and feature budget only.
+    if len(timings) >= 2:
+        return sum(timings) / len(timings), None
+    return None, None
+
+
+def _position(point, history, timings, left, flags):
+    details = []
+    if point.label:
+        total = f'/{point.total}' if point.total else ''
+        details.append(f'{point.label} {point.count}{total} {point.part}'.rstrip())
+        if point.label == 'failed configuration':
+            flags.append('FAILED FIT')
+    if history and point.label:
+        before = next((old for old in reversed(history) if point.at - old.at >= PROGRESS_EVERY_S),
+                      history[0])
+        if before.label == point.label and before.total == point.total and point.count > before.count:
+            details.append(f'{before.count} to {point.count} in {_duration(point.at - before.at)}')
+    gap = point.at - point.modified
+    if gap >= QUIET_SECONDS:
+        flags.append('QUIET')
+        details.append(f'no log output for {_duration(gap)}')
+    elif point.at - point.since >= QUIET_SECONDS:
+        flags.append('CHECK PROGRESS')
+        details.append(f'log active, no measured advance for {_duration(point.at - point.since)}')
+    elif not point.label:
+        details.append(f'last output {_duration(gap)} ago, no count')
+    pace, earlier = _pace(point, history, timings)
+    if pace is not None:
+        unit = ('configuration' if 'configuration' in point.label else
+                'epoch' if point.label == 'epoch' else 'sample')
+        details.append(f'{pace:.2f} s per {unit}')
+        if earlier is not None and pace >= SLOW_FACTOR * earlier:
+            flags.append('SLOW')
+            details.append(f'previously {earlier:.2f} s per {unit}')
+        if (left is not None and point.total > point.count
+                and 'QUIET' not in flags and 'CHECK PROGRESS' not in flags):
+            remaining = (point.total - point.count) * pace
+            if remaining > left:
+                flags.append('WALL RISK')
+                details.append(f'about {_duration(remaining)} left in this part at recent speed')
+    return details
+
+
+def _unit(root, name, step, key, work, jobs, now, record):
+    cluster, _, suffix = (work.get('job') or '').partition(':')
+    number = suffix.partition(':')[0]
+    started = logs.timestamp(work.get('started'))
+    elapsed = now - started if started is not None and started <= now else None
+    flags = []
+    who = f'{cluster} job {number}' if number else 'job unknown'
+    details = [f'{name} {step["name"]} {key}', who, f'elapsed {_duration(elapsed)}']
+    left = None
+    if jobs is not None and cluster != 'local':
+        job = jobs.get((cluster, number))
+        start = logs.timestamp(job.get('start')) if job else None
+        if not job or (job.get('start') and (not start or not started or start > started)):
+            return ['CHECK JOB'], details + ['no matching allocation, check audit --jobs']
+        details[1] += ' ' + job['partition']
+        if job['state'] not in ('R', 'RUNNING'):
+            return ['CHECK JOB'], details + [f'Slurm state {job["state"]}']
+        try:
+            left = parse_slurm_time(job.get('left'))
+            if left is not None and left < 0:
+                left = None
+        except (ValueError, TypeError):
+            left = None
+        details.append(f'wall left {_duration(left)}')
+        if left is not None and left <= PROGRESS_EVERY_S:
+            flags.append('WALL RISK')
+    heartbeat = logs.timestamp(work.get('heartbeat'))
+    if heartbeat is None or now - heartbeat >= QUIET_SECONDS:
+        flags.append('CHECK JOB')
+        details.append(f'last job update {_duration(now - heartbeat)} ago' if heartbeat else 'no job update')
+    longest = _longest(step, key, cluster)
+    if longest and elapsed is not None:
+        if elapsed > longest * 1.2:
+            flags.append('SLOW')
+            details.append(f'longest completed fold {_duration(longest)}')
+        elif left is not None and elapsed + left < longest:
+            flags.append('WALL RISK')
+            details.append(f'longest completed fold {_duration(longest)}')
+    try:
+        point, history, timings = logs.observe(root, name, step['name'], key, work,
+                                                now, record=record)
+    except (ValueError, OSError) as exc:
+        details.append('no log for this attempt' if isinstance(exc, FileNotFoundError) else str(exc))
+        if elapsed is None or elapsed >= QUIET_SECONDS or not isinstance(exc, FileNotFoundError):
+            flags.append('CHECK LOG')
+    else:
+        details.extend(_position(point, history, timings, left, flags))
+    return list(dict.fromkeys(flags)), details
+
+
+def report(root, state, jobs=None, *, record=False, details=False, now=None):
+    """Show every warning by default. --details also lists the other running units."""
+    now = int(time.time()) if now is None else now
+    allocations = None
+    if jobs is not None:
+        allocations = {(job['cluster'], job['id']): job for job in jobs}
+    issues, other = [], []
+    counts = Counter()
+    for name, row in state['rows'].items():
+        for step in row['stages']:
+            for key, work in step['units'].items():
+                if work['status'] != 'running':
+                    continue
+                flags, values = _unit(root, name, step, key, work, allocations, now, record)
+                counts.update(flags)
+                if flags:
+                    issues.append(' | '.join([', '.join(flags), *values]))
+                else:
+                    other.append(' | '.join(values))
+    if record:
+        try:
+            change = logs.step_counts(root, state, now)
+        except (OSError, ValueError) as exc:
+            print(f'Could not save the step counts. {exc}')
+        else:
+            if change is None:
+                print('First progress check saved in logs/progress. Repeat --track to compare completed units.')
+            else:
+                elapsed, differences = change
+                summary = ' | '.join(f'{step} {count:+d}' for step, count in differences.items() if count)
+                print(f'Change in completed units over {_duration(elapsed)} | {summary or "none"}')
+    if not issues and not other:
+        return
+    print(f'Progress | {len(issues) + len(other)} running units | {len(issues)} needing attention')
+    if issues:
+        print(' | '.join(f'{label} {n}' for label, n in counts.items()))
+        for line in issues:
+            print(line)
+    if details:
+        for line in other:
+            print(line)
+    elif other:
+        print('Use --details for all running units.')
+    if counts['QUIET'] or counts['CHECK PROGRESS']:
+        print('A quiet log or unchanged count can also mean one long fit.')

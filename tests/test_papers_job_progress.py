@@ -1,0 +1,240 @@
+"""Job reports use synthetic logs and queue replies. No model fits or submissions."""
+from copy import deepcopy
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from experiments.orchestrate import runner
+from experiments.papers import job_progress as progress, progress_log as logs
+from slurm_scripts import queue_ledgers as queue
+
+
+START = int(datetime(2026, 12, 23, 12).timestamp())
+
+
+def stamp(after):
+    return datetime.fromtimestamp(START + after).isoformat(timespec='seconds')
+
+
+def score(i, size=3344, seconds=30.5, model='svm'):
+    return (f'      step seconds: build hybrid 28.6, total {seconds}\n'
+            f'  [{i}/{size}] {model}/wglobal_power2/treeshap/b=2000/ev=dnn: score=0.6152+/-0.05, dim=1333\n')
+
+
+@pytest.fixture
+def live(tmp_path, capsys):
+    root = tmp_path
+    log = runner.log_path(root, 'herg_ki', 'search_pruned', 'search_f0')
+    log.parent.mkdir()
+    log.write_text(f'=== {stamp(0).replace("T", " ")} search.py\n')
+    unit = dict(status='running', attempts=1, started=stamp(0), heartbeat=stamp(0),
+                job='arc:123:node:8', log=str(log))
+    step = dict(name='search_pruned', units=dict(search_f0=unit))
+    row = dict(stages=[step], kind='dataset')
+    state = dict(rows=dict(herg_ki=row), kind='papers')
+    jobs = [dict(id='123', cluster='arc', partition='medium', start=stamp(-16000), left='1-01:00:00',
+                 state='R', reason='None', name='general')]
+
+    def check(after, text='', record=True, beat=True):
+        if text:
+            with log.open('a') as stream:
+                stream.write(text)
+            os.utime(log, (START + after, START + after))
+        if beat:
+            unit['heartbeat'] = stamp(after)
+        before = deepcopy(state)
+        progress.report(root, state, jobs, record=record, details=True, now=START + after)
+        assert state == before
+        return capsys.readouterr().out
+
+    return SimpleNamespace(**locals())
+
+
+def test_moving_but_slow_and_wall_uses_slurm_time_left(live):
+    live.check(100, score(90))
+    live.check(400, score(120))
+    live.jobs[0]['left'] = '00:40:00'
+    output = live.check(700, score(130))
+    assert 'SLOW' in output and 'WALL RISK' in output
+    assert '120 to 130 in 5 min' in output and 'previously 10.00 s' in output
+    assert 'wall left 40 min' in output and 'arc job 123 medium' in output
+    assert 'QUIET' not in output and 'CHECK JOB' not in output
+
+
+def test_first_report_evidence_without_history(live):
+    live.jobs[0]['left'] = '00:55:00'
+    out = live.check(1000, score(3048) + score(3049), record=False)
+    assert 'configuration 3049/3344 svm 2000 features' in out
+    assert '30.50 s per configuration' in out and 'WALL RISK' in out
+    assert not (live.root / 'logs/progress').exists()
+    out = live.check(1010, score(3061), record=False)
+    assert 'WALL RISK' not in out  # intervening positions were skipped
+
+
+def test_lively_log_and_heartbeat_can_hide_no_progress(live):
+    live.check(100, 'ProstT5 progress: 20/480\r')
+    out = live.check(730, 'warning\nProstT5 progress: 20/480\r')
+    assert 'CHECK PROGRESS' in out and '10 min' in out and 'ProstT5 20/480' in out
+    assert 'QUIET' not in out and 'CHECK JOB' not in out
+    assert 'CHECK PROGRESS' not in live.check(750, 'ProstT5 progress: 30/480\n')
+    out = live.check(1550, beat=False)
+    assert 'QUIET' in out and 'CHECK JOB' in out and 'no log output for 13 min' in out
+
+
+def test_new_fit_between_sparse_pruning_counts(live):
+    live.check(10, '  fold 0: 200/4000\n')
+    out = live.check(800, '  step seconds: other 0.3, total 31.2\n')
+    assert 'pruning configuration 200/4000' in out
+    assert 'CHECK PROGRESS' not in out and 'QUIET' not in out
+
+
+def test_restarts_new_pass_retry_and_rotation(live):
+    live.check(100, score(25))
+    live.check(400, score(200))
+    out = live.check(700, '  Evaluating 3344 configs (all 5 folds)...\n' + score(250))
+    assert '200 to 250' not in out and 'SLOW' not in out
+    out = live.check(1000, score(255))
+    assert 'SLOW' not in out and '250 to 255' in out
+    live.unit.update(attempts=2, started=stamp(1100))
+    assert '255/3344' not in live.check(1200, 'preparing\n')
+    out = live.check(1250, f'=== {stamp(1101).replace("T", " ")} new command\n' + score(300))
+    assert '255 to 300' not in out and 'configuration 300/3344' in out
+    live.log.rename(live.root / 'first.log')
+    assert '300 to 310' not in live.check(1600, score(310))
+
+
+def test_cohort_is_scoped_to_matching_model_and_cluster(live):
+    live.step['units'].update(search_f1=dict(status='ok', seconds=500, job='arc:201'),
+                              search_f2=dict(status='failed', seconds=2000, job='arc:202'),
+                              search_f3=dict(status='ok', seconds=3000, job='htc:203'),
+                              full__dnn__f2=dict(status='ok', seconds=9000, job='arc:204'))
+    out = live.check(700, score(22))
+    assert 'SLOW' in out and 'longest completed fold 8 min' in out
+    live.jobs[0].update(start=stamp(1))
+    assert 'CHECK JOB' in live.check(800, score(23))
+    live.jobs[0].update(state='S', start=stamp(-1))
+    assert 'Slurm state S' in live.check(850)
+    live.jobs[0].update(state='R', cluster='htc')
+    assert 'no matching allocation' in live.check(900)
+
+
+def test_old_attempt_log_and_shared_paths(live):
+    live.unit.update(started=stamp(2))
+    out = live.check(55, score(21), record=False)
+    assert '21/3344' not in out and 'current attempt' in out
+    other = live.root / 'elsewhere'
+    other.mkdir()
+    (live.root / 'logs/progress').symlink_to(other)
+    assert 'CHECK LOG' in live.check(60, 'text\n')
+    assert not list(other.iterdir())
+
+
+def test_torn_observation_large_log_and_duplicate_check(live):
+    live.check(10, score(42))
+    path, = (p for p in (live.root / 'logs/progress').iterdir() if p.name != 'checks.jsonl')
+    with path.open('ab') as stream:
+        stream.write(b'{"at":\n')
+    live.check(10)
+    assert len(path.read_bytes().splitlines()) == 2
+    out = live.check(1230, 'x' * logs.TAIL + '\n' + score(500))
+    assert '500/3344' in out and '42 to 500' not in out
+    assert '500/3344' in runner._tail(live.log, 1)
+
+
+def test_queue_command_includes_warnings_without_extra_requests(live, monkeypatch):
+    snapshot = SimpleNamespace(root=live.root, state=live.state, settings=lambda: {})
+    monkeypatch.setattr(queue, 'papers_available', lambda root, view_snapshot: snapshot)
+    monkeypatch.setattr(queue, 'papers_candidates', lambda *args: [])
+    monkeypatch.setattr(queue, 'print_closed', lambda *args: None)
+    monkeypatch.setattr(progress.time, 'time', lambda: START + 1200)
+    calls = []
+
+    def listing(cmd, **kwargs):
+        assert cmd[0] == 'squeue' and '%L' in cmd[-1] and '%S' in cmd[-1]
+        calls.append(cmd[1])
+        return 0, f'123|general|R|None|64G|(null)|medium|stat-ecr|04:59|{stamp(-1200)}'
+
+    monkeypatch.setattr(queue, 'run', listing)
+    live.check(12, score(300), record=False)
+    queue.main(['status', '--run', str(live.root), '--track'])
+    out = live.capsys.readouterr().out
+    assert 'QUIET' in out and 'WALL RISK' in out
+    assert 'wall left 4 min' in out and 'CHECK JOB' in out
+    assert calls == ['--clusters=arc', '--clusters=htc']
+    assert len(list((live.root / 'logs/progress').iterdir())) == 2
+
+
+def test_totals_include_work_finished_between_checks(live):
+    assert 'First progress check saved' in live.check(60, score(3))
+    live.unit.update(status='ok')
+    assert 'search_pruned +1' in live.check(660)
+    assert 'Change in completed units over 10 min | none' in live.check(1260)
+
+
+def test_isolated_search_status_and_ledger_progress(live, monkeypatch):
+    from experiments.papers import ledger
+
+    live.row.update(priority=1)
+    live.check(720, score(1761, 1920, 0.8, 'dnn') + score(1762, 1920, 1.0, 'dnn')
+               + score(1763, 1920, 1.9, 'dnn'), record=False)
+    saved = json.dumps(live.state)
+    (live.root / 'ledger.json').write_text(saved)
+    (live.root / 'RUN_SETTINGS.json').write_text('{"worker_smoke":true}')
+    monkeypatch.setattr(progress.time, 'time', lambda: START + 720)
+    live.jobs[0].update(left='05:14:31')
+    monkeypatch.setattr(queue, 'my_jobs', lambda strict: live.jobs)
+    monkeypatch.setattr(queue, 'papers_available', lambda *a, **k: pytest.fail('No live plan check'))
+    queue.main(['status', '--run', str(live.root)])
+    output = live.capsys.readouterr().out
+    assert 'Isolated Papers check' in output and 'wall left 5 h 14 min' in output
+    assert 'configuration 1763/1920 dnn 2000 features' in output
+    assert 'WALL RISK' not in output and 'QUIET' not in output
+    assert not (live.root / 'logs/progress').exists()
+    ledger.main(['--run', str(live.root), 'progress', '--details', '--track'])
+    assert 'configuration 1763/1920' in live.capsys.readouterr().out
+    assert (live.root / 'ledger.json').read_text() == saved
+    assert (live.root / 'logs/progress/checks.jsonl').is_file()
+
+
+def test_no_changes_to_november_even_with_tracking(live):
+    old = live.root / 'run_2026_11_03'
+    old.mkdir()
+    (old / 'logs').mkdir()
+    with pytest.raises(ValueError, match='November'):
+        logs.step_counts(old, live.state, START)
+    assert not list((old / 'logs').iterdir())
+
+
+@pytest.mark.parametrize('broken', [True, False])
+def test_real_runner_updates_outside_lock_and_keeps_working(live, monkeypatch, broken):
+    updates = []
+    env = {'KIRBY_PAPERS_RUN': str(live.root)}
+    if broken:
+        (live.root / 'logs/progress').write_text('cannot use this directory')
+    live.unit['started'] = datetime.now().replace(microsecond=0).isoformat()
+
+    class Child:
+        calls = 0
+
+        def wait(self, timeout):
+            self.calls += 1
+            if self.calls == 1:
+                raise subprocess.TimeoutExpired('example', timeout)
+            return 0
+
+    monkeypatch.setattr(runner.subprocess, 'Popen', lambda *a, **kw: Child())
+    monkeypatch.setattr(runner, 'PROGRESS_EVERY_S', 0)
+    result = runner.run_unit('herg_ki', live.row, 'search_pruned', 'search_f0', live.root,
+                             heartbeat=lambda: updates.append(True),
+                             command_builder=lambda *a: (['example'], env, None))
+    assert result['status'] == 'ok' and updates == [True]
+    if not broken:
+        path, = (live.root / 'logs/progress').iterdir()
+        assert json.loads(path.read_text())['size'] == live.log.stat().st_size
