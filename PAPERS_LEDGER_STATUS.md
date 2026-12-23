@@ -47,6 +47,15 @@ These warnings affect reporting only.
 The checks leave priorities, attempts, settings and caches unchanged.
 New jobs save [progress](tests/experiments/papers/progress_log.py) every 5 minutes in the run's `logs/progress/` directory.
 Jobs already running under earlier code get observations at each `--track` check.
+For quiet view builds the report shows the last view named in the log when available.
+The report checks the dates of private arrays and matching build records written since the attempt started.
+The report skips links and never opens the arrays.
+File dates alone cannot verify a completed build.
+ProstT5 reports every 20 sequences.
+When the log ends with a count at both checks, the report uses the time between the counts to estimate speed.
+Before the first speed estimate, the report divides the remaining wall by the number of sequences still unreported.
+Later work on the same view also needs time.
+The noise logs now identify the latest reported fold, level and repetition when available.
 The report without `--track` is read only.
 The command `ledger.py --run "$NEW_RUN" progress --details` shows counts without querying Slurm.
 The queue command also accepts an isolated check folder.

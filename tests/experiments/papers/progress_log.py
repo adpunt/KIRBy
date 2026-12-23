@@ -20,6 +20,8 @@ _PASS = re.compile(r'^(?:Evaluating \d+ configs \(all |Adaptive pruning: evaluat
 _SCORE = re.compile(r'^\[(\d{1,10})/(\d{1,10})\] ([^\s/]+)/.*?/b=(\d+)/ev=\S+: (score=|FAILED)')
 _PRUNE = re.compile(r'^fold 0: (\d{1,10})/(\d{1,10})\b')
 _VIEW = re.compile(r'^(?:([\w.+-]+) )?[Pp]rogress: (\d{1,10})/(\d{1,10})\b')
+_VIEW_START = re.compile(r'^(?:\[dedup\] (?:embed_)?([\w.+-]+):|([\w.+-]+) \| .+\. Rebuilding in |Loading ([\w.+-]+) \()')
+_NOISE = re.compile(r'^fold (\d+) level ([\d.eE+-]+) draw (\d+)(?: (\S+))?: \d+ (?:rows|graded)\b')
 _EPOCH = re.compile(r'^([\w .+-]*?)epoch (\d{1,10}): train ')
 _FIT = re.compile(r'^step seconds: .* total (\d{1,9}(?:\.\d+)?)$')
 
@@ -114,6 +116,32 @@ def _writable(root):
         raise ValueError('The November run is read only')
 
 
+def recent_views(root, name, started, now):
+    """File dates only. Do not read any arrays or follow links to shared views."""
+    from experiments.papers.representation_cache import folder_name
+
+    if started is None or not re.fullmatch(r'[\w-]+', name):
+        return []
+    folder = Path(root)
+    for component in ('cache', 'rep_cache', folder_name(name)):
+        folder /= component
+        if folder.is_symlink() or not folder.is_dir():
+            return []
+    saved = []
+    for record in folder.glob('*.build.json'):
+        view = record.name.removesuffix('.build.json')
+        if not re.fullmatch(r'[\w+-]+', view):
+            continue
+        try:
+            meta, array = record.lstat(), (folder / (view + '.npy')).lstat()
+        except FileNotFoundError:
+            continue
+        if (all(stat.S_ISREG(f.st_mode) and f.st_nlink == 1 and f.st_size > 0
+                and started <= int(f.st_mtime) <= now for f in (meta, array))):
+            saved.append((int(array.st_mtime), view))
+    return sorted(saved)
+
+
 def step_counts(root, state, now):
     """Save one small summary per explicit check, independent of job updates."""
     _writable(root)
@@ -168,8 +196,15 @@ def _measure(info, offset, data, started, now, history):
         offset = end
         if not current:
             continue
-        if header or _PASS.match(line):
+        view = _VIEW_START.match(line)
+        noise = _NOISE.match(line)
+        if header or view or noise or _PASS.match(line):
             point.label = point.part = ''
+            if view:
+                point.part = 'last view mentioned ' + next(v for v in view.groups() if v)
+            elif noise:
+                method = f' {noise[4]}' if noise[4] else ''
+                point.part = f'fold {noise[1]} level {noise[2]} repetition {noise[3]}{method}'
             point.count = point.total = 0
             point.event = point.boundary = end
             timings.clear()
@@ -217,7 +252,7 @@ def _measure(info, offset, data, started, now, history):
             if point.event <= previous.size:
                 point.since = previous.since
                 point.event = previous.event
-                if not point.label:
+                if not point.label and not point.part:
                     point.label, point.part = previous.label, previous.part
                     point.count, point.total = previous.count, previous.total
     return point, timings

@@ -40,6 +40,15 @@ def _longest(step, key, cluster):
     return max(times, default=None)
 
 
+def _interval(new, old):
+    # ProstT5 writes only every 20 sequences. If both log tails end at
+    # those counts, their file dates give the interval between reports.
+    # A check may have been made long after either report.
+    if new.label == 'ProstT5' and new.event == new.size:
+        return new.modified - old.modified if old.event == old.size else 0
+    return new.at - old.at
+
+
 def _pace(point, history, timings):
     """Get seconds per position in this part of the search or view build."""
     if not point.label or point.label == 'failed configuration':
@@ -51,7 +60,7 @@ def _pace(point, history, timings):
             break
         if old.count > later.count:
             break
-        elapsed = later.at - old.at
+        elapsed = _interval(later, old)
         if elapsed >= PROGRESS_EVERY_S and old.count < later.count:
             intervals.append(elapsed / (later.count - old.count))
             later = old
@@ -73,11 +82,15 @@ def _position(point, history, timings, left, flags):
         details.append(f'{point.label} {point.count}{total} {point.part}'.rstrip())
         if point.label == 'failed configuration':
             flags.append('FAILED FIT')
+    elif point.part:
+        details.append(point.part)
     if history and point.label:
-        before = next((old for old in reversed(history) if point.at - old.at >= PROGRESS_EVERY_S),
+        before = next((old for old in reversed(history) if _interval(point, old) >= PROGRESS_EVERY_S),
                       history[0])
-        if before.label == point.label and before.total == point.total and point.count > before.count:
-            details.append(f'{before.count} to {point.count} in {_duration(point.at - before.at)}')
+        elapsed = _interval(point, before)
+        if (before.label == point.label and before.total == point.total
+                and point.count > before.count and elapsed > 0):
+            details.append(f'{before.count} to {point.count} in {_duration(elapsed)}')
     gap = point.at - point.modified
     if gap >= QUIET_SECONDS:
         flags.append('QUIET')
@@ -88,16 +101,22 @@ def _position(point, history, timings, left, flags):
     elif not point.label:
         details.append(f'last output {_duration(gap)} ago, no count')
     pace, earlier = _pace(point, history, timings)
+    if point.label == 'ProstT5' and left and point.total > point.count and pace is None:
+        needed = left / (point.total - point.count)
+        details.append(f'wall allows {needed:.2f} s per sequence from the last count')
     if pace is not None:
         unit = ('configuration' if 'configuration' in point.label else
-                'epoch' if point.label == 'epoch' else 'sample')
+                'epoch' if point.label == 'epoch' else
+                'sequence' if point.label == 'ProstT5' else 'sample')
         details.append(f'{pace:.2f} s per {unit}')
         if earlier is not None and pace >= SLOW_FACTOR * earlier:
             flags.append('SLOW')
             details.append(f'previously {earlier:.2f} s per {unit}')
-        if (left is not None and point.total > point.count
-                and 'QUIET' not in flags and 'CHECK PROGRESS' not in flags):
+        if (left is not None and point.total > point.count and 'CHECK PROGRESS' not in flags
+                and ('QUIET' not in flags or point.label == 'ProstT5' and point.event == point.size)):
             remaining = (point.total - point.count) * pace
+            if point.label == 'ProstT5' and point.event == point.size:
+                remaining -= max(gap, 0)
             if remaining > left:
                 flags.append('WALL RISK')
                 details.append(f'about {_duration(remaining)} left in this part at recent speed')
@@ -151,6 +170,17 @@ def _unit(root, name, step, key, work, jobs, now, record):
             flags.append('CHECK LOG')
     else:
         details.extend(_position(point, history, timings, left, flags))
+    if step['name'] == 'reps' and ('QUIET' in flags or 'CHECK PROGRESS' in flags):
+        try:
+            saved = logs.recent_views(root, name, started, now)
+        except OSError:
+            details.append('private view dates unavailable')
+        else:
+            if saved:
+                when, view = saved[-1]
+                noun = 'file' if len(saved) == 1 else 'files'
+                details.append(f'{len(saved)} private view {noun} since start, '
+                               f'latest {view} {_duration(now - when)} ago')
     return list(dict.fromkeys(flags)), details
 
 

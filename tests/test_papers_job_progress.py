@@ -95,6 +95,55 @@ def test_new_fit_between_sparse_pruning_counts(live):
     assert 'CHECK PROGRESS' not in out and 'QUIET' not in out
 
 
+def test_prostt5_pace_uses_progress_times_when_first_check_is_late(live):
+    live.jobs[0]['left'] = '20:52:00'
+    live.check(100, '    ProstT5 progress: 740/4277\n', record=False)
+    first = live.check(1000)
+    assert 'QUIET' in first and 'wall allows 21.24 s per sequence' in first
+    assert 'WALL RISK' not in first
+    live.check(1100, '    ProstT5 progress: 760/4277\n', record=False)
+    second = live.check(1810)
+    assert 'QUIET' in second and 'WALL RISK' in second
+    assert '50.00 s per sequence' in second
+    assert '740 to 760 in 16 min' in second
+    # A different encoder cannot inherit the last ProstT5 position or speed.
+    other = live.check(1820, '  Loading SaProt (westlake-repl/SaProt_650M_AF2)...\n')
+    assert 'last view mentioned SaProt' in other and 'ProstT5' not in other
+
+
+def test_quiet_view_log_shows_new_private_files_only(live):
+    live.step.update(name='reps', units={'reps': live.unit})
+    live.log = runner.log_path(live.root, 'herg_ki', 'reps', 'reps')
+    live.unit.update(log=str(live.log))
+    live.log.write_text('  [dedup] embed_esm2_midlayers: 100 -> 90 unique pairs (1x)\n')
+    os.utime(live.log, (START + 7, START + 7))
+    folder = live.root / 'cache/rep_cache/herg_ki'
+    folder.mkdir(parents=True)
+    for view, seconds in [('old', -1), ('esm2', 700)]:
+        for ext in ('.npy', '.build.json'):
+            path = folder / (view + ext)
+            path.write_bytes(b'private')
+            os.utime(path, (START + seconds, START + seconds))
+    (folder / 'interrupted.build.json').write_bytes(b'no array')
+    (folder / 'linked.build.json').symlink_to(folder / 'esm2.build.json')
+    (folder / 'linked.npy').symlink_to(folder / 'esm2.npy')
+    out = live.check(820, record=False)
+    assert 'QUIET' in out and 'last view mentioned esm2_midlayers' in out
+    assert '1 private view file since start' in out and 'latest esm2 2 min ago' in out
+    folder.rename(live.root / 'shared')
+    folder.symlink_to(live.root / 'shared')
+    assert 'private view file' not in live.check(920)
+
+
+def test_noise_completion_replaces_earlier_search_count(live):
+    live.check(10, score(94))
+    one = live.check(800, '    fold 0 level 0.1 draw 2: 92 rows, 790s\n')
+    assert 'fold 0 level 0.1 repetition 2' in one
+    assert '94/3344' not in one and 'CHECK PROGRESS' not in one
+    two = live.check(1500, '    fold 0 level 0.1 draw 2 dnn:1: 2 graded, 6 rows, 700s\n')
+    assert 'fold 0 level 0.1 repetition 2 dnn:1' in two and 'CHECK PROGRESS' not in two
+
+
 def test_restarts_new_pass_retry_and_rotation(live):
     live.check(100, score(25))
     live.check(400, score(200))
