@@ -108,10 +108,18 @@ def check(root):
     print('No settings, views or ledger entries changed.')
 
 
-if __name__ == '__main__':
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run', type=Path, required=True)
     try:
-        check(parser.parse_args().run)
+        check(parser.parse_args(argv).run)
     except (ValueError, OSError, KeyError, RuntimeError, ImportError) as exc:
+        if 'libcufft.so' in str(exc) and 'failed to map segment' in str(exc):
+            sys.exit(f'{exc}\nPyTorch could not load the CUDA library. '
+                     'Run the check on an allocated ARC CPU after sourcing setup.sh. '
+                     'The QM9 check needs no GPU.')
         sys.exit(str(exc))
+
+
+if __name__ == '__main__':
+    main()

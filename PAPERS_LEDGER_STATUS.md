@@ -16,7 +16,9 @@ All 25 completed view builds passed the file and header checks.
 The first report showed 38 running and 62 waiting general jobs on ARC medium.
 The later job check confirmed 34 running pretraining searches and 10 running view builds.
 Every running unit had a matching job.
-Job `14329711` was waiting for priority on ARC short with an estimated start of 30 December at 03:20:58.
+Job `14329711` started on ARC short on 23 December at 14:45:07.
+The isolated hERG Ki pruned search on fold 0 was running after 47 minutes and 31 seconds.
+No completed standard pruned fold was reported.
 The main searches remained closed.
 The noise review had 0 verified units out of 124 required units on fold 0.
 
@@ -60,10 +62,18 @@ The first failed SMILES and bond count matched the ARC log.
 No molecule was removed.
 See the [conversion checks](PAPERS_LEDGER_QUESTIONS.md#qm9-selfies-conversion).
 
-The ARC hERG blocking log reported 7,772 molecules with 3,630 active labels and 4,142 inactive labels.
-The local FLuID file gave the same counts and 4,002 scaffold groups.
-The local order matched the local view record with RDKit 2022.09.5.
-Matching counts alone cannot verify the ARC molecule order.
+The [hERG blocking preview](tests/experiments/papers/retry_failed_views.py) on ARC matched the local FLuID file, ordered InChIKeys and activity labels.
+Both copies had 7,772 molecules with 3,630 active labels and 4,142 inactive labels.
+The saved ARC SMILES record matched the local SMILES from RDKit 2022.09.5.
+RDKit 2026.09.3 on ARC produced different SMILES from the same file.
+The order check compares the exact SMILES, so the earlier views cannot be reused on this evidence.
+Both loads returned 4,002 scaffold groups.
+The group numbers differed.
+KIRBy assigns numbers by sorting scaffold SMILES.
+The [membership check](tests/experiments/papers/check_herg_order.py) compares which molecules share each scaffold regardless of the numbers assigned.
+The outer fold check uses the original group numbers from each load.
+The ARC membership and fold checks remain open.
+The preview left the failed build, settings and saved views unchanged.
 The hERG Ki and IC50 builds both passed their file checks.
 
 The [read-only hERG check](tests/experiments/papers/check_herg_order.py) gave these local values.
@@ -76,9 +86,22 @@ The input file, ordered molecules, activity labels and groups have separate chec
 | Ordered InChIKeys, SHA256 | `87980245163e85349d0d933e34056410726c1a6b6c92d0794b7215ab0f3792eb` |
 | Activity labels, SHA256 | `d4dfb9951231d12b0761f8a2582de3df084420ad46bd1535f0f856b4155d5719` |
 | Scaffold groups, SHA256 | `93f4bbe28363133d336b651d8f3be877b44e75d213c12f3cdcd06a05c723d3fb` |
+| Scaffold membership ignoring group numbers, SHA256 | `9d1d376aec9a19d68443a855d9d300086c9f759afb296f7683b0e595c2511912` |
+| Outer test fold per molecule, SHA256 | `78ff40ae8e5f3d7ba3eaf97ba831a495bea1680648e3d17745ca48507546e1e4` |
+
+Local scikit-learn 1.6.1 gave 1,566, 1,660, 1,446, 1,510 and 1,590 test molecules across the 5 outer folds.
+No scaffold appeared in both training and test samples on any fold.
+
+| Input | ARC digest |
+|---|---|
+| Current SMILES, SHA1 | `caa374d52a73974ccad7be7cc62173d90623d058` |
+| Scaffold groups, SHA256 | `8628929355d5d4ef2f38dcf481b602e2f7c407afc08483bb78540e0c43cd17ed` |
 
 #### Commands for the failed builds
 
+The first QM9 check on `arc-login02` stopped when PyTorch could not map `libcufft.so.11`.
+The check never reached the molecules.
+The QM9 loader reads PyTorch Geometric files and needs no GPU.
 On an allocated ARC CPU, the following commands check the saved files without fitting models or changing the run.
 
 ```bash
@@ -87,12 +110,13 @@ export KIRBY_SKIP_INSTALLS=1
 source ./setup.sh
 export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
 python3 -Bu tests/experiments/papers/check_qm9_selfies.py --run "$NEW_RUN"
-python3 -Bu tests/experiments/papers/retry_failed_views.py --run "$NEW_RUN" --dataset herg
+python3 -Bu tests/experiments/papers/check_herg_order.py --run "$NEW_RUN"
 ```
 
 The [QM9 check](tests/experiments/papers/check_qm9_selfies.py) compares both proposed conversions with the original molecules.
+The hERG check reports the known SMILES mismatch after printing the membership and fold comparisons.
 The [hERG preview](tests/experiments/papers/retry_failed_views.py) checks the most recent failed build and the current FLuID inputs.
-Check the original training file, ordered InChIKeys, activity labels and scaffold groups before applying the preview.
+Use `python3 -Bu tests/experiments/papers/retry_failed_views.py --run "$NEW_RUN" --dataset herg` to refresh the preview.
 The preview leaves all jobs and files alone.
 An approved retry keeps the original links together and leaves the shared arrays unchanged.
 The next available CPU job builds hERG blocking views in the private December folder.

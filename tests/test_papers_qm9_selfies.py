@@ -9,6 +9,18 @@ CARBON = '[H][N-]C1=C([H])[CH+](C([H])([H])[H])ON=N1'
 NITROGEN = '[H]C1=NC(N(=O)=O)=NO1'
 
 
+@pytest.mark.parametrize('reason', ['libcufft.so.11: failed to map segment from shared object',
+                                    'Missing processed QM9 inputs'])
+def test_loader_errors_keep_the_cause(monkeypatch, tmp_path, reason):
+    def fail(_):
+        raise OSError(reason)
+    monkeypatch.setattr(check, 'check', fail)
+    with pytest.raises(SystemExit) as error:
+        check.main(['--run', str(tmp_path)])
+    assert reason in str(error.value)
+    assert ('allocated ARC CPU' in str(error.value)) == ('libcufft' in reason)
+
+
 @pytest.mark.parametrize('original', [True, False])
 def test_preserve_order_and_limits(original):
     before = sf.get_semantic_constraints()

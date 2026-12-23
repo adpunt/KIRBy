@@ -39,10 +39,31 @@ def test_both_paths_read_only_and_follow_normal_loader(inputs, tmp_path, capsys)
         assert hashlib.sha256(before[source]).hexdigest() in out
         assert digest(np.array([1, 0])) in out
         assert digest(np.array([0, 1])) in out
+        assert 'Scaffold membership ignoring group numbers' in out
         keys = probe._keys(['CC', 'c1ccccc1'])
         assert digest(keys) in out and all(k not in out for k in keys)
         assert 'c1ccccc1' not in out and 'RDKit' in out
     assert before == {p: p.read_bytes() for p in tmp_path.rglob('*') if p.is_file()}
+
+
+def test_scaffold_numbers_membership_and_folds_are_separate():
+    from kirby.find_best_hybrid import nested_cv_outer_folds
+
+    labels = np.tile([0, 1], 10)
+    groups = np.repeat(np.arange(10), 2)
+    before = probe._split_summary(labels, groups)
+    renamed = probe._split_summary(labels, 9 - groups)
+    assert before['membership'] == renamed['membership']
+    swapped = groups.copy()
+    swapped[[0, 4]] = swapped[[4, 0]]
+    assert before['membership'] != probe._split_summary(labels, swapped)['membership']
+    for numbers, result in [(groups, before), (9 - groups, renamed)]:
+        folds = nested_cv_outer_folds({}, labels, numbers, 5, 42, 'classification')
+        test_ids = np.full(len(labels), -1, dtype=np.int8)
+        for i, (_, test) in enumerate(folds):
+            test_ids[test] = i
+        assert result['folds'] == digest(test_ids)
+        assert result['sizes'] == [len(test) for _, test in folds]
 
 
 def test_equal_count_different_order_fails(inputs, tmp_path, capsys):
