@@ -76,6 +76,27 @@ def recover(smiles, failed, *, original_smiles):
     return result
 
 
+def build(smiles, *, original_smiles):
+    """Keep every sample in its original position and check conversions before fitting."""
+    import numpy as np
+    from kirby.representations.molecular import _embed_selformer
+
+    if type(original_smiles) is not bool:
+        raise ValueError('Choose the QM9 SELFIES conversion before rebuilding SELFormer')
+    encoded, failed = ordinary(smiles)
+    if failed:
+        recovered = recover(smiles, failed, original_smiles=original_smiles)
+        for i in failed:
+            encoded[i] = recovered[i]
+    if not encoded or any(not code for code in encoded):
+        raise ValueError('Incomplete QM9 SELFIES conversions')
+    print(f'QM9 | {len(encoded)} molecules | {len(failed)} verified alternative conversions', flush=True)
+    values = _embed_selformer(encoded, [], batch_size=32, device=None)
+    if values.shape != (len(encoded), 768) or not np.isfinite(values).all():
+        raise ValueError('Incomplete QM9 SELFormer embeddings')
+    return values
+
+
 def check(root):
     import numpy as np
     import selfies as sf
@@ -96,16 +117,29 @@ def check(root):
         if failed:
             print('Failed molecule indices |', ', '.join(map(str, failed)))
         if path.is_file() or path.is_symlink():
-            values = views.load_view(path, identity)
+            if path.is_symlink():
+                # Inspect the original array only for the failure report. The
+                # training loader rejects this link, even when the order matches.
+                views.check_original_link(path)
+                before = views._stamp(path)
+                values = np.load(path, allow_pickle=False)
+                views.check_vector(path, values, len(smiles))
+                views.check_original_link(path)
+                if before != views._stamp(path):
+                    raise ValueError('Saved SELFormer file changed during the check')
+            else:
+                values = views.load_view(path, identity)
             zeros = np.flatnonzero(~values.any(axis=1)).tolist()
             coincide = len(set(zeros).intersection(failed))
             print(f'Saved SELFormer | {len(zeros)} zero vectors | {coincide} at failed indices')
         if not failed:
-            return
+            print('No settings, views or ledger entries changed.')
+            return identity, failed
         for keep, name in ((True, 'Original SMILES'), (False, 'Canonical SMILES for nitrogen')):
             result = recover(smiles, failed, original_smiles=keep)
             print(f'{name} | {len(result)} matching isomeric SMILES and InChIKeys after decoding')
     print('No settings, views or ledger entries changed.')
+    return identity, failed
 
 
 def main(argv=None):

@@ -1,4 +1,4 @@
-"""Review the hERG blocking order failure before a private rebuild. Keep old files and attempts."""
+"""Review the hERG blocking and QM9 failures before private builds. Keep old files and attempts."""
 import argparse
 from copy import deepcopy
 import hashlib
@@ -14,6 +14,9 @@ if not __package__:
 from experiments.orchestrate import runner
 from experiments.papers import check_herg_order, ledger, plan, representation_cache as views
 from experiments.papers.check_antibody_views import _check_run
+
+
+QM9_TASKS = ('qm9', 'qm9_mu', 'qm9_alpha')
 
 
 def _failed(current, task, message):
@@ -72,7 +75,7 @@ def _herg_snapshot(current):
             if (path.suffix != '.npy' or not path.is_symlink() or Path(os.readlink(path)) != expected
                     or not expected.is_file()):
                 raise ValueError(f'Stop before moving any private arrays or unexpected files at {path}')
-            views.check_linked_array(path)
+            views.check_original_link(path)
         records[path.name] = views._stamp(path)
     if '_identity.json' not in records or '_linked_views.json' not in records or len(records) < 3:
         raise ValueError(f'Expected the original linked views at {folder}')
@@ -90,51 +93,105 @@ def _pending(current, task):
     step.update(status='pending', started=None, ended=None, seconds=None)
 
 
-def retry_herg(root, apply=None):
+def _qm9_snapshot(current):
+    settings = _settings(current)
+    failed = {task: _failed(current, task, 'SELFormer SELFIES conversion failed at molecule index 762.')
+              for task in QM9_TASKS}
+    folder = Path(settings['cache_dir']) / 'rep_cache' / 'qm9'
+    path = folder / 'selformer.npy'
+    expected = Path(settings['shared_cache']) / 'rep_cache' / 'qm9' / path.name
+    if (folder.is_symlink() or not path.is_symlink() or Path(os.readlink(path)) != expected
+            or not expected.is_file()):
+        raise ValueError('Check the original linked QM9 SELFormer file')
+    views.check_original_link(path)
+    order = views._stored_order(folder)
+    if views._stored_order(expected.parent) != order:
+        raise ValueError('The original and linked QM9 sample records differ')
+    return dict(root=str(current.root), settings=settings, failed=failed,
+                order=order, link=views._source_record(expected))
+
+
+def _review(current, snapshot, inputs, apply, path, tasks, verify):
+    token = hashlib.sha256(json.dumps([snapshot, inputs], sort_keys=True).encode()).hexdigest()[:20]
+    cache = Path(snapshot['settings']['cache_dir'])
+    archive = cache / f'{tasks[0]}_before_rebuild_{token}'
+    print(', '.join(tasks), '|', json.dumps(inputs, sort_keys=True))
+    print(f'Original {path.name} to keep at {archive}')
+    if apply is None:
+        print(f'Preview only | {token} | no files changed')
+        return token
+    if apply != token:
+        raise ValueError('The inputs or failed build differ from the reviewed preview')
+    if tasks == QM9_TASKS:
+        views.molecular_input('qm9', 'selformer')
+    else:
+        views.molecular_input('herg', 'molclr')
+    with current.locked(write=False):
+        if not verify() or archive.is_symlink() or archive.exists():
+            raise ValueError('Changed view files, source or ledger. Check the preview again.')
+        for task in tasks:
+            _pending(current, task)
+        path.rename(archive)
+        try:
+            current.save()
+        except Exception:
+            archive.rename(path)
+            raise
+        for task in tasks:
+            current.event(what='retry_views', row=task, previous=str(archive), inputs=inputs)
+    print('Private build pending | attempts retained | no job submitted')
+
+
+def _current(root):
     if root.is_symlink():
         raise ValueError('Use the private Papers run path')
     current = ledger.PapersLedger(root.resolve(strict=True))
     current.load()
+    return current
+
+
+def retry_herg(root, apply=None):
+    current = _current(root)
     snapshot = _herg_snapshot(current)
     cache = Path(snapshot['settings']['cache_dir'])
-    folder = cache / 'rep_cache' / 'herg'
     source = check_herg_order._source()
     before = views._stamp(source)
     inputs = check_herg_order.inspect(cache)
     if inputs['current'] == inputs['saved'] or inputs['current']['n_rows'] != inputs['saved']['n_rows']:
         raise ValueError('The order now matches or the molecule count changed. Check the source first.')
-    token = hashlib.sha256(json.dumps([snapshot, inputs], sort_keys=True).encode()).hexdigest()[:20]
-    archive = cache / f'herg_before_rebuild_{token}'
-    print('hERG blocking |', json.dumps(inputs, sort_keys=True))
-    print(f'Original links and order record to keep at {archive}')
-    if apply is None:
-        print(f'Preview only | {token} | no files changed')
-        return token
-    if apply != token:
-        raise ValueError('The hERG inputs or failed build differ from the reviewed preview')
-    with current.locked(write=False):
-        if (_herg_snapshot(current) != snapshot or check_herg_order._source() != source
-                or before != views._stamp(source) or archive.is_symlink() or archive.exists()):
-            raise ValueError('Changed hERG view files, source or ledger. Check the preview again.')
-        _pending(current, 'herg')
-        folder.rename(archive)
-        try:
-            current.save()
-        except Exception:
-            archive.rename(folder)
-            raise
-        current.event(what='retry_views', row='herg', previous=str(archive), inputs=inputs)
-    print('hERG blocking | private build pending | attempts retained | no job submitted')
+    inputs = dict(inputs, explicit_hydrogens=views.HERG_EXPLICIT_HYDROGENS)
+
+    def unchanged():
+        return (_herg_snapshot(current) == snapshot and check_herg_order._source() == source
+                and before == views._stamp(source))
+
+    return _review(current, snapshot, inputs, apply, cache / 'rep_cache' / 'herg', ('herg',), unchanged)
+
+
+def retry_qm9(root, apply=None):
+    from experiments.papers import check_qm9_selfies
+
+    current = _current(root)
+    snapshot = _qm9_snapshot(current)
+    identity, failed = check_qm9_selfies.check(current.root)
+    if ((identity['n_rows'], identity['sha1']) != snapshot['order'] or not failed or failed[0] != 762):
+        raise ValueError('Check the current QM9 sample order and failed conversions')
+    inputs = dict(identity=identity, failed=failed, original_smiles=views.QM9_ORIGINAL_SMILES)
+    path = Path(snapshot['settings']['cache_dir']) / 'rep_cache' / 'qm9' / 'selformer.npy'
+    return _review(current, snapshot, inputs, apply, path, QM9_TASKS,
+                   lambda: _qm9_snapshot(current) == snapshot)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run', required=True, type=Path)
-    parser.add_argument('--dataset', choices=('herg',), required=True)
+    parser.add_argument('--dataset', choices=('herg', 'qm9'), required=True,
+                        help='qm9 checks all three prediction tasks sharing SELFormer')
     parser.add_argument('--apply', metavar='REVIEWED_PREVIEW')
     args = parser.parse_args()
     try:
-        retry_herg(args.run, args.apply)
+        retry = retry_qm9 if args.dataset == 'qm9' else retry_herg
+        retry(args.run, args.apply)
     except (KeyError, OSError, TypeError, ValueError, RuntimeError) as exc:
         parser.error(str(exc))
 

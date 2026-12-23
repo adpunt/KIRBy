@@ -521,11 +521,15 @@ def _cache_rep_dict(dataset_name: str, compute_all_fn,
         if compute_subset_fn is not None:
             print(f"    Computing {len(missing)} missing rep(s): {missing}")
             if os.environ.get('KIRBY_PAPERS_RUN'):
+                from experiments.papers import representation_cache as views
                 # The molecular and nucleotide builders return only after the
                 # final view. Publish each complete matrix before starting the
                 # next one so an interrupted worker can resume from disk.
                 for name in dict.fromkeys(missing):
-                    result = compute_subset_fn([name])
+                    if (cache_dir.name, name) in views.MOLECULAR_INPUTS:
+                        result = {name: views.build_molecular_view(cache_dir.name, name, identity)}
+                    else:
+                        result = compute_subset_fn([name])
                     if not isinstance(result, dict) or set(result) != {name}:
                         raise ValueError(f'Expected the requested view {name} for {dataset_name}')
                     reps.update(_save_views(cache_dir, result, identity))

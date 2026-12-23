@@ -2711,6 +2711,14 @@ def create_selformer(smiles_list, batch_size=32, device=None):
         )
 
     selfies_list, failed_indices = _selformer_inputs(smiles_list, sf.encoder)
+    return _embed_selformer(selfies_list, failed_indices, batch_size=batch_size, device=device)
+
+
+def _embed_selformer(selfies_list, failed_indices, *, batch_size, device):
+    """Embed the ordered SELFIES after the caller has checked the conversions."""
+    if os.environ.get('KIRBY_PAPERS_RUN') and (
+            failed_indices or any(not isinstance(code, str) or not code.strip() for code in selfies_list)):
+        raise ValueError('SELFormer requires a verified conversion for every molecule')
 
     import torch
     from transformers import AutoModel, AutoTokenizer
@@ -3162,7 +3170,26 @@ _MOLCLR_MODEL = None
 _GRAPHMVP_MODEL = None
 _SMITED_MODEL = None
 
-def create_molclr(smiles_list, molclr_dir=None, model_type='gin', device=None):
+def _molclr_atoms(mol, *, explicit_hydrogens):
+    """Use the atom numbers in the MolCLR weights, including index zero for hydrogen."""
+    if type(explicit_hydrogens) is not bool:
+        raise ValueError('Specify explicit_hydrogens for MolCLR')
+    if explicit_hydrogens:
+        mol = Chem.AddHs(mol)
+    chiralities = (Chem.rdchem.ChiralType.CHI_UNSPECIFIED,
+                   Chem.rdchem.ChiralType.CHI_TETRAHEDRAL_CW,
+                   Chem.rdchem.ChiralType.CHI_TETRAHEDRAL_CCW)
+    result = []
+    for atom in mol.GetAtoms():
+        number = atom.GetAtomicNum()
+        if not 1 <= number <= 118 or atom.GetChiralTag() not in chiralities:
+            raise ValueError('MolCLR cannot represent this atom or chirality')
+        result.append([number - 1, chiralities.index(atom.GetChiralTag())])
+    return mol, result
+
+
+def create_molclr(smiles_list, molclr_dir=None, model_type='gin', device=None, *,
+                  explicit_hydrogens=None):
     """
     Create MolCLR embeddings (contrastive learning on molecular graphs).
 
@@ -3176,6 +3203,8 @@ def create_molclr(smiles_list, molclr_dir=None, model_type='gin', device=None):
     Args:
         smiles_list: List of SMILES strings
         molclr_dir: Path to MolCLR repo (default: $KIRBY_MODELS_DIR/MolCLR)
+        explicit_hydrogens: Required for Papers. Use the checkpoint's atom
+            indices and specify whether to include hydrogen atoms in the graph.
         model_type: 'gin' or 'gcn' (default: 'gin')
         device: 'cpu' or 'cuda' (default: auto-detect)
 
@@ -3197,6 +3226,7 @@ def create_molclr(smiles_list, molclr_dir=None, model_type='gin', device=None):
     import torch
 
     global _MOLCLR_MODEL
+    checked = bool(os.environ.get('KIRBY_PAPERS_RUN')) or explicit_hydrogens is not None
 
     if device is None:
         device = 'cuda' if torch.cuda.is_available() else 'cpu'
@@ -3250,6 +3280,12 @@ def create_molclr(smiles_list, molclr_dir=None, model_type='gin', device=None):
                            feat_dim=512, drop_ratio=0, pool='mean')
 
             state_dict = _safe_torch_load(ckpt_path, map_location=device)
+            if checked:
+                required = {name for name in model.state_dict()
+                            if not name.startswith('pred_head.') and not name.endswith('num_batches_tracked')}
+                missing = sorted(required.difference(state_dict))
+                if missing:
+                    raise ValueError(f'Missing MolCLR encoder weights at {ckpt_path}: {missing}')
             model.load_my_state_dict(state_dict)
             model = model.to(device).eval()
             _MOLCLR_MODEL = model
@@ -3263,7 +3299,7 @@ def create_molclr(smiles_list, molclr_dir=None, model_type='gin', device=None):
     # Convert SMILES to graphs
     from torch_geometric.data import Data, Batch
 
-    # Atom and bond feature mappings (from MolCLR)
+    # Preserve the earlier mapping only for older runs outside Papers.
     ATOM_LIST = ['C', 'N', 'O', 'S', 'F', 'Si', 'P', 'Cl', 'Br', 'Mg', 'Na', 'Ca',
                  'Fe', 'As', 'Al', 'I', 'B', 'V', 'K', 'Tl', 'Yb', 'Sb', 'Sn',
                  'Ag', 'Pd', 'Co', 'Se', 'Ti', 'Zn', 'H', 'Li', 'Ge', 'Cu', 'Au',
@@ -3291,20 +3327,19 @@ def create_molclr(smiles_list, molclr_dir=None, model_type='gin', device=None):
         if mol is None:
             return None
 
-        # Node features
-        atom_features = []
-        for atom in mol.GetAtoms():
-            atom_type = atom.GetSymbol()
-            if atom_type in ATOM_LIST:
-                atom_idx = ATOM_LIST.index(atom_type)
-            else:
-                atom_idx = len(ATOM_LIST) - 1  # Unknown
-            chirality = atom.GetChiralTag()
-            if chirality in CHIRALITY_LIST:
-                chiral_idx = CHIRALITY_LIST.index(chirality)
-            else:
-                chiral_idx = 0
-            atom_features.append([atom_idx, chiral_idx])
+        if checked:
+            try:
+                mol, atom_features = _molclr_atoms(mol, explicit_hydrogens=explicit_hydrogens)
+            except ValueError as exc:
+                raise ValueError(f'MolCLR molecule index {index}. {exc}') from exc
+        else:
+            atom_features = []
+            for atom in mol.GetAtoms():
+                atom_type = atom.GetSymbol()
+                atom_idx = ATOM_LIST.index(atom_type) if atom_type in ATOM_LIST else len(ATOM_LIST) - 1
+                chirality = atom.GetChiralTag()
+                chiral_idx = CHIRALITY_LIST.index(chirality) if chirality in CHIRALITY_LIST else 0
+                atom_features.append([atom_idx, chiral_idx])
 
         x = torch.tensor(atom_features, dtype=torch.long)
 
@@ -3315,6 +3350,8 @@ def create_molclr(smiles_list, molclr_dir=None, model_type='gin', device=None):
             i = bond.GetBeginAtomIdx()
             j = bond.GetEndAtomIdx()
             bond_type = bond.GetBondType()
+            if checked and (bond_type not in BOND_LIST or bond.GetBondDir() not in BONDDIR_LIST):
+                raise ValueError(f'Unsupported MolCLR bond at molecule index {index}')
             if bond_type in BOND_LIST:
                 bond_idx = BOND_LIST.index(bond_type)
             else:

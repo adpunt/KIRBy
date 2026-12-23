@@ -11,6 +11,7 @@ from experiments.papers import ledger, plan, representation_cache as views, retr
 
 @pytest.fixture
 def failed(tmp_path, monkeypatch):
+    monkeypatch.setattr(views, 'HERG_EXPLICIT_HYDROGENS', True)
     root, shared = tmp_path.resolve() / 'production', tmp_path.resolve() / 'original'
     cache = root / 'cache'
     folder = shared / 'rep_cache' / 'herg'
@@ -39,6 +40,78 @@ def failed(tmp_path, monkeypatch):
     monkeypatch.setattr(retry.check_herg_order, '_source', lambda: source)
     monkeypatch.setattr(retry.check_herg_order, 'inspect', lambda c: data)
     return current, folder, local, path
+
+
+def test_no_retry_while_molclr_inputs_are_unset(failed, monkeypatch):
+    current, _, folder, _ = failed
+    monkeypatch.setattr(views, 'HERG_EXPLICIT_HYDROGENS', None)
+    before = current.path.read_bytes()
+    token = retry.retry_herg(current.root)
+    with pytest.raises(ValueError, match='hydrogen handling'):
+        retry.retry_herg(current.root, token)
+    assert current.path.read_bytes() == before and folder.is_dir()
+
+
+def test_qm9_preview_and_recovery_keep_the_other_views_and_searches(tmp_path, monkeypatch):
+    from experiments.papers import check_qm9_selfies
+
+    root, shared = tmp_path.resolve() / 'new', tmp_path.resolve() / 'shared'
+    cache = root / 'cache'
+    old = shared / 'rep_cache' / 'qm9'
+    old.mkdir(parents=True)
+    smiles = ['C'] * 762 + ['N']
+    _shared._write_rep_identity_now(old, smiles)
+    np.save(old / 'ecfp4.npy', np.ones((len(smiles), 3)))
+    np.save(old / 'selformer.npy', np.zeros((len(smiles), 2)))
+    views.link_verified(cache, shared, retry.QM9_TASKS)
+    folder = cache / 'rep_cache' / 'qm9'
+    link = folder / 'selformer.npy'
+    assert not link.exists()
+    # Restore the earlier link for the failed-build fixture only.
+    link.symlink_to(old / link.name)
+    links = folder / '_linked_views.json'
+    links.write_text(json.dumps({**json.loads(links.read_bytes()),
+                                 link.name: views._source_record(old / link.name)}))
+    settings = ledger.default_settings(cache, shared)
+    settings['open_search_tasks'] = list(retry.QM9_TASKS)
+    for key in plan.SEARCHES:
+        ledger._search_reps(settings, key, create=True)
+    current = ledger.PapersLedger(root)
+    rows = {task: plan.build_row(task, settings=settings) for task in retry.QM9_TASKS}
+    (root / 'logs').mkdir(exist_ok=True)
+    for i, task in enumerate(retry.QM9_TASKS, 1):
+        path = runner.log_path(root, task, 'reps', 'reps')
+        path.write_text('ValueError: SELFormer SELFIES conversion failed at molecule index 762.\n')
+        step = current.stage_of(rows[task], 'reps')
+        step.update(status='done_with_failures', seconds=10)
+        step['units']['reps'].update(status='failed', attempts=i, job=f'arc:{i}', ended='today',
+                                     log=str(path), seconds=10, rc=1, error='SELFIES')
+    current.init(rows, settings, pointer=False)
+    before = current.path.read_bytes()
+    untouched = {p: p.read_bytes() for p in [*old.iterdir(), *folder.iterdir(), *(root / 'logs').iterdir(),
+                                           root / ledger.SETTINGS_NAME] if p != link}
+    monkeypatch.setattr(check_qm9_selfies, 'check', lambda root: (_shared._rep_identity(smiles), [762]))
+    monkeypatch.setattr(views, 'QM9_ORIGINAL_SMILES', None)
+    token = retry.retry_qm9(root)
+    with pytest.raises(ValueError, match='conversion has not been chosen'):
+        retry.retry_qm9(root, token)
+    monkeypatch.setattr(views, 'QM9_ORIGINAL_SMILES', True)
+    with pytest.raises(ValueError, match='reviewed preview'):
+        retry.retry_qm9(root, token)
+    token = retry.retry_qm9(root)
+    assert current.path.read_bytes() == before and link.is_symlink()
+    retry.retry_qm9(root, token)
+    current.load()
+    assert not link.is_symlink()
+    assert (cache / f'qm9_before_rebuild_{token}').samefile(old / link.name)
+    assert all(p.read_bytes() == contents for p, contents in untouched.items())
+    for i, task in enumerate(retry.QM9_TASKS, 1):
+        unit = current.stage_of(current.row(task), 'reps')['units']['reps']
+        assert unit['status'] == 'pending' and unit['attempts'] == i
+        assert unit['previous_failures'][0]['job'] == f'arc:{i}'
+        assert current.row(task)['stages'][1:] == json.loads(before)['rows'][task]['stages'][1:]
+    with pytest.raises(ValueError):
+        retry.retry_qm9(root, token)
 
 
 def test_review_and_retry_preserve_original_files_and_attempts(failed):

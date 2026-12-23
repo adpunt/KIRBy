@@ -166,7 +166,15 @@ def reaction_check_path(settings):
 
 
 def order_check_hold(settings, task):
-    """Only an explicit --record check can hold a first build or clear its hold."""
+    """Check unresolved view inputs before reserving a job or spending an attempt."""
+    from experiments.papers import representation_cache as views
+
+    folder = views.folder_name(task)
+    if folder in ('qm9', 'herg'):
+        try:
+            views.molecular_input(folder, 'selformer' if folder == 'qm9' else 'molclr')
+        except ValueError as exc:
+            return str(exc)
     try:
         order_check_path(settings, task).lstat()
     except FileNotFoundError:

@@ -11,6 +11,41 @@ from tempfile import NamedTemporaryFile
 COMPONENT_VIEWS = frozenset(('onehot_components', 'component_descriptors', 'ligand_descriptors'))
 ENTROPY_VIEW = 'esm2_entropy_top20'
 ENTROPY_INPUTS = '_esm2_entropy_inputs'
+# Open questions in PAPERS_LEDGER_QUESTIONS.md. Neither option is a default.
+QM9_ORIGINAL_SMILES = None
+HERG_EXPLICIT_HYDROGENS = None
+MOLECULAR_INPUTS = {('qm9', 'selformer'), ('herg', 'molclr')}
+
+
+def molecular_input(folder, name):
+    if (folder, name) == ('qm9', 'selformer'):
+        if type(QM9_ORIGINAL_SMILES) is not bool:
+            raise ValueError('QM9 SELFormer conversion has not been chosen')
+        return dict(original_smiles=QM9_ORIGINAL_SMILES, carbon_limit=4,
+                    nitrogen_limit=5 if QM9_ORIGINAL_SMILES else 3, verify_identity=True)
+    if (folder, name) == ('herg', 'molclr'):
+        if type(HERG_EXPLICIT_HYDROGENS) is not bool:
+            raise ValueError('hERG MolCLR hydrogen handling has not been chosen')
+        return dict(explicit_hydrogens=HERG_EXPLICIT_HYDROGENS, atom_index='atomic_number_minus_one')
+    return None
+
+
+def build_molecular_view(folder, name, smiles):
+    """Use only the approved conversion for the affected task and view."""
+    inputs = molecular_input(folder, name)
+    if (folder, name) == ('qm9', 'selformer'):
+        from experiments.papers import check_qm9_selfies
+        return check_qm9_selfies.build(smiles, original_smiles=inputs['original_smiles'])
+    if (folder, name) == ('herg', 'molclr'):
+        import numpy as np
+        from kirby.representations.molecular import create_molclr
+        values = create_molclr(smiles, explicit_hydrogens=inputs['explicit_hydrogens'])
+        if values.shape != (len(smiles), 512) or not np.isfinite(values).all():
+            raise ValueError('Incomplete hERG blocking MolCLR embeddings')
+        return values
+    raise ValueError(f'Unexpected molecular view {name} for {folder}')
+
+
 # An ordinary BERT fallback and the native encoder both return 768 features.
 # A sample order or a successful read cannot distinguish the two.
 DNABERT2_ENCODER = hashlib.sha256(
@@ -110,11 +145,14 @@ def private_build_record(path, temporary, values, identity, extra_inputs):
     from experiments.papers.search_inputs import digest
 
     _check_contents(path, values, identity['n_rows'])
-    return json.dumps(dict(
+    record = dict(
         folder=path.parent.name, view=path.name, order=[identity['n_rows'], identity['sha1']],
         file=list(_stamp(temporary)[1:4]), values_sha256=digest(values),
         inputs_sha256=PRIVATE_BUILDERS.get(path.stem, extra_inputs),
-    )).encode()
+    )
+    if (path.parent.name, path.stem) in MOLECULAR_INPUTS:
+        record['molecular_input'] = molecular_input(path.parent.name, path.stem)
+    return json.dumps(record).encode()
 
 
 def publish_private_record(path, record):
@@ -126,6 +164,8 @@ def _check_private(path, stamp, order, *, values=None, extra_inputs=None):
     """Claims check small records. Workers also hash the values already in memory."""
     marker = path.with_suffix('.build.json')
     if not marker.exists() and not marker.is_symlink():
+        if values is not None and (path.parent.name, path.stem) in MOLECULAR_INPUTS:
+            raise ValueError(f'Missing molecular input record at {marker}')
         # Header audits and link_verified also inspect historical shared folders.
         # Every private publish, including before these records, uses .build.lock.
         # A link replaced by a regular file may be the first private view here.
@@ -150,6 +190,10 @@ def _check_private(path, stamp, order, *, values=None, extra_inputs=None):
             or not re.fullmatch('[0-9a-f]{64}', record['values_sha256'])
             or 'inputs_sha256' not in record):
         raise ValueError(f'Changed private view or build record at {path}')
+    if (path.parent.name, path.stem) in MOLECULAR_INPUTS:
+        expected_input = molecular_input(path.parent.name, path.stem)
+        if json.dumps(record.get('molecular_input'), sort_keys=True) != json.dumps(expected_input, sort_keys=True):
+            raise ValueError(f'Missing or changed molecular inputs at {path}')
     signature = record['inputs_sha256']
     expected = PRIVATE_BUILDERS.get(path.stem, extra_inputs)
     if (values is not None or path.stem in PRIVATE_BUILDERS) and signature != expected:
@@ -194,6 +238,13 @@ def check_linked_array(path):
         check_view_inputs(path, None)
     if not path.is_symlink():
         return
+    if (path.parent.name, path.stem) in MOLECULAR_INPUTS:
+        raise ValueError(f'Use a private build with verified molecular inputs at {path}')
+    check_original_link(path)
+
+
+def check_original_link(path):
+    """Verify the original file before archiving a link, without accepting the view for fits."""
     record = path.parent / '_linked_views.json'
     if (record.is_symlink() or not record.is_file() or record.stat().st_size > 2 ** 20):
         raise ValueError(f'No original file record for linked view at {path}')
@@ -620,6 +671,7 @@ def link_verified(cache, shared, names):
             # scaling. The original order record omits reaction components
             # and mutation annotations. Build these views privately.
             if (file.stem == 'pdv' or file.stem in PRIVATE_BUILDERS or file.stem in COMPONENT_VIEWS
+                    or (task, file.stem) in MOLECULAR_INPUTS
                     or (domain == 'antibody' and file.stem in MUTATION_REPS)):
                 continue
             # Only molecules and antibodies have a second array keyed by the

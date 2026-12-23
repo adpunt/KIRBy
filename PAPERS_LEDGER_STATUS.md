@@ -76,6 +76,27 @@ The ARC membership and fold checks remain open.
 The preview left the failed build, settings and saved views unchanged.
 The hERG Ki and IC50 builds both passed their file checks.
 
+The [MolCLR atom indices](PAPERS_LEDGER_QUESTIONS.md#herg-blocking-molclr-inputs) would also have affected a new hERG blocking build.
+The ARC failure occurred before MolCLR ran.
+KIRBy previously passed carbon as hydrogen to the MolCLR encoder.
+The Papers conversion now uses MolCLR's atom indices and rejects unsupported atoms, chirality and bonds.
+The hydrogen choice remains open.
+
+The [ledger](tests/experiments/papers/resources.py) keeps these 4 builds closed while the respective choices remain open.
+Each choice applies independently.
+The [private view record](tests/experiments/papers/representation_cache.py) stores the actual conversion with the ordered inputs and feature values.
+The training loader rejects earlier links for QM9 SELFormer and hERG blocking MolCLR.
+The diagnostic commands can inspect the original links without approving reuse.
+
+The local checks used 3 test molecules per encoder.
+Both QM9 conversions produced 768 finite SELFormer features per molecule.
+Both hydrogen options produced 512 finite MolCLR features per molecule.
+These checks fitted no prediction models.
+The 62 focused tests passed.
+The change to `molecular.py` changes the [pretraining feature cache directory](tests/experiments/papers/pretraining_features.py#L42) on the next build.
+The earlier files remain intact.
+The pretraining search comparisons use the existing task views independently of this directory.
+
 The [read-only hERG check](tests/experiments/papers/check_herg_order.py) gave these local values.
 The input file, ordered molecules, activity labels and groups have separate checks.
 
@@ -117,8 +138,13 @@ The [QM9 check](tests/experiments/papers/check_qm9_selfies.py) compares both pro
 The hERG check reports the known SMILES mismatch after printing the membership and fold comparisons.
 The [hERG preview](tests/experiments/papers/retry_failed_views.py) checks the most recent failed build and the current FLuID inputs.
 Use `python3 -Bu tests/experiments/papers/retry_failed_views.py --run "$NEW_RUN" --dataset herg` to refresh the preview.
+Use the same preview with `--dataset qm9` for the 3 failed QM9 builds together.
+The previous hERG preview predates the MolCLR check.
+Each choice changes the preview, so review a new preview after the choice.
 The preview leaves all jobs and files alone.
-An approved retry keeps the original links together and leaves the shared arrays unchanged.
+An approved QM9 retry moves only the old SELFormer link aside.
+The next general job can rebuild the shared view once for all 3 properties.
+An approved hERG retry keeps the original links together and leaves the shared arrays unchanged.
 The next available CPU job builds hERG blocking views in the private December folder.
 The ledger keeps the failed attempt count and appends the next attempt to the same log.
 

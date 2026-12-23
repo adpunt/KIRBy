@@ -6,6 +6,7 @@ Adelaide answered questions 1 to 6.
 The main searches have all required choices for the 39 vector tasks.
 Adelaide also wants per-series models and vector models on transformed nucleotide sequences.
 The failed QM9 conversion comes first.
+The hydrogen choice for the hERG blocking MolCLR view comes next.
 The next Paper 2 question concerns a comparison on LogD, Caco-2 and hERG Ki.
 
 After the [ledger checks](PAPERS_LEDGER_STATUS.md#work-available-to-the-100-general-jobs), return to each open topic.
@@ -42,6 +43,29 @@ Both alternatives left the other 4,974 successful conversions unchanged.
 
 The effect on held-out RMSE and the time to rebuild SELFormer on ARC are unmeasured.
 The choice remains open.
+
+## hERG blocking MolCLR inputs
+
+This question affects the [MolCLR view for hERG blocking](tests/experiments/complexity/complexity_helpers.py#L163).
+No other current vector task requests MolCLR.
+The separate pretraining comparison has its own implementation.
+
+MolCLR assigns hydrogen index 0 and carbon index 5.
+KIRBy previously assigned carbon index 0.
+The earlier mapping disagreed with MolCLR on all 237,159 atoms across 7,772 local molecules.
+The [Papers conversion](src/kirby/representations/molecular.py) now uses atomic number minus one for both options.
+
+MolCLR's [prediction loader](https://github.com/yuyangw/MolCLR/blob/3d3bc1912be27b0c97435fd9134f4d4c73d4c5ab/dataset/dataset_test.py#L124-L159) adds hydrogens.
+KIRBy previously left hydrogens implicit.
+The two options change the graph for 7,768 of 7,772 local molecules.
+
+| Input to the MolCLR encoder | Additional hydrogen atoms | Total atoms |
+|---|---:|---:|
+| Explicit hydrogens | 200,149 atoms | 437,308 atoms |
+| Implicit hydrogens | 0 atoms | 237,159 atoms |
+
+The changes in held-out AUROC and ARC hours are unmeasured.
+Hydrogen handling remains open.
 
 ## 1. How should the worker average validation loss? Decided on 21 December
 
