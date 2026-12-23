@@ -67,6 +67,7 @@ def _herg_snapshot(current):
     settings = _settings(current)
     folder = Path(settings['cache_dir']) / 'rep_cache' / 'herg'
     failed = _failed(current, 'herg', f'The original sample order at {folder} differs from the current samples')
+    _unused(current, settings, 'herg')
     if folder.is_symlink() or not folder.is_dir():
         raise ValueError(f'Expected private view directory {folder}')
     records = {}
@@ -80,7 +81,7 @@ def _herg_snapshot(current):
                     or not expected.is_file()):
                 raise ValueError(f'Stop before moving any private arrays or unexpected files at {path}')
             views.check_original_link(path)
-        records[path.name] = views._stamp(path)
+        records[path.name] = views._source_record(path)
     if '_identity.json' not in records or '_linked_views.json' not in records or len(records) < 3:
         raise ValueError(f'Expected the original linked views at {folder}')
     return dict(root=str(current.root), settings=settings, failed=failed, records=records)
@@ -97,13 +98,13 @@ def _pending(current, task):
     step.update(status='pending', started=None, ended=None, seconds=None)
 
 
-def _qm9_unused(current, settings, task):
+def _unused(current, settings, task):
     """Reject files which could otherwise be discovered as finished after the retry."""
     from experiments.reduction_record import source_path
 
     def absent(path):
         if path.is_symlink() or path.exists():
-            raise ValueError(f'Check existing QM9 work at {path} before retrying')
+            raise ValueError(f'Check existing {task} work at {path} before retrying')
 
     absent(resources.order_check_path(settings, task))
     for name in ('cache_pretraining_searches', 'cache_full_check', 'cache_reduced_check'):
@@ -127,7 +128,7 @@ def _qm9_snapshot(current):
     failed = {task: _failed(current, task, 'SELFormer SELFIES conversion failed at molecule index 762.')
               for task in QM9_TASKS}
     for task in QM9_TASKS:
-        _qm9_unused(current, settings, task)
+        _unused(current, settings, task)
     cache = Path(settings['cache_dir'])
     folder = cache / 'rep_cache' / 'qm9'
     shared = Path(settings['shared_cache']) / 'rep_cache' / 'qm9'
@@ -224,7 +225,7 @@ def retry_herg(root, apply=None):
     cache = Path(snapshot['settings']['cache_dir'])
     source = check_herg_order._source()
     before = views._stamp(source)
-    inputs = check_herg_order.inspect(cache)
+    inputs = check_herg_order.inspect(cache, compare_folds=True)
     if inputs['current'] == inputs['saved'] or inputs['current']['n_rows'] != inputs['saved']['n_rows']:
         raise ValueError('The order now matches or the molecule count changed. Check the source first.')
     inputs = dict(inputs, explicit_hydrogens=views.HERG_EXPLICIT_HYDROGENS)

@@ -38,7 +38,10 @@ def failed(tmp_path, monkeypatch):
     source.write_bytes(b'source')
     data = dict(current=_shared._rep_identity(['CO', 'CC']), saved=_shared._rep_identity(['CC', 'CO']))
     monkeypatch.setattr(retry.check_herg_order, '_source', lambda: source)
-    monkeypatch.setattr(retry.check_herg_order, 'inspect', lambda c: data)
+    def inspect(c, *, compare_folds):
+        assert compare_folds
+        return dict(data, folds='original')
+    monkeypatch.setattr(retry.check_herg_order, 'inspect', inspect)
     return current, folder, local, path
 
 
@@ -50,6 +53,37 @@ def test_no_retry_while_molclr_inputs_are_unset(failed, monkeypatch):
     with pytest.raises(ValueError, match='hydrogen handling'):
         retry.retry_herg(current.root, token)
     assert current.path.read_bytes() == before and folder.is_dir()
+
+
+def test_herg_preview_moves_between_nodes_but_rejects_changed_folds(failed, monkeypatch):
+    current, _, folder, _ = failed
+    token = retry.retry_herg(current.root)
+    before = current.path.read_bytes()
+    stamp = views._stamp
+
+    def other_mount(path):
+        record = stamp(path)
+        return (record[0] + 1, *record[1:]) if record else None
+
+    monkeypatch.setattr(views, '_stamp', other_mount)
+    assert retry.retry_herg(current.root) == token
+    inspect = retry.check_herg_order.inspect
+    monkeypatch.setattr(retry.check_herg_order, 'inspect',
+                        lambda *a, **k: dict(inspect(*a, **k), folds='changed'))
+    with pytest.raises(ValueError, match='reviewed preview'):
+        retry.retry_herg(current.root, token)
+    assert current.path.read_bytes() == before and folder.is_dir()
+
+
+def test_herg_retry_preserves_unexpected_search_output(failed):
+    current, _, folder, _ = failed
+    token = retry.retry_herg(current.root)
+    before = current.path.read_bytes()
+    store = current.root / 'cache_full_check' / 'herg'
+    store.mkdir(parents=True)
+    with pytest.raises(ValueError, match='existing herg work'):
+        retry.retry_herg(current.root, token)
+    assert current.path.read_bytes() == before and folder.is_dir() and store.is_dir()
 
 
 @pytest.mark.parametrize('problem', ['none', 'changed link', 'stale cache', 'save', 'progress'])

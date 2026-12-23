@@ -281,6 +281,12 @@ The effect on held-out RMSE and ARC build time remain unmeasured.
 
 The hERG check reports the known SMILES mismatch after printing the membership and fold comparisons.
 The [hERG preview](tests/experiments/papers/retry_failed_views.py) checks the most recent failed build and the current FLuID inputs.
+The preview includes scaffold membership and the test molecules on all 5 folds.
+The same files can have different device numbers on different ARC nodes.
+Changing only the device number now leaves the preview unchanged.
+Different fold assignments invalidate the preview.
+The retry stops if the run already has hERG blocking search files or results.
+All 20 local retry and sample order checks passed on 23 December.
 Use `python3 -Bu tests/experiments/papers/retry_failed_views.py --run "$NEW_RUN" --dataset herg` to refresh the preview.
 The previous hERG preview predates the MolCLR check.
 Each choice changes the preview, so review a new preview after the choice.
