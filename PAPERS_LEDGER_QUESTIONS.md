@@ -3,9 +3,11 @@
 **23 December** · Adelaide asked for the ledger first, then every open question, one at a time.
 The numbers identify topics in these notes.
 Adelaide answered questions 1 to 6.
-The main searches have all required choices for the 39 vector tasks.
+The 39 vector tasks have their models.
+The 3 QM9 searches still need the scaffold split.
 Adelaide also wants per-series models and vector models on transformed nucleotide sequences.
-The choice of QM9 structures comes first.
+Adelaide chose QM9 structures with stereochemistry.
+The question about which scaffolds to keep together comes first.
 The hydrogen choice for the hERG blocking MolCLR view comes next.
 The next Paper 2 question concerns a comparison on LogD, Caco-2 and hERG Ki.
 
@@ -49,7 +51,60 @@ Both options restore `gdb_42130` and identify 4 more duplicates.
 The 4 additional duplicates are `gdb_29083`, `gdb_29136`, `gdb_115034` and `gdb_133443`.
 Neither option removes a molecule because conversion failed.
 ARC results, changes in held-out RMSE and rebuild hours remain unmeasured.
-The structure choice remains open.
+**23 December, Adelaide** · “sure keep stereochemistry”
+Use the original GDB bond orders and assign stereochemistry from the published QM9 coordinates.
+The same ordered structures supply all 14 views and the pretraining exclusion keys.
+
+All 21 previously failed records now convert.
+The existing first-occurrence rule keeps 20 of those records.
+The other record, `gdb_29136`, shares a full InChIKey with `gdb_29089`.
+The HOMO–LUMO gaps differ by 0.324 eV.
+Of the 8 repeated keys, 7 pairs have different canonical isomeric SMILES.
+The [Paper 2 outline](PAPER_2_OUTLINE.md#L292) identifies repeats by the full InChIKey.
+No rule for repeats changed.
+
+### How Garrett Morris and coauthors handled stereochemistry
+
+Adelaide asked for the papers and the associated code on 23 December.
+The papers address different uses of molecular structure.
+
+| Paper | What the code does |
+|---|---|
+| [Punt et al., NoiseInject manuscript, QM9](https://github.com/adpunt/qsar_qm_models/blob/43d69c5847a9e3f9d7f263f7f34f9002971f3eaf/noise_inject.tex#L206-L217) | The [QM9 code](https://github.com/adpunt/qsar_qm_models/blob/43d69c5847a9e3f9d7f263f7f34f9002971f3eaf/scripts/process_and_train.py#L1302-L1380) removes stereochemistry for PDV, ChemBERTa, MHG-GNN, Avalon and ECFP4. [Sort & Slice](https://github.com/adpunt/qsar_qm_models/blob/43d69c5847a9e3f9d7f263f7f34f9002971f3eaf/scripts/process_and_train.py#L1209-L1220) turns chirality off. [Scaffold assignment](https://github.com/adpunt/qsar_qm_models/blob/43d69c5847a9e3f9d7f263f7f34f9002971f3eaf/scripts/process_and_train.py#L665-L697) ignores chirality. The code keeps repeated molecules together. |
+| [Raja et al., quantum chemistry pretraining](https://openreview.net/pdf?id=ffSLXl666Q#page=3) | The study uses QM9 coordinates. The [later public training code](https://github.com/arunraja-hub/quadmetformer/blob/b5789c52a2701009005b98930fae24f8c136142f/pretraining/pretrain.py#L209-L245) loads QMugs. The QM9 SMILES conversion remains unverified. |
+| [Deng and Morris, MolReps](https://arxiv.org/abs/2611.20848) | On ChEBI-20-MM the [SELFIES conversion](https://github.com/kdeng03/MolReps/blob/ac3d30f0adfea8cdb87a4f19df988c9f2237d0a8/src/dataset/mol_reps.py#L15-L28) keeps assigned stereochemistry. The [evaluation](https://github.com/kdeng03/MolReps/blob/ac3d30f0adfea8cdb87a4f19df988c9f2237d0a8/src/utils.py#L139-L150) compares full InChIKeys. |
+| [Raja et al., MolRepBench](https://aclanthology.org/2026.emnlp-main.2621.pdf#page=4) | On ChEBI-20 the [SMILES comparison](https://github.com/arunraja-hub/molrepbench/blob/666cfb732e0b1cd226a6f9efe7ebd2d010100916/scripts/utils/representations.py#L121-L151) uses canonical ordering with stereochemistry on and off. |
+| [Money-Kyrle et al., ECFP pretraining](https://arxiv.org/html/2605.10722v2) | Missing chirality made some enantiomers appear identical in QMugs. The [loader](https://github.com/oxpig/topological-pretraining/blob/1f6694f694dac60a39f8bc0392d3dd6663ca5dd5/topological_pretraining/data/datasets/qmugs.py#L77-L102) retrieves SMILES from ChEMBL 27 before checking duplicate SMILES. [Tautomer handling](https://github.com/oxpig/topological-pretraining/blob/1f6694f694dac60a39f8bc0392d3dd6663ca5dd5/topological_pretraining/data/mol.py#L916-L934) preserves tetrahedral chirality. |
+| [Dablander et al., activity cliffs](https://doi.org/10.1186/s13321-023-00708-w) and [Sort & Slice](https://doi.org/10.1186/s13321-024-00932-y) | The [saved D2 fingerprint settings](https://github.com/MarkusFerdinandDablander/QSAR-activity-cliff-experiments/blob/3081a1a40e3f5105a60b6d8b41f1ce69f8a0f453/results/chembl_dopamine_d2/ecfp_rf/experimental_settings.txt#L15) and [Sort & Slice experiments](https://github.com/oxpig/ECFP-Sort-and-Slice/blob/ec080049710e3d3d8a6d74cc066081d9ec629d7e/substructure_pooling_experiments.ipynb) include chirality. |
+| [Buttenschoen et al., PoseBusters](https://doi.org/10.1039/D3SC04185A) | The [docking identity check](https://github.com/maabuu/posebusters/blob/5fa994f92ffe50a2bcdd2b9665057c8b70576834/posebusters/tools/inchi.py#L34-L63) checks valence and assigns stereochemistry from 3D coordinates before calculating InChI. |
+
+### Local QM9 checks prompted by the papers
+
+On the 21 failed molecules, canonical SMILES from the saved inputs still failed SELFIES for 15 molecules with either stereochemistry setting.
+Molecule index 762 still had 6 hydrogen atoms either way.
+The original GDB bonds and QM9 coordinates gave 5 hydrogen atoms at index 762.
+Both stereochemistry settings then passed all 21 conversions and identity checks.
+
+The [KIRBy scaffold code](tests/find_best_hybrid_molecular.py#L58-L85) retains stereochemistry in the scaffold SMILES when present.
+The comparison below kept the same 4,992 corrected molecules, with stereochemistry, and varied only the scaffold SMILES.
+The 531 molecules without rings stayed together under the current KIRBy rule in both checks.
+NoiseInject gives each distinct acyclic structure a separate group.
+The comparison used RDKit 2022.09.5 and scikit-learn 1.6.1 with the [5 outer regression folds](src/kirby/find_best_hybrid.py#L12694) and seed 42.
+
+| Stereochemistry in the scaffold grouping | Groups | Test molecules with the same scaffold in training after ignoring stereochemistry |
+|---|---:|---:|
+| Retained | 2,061 groups | 1,060 of 4,992 molecules |
+| Ignored | 1,629 groups | 0 of 4,992 molecules |
+
+Each molecule counts once on the fold where the molecule was held out.
+The overlap counts stereochemical variants of a scaffold.
+Each full InChIKey occurred once after deduplication.
+No prediction model was fitted. The effect on held-out RMSE is unmeasured.
+**Open for the QM9 folds** · Should all stereochemical versions of each scaffold stay together in the same fold?
+Both options keep stereochemistry in the molecular views.
+Keeping each scaffold together gave 0 test molecules with the same scaffold in training.
+The current split gave 1,060 such molecules.
+The 14 views can be built before the split is chosen.
 
 ### Earlier local checks against the saved SMILES
 

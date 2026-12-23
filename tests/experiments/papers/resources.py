@@ -161,6 +161,13 @@ def order_check_path(settings, task):
     return Path(settings['cache_dir']) / 'rep_cache' / f'.{task}.checking-order'
 
 
+def qm9_build_record(task):
+    """Older jobs see an unfinished order check and leave the corrected build alone."""
+    from experiments.papers.qm9_structures import SOURCE_SHA256
+
+    return f'{task} QM9 coordinate stereochemistry {SOURCE_SHA256}\n'.encode('ascii')
+
+
 def reaction_check_path(settings):
     return Path(settings['cache_dir']) / 'rep_cache' / '.checking-reactions'
 
@@ -176,12 +183,21 @@ def order_check_hold(settings, task):
         except ValueError as exc:
             return str(exc)
     try:
-        order_check_path(settings, task).lstat()
+        marker = order_check_path(settings, task)
+        status = marker.lstat()
     except FileNotFoundError:
         pass
     except OSError as exc:
         return f'Cannot read the sample order check for {task}. {exc}'
     else:
+        if folder == 'qm9':
+            expected = qm9_build_record(task)
+            try:
+                if (not marker.is_symlink() and marker.is_file() and status.st_nlink == 1
+                        and status.st_size == len(expected) and marker.read_bytes() == expected):
+                    return None
+            except OSError as exc:
+                return f'Cannot verify the QM9 order record for {task}. {exc}'
         return f'Sample order check unfinished or failed for {task}. Repeat the check with --record.'
 
     # Apply the same restriction before reserving a job and before claiming work.

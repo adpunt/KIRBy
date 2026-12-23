@@ -1,4 +1,4 @@
-"""Check QM9 SELFIES failures against the original molecules and saved SELFormer vectors."""
+"""Verify all corrected QM9 molecules before building views."""
 import argparse
 from pathlib import Path
 import sys
@@ -39,116 +39,76 @@ def ordinary(smiles):
     return encoded, failed
 
 
-def _check_originals(smiles, failed):
-    """A change in SELFIES constraints cannot repair the input to the other views."""
-    from rdkit import Chem
-
-    unreadable = [i for i, text in enumerate(smiles) if not Chem.MolFromSmiles(text)]
-    if unreadable:
-        print(f'RDKit rejected {len(unreadable)} original SMILES | '
-              f'{len(set(unreadable).intersection(failed))} also failed SELFIES | '
-              f'first molecule index {unreadable[0]}')
-    if unreadable or failed:
-        raise ValueError('Check the original QM9 structures with check_qm9_source.py. '
-                         'Rebuilding SELFormer alone cannot verify the other QM9 views.')
-
-
-def recover(smiles, failed, *, original_smiles):
-    """Compare the decoded molecule with the original before accepting a conversion."""
+def verified(smiles, keys=None):
+    """Reject any stereochemical or structural change before loading SELFormer."""
     import selfies as sf
 
-    if type(original_smiles) is not bool:
-        raise ValueError('Specify which QM9 conversion to check')
-    previous = sf.get_semantic_constraints()
-    if previous != sf.get_preset_constraints('default'):
-        raise ValueError('Expected the original SELFIES constraints before checking QM9')
-    limits = dict(previous)
-    limits['C+1'] = 4
-    if original_smiles:
-        limits['N'] = 5
-    result = {}
-    # SELFIES keeps the bond limits for the whole process. Only failed
-    # molecules are passed to the encoder while these limits are active.
-    try:
-        sf.set_semantic_constraints(limits)
-        for i in failed:
-            try:
-                identity = _identity(smiles[i])
-                try:
-                    code = sf.encoder(smiles[i], strict=True)
-                except sf.EncoderError:
-                    if original_smiles:
-                        raise
-                    code = sf.encoder(identity[0], strict=True)
-                if not code or _identity(sf.decoder(code)) != identity:
-                    raise ValueError('The decoded molecule differs from the original')
-                result[i] = code
-            except Exception as exc:
-                raise ValueError(f'Cannot verify QM9 molecule index {i}. {exc}') from exc
-    finally:
-        sf.set_semantic_constraints(previous)
-    return result
+    encoded, failed = ordinary(smiles)
+    if not encoded or failed:
+        raise ValueError(f'Incomplete QM9 SELFIES conversions. Failed molecule indices {failed}')
+    if keys is not None and len(keys) != len(smiles):
+        raise ValueError('Incomplete QM9 InChIKeys')
+    for i, (smile, code) in enumerate(zip(smiles, encoded)):
+        try:
+            original = _identity(smile)
+            if keys is not None and original[1] != keys[i]:
+                raise ValueError('The full InChIKey differs from the published structure')
+            if _identity(sf.decoder(code)) != original:
+                raise ValueError('The decoded molecule differs from the original')
+        except (ValueError, RuntimeError, sf.DecoderError) as exc:
+            raise ValueError(f'Cannot verify QM9 molecule index {i}. {exc}') from exc
+    return encoded
 
 
-def build(smiles, *, original_smiles):
-    """Keep every sample in its original position and check conversions before fitting."""
+def build(smiles):
+    """Never substitute a zero vector for an unconverted molecule."""
     import numpy as np
     from kirby.representations.molecular import _embed_selformer
+    from experiments.papers import qm9_structures
 
-    if type(original_smiles) is not bool:
-        raise ValueError('Choose the QM9 SELFIES conversion before rebuilding SELFormer')
-    encoded, failed = ordinary(smiles)
-    if failed:
-        recovered = recover(smiles, failed, original_smiles=original_smiles)
-        for i in failed:
-            encoded[i] = recovered[i]
-    if not encoded or any(not code for code in encoded):
-        raise ValueError('Incomplete QM9 SELFIES conversions')
-    print(f'QM9 | {len(encoded)} molecules | {len(failed)} verified alternative conversions', flush=True)
+    qm9_structures.check_retained(smiles)
+    encoded = verified(smiles)
+    print(f'QM9 | {len(encoded)} verified SELFIES conversions', flush=True)
     values = _embed_selformer(encoded, [], batch_size=32, device=None)
-    if values.shape != (len(encoded), 768) or not np.isfinite(values).all():
+    if (values.shape != (len(encoded), 768) or not np.isfinite(values).all()
+            or not values.any(axis=1).all()):
         raise ValueError('Incomplete QM9 SELFormer embeddings')
     return values
 
 
 def check(root):
+    """Compare the source with the installed PyG and RDKit before releasing any build."""
     import numpy as np
     import selfies as sf
     from rdkit import rdBase
     from experiments._shared import _rep_identity
-    from experiments.papers import ledger, pretraining_task_smiles, representation_cache as views
+    from experiments.papers import check_qm9_source, ledger, qm9_structures
+    from kirby.representations.molecular import deduplicate_by_inchikey
 
     cache = Path(ledger.read_settings(root)['cache_dir'])
-    folder = cache / 'rep_cache' / 'qm9'
-    path = folder / 'selformer.npy'
     with rdBase.BlockLogs():
-        smiles = pretraining_task_smiles.load('qm9', cache)
-        identity = _rep_identity(smiles)
-        views.build_order(folder, identity)
-        print(f'QM9 | {len(smiles)} molecules | ordered SMILES {identity["sha1"]}')
-        encoded, failed = ordinary(smiles)
-        print(f'SELFIES {sf.__version__} | {len(encoded)-len(failed)} accepted | {len(failed)} failed')
-        if failed:
-            print('Failed molecule indices |', ', '.join(map(str, failed)))
-        if path.is_file() or path.is_symlink():
-            if path.is_symlink():
-                # Inspect the original array only for the failure report. The
-                # training loader rejects this link, even when the order matches.
-                views.check_original_link(path)
-                before = views._stamp(path)
-                values = np.load(path, allow_pickle=False)
-                views.check_vector(path, values, len(smiles))
-                views.check_original_link(path)
-                if before != views._stamp(path):
-                    raise ValueError('Saved SELFormer file changed during the check')
-            else:
-                values = views.load_view(path, identity)
-            zeros = np.flatnonzero(~values.any(axis=1)).tolist()
-            coincide = len(set(zeros).intersection(failed))
-            print(f'Saved SELFormer | {len(zeros)} zero vectors | {coincide} at failed indices')
-        _check_originals(smiles, failed)
+        samples = check_qm9_source._sample(cache)
+        indices = np.arange(len(samples))
+        saved, old_keep = deduplicate_by_inchikey([d.smiles for d in samples], indices)
+        _, failed = ordinary(saved)
+        corrected = qm9_structures.corrected(samples)
+        _, records = qm9_structures.reference()
+        encoded = verified(corrected, [key for _, _, key in records])
+        smiles, keep = deduplicate_by_inchikey(corrected, indices)
+        order = qm9_structures.check_retained(smiles)
+        failed_ids = set(old_keep[failed])
+        restored = len(failed_ids.intersection(keep))
+        shared = [samples[i].name for i in sorted(failed_ids.difference(keep))]
+        print(f'RDKit {rdBase.rdkitVersion} | SELFIES {sf.__version__}')
+        print(f'QM9 | {len(encoded)} verified conversions | {len(smiles)} distinct molecules | '
+              f'{len(encoded)-len(smiles)} repeated InChIKeys | {restored} previously failed records retained')
+        if shared:
+            print('Corrected records sharing an earlier InChIKey |', ', '.join(shared))
+        result = dict(source=qm9_structures.SOURCE_SHA256, previous=_rep_identity(saved),
+                      current=order, failed=failed, restored=restored, shared=shared, rdkit=rdBase.rdkitVersion,
+                      selfies=sf.__version__)
     print('No settings, views or ledger entries changed.')
-    return identity, failed
+    return result
 
 
 def main(argv=None):

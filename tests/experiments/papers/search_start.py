@@ -45,8 +45,18 @@ def eligible(rows, *, new_run=False):
                   and not pending(task))
 
 
+def _qm9_folds(task):
+    # Keeping stereochemistry in molecular features does not specify which
+    # stereochemical variants of a scaffold must be tested together.
+    if task in ('qm9', 'qm9_mu', 'qm9_alpha'):
+        return 'the QM9 scaffold split'
+    return None
+
+
 def hold(settings, task, step):
     """The task list only affects the standard searches and comparisons."""
+    if step != 'reps' and not settings.get('worker_smoke') and _qm9_folds(task):
+        return f'{task} is waiting for the QM9 scaffold split'
     if (step not in STANDARD or settings.get('worker_smoke') or settings.get('paper3_smoke')
             or TASKS not in settings):
         return None
@@ -161,7 +171,7 @@ def _report(current, proposed):
         if row['kind'] != 'dataset':
             continue
         domain = plan.dataset_info(task)[0]
-        choice = plan.model_sweep.selection_hold(reader, task, proposed) or pending(task)
+        choice = plan.model_sweep.selection_hold(reader, task, proposed) or pending(task) or _qm9_folds(task)
         deferred = not choice and task not in proposed[TASKS]
         if choice:
             waiting[choice.removeprefix(f'{task} is waiting for ')].append(task)

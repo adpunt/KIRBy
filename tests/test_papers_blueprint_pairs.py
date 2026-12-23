@@ -85,6 +85,12 @@ def test_shared_model_coverage(monkeypatch, values, message):
         bp.check()
 
 
+@pytest.fixture(autouse=True)
+def synthetic_qm9(monkeypatch):
+    from experiments.papers import qm9_structures
+    monkeypatch.setattr(qm9_structures, 'ORDER', (31, 'a' * 40))
+
+
 def _run(root):
     cache = root / 'cache'
     entries = {}

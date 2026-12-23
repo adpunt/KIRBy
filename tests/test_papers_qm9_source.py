@@ -14,7 +14,7 @@ def _methane():
     # Coordinates deliberately name a hydrogen first, unlike Chem.AddHs.
     pos = [[1, 1, 1], [0, 0, 0], [-1, -1, 1], [-1, 1, -1], [1, -1, -1]]
     edges = [(1, j) for j in (0, 2, 3, 4)]
-    d = SimpleNamespace(name='gdb_1', z=np.array([1, 6, 1, 1, 1]),
+    d = SimpleNamespace(idx=0, name='gdb_1', z=np.array([1, 6, 1, 1, 1]),
                         pos=np.array(pos, dtype=float), y=np.array([[1., 2., 0., 0., 2.7211386]]),
                         edge_index=np.array(edges + [(j, i) for i, j in edges]).T)
     lines = ['5', 'gdb 1 0 0 0 1 2 0 0 0.1']
@@ -73,14 +73,66 @@ def test_archive_must_match_the_published_file(tmp_path):
         source._records(archive, [])
 
 
-def test_original_failures_cannot_release_a_single_view(capsys):
-    with pytest.raises(ValueError, match='original QM9 structures'):
-        source.conversion._check_originals(['C', 'not_a_molecule', 'O', 'bad'], [1])
-    report = capsys.readouterr().out
-    assert 'rejected 2 original SMILES' in report and '1 also failed SELFIES' in report
-    with pytest.raises(ValueError, match='original QM9 structures'):
-        source.conversion._check_originals(['C'], [0])
-    source.conversion._check_originals(['C'], [])
+def test_reference_retains_verified_stereochemistry_and_all_sampled_identifiers():
+    from experiments.papers import qm9_structures as ref
+
+    _, records = ref.reference()
+    assert len(records) == len({name for name, _, _ in records}) == 5000
+    unique = {}
+    for _, text, key in records:
+        unique.setdefault(key, text)
+    assert len(unique) == 4992 and set(unique) == ref.exclusion_keys()
+    ref.check_retained(list(unique.values()))
+    chosen = [(text, key) for name, text, key in records if name in ('gdb_20631', 'gdb_39761')]
+    assert len(chosen) == 2
+    assert source.conversion.verified(*zip(*chosen))
+
+
+@pytest.mark.parametrize('change', ['label', 'coordinate', 'edge', 'atom', 'order'])
+def test_corrected_loader_binds_the_same_sample_and_three_targets(change, monkeypatch):
+    from experiments.papers import qm9_structures as ref
+
+    d, _ = _methane()
+    d.smiles = 'unreadable'
+    target = ref.sample_digest([d])
+    monkeypatch.setattr(ref, 'reference', lambda: (target, [('gdb_1', 'C', 'key')]))
+    assert ref.corrected([d]) == ['C']
+    if change == 'label':
+        d.y[0, 1] += 1
+    elif change == 'coordinate':
+        d.pos[2, 0] += 1
+    elif change == 'atom':
+        d.z[1] += 1
+    elif change == 'edge':
+        d.edge_index[0, 0] += 1
+    else:
+        d.name = 'gdb_2'
+    with pytest.raises(ValueError, match='differ'):
+        ref.corrected([d])
+
+
+@pytest.mark.parametrize('task,column', [('qm9', 4), ('qm9_mu', 0), ('qm9_alpha', 1)])
+def test_papers_uses_corrected_structures_before_deduplication(task, column, monkeypatch):
+    from experiments import _shared
+    from experiments.papers import qm9_structures as ref
+    import find_best_hybrid_molecular as loader
+    from kirby.datasets import qm9
+
+    samples = [object(), object(), object()]
+    texts = ['C[C@H](O)F', 'C[C@@H](O)F', 'C[C@H](O)F']
+    expected = texts[:2]
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', 'check')
+    monkeypatch.setattr(loader, '_LAST_REPLICATE_GROUPS', [0, 0, 1])
+    monkeypatch.setattr(ref, 'ORDER', (2, _shared._rep_identity(expected)['sha1']))
+    monkeypatch.setattr(ref, 'corrected', lambda records: texts if records is samples else None)
+
+    def load(n_samples, property_idx, random_seed):
+        assert (n_samples, property_idx, random_seed) == (5000, column, 42)
+        return dict(data_list=samples, property_name=task, smiles=['C'] * 3, labels=[1., 3., 5.])
+
+    monkeypatch.setattr(qm9, 'load_qm9_with_3d', load)
+    actual, labels, kind = loader.load_dataset(task)
+    assert kind == 'regression' and actual == expected and labels.tolist() == [1., 3.]
 
 
 def test_source_report_leaves_the_run_unchanged(tmp_path, monkeypatch, capsys):

@@ -5,6 +5,7 @@ Read only the sampled records. No extraction, downloads, settings changes or vie
 """
 import argparse
 from contextlib import redirect_stdout
+import gzip
 import hashlib
 import io
 import os
@@ -153,6 +154,42 @@ def _composition(mol):
     return sorted(atom.GetAtomicNum() for atom in Chem.AddHs(mol).GetAtoms())
 
 
+def export_reference(cache, archive, destination):
+    """Reproduce the Papers input file from the published sample, without fitting."""
+    from experiments._shared import _rep_identity
+    from experiments.papers import qm9_structures
+    from kirby.representations.molecular import deduplicate_by_inchikey
+
+    if sf.get_semantic_constraints() != sf.get_preset_constraints('default'):
+        raise ValueError('Use the original SELFIES constraints')
+    samples = _sample(cache)
+    records = _records(archive, samples)
+    lines = [qm9_structures.sample_digest(samples)]
+    texts, unique = [], {}
+    for d in samples:
+        try:
+            mol = _source(d, records[d.name])
+            text, _ = _verified_text(mol)
+            if _composition(Chem.MolFromSmiles(text)) != sorted(d.z.tolist()):
+                raise ValueError('Atom counts differ from the published record')
+            key = conversion._identity(text)[1]
+            lines.append(f'{d.name}\t{text}\t{key}')
+            texts.append(text)
+            unique.setdefault(key, text)
+        except (ValueError, RuntimeError, IndexError) as exc:
+            raise ValueError(f'Check {d.name}. {exc}') from exc
+    retained, _ = deduplicate_by_inchikey(texts, np.arange(len(texts)))
+    if retained != list(unique.values()):
+        raise ValueError('QM9 InChIKeys and the loader disagree on duplicates')
+    raw = ('\n'.join(lines) + '\n').encode('ascii')
+    with destination.open('xb') as out:
+        out.write(gzip.compress(raw, mtime=0))
+    print(f'{len(texts)} checked structures | {len(retained)} distinct molecules')
+    print(f'RDKit {rdBase.rdkitVersion} | SELFIES {sf.__version__}')
+    print('Source SHA256 |', hashlib.sha256(raw).hexdigest())
+    print('Ordered SMILES |', _rep_identity(retained))
+
+
 def check(root, archive):
     from experiments._shared import _rep_identity
     from experiments.papers import ledger, representation_cache as views
@@ -164,7 +201,14 @@ def check(root, archive):
     samples = _sample(cache)
     indices = np.arange(len(samples))
     saved, retained = deduplicate_by_inchikey([d.smiles for d in samples], indices)
-    views.build_order(cache / 'rep_cache' / 'qm9', _rep_identity(saved))
+    # This diagnostic compares the original PyG SMILES, including a previous
+    # build that is deliberately ineligible for the corrected Papers loader.
+    from experiments.papers import qm9_structures
+    folder = cache / 'rep_cache' / 'qm9'
+    if (folder / '_identity.json').exists():
+        old = _rep_identity(saved)
+        if views._stored_order(folder) not in ((old['n_rows'], old['sha1']), qm9_structures.ORDER):
+            raise ValueError('The QM9 sample order differs from the original and corrected samples')
     unreadable = mismatched = 0
     for i, text in zip(retained, saved):
         mol = Chem.MolFromSmiles(text)
@@ -211,12 +255,20 @@ def check(root, archive):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--run', type=Path, required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument('--run', type=Path)
+    source.add_argument('--export-reference', type=Path, help='Write a new reference file from --cache')
+    parser.add_argument('--cache', type=Path)
     parser.add_argument('--archive', type=Path, required=True)
     args = parser.parse_args()
     try:
         with rdBase.BlockLogs():
-            check(args.run, args.archive)
+            if args.export_reference:
+                if not args.cache:
+                    parser.error('Supply the saved QM9 cache with --cache')
+                export_reference(args.cache, args.archive, args.export_reference)
+            else:
+                check(args.run, args.archive)
     except (OSError, ValueError, RuntimeError, KeyError, ImportError, tarfile.TarError) as exc:
         sys.exit(str(exc))
 

@@ -52,7 +52,8 @@ def test_no_retry_while_molclr_inputs_are_unset(failed, monkeypatch):
     assert current.path.read_bytes() == before and folder.is_dir()
 
 
-def test_qm9_preview_and_recovery_keep_the_other_views_and_searches(tmp_path, monkeypatch):
+@pytest.mark.parametrize('problem', ['none', 'changed link', 'stale cache', 'save', 'progress'])
+def test_qm9_preview_and_recovery_preserve_all_views_and_searches(tmp_path, monkeypatch, problem):
     from experiments.papers import check_qm9_selfies
 
     root, shared = tmp_path.resolve() / 'new', tmp_path.resolve() / 'shared'
@@ -67,11 +68,20 @@ def test_qm9_preview_and_recovery_keep_the_other_views_and_searches(tmp_path, mo
     folder = cache / 'rep_cache' / 'qm9'
     link = folder / 'selformer.npy'
     assert not link.exists()
-    # Restore the earlier link for the failed-build fixture only.
-    link.symlink_to(old / link.name)
+    assert not folder.exists()
+    # Reproduce the December links plus a verified private view from an earlier attempt.
+    folder.mkdir()
+    (folder / '_identity.json').write_bytes((old / '_identity.json').read_bytes())
+    for path in old.glob('*.npy'):
+        (folder / path.name).symlink_to(path)
     links = folder / '_linked_views.json'
-    links.write_text(json.dumps({**json.loads(links.read_bytes()),
-                                 link.name: views._source_record(old / link.name)}))
+    links.write_text(json.dumps({p.name: views._source_record(p) for p in old.glob('*.npy')}))
+    (folder / '.build.lock').touch()
+    values = np.ones((len(smiles), 3))
+    private = folder / 'avalon.npy'
+    np.save(private, values)
+    views.publish_private_record(private, views.private_build_record(
+        private, private, values, _shared._rep_identity(smiles), None))
     settings = ledger.default_settings(cache, shared)
     settings['open_search_tasks'] = list(retry.QM9_TASKS)
     for key in plan.SEARCHES:
@@ -88,24 +98,45 @@ def test_qm9_preview_and_recovery_keep_the_other_views_and_searches(tmp_path, mo
                                      log=str(path), seconds=10, rc=1, error='SELFIES')
     current.init(rows, settings, pointer=False)
     before = current.path.read_bytes()
-    untouched = {p: p.read_bytes() for p in [*old.iterdir(), *folder.iterdir(), *(root / 'logs').iterdir(),
-                                           root / ledger.SETTINGS_NAME] if p != link}
-    monkeypatch.setattr(check_qm9_selfies, 'check', lambda root: (_shared._rep_identity(smiles), [762]))
-    monkeypatch.setattr(views, 'QM9_ORIGINAL_SMILES', None)
-    token = retry.retry_qm9(root)
-    with pytest.raises(ValueError, match='conversion has not been chosen'):
-        retry.retry_qm9(root, token)
-    monkeypatch.setattr(views, 'QM9_ORIGINAL_SMILES', True)
-    with pytest.raises(ValueError, match='reviewed preview'):
-        retry.retry_qm9(root, token)
+    untouched = {p: p.read_bytes() for p in [*old.iterdir(), *(root / 'logs').iterdir(),
+                                             root / ledger.SETTINGS_NAME]}
+    original = {p.name: p.read_bytes() for p in folder.iterdir()}
+    source = retry.qm9_structures
+    inputs = dict(previous=_shared._rep_identity(smiles), failed=[762],
+                  current=dict(n_rows=source.ORDER[0], sha1=source.ORDER[1]), source=source.SOURCE_SHA256)
+    monkeypatch.setattr(check_qm9_selfies, 'check', lambda root: inputs)
     token = retry.retry_qm9(root)
     assert current.path.read_bytes() == before and link.is_symlink()
+    if problem != 'none':
+        if problem == 'save':
+            monkeypatch.setattr(ledger.PapersLedger, 'save', lambda self: (_ for _ in ()).throw(OSError()))
+        elif problem == 'changed link':
+            link.unlink()
+            link.symlink_to(old / 'ecfp4.npy')
+        elif problem == 'stale cache':
+            (root / 'cache_pretraining_searches' / 'qm9').mkdir(parents=True)
+        elif problem == 'progress':
+            current.load()
+            current.stage_of(current.row('qm9'), 'search_pruned')['units']['search_f0']['attempts'] = 1
+            current.save()
+            before = current.path.read_bytes()
+        with pytest.raises((ValueError, OSError)):
+            retry.retry_qm9(root, token)
+        assert current.path.read_bytes() == before and private.exists() and link.is_symlink()
+        assert not list(folder.parent.glob('.*.checking-order'))
+        return
+    with pytest.raises(ValueError, match='reviewed preview'):
+        retry.retry_qm9(root, token + 'x')
     retry.retry_qm9(root, token)
     current.load()
-    assert not link.is_symlink()
-    assert (cache / f'qm9_before_rebuild_{token}').samefile(old / link.name)
+    assert not folder.exists()
+    archive = cache / f'qm9_before_rebuild_{token}'
+    assert (archive / link.name).samefile(old / link.name)
+    assert {p.name: p.read_bytes() for p in archive.iterdir()} == original
     assert all(p.read_bytes() == contents for p, contents in untouched.items())
     for i, task in enumerate(retry.QM9_TASKS, 1):
+        assert retry.resources.order_check_hold(settings, task) is None
+        assert retry.resources.order_check_path(settings, task).is_file()
         unit = current.stage_of(current.row(task), 'reps')['units']['reps']
         assert unit['status'] == 'pending' and unit['attempts'] == i
         assert unit['previous_failures'][0]['job'] == f'arc:{i}'

@@ -11,6 +11,12 @@ from experiments.papers import plan, pretraining, pretraining_inputs as inp
 from scripts.build_pretraining_molecule_list import read_source
 
 
+@pytest.fixture(autouse=True)
+def synthetic_qm9_keys(monkeypatch):
+    from experiments.papers import qm9_structures
+    monkeypatch.setattr(qm9_structures, 'exclusion_keys', lambda: frozenset({'excluded'}))
+
+
 def synthetic_exclusions(keys):
     keys.write_text('excluded\n')
     tasks = {}
@@ -108,7 +114,9 @@ def pt(tmp_path, monkeypatch):
     return settings
 
 
-def test_exclusions_check_all_tasks_and_union(tmp_path):
+def test_exclusions_check_all_tasks_and_union(tmp_path, monkeypatch):
+    from experiments.papers import qm9_structures
+    monkeypatch.setattr(qm9_structures, 'exclusion_keys', lambda: frozenset({'qm9'}))
     tasks = {}
     for name in plan.PRETRAINING_DATASETS:
         tasks[name] = dict(unique_inchikeys=1, smiles_rdkit_could_not_read=0,
@@ -119,6 +127,10 @@ def test_exclusions_check_all_tasks_and_union(tmp_path):
     record = tmp_path / 'eleven_datasets.record.json'
     record.write_text(json.dumps(dict(datasets=tasks, unique_inchikeys_across_all=len(tasks))))
     assert inp.exclusions(path) == set(tasks)
+    with monkeypatch.context() as other:
+        other.setattr(qm9_structures, 'exclusion_keys', lambda: frozenset({'earlier'}))
+        with pytest.raises(ValueError, match='corrected structures'):
+            inp.exclusions(path)
     path.write_text('wrong')
     with pytest.raises(ValueError):
         inp.exclusions(path)
@@ -173,7 +185,7 @@ def test_missing_task_exclusion_stops_before_training(pt, tmp_path):
         ['logd', '--fold', '0', '--objective', 'hidden_features', '--output', 'unused',
          *inp.arguments(pt, 'hidden_features')])
     (tmp_path / 'qm9.inchikeys.txt').write_text('different\n')
-    with pytest.raises(ValueError, match='eleven prediction tasks'):
+    with pytest.raises(ValueError, match='QM9 exclusion list differs'):
         pretraining.load_inputs(args)
 
 

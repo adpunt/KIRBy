@@ -65,6 +65,9 @@ def write_views(settings, task):
     folder.mkdir(parents=True, exist_ok=True)
     names = cache.required_views(task)
     identity = dict(n_rows=2, sha1='a' * 40)
+    if folder.name == 'qm9':
+        from experiments.papers.qm9_structures import ORDER
+        identity = dict(n_rows=ORDER[0], sha1=ORDER[1])
     if cache.ENTROPY_VIEW in names:
         from experiments import _shared
         heavy, light = ['AC', 'CA'], ['DE', 'ED']
@@ -77,7 +80,7 @@ def write_views(settings, task):
             continue
         path = folder / f'{name}.npy'
         if not path.exists():
-            np.save(path, np.ones((2, 1)))
+            np.save(path, np.ones((identity['n_rows'], 1)))
     for search in plan.SEARCHES:
         ledger._search_reps(settings, search, create=True)
     return folder

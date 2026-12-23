@@ -2,7 +2,9 @@
 
 [Numbered questions and decisions](PAPERS_LEDGER_QUESTIONS.md)
 
-**Next on ARC** · Keep the 3 QM9 builds and hERG blocking closed pending the [input choices](PAPERS_LEDGER_QUESTIONS.md#qm9-selfies-conversion).
+**Next on ARC** · Check the [QM9 retry preview](#commands-for-the-failed-builds) on an allocated CPU.
+The preview leaves the failed attempts and files unchanged.
+Keep hERG blocking closed pending the [MolCLR hydrogen choice](PAPERS_LEDGER_QUESTIONS.md#herg-blocking-molclr-inputs).
 Verify a standard pruned fold before opening the main searches.
 Keep the November run, settings, claims, pointer and caches unchanged.
 The new run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`.
@@ -70,8 +72,29 @@ No molecule was removed.
 See the [two source comparisons](PAPERS_LEDGER_QUESTIONS.md#which-structures-should-supply-the-qm9-views).
 Both passed locally for all 5,000 sampled molecules without changing SELFIES limits.
 The original and decoded structures agreed on canonical isomeric SMILES and InChIKey.
-Each option gives 4,992 distinct InChIKeys under the existing duplicate rule.
-Changing the ordered molecules affects all 14 views, scaffold assignments and the pretraining exclusion list.
+Adelaide chose “sure keep stereochemistry”.
+The [sampled QM9 structures](tests/experiments/papers/qm9_structures.py) use GDB bond orders and stereochemistry from the published coordinates.
+The checked reference contains 5,000 original identifiers, molecular structures and full InChIKeys.
+The loader checks the identifiers, atoms, connectivity, positions and 3 labels before using the structures.
+The reference SHA256 before compression is `653ea3167047e2cc21214e3b9d750e3789e6192cefaa2e3b7d3d5fff36ca996c`.
+The [reference builder](tests/experiments/papers/check_qm9_source.py) uses RDKit 2022.09.5 and SELFIES 2.1.1 on the Mac.
+
+The local loaders returned the same 4,992 distinct InChIKeys in the same order for each property.
+The 3 searches stay separate.
+The full sample passed all 5,000 conversions with the original SELFIES limits.
+The SELFormer tokenizer recognized every token. The longest input used 89 of 512 tokens.
+All 21 previously failed records converted.
+The existing duplicate rule keeps 20 of those records.
+See [the record with an earlier matching key](PAPERS_LEDGER_QUESTIONS.md#which-structures-should-supply-the-qm9-views).
+
+The corrected local sample adds 1,084 keys and removes 1,087 keys from the earlier QM9 exclusion list.
+With the other 10 local lists unchanged, the combined count changes from 35,737 to 35,734 distinct keys.
+The [exclusion builder](scripts/build_pretraining_exclusion_list.py) uses the corrected structures.
+Both pretraining molecule lists need the new exclusions before training.
+The [input check](tests/experiments/papers/pretraining_inputs.py) compares the exact keys when building lists, training and reading results.
+The earlier files remain unchanged.
+The 10 other pretraining search comparisons can continue.
+The [QM9 split](PAPERS_LEDGER_QUESTIONS.md#local-qm9-checks-prompted-by-the-papers) affects the searches separately from the views.
 The earlier view files, scores and pretraining exclusions cannot establish agreement with the corrected sample.
 
 The [hERG blocking preview](tests/experiments/papers/retry_failed_views.py) on ARC matched the local FLuID file, ordered InChIKeys and activity labels.
@@ -96,14 +119,14 @@ KIRBy previously passed carbon as hydrogen to the MolCLR encoder.
 The Papers conversion now uses MolCLR's atom indices and rejects unsupported atoms, chirality and bonds.
 The hydrogen choice remains open.
 
-The [ledger](tests/experiments/papers/resources.py) keeps these 4 builds closed while the respective choices remain open.
-Each choice applies independently.
+The [ledger](tests/experiments/papers/resources.py) holds hERG blocking independently.
+The 3 QM9 failures need the retry preview before the next attempt.
 The [private view record](tests/experiments/papers/representation_cache.py) stores the actual conversion with the ordered inputs and feature values.
-The training loader rejects earlier links for QM9 SELFormer and hERG blocking MolCLR.
+The training loader rejects the earlier sample order for all 14 QM9 views and earlier links for hERG blocking MolCLR.
 The diagnostic commands can inspect the original links without approving reuse.
 
 The local checks used 3 test molecules per encoder.
-Both QM9 conversions produced 768 finite SELFormer features per molecule.
+The earlier QM9 conversions produced 768 finite SELFormer features per test molecule before the source mismatch was found.
 Both hydrogen options produced 512 finite MolCLR features per molecule.
 These checks fitted no prediction models.
 The 62 focused tests passed.
@@ -148,23 +171,23 @@ cd /data/stat-ecr/scat9264/KIRBy
 export KIRBY_SKIP_INSTALLS=1
 source ./setup.sh
 export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
-python3 -Bu tests/experiments/papers/check_qm9_selfies.py --run "$NEW_RUN"
-python3 -Bu tests/experiments/papers/check_herg_order.py --run "$NEW_RUN"
+python3 -Bu tests/experiments/papers/retry_failed_views.py --run "$NEW_RUN" --dataset qm9
 ```
 
-The [QM9 check](tests/experiments/papers/check_qm9_selfies.py) reports unreadable original SMILES separately from SELFIES failures.
-The check stops the earlier SELFormer-only retry.
-The [source check](tests/experiments/papers/check_qm9_source.py) reads the published [QM9 archive](https://doi.org/10.6084/m9.figshare.978904_D12) without extracting files.
-Use the existing path to `dsgdb9nsd.xyz.tar.bz2` as `QM9_ARCHIVE` on an allocated CPU.
-
-```bash
-python3 -Bu tests/experiments/papers/check_qm9_source.py --run "${NEW_RUN:?}" --archive "${QM9_ARCHIVE:?}"
-```
-
-The archive has 86,144,227 bytes and SHA256 `3a63848ac80691bdb8d41834b575afad345b9300d7a2db0c38adb7f6eaa8360c`.
+The [preview](tests/experiments/papers/retry_failed_views.py) checks all 3 failed logs, the original links and any private builds.
+ARC should report 5,000 verified conversions, 4,992 distinct InChIKeys and 8 repeated keys.
+Check the previously failed records and the preview identifier before applying a retry.
+ARC needs the saved PyG inputs and the reference from Git.
+The archive is only needed to regenerate the reference.
+The published [QM9 archive](https://doi.org/10.6084/m9.figshare.978904_D12) has 86,144,227 bytes and SHA256 `3a63848ac80691bdb8d41834b575afad345b9300d7a2db0c38adb7f6eaa8360c`.
 The local copy is `/Volumes/seagate/papers_ledger_20261216/dsgdb9nsd.xyz.tar.bz2`.
-No ARC copy is confirmed.
-The local comparison and 28 focused tests passed.
+Use `check_qm9_source.py --cache PATH --archive ARCHIVE --export-reference NEW_FILE` to reproduce the compressed reference.
+
+The retry preserves the original December QM9 folder under `cache/qm9_before_rebuild_<preview identifier>`.
+The next eligible general job builds private views for the 3 prediction tasks.
+The ledger retains the attempts, failures and logs.
+An older job sees the order check and leaves the new build to a job with the corrected loader.
+The effect on held-out RMSE and ARC build time remain unmeasured.
 
 The hERG check reports the known SMILES mismatch after printing the membership and fold comparisons.
 The [hERG preview](tests/experiments/papers/retry_failed_views.py) checks the most recent failed build and the current FLuID inputs.
@@ -172,8 +195,6 @@ Use `python3 -Bu tests/experiments/papers/retry_failed_views.py --run "$NEW_RUN"
 The previous hERG preview predates the MolCLR check.
 Each choice changes the preview, so review a new preview after the choice.
 The preview leaves all jobs and files alone.
-Keep all 3 QM9 tasks closed until the SMILES agree with the structures used to calculate the labels.
-The original retry covered only SELFormer and cannot correct other views built from the same SMILES.
 An approved hERG retry keeps the original links together and leaves the shared arrays unchanged.
 The next available CPU job builds hERG blocking views in the private December folder.
 The ledger keeps the failed attempt count and appends the next attempt to the same log.

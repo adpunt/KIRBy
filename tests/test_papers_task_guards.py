@@ -269,8 +269,10 @@ def test_command_error_records_one_attempt_and_releases_claim(run, monkeypatch):
     assert run.row(job[0])['claim'] is None
 
 
-def test_shared_representation_cache_excludes_unfinished_arrays(run):
+def test_shared_representation_cache_excludes_unfinished_arrays(run, monkeypatch):
     import numpy as np
+    from experiments.papers import qm9_structures
+    monkeypatch.setattr(qm9_structures, 'ORDER', (2, 'a' * 40))
     root = run.root.parent / 'isolated'
     shared = run.root.parent / 'shared'
     directory = shared / 'rep_cache/qm9'

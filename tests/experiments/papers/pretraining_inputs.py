@@ -77,6 +77,11 @@ def exclusions(path):
                 or counts['smiles_rdkit_could_not_read'] != 0
                 or counts['inchikeys'] != counts['molecules_loaded']):
             raise ValueError(f'Incomplete exclusion keys for {task}')
+        if task == 'qm9':
+            from experiments.papers.qm9_structures import exclusion_keys
+            if keys != exclusion_keys():
+                raise ValueError('QM9 exclusion list differs from the corrected structures. '
+                                 'Rebuild the exclusions and both pretraining lists.')
         union.update(keys)
     if (set(path.read_text().splitlines()) != union
             or record['unique_inchikeys_across_all'] != len(union)):
@@ -214,6 +219,8 @@ def validate_result(d, pt, dataset, objective, fold, n_folds, *, result_path=Non
             raise ValueError('Unknown pretraining prediction task or fold')
         path = molecule_path(pt, objective)
         record = manifest(path, objective)
+        if len(exclusions(record['exclusion_list'])) != record['inchikeys_in_exclusion_list']:
+            raise ValueError('Pretraining exclusion count differs from the current prediction tasks')
         task = require(dataset)
         opts = options(pt, objective)
         source = plan.blueprint_search({'pretraining': pt})

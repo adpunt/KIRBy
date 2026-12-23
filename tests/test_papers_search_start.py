@@ -59,18 +59,23 @@ def test_fresh_plan_preview_is_read_only_and_retains_every_task(tmp_path, capsys
     out = capsys.readouterr().out
     assert 'reduced-search verification | pruned' in out
     assert current.settings()['experiments_search'] is None
-    assert '39 prediction tasks with the required choices' in out
+    assert '36 prediction tasks with the required choices' in out
+    assert 'QM9 scaffold split | 3 prediction tasks' in out
     assert 'graph kernel feature selection' not in out
     assert 'ESM-2 position selection' not in out
     assert 'reaction component categories' not in out
-    assert 'waiting for settings' not in out
-    assert '195 units | 195 waiting for views' in out
-    assert '400 units | 400 waiting for views' in out
+    assert '15 waiting for settings' in out and '180 waiting for views' in out
+    assert '30 waiting for settings' in out and '370 waiting for views' in out
     assert before == (path.read_bytes(), current.path.read_bytes(), set(current.root.iterdir()))
     assert not any(current.settings()['open'].values())
     for task in plan.PAPER2_DATASETS:
         row = current.row(task)
-        assert current.runnable_units(row, current.stage_of(row, 'reps')) == ['reps']
+        step = current.stage_of(row, 'reps')
+        if task == 'herg':
+            assert 'hydrogen' in current.hold_reason(row, step)
+            assert not current.runnable_units(row, step)
+        else:
+            assert current.runnable_units(row, step) == ['reps']
 
 
 def test_pruned_domain_preview_and_release_preserve_other_work(tmp_path, capsys):
@@ -81,7 +86,8 @@ def test_pruned_domain_preview_and_release_preserve_other_work(tmp_path, capsys)
             '--domains', 'molecular', 'antibody']
     search_start.main(args)
     text = capsys.readouterr().out
-    assert 'molecular | 70 pruned folds | 70 waiting for views' in text
+    assert 'molecular | 70 pruned folds' in text and '55 waiting for views' in text
+    assert '15 waiting for settings' in text
     assert 'antibody | 85 pruned folds | 85 waiting for views' in text
     assert '40 waiting for a separate search preview' in text
     assert before == (path.read_bytes(), current.path.read_bytes())
@@ -93,7 +99,12 @@ def test_pruned_domain_preview_and_release_preserve_other_work(tmp_path, capsys)
     assert current.path.read_bytes() == before[1]
     for task in plan.PAPER2_DATASETS:
         row = current.row(task)
-        assert current.runnable_units(row, current.stage_of(row, 'reps')) == ['reps']
+        step = current.stage_of(row, 'reps')
+        if task == 'herg':
+            assert 'hydrogen' in current.hold_reason(row, step)
+            assert not current.runnable_units(row, step)
+        else:
+            assert current.runnable_units(row, step) == ['reps']
     _done(current, ('logd', 'humanness_therapeutic', 'nt_promoter_tata'))
 
     def searches(task):
@@ -348,3 +359,14 @@ def test_tata_extension_keeps_existing_work_and_changes_only_the_requested_model
     search_start.start(current.root, ('search_pruned',), apply=True)
     assert current.settings()[search_start.TASKS] == [task]
     assert not current.settings()['open']['full_check']
+
+
+def test_qm9_fold_choice_affects_searches_but_never_the_shared_build(tmp_path):
+    current = _make(tmp_path, ('qm9', 'qm9_mu', 'qm9_alpha', 'logd'))
+    settings = current.settings()
+    for task in ('qm9', 'qm9_mu', 'qm9_alpha'):
+        assert search_start.hold(settings, task, 'reps') is None
+        for step in ['search_pruned', 'full_check', 'paper2', 'paper3']:
+            assert 'scaffold split' in search_start.hold(settings, task, step)
+    assert 'scaffold split' in search_start.hold(settings, 'qm9', 'pretraining_searches')
+    assert search_start.hold(settings, 'logd', 'pretraining_searches') is None

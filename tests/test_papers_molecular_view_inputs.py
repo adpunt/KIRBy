@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from experiments import _shared
-from experiments.papers import check_qm9_selfies as qm9, representation_cache as views
+from experiments.papers import check_qm9_selfies as qm9, qm9_structures, representation_cache as views
 from kirby.representations import molecular
 
 
@@ -33,32 +33,40 @@ def test_incomplete_molclr_view_fails_before_publication(values, monkeypatch):
         views.build_molecular_view('herg', 'molclr', ['C'])
 
 
-@pytest.mark.parametrize('original', [True, False])
-def test_qm9_only_changes_failed_inputs_before_embedding(original, monkeypatch):
+def test_qm9_uses_only_verified_input_before_embedding(monkeypatch):
     sf = pytest.importorskip('selfies')
-    smiles = ['C', '[H]C1=NC(N(=O)=O)=NO1', 'CO', '[H][N-]C1=C([H])[CH+](C([H])([H])[H])ON=N1']
+    smiles = ['C', 'C[C@H](O)F', 'CO', 'C[C@@H](O)F']
+    order = _shared._rep_identity(smiles)
+    monkeypatch.setattr(qm9_structures, 'ORDER', (len(smiles), order['sha1']))
     before = sf.get_semantic_constraints()
+
     def embed(values, failures, *, batch_size, device):
         assert sf.get_semantic_constraints() == before
         assert not failures and batch_size == 32 and device is None
-        assert values[0::2] == [sf.encoder('C'), sf.encoder('CO')]
-        assert values[1::2] == list(qm9.recover(smiles, [1, 3], original_smiles=original).values())
+        assert values == [sf.encoder(text) for text in smiles]
         return np.ones((4, 768))
 
     monkeypatch.setattr(molecular, '_embed_selformer', embed)
-    assert qm9.build(smiles, original_smiles=original).shape == (4, 768)
+    assert qm9.build(smiles).shape == (4, 768)
+    with pytest.raises(ValueError, match='ordered structures'):
+        qm9.build(smiles[::-1])
+    monkeypatch.setattr(molecular, '_embed_selformer', lambda *a, **kw: np.zeros((4, 768)))
+    with pytest.raises(ValueError, match='Incomplete'):
+        qm9.build(smiles)
     assert sf.get_semantic_constraints() == before
 
 
 @pytest.mark.parametrize('task,name,option', [
     ('herg', 'molclr', 'HERG_EXPLICIT_HYDROGENS'),
-    ('qm9', 'selformer', 'QM9_ORIGINAL_SMILES'),
+    ('qm9', 'selformer', None),
 ])
 def test_only_new_private_view_with_verified_inputs(tmp_path, monkeypatch, task, name, option):
     monkeypatch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
     cache = tmp_path / 'cache' / 'rep_cache'
     monkeypatch.setattr(_shared, '_rep_cache_dir', lambda: cache)
     smiles = ['C', 'O']
+    if task == 'qm9':
+        monkeypatch.setattr(qm9_structures, 'ORDER', (2, _shared._rep_identity(smiles)['sha1']))
     folder = cache / task
     path = folder / f'{name}.npy'
     folder.mkdir(parents=True)
@@ -71,13 +79,14 @@ def test_only_new_private_view_with_verified_inputs(tmp_path, monkeypatch, task,
     with pytest.raises(ValueError, match='private build'):
         views.load_view(path, _shared._rep_identity(smiles))
     path.unlink()
-    monkeypatch.setattr(views, option, None)
-    with pytest.raises(ValueError, match='not been chosen'):
-        views.build_molecular_view(task, name, smiles)
-    monkeypatch.setattr(views, option, False)
+    if option:
+        monkeypatch.setattr(views, option, None)
+        with pytest.raises(ValueError, match='not been chosen'):
+            views.build_molecular_view(task, name, smiles)
+        monkeypatch.setattr(views, option, False)
     values = np.ones((2, 768 if task == 'qm9' else 512), dtype=np.float32)
     def build(items, **kw):
-        assert items == smiles and list(kw.values()) == [False]
+        assert items == smiles and list(kw.values()) == ([False] if option else [])
         return values
     monkeypatch.setattr(qm9, 'build', build)
     monkeypatch.setattr(molecular, 'create_molclr', build)
@@ -89,7 +98,10 @@ def test_only_new_private_view_with_verified_inputs(tmp_path, monkeypatch, task,
     views.check_arrays(folder, [name])
     assert not path.is_symlink()
     assert np.load(old).shape == (2, 3)
-    monkeypatch.setattr(views, option, True)
+    if option:
+        monkeypatch.setattr(views, option, True)
+    else:
+        monkeypatch.setattr(qm9_structures, 'SOURCE_SHA256', 'stale')
     with pytest.raises(ValueError, match='molecular inputs'):
         views.check_arrays(folder, [name])
     with pytest.raises(ValueError, match='molecular inputs'):

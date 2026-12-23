@@ -12,7 +12,6 @@ TASKS = ('qm9', 'qm9_mu', 'qm9_alpha')
 
 @pytest.fixture
 def current(tmp_path, monkeypatch):
-    monkeypatch.setattr(views, 'QM9_ORIGINAL_SMILES', True)
     monkeypatch.delenv('KIRBY_VIEW_REQUEST', raising=False)
     monkeypatch.delenv('KIRBY_PAPERS_GPU', raising=False)
     monkeypatch.setattr(queue_ledgers, 'run', lambda *a, **kw: pytest.fail('Unexpected Slurm call'))
@@ -34,13 +33,16 @@ def current(tmp_path, monkeypatch):
 
 
 def test_open_input_choices_do_not_consume_attempts(current, monkeypatch):
-    monkeypatch.setattr(views, 'QM9_ORIGINAL_SMILES', None)
     monkeypatch.setattr(views, 'HERG_EXPLICIT_HYDROGENS', None)
     for task in TASKS:
+        marker = resources.order_check_path(current.settings(), task)
+        marker.write_bytes(b'unverified')
         row = current.row(task)
         step = current.stage_of(row, 'reps')
         assert not current.runnable_units(row, step, 64)
         assert step['units']['reps']['attempts'] == 0
+        marker.write_bytes(resources.qm9_build_record(task))
+        assert resources.order_check_hold(current.settings(), task) is None
     assert 'hydrogen' in resources.order_check_hold(current.settings(), 'herg')
     for task in ('herg_ki', 'herg_ic50', 'logd'):
         assert resources.order_check_hold(current.settings(), task) is None

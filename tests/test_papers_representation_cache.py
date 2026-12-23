@@ -106,8 +106,11 @@ def test_failed_vector_build_can_retry_and_invalid_reads_fail(folder, shape, sin
     ('qm9', 'top_torsion', 'pharmacophore3d'),
     ('nt_H3K9ac', 'kmer4', 'dnabert2'),
 ])
-def test_papers_resume_after_timeout_reuses_each_verified_view(folder, task, first, second):
+def test_papers_resume_after_timeout_reuses_each_verified_view(folder, task, first, second, monkeypatch):
     items = ['A', 'B', 'C']
+    if task == 'qm9':
+        from experiments.papers import qm9_structures
+        monkeypatch.setattr(qm9_structures, 'ORDER', (3, _shared._rep_identity(items)['sha1']))
     dest = folder.parent / cache.folder_name(task)
     calls = []
 

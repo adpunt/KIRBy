@@ -130,8 +130,8 @@ def test_private_empty_destination_can_still_start_a_new_build(inputs):
     assert inputs.calls == ['open', 'download', 'process']
 
 
-@pytest.mark.parametrize('samples', [4995, 9978])
-def test_new_qm9_cache_preserves_and_skips_oversized_input(tmp_path, samples):
+@pytest.mark.parametrize('samples', [4992, 4995, 9978])
+def test_new_qm9_cache_preserves_and_skips_wrong_order_or_count(tmp_path, samples):
     import numpy as np
     from experiments.papers import representation_cache as views
 
@@ -144,13 +144,7 @@ def test_new_qm9_cache_preserves_and_skips_oversized_input(tmp_path, samples):
     before = {p: p.read_bytes() for p in folder.iterdir()}
     reps = views.link_verified(tmp_path / 'cache', shared, ['qm9', 'qm9_mu', 'qm9_alpha'])
     assert views._stored_order(folder)[0] == samples
-    if samples == 9978:
-        assert not (reps / 'qm9').exists()
-        with pytest.raises(ValueError, match='9978 molecules'):
-            views.check_arrays(folder, ['ecfp4'])
-    else:
-        assert (reps / 'qm9/ecfp4.npy').is_symlink()
-        assert views.build_order(reps / 'qm9', order)[0] == samples
-        with pytest.raises(ValueError, match='original sample order'):
-            views.build_order(reps / 'qm9', dict(order, sha1='b' * 40))
+    assert not (reps / 'qm9').exists()
+    with pytest.raises(ValueError, match=f'{samples} molecules'):
+        views.check_arrays(folder, ['ecfp4'])
     assert before == {p: p.read_bytes() for p in folder.iterdir()}

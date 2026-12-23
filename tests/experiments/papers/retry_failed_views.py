@@ -12,7 +12,8 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from experiments.orchestrate import runner
-from experiments.papers import check_herg_order, ledger, plan, representation_cache as views
+from experiments.papers import check_herg_order, ledger, plan, qm9_structures, resources
+from experiments.papers import representation_cache as views
 from experiments.papers.check_antibody_views import _check_run
 
 
@@ -47,11 +48,14 @@ def _failed(current, task, message):
     last = re.split(r'(?m)^=== \d{4}-\d\d-\d\d ', last)[-1]
     if message not in last or views._stamp(path) != stamp:
         raise ValueError(f'Check the latest failure in {path}')
-    return dict(step=deepcopy(step), log=stamp)
+    # Device numbers can differ between ARC nodes on the same mount.
+    return dict(step=deepcopy(step), log=stamp[1:])
 
 
 def _settings(current):
-    settings = _check_run(current)
+    # The December run can predate the separate, closed reduced comparison.
+    # Recovering the failed views must not extend or edit its search settings.
+    settings = _check_run(current, view_retry=True)
     if (current.root.name == 'run_2026_11_03' or settings.get('worker_smoke')
             or current.events.is_symlink() or current.md.is_symlink()):
         raise ValueError('Use the new production ledger')
@@ -93,22 +97,72 @@ def _pending(current, task):
     step.update(status='pending', started=None, ended=None, seconds=None)
 
 
+def _qm9_unused(current, settings, task):
+    """Reject files which could otherwise be discovered as finished after the retry."""
+    from experiments.reduction_record import source_path
+
+    def absent(path):
+        if path.is_symlink() or path.exists():
+            raise ValueError(f'Check existing QM9 work at {path} before retrying')
+
+    absent(resources.order_check_path(settings, task))
+    for name in ('cache_pretraining_searches', 'cache_full_check', 'cache_reduced_check'):
+        absent(current.root / name / task)
+    for stage in current.row(task)['stages']:
+        if stage['name'] in plan.RESULT_STEPS:
+            for unit in stage['units']:
+                path = plan.result_file(current.root, stage['name'], task, unit)
+                if path:
+                    absent(path)
+    for search in plan.SEARCHES:
+        base = Path(ledger.search_cache(settings, search))
+        for fold in range(settings['n_outer_folds']):
+            db = source_path(base, task, settings['n_outer_folds'], fold)
+            absent(db)
+            absent(base / 'papers_inputs' / (db.stem + '.json'))
+
+
 def _qm9_snapshot(current):
     settings = _settings(current)
     failed = {task: _failed(current, task, 'SELFormer SELFIES conversion failed at molecule index 762.')
               for task in QM9_TASKS}
-    folder = Path(settings['cache_dir']) / 'rep_cache' / 'qm9'
-    path = folder / 'selformer.npy'
-    expected = Path(settings['shared_cache']) / 'rep_cache' / 'qm9' / path.name
-    if (folder.is_symlink() or not path.is_symlink() or Path(os.readlink(path)) != expected
-            or not expected.is_file()):
-        raise ValueError('Check the original linked QM9 SELFormer file')
-    views.check_original_link(path)
+    for task in QM9_TASKS:
+        _qm9_unused(current, settings, task)
+    cache = Path(settings['cache_dir'])
+    folder = cache / 'rep_cache' / 'qm9'
+    shared = Path(settings['shared_cache']) / 'rep_cache' / 'qm9'
+    if folder.is_symlink() or not (folder / 'selformer.npy').is_symlink():
+        raise ValueError('Check the original QM9 folder and linked SELFormer file')
     order = views._stored_order(folder)
-    if views._stored_order(expected.parent) != order:
+    if views._stored_order(shared) != order:
         raise ValueError('The original and linked QM9 sample records differ')
+    # Earlier attempts can have published private matrices before reaching SELFormer.
+    # Preserve the whole folder, including the records for those matrices.
+    records = {}
+    for path in sorted(folder.iterdir()):
+        if path.is_symlink():
+            expected = shared / path.name
+            if path.suffix != '.npy' or Path(os.readlink(path)) != expected or not expected.is_file():
+                raise ValueError(f'Unexpected QM9 link at {path}')
+            views.check_original_link(path)
+        elif not path.is_file() or path.stat().st_nlink != 1:
+            raise ValueError(f'Expected a private QM9 file at {path}')
+        elif path.suffix == '.npy':
+            views._check_private(path, views._stamp(path), order)
+        elif path.name.endswith('.build.json'):
+            array = folder / (path.name.removesuffix('.build.json') + '.npy')
+            if not array.is_file() or array.is_symlink():
+                raise ValueError(f'Missing private QM9 array for {path}')
+        elif path.name not in ('_identity.json', '_linked_views.json', '.build.lock'):
+            raise ValueError(f'Unexpected QM9 file at {path}')
+        records[path.name] = views._source_record(path)
+    # The expensive structure check runs outside the lock. Verify the same
+    # processed data, index lists and reference again inside the lock.
+    paths = [qm9_structures.REFERENCE, cache / 'valid_qm9_indices.pth',
+             Path(__file__).resolve().parents[3] / 'data/valid_qm9_indices.pth',
+             *sorted((cache / 'QM9/processed').glob('*.pt'))]
     return dict(root=str(current.root), settings=settings, failed=failed,
-                order=order, link=views._source_record(expected))
+                order=order, records=records, sources=[views._source_record(p) for p in paths])
 
 
 def _review(current, snapshot, inputs, apply, path, tasks, verify):
@@ -131,11 +185,25 @@ def _review(current, snapshot, inputs, apply, path, tasks, verify):
             raise ValueError('Changed view files, source or ledger. Check the preview again.')
         for task in tasks:
             _pending(current, task)
-        path.rename(archive)
+        markers = []
+        try:
+            if tasks == QM9_TASKS:
+                for task in tasks:
+                    marker = resources.order_check_path(snapshot['settings'], task)
+                    with marker.open('xb') as stream:
+                        markers.append(marker)
+                        stream.write(resources.qm9_build_record(task))
+            path.rename(archive)
+        except Exception:
+            for marker in markers:
+                marker.unlink()
+            raise
         try:
             current.save()
         except Exception:
             archive.rename(path)
+            for marker in markers:
+                marker.unlink()
             raise
         for task in tasks:
             current.event(what='retry_views', row=task, previous=str(archive), inputs=inputs)
@@ -173,11 +241,15 @@ def retry_qm9(root, apply=None):
 
     current = _current(root)
     snapshot = _qm9_snapshot(current)
-    identity, failed = check_qm9_selfies.check(current.root)
-    if ((identity['n_rows'], identity['sha1']) != snapshot['order'] or not failed or failed[0] != 762):
+    inputs = check_qm9_selfies.check(current.root)
+    identity = inputs['previous']
+    if ((identity['n_rows'], identity['sha1']) != snapshot['order']
+            or inputs['failed'][:1] != [762] or inputs['source'] != qm9_structures.SOURCE_SHA256
+            or (inputs['current']['n_rows'], inputs['current']['sha1']) != qm9_structures.ORDER):
         raise ValueError('Check the current QM9 sample order and failed conversions')
-    inputs = dict(identity=identity, failed=failed, original_smiles=views.QM9_ORIGINAL_SMILES)
-    path = Path(snapshot['settings']['cache_dir']) / 'rep_cache' / 'qm9' / 'selformer.npy'
+    path = Path(snapshot['settings']['cache_dir']) / 'rep_cache' / 'qm9'
+    if _qm9_snapshot(current) != snapshot:
+        raise ValueError('QM9 inputs changed during verification. Repeat the preview.')
     return _review(current, snapshot, inputs, apply, path, QM9_TASKS,
                    lambda: _qm9_snapshot(current) == snapshot)
 
@@ -186,7 +258,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run', required=True, type=Path)
     parser.add_argument('--dataset', choices=('herg', 'qm9'), required=True,
-                        help='qm9 checks all three prediction tasks sharing SELFormer')
+                        help='qm9 checks all three prediction tasks sharing 14 views')
     parser.add_argument('--apply', metavar='REVIEWED_PREVIEW')
     args = parser.parse_args()
     try:

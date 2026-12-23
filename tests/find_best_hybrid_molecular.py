@@ -458,7 +458,14 @@ def load_dataset(name_or_path: str, smiles_col: str = 'smiles',
     from rdkit import Chem
     from kirby.representations.molecular import deduplicate_by_inchikey
 
+    # A preceding hERG IC50 load must not turn off duplicate checks for QM9.
+    # The pairs and replicate records describe only the current prediction task.
+    global _LAST_REPLICATE_GROUPS, _LAST_RECORD_DOCUMENTS, _LAST_RECORD_ASSAYS
+    global _LAST_MMP_PAIRS, _LAST_MMP_PAIRS_DROPPED
+    _LAST_REPLICATE_GROUPS = _LAST_RECORD_DOCUMENTS = _LAST_RECORD_ASSAYS = None
+    _LAST_MMP_PAIRS, _LAST_MMP_PAIRS_DROPPED = None, 0
     name_lower = name_or_path.lower()
+    papers_qm9 = None
 
     if name_lower in POLARIS_ADME_TARGETS:
         col_name, description = POLARIS_ADME_TARGETS[name_lower]
@@ -536,9 +543,16 @@ def load_dataset(name_or_path: str, smiles_col: str = 'smiles',
         # Earlier caches can contain the 10,000-molecule sample. Papers
         # checks the sample count before linking, then the complete order.
         prop = 'gap' if name_lower == 'qm9' else name_lower[len('qm9_'):]
-        qm9_data = load_qm9(n_samples=QM9_SAMPLE_SIZE, property_idx=qm9_property_index(prop),
-                            random_seed=42)
-        smiles = qm9_data['smiles']
+        if os.environ.get('KIRBY_PAPERS_RUN'):
+            from experiments.papers import qm9_structures as papers_qm9
+            from kirby.datasets.qm9 import load_qm9_with_3d
+            qm9_data = load_qm9_with_3d(n_samples=QM9_SAMPLE_SIZE,
+                                        property_idx=qm9_property_index(prop), random_seed=42)
+            smiles = papers_qm9.corrected(qm9_data['data_list'])
+        else:
+            qm9_data = load_qm9(n_samples=QM9_SAMPLE_SIZE, property_idx=qm9_property_index(prop),
+                                random_seed=42)
+            smiles = qm9_data['smiles']
         labels = qm9_data['labels']  # Raw values; StandardScaler applied per fold
         print(f"  Loaded {len(smiles)} molecules from QM9 ({qm9_data['property_name']})")
         smiles, labels, task_type = smiles, labels, 'regression'
@@ -606,6 +620,8 @@ def load_dataset(name_or_path: str, smiles_col: str = 'smiles',
         n_before = len(smiles)
         smiles, labels, _keep = deduplicate_by_inchikey(
             smiles, labels, return_keep=True)
+        if papers_qm9 is not None:
+            papers_qm9.check_retained(smiles)
         n_removed = n_before - len(smiles)
         if n_removed > 0:
             print(f"  InChIKey dedup: {n_before} → {len(smiles)} ({n_removed} duplicates removed)")

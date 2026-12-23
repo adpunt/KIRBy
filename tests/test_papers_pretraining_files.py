@@ -20,6 +20,8 @@ SYNTHETIC_COUNTS = {'chembl': 6, 'chembl_zinc15': 7}
 
 @pytest.fixture
 def prepared(tmp_path, monkeypatch):
+    from experiments.papers import qm9_structures
+    monkeypatch.setattr(qm9_structures, 'exclusion_keys', lambda: frozenset({'excluded'}))
     repo = tmp_path / 'repo'
     repo.mkdir()
     monkeypatch.setattr(plan, 'REPO', repo)

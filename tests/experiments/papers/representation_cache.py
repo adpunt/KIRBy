@@ -11,18 +11,16 @@ from tempfile import NamedTemporaryFile
 COMPONENT_VIEWS = frozenset(('onehot_components', 'component_descriptors', 'ligand_descriptors'))
 ENTROPY_VIEW = 'esm2_entropy_top20'
 ENTROPY_INPUTS = '_esm2_entropy_inputs'
-# Open questions in PAPERS_LEDGER_QUESTIONS.md. Neither option is a default.
-QM9_ORIGINAL_SMILES = None
+# hERG blocking still needs a separate MolCLR decision.
 HERG_EXPLICIT_HYDROGENS = None
 MOLECULAR_INPUTS = {('qm9', 'selformer'), ('herg', 'molclr')}
 
 
 def molecular_input(folder, name):
     if (folder, name) == ('qm9', 'selformer'):
-        if type(QM9_ORIGINAL_SMILES) is not bool:
-            raise ValueError('QM9 SELFormer conversion has not been chosen')
-        return dict(original_smiles=QM9_ORIGINAL_SMILES, carbon_limit=4,
-                    nitrogen_limit=5 if QM9_ORIGINAL_SMILES else 3, verify_identity=True)
+        from experiments.papers.qm9_structures import SOURCE_SHA256
+        return dict(source=SOURCE_SHA256, coordinate_stereochemistry=True,
+                    strict=True, verify_identity=True)
     if (folder, name) == ('herg', 'molclr'):
         if type(HERG_EXPLICIT_HYDROGENS) is not bool:
             raise ValueError('hERG MolCLR hydrogen handling has not been chosen')
@@ -35,7 +33,7 @@ def build_molecular_view(folder, name, smiles):
     inputs = molecular_input(folder, name)
     if (folder, name) == ('qm9', 'selformer'):
         from experiments.papers import check_qm9_selfies
-        return check_qm9_selfies.build(smiles, original_smiles=inputs['original_smiles'])
+        return check_qm9_selfies.build(smiles)
     if (folder, name) == ('herg', 'molclr'):
         import numpy as np
         from kirby.representations.molecular import create_molclr
@@ -132,6 +130,9 @@ def _source_record(path):
 
 def _check_contents(path, values, count):
     """Only inspect values during a build or a worker load, outside the ledger lock."""
+    if path.parent.name == 'qm9' and path.stem == 'selformer':
+        if values.shape != (count, 768) or not values.any(axis=1).all():
+            raise ValueError(f'Incomplete QM9 SELFormer embeddings at {path}')
     if path.stem == 'cgr_morgan':
         from experiments.papers.check_reaction import check_fingerprints
         check_fingerprints(values, count)
@@ -280,13 +281,13 @@ def _stored_order(folder):
 
 
 def _requested_order(folder):
-    """An older QM9 sample can exceed the current size even after deduplication."""
+    """Only the full corrected order can identify the Papers QM9 views."""
     order = _stored_order(folder)
     if folder.name == 'qm9':
-        from kirby.registry import QM9_SAMPLE_SIZE
-        if order[0] > QM9_SAMPLE_SIZE:
+        from experiments.papers.qm9_structures import ORDER
+        if order != ORDER:
             raise ValueError(f'Earlier QM9 views at {folder} have {order[0]} molecules. '
-                             f'The current sample has {QM9_SAMPLE_SIZE} molecules before deduplication')
+                             'Build private views in the corrected sample order.')
     return order
 
 

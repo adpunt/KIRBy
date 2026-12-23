@@ -53,7 +53,7 @@ def _sequences(task, cache):
     return data['heavy_seqs'], data['light_seqs']
 
 
-def _check_run(current):
+def _check_run(current, *, view_retry=False):
     root = current.root
     settings = current.settings()
     cache = root / 'cache'
@@ -63,7 +63,8 @@ def _check_run(current):
             or not shared or not Path(shared).is_dir() or Path(settings['cache_dir']) != cache
             or settings.get('paper3_smoke') or settings.get('n_outer_folds') != 5
             or (not isolated and not isinstance(settings.get('open_search_tasks'), list))
-            or ledger.fill_missing_settings(deepcopy(settings))
+            or set(ledger.fill_missing_settings(deepcopy(settings))).difference(
+                {'open.reduced_check'} if view_retry else set())
             or root.is_relative_to(Path(shared).resolve()) or Path(shared).resolve().is_relative_to(root)
             or not (cache / 'rep_cache').is_dir()):
         raise ValueError('Use an explicit new Papers run or isolated worker check with private views')
