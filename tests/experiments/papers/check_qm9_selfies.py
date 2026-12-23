@@ -39,6 +39,20 @@ def ordinary(smiles):
     return encoded, failed
 
 
+def _check_originals(smiles, failed):
+    """A change in SELFIES constraints cannot repair the input to the other views."""
+    from rdkit import Chem
+
+    unreadable = [i for i, text in enumerate(smiles) if not Chem.MolFromSmiles(text)]
+    if unreadable:
+        print(f'RDKit rejected {len(unreadable)} original SMILES | '
+              f'{len(set(unreadable).intersection(failed))} also failed SELFIES | '
+              f'first molecule index {unreadable[0]}')
+    if unreadable or failed:
+        raise ValueError('Check the original QM9 structures with check_qm9_source.py. '
+                         'Rebuilding SELFormer alone cannot verify the other QM9 views.')
+
+
 def recover(smiles, failed, *, original_smiles):
     """Compare the decoded molecule with the original before accepting a conversion."""
     import selfies as sf
@@ -132,12 +146,7 @@ def check(root):
             zeros = np.flatnonzero(~values.any(axis=1)).tolist()
             coincide = len(set(zeros).intersection(failed))
             print(f'Saved SELFormer | {len(zeros)} zero vectors | {coincide} at failed indices')
-        if not failed:
-            print('No settings, views or ledger entries changed.')
-            return identity, failed
-        for keep, name in ((True, 'Original SMILES'), (False, 'Canonical SMILES for nitrogen')):
-            result = recover(smiles, failed, original_smiles=keep)
-            print(f'{name} | {len(result)} matching isomeric SMILES and InChIKeys after decoding')
+        _check_originals(smiles, failed)
     print('No settings, views or ledger entries changed.')
     return identity, failed
 

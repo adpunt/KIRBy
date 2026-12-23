@@ -5,7 +5,7 @@ The numbers identify topics in these notes.
 Adelaide answered questions 1 to 6.
 The main searches have all required choices for the 39 vector tasks.
 Adelaide also wants per-series models and vector models on transformed nucleotide sequences.
-The failed QM9 conversion comes first.
+The choice of QM9 structures comes first.
 The hydrogen choice for the hERG blocking MolCLR view comes next.
 The next Paper 2 question concerns a comparison on LogD, Caco-2 and hERG Ki.
 
@@ -19,7 +19,40 @@ Give the prediction task, the calculation affected, the options, the measured di
 ## QM9 SELFIES conversion
 
 Adelaide wrote “QM9 is my MOST IMPORTANT dataset as it is computed molecular properties (free of noise)”.
-The 3 prediction tasks share one SELFormer representation.
+The 3 prediction tasks share 14 representations.
+
+**23 December, ARC** · Withdraw both earlier proposals to change the SELFIES limits.
+RDKit 2026.09.3 rejected the original and decoded SMILES for `gdb_20631` at molecule index 762.
+The saved SMILES has 1 more hydrogen atom than the coordinates.
+The earlier check compared each decoded molecule with the saved SMILES alone.
+
+### Which structures should supply the QM9 views?
+
+The [QM9 authors](https://www.nature.com/articles/sdata201422) published the original GDB structures and the coordinates used to calculate the properties.
+The [source comparison](tests/experiments/papers/check_qm9_source.py) uses the same 5,000 sampled identifiers before KIRBy checks for duplicates.
+All 5,000 identifiers, coordinates and sets of bonds between atoms matched the [original QM9 files](https://doi.org/10.6084/m9.figshare.978904_D12).
+All 5,000 values matched for each of the 3 properties.
+On the Mac, 1,004 of the 4,995 retained SMILES described extra hydrogen atoms.
+
+Both options use the original GDB bond orders, keep the hydrogen atoms explicit and use the original SELFIES limits.
+The numbers below come from local checks with RDKit 2022.09.5 and SELFIES 2.1.1.
+
+| Original GDB structures | Molecules with stereochemistry after reading the SMILES | Matching structures after SELFIES conversion and decoding | Distinct InChIKeys |
+|---|---:|---:|---:|
+| With stereochemistry from the QM9 coordinates | 3,898 molecules | 5,000 of 5,000 molecules | 4,992 molecules |
+| Without stereochemistry | 0 molecules | 5,000 of 5,000 molecules | 4,992 molecules |
+
+Both checks compared canonical isomeric SMILES and InChIKeys before and after conversion.
+For the first option, `gdb_39761` needed an equivalent SMILES starting at a different atom for SELFormer.
+The existing duplicate rule retains the first occurrence of each InChIKey.
+Both options restore `gdb_42130` and identify 4 more duplicates.
+The 4 additional duplicates are `gdb_29083`, `gdb_29136`, `gdb_115034` and `gdb_133443`.
+Neither option removes a molecule because conversion failed.
+ARC results, changes in held-out RMSE and rebuild hours remain unmeasured.
+The structure choice remains open.
+
+### Earlier local checks against the saved SMILES
+
 On the local QM9 sample, SELFIES 2.1.1 accepted 4,974 molecules and rejected 21 molecules.
 The conversion failed on positively charged carbon in 15 molecules and neutral nitrogen in 6 molecules.
 
@@ -42,7 +75,7 @@ The alternatives gave different tokens for the 6 nitrogen cases only.
 Both alternatives left the other 4,974 successful conversions unchanged.
 
 The effect on held-out RMSE and the time to rebuild SELFormer on ARC are unmeasured.
-The choice remains open.
+Neither earlier conversion has approval.
 
 ## hERG blocking MolCLR inputs
 

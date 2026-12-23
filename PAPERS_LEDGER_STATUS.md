@@ -2,7 +2,7 @@
 
 [Numbered questions and decisions](PAPERS_LEDGER_QUESTIONS.md)
 
-**Next on ARC** · Check the three QM9 tasks and hERG blocking before retrying their view builds.
+**Next on ARC** · Keep the 3 QM9 builds and hERG blocking closed pending the [input choices](PAPERS_LEDGER_QUESTIONS.md#qm9-selfies-conversion).
 Verify a standard pruned fold before opening the main searches.
 Keep the November run, settings, claims, pointer and caches unchanged.
 The new run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`.
@@ -17,7 +17,8 @@ The first report showed 38 running and 62 waiting general jobs on ARC medium.
 The later job check confirmed 34 running pretraining searches and 10 running view builds.
 Every running unit had a matching job.
 Job `14329711` started on ARC short on 23 December at 14:45:07.
-The isolated hERG Ki pruned search on fold 0 was running after 47 minutes and 31 seconds.
+The isolated hERG Ki pruned search on fold 0 was running after 3 hours, 18 minutes and 54 seconds.
+The last line reported configuration 3,049 of 3,344 in the current comparison.
 No completed standard pruned fold was reported.
 The main searches remained closed.
 The noise review had 0 verified units out of 124 required units on fold 0.
@@ -53,14 +54,25 @@ Each line names the log under `logs/` in the December run.
 [Paper 3](PAPER_3_OUTLINE.md#L113) uses all three computed properties for the QM9 test.
 The [plan](tests/experiments/papers/plan.py) keeps separate searches for each property.
 The HOMO–LUMO gap is required for the representative fold 0 review.
-All three tasks share the same ordered molecules and SELFormer file.
+All three tasks share the same ordered molecules and 14 views.
 
 The November build log at `/Volumes/seagate/qm9_rebuild_2026_11_04.log` reports 21 failed conversions.
 The ordered SMILES for the local 4,995 molecules matched the original sample record.
 All 21 failures matched the 21 zero vectors in the saved SELFormer array.
 The first failed SMILES and bond count matched the ARC log.
+ARC also found all 21 zero vectors at the 21 failed indices with SELFIES 2.1.1.
+RDKit 2026.09.3 on ARC rejected both the original and decoded SMILES at index 762.
+The positively charged carbon had 4 bonds in both strings.
+The original coordinates for `gdb_20631` have 5 hydrogen atoms.
+The saved SMILES has 6 hydrogen atoms.
+Changing the SELFIES limits cannot resolve the difference.
 No molecule was removed.
-See the [conversion checks](PAPERS_LEDGER_QUESTIONS.md#qm9-selfies-conversion).
+See the [two source comparisons](PAPERS_LEDGER_QUESTIONS.md#which-structures-should-supply-the-qm9-views).
+Both passed locally for all 5,000 sampled molecules without changing SELFIES limits.
+The original and decoded structures agreed on canonical isomeric SMILES and InChIKey.
+Each option gives 4,992 distinct InChIKeys under the existing duplicate rule.
+Changing the ordered molecules affects all 14 views, scaffold assignments and the pretraining exclusion list.
+The earlier view files, scores and pretraining exclusions cannot establish agreement with the corrected sample.
 
 The [hERG blocking preview](tests/experiments/papers/retry_failed_views.py) on ARC matched the local FLuID file, ordered InChIKeys and activity labels.
 Both copies had 7,772 molecules with 3,630 active labels and 4,142 inactive labels.
@@ -72,7 +84,9 @@ The group numbers differed.
 KIRBy assigns numbers by sorting scaffold SMILES.
 The [membership check](tests/experiments/papers/check_herg_order.py) compares which molecules share each scaffold regardless of the numbers assigned.
 The outer fold check uses the original group numbers from each load.
-The ARC membership and fold checks remain open.
+Scaffold membership matched on ARC and the Mac.
+The test molecules assigned to the 5 outer folds differed.
+Use the same verified ARC assignments for all current comparisons on hERG blocking.
 The preview left the failed build, settings and saved views unchanged.
 The hERG Ki and IC50 builds both passed their file checks.
 
@@ -117,6 +131,10 @@ No scaffold appeared in both training and test samples on any fold.
 |---|---|
 | Current SMILES, SHA1 | `caa374d52a73974ccad7be7cc62173d90623d058` |
 | Scaffold groups, SHA256 | `8628929355d5d4ef2f38dcf481b602e2f7c407afc08483bb78540e0c43cd17ed` |
+| Scaffold membership ignoring group numbers, SHA256 | `9d1d376aec9a19d68443a855d9d300086c9f759afb296f7683b0e595c2511912` |
+| Outer test fold per molecule, SHA256 | `5da2b35d8e4d59ec55c4724e94c9c723df3c1953c608aac9dc7edbba39a3e931` |
+
+ARC scikit-learn 1.6.1 gave 1,525, 1,674, 1,450, 1,696 and 1,427 test molecules across the 5 outer folds.
 
 #### Commands for the failed builds
 
@@ -134,16 +152,28 @@ python3 -Bu tests/experiments/papers/check_qm9_selfies.py --run "$NEW_RUN"
 python3 -Bu tests/experiments/papers/check_herg_order.py --run "$NEW_RUN"
 ```
 
-The [QM9 check](tests/experiments/papers/check_qm9_selfies.py) compares both proposed conversions with the original molecules.
+The [QM9 check](tests/experiments/papers/check_qm9_selfies.py) reports unreadable original SMILES separately from SELFIES failures.
+The check stops the earlier SELFormer-only retry.
+The [source check](tests/experiments/papers/check_qm9_source.py) reads the published [QM9 archive](https://doi.org/10.6084/m9.figshare.978904_D12) without extracting files.
+Use the existing path to `dsgdb9nsd.xyz.tar.bz2` as `QM9_ARCHIVE` on an allocated CPU.
+
+```bash
+python3 -Bu tests/experiments/papers/check_qm9_source.py --run "${NEW_RUN:?}" --archive "${QM9_ARCHIVE:?}"
+```
+
+The archive has 86,144,227 bytes and SHA256 `3a63848ac80691bdb8d41834b575afad345b9300d7a2db0c38adb7f6eaa8360c`.
+The local copy is `/Volumes/seagate/papers_ledger_20261216/dsgdb9nsd.xyz.tar.bz2`.
+No ARC copy is confirmed.
+The local comparison and 28 focused tests passed.
+
 The hERG check reports the known SMILES mismatch after printing the membership and fold comparisons.
 The [hERG preview](tests/experiments/papers/retry_failed_views.py) checks the most recent failed build and the current FLuID inputs.
 Use `python3 -Bu tests/experiments/papers/retry_failed_views.py --run "$NEW_RUN" --dataset herg` to refresh the preview.
-Use the same preview with `--dataset qm9` for the 3 failed QM9 builds together.
 The previous hERG preview predates the MolCLR check.
 Each choice changes the preview, so review a new preview after the choice.
 The preview leaves all jobs and files alone.
-An approved QM9 retry moves only the old SELFormer link aside.
-The next general job can rebuild the shared view once for all 3 properties.
+Keep all 3 QM9 tasks closed until the SMILES agree with the structures used to calculate the labels.
+The original retry covered only SELFormer and cannot correct other views built from the same SMILES.
 An approved hERG retry keeps the original links together and leaves the shared arrays unchanged.
 The next available CPU job builds hERG blocking views in the private December folder.
 The ledger keeps the failed attempt count and appends the next attempt to the same log.
