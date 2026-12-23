@@ -51,7 +51,32 @@ The report without `--track` is read only.
 The command `ledger.py --run "$NEW_RUN" progress --details` shows counts without querying Slurm.
 The queue command also accepts an isolated check folder.
 
-#### Latest hERG Ki and QM9 checks
+#### First ARC progress check
+
+The December run had 33 general jobs running on ARC medium and no waiting jobs.
+There were no further eligible units.
+The ledger reported 29 completed view builds, 6 running builds and the same 4 failures.
+The pretraining searches had 23 completed folds, 27 running folds and 5 pending folds.
+The last score report covered 15 folds.
+The 220 pretraining fits and 195 main pruned folds remained closed.
+
+| ARC job | Unit | Last reported progress | Wall remaining |
+|---|---|---|---|
+| 14323480 | hERG IC50, pretraining search, fold 0 | SVM, 250 features, configuration 230 of 3,352 | 17 hours 52 minutes |
+| 14323482 | ADME MDR1, pretraining search, fold 2 | DNN, 2,000 features, configuration 179 of 180 | 18 hours 22 minutes |
+| 14323502 | ADME MDR1, pretraining search, fold 4 | DNN, 2,000 features, configuration 173 of 180 | 37 hours 30 minutes |
+| 14323488 | Koenig expression views | ProstT5, 740 of 4,277 sequences, quiet for 15 minutes | 20 hours 52 minutes |
+| 14323484 | Adams binding views | ProstT5, 860 of 2,205 sequences, quiet for 13 minutes | 19 hours 11 minutes |
+| 14323489 | Trastuzumab–HER2 binary views | Quiet for 2 hours 21 minutes | 20 hours 59 minutes |
+| 14323476 | Trastuzumab–HER2 multiclass views | Quiet for 6 hours | 16 hours 1 minute |
+
+At 22.47 seconds per configuration, the current hERG IC50 search would need about 19 hours 29 minutes more.
+The estimate exceeds the remaining wall by 1 hour 37 minutes.
+The later searches within the same fold have separate counts.
+The isolated hERG Ki check reached configuration 1,820 of 1,920 with 5 hours 5 minutes left.
+None of the seven warnings establishes a failed job.
+
+#### Earlier hERG Ki and QM9 checks
 
 The latest hERG Ki log showed configuration 1,763 of 1,920 in a later search.
 ARC job `14329711` had run for 6 hours, 45 minutes and 29 seconds of a 12-hour allocation.
@@ -144,6 +169,13 @@ The [input check](tests/experiments/papers/pretraining_inputs.py) compares the e
 The earlier files remain unchanged.
 The 10 other pretraining search comparisons can continue.
 The [QM9 split](PAPERS_LEDGER_QUESTIONS.md#local-qm9-checks-prompted-by-the-papers) affects the searches separately from the views.
+Adelaide chose to keep each scaffold together on 23 December.
+The three QM9 properties now use 1,629 scaffold groups in the local check.
+No test molecule shared a scaffold with training molecules across the 5 outer folds.
+The 531 molecules without rings remain in one group.
+The [search preview](tests/experiments/papers/search_start.py) no longer holds QM9 for a decision on folds.
+The view builds and normal checks still apply.
+The local QM9 source and search checks passed 55 tests without fitting models.
 The earlier view files, scores and pretraining exclusions cannot establish agreement with the corrected sample.
 
 The [hERG blocking preview](tests/experiments/papers/retry_failed_views.py) on ARC matched the local FLuID file, ordered InChIKeys and activity labels.

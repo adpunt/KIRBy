@@ -4,10 +4,9 @@
 The numbers identify topics in these notes.
 Adelaide answered questions 1 to 6.
 The 39 vector tasks have their models.
-The 3 QM9 searches still need the scaffold split.
+The 3 QM9 prediction tasks use the same scaffold groups.
 Adelaide also wants per-series models and vector models on transformed nucleotide sequences.
 Adelaide chose QM9 structures with stereochemistry.
-The question about which scaffolds to keep together comes first.
 The hydrogen choice for the hERG blocking MolCLR view comes next.
 The next Paper 2 question concerns a comparison on LogD, Caco-2 and hERG Ki.
 
@@ -100,11 +99,12 @@ Each molecule counts once on the fold where the molecule was held out.
 The overlap counts stereochemical variants of a scaffold.
 Each full InChIKey occurred once after deduplication.
 No prediction model was fitted. The effect on held-out RMSE is unmeasured.
-**Open for the QM9 folds** · Should all stereochemical versions of each scaffold stay together in the same fold?
-Both options keep stereochemistry in the molecular views.
-Keeping each scaffold together gave 0 test molecules with the same scaffold in training.
-The current split gave 1,060 such molecules.
-The 14 views can be built before the split is chosen.
+**23 December, Adelaide** · “Keep each scaffold together. 0 of 4,992 test molecules shared a scaffold with training molecules.”
+All stereochemical versions of a QM9 scaffold stay together in the same fold.
+All 14 molecular views and the full InChIKeys keep stereochemistry.
+The [local check](tests/test_papers_qm9_source.py) compared all 5 outer folds across all 3 properties.
+All 3 prediction tasks had identical test molecules on each fold.
+Each property still has a separate search.
 
 ### Earlier local checks against the saved SMILES
 

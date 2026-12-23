@@ -6135,7 +6135,7 @@ def _load_data_impl(dataset_name: str, rep_preset: str = 'fast',
                 f"a mismatch means one of the two was filtered and the other was "
                 f"not, and every row after the first gap would be mislabelled.")
 
-        groups, n_scaffolds = assign_scaffold_groups(smiles)
+        groups, n_scaffolds = assign_scaffold_groups(smiles, dataset_name=dataset_name)
         if _rep_groups is not None:
             # The fold geometry STAYS the scaffold one, and the molecule grouping
             # is handed out beside it rather than in place of it.

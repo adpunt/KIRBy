@@ -88,6 +88,57 @@ def test_reference_retains_verified_stereochemistry_and_all_sampled_identifiers(
     assert source.conversion.verified(*zip(*chosen))
 
 
+def test_qm9_scaffolds_match_across_properties_and_never_cross_outer_folds(monkeypatch):
+    from rdkit.Chem.Scaffolds import MurckoScaffold
+    from experiments import _shared
+    from experiments.papers import qm9_structures as ref
+    from kirby.find_best_hybrid import nested_cv_outer_folds
+    import find_best_hybrid_molecular as loader
+
+    unique = {}
+    for _, text, key in ref.reference()[1]:
+        unique.setdefault(key, text)
+    texts = list(unique.values())
+    original = texts.copy()
+    # Use the actual ordered structures. The regression split does not use label values.
+    ids = np.arange(len(texts))
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', 'check')
+    monkeypatch.setattr(loader, 'load_dataset', lambda name: (texts, ids, 'regression'))
+    monkeypatch.setattr(_shared, '_cache_rep_dict', lambda *a, **k: {'ecfp4': ids[:, None]})
+    cores = np.array([MurckoScaffold.MurckoScaffoldSmiles(smiles=s, includeChirality=False)
+                      for s in texts])
+    expected = None
+    for task in ('qm9', 'qm9_mu', 'qm9_alpha'):
+        data = _shared.load_data(task, rep_names=['ecfp4'])
+        assert data['smiles'] == original and np.array_equal(data['labels'], ids)
+        groups = data['groups']
+        assert len(np.unique(groups)) == len(set(cores)) == 1629
+        assert np.count_nonzero(cores == '') == 531
+        seen = np.full(len(ids), -1)
+        splits = nested_cv_outer_folds(data['reps'], ids, groups, 5, 42, 'regression')
+        for fold, (train, test) in enumerate(splits):
+            assert not set(cores[train]).intersection(cores[test])
+            assert (seen[test] == -1).all()
+            seen[test] = fold
+        assert (seen >= 0).all() and len(splits) == 5
+        if expected is not None:
+            assert np.array_equal(seen, expected)
+        expected = seen
+
+
+def test_scaffold_change_is_limited_to_the_three_papers_tasks(monkeypatch):
+    import find_best_hybrid_molecular as loader
+
+    smiles = ['C1C[C@H]2CCC[C@@H]2C1', 'C1C[C@H]2CCC[C@H]2C1']
+    monkeypatch.delenv('KIRBY_PAPERS_RUN', raising=False)
+    assert loader.assign_scaffold_groups(smiles, dataset_name='qm9')[1] == 2
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', 'check')
+    assert loader.assign_scaffold_groups(smiles, dataset_name='logd')[1] == 2
+    assert loader.assign_scaffold_groups(smiles, dataset_name='qm9')[1] == 1
+    with pytest.raises(ValueError, match='unreadable QM9'):
+        loader.assign_scaffold_groups(['not a molecule'], dataset_name='qm9')
+
+
 @pytest.mark.parametrize('change', ['label', 'coordinate', 'edge', 'atom', 'order'])
 def test_corrected_loader_binds_the_same_sample_and_three_targets(change, monkeypatch):
     from experiments.papers import qm9_structures as ref

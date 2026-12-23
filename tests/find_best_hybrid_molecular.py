@@ -55,18 +55,22 @@ warnings.filterwarnings('ignore')
 # SCAFFOLD UTILITIES
 # =============================================================================
 
-def get_murcko_scaffold(smiles: str) -> str:
+def get_murcko_scaffold(smiles: str, *, include_stereochemistry=True) -> str:
     """Get Murcko scaffold for a SMILES string."""
     from rdkit import Chem
     from rdkit.Chem.Scaffolds import MurckoScaffold
 
     mol = Chem.MolFromSmiles(smiles)
     if mol is None:
+        if not include_stereochemistry:
+            raise ValueError('Cannot assign a scaffold to an unreadable QM9 molecule')
         return smiles
     try:
         core = MurckoScaffold.GetScaffoldForMol(mol)
-        return Chem.MolToSmiles(core, canonical=True)
+        return Chem.MolToSmiles(core, canonical=True, isomericSmiles=include_stereochemistry)
     except Exception:
+        if not include_stereochemistry:
+            raise
         return smiles
 
 
@@ -76,9 +80,14 @@ def get_murcko_scaffold(smiles: str) -> str:
 #   convention. So KIRBy molecular numbers are NOT directly comparable to published
 #   single-split numbers — this is a splitting-convention difference that must be
 #   noted when comparing, NOT a defect.
-def assign_scaffold_groups(smiles_list: List[str]) -> Tuple[np.ndarray, int]:
+def assign_scaffold_groups(smiles_list: List[str], *, dataset_name=None) -> Tuple[np.ndarray, int]:
     """Assign scaffold group IDs to molecules for GroupKFold."""
-    scaffolds = [get_murcko_scaffold(smi) for smi in smiles_list]
+    # Adelaide, 23 December. Keep stereochemistry in the QM9 views and
+    # InChIKeys. All stereochemical versions of a scaffold share a fold.
+    together = bool(os.environ.get('KIRBY_PAPERS_RUN')) and dataset_name in (
+        'qm9', 'qm9_mu', 'qm9_alpha')
+    scaffolds = [get_murcko_scaffold(smi, include_stereochemistry=not together)
+                 for smi in smiles_list]
     unique_scaffolds = sorted(set(scaffolds))
     scaffold_to_id = {s: i for i, s in enumerate(unique_scaffolds)}
     groups = np.array([scaffold_to_id[s] for s in scaffolds])
@@ -1597,7 +1606,7 @@ Output:
 
     # Compute scaffold groups for CV (molecular-specific)
     print("  Assigning scaffold groups...")
-    scaffold_groups, n_scaffolds = assign_scaffold_groups(smiles)
+    scaffold_groups, n_scaffolds = assign_scaffold_groups(smiles, dataset_name=args.dataset)
     print(f"  {n_scaffolds} unique scaffolds")
 
     # Generate representations (molecular-specific)
