@@ -1,11 +1,81 @@
-# Papers 2 and 3 ledger · 22 December 2026
+# Papers 2 and 3 ledger · 23 December 2026
 
 [Numbered questions and decisions](PAPERS_LEDGER_QUESTIONS.md)
 
-**Next on ARC** · Preview all 39 vector tasks and verify the isolated hERG Ki pruned search before opening production searches.
+**Next on ARC** · Check the three QM9 tasks and hERG blocking before retrying their view builds.
+Verify a standard pruned fold before opening the main searches.
 Keep the November run, settings, claims, pointer and caches unchanged.
 The new run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`.
 Use `--run "$NEW_RUN"` for this run because `CURRENT_PAPERS` still points to the November run.
+
+### ARC on 23 December
+
+ARC reported revision `6882e345`.
+All 25 completed view builds passed the file and header checks.
+10 builds were running and 4 failed.
+The first report showed 38 running and 62 waiting general jobs on ARC medium.
+The later job check confirmed 34 running pretraining searches and 10 running view builds.
+Every running unit had a matching job.
+Job `14329711` was waiting for priority on ARC short with an estimated start of 30 December at 03:20:58.
+The main searches remained closed.
+The noise review had 0 verified units out of 124 required units on fold 0.
+
+#### Saved pretraining search scores
+
+The audit verified 12 completed search files.
+The later score report covered 15 outer folds and 33 model comparisons.
+These are inner validation scores for searches with 3 views excluded.
+All three searches agreed to the displayed precision on 31 comparisons.
+The table lists the other 2 comparisons.
+
+| Prediction task, model and outer fold | Budget for the full search | Pruned RMSE | Full RMSE | Reduced RMSE |
+|---|---:|---:|---:|---:|
+| hERG Ki, DNN, fold 4 | 2,000 features | 0.605689 | 0.604962 | 0.604962 |
+| Mpro, LightGBM, fold 0 | 2,000 features | 0.608233 | 0.608233 | 0.608023 |
+
+The [full search](tests/experiments/papers/pretraining_searches.py) uses the selected pruned budget.
+The report did not include the winning reduced budget.
+The 220 pretraining units remain closed.
+
+#### Failed builds
+
+Each line names the log under `logs/` in the December run.
+
+| Prediction task | Last reported ARC job | Log | Failure |
+|---|---|---|---|
+| HOMO–LUMO gap | 14323489 | `qm9__reps__reps.log` | SELFIES conversion at molecule index 762 |
+| Dipole moment | 14323485 | `qm9_mu__reps__reps.log` | Same conversion at index 762 |
+| Polarizability | 14323485 | `qm9_alpha__reps__reps.log` | Same conversion at index 762 |
+| hERG blocking | 14323489 | `herg__reps__reps.log` | The current ordered SMILES differ from the original view record |
+
+[Paper 3](PAPER_3_OUTLINE.md#L113) uses all three computed properties for the QM9 test.
+The [plan](tests/experiments/papers/plan.py) keeps separate searches for each property.
+The HOMO–LUMO gap is required for the representative fold 0 review.
+All three tasks share the same ordered molecules and SELFormer file.
+
+The November build log at `/Volumes/seagate/qm9_rebuild_2026_11_04.log` reports 21 failed conversions.
+The ordered SMILES for the local 4,995 molecules matched the original sample record.
+All 21 failures matched the 21 zero vectors in the saved SELFormer array.
+The first failed SMILES and bond count matched the ARC log.
+No molecule was removed.
+See the [conversion checks](PAPERS_LEDGER_QUESTIONS.md#qm9-selfies-conversion).
+
+The ARC hERG blocking log reported 7,772 molecules with 3,630 active labels and 4,142 inactive labels.
+The local FLuID file gave the same counts and 4,002 scaffold groups.
+The local order matched the local view record with RDKit 2022.09.5.
+Matching counts alone cannot verify the ARC molecule order.
+The hERG Ki and IC50 builds both passed their file checks.
+
+The [read-only hERG check](tests/experiments/papers/check_herg_order.py) gave these local values.
+The input file, ordered molecules, activity labels and groups have separate checks.
+
+| Input | Local digest |
+|---|---|
+| FLuID training file, SHA256 | `22c708bac8ecc1659936f70129478c85985a05b5d1dd26add258c677973abd77` |
+| Ordered SMILES, SHA1 | `a87134889269a589981eb74d22a7e8448fbbb006` |
+| Ordered InChIKeys, SHA256 | `87980245163e85349d0d933e34056410726c1a6b6c92d0794b7215ab0f3792eb` |
+| Activity labels, SHA256 | `d4dfb9951231d12b0761f8a2582de3df084420ad46bd1535f0f856b4155d5719` |
+| Scaffold groups, SHA256 | `93f4bbe28363133d336b651d8f3be877b44e75d213c12f3cdcd06a05c723d3fb` |
 
 ### ARC on 22 December
 
@@ -198,7 +268,7 @@ Check the December run with the following preview.
 python3 -Bu tests/experiments/papers/search_start.py --run "${NEW_RUN:?}" --steps search_pruned --domains molecular antibody
 ```
 
-The ARC preview confirmed 70 molecular folds and 85 antibody folds waiting for views.
+The earlier ARC preview showed 70 molecular folds and 85 antibody folds waiting for views.
 The preview opened no searches.
 After the server check and review, adding `--apply` opens the 31 tasks for the first 155 pruned folds as their views finish.
 The 30 nucleotide folds and 10 reaction folds remain in the plan.
@@ -214,6 +284,12 @@ This command leaves all settings unchanged.
 ```bash
 python3 -Bu tests/experiments/papers/search_start.py --run "${NEW_RUN:?}" --steps search_pruned
 ```
+
+The 13:02 preview on 22 December confirmed all required search choices for 39 vector tasks.
+All 5 hERG Ki folds would be eligible before Slurm, memory and wall checks.
+The other 190 folds were waiting for views across 65 molecular folds, 85 antibody folds, 30 nucleotide folds and 10 reaction folds.
+The preview left the main searches and all 400 full comparisons closed.
+The isolated hERG Ki fold still needs a verified search report before opening production searches.
 
 #### Independent MoleculeACE comparison
 

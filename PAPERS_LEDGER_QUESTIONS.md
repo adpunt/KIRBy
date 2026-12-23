@@ -1,11 +1,12 @@
 # Papers ledger questions
 
-**22 December** · Adelaide asked for the ledger first, then every open question, one at a time.
+**23 December** · Adelaide asked for the ledger first, then every open question, one at a time.
 The numbers identify topics in these notes.
 Adelaide answered questions 1 to 6.
 The main searches have all required choices for the 39 vector tasks.
 Adelaide also wants per-series models and vector models on transformed nucleotide sequences.
-The next open question concerns a Paper 2 comparison on LogD, Caco-2 and hERG Ki.
+The failed QM9 conversion comes first.
+The next Paper 2 question concerns a comparison on LogD, Caco-2 and hERG Ki.
 
 After the [ledger checks](PAPERS_LEDGER_STATUS.md#work-available-to-the-100-general-jobs), return to each open topic.
 Give the prediction task, the calculation affected, the options, the measured differences and a recommendation before asking for a decision.
@@ -13,6 +14,29 @@ Give the prediction task, the calculation affected, the options, the measured di
 - Questions 7 and 10 to 16 concern Paper 2 and new prediction tasks.
 - Questions 8 and 9 concern the separate cliff classifier sweep.
 - Question 17 follows the representative noise results on fold 0.
+
+## QM9 SELFIES conversion
+
+Adelaide wrote “QM9 is my MOST IMPORTANT dataset as it is computed molecular properties (free of noise)”.
+The 3 prediction tasks share one SELFormer representation.
+On the local QM9 sample, SELFIES 2.1.1 accepted 4,974 molecules and rejected 21 molecules.
+The conversion failed on positively charged carbon in 15 molecules and neutral nitrogen in 6 molecules.
+
+Each line covers the same 21 failures.
+The identity check compares canonical isomeric SMILES after decoding with the original molecule.
+Both successful alternatives also matched all 21 original InChIKeys.
+
+| Conversion on failed molecules only | Molecules recovered after decoding |
+|---|---:|
+| Original SMILES with the current limits | 0 of 21 molecules |
+| Disable strict encoding and keep the current decoding limits | 0 of 21 molecules |
+| Canonical SMILES with the current limits | 6 of 21 molecules |
+| Original SMILES with the SELFIES hypervalent settings | 6 of 21 molecules |
+| Original SMILES allowing 4 bonds for positively charged carbon and 5 for neutral nitrogen | 21 of 21 molecules |
+| Allow 4 bonds for positively charged carbon and use RDKit canonical SMILES for the 6 nitrogen cases | 21 of 21 molecules |
+
+The effect on held-out RMSE and the time to rebuild SELFormer on ARC are unmeasured.
+The choice remains open.
 
 ## 1. How should the worker average validation loss? Decided on 21 December
 
