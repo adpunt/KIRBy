@@ -88,9 +88,14 @@ def _copy_private(source, target, identity, marker):
 
 
 def copy_views(source_settings, isolated_settings, task):
-    """Publish the task directory only after the copy and source both pass."""
+    """Copy views for a registered pretraining prediction task."""
     if task not in plan.PRETRAINING_DATASETS:
         raise ValueError('Expected a registered pretraining prediction task')
+    _copy_verified_views(source_settings, isolated_settings, task)
+
+
+def _copy_verified_views(source_settings, isolated_settings, task):
+    """The caller checks task eligibility. Publish only after both copies pass."""
     cache, dest, shared = _locations(source_settings, isolated_settings)
     folder = views.folder_name(task)
     source = cache / 'rep_cache' / folder
@@ -109,5 +114,5 @@ def copy_views(source_settings, isolated_settings, task):
         views.check_complete(stage, task)
         if (_snapshot(cache, shared, task) != snapshot
                 or _locations(source_settings, isolated_settings) != (cache, dest, shared)):
-            raise ValueError(f'Original views changed during the pretraining check for {task}')
+            raise ValueError(f'Original views changed during the check for {task}')
         target.rename(dest / 'rep_cache' / folder)
