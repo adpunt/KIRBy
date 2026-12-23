@@ -35,6 +35,11 @@ Both successful alternatives also matched all 21 original InChIKeys.
 | Original SMILES allowing 4 bonds for positively charged carbon and 5 for neutral nitrogen | 21 of 21 molecules |
 | Allow 4 bonds for positively charged carbon and use RDKit canonical SMILES for the 6 nitrogen cases | 21 of 21 molecules |
 
+The locally cached SELFormer tokenizer recognized every token for all 4,995 molecules under both successful conversions.
+The longest input had 89 tokens against a limit of 512 tokens.
+The alternatives gave different tokens for the 6 nitrogen cases only.
+Both alternatives left the other 4,974 successful conversions unchanged.
+
 The effect on held-out RMSE and the time to rebuild SELFormer on ARC are unmeasured.
 The choice remains open.
 

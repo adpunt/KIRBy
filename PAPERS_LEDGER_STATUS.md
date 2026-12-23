@@ -77,6 +77,35 @@ The input file, ordered molecules, activity labels and groups have separate chec
 | Activity labels, SHA256 | `d4dfb9951231d12b0761f8a2582de3df084420ad46bd1535f0f856b4155d5719` |
 | Scaffold groups, SHA256 | `93f4bbe28363133d336b651d8f3be877b44e75d213c12f3cdcd06a05c723d3fb` |
 
+#### Commands for the failed builds
+
+On an allocated ARC CPU, the following commands check the saved files without fitting models or changing the run.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy
+export KIRBY_SKIP_INSTALLS=1
+source ./setup.sh
+export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
+python3 -Bu tests/experiments/papers/check_qm9_selfies.py --run "$NEW_RUN"
+python3 -Bu tests/experiments/papers/retry_failed_views.py --run "$NEW_RUN" --dataset herg
+```
+
+The [QM9 check](tests/experiments/papers/check_qm9_selfies.py) compares both proposed conversions with the original molecules.
+The [hERG preview](tests/experiments/papers/retry_failed_views.py) checks the most recent failed build and the current FLuID inputs.
+Check the original training file, ordered InChIKeys, activity labels and scaffold groups before applying the preview.
+The preview leaves all jobs and files alone.
+An approved retry keeps the original links together and leaves the shared arrays unchanged.
+The next available CPU job builds hERG blocking views in the private December folder.
+The ledger keeps the failed attempt count and appends the next attempt to the same log.
+
+#### Independent check of a standard pruned fold
+
+The [isolated antibody check](tests/experiments/papers/check_pruned_views.py) can copy completed views into a separate run.
+The isolated run has its own settings, ledger, logs and search caches.
+The view check still loads the ordered samples before the pruned search can start.
+The check does not copy any scores or change production priorities.
+ARC has not yet verified a completed standard pruned fold in the reports received here.
+
 ### ARC on 22 December
 
 #### Changes to the work listed in the December run

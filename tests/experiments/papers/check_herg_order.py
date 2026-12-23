@@ -32,7 +32,7 @@ def _keys(smiles):
     return keys
 
 
-def check(cache):
+def inspect(cache):
     from experiments._shared import _rep_identity
     from experiments.papers.search_inputs import digest
     import find_best_hybrid_molecular as loader
@@ -57,17 +57,25 @@ def check(cache):
     current = _rep_identity(smiles)
     if source != _source() or before != (views._stamp(source), views._stamp(record)):
         raise ValueError('hERG source or sample order record changed during the check')
-    print(f'FLuID | {source} | RDKit {rdBase.rdkitVersion}')
-    print(f'Source SHA256 | {sha.hexdigest()}')
-    print(f'Current SMILES | {len(smiles)} molecules | SHA1 {current["sha1"]}')
-    print(f'Ordered InChIKeys SHA256 | {digest(keys)}')
-    print(f'Labels | {sum(labels)} active molecules | SHA256 {digest(labels)}')
-    print(f'Scaffolds | {count} groups | SHA256 {digest(groups)}')
     n, saved = views._stored_order(folder)
     if before[1] != views._stamp(record):
         raise ValueError('hERG sample order record changed during the check')
-    print(f'Saved SMILES | {n} molecules | SHA1 {saved}')
-    match = (n, saved) == (current['n_rows'], current['sha1'])
+    return dict(path=str(source), rdkit=rdBase.rdkitVersion, file=sha.hexdigest(),
+                current=current, keys=digest(keys), active=int(sum(labels)), labels=digest(labels),
+                count=count, groups=digest(groups), saved=dict(n_rows=n, sha1=saved))
+
+
+def check(cache):
+    data = inspect(cache)
+    current, saved = data['current'], data['saved']
+    print(f'FLuID | {data["path"]} | RDKit {data["rdkit"]}')
+    print(f'Source SHA256 | {data["file"]}')
+    print(f'Current SMILES | {current["n_rows"]} molecules | SHA1 {current["sha1"]}')
+    print(f'Ordered InChIKeys SHA256 | {data["keys"]}')
+    print(f'Labels | {data["active"]} active molecules | SHA256 {data["labels"]}')
+    print(f'Scaffolds | {data["count"]} groups | SHA256 {data["groups"]}')
+    print(f'Saved SMILES | {saved["n_rows"]} molecules | SHA1 {saved["sha1"]}')
+    match = current == saved
     print('Ordered SMILES match' if match else 'Ordered SMILES differ')
     print('No view values checked. No files changed.')
     return 0 if match else 1
