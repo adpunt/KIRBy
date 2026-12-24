@@ -83,9 +83,14 @@ def check_loaded(result, key, data, n):
 
 def validate(data, task, key, count, directory):
     """Compare the saved identities with the matching task and training rows."""
-    if key not in EXPERIMENTS or directory is None:
+    from experiments.papers import paper2
+
+    if directory is None or key not in EXPERIMENTS and key not in (paper2.CENSUS, paper2.SCAFFOLD):
         return
     try:
+        if key == paper2.CENSUS:
+            meta, = data['per_dataset']
+            data = dict(meta, per_fold=[dict(r, n_val=r['n_held_out']) for r in meta['hybrid_folds']])
         _validate(data, task, key, count, directory)
     except (KeyError, TypeError, IndexError, AttributeError) as exc:
         raise ValueError(f'Incomplete {key} training features for {task}') from exc

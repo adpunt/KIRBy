@@ -21,7 +21,7 @@ TASK = 'flab_expression_koenig'
 BINARY = 'flab_binding_adams'
 
 
-def _writer(monkeypatch, tmp_path, task=TASK, *, single=False):
+def _writer(monkeypatch, tmp_path, task=TASK, *, single=False, entropy=False):
     """Use real fold records, final JSON and the same checkpoint key as the worker."""
     positions = 228
     if task in scaffold_results.ADAMS:
@@ -45,6 +45,12 @@ def _writer(monkeypatch, tmp_path, task=TASK, *, single=False):
     index = np.arange(20)
     folds = [(index[index % 5 != k], index[index % 5 == k]) for k in range(5)]
     views = {'left': index[:, None], 'right': (index + 1)[:, None]}
+    if entropy:
+        from _papers_training_fixture import defer
+        name = 'esm2_entropy_top20'
+        views[name] = np.column_stack((index // 2, index))
+        defer(views)
+        complexity_helpers.DATASET_REPS[task]['general'].append(name)
     info = dataset_policy.DATASET_REGISTRY_DATA[task]
     data = dict(task_type=info.task_type, labels=index % 2 if task == BINARY else index,
                 heavy_seqs=['A' * 114] * len(index), light_seqs=['C' * (positions - 114)] * len(index),
@@ -61,6 +67,8 @@ def _writer(monkeypatch, tmp_path, task=TASK, *, single=False):
 
     def select(reps, *a, **kwargs):
         called.append(kwargs['fold_i'])
+        if entropy:
+            np.testing.assert_array_equal(reps['esm2_entropy_top20'].train, kwargs['train_idx'])
         search = SimpleNamespace(baselines={rep: dict.fromkeys(models, .5) for rep in reps})
         base = dict(selected=[dict(rep=name, score=.5) for name in ('left', 'right')])
         hybrids = [dict(blueprint=SimpleNamespace(reps=[name]), budget=10, aug_condition='none',
@@ -93,6 +101,20 @@ def _writer(monkeypatch, tmp_path, task=TASK, *, single=False):
         return json.loads((tmp_path / f'opig_scaffold_hybrid_{task}.json').read_text())
 
     return run, called, saved
+
+
+def test_scaffold_uses_training_positions_and_rechecks_each_fold(monkeypatch, tmp_path):
+    ds = 'flab_binding_koenig'
+    run, called, saved = _writer(monkeypatch, tmp_path, ds, entropy=True)
+    result = run()
+    name = 'esm2_entropy_top20'
+    assert [r['training_view_widths'][name] for r in result['per_fold']] == [1, 2, 2, 2, 2]
+    saved[2]['training_views'][name]['features_sha256'] = '0' * 64
+    assert run() == result
+    assert called == [0, 1, 2, 3, 4, 2]
+    result['per_fold'][2]['training_views'][name]['values_sha256'] = 'a' * 64
+    with pytest.raises(ValueError, match='training features'):
+        scaffold_results.validate(result, ds, 5)
 
 
 @pytest.mark.parametrize('task', ['flab_expression_adams', 'flab_binding_adams'])

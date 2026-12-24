@@ -1,6 +1,6 @@
 # Papers 2 and 3 · what still needs doing
 
-**24 December · ARC audit received at 18:12 UK time.** The ledger is running searches. Neither paper is collecting its experiment results yet. The first priority is to add the two approved searches while keeping the work already done. The next priority is to start each experiment as soon as its own inputs are ready.
+**24 December · ARC snapshot at 18:13:51 UK time.** The ledger is running searches. Neither paper is collecting its experiment results yet. The first priority is to add the two approved searches while keeping the work already done. The next priority is to start each experiment as soon as its own inputs are ready.
 
 | Work in the December run | Finished | What still needs to happen |
 |---|---:|---|
@@ -10,10 +10,10 @@
 | Reduced comparisons | Absent from this run | Add 400 after checking compatibility with existing jobs. |
 | Paper 2 | 0 of 877 | Open the experiments with checked inputs and settings. Six further comparisons from the outline are listed below. |
 | Paper 3 | 0 of 1,040, plus 800 later noise calculations | Start the independent MoleculeACE check. Verify the other experiments and review the first noise results before the later folds. |
-| Pretraining | 36 of 55 search comparisons recorded, 0 of 220 training calculations | Verify the two newest comparisons, the molecule lists and the training checks. |
+| Pretraining | 37 of 55 search comparisons recorded, 0 of 220 training calculations | Verify the three newest comparisons, the molecule lists and the training checks. |
 | New datasets and sequence comparisons | No initial model sweeps registered in this run | Add the new work after the input and model checks. Keep the current 39 vector tasks. |
 
-The two papers share 30 prediction tasks. Count their searches once. One ARC job can finish several calculations. The last report found **150 waiting jobs for 146 ready calculations**, before adding augmentation. Slurm confirmed all seven missing jobs timed out on attempt one of four. None has exhausted its attempts. The latest audit confirmed 22 active calculations. A new queue count is needed. The [ARC queue preview](tests/slurm_scripts/runbook/PAPERS.md#top-up-general-arc-jobs) now subtracts existing waiting jobs. Check it again after adding the two searches. A full waiting list today does not cover experiments that are still closed.
+The two papers share 30 prediction tasks. Count their searches once. One ARC job can finish several calculations. The last report found **150 waiting jobs for 145 ready calculations**, before adding augmentation. Slurm confirmed all seven missing jobs timed out on attempt one of four. None has exhausted its attempts. The latest audit confirmed 22 active calculations. There were no matching runtimes for those 145 calculations. The [ARC queue preview](tests/slurm_scripts/runbook/PAPERS.md#top-up-general-arc-jobs) now subtracts existing waiting jobs. Check it again after adding the two searches. A full waiting list today does not cover experiments that are still closed.
 
 ## One ARC report
 
@@ -85,14 +85,16 @@ The December run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`. Th
 
 ### ARC progress
 
-24 December, 18:12 · Slurm confirmed 11 main searches, 10 pretraining search comparisons and one build running. All seven missing jobs hit their time limit. The next check is the saved work for each. Keep finished files and attempt counts.
+24 December, 18:13:51 · Slurm confirmed 11 main searches, 10 pretraining search comparisons and one build running. All seven missing jobs hit their time limit. The next check is the saved work for each. Keep finished files and attempt counts.
 
 | What timed out | Job numbers | Evidence so far |
 |---|---|---|
 | Main search, Factor Xa fold 2 | 14323481 | Saved counts needed |
 | Pretraining comparisons, hERG IC50 fold 0 and LogD fold 2 | 14323480 and 14323479 | Saved counts needed |
-| Pretraining comparison, Factor Xa fold 1 | 14323472 | Log reached 78 of 180 LightGBM configurations. Files exist for the pruned search, both DNN comparisons and the full LightGBM search. Saved score counts still need checking. |
+| Pretraining comparison, Factor Xa fold 1 | 14323472 | 75 of 180 LightGBM scores saved. Resume the remaining 105 in this comparison. The log reached 78. Verify the pruned search and DNN comparisons independently. |
 | FLAb binding for Koenig, expression and binding for Adams | 14323474, 14323483 and 14323484 | Check finished views and saved ProstT5 predictions before estimating the remaining time. |
+
+At 18:13:51 Koenig expression reached 1,980 of 4,277 sequences with 17 minutes left. HER2 binary reached 2,951 of 3,360 configurations with 24 minutes left. Check accounting and saved progress for both. All four slow D2 folds advanced. The QM9 and hERG blocking rebuilds were still waiting.
 
 24 December, 17:14 · Revision `b0ea8b23` could read the December queue. Slurm confirmed 10 main searches, 11 pretraining comparisons and one FLAb build. The earlier verification read 34 completed search comparisons and checked all 31 completed builds.
 
@@ -101,6 +103,8 @@ The December run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`. Th
 S03 compares the label information in the features a hybrid took from each view with random features and principal components of the same size. The calculation now includes features added by augmentation. A small check passed for both methods and rejected a missing added view.
 
 Local checks now cover training the features separately on each split in 12 more experiments. This affects the graph kernel for molecules, the ESM-2 entropy features for antibodies and the one-hot reaction features. Verify one task of each kind against the first completed searches on ARC. For hERG IC50, check the experiments that use individual measurements separately from the main search, which uses molecule means.
+
+The census of identical vectors now separates the descriptive count over all samples from the counts made with each fold’s training features. The scaffold comparisons for Adams expression and Koenig binding also use ESM-2 features fitted on each training fold. The Adams position count is still open.
 
 The December plan lacks these six comparisons from the outline. The two marked tentative need Adelaide’s decision before they become scheduled work.
 
@@ -115,7 +119,7 @@ The December plan lacks these six comparisons from the outline. The two marked t
 
 ### Paper 3 similarity and noise
 
-Local examples for S02, S05, S08 and S10 now fit the features on the training samples and use the same features for prediction. S08 and S10 reject missing fits before completion or reuse. An undefined Spearman correlation due to constant predictions is recorded separately. Check the saved scores on ARC. Review S02 and S05 for failures inside a comparison and check training features in the noise experiments.
+Local examples for S02, S05, S08 and S10 now fit the features on the training samples and use the same features for prediction. S08 and S10 reject missing fits before completion or reuse. An undefined Spearman correlation due to constant predictions is recorded separately. Check the saved scores on ARC. S02 checks the winning single representation against the training scores. S05 checks the fixed and selected scores. S09 verifies the three input comparisons before it reports them. The extra distances for binary features and counts in S05 still need implementing. Check training features in the noise experiments too.
 
 ### Activity cliffs
 

@@ -43,7 +43,7 @@ TASK = 'flab_expression_koenig'
 BINARY = 'tz_her2_binary'
 
 
-def _writer(monkeypatch, tmp_path, ds=TASK, *, single=False):
+def _writer(monkeypatch, tmp_path, ds=TASK, *, single=False, entropy=False):
     """Exercise the script and real checkpoint reader without model or data access."""
     engine = import_module('kirby.find_best_hybrid')
     monkeypatch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
@@ -63,8 +63,18 @@ def _writer(monkeypatch, tmp_path, ds=TASK, *, single=False):
     folder.mkdir()
     index = np.arange(20)
     views = dict(left=index[:, None].copy(), right=(index // 2)[:, None], donor=(index + 1)[:, None])
+    second = 'right'
+    if entropy:
+        from _papers_training_fixture import defer
+        from experiments.papers import representation_cache
+        second = representation_cache.ENTROPY_VIEW
+        complexity_helpers.DATASET_REPS[ds]['general'][1] = second
+        views[second] = np.column_stack((views.pop('right'), index))
+        defer(views)
+        monkeypatch.setattr(representation_cache, 'entropy_cache_info', lambda p: {'n_samples': 20})
     for name in views:
-        (folder / (name + '.npy')).touch()
+        if name != 'esm2_entropy_top20':
+            (folder / (name + '.npy')).touch()
     info = dataset_policy.DATASET_REGISTRY_DATA[ds]
     data = dict(reps=views, domain=info.domain, heavy_seqs=['A'] * len(index), groups=index.copy(),
                 task_type=info.task_type, labels=index % 2 if ds == BINARY else index.copy())
@@ -84,6 +94,8 @@ def _writer(monkeypatch, tmp_path, ds=TASK, *, single=False):
 
     def select(base, *a, **kw):
         called.append(kw['fold_i'])
+        if entropy:
+            np.testing.assert_array_equal(base[second].train, kw['train_idx'])
         detail = dict(selected=[dict(rep=name, score=.5) for name in base])
         return {m: dict(base=list(base), base_detail=detail,
                         hybrids=[hybrid('left')] if single else [hybrid(k) for k in base],
@@ -93,7 +105,7 @@ def _writer(monkeypatch, tmp_path, ds=TASK, *, single=False):
     monkeypatch.setattr(_shared, 'fold_standard_selection', select)
     monkeypatch.setattr(_shared, 'fold_searches', lambda *a, **kw: {'none': SimpleNamespace()})
     monkeypatch.setattr(_shared, 'top_hybrids_across_models',
-                        lambda *a, **kw: dict(selected=[hybrid('right')]))
+                        lambda *a, **kw: dict(selected=[hybrid(second)]))
     monkeypatch.setattr(_shared, 'build_fold_hybrid',
                         lambda train, test, y, bp, **kw: (train[bp.view], test[bp.view], {}))
 
@@ -113,6 +125,57 @@ def _writer(monkeypatch, tmp_path, ds=TASK, *, single=False):
 
     return SimpleNamespace(run=run, path=path, checkpoint=checkpoint, called=called,
                            data=data, folder=folder, folds=folds)
+
+
+def test_training_positions_match_the_hybrid_but_do_not_change_descriptive_counts(monkeypatch, tmp_path):
+    from experiments.papers import ledger, pruned_winners
+
+    w = _writer(monkeypatch, tmp_path, entropy=True)
+    name = 'esm2_entropy_top20'
+    data = w.run()
+    meta = data['per_dataset'][0]
+    assert meta['single_view_scope'] == 'all_samples_descriptive'
+    descriptive = next(r for r in data['per_representation'] if r.get('representation') == name)
+    assert descriptive['n_molecules_sharing'] == 0
+    matched = [f['matched_views'] for f in meta['hybrid_folds']]
+    rows = [next(r for r in counts['per_representation'] if r['representation'] == name)
+            for counts in matched]
+    assert [r['n_molecules_sharing'] for r in rows] == [20, 0, 0, 0, 0]
+    assert rows[0]['n_held_out_merged'] == 4
+    assert matched[0]['whole_pool_concatenated'][0]['n_held_out_merged'] == 0
+    assert w.run()['per_dataset'] == data['per_dataset'] and w.called == list(range(5))
+
+    def original(root, settings, task, k, method):
+        assert task == TASK and method == 'none'
+        row = meta['hybrid_folds'][k]
+        return dict(input_record=dict(views_sha256=row['training_view_sources'],
+                                      widths=row['training_view_widths'],
+                                      training_views=row['training_views']))
+
+    monkeypatch.setattr(ledger, 'read_settings', lambda root: {})
+    monkeypatch.setattr(pruned_winners, 'load', original)
+    paper2.validate(data, TASK, paper2.CENSUS, {'n_outer_folds': 5}, complexity_dir=tmp_path / 'complexity')
+    monkeypatch.setattr(pruned_winners, 'load', lambda *args, **kwargs: original(
+        tmp_path, {}, TASK, 1, 'none'))
+    with pytest.raises(ValueError, match='Different .* training features'):
+        paper2.validate(data, TASK, paper2.CENSUS, {'n_outer_folds': 5}, complexity_dir=tmp_path / 'complexity')
+    rows[0]['n_features'] = 2
+    with pytest.raises(ValueError, match='width'):
+        paper2.validate(data, TASK, paper2.CENSUS, {'n_outer_folds': 5})
+
+
+def test_census_checks_donors_against_the_main_search(monkeypatch, tmp_path):
+    from experiments.papers import selected_features
+
+    w = _writer(monkeypatch, tmp_path)
+    monkeypatch.setenv(selected_features.VARIABLE, json.dumps([TASK, ['capped', 'uncapped']]))
+    monkeypatch.setattr(additional_search, 'metadata', lambda task: selected_features.identity())
+    data = w.run()
+    views = data['per_dataset'][0]['hybrid_pool']
+    assert views['augmentation'] == ['donor']
+    views['augmentation'] = []
+    with pytest.raises(ValueError, match='shared vector census'):
+        paper2.validate(data, TASK, paper2.CENSUS, {'n_outer_folds': 5})
 
 
 def test_cached_qm9_tasks_use_shared_folder(monkeypatch, tmp_path):

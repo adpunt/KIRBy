@@ -675,7 +675,7 @@ def _similarity(name, key, data, folds, settings):
         check_s01(name, scores)
     else:
         check_similarity_training(name, key, data, settings=settings)
-    if key in ('s08', 's10'):
+    if key in ('s02', 's05', 's08', 's10'):
         from experiments.papers import similarity_scores
         similarity_scores.check_result(name, key, data, folds)
 

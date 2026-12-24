@@ -81,6 +81,7 @@ import numpy as np
 
 from experiments.similarity.similarity_helpers import _CODE_FAULTS
 
+from experiments.papers import similarity_scores
 from experiments._shared import (
     load_data, get_config, create_experiment_parser,
     save_experiment_results,
@@ -229,6 +230,12 @@ def _violation_rows(D, y, *, ks, schemes, is_clf):
     return rows
 
 
+def _correlation(rho):
+    if np.isfinite(rho):
+        return {'sac_rho': float(rho)}
+    return {'sac_rho': None, 'sac_undefined': True} if similarity_scores.papers() else {'sac_rho': None}
+
+
 def _score_space(X_train, X_test, y_test, *, axes, n_sample, is_clf,
                  weightings=None):
     """Every held-out number for one distance space on one fold.
@@ -259,7 +266,7 @@ def _score_space(X_train, X_test, y_test, *, axes, n_sample, is_clf,
                     D, y_test, n_sample, is_clf=is_clf)
                 sali = compute_sali(D, y_test, is_clf=is_clf)
                 row.update({
-                    'sac_rho': (float(rho) if np.isfinite(rho) else None),
+                    **_correlation(rho),
                     'sali_mean': sali['mean'],
                     'sali_n_identical_pairs': sali['n_identical_pairs'],
                     'neighbour_violation': _violation_rows(
@@ -491,6 +498,10 @@ def _fold_unit(data, dataset_name, *, fold_i, n_folds, train_idx, test_idx,
         neighbour_spaces=True, verbose=False)
     factories = get_model_factories(list(models) + ['knn'],
                                     task_type=task_type, n_samples=len(tr))
+    if similarity_scores.papers():
+        for model in [*models, 'knn']:
+            if not callable(factories.get(model)):
+                raise ValueError(f's02 requires {model} for {len(tr)} training samples')
 
     # Single-representation distance spaces: knn's 2 from the distance search
     # and each decided model's 2 base representations (Part 1 step 5; the
@@ -533,8 +544,7 @@ def _fold_unit(data, dataset_name, *, fold_i, n_folds, train_idx, test_idx,
                     matrix = _held_out_distance(scaled, distance, weights)
                     rho, _ = similarity_activity_correlation(
                         matrix, y[tr], n_sample, is_clf=is_clf)
-                    training.append(dict(distance=distance, weighting=weighting,
-                                         sac_rho=float(rho) if np.isfinite(rho) else None))
+                    training.append(dict(distance=distance, weighting=weighting, **_correlation(rho)))
                     del matrix
             singles[rep]['training_scores'] = training
 
@@ -604,6 +614,9 @@ def _fold_unit(data, dataset_name, *, fold_i, n_folds, train_idx, test_idx,
                                         weight_methods=weight_methods),
             'unavailable': bsel['unavailable'],
         }
+        if similarity_scores.papers():
+            by_budget[str(b)]['selected_counts'] = {
+                m: len((ms or {}).get('hybrids') or []) for m, ms in bsel['models'].items()}
 
     sel_models = {}
     for m, ms in (sel.get('models') or {}).items():
@@ -766,11 +779,22 @@ def run(data, config, output_dir, dataset_name, **kwargs):
 
     folds = list(sim_outer_folds(data, config))
     payloads, fold_errors = {}, {}
+    papers = similarity_scores.papers()
+    if papers:
+        from experiments.papers import augmentation
+        names = augmentation.views_for(dataset_name)['general']
     for f_i, (train_idx, test_idx) in enumerate(experiment_folds(folds)):
         print(f"\n  -- fold {f_i + 1} of {len(folds)}: {len(train_idx)} "
               f"training, {len(test_idx)} held-out molecules --")
         current, details = fold_training_inputs(data, train_idx, test_idx)
         saved = saved_training_fold(_ck, f_i, details)
+        if papers and saved is not None:
+            try:
+                similarity_scores.s02_fold(dataset_name, saved, f_i, models, axes, budgets_general,
+                                           budgets_distance, weight_methods, names)
+            except ValueError as exc:
+                print(f'    Repeating fold {f_i}. {exc}')
+                saved = None
         if saved is not None:
             payloads[f_i] = saved
             continue
@@ -785,12 +809,17 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         except _CODE_FAULTS:
             raise  # a fault in the code, not a failed search
         except Exception as e:
+            if papers:
+                raise
             import traceback
             fold_errors[str(f_i)] = f'{type(e).__name__}: {e}'
             print(f"  fold {f_i} FAILED: {type(e).__name__}: {e}")
             traceback.print_exc()
             continue
         p.update(details)
+        if papers:
+            similarity_scores.s02_fold(dataset_name, p, f_i, models, axes, budgets_general,
+                                       budgets_distance, weight_methods, names)
         payloads[f_i] = p
         _ck.put(p, fold=f_i)
         for name, c in p['comparisons'].items():

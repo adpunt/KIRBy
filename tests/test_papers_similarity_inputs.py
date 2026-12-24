@@ -19,22 +19,28 @@ SETTINGS = dict(n_outer_folds=5, paper3_smoke=True, paper3=dict(s05_selection='t
 
 @pytest.fixture
 def results(tmp_path):
+    from experiments._shared import FULL_BUDGETS, DISTANCE_BUDGETS
+    from experiments.papers import plan, augmentation
+    from experiments.similarity import s05_knn_prediction as s05
+    from experiments.similarity.similarity_helpers import knn_axes
+    models, axes = plan._registered_models(TASK), knn_axes(None, 40)
+    names = augmentation.views_for(TASK)['general']
     for experiment in check._SUMMARY_INPUTS:
         directory = tmp_path / experiment
         directory.mkdir()
-        result = dict(prediction_task=TASK, result_status='ok',
+        result = dict(prediction_task=TASK, result_status='ok', models=models, n_outer_folds=5,
                       input_fingerprint=dict(n_splits=5, labels_hash=11, groups_hash=22))
         if experiment.startswith('s02'):
-            result['folds'] = [dict(fold=0, comparisons=['example'])]
+            result.update(knn_axes=axes, weight_methods=['lightgbm_gain'],
+                          budgets=dict(general=FULL_BUDGETS, distance=DISTANCE_BUDGETS),
+                          folds=[example.geometry(models, axes, FULL_BUDGETS, DISTANCE_BUDGETS, names)])
         elif experiment.startswith('s05'):
             result['paper3_settings'] = dict(KIRBY_S05_SELECTION='training', KIRBY_PAPER3_SMOKE='1')
-            result['per_fold'] = {'0': dict(fold=0, arms={'example': {}})}
+            result.update(knn_settings=axes, selection='training', options=None, metric='rmse',
+                          lower_is_better=True, per_fold={'0': example.neighbours(models, axes, names)})
+            s05._summarise(result, 5, axes, True, 'rmse', quiet=True)
         else:
-            from experiments._shared import FULL_BUDGETS, DISTANCE_BUDGETS
-            from experiments.papers import plan
-            from experiments.similarity.similarity_helpers import knn_axes
             budgets = sorted(set(FULL_BUDGETS) | set(DISTANCE_BUDGETS))
-            models, axes = plan._registered_models(TASK), knn_axes(TASK, 40)
             fold = example.dimensions(fold_i=0, train_idx=range(32), val_idx=range(32, 40),
                                       models=models, gen_budgets=budgets, axes=axes)
             result.update(folds=[fold], reduced_search_id=IDENTITY, models=models,
@@ -66,6 +72,30 @@ def test_summary_requires_unchanged_input_files_and_search_identity(results):
     input_path.write_text(input_path.read_text() + '\n')
     with pytest.raises(ValueError, match='no longer matches'):
         verify(summary)
+
+
+def test_summary_checks_training_choice_and_saved_s05_readings(results):
+    from experiments.similarity import s05_knn_prediction as s05
+    from experiments.papers import similarity_scores
+
+    data, _ = check.similarity_inputs(results, TASK, SETTINGS, IDENTITY)
+    geometry, knn = (data[name] for name in check._SUMMARY_INPUTS[:2])
+    comp = next(iter(geometry['folds'][0]['comparisons'].values()))
+    comp['rows'][0]['single_rep'] = 'wrong'
+    with pytest.raises(ValueError, match='training winner'):
+        similarity_scores.check_result(TASK, 's02', geometry, [0])
+    knn['selected_comparison'][0]['single'] = 'wrong'
+    with pytest.raises(ValueError, match='selected_comparison'):
+        similarity_scores.check_result(TASK, 's05', knn, [0])
+    knn['selection'], knn['options'] = 'equal', ['distance_hybrid', 'similarity_hybrid']
+    knn['paper3_settings'].update(KIRBY_S05_SELECTION='equal', KIRBY_S05_OPTIONS=','.join(knn['options']))
+    knn['per_fold'] = {str(i): dict(knn['per_fold']['0'], fold=i) for i in range(5)}
+    s05._summarise(knn, 5, knn['knn_settings'], True, 'rmse', quiet=True)
+    similarity_scores.check_result(TASK, 's05', knn, range(5))
+    assert all(r['option_counts'] == {'single': 72, 'hybrid': 72} for r in knn['selected_comparison'])
+    knn['fold_reselection_result']['knn']['delta'] = 1.
+    with pytest.raises(ValueError, match='fold_reselection_result'):
+        similarity_scores.check_result(TASK, 's05', knn, range(5))
 
 
 @pytest.mark.parametrize('change', ['wrong_group', 'wrong_labels', 'missing_id', 'unexpected_id',

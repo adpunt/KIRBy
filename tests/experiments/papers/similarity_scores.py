@@ -1,6 +1,7 @@
-"""Check the fits inside each Paper 3 S08 fold and S10 comparison."""
+"""Check Paper 3 similarity comparisons before saving or reusing their scores."""
 from contextlib import contextmanager
 from itertools import product
+import json
 import math
 import os
 
@@ -24,7 +25,8 @@ def _require(condition, message):
 
 def _errors(row):
     for key, value in row.items():
-        if value and (key in ('error', 'errors', 'failed') or key.endswith('_error')):
+        if value and (key in ('error', 'errors', 'failed', 'build_failed', 'not_computed')
+                      or key.endswith('_error')):
             raise ValueError(f'{key} {value}')
 
 
@@ -99,6 +101,141 @@ def _selection(task, record, selection, models):
         selected = selection['models'][model]
         _require(1 <= len(selected['hybrids']) <= 2, f'Missing hybrid for {model}')
     return why
+
+
+def _correlations(rows, axes, weightings):
+    expected = set(product(axes['metrics'], ['unweighted', *weightings]))
+    _require(len(rows) == len(expected) and {(r['distance'], r['weighting']) for r in rows} == expected,
+             'Missing distance or importance comparison')
+    for row in rows:
+        _errors(row)
+        if row['sac_rho'] is None:
+            _require(row.get('sac_undefined') is True, 'Missing distance correlation')
+        else:
+            _score(row['sac_rho'], 'distance correlation')
+
+
+def s02_fold(task, record, fold, models, axes, general, distance, methods, names):
+    """Recreate each pairing from the training correlations, including the budget sweep."""
+    from experiments.similarity import s02_hybrid_similarity as s02
+
+    with _at(f'{task} s02 fold {fold}'):
+        _errors(record)
+        sel = record['selection']
+        why = _selection(task, sel, sel, models)
+        singles = record['singles']
+        _require(record['fold'] == fold and set(singles) == set(names), 'Different fold or representations')
+        for name, single in singles.items():
+            with _at(name):
+                _errors(single)
+                for key in ('scores', 'training_scores'):
+                    _correlations(single[key], axes, [s02._SINGLE_WEIGHT_METHOD])
+        _require(set(record['by_budget']) == set(map(str, set(general).union(distance))),
+                 'Missing feature budgets')
+        for budget, block in [(None, record), *record['by_budget'].items()]:
+            with _at('selected hybrids' if budget is None else f'{budget} features'):
+                hybrids = block['hybrids']
+                main = budget is None
+                predictive = main or int(budget) in general
+                knn = main or int(budget) in distance
+                target = {}
+                if main:
+                    counts = {m: len(sel['models'][m]['hybrids']) for m in models}
+                else:
+                    counts = block['selected_counts']
+                    _require(block['budget_features'] == int(budget)
+                             and block['unavailable'] == (
+                                 {'similarity_hybrid': why} if predictive and why else {}),
+                             f"Unexpected missing comparison {block['unavailable']}")
+                _require(set(counts) == (set(models) if predictive else set()), 'Missing model')
+                for m, count in counts.items():
+                    _require(count in (1, 2), f'Missing hybrid for {m}')
+                    for rank in range(count):
+                        target[f'{m}/hybrid{rank + 1}'] = sel['models'][m]['hybrids'][rank] if main else None
+                if knn:
+                    target['knn/distance_hybrid'] = sel['distance_hybrid'] if main else None
+                if predictive and not why:
+                    target['similarity_hybrid'] = sel['similarity_hybrid'] if main else None
+                _require(set(hybrids) == set(target), 'Different selected hybrids')
+                for arm, hybrid in hybrids.items():
+                    with _at(arm):
+                        _errors(hybrid)
+                        recipe = hybrid['record']
+                        _require(hybrid['width_built'] > 0 and (
+                            recipe == target[arm] if main else recipe['budget_features'] == int(budget)),
+                            'Different selected hybrid')
+                        _correlations(hybrid['scores'], axes, methods)
+                pairs = s02._model_pairs(
+                    {m: dict(hybrids=range(n)) for m, n in counts.items()}, None,
+                    distance_arm='knn/distance_hybrid' if knn else None,
+                    similarity_arm='similarity_hybrid' if predictive and not why else None)
+                expected = s02._comparisons(singles, hybrids, pairs, axes=axes, weight_methods=methods)
+                _require(block['comparisons'] == expected, 'Different training winner or held-out difference')
+
+
+def _expected_arms(task, record, models):
+    why = _selection(task, record, record, models)
+    expected = {f'single_knn{i}': (None, rep) for i, rep in enumerate(record['knn_base'], 1)}
+    expected['distance_hybrid'] = ('distance', record['distance_hybrid'])
+    missing = {}
+    if why:
+        missing['similarity_hybrid'] = why
+    else:
+        expected['similarity_hybrid'] = ('similarity', record['similarity_hybrid'])
+    for m in models:
+        selected = record['models'][m]['hybrids']
+        for rank, entry in enumerate(selected, 1):
+            expected[f'general_{m}_{rank}'] = ('general', entry)
+        if len(selected) == 1:
+            missing[f'general_{m}_2'] = (
+                f'the per-fold general search gave {m} fewer than 2 hybrids with distinct selected features')
+    _require(set(record['arms']) == set(expected) and record['arms_missing'] == missing,
+             'Missing comparison or unexpected exclusion')
+    return expected
+
+
+def s05_fold(task, record, fold, models, axes, selection):
+    from experiments.similarity import s05_knn_prediction as s05
+
+    with _at(f'{task} s05 fold {fold}'):
+        _require(record['fold'] == fold, 'Wrong fold')
+        for name, (source, selected) in _expected_arms(task, record, models).items():
+            with _at(name):
+                arm = record['arms'][name]
+                _errors(arm)
+                _require(arm['width_built'] > 0 and (
+                    arm['kind'] == 'single' and arm['representation'] == selected if source is None else
+                    arm['kind'] == 'hybrid' and arm['hybrid'] == selected), 'Different selected representation')
+                _require(not arm['conditions_unavailable'] and set(arm['conditions']) == set(s05.CONDITIONS),
+                         f"Missing weighting {arm['conditions_unavailable']}")
+                for condition, result in arm['conditions'].items():
+                    with _at(condition):
+                        _errors(result)
+                        _knn(result['rows'], axes, record['n_train'], record['metric'])
+                        if selection == 'training':
+                            _knn(result['training'], axes, record['n_train'] - 1, record['metric'])
+
+
+def _s05_summary(result):
+    from experiments.similarity import s05_knn_prediction as s05
+
+    settings = result['paper3_settings']
+    selection = settings['KIRBY_S05_SELECTION']
+    _require(result['selection'] == selection and selection in ('equal', 'training'),
+             'Different S05 selection rule')
+    if selection == 'equal':
+        _require(result['options'] == [s.strip() for s in settings['KIRBY_S05_OPTIONS'].split(',')],
+                 'Different S05 hybrid choices')
+    rebuilt = {k: result[k] for k in ('selection', 'options', 'per_fold')}
+    s05._summarise(rebuilt, result['n_outer_folds'], result['knn_settings'], result['lower_is_better'],
+                   result['metric'], quiet=True)
+    for name in ('cells', 'fold_reselection', 'fold_reselection_result', 'selected_comparison'):
+        # Undefined correlations are NaN, which does not compare equal to itself.
+        _require(json.dumps(result[name], sort_keys=True) == json.dumps(rebuilt[name], sort_keys=True),
+                 f'S05 {name} changed relative to the saved scores')
+    for key in ('fixed_ref', 'fixed_ref_status'):
+        _require(result['summary'].get(key) == rebuilt['summary'].get(key),
+                 'S05 fixed comparison changed relative to the saved scores')
 
 
 def _neighbours(cell, axes, n_train, prediction_metric):
@@ -261,47 +398,35 @@ def s10_arm(task, record, name, arm, models, axes, source, selected):
 
 def s10_fold(task, record, models, axes):
     with _at(f"{task} s10 fold {record.get('fold')}"):
-        why = _selection(task, record, record, models)
-        expected = {f'single_knn{i}': (None, rep) for i, rep in enumerate(record['knn_base'], 1)}
-        expected['distance_hybrid'] = ('distance', record['distance_hybrid'])
-        missing = {}
-        if why:
-            missing['similarity_hybrid'] = why
-        else:
-            expected['similarity_hybrid'] = ('similarity', record['similarity_hybrid'])
-        for m in models:
-            selected = record['models'][m]['hybrids']
-            for rank, entry in enumerate(selected, 1):
-                expected[f'general_{m}_{rank}'] = ('general', entry)
-            if len(selected) == 1:
-                missing[f'general_{m}_2'] = (
-                    f'the per-fold general search gave {m} fewer than 2 hybrids with distinct selected features')
-        _require(set(record['arms']) == set(expected) and record['arms_missing'] == missing,
-                 'Missing comparison or unexpected exclusion')
-        for name, (source, selected) in expected.items():
+        for name, (source, selected) in _expected_arms(task, record, models).items():
             s10_arm(task, record, name, record['arms'][name], models, axes, source, selected)
 
 
 def check_result(task, key, result, folds):
     """Check a completed comparison before reuse, audit or the S09 summary."""
     from experiments.papers import plan
-    if task not in plan.PAPER3_DATASETS or key not in ('s08', 's10'):
+    if task not in plan.PAPER3_DATASETS or key not in ('s02', 's05', 's08', 's10'):
         return
     from experiments._shared import FULL_BUDGETS, DISTANCE_BUDGETS
     from experiments.similarity.similarity_helpers import knn_axes
 
     with _at(f'{task} {key}'):
         models = sorted(m for m in plan._registered_models(task) if m != 'knn')
-        scores = result if key == 's08' else result['results']
+        scores = result['results'] if key == 's10' else result
         _require(models and sorted(scores['models']) == models, 'Different prediction models')
-        if key == 's08':
-            records = scores['folds']
+        records = scores['folds'] if key in ('s02', 's08') else list(scores['per_fold'].values())
+        if key == 's02':
+            from experiments.papers import augmentation
+            names = augmentation.views_for(task)['general']
+            _require(scores['budgets']['general'] == list(FULL_BUDGETS)
+                     and scores['budgets']['distance'] == list(DISTANCE_BUDGETS)
+                     and scores['weight_methods'], 'Different S02 feature budgets or missing weights')
+        elif key == 's08':
             budgets = sorted(set(FULL_BUDGETS).union(DISTANCE_BUDGETS))
             _require(scores['general_budgets'] == scores['distance_budgets'] == budgets,
                      'Different S08 feature budgets')
-        else:
+        elif key == 's10':
             from experiments.similarity import s10_importance_downstream as s10
-            records = list(scores['per_fold'].values())
             _require(sorted(scores['qrasar_models']) == models and not scores['qrasar_models_missing'],
                      'Missing q-RASAR models')
             _require(scores['qrasar_screen']['top'] == s10._qrasar_screen_top()
@@ -309,14 +434,21 @@ def check_result(task, key, result, folds):
                      'Different q-RASAR or GP settings')
         _require(sorted(r['fold'] for r in records) == list(folds), 'Different folds')
         for rec in records:
-            count = rec['n_train'] + rec['n_held_out' if key == 's08' else 'n_val']
+            count = rec['n_train'] + rec[{'s02': 'n_test', 's08': 'n_held_out'}.get(key, 'n_val')]
             axes = knn_axes(None, count)
-            given = scores['knn_axes' if key == 's08' else 'knn_settings']
+            given = scores['knn_axes' if key in ('s02', 's08') else 'knn_settings']
             _require(all(given[k] == axes[k] for k in ('metrics', 'ks', 'schemes')), 'Different kNN settings')
-            if key == 's08':
+            if key == 's02':
+                s02_fold(task, rec, rec['fold'], models, axes, FULL_BUDGETS, DISTANCE_BUDGETS,
+                         scores['weight_methods'], names)
+            elif key == 's05':
+                s05_fold(task, rec, rec['fold'], models, axes, scores['selection'])
+            elif key == 's08':
                 s08_fold(task, rec, rec['fold'], models, budgets, axes)
             else:
                 s10_fold(task, rec, models, axes)
+        if key == 's05':
+            _s05_summary(scores)
         if key == 's10':
             _require(scores['gp_diagnostic'] == s10._gp_diagnostic(scores['per_fold'], task),
                      'Different GP fit counts')

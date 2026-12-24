@@ -77,6 +77,7 @@ from experiments._shared import (
     flatten_fold_weights, importance_feature_weights, fold_reselection,
 )
 from experiments.decided_grid import decided_models, decided_search, is_decided
+from experiments.papers import similarity_scores
 from experiments.papers.model_limits import training_size
 from experiments.similarity.similarity_helpers import (
     fold_training_inputs, saved_training_fold,
@@ -209,15 +210,16 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     print(f"  single-representation importance: {imp_method} "
           f"(decided on the {imp_tier} search: {imp_decided})")
 
+    papers = similarity_scores.papers()
     factories = {}
     for m in list(models) + ['knn']:
         try:
             f = get_model_factories([m], task_type=task_type, n_samples=size).get(m)
         except Exception:
-            if size_stamp:
+            if size_stamp or papers:
                 raise
             f = None
-        if size_stamp and not callable(f):
+        if (size_stamp or papers) and not callable(f):
             raise ValueError(f's05 requires {m} for {size} training measurements')
         factories[m] = f
 
@@ -234,6 +236,12 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     for fold_i, (train_idx, val_idx) in enumerate(experiment_folds(folds)):
         current, details = fold_training_inputs(data, train_idx, val_idx)
         saved = saved_training_fold(_ck, fold_i, details)
+        if papers and saved is not None:
+            try:
+                similarity_scores.s05_fold(dataset_name, saved, fold_i, models, axes, selection)
+            except ValueError as exc:
+                print(f'    Repeating fold {fold_i}. {exc}')
+                saved = None
         if saved is not None:
             results['per_fold'][fold_i] = saved
             print(f"\n  Fold {fold_i}: read back from the partial file")
@@ -247,6 +255,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             metric_fn=metric_fn, lower_is_better=lower_is_better,
             is_clf=is_clf, selection=selection)
         rec.update(details)
+        if papers:
+            similarity_scores.s05_fold(dataset_name, rec, fold_i, models, axes, selection)
         results['per_fold'][fold_i] = rec
         if not threw:
             _ck.put(rec, fold=fold_i)
@@ -432,7 +442,7 @@ def _run_fold(data, dataset_name, fold_i, n_folds, train_idx, val_idx, *,
     return rec, threw
 
 
-def _summarise(results, n_folds, axes, lower_is_better, metric_name):
+def _summarise(results, n_folds, axes, lower_is_better, metric_name, *, quiet=False):
     """Across folds: one cell per (arm, condition, distance, neighbour count,
     counting scheme), its per-fold held-out scores, mean and spread; the
     held-out re-pick; and the two cells s09 reads."""
@@ -505,8 +515,9 @@ def _summarise(results, n_folds, axes, lower_is_better, metric_name):
             'reason': ('no hybrid cell was scored' if not hybrid_cands
                        else 'no single-representation cell was scored'),
         }
-        print(f"\n  Held-out re-pick: not computed "
-              f"({results['fold_reselection_status']['reason']})")
+        if not quiet:
+            print(f"\n  Held-out re-pick: not computed "
+                  f"({results['fold_reselection_status']['reason']})")
     else:
         results['fold_reselection_status'] = {
             'computed': True, 'n_hybrid_cells': len(hybrid_cands),
@@ -520,7 +531,7 @@ def _summarise(results, n_folds, axes, lower_is_better, metric_name):
                 recipe_selection='fold_train_rows')
             results['fold_reselection_result'] = hr
             k = hr.get('knn')
-            if k is not None:
+            if k is not None and not quiet:
                 flag = (' [one fold: plain best, no held-out re-pick]'
                         if k.get('single_fold') else '')
                 print(f"\n  Held-out re-pick (knn){flag}: "
@@ -529,6 +540,8 @@ def _summarise(results, n_folds, axes, lower_is_better, metric_name):
                       f"difference={k['delta']:+.4f} (positive = hybrid "
                       f"better, {metric_name})")
         except Exception as e:
+            if quiet or similarity_scores.papers():
+                raise
             print(f"  [warn] fold_reselection failed: {type(e).__name__}: {e}")
 
     sign = -1 if lower_is_better else 1
@@ -565,9 +578,10 @@ def _summarise(results, n_folds, axes, lower_is_better, metric_name):
                      'run; mean of per-fold differences, positive = hybrid '
                      'better. budget is per fold, in the hybrid record.'),
         }
-        print(f"  Fixed cell {hk} vs {bk}: difference "
-              + (f"{d_mean:+.4f}" if d_mean is not None else 'n/a')
-              + f" over {len(paired)} folds")
+        if not quiet:
+            print(f"  Fixed cell {hk} vs {bk}: difference "
+                  + (f"{d_mean:+.4f}" if d_mean is not None else 'n/a')
+                  + f" over {len(paired)} folds")
     else:
         _why = (results['arm_reasons_missing'].get(FIXED_HYBRID_ARM, [])
                 + results['arm_reasons_missing'].get(FIXED_SINGLE_ARM, []))

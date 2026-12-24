@@ -399,3 +399,7 @@ They keep the winning condition when rebuilding the hybrid for neighbours. A che
 For s02, s05, s08, s09 and s10, the requested augmentation conditions now travel with the result.
 A result saved for the original search alone cannot pass as a comparison of all requested conditions.
 The 49 local checks include the saved similarity inputs and their summary. The ARC run still needs a check on an allocated node.
+
+### 24 December 2026 · Checking the similarity scores before combining them
+
+S02 checks the best single representation against the training scores. S05 checks each comparison against its saved scores. Failed fits keep a fold incomplete. S09 reads S02, S05 and S08 and runs last as requested in E6. Five artificial examples passed in 10.64 seconds. They do not determine which further S05 comparison to use. Checking the saved scores on ARC is still outstanding.

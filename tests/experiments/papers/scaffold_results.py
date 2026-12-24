@@ -142,9 +142,17 @@ def _model(row, views, metric, where):
 
 def validate_fold(record, block, index, n_train, n_held_out):
     """Validate one fold against the current writer's requested task and selection."""
+    from experiments.papers.comparison_inputs import check_fitted, fitted_id
+
     ds = block['dataset']
     where = f'{ds} fold {index}'
     try:
+        details = check_fitted(record, block['representations'], where)
+        if details:
+            splits = block['split_ids']
+            _require(len(splits) == block['n_outer_folds'] and _digest(splits[index])
+                     and record['input_id'] == fitted_id(splits[index], details),
+                     f'{where} training features')
         _require(record['dataset'] == ds and type(record['fold']) is int and record['fold'] == index
                  and _positive(record['n_train']) and record['n_train'] == n_train
                  and _positive(record['n_held_out']) and record['n_held_out'] == n_held_out
@@ -192,6 +200,8 @@ def validate(data, ds, count, *, settings=None):
                  and data['n_outer_folds_requested'] == data['n_outer_folds'] == len(folds) == count, ds)
         for index, fold in enumerate(folds):
             validate_fold(fold, data, index, fold['n_train'], fold['n_held_out'])
+            _require(fold.get('training_view_sources') == folds[0].get('training_view_sources'),
+                     f'{ds} training inputs')
         _require(sum(f['n_held_out'] for f in folds) == data['n_rows'], f'{ds} held-out rows')
     except (KeyError, IndexError, AttributeError, TypeError, OverflowError) as exc:
         raise ValueError(f'Invalid scaffold comparison for {ds}. {exc}') from exc

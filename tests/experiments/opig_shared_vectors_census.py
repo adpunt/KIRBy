@@ -126,9 +126,12 @@ def cached_reps(dataset_name):
     """Representation names with a matrix already on disk for this dataset."""
     from experiments._shared import _rep_cache_dir, _rep_cache_name
     if os.environ.get('KIRBY_PAPERS_RUN'):
-        from experiments.papers.representation_cache import arrays
+        from experiments.papers.representation_cache import ENTROPY_VIEW, arrays, view_present
         folder = _rep_cache_dir() / _rep_cache_name(dataset_name)
-        return {p.stem for p in arrays(folder) if p.is_file()}
+        names = {p.stem for p in arrays(folder) if p.is_file()}
+        if view_present(folder, ENTROPY_VIEW):
+            names.add(ENTROPY_VIEW)
+        return names
     d = _rep_cache_dir() / dataset_name
     if not d.is_dir():
         return set()
@@ -581,7 +584,8 @@ def hybrid_pool(dataset_name):
 
 def hybrid_rows(dataset_name, base, augs, labels, groups, *, task_type,
                 metric_name, n_outer_folds, seed=42, checkpoint=None,
-                checkpoint_key=None, verbose=True, keys=None, stereo_keys=None):
+                checkpoint_key=None, verbose=True, keys=None, stereo_keys=None,
+                comparison=None):
     """How many molecules the TOP HYBRIDS give one identical row, per outer fold.
 
     ⛔ top_base_reps IS DELIBERATELY NOT CALLED IN THIS FILE, AND A 2026-09-28
@@ -655,6 +659,8 @@ def hybrid_rows(dataset_name, base, augs, labels, groups, *, task_type,
     n_outer = len(outer_folds)
     papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
     if papers:
+        from experiments.papers import paper2_views
+        from experiments.papers.comparison_inputs import view_id
         from experiments.papers.census_results import validate_fold
         from experiments.papers.search_inputs import digest
         if n_outer != n_outer_folds:
@@ -669,7 +675,7 @@ def hybrid_rows(dataset_name, base, augs, labels, groups, *, task_type,
                                   seed=seed, labels=digest(y), groups=digest(g) if g is not None else None,
                                   input_keys=digest(keys),
                                   first_blocks=digest(stereo_keys) if stereo_keys is not None else None,
-                                  views=[(k, digest(v)) for k, v in base.items()],
+                                  views=[(k, view_id(v)) for k, v in base.items()],
                                   donors=[(k, digest(v)) for k, v in (augs or {}).items()])
     if verbose and n_outer == 1:
         print('  one outer fold: a single grouped held-out split, no spread '
@@ -677,16 +683,22 @@ def hybrid_rows(dataset_name, base, augs, labels, groups, *, task_type,
 
     rows, records, failures = [], [], []
     for fold_i, (tr, va) in enumerate(outer_folds):
+        current = paper2_views.fit(base, tr) if papers else base
+        details = paper2_views.details(current) if papers else {}
+        matched = comparison(current, va) if comparison is not None else None
         fkey = None
         if checkpoint is not None and checkpoint_key is not None:
             fkey = dict(checkpoint_key, unit='hybrid_fold', fold=int(fold_i),
                         n_outer_folds=int(n_outer))
             if papers:
-                fkey.update(train=digest(tr), held_out=digest(va))
+                fkey.update(train=digest(tr), held_out=digest(va), **details)
             if checkpoint.done(**fkey):
                 try:
                     f_rows, f_rec = checkpoint.get(**fkey)
                     if papers:
+                        paper2_views.check_saved(f_rec, current)
+                        if matched is not None:
+                            f_rec = dict(f_rec, matched_views=matched)
                         validate_fold(f_rows, f_rec, dataset_name, fold_i, n_outer,
                                       len(tr), len(va), base)
                 except (TypeError, ValueError, KeyError, IndexError, OverflowError) as exc:
@@ -701,10 +713,13 @@ def hybrid_rows(dataset_name, base, augs, labels, groups, *, task_type,
                               f'earlier attempt, read back', flush=True)
                     continue
         f_rows, f_rec, f_fail = _hybrid_rows_one_fold(
-            dataset_name, base, augs, y, g, np.asarray(tr), np.asarray(va),
+            dataset_name, current, augs, y, g, np.asarray(tr), np.asarray(va),
             fold_i=fold_i, n_outer=n_outer, task_type=task_type,
             metric_name=metric_name, seed=seed, verbose=verbose,
             keys=keys if papers else None, stereo_keys=stereo_keys)
+        f_rec.update(details)
+        if matched is not None:
+            f_rec['matched_views'] = matched
         if papers and not f_fail:
             f_rows, f_rec = convert_numpy(f_rows), convert_numpy(f_rec)
             validate_fold(f_rows, f_rec, dataset_name, fold_i, n_outer, len(tr), len(va), base)
@@ -1023,6 +1038,102 @@ def _hybrid_rows_one_fold(dataset_name, base, augs, y, g, tr, va, *, fold_i,
     return rows, record, failures
 
 
+def _count_views(reps, *, dataset_name, domain, metric_name, task_type, labels,
+                 keys, stereo_keys, papers, fixed, verbose=False, held_out=None):
+    """Count identical rows, pairs and the complete pool on one set of columns."""
+    if papers:
+        from experiments.papers.training_views import RULES
+
+    rows, partitions, zero_masks = [], {}, {}
+    for rep in sorted(reps):
+        if rep in fixed:
+            row, partitions[rep], sizes, zero_masks[rep] = fixed[rep]
+            rows.append(dict(row, n_held_out_merged=int((sizes[held_out] > 1).sum())))
+            continue
+        X = np.asarray(reps[rep])
+        if papers and (X.ndim != 2 or X.shape[0] != labels.size or not X.shape[1]):
+            raise ValueError(f'{dataset_name} census {rep} shape {X.shape} against {labels.size} labels')
+        if X.ndim != 2 or X.shape[0] != labels.size:
+            rows.append({'dataset': dataset_name, 'representation': rep,
+                         'error': f'shape {X.shape} against {labels.size} labels'})
+            continue
+        inv, sizes = row_partition(X)
+        partitions[rep] = inv
+        zero_row = ~np.any(X != 0, axis=1)
+        if papers:
+            zero_masks[rep] = zero_row
+        row = {'dataset': dataset_name, 'representation': rep,
+               'domain': domain, 'metric': metric_name, 'task_type': task_type,
+               'n_molecules': int(X.shape[0]), 'n_features': int(X.shape[1]),
+               'n_distinct_vectors': int(np.unique(inv).size),
+               'n_all_zero_rows': int(zero_row.sum()),
+               'n_rows_with_nan': int(np.isnan(X).any(axis=1).sum())}
+        row.update(attribute_groups(inv, sizes, zero_row, keys, stereo_keys, include_causes=papers))
+        if papers and domain == 'molecular':
+            row['molecular_keys_method'] = MOLECULAR_KEYS_METHOD
+        row['percent_molecules_sharing'] = round(
+            100.0 * row['n_molecules_sharing'] / row['n_molecules'], 3)
+        row.update(label_disagreement(inv, sizes, labels))
+        row.update({f'ceiling_{k}': v for k, v in
+                    metric_ceiling(inv, labels, task_type, metric_name).items()
+                    if k != 'n_molecules'})
+        if held_out is not None:
+            row['n_held_out_merged'] = int((sizes[held_out] > 1).sum())
+        elif papers and rep not in RULES:
+            fixed[rep] = row, inv, sizes, zero_row
+        rows.append(row)
+        if verbose:
+            print(f'    {rep:22s} {row["n_molecules_sharing"]:6d} of '
+                  f'{row["n_molecules"]:6d} share a row '
+                  f'({row["percent_molecules_sharing"]:6.2f}%)  '
+                  f'[repeated input {row["n_from_repeated_input"]}, '
+                  f'zero rows {row["n_from_zero_rows"]}, '
+                  f'representation {row["n_representation_merged"]}'
+                  f', of those stereo-only {row["n_stereo_only"]}]', flush=True)
+
+    pairwise = []
+    for a, b in combinations(sorted(partitions), 2):
+        inv_j, sizes_j = joint_partition(partitions[a], partitions[b])
+        ta = np.bincount(partitions[a])[partitions[a]] > 1
+        tb = np.bincount(partitions[b])[partitions[b]] > 1
+        pairwise.append({
+            'dataset': dataset_name, 'rep_a': a, 'rep_b': b,
+            'n_tied_a': int(ta.sum()), 'n_tied_b': int(tb.sum()),
+            'n_tied_in_both': int((ta & tb).sum()),
+            'n_still_tied_if_concatenated': int((sizes_j > 1).sum()),
+        })
+        if held_out is not None:
+            pairwise[-1]['n_held_out_merged'] = int((sizes_j[held_out] > 1).sum())
+        if papers:
+            pairwise[-1]['cause_counts'] = attribute_groups(
+                inv_j, sizes_j, zero_masks[a] & zero_masks[b], keys, stereo_keys,
+                include_causes=True)['cause_counts']
+
+    pool_row = None
+    if len(partitions) >= 2:
+        names = sorted(partitions)
+        inv_all = partitions[names[0]]
+        for rep in names[1:]:
+            inv_all, sizes_all = joint_partition(inv_all, partitions[rep])
+        pool_row = {'dataset': dataset_name,
+                    'n_representations_concatenated': len(names),
+                    'representations': names,
+                    'n_molecules': int(labels.size),
+                    'n_still_tied_if_concatenated': int((sizes_all > 1).sum())}
+        pool_row.update({f'ceiling_{k}': v for k, v in
+                         metric_ceiling(inv_all, labels, task_type,
+                                        metric_name).items()
+                         if k != 'n_molecules'})
+        if held_out is not None:
+            pool_row['n_held_out_merged'] = int((sizes_all[held_out] > 1).sum())
+        if papers:
+            pool_row['cause_counts'] = attribute_groups(
+                inv_all, sizes_all, np.logical_and.reduce(list(zero_masks.values())),
+                keys, stereo_keys, include_causes=True)['cause_counts']
+
+    return rows, pairwise, pool_row, sorted(partitions)
+
+
 def census_one(dataset_name, rep_names, build_missing=False, verbose=True,
                check_freshness=0, with_hybrids=True, n_outer_folds=None,
                checkpoint=None, checkpoint_key=None):
@@ -1089,85 +1200,40 @@ def census_one(dataset_name, rep_names, build_missing=False, verbose=True,
     n_repeated_inputs = (int(len(labels) - len(set(keys.tolist())))
                          if keys is not None else None)
 
-    rows, partitions, zero_masks = [], {}, {}
-    for rep in sorted(reps):
-        X = np.asarray(reps[rep])
-        if papers and (X.ndim != 2 or X.shape[0] != labels.size or not X.shape[1]):
-            raise ValueError(f'{dataset_name} census {rep} shape {X.shape} against {labels.size} labels')
-        if X.ndim != 2 or X.shape[0] != labels.size:
-            rows.append({'dataset': dataset_name, 'representation': rep,
-                         'error': f'shape {X.shape} against {labels.size} labels'})
-            continue
-        inv, sizes = row_partition(X)
-        partitions[rep] = inv
-        zero_row = ~np.any(X != 0, axis=1)
-        if papers:
-            zero_masks[rep] = zero_row
-        row = {'dataset': dataset_name, 'representation': rep,
-               'domain': domain, 'metric': metric_name, 'task_type': task_type,
-               'n_molecules': int(X.shape[0]), 'n_features': int(X.shape[1]),
-               'n_distinct_vectors': int(np.unique(inv).size),
-               'n_all_zero_rows': int(zero_row.sum()),
-               'n_rows_with_nan': int(np.isnan(X).any(axis=1).sum())}
-        row.update(attribute_groups(inv, sizes, zero_row, keys, stereo_keys, include_causes=papers))
-        if papers and domain == 'molecular':
-            row['molecular_keys_method'] = MOLECULAR_KEYS_METHOD
-        row['percent_molecules_sharing'] = round(
-            100.0 * row['n_molecules_sharing'] / row['n_molecules'], 3)
-        row.update(label_disagreement(inv, sizes, labels))
-        row.update({f'ceiling_{k}': v for k, v in
-                    metric_ceiling(inv, labels, task_type, metric_name).items()
-                    if k != 'n_molecules'})
-        rows.append(row)
-        if verbose:
-            print(f'    {rep:22s} {row["n_molecules_sharing"]:6d} of '
-                  f'{row["n_molecules"]:6d} share a row '
-                  f'({row["percent_molecules_sharing"]:6.2f}%)  '
-                  f'[repeated input {row["n_from_repeated_input"]}, '
-                  f'zero rows {row["n_from_zero_rows"]}, '
-                  f'representation {row["n_representation_merged"]}'
-                  f', of those stereo-only {row["n_stereo_only"]}]', flush=True)
-
-    pairwise = []
-    for a, b in combinations(sorted(partitions), 2):
-        inv_j, sizes_j = joint_partition(partitions[a], partitions[b])
-        ta = np.bincount(partitions[a])[partitions[a]] > 1
-        tb = np.bincount(partitions[b])[partitions[b]] > 1
-        pairwise.append({
-            'dataset': dataset_name, 'rep_a': a, 'rep_b': b,
-            'n_tied_a': int(ta.sum()), 'n_tied_b': int(tb.sum()),
-            'n_tied_in_both': int((ta & tb).sum()),
-            'n_still_tied_if_concatenated': int((sizes_j > 1).sum()),
-        })
-        if papers:
-            pairwise[-1]['cause_counts'] = attribute_groups(
-                inv_j, sizes_j, zero_masks[a] & zero_masks[b], keys, stereo_keys,
-                include_causes=True)['cause_counts']
-
-    pool_row = None
-    if len(partitions) >= 2:
-        names = sorted(partitions)
-        inv_all = partitions[names[0]]
-        for rep in names[1:]:
-            inv_all, sizes_all = joint_partition(inv_all, partitions[rep])
-        pool_row = {'dataset': dataset_name,
-                    'n_representations_concatenated': len(names),
-                    'representations': names,
-                    'n_molecules': int(labels.size),
-                    'n_still_tied_if_concatenated': int((sizes_all > 1).sum())}
-        pool_row.update({f'ceiling_{k}': v for k, v in
-                         metric_ceiling(inv_all, labels, task_type,
-                                        metric_name).items()
-                         if k != 'n_molecules'})
-        if papers:
-            pool_row['cause_counts'] = attribute_groups(
-                inv_all, sizes_all, np.logical_and.reduce(list(zero_masks.values())),
-                keys, stereo_keys, include_causes=True)['cause_counts']
+    comparison = None
+    fixed = {}
+    counts = dict(dataset_name=dataset_name, domain=domain, metric_name=metric_name,
+                  task_type=task_type, labels=labels, keys=keys, stereo_keys=stereo_keys,
+                  papers=papers, fixed=fixed)
+    if papers:
+        from experiments.papers import paper2_views
+        all_reps = paper2_views.prepare(dict(data, reps=reps))
+        # The descriptive table counts identical rows over the complete dataset.
+        # Keep the unfitted inputs for the comparisons with selected hybrids.
+        reps = paper2_views.fit(all_reps, np.arange(len(labels)))
+    rows, pairwise, pool_row, names = _count_views(reps, **counts, verbose=verbose)
 
     meta = {'dataset': dataset_name, 'domain': domain, 'metric': metric_name,
             'task_type': task_type, 'n_molecules': int(labels.size),
             'n_rows_repeating_an_input_already_present': n_repeated_inputs,
-            'representations_counted': sorted(partitions)}
+            'representations_counted': names}
+    if papers:
+        from experiments.orchestrate.plan import MOLECULE_MEAN_SEARCH_DATASETS
+        if dataset_name in MOLECULE_MEAN_SEARCH_DATASETS:
+            from experiments._shared import input_fingerprint
+            meta['input_fingerprint'] = input_fingerprint(data, dict(n_splits=n_outer_folds))
+        meta['single_view_scope'] = 'all_samples_descriptive'
+        descriptive = paper2_views.details(reps)
+        if descriptive:
+            meta['descriptive_features'] = descriptive
+
+            def comparison(current, held_out):
+                # Include fixed views even if they cannot contribute to this hybrid.
+                # Use exactly the feature lists fitted for this fold.
+                folded, pairs, pool, _ = _count_views(
+                    {**all_reps, **current}, **counts, held_out=held_out)
+                return dict(selection_scope='fold_train_rows', per_representation=folded,
+                            pairwise=pairs, whole_pool_concatenated=[pool] if pool else [])
     if papers and domain == 'molecular':
         meta['molecular_keys_method'] = MOLECULAR_KEYS_METHOD
     # Reaction datasets: how many distinct values each component takes. A
@@ -1246,7 +1312,7 @@ def census_one(dataset_name, rep_names, build_missing=False, verbose=True,
                     task_type=task_type, metric_name=metric_name,
                     n_outer_folds=n_outer_folds, checkpoint=checkpoint,
                     checkpoint_key=checkpoint_key, verbose=verbose,
-                    keys=keys, stereo_keys=stereo_keys)
+                    keys=keys, stereo_keys=stereo_keys, comparison=comparison)
                 rows.extend(h_rows)
                 meta['hybrid_folds'] = h_records
                 meta['hybrid_failures'].extend(h_fail)

@@ -74,13 +74,14 @@ def validate_fold(rows, record, ds, index, count, n_train, n_held_out, general):
     """Only a declared exclusion or a recorded duplicate can explain a missing slot."""
     from experiments.dataset_policy import DATASET_REGISTRY_DATA, similarity_objective_undefined
     from experiments.papers.plan import _registered_models
-    from experiments.papers import selected_features
+    from experiments.papers import comparison_inputs, selected_features
 
     where = f'{ds} fold {index}'
     try:
         info = DATASET_REGISTRY_DATA[ds]
         models = [m for m in _registered_models(ds) if m != 'knn']
         n = n_train + n_held_out
+        comparison_inputs.check_fitted(record, general, where)
 
         def same_fold(row):
             return (_row(row, ds) and type(row['fold']) is int and row['fold'] == index
@@ -201,15 +202,51 @@ def _views(data, meta, ds, names, n):
         _require(_finite(value) and value >= 0, f'{ds} attainable score')
 
 
+def _matching_views(data, meta, ds, names, n):
+    """Compare a hybrid with single views built from the same training samples."""
+    from experiments.papers import comparison_inputs, training_views
+
+    if not training_views.RULES.keys() & set(names):
+        return
+    descriptive = comparison_inputs.check_fitted(meta['descriptive_features'], names, ds)
+    _require(meta['single_view_scope'] == 'all_samples_descriptive', f'{ds} descriptive counts')
+    for row in data['per_representation']:
+        if row.get('is_hybrid'):
+            continue
+        name = row['representation']
+        if name in descriptive['training_views']:
+            _require(row['n_features'] == descriptive['training_view_widths'][name],
+                     f'{ds} descriptive width of {name}')
+    for fold in meta['hybrid_folds']:
+        where = f"{ds} fold {fold['fold']}"
+        counts = fold['matched_views']
+        _require(counts['selection_scope'] == 'fold_train_rows'
+                 and fold['training_view_sources'] == descriptive['training_view_sources'],
+                 f'{where} training inputs')
+        _views(dict(counts, molecular_keys_method=meta.get('molecular_keys_method')), meta, ds, names, n)
+        for row in counts['per_representation']:
+            name = row['representation']
+            if name in fold['training_views']:
+                _require(row['n_features'] == fold['training_view_widths'][name], f'{where} {name} width')
+        for row in counts['per_representation'] + counts['pairwise'] + counts['whole_pool_concatenated']:
+            tied = (row['n_molecules_sharing'] if 'representation' in row
+                    else row['n_still_tied_if_concatenated'])
+            held = row['n_held_out_merged']
+            _require(_count(held, fold['n_held_out']) and held <= tied <= held + fold['n_train'],
+                     f'{where} held-out counts')
+
+
 def validate(data, ds, count):
     """Check the final JSON without loading matrices, rebuilding hybrids or fitting models."""
     from experiments.dataset_policy import DATASET_REGISTRY_DATA
     from experiments.noise.noise_helpers import DATASET_REPS, REP_LIST_FROM
+    from experiments.papers import main_augmentation, selected_features
     from experiments.papers.representation_cache import required_views
 
     try:
         info = DATASET_REGISTRY_DATA[ds]
         general = DATASET_REPS[REP_LIST_FROM.get(ds, ds)]['general']
+        donors = list(main_augmentation.donors(ds)) if len(selected_features.conditions(ds)) > 1 else []
         names = sorted(required_views(ds))
         meta, = data['per_dataset']
         n = meta['n_molecules']
@@ -220,7 +257,7 @@ def validate(data, ds, count):
                  and type(n) is int and n > 0 and meta['metric'] == info.metric and meta['domain'] == info.domain
                  and meta['task_type'] == info.task_type and meta['hybrid_count_knn_distance'] is False
                  and meta['hybrid_selection_scope'] == 'fold_train_rows'
-                 and meta['hybrid_pool'] == {'general': general, 'augmentation': []}
+                 and meta['hybrid_pool'] == {'general': general, 'augmentation': donors}
                  and meta['hybrid_n_outer_folds_asked'] == data['hybrid_n_outer_folds'] == len(folds) == count,
                  ds)
         _views(data, meta, ds, names, n)
@@ -233,6 +270,7 @@ def validate(data, ds, count):
             _require(record['n_train'] + record['n_held_out'] == n, f'{ds} fold {index} size')
             validate_fold(hybrids[index], record, ds, index, count, record['n_train'],
                           record['n_held_out'], general)
+        _matching_views(data, meta, ds, names, n)
         if count > 1:
             _require(sum(f['n_held_out'] for f in folds) == n, f'{ds} held-out samples')
         for name, check in meta.get('cache_matches_the_code', {}).items():

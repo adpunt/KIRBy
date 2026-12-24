@@ -13,6 +13,49 @@ def rows(axes):
             for d, k, s in product(axes['metrics'], axes['ks'], axes['schemes'])]
 
 
+def geometry(models, axes, general, distance, names, fold=0):
+    from experiments.similarity import s02_hybrid_similarity as s02
+
+    sel = dict(selection(models, names[:2]), unavailable={})
+    rows = [dict(distance=d, weighting=w, sac_rho=.25)
+            for d, w in product(axes['metrics'], ['unweighted', 'lightgbm_gain'])]
+    singles = {name: dict(scores=rows, training_scores=rows, dim=1) for name in names}
+
+    def block(budget=None):
+        knn = 'knn/distance_hybrid' if budget is None or budget in distance else None
+        pairs = s02._model_pairs(sel['models'], None, distance_arm=knn, similarity_arm='similarity_hybrid')
+        hybrids = {f'{m}/hybrid1': sel['models'][m]['hybrids'][0] for m in models}
+        hybrids['similarity_hybrid'] = sel['similarity_hybrid']
+        if knn:
+            hybrids[knn] = sel['distance_hybrid']
+        values = {name: dict(record=entry if budget is None else dict(budget_features=budget),
+                             width_built=1, scores=rows) for name, entry in hybrids.items()}
+        return dict(hybrids=values, comparisons=s02._comparisons(
+            singles, values, pairs, axes=axes, weight_methods=['lightgbm_gain']))
+
+    by_budget = {str(b): dict(block(b), selected_counts={m: 1 for m in models},
+                              budget_features=b, unavailable={}) for b in general}
+    return dict(block(), fold=fold, n_train=32, n_test=8, selection=sel, singles=singles, by_budget=by_budget)
+
+
+def neighbours(models, axes, names, fold=0):
+    sel = selection(models, names[:2])
+    arms = {f'single_knn{i}': dict(kind='single', representation=name)
+            for i, name in enumerate(sel['knn_base'], 1)}
+    arms.update({f'general_{m}_1': dict(kind='hybrid', hybrid=sel['models'][m]['hybrids'][0])
+                 for m in models})
+    for key in ('distance_hybrid', 'similarity_hybrid'):
+        arms[key] = dict(kind='hybrid', hybrid=sel[key])
+    for arm in arms.values():
+        arm.update(width_built=1, conditions_unavailable={}, conditions={
+            c: dict(rows=rows(axes), training=rows(axes)) for c in ('unweighted', 'importance_weighted')})
+    missing = {f'general_{m}_2':
+               f'the per-fold general search gave {m} fewer than 2 hybrids with distinct selected features'
+               for m in models}
+    return dict(sel, fold=fold, n_train=32, n_val=8, metric='rmse', unavailable={}, arms=arms,
+                arms_missing=missing)
+
+
 def dimensions(*, fold_i, train_idx, val_idx, models, gen_budgets, axes, **kwargs):
     base = ['first', 'second']
     scores = {metric: dict(sac_unweighted=.1, sac_weighted=.2, dist_corr_with_full=.3,

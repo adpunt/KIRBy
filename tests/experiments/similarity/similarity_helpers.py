@@ -2051,7 +2051,7 @@ def run_all(dataset_name: str, output_dir: str,
                     else:
                         paper3_results.check_similarity_training(
                             dataset_name, exp_id, _prev, data=data, splits=splits)
-                    if exp_id in ('s08', 's10'):
+                    if exp_id in ('s02', 's05', 's08', 's10'):
                         from experiments.papers import similarity_scores
                         similarity_scores.check_result(dataset_name, exp_id, _prev, range(len(splits)))
                 if (exp_id == 's03' and os.getenv('KIRBY_PAPER2_TASK')

@@ -11,6 +11,75 @@ from experiments.papers import paper3_results as checks
 import _papers_similarity_fixture as example
 
 
+@pytest.mark.parametrize('key', ['s02', 's05'])
+def test_incomplete_comparisons_never_finish_or_resume(key, tmp_path, monkeypatch):
+    from experiments import _checkpoint, _shared
+    from experiments.dataset_policy import similarity_objective_undefined
+    from experiments.papers import plan, similarity_scores
+    from experiments.similarity import (s02_hybrid_similarity as s02, s05_knn_prediction as s05,
+                                        similarity_helpers as helpers)
+
+    task = 'ginkgo_acsins'
+    module = s02 if key == 's02' else s05
+    for var, value in dict(KIRBY_PAPERS_RUN=str(tmp_path), KIRBY_PAPER3='1', KIRBY_PAPER3_SMOKE='1',
+                           KIRBY_SEARCH_SPACE='full', KIRBY_S05_SELECTION='training').items():
+        monkeypatch.setenv(var, value)
+    for var in ('KIRBY_SEARCH_BUDGETS', 'KIRBY_FORCE_RERUN', 'KIRBY_S05_OPTIONS'):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(_shared, 'FULL_BUDGETS', [10])
+    monkeypatch.setattr(_shared, 'DISTANCE_BUDGETS', [10])
+    models, names = plan._registered_models(task), ['first', 'second']
+    monkeypatch.setitem(helpers.DATASET_REPS, task, {'general': names})
+    labels = np.arange(40.)
+    X = np.column_stack([labels, labels[::-1]])
+    data = dict(dataset_name=task, labels=labels, task_type='regression', groups=labels,
+                reps={name: X for name in names})
+    args = data, dict(n_splits=5), tmp_path, task
+    why = similarity_objective_undefined(task)
+    selection = dict(example.selection(models, names), similarity_hybrid=None,
+                     unavailable={'similarity_hybrid': why})
+    calls = []
+
+    def build(*args, train_idx, **kwargs):
+        calls.append(1)
+        held = kwargs.get('test_idx', kwargs.get('val_idx'))
+        return X[train_idx], X[held], {}
+
+    monkeypatch.setattr(module, 'get_model_factories', lambda names, **kw: {m: object for m in names})
+    monkeypatch.setattr(module, 'fold_similarity_selection', lambda *a, **kw: selection)
+    monkeypatch.setattr(module, 'build_fold_entry', build)
+    monkeypatch.setattr(s02, '_budget_selection', lambda *a, **kw: selection)
+    monkeypatch.setattr(s02, '_importance_weights', lambda *a, **kw: np.ones(2))
+    monkeypatch.setattr(s05, 'compute_feature_importance', lambda reps, *a, **kw: {k: np.ones(2) for k in reps})
+    monkeypatch.setattr(s05, 'flatten_fold_weights', lambda *a: np.ones(2))
+    monkeypatch.setattr(s05, 'knn_sweep', lambda *a, **kw: example.rows(kw['axes']))
+    with monkeypatch.context() as broken:
+        def fail(*args, **kwargs):
+            raise RuntimeError('failed synthetic fit')
+
+        broken.setattr(module, 'build_fold_entry', fail)
+        with pytest.raises(ValueError, match='failed synthetic fit'):
+            module.run(*args)
+    path = Path(_checkpoint.experiment_sidecar(tmp_path, helpers._experiment_full_name(key), task))
+    identity = json.loads(path.read_text().splitlines()[0])['identity']
+    assert not _checkpoint.Checkpoint(path, identity).done(fold=0)
+    complete = module.run(*args)
+    complete['paper3_settings'] = {'KIRBY_S05_SELECTION': 'training'}
+    similarity_scores.check_result(task, key, complete, [0])
+    calls.clear()
+    module.run(*args)
+    assert not calls
+    checkpoint = _checkpoint.Checkpoint(path, identity)
+    saved = checkpoint.get(fold=0)
+    if key == 's02':
+        saved['by_budget']['10']['hybrids'].pop('knn/distance_hybrid')
+    else:
+        saved['arms']['single_knn2']['conditions']['importance_weighted']['training'].pop()
+    checkpoint.put(saved, fold=0)
+    module.run(*args)
+    assert calls
+
+
 def test_undefined_comparisons_remain_distinct_from_failed_fits(monkeypatch):
     from experiments.dataset_policy import similarity_objective_undefined
     from experiments.papers import similarity_scores as scores
@@ -95,7 +164,8 @@ def test_training_views_follow_each_fold_and_the_summary(tmp_path, monkeypatch):
     for mod in modules.values():
         monkeypatch.setattr(mod, 'sim_outer_folds', lambda *a: splits)
         monkeypatch.setattr(mod, 'get_model_factories', lambda names, *a, **kw: {m: object for m in names})
-        monkeypatch.setattr(mod, '_summarise', lambda *a, **kw: {})
+        if mod is not s05:
+            monkeypatch.setattr(mod, '_summarise', lambda *a, **kw: {})
 
     class Table:
         adjustment = 0
@@ -125,11 +195,14 @@ def test_training_views_follow_each_fold_and_the_summary(tmp_path, monkeypatch):
 
     def geometry(current, ds, *, fold_i, **kwargs):
         calls.append(('s02', fold_i))
-        return dict(inspect(current, fold_i), comparisons={'example': {'rows': []}})
+        inspect(current, fold_i)
+        return example.geometry(kwargs['models'], kwargs['axes'], kwargs['budgets_general'],
+                                kwargs['budgets_distance'], list(reps), fold_i)
 
     def knn(current, ds, fold, *a, **kw):
         calls.append(('s05', fold))
-        return dict(inspect(current, fold), arms={'example': {}}), False
+        inspect(current, fold)
+        return example.neighbours(kw['models'], kw['axes'], list(reps), fold), False
 
     def dimensions(current, ds, *, fold_i, **kw):
         calls.append(('s08', fold_i))

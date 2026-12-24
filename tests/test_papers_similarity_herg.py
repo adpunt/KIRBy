@@ -64,7 +64,10 @@ def synthetic(monkeypatch, tmp_path):
     monkeypatch.setattr(s03, '_rep_full_stats', lambda *a, **kw: {})
     monkeypatch.setattr(s03, '_analyse_hybrid', lambda *a, **kw: {'view': {}})
     monkeypatch.setattr(s03, '_summarise', lambda *a: {})
-    monkeypatch.setattr(s05, 'knn_sweep', lambda *a, **kw: [])
+    monkeypatch.setattr(s05, 'fold_similarity_selection',
+                        lambda *a, **kw: example.selection(MODELS, ('view', 'other')))
+    monkeypatch.setattr(s05, 'compute_feature_importance', lambda reps, *a, **kw: {k: np.ones(1) for k in reps})
+    monkeypatch.setattr(s05, 'knn_sweep', lambda *a, **kw: example.rows(kw['axes']))
     monkeypatch.setattr(s05, '_summarise', lambda *a: None)
     for module in (s05, s10):
         monkeypatch.setattr(module, 'flatten_fold_weights', lambda *a: np.ones(1))

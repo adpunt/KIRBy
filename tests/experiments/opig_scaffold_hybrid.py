@@ -901,21 +901,29 @@ def _run_one_dataset(ds, args, override, config, t0, ck):
     out_path = os.path.join(args.output_dir, f'opig_scaffold_hybrid_{ds}.json')
     if papers:
         from experiments._shared import convert_numpy
-        from experiments.papers.comparison_inputs import fold_ids
+        from experiments.papers import paper2_views, training_views
+        from experiments.papers.comparison_inputs import fitted_id, fold_ids
         block['reference'] = reference
         block.update(source)
+        reps = paper2_views.prepare(dict(data, reps=reps))
         input_ids = fold_ids(data, folds, models=models, metric=metric_name, **source)
+        if training_views.RULES.keys() & reps.keys():
+            block['split_ids'] = input_ids
         if n_outer != n_requested:
             raise ValueError(f'{ds} scaffold comparison needs {n_requested} outer folds')
 
     for k, (tr, te) in enumerate(folds):
         ck_key = dict(dataset=ds, fold=int(k), n_outer_folds=int(n_outer))
+        current = reps
         if papers:
-            ck_key.update(input_id=input_ids[k])
+            current = paper2_views.fit(reps, tr)
+            details = paper2_views.details(current)
+            ck_key.update(input_id=fitted_id(input_ids[k], details))
         if ck is not None and ck.done(**ck_key):
             try:
                 saved = ck.get(**ck_key)
                 if papers:
+                    paper2_views.check_saved(saved, current)
                     scaffold_results.validate_fold(saved, block, k, len(tr), len(te))
             except (KeyError, TypeError, ValueError, OverflowError) as exc:
                 if not papers:
@@ -929,11 +937,13 @@ def _run_one_dataset(ds, args, override, config, t0, ck):
         print(f'\n  --- {ds} fold {k} of {len(folds)} '
               f'({time.time()-t0:.0f}s) ---', flush=True)
         fold_rec = run_fold(
-            ds, k, np.asarray(tr), np.asarray(te), reps, labels, groups,
+            ds, k, np.asarray(tr), np.asarray(te), current, labels, groups,
             models=models, n_outer=n_outer, task_type=task_type,
             metric_name=metric_name, metric_fn=metric_fn,
-            lower_is_better=lower_is_better, input_id=input_ids[k] if papers else None)
+            lower_is_better=lower_is_better, input_id=ck_key.get('input_id'))
         if papers:
+            if details:
+                fold_rec.update(details, input_id=ck_key['input_id'])
             fold_rec = convert_numpy(fold_rec)
             scaffold_results.validate_fold(fold_rec, block, k, len(tr), len(te))
         block['per_fold'].append(fold_rec)
