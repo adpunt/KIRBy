@@ -360,3 +360,13 @@ The standalone cliff_sets.py --matched-pairs-only option builds structural pairs
 The external prediction format is documented in definition_agreement.read_external_pairs.
 Each file names a source and contains fold, both SMILES and a boolean cliff_pair per prediction.
 KIRBY_EXTERNAL_CLIFF_FLAGS supplies the directory. The two source names are dablander_2023 and cuccarese_2026.
+
+## 24 December · main pruned search and recovery
+
+Adelaide wrote “Yes, I recommend letting augmentation compete during the main pruned search - then this needs to be fixed asap”.
+This applies to both papers. See [question 22](../PAPERS_LEDGER_QUESTIONS.md#22-can-augmentation-change-which-hybrid-wins).
+The previous searches on ARC excluded augmentation. Preserve their scores and check each condition before selecting winners.
+
+The recovery check on an external Mac disk found that a metadata file starting with `._` was read as a batch of scores.
+Recovery now skips those metadata files. It still checks every batch of scores and rejects conflicting values.
+[Local checks](../PAPERS_LEDGER_CHECKS.md) include the interrupted write and restart. All 200 checks in the second group passed.

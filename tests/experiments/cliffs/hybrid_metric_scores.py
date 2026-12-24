@@ -183,6 +183,10 @@ class _RecoveryScores:
             [self.parts[path], settings, request, self.expected], sort_keys=True).encode()).hexdigest()
         self.folder = path.parent / ('.recovery-' + token)
         for part in sorted(self.folder.glob('*.jsonl')):
+            # macOS writes AppleDouble metadata beside files on external disks.
+            # These companions never contain recovery scores.
+            if part.name.startswith('._'):
+                continue
             self.parts[part] = self._scan(part)
 
     def _scan(self, path):

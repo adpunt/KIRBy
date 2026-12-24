@@ -87,6 +87,7 @@ def test_interrupted_publish_resumes_completed_batches(path, monkeypatch):
             recovery.publish()
     assert path.read_bytes() == before
     assert not metrics._RecoveryScores(path, SETTINGS, ['other']).done
+    (recovery.folder / '._tmpmetadata.jsonl').write_bytes(b'\x00\x05\x16\x07')
     resumed = metrics._RecoveryScores(path, SETTINGS, ['toy'])
     assert resumed.done == {metrics._row_key(_current())}
     resumed.publish()
