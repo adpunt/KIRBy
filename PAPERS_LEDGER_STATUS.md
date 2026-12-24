@@ -1,10 +1,10 @@
 # Papers 2 and 3 ledger · 24 December 2026
 
-[Start here after a chat change](PAPERS_LEDGER_BLOCKERS.md) · [Numbered questions and decisions](PAPERS_LEDGER_QUESTIONS.md) · [Local checks](PAPERS_LEDGER_CHECKS.md)
+[Tonight’s shared list](PAPERS_TONIGHT.md) · [Questions and evidence](PAPERS_LEDGER_BLOCKERS.md) · [Numbered questions and decisions](PAPERS_LEDGER_QUESTIONS.md) · [Local checks](PAPERS_LEDGER_CHECKS.md)
 
-**Nine main pruned searches running** in the ARC audit pasted on 24 December. The earlier report had 150 jobs waiting. Check the queue again before another submission.
+**ARC at 17:14 UK time on 24 December** · The queue report worked at `b0ea8b23`. Slurm confirmed 10 main searches, 11 pretraining comparisons and one build out of 29 recorded as running. Reconcile the other seven. Of the 55 pretraining comparisons, 36 were recorded complete. The 150 waiting jobs covered 146 ready calculations. Check again after adding augmentation.
 At `7cf3aa83` all 34 saved pretraining searches and the files and headers of all 31 view builds passed verification.
-ARC 14323472 reached its time limit on the first attempt at ChEMBL FXa fold 1 for pretraining. Fifteen other pretraining searches were active.
+ARC 14323472 reached its time limit on the first attempt at ChEMBL FXa fold 1 for pretraining. Fifteen other pretraining searches were active at that earlier check.
 The queue report now recognises the earlier plan when both the reduced comparisons and their switch are absent. No extension is required to read it.
 The two paper previews and the preview of 400 new reduced comparisons changed no settings.
 ARC applied [both retries](#qm9-and-herg-blocking). The four view builds are pending.
@@ -12,7 +12,7 @@ Keep the November run, settings, claims, pointer and caches unchanged.
 The new run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`.
 Use `--run "$NEW_RUN"` for this run because `CURRENT_PAPERS` still points to the November run.
 
-**Main search update, 24 December.** The new code compares the same models with and without augmentation, saves each score separately and checks the selected features in both papers. The [artificial example](PAPERS_LEDGER_CHECKS.md) reproduced a missing SVM score and passed after the fix. The [choice of methods](PAPERS_LEDGER_BLOCKERS.md#the-main-search-comes-first) remains open. No new settings or submissions on ARC are implied by the local checks.
+**Main search update, 24 December.** The new code compares the same models with and without augmentation, saves each score separately and checks the selected features in both papers. The [artificial example](PAPERS_LEDGER_CHECKS.md) reproduced a missing SVM score and passed after the fix. Adelaide [chose both capped and uncapped](PAPERS_LEDGER_QUESTIONS.md#22-can-augmentation-change-which-hybrid-wins) alongside the original. No new settings or submissions on ARC are implied by the local checks.
 
 ### Which decisions could require more searches?
 

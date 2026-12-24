@@ -1,0 +1,72 @@
+# Papers 2 and 3 · what still needs doing
+
+**24 December · last ARC report at 17:14 UK time.** The ledger is running searches. Neither paper is collecting its experiment results yet. The first priority is to add the two approved searches while keeping the work already done. The next priority is to start each experiment as soon as its own inputs are ready.
+
+| Work in the December run | Finished | What still needs to happen |
+|---|---:|---|
+| Build and check the views | 31 of 39 | Finish four FLAb builds and the private rebuilds for three QM9 properties and hERG blocking. |
+| Main searches | 0 of 195 original folds | 10 confirmed running. Add 155 capped and 155 uncapped searches on the same folds. |
+| Full comparisons | 0 of 400 | Check the full search at the selected budget for each model and fold. |
+| Reduced comparisons | Absent from this run | Add 400 after checking compatibility with existing jobs. |
+| Paper 2 | 0 of 877 | Open the experiments that have their inputs and settings. Check the outline for anything missing from these 877. |
+| Paper 3 | 0 of 1,040, plus 800 later noise calculations | Start the independent MoleculeACE check. Verify the other experiments and review the first noise results before the later folds. |
+| Pretraining | 36 of 55 search comparisons recorded, 0 of 220 training calculations | Verify the two newest comparisons, the molecule lists and the training checks. |
+| New datasets and sequence comparisons | No initial model sweeps registered in this run | Add the new work after the input and model checks. Keep the current 39 vector tasks. |
+
+The two papers share 30 prediction tasks. Count their searches once. One ARC job can finish several calculations. The last report found **150 waiting jobs for 146 ready calculations**, before adding augmentation. Seven jobs recorded as running had no matching live job. Those seven need checking.
+
+## What to do first
+
+- [ ] **ARC progress chat** · Check the seven missing jobs against Slurm and the saved results. Job 14323472 timed out during the Factor Xa pretraining comparison on fold 1. Identify what can resume. Check FLAb, hERG IC50 and the two private rebuilds. Report the new queue count here.
+- [ ] **Main ledger chat** · Run the [two previews](tests/slurm_scripts/runbook/PAPERS.md#augmentation-in-the-main-pruned-search) on the separate hERG Ki check and on the December run. Check the new searches and score reading on ARC. Add both to the December run, then confirm 505 searches across 195 outer folds. Preserve the original scores and attempts.
+- [ ] **Main ledger chat** · Check which searches each experiment reads and which it runs itself. Keep the full and reduced comparisons in the plan. Show exactly which results need to exist before each experiment can start.
+- [ ] **Main ledger chat** · Check that the existing jobs can still take work after each change. Preview the extra calculations. Compare each job's remaining time and memory with the work available. Use ARC for CPU work and HTC for GPU work. Submit general jobs to the ledger for any uncovered work.
+- [ ] **Main ledger chat** · Check one saved result for each type of experiment on ARC, including recovery after a time limit. Open each verified route as soon as its requirements are met. Confirm that the ledger can read the saved results.
+
+## Work the other chats can do at the same time
+
+| Chat | Next work | Evidence to bring back |
+|---|---|---|
+| Paper 2 | Match the [outline](PAPER_2_OUTLINE.md) to the planned calculations. Check the separate augmentation experiment, the comparisons of identical samples, and transfer between tasks. | Which experiment produces each result, missing experiments, saved scores, and any setting still needed. |
+| Paper 3 similarity and noise | Check the [outline](PAPER_3_OUTLINE.md), including experiments with their own searches. Check the neighbour comparison, feature weights, hybrid comparison, and noise settings. | An example score for each calculation, the 124 first noise results when ready, and what the review still needs. |
+| Activity cliffs | Continue Adelaide’s settings work. Check the settings on ARC before opening each calculation. Keep the independent MoleculeACE check separate from the pair classifier. | Which similarity measures, detection and label handling methods, folds and repetitions are confirmed, which are open, and which results each one affects. |
+| New datasets | Keep all six existing nucleotide vector tasks. Add direct sequences and transformed sequences using the same samples and folds. Check every other new dataset against the intake list. | Exact registered names, sample counts, model sweep results, approved models, and what to add to the run. |
+| Pretraining | Verify the ChEMBL and combined ChEMBL and ZINC15 lists, exclusions, repeated measurements, encoder files and training checks. | Actual input locations and counts, matched comparisons, and which calculations are ready for HTC. |
+
+Use this file across chats. Record the time, what actually ran, the result and the next action under your heading. A local check, an ARC check and a completed paper result are different. Leave changes to the shared ledger and job submissions with one chat at a time. Adelaide decides the scientific settings.
+
+## Choices still needed
+
+**Main search settled.** Adelaide chose “both uncapped and capped” on 24 December. At a budget of 500, capped keeps the total within 500. Uncapped can go over 500. Both compete with the original on training data. A task without extra views keeps the original search.
+
+- **Paper 2** · [Questions and evidence](PAPERS_LEDGER_BLOCKERS.md#paper-2-decisions-after-the-main-search) cover C08 prediction intervals, C16 regularization, C17 feature selection, C19 multiclass weights, C21 augmentation of a fixed starting view or hybrid, combining predictions, Adams positions, transfer, and identifying and separating identical samples. Check existing results before asking for new runs.
+- **Paper 3** · [Questions and evidence](PAPERS_LEDGER_BLOCKERS.md#paper-3-decisions-and-evidence) cover the neighbour comparison, feature weights, similarity measures, cliff cleanup, the separate pair classifier and the noise review. Bring each decision back with its effect on a named result.
+- **New tasks** · Choose the sequence tasks, sample counts and final models from the initial results. Existing vector work continues.
+
+## What has to be true before only monitoring remains
+
+- [ ] Every result in the two outlines has a place to run and a check that reads its scores. New datasets are accounted for separately.
+- [ ] Each open choice has an answer from Adelaide or a named result she needs to see first. No unrelated work waits for that answer.
+- [ ] The live ledger includes all approved work, keeps completed results and resumes interrupted work. All running entries match Slurm or have an explained delay.
+- [ ] Enough jobs are waiting for the work they can actually run. Check again as searches finish and experiments become ready. Report which work still needs a longer allocation or a GPU.
+- [ ] The final check lists any missing, failed, incomplete or unverified results by experiment and prediction task.
+
+## Reports from each chat
+
+### Main ledger
+
+The December run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`. The separate hERG Ki run is for checking the code. Its scores stay out of both papers.
+
+### ARC progress
+
+24 December, 17:14 · Revision `b0ea8b23` could read the December queue. Slurm confirmed 10 main searches, 11 pretraining comparisons and one FLAb build. The earlier verification read 34 completed search comparisons and checked all 31 completed builds.
+
+### Paper 2
+
+### Paper 3 similarity and noise
+
+### Activity cliffs
+
+### New datasets
+
+### Pretraining

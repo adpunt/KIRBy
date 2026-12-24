@@ -1,6 +1,6 @@
 # Papers 2 and 3 · decisions, work and ARC handoff
 
-Updated on 24 December 2026. Start here after a chat change.
+**[Tonight’s shared list and next actions](PAPERS_TONIGHT.md)** · 24 December 2026.
 [Copy the ARC handoff](#optional-handoff-for-a-second-chat) · [Preview augmentation](tests/slurm_scripts/runbook/PAPERS.md#augmentation-in-the-main-pruned-search) · [Decision record](PAPERS_LEDGER_QUESTIONS.md) · [Search scores and hours](AUGMENTATION.md#how-much-time-did-the-searches-take) · [Checks and failures](PAPERS_LEDGER_CHECKS.md) · [Run history](PAPERS_LEDGER_STATUS.md)
 
 ## The main search comes first
@@ -11,12 +11,12 @@ The search compares alternatives on the training samples for each outer fold. Th
 A hybrid that would have lost without augmentation must still be able to win with it.
 Adding features only after picking a winner would miss that possibility.
 
-**22 · Which versions compete?** Keep the original search. At a budget of 500 features, capped augmentation replaces features within the 500.
-Uncapped augmentation can take the total above 500. I recommend comparing both with the original wherever donors exist.
-This is the only question to present first. Record Adelaide's reply before changing the settings.
+**22 · All three versions compete.** On 24 December Adelaide wrote “And yes it seems like I need both uncapped and capped.”
+Keep the original search. At a budget of 500 features, capped augmentation replaces features within the 500.
+Uncapped augmentation can take the total above 500. The [ARC preview](tests/slurm_scripts/runbook/PAPERS.md#augmentation-in-the-main-pruned-search) adds both alongside existing results when applied.
 
 - The registered lists give 31 of 39 tasks with donors, including all 3 QM9 tasks. That covers 155 of the 195 outer folds. Each version adds 155 comparisons at the level of task and fold. The other 40 folds have no registered donors.
-- On QM9, the earlier DNN mean of the ten best RMSE scores was 0.31837 without augmentation, 0.31671 capped and 0.31998 uncapped. Lower is better. These were search scores.
+- On QM9, the earlier best DNN RMSE was 0.31837 without augmentation, 0.31671 capped and 0.31998 uncapped. The means of the ten best scores were 0.32195, 0.32209 and 0.32200 respectively. Lower is better. These were search scores.
 - Over 20,542 matched settings the times summed to 11.00, 107.46 and 100.86 hours respectively. These sums cannot predict the elapsed time of December jobs. The effect on held-out scores is unmeasured.
 - [Ginkgo](AUGMENTATION.md#ginkgo-results-and-the-cost-of-augmentation) uses Spearman correlation. The October values 0.400 to 0.412 and 0.573 to 0.594 came from the general models. The table separates the kNN results.
 
@@ -35,20 +35,17 @@ Keep separate pretraining searches independent. No changes to November or shared
 
 ## Last report from ARC
 
-The latest output pasted by Adelaide was from `7cf3aa83` on 24 December. It predates the augmentation change.
-This is a record of that report. Always get fresh counts before another submission.
+The ARC report at 17:14 UK time on 24 December used `b0ea8b23`. The queue report worked. Its 150 waiting jobs covered 146 ready calculations before augmentation, all without matching timings. Check again after changing the plan.
 
-| Work | Complete | Running | What remains |
+| Work | Complete | Confirmed running | What remains |
 |---|---:|---:|---|
-| Build the views | 31 of 39 | 4 | 4 pending, 2 ready. The three QM9 properties share one build. The fourth task is hERG blocking. |
-| Main pruned search | 0 of 195 | 9 | 146 more ready under the earlier settings. The isolated hERG Ki fold took 7.27 hours and passed. It supplies no production result. |
-| Search comparisons for pretraining | 34 of 55 | 15 active, 1 timed out | 5 waiting. All 34 saved searches passed verification. Actual pretraining is separate. |
+| Build the views | 31 of 39 | 1 | Verify the other three FLAb jobs. The three QM9 properties share one build. The other pending task is hERG blocking. |
+| Main pruned search | 0 of 195 | 10 | The isolated hERG Ki fold took 7.27 hours and passed. It supplies no production result. |
+| Search comparisons for pretraining | 36 of 55 recorded | 11 | 34 verified in the earlier check. Verify the two most recent completions. Actual pretraining is separate. |
 | Fast searches, full comparisons, Paper 2 and Paper 3 | Closed at the preceding report | 0 reported | Verify the main comparison before accepting dependent results. Check which comparisons have independent inputs. |
 
-The audit found 9 active pruned searches, 4 active view builds and 15 active pretraining searches.
-FXa pretraining search fold 1 (ARC 14323472) reached its time limit after 106,108 seconds on that fold. It had used 1 of 4 attempts. Check the saved progress before retrying. No exhausted attempts were reported.
-The old queue report stopped because the December plan does not yet include `reduced_check`. The preview would add 400 closed comparisons. It was never applied.
-At `13e0e10a` 150 jobs were waiting. The current waiting count is unknown until the queue report works again.
+Slurm confirmed 22 of 29 jobs marked running. FXa pretraining search fold 1 (ARC 14323472) reached its time limit after 106,108 seconds on that fold. It had used 1 of 4 attempts. Check the saved progress before retrying and reconcile the other six jobs.
+The December plan does not yet include `reduced_check`. The preview would add 400 closed comparisons. It was never applied.
 All 31 completed builds passed the file and header checks. The loader checks the sample order and values before fitting.
 Paper 2 reported 526 calculations with no further Paper 2 settings needed and 351 awaiting a choice or an earlier experiment. None was eligible in that preview. Paper 3 reported one independent MoleculeACE check eligible in its preview. Neither preview opened a paper.
 The 02:09 timeout of ARC interactive job 14381669 is separate. The binary HER2 search moved on to 1,400 of 3,360 settings.

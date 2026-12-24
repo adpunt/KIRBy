@@ -1863,19 +1863,30 @@ The last count requires zero features from either decoy donor and a better mean 
 These counts come from the saved hybrid comparisons in `tests/experiments/results/framework/f24_augmentation_admission_*` for the three named tasks.
 The measurements share samples and folds. The counts are descriptive and cannot establish a universal method.
 
+### Capped and uncapped on the same search settings
+
+In the earlier results, 32 prediction task and model combinations had scores for all three alternatives on the same settings. Across all 20,542 matched settings the lists of extra views also matched between capped and uncapped. Lower RMSE is better. Higher Spearman correlation and Matthews correlation coefficient (MCC) are better.
+
+| Prediction task and model | Metric | Original best | Capped best | Uncapped best |
+|---|---|---:|---:|---:|
+| QM9 HOMO–LUMO gap, DNN | RMSE | 0.31837 | 0.31671 | 0.31998 |
+| QM9 HOMO–LUMO gap, LightGBM | RMSE | 0.34487 | 0.34481 | 0.34474 |
+| Ginkgo titer, DNN | Spearman correlation | 0.43686 | 0.42918 | 0.44289 |
+| H3K9me3, LightGBM | MCC | 0.34432 | 0.34480 | 0.34912 |
+
+Comparing the best scores directly, capped won 15 times, uncapped won 15 times and two tied. Uncapped beat both the original and capped in 12 of 32 comparisons. Only H3K9me3 with LightGBM cleared the earlier improvement margin over the better of those two. Among the 18 comparisons shared with Paper 3, uncapped beat both alternatives seven times and cleared that margin zero times. The margins were decision rules, not statistical tests.
+
+Using the thesis measure, the mean of the ten best scores, uncapped cleared that margin in none of the 32 comparisons. The QM9 DNN means were 0.32195 without augmentation, 0.32209 capped and 0.32200 uncapped. These are search scores. The effect on held-out predictions is unmeasured.
+
+Uncapped used more than the requested budget in 16,909 of 20,542 settings and in ten of its twelve wins. The earlier search recorded the mean feature count across folds as an integer. The QM9 LightGBM winner used 508 features at a budget of 500. Report both counts in budget comparisons.
+
+The recorded times for the original and capped searches summed to 118.46 hours. Including uncapped raised the sum to 219.33 hours, an increase of 85%. These sums cannot predict elapsed time for the December run with pruning and parallel jobs.
+
 ### Consequences for the ledger
 
-The current [validation](tests/experiments/papers/pruned_winners.py) expects a main search without augmentation.
-A separate comparison on the chosen hybrid leaves the main search and dependent results unchanged.
-Allowing augmented hybrids to win the main search requires the additional scores on each affected fold.
-Existing unaugmented scores can remain as controls. A change of winner requires checking downstream uses of the winner, its budget and the reduced search settings.
-Changing the global setting in an active run would also conflict with the [pretraining requirements](tests/experiments/papers/ledger.py).
-Verified single views are independent of the choice of augmentation.
+On 24 December Adelaide chose to compare original, capped and uncapped candidates during the main pruned search. [The shared list](PAPERS_TONIGHT.md) records the work remaining on ARC. [The preview](tests/experiments/papers/enable_augmentation.py) retains all original searches. Each extra method can win independently on the same training samples and budgets. The outer test samples stay out of selection. A task with no extra views retains the original search alone.
 
-The [Paper 2 comparison](PAPER_2_OUTLINE.md#L167) adds features to a single view and a hybrid.
-That comparison alone cannot measure the effect of letting augmented hybrids win the main search.
-For a comparison of search methods, the original and augmented searches would need the same outer training samples and the same held-out samples.
-Each search would choose its own winner using training samples only. No choice between the two search methods has been recorded.
+The [winner check](tests/experiments/papers/pruned_winners.py) reads the scores for every requested method. Record the winning method, requested budget and actual feature count for each model and fold. The pretraining searches retain their own settings. The separate Paper 2 comparison adds features to a fixed view or hybrid.
 
 ### Paper 2 augmentation comparison
 

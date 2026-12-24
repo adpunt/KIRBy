@@ -1,6 +1,6 @@
 # Papers ledger questions
 
-[Current questions, ARC status and handoff](PAPERS_LEDGER_BLOCKERS.md)
+[Tonight’s shared list](PAPERS_TONIGHT.md) · [Current questions, ARC status and handoff](PAPERS_LEDGER_BLOCKERS.md)
 
 **24 December** · Adelaide asked for the ledger first, then every open question, one at a time.
 The numbers identify topics in these notes.
@@ -11,7 +11,7 @@ Adelaide also wants per-series models and vector models on transformed nucleotid
 Adelaide chose QM9 structures with stereochemistry.
 Adelaide approved explicit hydrogens for the hERG blocking MolCLR view.
 On 24 December Adelaide chose the **main pruned search** for augmentation in Papers 2 and 3.
-[Question 22](#22-can-augmentation-change-which-hybrid-wins) records both answers and the remaining choice of methods.
+[Question 22](#22-can-augmentation-change-which-hybrid-wins) records all three answers. Original, capped and uncapped compete wherever extra views exist.
 Question 7 concerns why two views might help on LogD, Caco-2 and hERG Ki.
 Question 16 concerns augmentation features. Neither changes the main searches.
 
@@ -334,7 +334,7 @@ Do not restrict augmentation to the original winner or to the candidates that su
 The table below records the alternatives considered. Adelaide chose the first.
 
 The last ARC report covers searches without augmentation. Preserve those results. They alone cannot establish the winner of the expanded search.
-The method or methods to try alongside no augmentation still need Adelaide's choice. No change to the separate pretraining searches was requested.
+**Methods settled.** Adelaide wrote on 24 December “And yes it seems like I need both uncapped and capped.” Add both to the 31 tasks with extra views. This adds 310 searches, retaining all 195 original searches. No change to the separate pretraining searches was requested.
 
 **Where would the search run?** One ARC job takes a prediction task and an outer fold from the ledger.
 The job ranks candidate hybrids using the training samples. The outer test samples stay out of that choice.

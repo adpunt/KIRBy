@@ -7,6 +7,14 @@ Status words: not started / in progress / done. Done means the code was run and 
 brief, not only written.
 
 
+## 24 December 2026 · Working towards the two papers
+
+In progress. [Tonight’s shared list](../PAPERS_TONIGHT.md) records the outstanding steps for all chats.
+Adelaide chose both capped and uncapped alongside no augmentation in the main pruned search.
+The main search settings on ARC still need updating after the isolated check. The two papers share the results.
+The 17:14 report confirmed 10 main searches running, 36 pretraining comparisons recorded complete and 31 completed builds.
+Seven of 29 jobs marked running need reconciliation with Slurm. One is the known Factor Xa timeout.
+
 ## 24 December 2026 · Papers ledger checks
 
 ARC recorded six main pruned folds running, with no completed main fold in the December run.

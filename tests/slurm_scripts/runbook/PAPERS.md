@@ -210,7 +210,7 @@ The production reader rejects the isolated key.
 
 ### Augmentation in the main pruned search
 
-The original searches continue. They remain the comparison without added features. The [decision record](../../../PAPERS_LEDGER_QUESTIONS.md#22-can-augmentation-change-which-hybrid-wins) names the outstanding choice. At a budget of 500, capped augmentation replaces features within the 500. Uncapped augmentation can increase the total beyond 500.
+The original searches continue. They remain the comparison without added features. The [decision record](../../../PAPERS_LEDGER_QUESTIONS.md#22-can-augmentation-change-which-hybrid-wins) records Adelaide’s choice to include both capped and uncapped. At a budget of 500, capped augmentation replaces features within the 500. Uncapped augmentation can increase the total beyond 500.
 
 On the December plan, 31 of 39 prediction tasks have features available for augmentation. Each chosen method adds 155 searches. The other eight tasks keep their 40 original searches. There are still 195 outer folds. Both papers use the same verified results.
 
@@ -224,7 +224,7 @@ export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7 &&
 python3 -Bu tests/experiments/papers/enable_augmentation.py --run "$NEW_RUN" --methods capped uncapped
 ```
 
-Before applying a change, confirm Adelaide's chosen methods and check the isolated run on ARC. Review the preview for those exact methods. Only the same command with `--apply` followed by its preview ID adds searches. A different run, setting or method list needs another preview. The operation refuses to change the search for a task whose dependent comparisons have started. Leave those results in place and review them.
+Check the isolated run on ARC before applying the change to the December run. Review the preview for those exact methods. Only the same command with `--apply` followed by its preview ID adds searches. A different run, setting or method list needs another preview. The operation refuses to change the search for a task whose dependent comparisons have started. Leave those results in place and review them.
 
 The program sets `searches.pruned.augmentation` and adds the corresponding searches under the ledger lock. Keep the top-level `aug_conditions` at its original value. The fast and pretraining searches stay separate. No extension or resubmission of existing searches is needed to add these comparisons.
 
