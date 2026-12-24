@@ -59,14 +59,27 @@ All 5 jobs at risk advanced. Each line shows one job and the change since the pr
 
 The hERG IC50 estimate uses 6 configurations with the SVM at 2,000 features. Other budgets and models can run at different speeds.
 ADME RLM folds 2, 3 and 4 had over 33 hours left. Koenig binding normally printed about every 19 minutes.
-Trastuzumab–HER2 binary fold 0 had no output for 10 minutes after running for 25 minutes. The last calculation on ARC needs checking.
+Trastuzumab–HER2 binary fold 0 had no output for 10 minutes after running for 25 minutes. The following log check identified the last calculation.
 The [ledger](tests/experiments/papers/ledger.py) permits another attempt after Slurm confirms a timeout and the job has ended, up to 4 attempts in total.
 The pretraining comparison waits behind eligible main searches. Leave existing claims and attempts in place.
 
 In a simulated log, a baseline appeared after 11 minutes and the progress report still said there was no measured advance.
 The [progress check](tests/experiments/papers/progress_log.py) now names the most recent baseline, feature importance, allocation scores, pruning or scoring across folds before the first count.
 All 21 local progress checks passed. The test sets the simulated log time because the external drive retained the earlier file time until close.
-The change has yet to be checked against the running ARC searches.
+The new report recognised the baseline and importance messages in the ARC log excerpt when read locally. Direct verification on ARC remains open.
+
+#### ARC log check at `c8e939aa`
+
+Trastuzumab–HER2 binary job `14323489` finished all 15 feature importance calculations in 768.9 seconds, across 3 methods and 5 folds.
+The log named 3,360 configurations. The excerpt ended before any configuration count.
+Slurm reported `AveCPU=1-07:03:23` and `MaxRSS=23356036K` for the batch job, including the earlier view build.
+One reading cannot establish current CPU use.
+
+hERG IC50 job `14323480` reached configuration 378 of 3,352 in the pretraining comparison.
+SVM configurations 374 to 378 each had a budget of 2,000 features.
+Mean time per configuration was 184.70 seconds, including 131.66 seconds fitting the model and 49.12 seconds predicting.
+Building the hybrid took 2.76 seconds on average. The five timings cannot establish the speed at other budgets.
+Neither excerpt contained a completed search result.
 
 #### Saving completed work
 
