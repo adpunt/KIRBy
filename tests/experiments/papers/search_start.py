@@ -186,11 +186,13 @@ def _report(current, proposed):
     counts = {step: Counter() for step in STANDARD
               if step in INITIAL or proposed['open'].get(step) is True}
     by_domain = defaultdict(Counter)
+    folds = Counter()
     ready = []
     for task, row in reader.state['rows'].items():
         if row['kind'] != 'dataset':
             continue
         domain = plan.dataset_info(task)[0]
+        folds[domain] += proposed['n_outer_folds']
         choice = plan.model_sweep.selection_hold(reader, task, proposed) or pending(task)
         deferred = not choice and task not in proposed[TASKS]
         if choice:
@@ -228,7 +230,10 @@ def _report(current, proposed):
     for why, tasks in sorted(waiting.items()):
         print(f"{why} | {audit._count(len(tasks), 'prediction task')} | " + ', '.join(sorted(tasks)))
     for domain, tally in sorted(by_domain.items()):
-        print(f'{domain} | {sum(tally.values())} pruned folds | ' +
+        searches = sum(tally.values())
+        label = ('pruned folds' if searches == folds[domain]
+                 else f'pruned searches across {folds[domain]} folds')
+        print(f'{domain} | {searches} {label} | ' +
               ' | '.join(f'{v} {k}' for k, v in tally.items()))
     for step, tally in counts.items():
         switch = 'open' if proposed['open'][step] is True else 'closed'

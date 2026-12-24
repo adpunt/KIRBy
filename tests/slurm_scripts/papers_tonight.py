@@ -125,12 +125,17 @@ def _first(current, jobs, retries, waiting, prefix=''):
     _coverage(current, eligible, waiting, prefix + 'Including those experiments')
 
 
-def _augment(current, label):
-    proposed, tasks, additions, token = enable_augmentation._proposal(current, main_augmentation.METHODS)
+def _augment(current, label, fast_uncapped=False):
+    proposed, tasks, additions, token = enable_augmentation._proposal(
+        current, main_augmentation.METHODS, fast_uncapped=fast_uncapped)
+    changes = bool(additions) or current.settings(False) != proposed
     n = sum(map(len, additions.values()))
     print(f'{label} | prediction tasks {len(tasks)} | {n} more capped and uncapped searches in total'
-          + (f' | preview {token}' if n else ' | both already planned'))
-    if n and label == 'Production':
+          + (f' | preview {token}' if changes else ' | both already planned'))
+    if main_augmentation.fast_uncapped(proposed):
+        print(f'{label} | Fast uses uncapped where available and original elsewhere. '
+              'One search per outer fold.')
+    if changes and label == 'Production':
         print(f'PRODUCTION_PREVIEW={token}')
     return proposed, additions
 
@@ -166,7 +171,7 @@ def _worker_code(worker_repo):
     return True
 
 
-def report(root, check=None, worker_repo=None):
+def report(root, check=None, worker_repo=None, *, fast_uncapped=False):
     current = queue.papers_available(root, view_snapshot=True)
     cfg = current.settings()
     jobs = queue.my_jobs(strict=True)
@@ -181,6 +186,7 @@ def report(root, check=None, worker_repo=None):
         print('Queue estimates assume the checked code is installed before waiting jobs start. '
               'Check the production checkout before adding jobs.')
         prefix = 'Estimate after updating the code | '
+    print(main_augmentation.progress(live.state, cfg))
     _counts(live, checked, ready)
     _coverage(live, ready, waiting, prefix + 'Now')
     for cluster, step, task, key, unit, status, reason, _, _ in checked:
@@ -198,10 +204,11 @@ def report(root, check=None, worker_repo=None):
         isolated.load()
         if isolated.settings().get('worker_smoke') is not True:
             raise ValueError('Expected a separate search check for --check')
-        _augment(isolated, 'Isolated check')
-    settings, additions = _augment(current, 'Production')
+        _augment(isolated, 'Isolated check', fast_uncapped)
+    settings, additions = _augment(current, 'Production', fast_uncapped)
     future = _preview(current, settings, retries, additions)
     if additions:
+        print('After adding augmentation | ' + main_augmentation.progress(future.state, settings))
         after = list(queue.papers_candidates(future, settings, jobs))
         _coverage(future, after, waiting, prefix + 'With both searches')
     _first(future, jobs, retries, waiting, prefix)
@@ -217,9 +224,11 @@ def main(argv=None):
     args.add_argument('--run', required=True, type=Path)
     args.add_argument('--check', type=Path)
     args.add_argument('--worker-repo', type=Path, help='checkout used when the queued ARC jobs start')
+    args.add_argument('--fast-uncapped', action='store_true',
+                      help='include fast with uncapped augmentation in each preview')
     a = args.parse_args(argv)
     try:
-        report(a.run, a.check, a.worker_repo)
+        report(a.run, a.check, a.worker_repo, fast_uncapped=a.fast_uncapped)
     except (ValueError, OSError, TypeError, KeyError, ImportError, AttributeError) as exc:
         args.error(str(exc))
 

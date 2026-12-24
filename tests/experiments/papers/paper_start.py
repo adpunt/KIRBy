@@ -195,7 +195,8 @@ def describe(current, proposed, paper='paper3'):
         print(f'  {n} {reason}')
     print(f"Full comparisons | {comparisons['ok']} of {sum(comparisons.values())} recorded complete")
     if ready:
-        print('Eligible pruned folds | ' + ', '.join(ready))
+        title = 'Eligible pruned searches by fold' if aug.choices(proposed) else 'Eligible pruned folds'
+        print(title + ' | ' + ', '.join(ready))
     if paper == 'paper2':
         _paper2_choices(current, proposed)
         from experiments.papers import paper2_comparisons

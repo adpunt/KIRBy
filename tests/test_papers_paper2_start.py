@@ -165,6 +165,7 @@ def test_tonight_keeps_the_december_run_and_isolated_check_separate(december, mo
     run = december
     settings = run.settings()
     settings['experiments_search'] = 'pruned'
+    settings['open_search_tasks'] = sorted(plan.PAPER2_DATASETS)
     path = run.root / ledger.SETTINGS_NAME
     path.write_text(json.dumps(settings))
     task = 'herg_ki'
@@ -207,6 +208,8 @@ def test_tonight_keeps_the_december_run_and_isolated_check_separate(december, mo
     assert 'Check arc 7 | herg_ki search_pruned search_f1 | TIMEOUT' in report
     assert 'Isolated check | prediction tasks 1 | 10 more' in report
     assert 'Production | prediction tasks 31 | 310 more' in report and token in report
+    assert 'prediction tasks 0/39 | outer folds 0/195 | searches 0/195' in report
+    assert 'prediction tasks 0/39 | outer folds 0/195 | searches 0/505' in report
     assert 'c01 1 | c04 1 | s01 1 | opig_moleculeace_cliff_check 0' in report
     assert 'waiting ARC jobs 1' in report
     assert before == [p.read_bytes() for p in sources]
@@ -219,6 +222,38 @@ def test_tonight_keeps_the_december_run_and_isolated_check_separate(december, mo
     assert 'both already planned' in repeat and 'With both searches' not in repeat
     assert 'Pruned, capped | 0/155 | 0 | 0 | 5' in repeat
     assert 'Pruned, uncapped | 0/155 | 0 | 0 | 5' in repeat
+    fast = enable_augmentation.change(run.root, ['capped', 'uncapped'], fast_uncapped=True)
+    assert fast != token
+    capsys.readouterr()
+    tonight.report(run.root, fast_uncapped=True)
+    preview = capsys.readouterr().out
+    assert f'PRODUCTION_PREVIEW={fast}' in preview
+    assert 'Fast uses uncapped' in preview and '0 more capped' in preview
+    assert 'augmentation' not in run.settings()['searches']['fast']
+    from experiments.papers import search_start
+    search_start.start(run.root, ['search_fast'])
+    text = capsys.readouterr().out
+    assert 'pruned searches across 70 folds' in text
+    assert '505 pruned folds' not in text
+
+
+def test_fold_totals_need_every_requested_condition(december):
+    from experiments.papers import main_augmentation as aug
+    run = december
+    settings = run.settings()
+    settings['searches']['pruned']['augmentation'] = ['capped', 'uncapped']
+    for name, row in run.state['rows'].items():
+        if row['kind'] == 'dataset':
+            step = run.stage_of(row, 'search_pruned')
+            step['units'] = {k: {'status': 'ok'} for k in aug.keys(settings, name, range(5))}
+    units = run.stage_of(run.row('herg_ki'), 'search_pruned')['units']
+    units['search_f0__uncapped']['status'] = 'running'
+    assert 'prediction tasks 38/39 | outer folds 194/195 | searches 504/505' in aug.progress(
+        run.state, settings)
+    del units['search_f0__uncapped']
+    summary = aug.progress(run.state, settings)
+    assert 'outer folds 194/195 | searches 504/505' in summary
+    assert 'Check planned searches for herg_ki' in summary
 
 
 def test_worker_code_compares_both_checkouts_without_running_them(tmp_path, monkeypatch, capsys):

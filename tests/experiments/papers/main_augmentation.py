@@ -64,6 +64,39 @@ def keys(settings, task, folds):
     return [key(i, m) for i in folds for m in methods(settings, task)]
 
 
+def progress(state, settings):
+    """Count a fold once, after every required main search has recorded success."""
+    folds = range(1 if settings.get('paper3_smoke') else settings['n_outer_folds'])
+    tasks = complete = done_folds = searches = done_searches = 0
+    incomplete = []
+    for name, entry in state['rows'].items():
+        if entry['kind'] != 'dataset':
+            continue
+        step = next((s for s in entry['stages'] if s['name'] == 'search_pruned'), None)
+        if not step:
+            continue
+        units = step['units']
+        tasks += 1
+        required = methods(settings, name)
+        before = done_folds
+        for i in folds:
+            successes = sum(units.get(key(i, m), {}).get('status') == 'ok' for m in required)
+            searches += len(required)
+            done_searches += successes
+            done_folds += successes == len(required)
+        if set(units) != set(keys(settings, name, folds)):
+            incomplete.append(name)
+        elif done_folds - before == len(folds):
+            complete += 1
+    if not tasks:
+        return ''
+    summary = (f'Main searches recorded complete | prediction tasks {complete}/{tasks} | '
+               f'outer folds {done_folds}/{tasks * len(folds)} | searches {done_searches}/{searches}')
+    if incomplete:
+        summary += ' | Check planned searches for ' + ', '.join(incomplete)
+    return summary
+
+
 def parse(settings, task, step, unit):
     match = UNIT_RE.fullmatch(unit)
     if not match:

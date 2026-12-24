@@ -116,6 +116,9 @@ def report(current, jobs, candidates):
         counts[step['name']]['eligible'] += 1
 
     print(f'Papers run {root}')
+    if 'search_pruned' in counts:
+        from experiments.papers import main_augmentation
+        print(main_augmentation.progress(current.state, current.settings(False)))
     print('Step | ok | running | failed | skipped | pending | eligible including retries')
     for title, tally in counts.items():
         print(title, *(tally[k] for k in ('ok', 'running', 'failed', 'skipped', 'pending', 'eligible')),

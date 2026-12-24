@@ -232,7 +232,7 @@ With `--fast-uncapped`, fast tries uncapped augmentation on 155 folds and the or
 
 - Fold 0 keeps `search_f0`. The two possible additions are `search_f0__capped` and `search_f0__uncapped`. Each starts before pruning and uses the original training samples, models and budgets.
 - The extra searches have separate `cache_pruned_capped` and `cache_pruned_uncapped` directories. They use the same verified views. The saved names in `pruned_winners` carry the same suffix as the search.
-- Check remaining queue coverage with `queue_ledgers.py status` after the change. The number of searches does not specify how many new jobs to submit.
+- Check remaining queue coverage with `queue_ledgers.py status` after the change. The report counts a fold when every requested search on that fold is recorded complete and a prediction task when all its folds are complete. Check the scores separately with `audit --verify`. The number of searches does not specify how many new jobs to submit.
 
 #### Read the results
 
