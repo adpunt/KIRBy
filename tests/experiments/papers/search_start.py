@@ -62,6 +62,18 @@ def hold(settings, task, step):
     return None
 
 
+def missing_settings(current, settings, steps):
+    """Keep an existing plan usable before it adds reduced comparisons."""
+    from experiments.papers import ledger
+
+    missing = set(ledger.fill_missing_settings(deepcopy(settings)))
+    if (plan.REDUCED_STEP not in steps
+            and not any(current.stage_of(row, plan.REDUCED_STEP)
+                        for row in current.state['rows'].values())):
+        missing.discard(f'open.{plan.REDUCED_STEP}')
+    return missing
+
+
 def _proposal(current, settings, steps, domains=None):
     from experiments.papers import ledger
 
@@ -73,15 +85,8 @@ def _proposal(current, settings, steps, domains=None):
         raise ValueError('Use the new production Papers run')
     if not steps or set(steps).difference(STANDARD):
         raise ValueError('Select a standard Papers search or comparison')
-    missing = set(ledger.fill_missing_settings(deepcopy(settings)))
-    # A running December plan can finish the original searches before it
-    # adds the separate reduced comparisons. Keep its settings unchanged.
-    if (plan.REDUCED_STEP not in steps
-            and not any(current.stage_of(row, plan.REDUCED_STEP)
-                        for row in state['rows'].values())):
-        missing.discard(f'open.{plan.REDUCED_STEP}')
     if (settings.get('n_outer_folds') != 5 or settings.get('aug_conditions') != ['none']
-            or missing):
+            or missing_settings(current, settings, steps)):
         raise ValueError('Review the plan with extend --all --dry-run')
     why = ledger.search_settings_hold(settings, 'pruned')
     if why:
@@ -154,7 +159,8 @@ def _proposal(current, settings, steps, domains=None):
     return proposal
 
 
-def _report(current, proposed):
+def preview_reader(current, proposed):
+    """Keep every scheduling check on the same proposed settings."""
     from experiments.papers import audit
 
     class Preview(audit.Snapshot):
@@ -164,6 +170,13 @@ def _report(current, proposed):
     reader = Preview(current.root)
     reader.state = current.state
     reader._settings = proposed
+    return reader
+
+
+def _report(current, proposed):
+    from experiments.papers import audit
+
+    reader = preview_reader(current, proposed)
     waiting = defaultdict(list)
     counts = {step: Counter() for step in STANDARD
               if step in INITIAL or proposed['open'].get(step) is True}

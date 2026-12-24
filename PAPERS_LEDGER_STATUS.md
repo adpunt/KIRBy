@@ -2,13 +2,78 @@
 
 [Numbered questions and decisions](PAPERS_LEDGER_QUESTIONS.md)
 
-**Two main pruned searches running** · ARC has 150 general jobs waiting. Avoid repeating the submissions.
+**Six main pruned searches running** · ARC has 150 general jobs waiting. Avoid repeating the submissions.
 ARC applied [both retries](#qm9-and-herg-blocking). The four view builds are pending.
 Keep the November run, settings, claims, pointer and caches unchanged.
 The new run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`.
 Use `--run "$NEW_RUN"` for this run because `CURRENT_PAPERS` still points to the November run.
 
 ### ARC on 24 December
+
+#### Latest production counts reported at `13e0e10a`
+
+ARC reported 29 running jobs. Of 151 calculations ready for another job, 150 fit distinct waiting jobs.
+Each line describes one calculation across the December run. The ready count is included in pending.
+
+| Calculation | Recorded complete | Running | Failed | Pending | Ready |
+|---|---:|---:|---:|---:|---:|
+| View builds | 31 | 4 | 0 | 4 | 2 |
+| Main pruned folds | 0 | 6 | 0 | 189 | 149 |
+| Pretraining search comparisons | 31 | 19 | 0 | 5 | 0 |
+
+The ledger recorded 4 more pretraining comparisons over 1 hour 21 minutes. Verification of the 31 saved comparisons is pending.
+The first completed hERG Ki fold belongs to the isolated check. It contributes no production score.
+HER2 binary reached 1,400 of 3,360 pruning configurations. Job `14323489` accumulated another 1 hour 31 minutes 36 seconds of CPU time.
+ADME HLM folds 0 and 1 reached 2,200 and 1,000 of 3,360 configurations respectively. Fold 2 started calculating feature importance.
+Five jobs need attention. The latest summary omitted their names. Check the detailed warnings before inferring a timeout or a stall.
+
+#### What changed in `ea67c879`
+
+The [progress report](tests/experiments/papers/sections.py) groups the saved counts by initial model sweeps, initial searches, Paper 2, Paper 3 and pretraining.
+The [full comparison](tests/experiments/papers/full_check.py) can use its own completed pruned fold on the December plan.
+The [reduced comparison](tests/experiments/papers/reduced_check.py) requires all five standard pruned folds on that prediction task.
+It uses all eight budgets in a separate cache. Earlier search results stay in place.
+
+The first update on ARC is a preview only. Jobs started before this revision can miss the switch that holds the new reduced comparisons.
+Keep the existing plan while those jobs run. The existing main searches, full comparisons and pretraining comparisons can use the existing plan.
+The preview should add 400 reduced comparisons, all closed, and retire no work.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy
+export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
+L=tests/experiments/papers/ledger.py
+python3 -Bu "$L" --run "$NEW_RUN" sections
+python3 -Bu "$L" --run "$NEW_RUN" extend --all --dry-run
+```
+
+Once a Paper 3 prediction task has all five pruned folds, `audit --verify-paper3-task` checks those files and the reduced settings.
+Other tasks can still be running. The local check used synthetic scores. Verification on ARC is pending.
+
+#### Checks still needed for the December run
+
+The latest ARC report used `13e0e10a`. The local checks below used synthetic scores and temporary ledgers on Seagate.
+Each line separates a software check from the evidence still needed on ARC.
+
+| Calculation | Evidence on 24 December | Next check |
+|---|---|---|
+| General ARC jobs | ARC showed 29 jobs running. The ledger recorded 29 calculations running including six main searches. Five jobs needed attention. | Compare the next `status --track` with `audit --jobs`. Check an ended job against its saved progress before any retry. |
+| QM9 and hERG blocking | The private builds are pending. The earlier conversion check covered 5,000 structures and retained 4,992 distinct molecules. | Verify the rebuilt files for all four prediction tasks, including the shared QM9 order and the hERG MolCLR input. |
+| Main searches and comparisons | The isolated hERG Ki fold passed. The new checks used synthetic folds for exact ties, eight budgets, a timeout, separate caches and incomplete scores. | Read the first finished production fold. Verify its unpruned comparison at the selected budget and its reduced comparison after five folds. |
+| Pretraining | ARC previously verified 23 comparisons. It now records 31 complete. The comparisons train no pretrained network. | Verify the saved scores, the two lists and the selected full search in the live settings. Keep the training checks separate. |
+| Paper 2 | The main searches are in progress. The comparison settings are listed in [the questions](PAPERS_LEDGER_QUESTIONS.md). | Check the first complete prediction task and its dependent experiments. |
+| Paper 3 | The local preview found the independent MoleculeACE comparison before the first pruned fold finished. The four representative prediction tasks still need 124 standard noise results for fold 0. | Check the comparison and the first complete task on ARC. Review fold 0 before any later noise folds. |
+
+Use the current run with the KIRBy environment active. Each command reads the saved plan.
+The last command previews the effect of opening Paper 3. It changes no settings and submits no jobs.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy
+export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
+L=tests/experiments/papers/ledger.py
+python3 -Bu "$L" --run "$NEW_RUN" audit --verify
+python3 -Bu "$L" --run "$NEW_RUN" audit --jobs
+python3 -Bu "$L" --run "$NEW_RUN" paper3-start
+```
 
 #### Production after the QM9 and hERG retries
 

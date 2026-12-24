@@ -7,6 +7,25 @@ Status words: not started / in progress / done. Done means the code was run and 
 brief, not only written.
 
 
+## 24 December 2026 · Papers ledger checks
+
+ARC recorded six main pruned folds running, with no completed main fold in the December run.
+The verified hERG Ki fold is from a separate check.
+HER2 binary reached 1,400 of 3,360 configurations during pruning after its earlier quiet period.
+
+The [per-task check](../tests/experiments/papers/verify_reduced.py) checks all five saved pruned folds for one prediction task.
+It compares the original inputs and winning scores with the reduced search settings used by noise and similarity experiments.
+The local check with synthetic scores for ChEMBL FXa passed while LogD had no completed folds. No models ran.
+
+The [Paper 3 preview](../tests/experiments/papers/paper3_start.py) uses the ledger's scheduling checks.
+It reports work that would become eligible on the current plan, including the independent comparison with published MoleculeACE labels.
+The December plan can use that preview before it adds the separate reduced comparisons.
+The local check preserved the running search and active pretraining settings. The November searches remain for inspection only.
+
+ARC still needs to verify the comparison and the first completed production folds.
+The review of standard noise results on fold 0 still covers hERG Ki, Caco-2, QM9 HOMO–LUMO gap and LogD.
+No experiment setting or noise condition changed.
+
 ## Section A, Before any Paper 3 work can start
 
 | item | what it is | status | files changed | notes |

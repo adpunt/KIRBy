@@ -1613,11 +1613,17 @@ def _paper3_smoke_plan(st, names):
     return rows
 
 
-def make_smoke(source, root, datasets=None):
+def make_smoke(source, root, datasets=None, *, search=None):
     st = _smoke_settings(source, root)
-    chosen = st['experiments_search']
+    if search is not None:
+        st['experiments_search'] = search
+    chosen = st.get('experiments_search')
     if chosen not in ('pruned', 'fast'):
-        raise ValueError('Set experiments_search in the source run')
+        raise ValueError('Use smoke --search pruned to select the search in the isolated run')
+    fill_missing_settings(st)
+    why = search_settings_hold(st, chosen)
+    if why:
+        raise ValueError(why)
     st.update(paper3_smoke=True)
     search = f'search_{chosen}'
     st['open'] = {k: k in (search, 'paper3') for k in P.GATED_STEPS}
@@ -1838,6 +1844,9 @@ def main(argv=None):
                         'to try something out does not become the live run')
     p = sub.add_parser('smoke', help='make a separate Paper 3 fold 0 run')
     p.add_argument('--source', required=True)
+    p.add_argument('--search', choices=('pruned',), help='select pruned in the isolated run only')
+    p = sub.add_parser('paper3-start', help='preview the independent Paper 3 start')
+    p.add_argument('--apply', action='store_true', help='select pruned and open Paper 3')
     p = sub.add_parser('worker-smoke', help='copy settings to a separate run with all 5 folds')
     p.add_argument('--source', required=True)
     p.add_argument('--datasets', nargs='+', default=None)
@@ -1922,7 +1931,7 @@ def main(argv=None):
             made = make_worker_smoke(resolve_run(a.source), resolve_run(a.run), a.datasets,
                                      check_searches=a.check_searches)
         else:
-            made = make_smoke(resolve_run(a.source), resolve_run(a.run))
+            made = make_smoke(resolve_run(a.source), resolve_run(a.run), search=a.search)
         print(f'Isolated Papers run {made.root}. CURRENT_PAPERS unchanged.')
         return
     if a.cmd == 'init':
@@ -1965,6 +1974,13 @@ def main(argv=None):
         current = PapersLedger(root)
         current.load()
         print(*sections.report(current.state), sep='\n')
+        return
+    if a.cmd == 'paper3-start':
+        from experiments.papers.paper3_start import start
+        try:
+            start(root, apply=a.apply)
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            sys.exit(f'Cannot start Paper 3. {exc}')
         return
     if a.cmd == 'search-report':
         from experiments.papers import search_report
