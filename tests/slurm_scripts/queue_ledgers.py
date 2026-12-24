@@ -391,7 +391,9 @@ def papers_available(root, *, view_snapshot=False):
         raise ValueError('Outdated Papers settings. Check the extension preview')
     rows = state['rows']
     tasks = set(rows).intersection(plan.PAPER2_DATASETS)
+    from experiments.papers import paper2_comparisons
     extra = dict(plan.comparison_rows(tasks))
+    extra.update(paper2_comparisons.rows(tasks, settings))
     if set(settings[plan.model_sweep.STEP]) - plan.model_sweep.ADAPTERS.keys():
         raise ValueError('Unregistered model sweep')
     extra.update(plan.sweep_rows(settings))

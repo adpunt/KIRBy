@@ -47,6 +47,21 @@ def test_explicit_request(task):
         paper2.validate(dict(dataset=task, result_status='skipped'), task, 'c21', options)
 
 
+@pytest.mark.parametrize('hybrid', ['fixed', 'pruned_winner'])
+def test_ic50_cannot_use_a_winner_from_different_rows(hybrid):
+    name = 'herg_ic50'
+    options = settings(hybrid)
+    for field in ('c21_admission', 'c21_comparison'):
+        values = options['paper2'][field]
+        values[name] = values.pop('example')
+    options['paper2']['c21_comparison'][name]['view'] = augmentation.views_for(name)['general'][0]
+    reason = paper2.hold(options, dict(dataset=name), {}, 'c21')
+    if hybrid == 'fixed':
+        assert reason is None
+    else:
+        assert 'individual measurements' in reason and 'one mean per molecule' in reason
+
+
 def test_echo_uses_training_values_only():
     values = np.arange(24, dtype=float).reshape(8, 3)
     train = np.arange(6)

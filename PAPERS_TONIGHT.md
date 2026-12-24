@@ -84,9 +84,9 @@ The December plan lacks these six comparisons from the outline. The two marked t
 
 | Comparison | Next step |
 |---|---|
-| C03, how the number of features varies between groups of datasets | Read C02 results for the chosen groups and check the group definitions. |
-| Transfer a hybrid from one prediction task to another | Confirm the source and target pairs. Run the searches for transfer inside the experiment. |
-| Reaction fingerprints | Check the reaction screen and compare the single fingerprint with the hybrid. |
+| C03, how the number of features varies between groups of datasets | Local check passed. Choose the groups and the minimum size. C03 reads the corresponding C02 results. |
+| Transfer a hybrid from one prediction task to another | Local restart check passed. Confirm directions and check shared samples. Of 105 candidate pairs, 54 require nine additional QM9 properties. |
+| Reaction fingerprints | Local check passed. Verify 62 B10 results per task and select the views for the two searches. |
 | MODNet | Register the Matbench data and its published folds. Confirm the starting model and feature choices. |
 | Tentative · features used by a molecule generator | Check whether all four feature sets are distinct before deciding on a run. |
 | Tentative · trastuzumab–HER2 | Confirm the zero-shot comparison. The existing script also runs other comparisons. |

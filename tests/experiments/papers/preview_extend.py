@@ -27,12 +27,16 @@ def _paper3(current):
         return (current.stage_of(rows[k], step) or {}).get('units', {})
 
     main = sum(len(units(k, 'search_pruned')) for k in tasks)
+    folds = sum(sum(bool(plan.SEARCH_UNIT_RE.fullmatch(key)) for key in units(k, 'search_pruned'))
+                for k in tasks)
+    main_label = (f'{main} main pruned folds' if main == folds
+                  else f'{main} main pruned searches across {folds} folds')
     checks = set(plan.CHECKPOINT).intersection(tasks)
     review = sum(key in units(k, 'paper3') for k in checks
                  for key in plan._paper3_noise_units(k, plan.PAPER3_FULL_GRID_NOISE))
     selected = current.settings(False).get('experiments_search') or 'unset'
     yield (f'Paper 3 | {len(tasks)} of {len(plan.PAPER3_DATASETS)} prediction tasks | '
-           f'{main} main pruned folds | experiments_search {selected}')
+           f'{main_label} | experiments_search {selected}')
     yield (f'Fold 0 review | {review} standard noise units planned on '
            f'{len(checks)} of {len(plan.CHECKPOINT)} representative prediction tasks')
     models = [k for k in sorted(tasks) if plan.model_hold(k)]

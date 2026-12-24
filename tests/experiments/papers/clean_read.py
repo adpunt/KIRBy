@@ -30,7 +30,8 @@ class _ReadOnly(result_cache.ResultCache):
 
 
 def read(task, reps, labels, groups, train, fold, n, seed, suffix, namespace,
-         tier, objective, metric, task_type, kind, horizon, requested, *, augmentations=None):
+         tier, objective, metric, task_type, kind, horizon, requested, *, augmentations=None,
+         original_only=False):
     """Validate the caller's actual arrays even when the fold is already in memory."""
     root = Path(os.environ['KIRBY_PAPERS_RUN'])
     settings = ledger.read_settings(root)
@@ -38,7 +39,9 @@ def read(task, reps, labels, groups, train, fold, n, seed, suffix, namespace,
     path = pruned_winners._database(settings, task, fold)
     from experiments.papers import main_augmentation as aug
     from kirby.find_best_hybrid import _cache_root_override
-    paths = {m: pruned_winners._database(settings, task, fold, m) for m in aug.methods(settings, task)}
+    # C21 holds the original winner fixed and evaluates its own additions.
+    methods = ('none',) if original_only else aug.methods(settings, task)
+    paths = {m: pruned_winners._database(settings, task, fold, m) for m in methods}
     stamps = {m: audit._search_stamp(p) for m, p in paths.items()}
     spec = require(task)
     objective = 'predictive' if objective is None else objective
@@ -51,8 +54,9 @@ def read(task, reps, labels, groups, train, fold, n, seed, suffix, namespace,
             or objective not in ('predictive', 'similarity')
             or objective == 'similarity' and tier != 'general'):
         raise ValueError('The request differs from the main pruned search')
-    pruned_winners.bound_inputs(root, settings, task, fold)
-    source = pruned_winners.load(root, settings, task, fold)
+    method = 'none' if original_only else None
+    pruned_winners.bound_inputs(root, settings, task, fold, method=method)
+    source = pruned_winners.load(root, settings, task, fold, method=method)
     saved = source['input_record']
     grid = saved['general' if tier == 'general' else 'distance']
     if requested != dict(tier=tier, **{k: v for k, v in grid.items() if k != 'aug_conditions'}):

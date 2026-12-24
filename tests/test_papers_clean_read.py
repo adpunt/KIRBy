@@ -288,3 +288,22 @@ def test_augmented_winner_reaches_both_papers_without_new_search(fold):
     next(iter(args['augmentations'].values()))[0, 0] += 1
     with pytest.raises(SystemExit, match='Different augmentation donors'):
         _shared.fold_standard_selection(**options)
+
+
+def test_original_only_reads_the_verified_fold_before_augmentation(fold, tmp_path):
+    path, args = fold
+    settings = ledger.read_settings(tmp_path)
+    settings['searches']['pruned']['augmentation'] = ['capped', 'uncapped']
+    (tmp_path / ledger.SETTINGS_NAME).write_text(json.dumps(settings))
+    options = dict(args, n_base=1, n_hybrids=1, distinct_features=False)
+    original = _shared.fold_standard_selection(**options, original_only=True)
+    for entry in original.values():
+        assert entry['hybrids'][0]['aug_condition'] == 'none'
+        assert entry['hybrids'][0]['score_mean'] == .25
+    with pytest.raises(SystemExit, match='cannot read'):
+        _shared.fold_standard_selection(**options)
+    with pytest.raises(SystemExit, match='cannot read'):
+        _shared.fold_standard_selection(**dict(options, labels=args['labels'] + 1), original_only=True)
+    path.rename(path.with_suffix('.old'))
+    with pytest.raises(SystemExit, match='cannot read'):
+        _shared.fold_standard_selection(**options, original_only=True)

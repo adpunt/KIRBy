@@ -272,6 +272,14 @@ def independent_of_search(settings, row, step, key):
     return not inputs.needs_search(settings, row['dataset'], key)
 
 
+def can_start_before_augmented_search(settings, row, step, key):
+    if step == 'paper2' and key == 'c21':
+        from experiments.papers import paper2_inputs
+        if paper2_inputs.original_only(settings, row['dataset'], key):
+            return True
+    return independent_of_search(settings, row, step, key)
+
+
 def uses_reduced_search(stage, key, dataset=None):
     from experiments.papers.additional_search import mode
     return mode(stage, key, dataset) is not None
@@ -659,6 +667,9 @@ class PapersLedger(L_mod.Ledger):
         if any(ds in (st.get('future_work') or []) for ds in row.get('datasets', ())):
             return 'a required prediction task is in future_work'
         if row['kind'] != 'dataset':
+            if name == 'paper2':
+                from experiments.papers import paper2_comparisons
+                return paper2_comparisons.hold(self.root, st, self.state['rows'], row, row['dataset'])
             if row['dataset'] in P.MOLECULEACE_CHECKS:
                 for key, step in stage['after']:
                     if self.stage_of(self.row(key), step)['status'] != 'done':
@@ -793,7 +804,7 @@ class PapersLedger(L_mod.Ledger):
         name = stage['name']
         if name not in P.STEP_SEARCH or self.searches_ready(row, name):
             return False
-        return not any(independent_of_search(self._settings, row, name, key)
+        return not any(can_start_before_augmented_search(self._settings, row, name, key)
                        for key, unit in stage['units'].items()
                        if unit['status'] in ('pending', 'running', 'failed'))
 
@@ -946,7 +957,7 @@ class PapersLedger(L_mod.Ledger):
         name = stage['name']
         checked = self.needs_clean_folds(row, name)
         if units and (checked or name in P.EXPERIMENT_STEPS):
-            early = [k for k in units if independent_of_search(self._settings, row, name, k)]
+            early = [k for k in units if can_start_before_augmented_search(self._settings, row, name, k)]
             if len(early) < len(units):
                 if name in P.STEP_SEARCH and not self.searches_ready(row, name):
                     units = early
@@ -979,13 +990,24 @@ class PapersLedger(L_mod.Ledger):
 
     def reduction_hold(self, request):
         """Only the named standard searches can release a reduced unit."""
+        return self.check_pruned_inputs(request)
+
+    def original_search_hold(self, settings, row):
+        request = reduction_request(settings, row)
+        request.pop('augmentation', None)
+        return self.check_pruned_inputs(request, original_only=True)
+
+    def check_pruned_inputs(self, request, *, original_only=False):
         from experiments.papers import pruned_winners
         from experiments.reduction_record import source_path
         for ds in request['datasets']:
             step = self.stage_of(self.row(ds), 'search_pruned')
             from experiments.papers import main_augmentation
-            required = main_augmentation.keys(self.settings(False), ds, request['folds'])
+            required = ([P.SEARCH_UNIT.format(fold=i) for i in request['folds']] if original_only
+                        else main_augmentation.keys(self.settings(False), ds, request['folds']))
             if not step or any(step['units'].get(k, {}).get('status') != 'ok' for k in required):
+                if original_only:
+                    return f'waiting for the original pruned searches on {ds}'
                 return f'waiting for all standard pruned searches on {ds}'
             identity = None
             for i in request['folds']:
@@ -993,7 +1015,8 @@ class PapersLedger(L_mod.Ledger):
                 if not path.is_file():
                     return f'waiting for standard pruned scores on {ds}, fold {i}'
                 try:
-                    fingerprint = pruned_winners.bound_inputs(self.root, self.settings(False), ds, i)
+                    fingerprint = pruned_winners.bound_inputs(
+                        self.root, self.settings(False), ds, i, **({'method': 'none'} if original_only else {}))
                 except (OSError, KeyError, TypeError, ValueError, RecursionError) as exc:
                     return f'Unverified standard pruned inputs for {ds} fold {i}. {exc}'
                 if identity is not None and fingerprint != identity:
@@ -1092,9 +1115,17 @@ class PapersLedger(L_mod.Ledger):
                 if unit_key not in selected and not (unit_key == 'cliff_sets' and 'definition_agreement' in selected):
                     return 'not selected in paper3.cliff_experiments'
         if stage['name'] == 'paper2':
-            why = paper2.hold(self._settings, row, stage, unit_key)
+            if row['kind'] != 'dataset':
+                from experiments.papers import paper2_comparisons
+                why = paper2_comparisons.hold(self.root, self._settings, self.state['rows'], row, unit_key)
+            else:
+                why = paper2.hold(self._settings, row, stage, unit_key)
             if why:
                 return why
+            if unit_key == 'c21':
+                from experiments.papers import paper2_inputs
+                if paper2_inputs.original_only(self._settings, row['dataset'], unit_key):
+                    return self.original_search_hold(self._settings, row)
             if P.META_UNIT_RE.fullmatch(unit_key):
                 why = meta_learner_hold(self._settings, row['dataset'])
                 if why:
@@ -1252,6 +1283,11 @@ class PapersLedger(L_mod.Ledger):
             return
         if not isinstance(data, dict):
             raise ValueError('Expected a result object')
+        if step == 'paper2' and name.startswith(('opig:', 'cross:')):
+            from experiments.papers import paper2_comparisons
+            if name != paper2_comparisons.name(key):
+                raise ValueError('Different Paper 2 comparison')
+            return paper2_comparisons.validate(data, self.root, key, settings)
         if 'prediction_task' in data and data['prediction_task'] != name:
             raise ValueError(f'Expected prediction task {name}')
         reduced_ids = None
@@ -1525,7 +1561,15 @@ class PapersLedger(L_mod.Ledger):
                 continue
             self.state['rows'][name] = fresh
             added[name] = 'new row'
-        for key, row in P.comparison_rows(self.state['rows']):
+        from experiments.papers import paper2_comparisons
+        comparisons = dict(P.comparison_rows(self.state['rows']))
+        comparisons.update(paper2_comparisons.rows(self.state['rows'], settings))
+        for key, row in comparisons.items():
+            if key in self.state['rows'] and row['papers'] == [2]:
+                previous = self.row(key)
+                if (any(previous.get(k) != row[k] for k in ('dataset', 'datasets', 'kind', 'papers'))
+                        or previous['stages'][0]['after'] != row['stages'][0]['after']):
+                    raise ValueError(f'Changed inputs for {key}. Keep the existing comparison separate.')
             if key not in self.state['rows']:
                 self.state['rows'][key] = row
                 added[key] = 'new comparison'
@@ -1660,6 +1704,9 @@ def make_worker_smoke(source, root, datasets=None, *, check_searches=None, check
     st['worker_smoke'] = True
     rows = {ds: P.build_row(ds, settings=st) for ds in names}
     rows.update(P.comparison_rows(names))
+    if check_papers and 'paper2' in check_papers:
+        from experiments.papers import paper2_comparisons
+        rows.update(paper2_comparisons.rows(names, st))
     for key, row in rows.items():
         if key in original.state['rows']:
             row['priority'] = original.row(key)['priority']

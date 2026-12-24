@@ -315,7 +315,7 @@ def _paper3_noise_units(ds, exps):
 
 
 # Units in one step that read another unit's result (orchestrate.plan.AFTER).
-AFTER = {'s09': ('s02', 's05', 's08', 's10'), 'definition_agreement': ('cliff_sets',), 'c08': ('c02',), 'c09': ('c02', 'c06')}
+AFTER = {'s09': ('s02', 's05', 's08', 's10'), 'definition_agreement': ('cliff_sets',), 'c09': ('c02', 'c06')}
 # Where a unit's result goes: <run>/<category>/<exp dir>/<ds>[__<cond>].json
 CATEGORY_DIR = {'comparisons': 'comparisons', 'complexity': 'complexity', 'similarity': 'similarity',
                 'noise': 'noise', 'cliffs': 'cliffs', 'meta_learner': META_DIR,
@@ -331,7 +331,7 @@ _BY_NAME = None
 
 def experiment_category(exp):
     global _BY_NAME
-    if exp in COMPARISONS or exp in P2.SCRIPTS:
+    if exp in COMPARISONS or exp in P2.SCRIPTS or exp in ('c03', 'opig_blueprint_transfer'):
         return 'comparisons'
     if META_UNIT_RE.match(exp):
         return 'meta_learner'
@@ -369,14 +369,14 @@ def _suite_filter(category, ds, exps):
     return [e for e in allowed if e in exps]
 
 
-def paper_units(paper, ds, n_folds=None):
+def paper_units(paper, ds, n_folds=None, *, settings=None):
     """[(unit_key, category)] for one paper on one dataset, in run order."""
     table = PAPER2_EXPERIMENTS if paper == 2 else PAPER3_EXPERIMENTS
     domain, task, _ = dataset_info(ds)
     out = []
     for category, exps in table.items():
         if category == 'meta_learner':
-            out += [(name, 'comparisons') for name in P2.scripts_for(ds, domain)]
+            out += [(name, 'comparisons') for name in P2.scripts_for(ds, domain, settings)]
             out += [(META_UNIT.format(fold=i), category)
                     for i in range(int(n_folds or OP.n_outer_folds()))]
             continue
@@ -604,7 +604,7 @@ def build_row(ds, n_folds=None, settings=None):
         applicable = st != f'search_{REPS_EXCLUDED_SEARCH}' or ds in PRETRAINING_DATASETS
         stages.append(OP._stage(st, [SEARCH_UNIT.format(fold=i) for i in range(n)]
                                 if applicable else []))
-    stages.append(OP._stage('paper2', [k for k, _ in paper_units(2, ds, n)]
+    stages.append(OP._stage('paper2', [k for k, _ in paper_units(2, ds, n, settings=settings)]
                             if 2 in papers else []))
     # One unit per outer fold per objective, on her eleven datasets only.
     stages.append(OP._stage(PRETRAINING_STEP, pretraining_units(ds, n)))
@@ -763,6 +763,10 @@ def result_file(run_root, stage_name, ds, unit_key):
         folder = 'noise_rest' if stage_name == NOISE_REST_STEP else 'noise'
         return (Path(run_root) / folder / label / digest / 'n44_detect_and_clean'
                 / f'{ds}__{condition}.json')
+    if stage_name == 'paper2':
+        from experiments.papers import paper2_comparisons
+        if paper2_comparisons.named(unit_key):
+            return paper2_comparisons.result_file(run_root, unit_key)
     if stage_name == 'paper2' and unit_key in P2.SCRIPTS:
         return P2.result_file(run_root, ds, unit_key)
     if unit_key in MOLECULEACE_CHECKS:

@@ -1196,6 +1196,226 @@ def run(source_data, target_data, config, output_dir, source_name, target_name,
     return results
 
 
+def _papers_samples(data):
+    """Detect overlaps even if the datasets spell the same molecule differently."""
+    from hashlib import sha256
+    from experiments._shared import _ab_row_identity, _rep_identity
+
+    n = len(data['labels'])
+    if data['domain'] == 'molecular':
+        from rdkit import Chem
+
+        ordered = list(data['smiles'])
+        keys = []
+        for i, smiles in enumerate(ordered):
+            mol = Chem.MolFromSmiles(smiles)
+            key = Chem.MolToInchiKey(mol) if mol is not None else None
+            if not key:
+                raise ValueError(f'Cannot identify molecule {i} for transfer')
+            keys.append(key)
+    elif data['domain'] == 'antibody':
+        heavy, light = data['heavy_seqs'], data['light_seqs']
+        if (len(heavy) != n or (light is not None and len(light) != n)
+                or not all(isinstance(s, str) and s.strip() for s in heavy)
+                or (light is not None and not all(isinstance(s, str) for s in light))):
+            raise ValueError('Incomplete ordered antibody sequences for transfer')
+        ordered = _ab_row_identity(heavy, light)
+        keys = [''.join(pair.split()).upper() for pair in ordered]
+    else:
+        raise ValueError('Unknown transfer domain')
+    identity = _rep_identity(ordered)
+    if len(keys) != n:
+        raise ValueError('Transfer labels and samples differ in length')
+    return [n, identity['sha1']], [sha256(key.encode()).hexdigest() for key in keys]
+
+
+def papers_inputs(root, contract, task):
+    """Check the actual shared views and ordered labels before starting either search."""
+    from experiments.papers import representation_cache, search_inputs, training_views
+
+    names = contract['views']
+    data = load_data(task, rep_preset='all', rep_names=names)
+    if (data['task_type'] != contract['task_type'] or data['domain'] != contract['domain']
+            or get_domain_metric(data)[0] != contract['metric']):
+        raise ValueError(f'{task} transfer task differs from the main search')
+    order, data['samples'] = _papers_samples(data)
+    if order != contract['order'][task]:
+        raise ValueError(f'{task} sample order changed')
+    folder = root / 'cache' / 'rep_cache' / representation_cache.folder_name(task)
+    representation_cache.verify_loaded(folder, names, data)
+    data['reps'] = {name: data['reps'][name] for name in names}
+    training_views.attach(data)
+    expected = contract['inputs'][task]
+    for key in ('labels', 'groups'):
+        values = data[key] = np.asarray(data[key])
+        if values.shape != (order[0],) or search_inputs.digest(values) != expected[key + '_sha256']:
+            raise ValueError(f'Different {task} {key} from the main folds')
+    for name, view in data['reps'].items():
+        identity = (view.source if name in training_views.RULES else search_inputs.digest(view))
+        if identity != expected['views'][name]:
+            raise ValueError(f'Different {task} {name} inputs from the main folds')
+    return data
+
+
+def _papers_search(data, contract, train, fold, identity):
+    """Use the task's reduced lists on the shared views. Save each search independently."""
+    from experiments.papers import training_views
+
+    reps = training_views.for_fold(data['reps'], train)
+    whole = fold is None
+    if not whole:
+        expected = contract['inputs'][data['dataset_name']]['folds'][fold]['training_views']
+        if training_views.fold_details(reps).get('training_views', {}) != expected:
+            raise ValueError(f'Different training features in target fold {fold}')
+    namespace = 'transfer_' + identity + ('_source' if whole else f'_target_f{fold}')
+    searches = fold_searches(
+        reps, data['labels'], data['groups'], train_idx=train, fold_i=0 if whole else fold,
+        n_outer_folds=len(contract['inputs'][contract['target']]['folds']),
+        dataset_name=data['dataset_name'], models=contract['models'], task_type=data['task_type'],
+        metric=contract['metric'], domain=data['domain'], seed=FOLD_SEED,
+        cache_namespace=namespace, require_complete_search=True, verbose=True)
+    if set(searches) != {'none'} or searches['none'] is None:
+        raise ValueError('Missing shared-view search')
+    return reps, searches['none']
+
+
+def _papers_build(data, reps, train, bp, factory, *, target_search=None):
+    """Choose features using the current training samples only."""
+    _, metric, lower = get_domain_metric(data)
+    scores = bp.rep_scores
+    if target_search is not None:
+        # As in the original transfer comparison, the target fold ranks its
+        # views by the best baseline when the blueprint asks for fewer views.
+        scores = None
+        if bp.rep_count is not None and bp.rep_count < len(reps):
+            scores = {}
+            for name in reps:
+                values = [score for key, score in target_search.baselines[name].items()
+                          if key not in _BASELINE_NON_SCORE_KEYS
+                          and isinstance(score, (float, int)) and np.isfinite(score)]
+                if not values:
+                    raise ValueError(f'Missing training score for {name}')
+                scores[name] = -min(values) if lower else max(values)
+    fitted = {k: v[train] for k, v in reps.items()}
+    _, _, info = build_fold_hybrid(
+        fitted, {k: x[:1] for k, x in fitted.items()}, data['labels'][train], bp,
+        groups=data['groups'][train], precomputed_alloc_scores=scores,
+        **fold_hybrid_scoring_kwargs(bp, model=factory(), metric_fn=metric, lower_is_better=lower))
+    # Keep the order used to concatenate the features even after a sorted JSON write.
+    features = [[name, convert_numpy(item['selected_indices'])] for name, item in info.items()
+                if isinstance(item, dict) and len(item.get('selected_indices', ()))]
+    if not features:
+        raise ValueError('No selected features for transfer')
+    return features
+
+
+def _papers_hybrids(data, reps, train, search, model, factory):
+    candidates = top_hybrids(search, model, STANDARD_N_HYBRIDS, require_full=True,
+                             include_remaining=True, context=data['dataset_name'])
+    chosen, seen = [], set()
+    for item in (*candidates['selected'], *candidates['remaining']):
+        bp = item['blueprint']
+        features = _papers_build(data, reps, train, bp, factory)
+        signature = tuple(sorted((name, tuple(sorted(indices))) for name, indices in features))
+        if signature in seen:
+            continue
+        seen.add(signature)
+        chosen.append(dict(blueprint=convert_numpy(bp), inner_score=float(item['score_mean']),
+                           features=features))
+        if len(chosen) == STANDARD_N_HYBRIDS:
+            return chosen
+    raise ValueError(f'{model} found fewer than two distinct sets of features for transfer')
+
+
+def papers_source(data, contract, identity):
+    """Only the source uses all its samples in one search."""
+    train = np.arange(len(data['labels']))
+    reps, search = _papers_search(data, contract, train, None, identity)
+    factories = get_model_factories(contract['models'], task_type=data['task_type'], n_samples=len(train))
+    selected = {m: _papers_hybrids(data, reps, train, search, m, factories[m])
+                for m in contract['models']}
+    return {k: int(v.shape[1]) for k, v in reps.items()}, selected
+
+
+def _papers_exact_views(source, target, widths):
+    """Express the target counts in the exact graph vocabulary fitted on the source."""
+    result = dict(target)
+    for name, view in target.items():
+        if name != 'graph_kernel':
+            if view.shape[1] != widths[name]:
+                raise ValueError(f'The feature widths differ for {name}')
+            continue
+        table = source['reps'][name].inputs.table
+        labels = table.vocabulary(np.arange(len(source['labels'])))
+        raw = view.inputs.table
+        lookup = {label: i for i, label in enumerate(raw._labels)}
+        if len(labels) != widths[name] or len(lookup) != len(raw._labels):
+            raise ValueError('Cannot identify graph features for exact transfer')
+        # A pattern absent from every target graph has a count of zero.
+        # Read every other count before filtering by target support.
+        shared = [(i, lookup[key]) for i, key in enumerate(labels) if key in lookup]
+        values = np.zeros((len(view), len(labels)), dtype=raw._counts.dtype)
+        if shared:
+            dst, src = zip(*shared)
+            values[:, list(dst)] = raw._counts[:, list(src)].toarray()
+        result[name] = values
+    return result
+
+
+def papers_fold(source, target, result, fold, identity):
+    """Fit all four comparisons for each rank and model on the same target fold."""
+    from experiments._shared import top_base_reps
+    from experiments.papers.search_inputs import digest
+    from kirby.find_best_hybrid import Blueprint
+
+    contract = result['contract']
+    inputs = contract['inputs'][contract['target']]
+    labels, groups = target['labels'], target['groups']
+    train, test = nested_cv_outer_folds(
+        target['reps'], labels, groups, len(inputs['folds']), FOLD_SEED, target['task_type'])[fold]
+    if (digest(train) != inputs['folds'][fold]['train_sha256']
+            or digest(test) != inputs['folds'][fold]['heldout_sha256']
+            or np.intersect1d(groups[train], groups[test]).size):
+        raise ValueError(f'Different samples or shared groups in target fold {fold}')
+    views, search = _papers_search(target, contract, train, fold, identity)
+    exact = _papers_exact_views(source, views, result['source_widths'])
+    factories = get_model_factories(contract['models'], task_type=target['task_type'], n_samples=len(train))
+    metric_name, metric, _ = get_domain_metric(target)
+    records = {}
+    for model in contract['models']:
+        factory = factories[model]
+        single = top_base_reps(search, model, n=STANDARD_N_BASE, require_full=True,
+                               context=target['dataset_name'])['selected']
+        native = _papers_hybrids(target, views, train, search, model, factory)
+        record = records[model] = dict(
+            single=[dict(view=s['rep'], inner_score=float(s['score'])) for s in single],
+            native=native, repicked=[], held_out={})
+
+        def score(key, matrix):
+            scale = FeatureScaler()
+            predictor = factory()
+            predictor.fit(scale.fit_transform(matrix[train]), labels[train])
+            pred = np.asarray(_predict_for_metric(predictor, scale.transform(matrix[test]),
+                                                  target['task_type'], metric_name), dtype=float)
+            value = float(metric(labels[test], pred))
+            if pred.shape != labels[test].shape or not np.isfinite(pred).all() or not np.isfinite(value):
+                raise ValueError(f'Invalid {metric_name} for {model} {key} on fold {fold}')
+            record['held_out'][key] = dict(score=value, predictions=pred.tolist())
+
+        for rank, chosen in enumerate(result['source_hybrids'][model], 1):
+            score(f'single_{rank}', views[single[rank - 1]['rep']])
+            bp = Blueprint.from_dict(chosen['blueprint'])
+            selected = _papers_build(target, views, train, bp, factory, target_search=search)
+            record['repicked'].append(selected)
+            for name, matrices, selected in [('native', views, native[rank - 1]['features']),
+                                             ('repicked', views, selected),
+                                             ('exact', exact, chosen['features'])]:
+                info = {k: {'selected_indices': idx} for k, idx in selected}
+                score(f'{name}_{rank}', apply_feature_selection(matrices, info))
+    return dict(fold=fold, test=test.tolist(), widths={k: int(v.shape[1]) for k, v in views.items()},
+                models=records)
+
+
 if __name__ == '__main__':
     import argparse
 

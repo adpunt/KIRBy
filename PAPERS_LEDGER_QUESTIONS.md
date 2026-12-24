@@ -457,3 +457,25 @@ The earlier AbAgym EGFR file records 432 of 659 antibodies with identical amino 
 The sequences were distinct. The first SVM and DNN hybrids had zero identical vectors on all five folds.
 The count measures exact matches. How well a model distinguishes similar antibodies with different vectors is a separate question.
 The source is `opig/shared_vectors_census/opig_shared_vectors_census.partial.jsonl` in the 10 October results.
+
+### 23. How should we compare feature budgets across datasets?
+
+C02 already records which feature budget gave the best training score for each model and fold, and its score on held-out samples. C03 asks whether that budget is related to properties of the dataset. It reads C02 and fits no more predictors.
+
+There are 39 current prediction tasks. The groups by domain would have 14 small-molecule tasks, 17 antibody tasks, six nucleotide tasks and two reaction tasks. A correlation on only two tasks can only be +1 or −1 if neither value is tied. It gives very little evidence. A combined list of all 39 tasks answers a different question because the domains also differ. Which groups to report and the minimum number of tasks for reporting Spearman correlation are open. The number of tasks with results can also differ between models.
+
+### 24. What should count as the same feature across folds?
+
+C24 asks how consistently the hybrid chooses the same features. Two folds can offer different features even within the same view. For example, one training fold offers A and B. Another offers B and C. If both hybrids choose the first feature, comparing by position gives a stability score of 1. They actually chose A and B.
+
+Matching names identifies the difference. Counting the three features offered across both folds gives a Nogueira stability score of −0.5 in this example. Another choice is to report this score only where all folds offered exactly the same features. This choice affects the stability summary. The prediction scores and selected features can be saved either way. No new rule has been selected.
+
+### 25. Which reaction features should be added to the comparison?
+
+On Buchwald–Hartwig and the Doyle plates the question is whether a hybrid gains from information on which chemical bonds changed. B10 measures RMSE for each individual view and tests the effect of adding 30 counts of bond changes. On each task it has 16 views alone and 15 with the counts added, each tested with two models. That gives 62 results per task. The B10 files and the held-out predictions need checking before choosing the views.
+
+The comparison runs a search on each training fold without the reaction graph features and a second search with the chosen ones. The outline includes CGR Morgan. The choice of other graph features remains open. B10’s saved Chemprop features used labels that must be held out in the inner folds. They need fitting again within those folds if selected.
+
+### 26. What is still conditional in Paper 2?
+
+The generator experiment needs four distinguishable feature sets. Its random comparison could use random numbers or a random subset of actual features. The outline leaves that open. The tentative trastuzumab–HER2 comparison concerns ranking candidates without fitting on their labels. MODNet requires the Matbench task list, published folds, model settings and C02 results before it can be compared. The choice of adding uncertainty intervals from 1,000 resamples of molecule groups can wait for the results. It does not hold any search.

@@ -81,7 +81,8 @@ def mode(step, unit, task):
     from experiments.papers import paper2, plan
 
     if step == 'paper2':
-        if unit in ('c23', 'c33', paper2.SCAFFOLD, paper2.REMEDY):
+        from experiments.papers import transfer
+        if transfer.is_transfer(unit) or unit in ('c23', 'c33', paper2.SCAFFOLD, paper2.REMEDY, paper2.CGR):
             return REDUCED
         if unit in ('c06', 'c24') or plan.META_UNIT_RE.fullmatch(unit):
             return EXTRA

@@ -7,7 +7,8 @@ HERE = Path(__file__).resolve().parent
 SCAFFOLD = 'opig_scaffold_hybrid'
 CENSUS = 'opig_shared_vectors_census'
 REMEDY = 'opig_shared_vectors_remedy'
-SCRIPTS = (SCAFFOLD, CENSUS, REMEDY)
+CGR = 'opig_cgr_comparison'
+SCRIPTS = (SCAFFOLD, CENSUS, REMEDY, CGR)
 CHEMBL = ('chembl_qsar_d2', 'chembl_qsar_fxa', 'chembl_qsar_mpro')
 TZ = ('tz_her2_binary', 'tz_her2_multiclass')
 META_TOP_N = 5  # PAPER_2_OUTLINE.md, 2026-11-05
@@ -89,7 +90,14 @@ def defaults():
     return {'c16_sweeps': {}, 'c21_admission': {}, 'census_tasks': None, 'meta_learners': None}
 
 
-def scripts_for(ds, domain):
+def scripts_for(ds, domain, settings=None):
+    if domain == 'reaction' and settings:
+        from experiments.papers import reaction_comparison
+        selected = (settings.get('paper2') or {}).get('cgr_representations') or {}
+        if not isinstance(selected, dict) or set(selected).difference(reaction_comparison.TASKS):
+            raise ValueError('Check the prediction tasks in paper2.cgr_representations')
+        if ds in selected:
+            yield CGR
     if ds in ('flab_expression_koenig', 'flab_binding_koenig',
               'flab_expression_adams', 'flab_binding_adams'):
         yield SCAFFOLD
@@ -105,6 +113,9 @@ def result_file(root, ds, key):
 
 
 def _pending_choice(ds, key, settings):
+    if key == CGR:
+        from experiments.papers import reaction_comparison
+        return reaction_comparison.hold(settings, ds)
     if key == REMEDY:
         from experiments.papers import remedy_results
         try:
@@ -178,10 +189,17 @@ def command(py, root, ds, key, settings, env, *, verify_only=False):
     choice = _pending_choice(ds, key, settings)
     # Reduced-search verification inspects the two standalone commands
     # without claiming work, running either script or accepting results.
-    if choice and not (verify_only and key in (SCAFFOLD, REMEDY)):
+    if choice and not (verify_only and key in (SCAFFOLD, REMEDY, CGR)):
         raise ValueError(choice)
     options = settings.get('paper2') or {}
     env['KIRBY_PAPER2_TASK'] = ds
+    from experiments.papers import reaction_comparison
+    env.pop(reaction_comparison.VARIABLE, None)
+    if key == CGR:
+        output = result_file(root, ds, key)
+        env.pop('KIRBY_PAPERS_CLEAN_READ', None)
+        cmd = reaction_comparison.command(py, root, ds, settings, env, output, verify_only=verify_only)
+        return cmd, env, output.parent
     if key == 'c19':
         from experiments.papers import training_weights_results as weights
         env.pop(weights.VARIABLE, None)
@@ -580,6 +598,9 @@ def _validate(data, ds, key, settings, *, complexity_dir=None):
             evidence, ds, features=additional_search.uses_importance('paper2', key))
     if key in SCRIPTS and (data.get('prediction_task') != ds or data.get('result_status') != 'ok'):
         raise ValueError(f'Expected a complete {key} comparison for {ds}')
+    if key == CGR:
+        from experiments.papers import reaction_comparison
+        return reaction_comparison.validate(data, ds, settings)
     if key in (CENSUS, REMEDY):
         tasks = data.get('per_dataset') or []
         if (not isinstance(tasks, list) or len(tasks) != 1 or not isinstance(tasks[0], dict)

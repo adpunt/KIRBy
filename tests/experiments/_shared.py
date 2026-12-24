@@ -1687,7 +1687,8 @@ def search_on_fold(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
                 return clean_read.read(
                     dataset_name, reps, labels, groups, train_idx, fold_i, n_outer_folds,
                     seed, condition_suffix, cache_namespace, tier, objective, metric,
-                    task_type, input_kind, label_horizon, _grid_kw, augmentations=augmentations)
+                    task_type, input_kind, label_horizon, _grid_kw, augmentations=augmentations,
+                    original_only=only_augmentation == 'none')
             if run_pruning or not additional_search.prepared_capacity(
                     dataset_name, _grid_kw, cache_namespace,
                     nested_cv_cache_namespace(fold_i, n_outer_folds, seed)):
@@ -1837,7 +1838,8 @@ def fold_searches(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
                   adaptive_pruning_schedule=None,
                   model_pruning_aggressiveness=None, cache_namespace=None, condition_suffix=None,
         adaptive_pruning=None, train_labels=None, noise_groups=None,
-        fixed_grid=None, input_kind=None, label_horizon=None, require_complete_search=False):
+        fixed_grid=None, input_kind=None, label_horizon=None, require_complete_search=False,
+        original_only=False):
     """search_on_fold, memoised in-process: {aug_condition: SearchResult}.
 
     get_fold_best_search and fold_standard_selection both read through this,
@@ -1923,6 +1925,7 @@ def fold_searches(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
             adaptive_pruning=adaptive_pruning,
             train_labels=train_labels, noise_groups=noise_groups,
             fixed_grid=fixed_grid,
+            **({'only_augmentation': 'none'} if clean and original_only else {}),
             require_complete_search=require_complete_search,
             input_kind=input_kind, label_horizon=label_horizon,
         )
@@ -2155,6 +2158,7 @@ def fold_standard_selection(reps, labels, groups, *, train_idx, fold_i,
         condition_suffix=condition_suffix, adaptive_pruning=adaptive_pruning,
         train_labels=train_labels, noise_groups=noise_groups,
         require_complete_search=require_complete_search,
+        **({'original_only': True} if original_only else {}),
         input_kind=input_kind, label_horizon=label_horizon)
     base_search = searches.get('none')
     if original_only and base_search is not None:

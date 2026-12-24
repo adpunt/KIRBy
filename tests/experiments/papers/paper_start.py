@@ -55,6 +55,9 @@ def proposal(current, paper='paper3'):
     expected = {ds: plan.build_row(ds, settings=settings) for ds in tasks}
     if paper == 'paper3':
         expected.update(plan.comparison_rows(tasks))
+    else:
+        from experiments.papers import paper2_comparisons
+        expected.update(paper2_comparisons.rows(tasks, settings))
     if any(key not in expected and any(s['name'] in STEPS[paper] and s['units']
                                        for s in row['stages']) for key, row in rows.items()):
         raise ValueError(f'Unexpected Paper {paper[-1]} work. Review extend --all --dry-run')
@@ -168,6 +171,8 @@ def describe(current, proposed, paper='paper3'):
         print('Eligible pruned folds | ' + ', '.join(ready))
     if paper == 'paper2':
         _paper2_choices(current, proposed)
+        from experiments.papers import paper2_comparisons
+        paper2_comparisons.report(current, proposed)
     for name in STEPS[paper]:
         planned = finished = running = failed = 0
         available = []

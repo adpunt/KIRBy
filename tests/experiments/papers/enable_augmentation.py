@@ -86,7 +86,7 @@ def _proposal(current, methods):
             for step in row['stages']:
                 if step['name'] in DEPENDENT and any(
                         (u['status'] != 'pending' or u['attempts'])
-                        and not ledger.independent_of_search(cfg, row, step['name'], key)
+                        and not ledger.can_start_before_augmented_search(cfg, row, step['name'], key)
                         for key, u in step['units'].items()):
                     raise ValueError(f'{name} {step["name"]} has already started. Keep its results separate.')
     # Hash the proposed outcome, not changing counts or attempt numbers. The

@@ -3,7 +3,8 @@
 CGR vs SMILES Representation Comparison (Phase 3 of CGR_EMBEDDING_RESEARCH.md (in git history))
 
 WAITS (2026-11-01): opig_cgr_comparison waits for the reaction screen (<run>/reactions/b10_views/summary.md; server run /data/stat-ecr/scat9264/screen/run_2026_11_01) and for the author's decision on which CGR representations go into its with_cgr group.
-Its groups below are unchanged until then.
+The Papers ledger checks B10 and the explicit choices separately for each task.
+The earlier standalone comparison keeps its original groups.
 
 Tests whether CGR (Condensed Graph of Reaction) representations add unique
 signal beyond SMILES-based representations for reaction yield prediction.
@@ -452,15 +453,23 @@ def _fit_score(X_train, X_val, y_train, y_val, factory):
         return None
 
     preds = np.asarray(m.predict(X_val), dtype=np.float64).ravel()
+    if os.environ.get('KIRBY_PAPERS_RUN') and (
+            preds.shape != y_val.shape or not np.isfinite(preds).all()):
+        raise ValueError('Expected one finite prediction per held-out reaction')
     ss_res = np.sum((y_val - preds) ** 2)
     ss_tot = np.sum((y_val - y_val.mean()) ** 2)
     rho = (float(spearmanr(y_val, preds)[0]) if len(y_val) > 2
            else float('nan'))
-    return {
+    scores = {
         'rmse': _rmse(y_val, preds),
         'r2': float(1 - ss_res / ss_tot) if ss_tot > 0 else float('nan'),
         'spearman': rho,
     }
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        for key in ('r2', 'spearman'):
+            if not np.isfinite(scores[key]):
+                scores[key] = None
+    return scores
 
 
 ONE_FOLD_NOTE = 'one fold, no spread'
@@ -551,7 +560,7 @@ def _search_failures(pool_reps, labels, groups, tr, k, n_outer, dataset_name,
 
 
 def evaluate_group_per_fold(pool_reps, labels, groups, folds, factories,
-                            group, dataset_name, metric, ck=None):
+                            group, dataset_name, metric, ck=None, *, papers=None):
     """The standard selection for one group of representations, per outer fold.
 
     For each outer fold: one search on that fold's training rows over this
@@ -579,26 +588,50 @@ def evaluate_group_per_fold(pool_reps, labels, groups, folds, factories,
     n_outer = len(folds)
     labels = np.asarray(labels, dtype=np.float64)
     groups = np.asarray(groups)
-    print(f"\n  Per-fold searches ({GROUP_TITLES[group]}: {len(pool_reps)} "
+    title = GROUP_TITLES[group]
+    selected_cgr = CGR_REPS
+    if papers:
+        from experiments._shared import hybrid_feature_signature
+        from experiments.papers import reaction_comparison, training_views
+        selected_cgr = set(papers['request']['cgr'])
+        title = ', '.join(pool_reps)
+    print(f"\n  Per-fold searches ({title}: {len(pool_reps)} "
           f"representations, {n_outer} outer folds)...")
 
     per_fold = []
     for k, (tr, va) in enumerate(folds):
+        current = training_views.for_fold(pool_reps, tr) if papers else pool_reps
+        details = training_views.fold_details(current) if papers else {}
         ck_key = dict(dataset=dataset_name, group=group, fold=int(k))
-        if ck is not None and ck.done(**ck_key):
-            per_fold.append(ck.get(**ck_key))
-            print(f"    fold {k}: finished in an earlier attempt, read back")
-            continue
-
         ns = _group_namespace(k, n_outer, group)
+        if papers:
+            ns += '__' + papers['inputs_sha256'][:20]
+            details['widths'] = {r: int(x.shape[1]) for r, x in current.items()}
+            details['cache_namespace'] = ns
+            ck_key['views'] = reaction_comparison.fingerprint(details)
+        if ck is not None and ck.done(**ck_key):
+            try:
+                saved = ck.get(**ck_key)
+                if papers:
+                    reaction_comparison.validate_fold(saved, papers['request'], group, k,
+                                                      details=details)
+            except (KeyError, TypeError, ValueError, AttributeError, IndexError) as exc:
+                if not papers:
+                    raise
+                print(f"    fold {k} has an incomplete comparison. Repeating it. {exc}")
+            else:
+                per_fold.append(saved)
+                print(f"    fold {k}: finished in an earlier attempt, read back")
+                continue
+
         sel = fold_standard_selection(
-            pool_reps, labels, groups, train_idx=tr, fold_i=k,
+            current, labels, groups, train_idx=tr, fold_i=k,
             n_outer_folds=n_outer, dataset_name=dataset_name,
             models=list(factories), task_type='regression',
             metric=metric_name, seed=SEED, cache_namespace=ns)
 
-        tr_reps = {r: np.asarray(X)[tr] for r, X in pool_reps.items()}
-        va_reps = {r: np.asarray(X)[va] for r, X in pool_reps.items()}
+        tr_reps = {r: np.asarray(X)[tr] for r, X in current.items()}
+        va_reps = {r: np.asarray(X)[va] for r, X in current.items()}
         y_tr, y_va = labels[tr], labels[va]
 
         fold_rec = {'fold': k, 'group': group,
@@ -609,10 +642,13 @@ def evaluate_group_per_fold(pool_reps, labels, groups, folds, factories,
                     'metric': metric_name,
                     'lower_is_better': bool(lower_is_better),
                     'search_failures': [], 'shortfall': [], 'models': {}}
+        fold_rec.update(details)
 
         failed = sorted(m for m, s in sel.items() if s is None)
         if failed:
-            errs = _search_failures(pool_reps, labels, groups, tr, k, n_outer,
+            if papers:
+                raise ValueError(f'{dataset_name} {group} fold {k} failed for {failed}')
+            errs = _search_failures(current, labels, groups, tr, k, n_outer,
                                     dataset_name, metric_name, ns)
             for m in failed:
                 fold_rec['search_failures'].append({
@@ -650,7 +686,7 @@ def evaluate_group_per_fold(pool_reps, labels, groups, folds, factories,
             # from c43_buchwald_step3, 2026-11-01).
             cgr_full = {r: _fit_score(tr_reps[r], va_reps[r], y_tr, y_va,
                                       factory)
-                        for r in sorted(CGR_REPS & set(pool_reps))}
+                        for r in sorted(selected_cgr & set(current))}
 
             hyb_rows = []
             for i, e in enumerate(s['hybrids'], 1):
@@ -684,16 +720,22 @@ def evaluate_group_per_fold(pool_reps, labels, groups, folds, factories,
                     for r, info in fi.items()
                     if isinstance(info, dict) and 'selected_indices' in info}
                 row['n_features'] = int(np.asarray(X_tr_h).shape[1])
+                if papers:
+                    signature = hybrid_feature_signature(fi)
+                    if e.get('signature_error') or signature != e.get('feature_signature'):
+                        raise ValueError(f'{dataset_name} {group} fold {k} {m} hybrid {i} changed features')
+                    row['features'] = [[r, list(idx)] for r, idx in signature]
                 # Do the features the hybrid took from a CGR representation
                 # carry that representation's signal? Those features alone,
                 # fitted on this fold's training rows and scored on its
                 # held-out rows; compare with cgr_full_width (moved from
                 # c43_buchwald_step3, 2026-11-01).
                 row['cgr_selected_alone'] = {}
-                for r in sorted(CGR_REPS & set(fi)):
+                for r in sorted(selected_cgr & set(fi)):
                     info = fi[r]
                     if (not isinstance(info, dict)
-                            or not len(info.get('selected_indices') or [])):
+                            or info.get('selected_indices') is None
+                            or not len(info['selected_indices'])):
                         continue
                     one = {r: info}
                     row['cgr_selected_alone'][r] = _fit_score(
@@ -720,6 +762,10 @@ def evaluate_group_per_fold(pool_reps, labels, groups, folds, factories,
                 'hybrids_skipped_identical_features': [
                     x.get('label') for x in
                     (s.get('hybrids_skipped_identical_features') or [])]}
+        if papers:
+            fold_rec = convert_numpy(fold_rec)
+            reaction_comparison.validate_fold(fold_rec, papers['request'], group, k,
+                                              details=details)
         per_fold.append(fold_rec)
         # A fold whose search failed is in the result file but not stored, so
         # the next attempt searches it again.
@@ -728,7 +774,7 @@ def evaluate_group_per_fold(pool_reps, labels, groups, folds, factories,
 
     return {
         'group': group,
-        'title': GROUP_TITLES[group],
+        'title': title,
         'n_reps': len(pool_reps),
         'rep_names': sorted(pool_reps.keys()),
         'selection_scope': 'fold_train_rows',
@@ -737,7 +783,7 @@ def evaluate_group_per_fold(pool_reps, labels, groups, folds, factories,
         'per_fold': per_fold,
         'search_failures': [f for r in per_fold
                             for f in r.get('search_failures', [])],
-        'by_model': _slot_summary(per_fold),
+        **({} if papers else {'by_model': _slot_summary(per_fold)}),
     }
 
 
@@ -1323,6 +1369,137 @@ def print_analysis(all_results):
 # MAIN
 # =============================================================================
 
+def _extra_cgr_views(task, reactions, names, folder):
+    """Build the chosen additional views against the current order, outside the shared cache."""
+    import hashlib
+    from kirby.representations import reaction
+    from experiments.papers import reaction_comparison as comparison
+
+    if not names:
+        return {}
+    if folder.is_symlink() or (folder / 'rep_cache').is_symlink():
+        raise ValueError(f'Expected a private directory at {folder}')
+    reactions = list(reactions)
+    checkpoint = None
+    if 'cgr_smiles_lm' in names:
+        checkpoint = Path(reaction._find_cgr_smiles_checkpoint())
+        if not checkpoint.is_dir():
+            raise ValueError('Missing pretrained CGR-SMILES model. Check KIRBY_CGR_CHECKPOINT.')
+
+    mapped = None
+
+    def build(name):
+        nonlocal mapped
+        reaction._import_papers_chython()
+        if name == 'chytorch_graphormer':
+            values = reaction.create_chytorch_graphormer(reactions)
+        elif name == 'cgr_smiles_lm':
+            values = reaction.create_cgr_smiles_lm(reactions, checkpoint_dir=str(checkpoint))
+            # This encoder substitutes zero vectors on a conversion or batch failure.
+            unknown = np.flatnonzero(~np.any(values, axis=1))
+            if len(unknown):
+                raise ValueError(f'Unverified CGR-SMILES embedding at reaction {unknown[0]}')
+        else:
+            single = {'cgr_atompair': reaction._cgr_atompair_single,
+                      'cgr_torsion': reaction._cgr_torsion_single,
+                      comparison.COUNTS: reaction._cgr_bond_changes_single}[name]
+            if mapped is None:
+                mapped = reaction._map_reactions(reactions)
+            values = []
+            for i, text in enumerate(mapped):
+                vector = single(text)
+                if vector is None:
+                    raise ValueError(f'Failed to build {name} at reaction {i}')
+                if not np.any(vector) and name != comparison.COUNTS:
+                    # A valid graph can have no paths of the requested length.
+                    # The fingerprint functions can also return zeros on parse errors.
+                    if not reaction._cgr_graph(text)[0]:
+                        raise ValueError(f'Empty condensed graph at reaction {i}')
+                values.append(vector)
+            values = np.asarray(values, dtype=np.float32)
+        why = refusal_reason(values, len(reactions))
+        if why:
+            raise ValueError(f'{task} {name} | {why}')
+        return values
+
+    signatures = {'builder': hashlib.sha256(Path(reaction.__file__).read_bytes()).hexdigest()}
+    previous = os.environ['KIRBY_CACHE_DIR']
+    result = {}
+    try:
+        os.environ['KIRBY_CACHE_DIR'] = str(folder)
+        for name in names:
+            inputs = dict(signatures, view=name)
+            if name == 'cgr_smiles_lm':
+                for file in sorted(checkpoint.iterdir()):
+                    if file.is_file() and not file.name.startswith('.'):
+                        with file.open('rb') as source:
+                            inputs[file.name] = hashlib.file_digest(source, 'sha256').hexdigest()
+            result[name] = _cache_rep(task, name, lambda: build(name), identity=reactions,
+                                      extra_inputs=comparison.fingerprint(inputs))
+    finally:
+        os.environ['KIRBY_CACHE_DIR'] = previous
+    return result
+
+
+def _papers_comparison(args):
+    """Two new searches per outer fold, using the reduced settings for this prediction task."""
+    from experiments._checkpoint import script_checkpoint
+    from experiments._shared import load_data
+    from experiments.papers import additional_search, ledger, paper2, representation_cache
+    from experiments.papers import reaction_comparison as comparison, training_views
+    from experiments.papers.search_inputs import digest
+
+    task = os.environ.get('KIRBY_PAPER2_TASK')
+    root = Path(os.environ['KIRBY_PAPERS_RUN'])
+    settings = ledger.read_settings(root)
+    spec = comparison.request(settings, task)
+    output = paper2.result_file(root, task, comparison.KEY)
+    if (args.datasets != task or args.n_folds != 5 or args.skip_hybrid or args.skip_correlation
+            or args.force_rerun or args.pruning_mode or os.environ.get('KIRBY_SMOKE_N')
+            or not args.output or Path(args.output) != output
+            or not os.environ.get(additional_search.REDUCED) or os.environ.get(additional_search.EXTRA)
+            or json.loads(os.environ.get(comparison.VARIABLE, 'null')) != spec):
+        raise ValueError('Expected the two reaction searches from the Papers ledger')
+    metadata = additional_search.metadata(task)
+    representation_cache.check_complete(settings['cache_dir'], task, os.environ['KIRBY_CACHE_DIR'])
+    registered = [v for v in spec['groups']['with_cgr'] if v not in comparison.EXTRA]
+    data = load_data(task, rep_preset='all', rep_names=registered)
+    metric = get_domain_metric(data)
+    if set(data['reps']) != set(registered) or metric[0] != 'rmse' or not metric[2]:
+        raise ValueError(f'Check the reaction views and RMSE for {task}')
+    labels, groups = np.asarray(data['labels']), np.asarray(data['groups'])
+    folds = list(nested_cv_outer_folds({}, labels, groups, args.n_folds, SEED, 'regression'))
+    if len(folds) != 5 or any(np.intersect1d(groups[tr], groups[va]).size for tr, va in folds):
+        raise ValueError(f'Expected five folds with separate reaction groups for {task}')
+    screen = comparison.verified_screen(spec, labels, folds)
+    extra = [v for v in spec['cgr'] if v in comparison.EXTRA]
+    reps = training_views.prepare(data, data['reps'])
+    reps.update(_extra_cgr_views(task, data['rxn_smiles'], extra, output.parent / 'views'))
+    identity = dict(labels=digest(labels), groups=digest(groups), reactions=digest(data['rxn_smiles']),
+                    folds=[[digest(tr), digest(va)] for tr, va in folds],
+                    views={v: x.source if isinstance(x, training_views.TrainingView) else digest(x)
+                           for v, x in reps.items()})
+    record = dict(prediction_task=task, request=spec, inputs_sha256=comparison.fingerprint(identity),
+                  **metadata)
+    ck = script_checkpoint(comparison.KEY, output, args, **record)
+    factories = get_model_factories(spec['models'], 'regression', n_samples=len(labels))
+    if set(factories) != set(spec['models']):
+        raise ValueError(f'Missing a reaction prediction model for {task}')
+    results = {}
+    for name in comparison.GROUPS:
+        values = {v: reps[v] for v in spec['groups'][name]}
+        results[name] = evaluate_group_per_fold(values, labels, groups, folds, factories,
+                                                name, task, metric, ck=ck, papers=record)
+    result = convert_numpy(dict(record, screen=screen, groups=results, result_status='ok', inputs=identity,
+                                rmse_with_minus_without=comparison.paired_rmse(results, spec['models'])))
+    comparison.validate(result, task, ledger.read_settings(root))
+    tmp = output.with_suffix(f'.tmp.{os.getpid()}.json')
+    tmp.write_text(json.dumps(result, allow_nan=False))
+    os.replace(tmp, output)
+    print(f'{task} | RMSE with condensed graphs minus RMSE without them | '
+          f'{result["rmse_with_minus_without"]}')
+
+
 def main():
     parser = argparse.ArgumentParser(
         description='CGR vs SMILES representation comparison for reaction '
@@ -1370,6 +1547,8 @@ def main():
 
 
     apply_distance_metric_arg(args)
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        return _papers_comparison(args)
     datasets = (args.datasets.split(',') if args.datasets else ALL_DATASETS)
     if args.n_folds is None:
         from experiments._shared import get_config

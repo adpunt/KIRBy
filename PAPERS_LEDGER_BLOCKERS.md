@@ -67,11 +67,15 @@ Ask one at a time. A proposed setting is still open until Adelaide gives a value
 | 16 · Separate augmentation experiment | Compare the same single view and the same hybrid with and without augmentation. Choose the tasks, view, hybrid and feature selection settings. Two decoy donors test what is selected by chance. This measures the effect of adding features to a fixed starting point. Question 22 concerns choosing the winner. |
 | 21 · Count identical vectors | Check saved files before choosing which of 31 tasks still need counts. Earlier AbAgym EGFR results showed 432 of 659 antibodies shared amino acid composition. The first SVM and DNN hybrids had zero exact matches over five folds. Similar vectors and identical vectors answer different questions. |
 | 10 · Adams | Keeping all 229 positions gives 1,145 features. The outline specifies 1,140. Resolve the position count for the two comparisons. The effect on AUROC and Spearman correlation is unmeasured. |
-| 11 · Transfer | Which task supplies the selected features for another task? Check the 12 directions, equal sample counts and overlapping molecules before measuring transfer. |
+| 11 · Transfer | The list contains 105 candidate pairs and 131 shared-model comparisons. The 12 QM9 to LogD entries have 4,992 versus 5,028 molecules with the corrected QM9 selection. Confirm direction and remove no samples without a decision. Across all pairs, 54 involve nine QM9 properties still outside the main plan. Check for shared samples before fitting. |
 | 14 · Combining predictions | Choose tasks and models after checking the five-fold scores and times for each model with its own hybrid. |
 | 15 · Regularization | Specify the values to compare for LightGBM, XGBoost, GP and DNN where used. Report the earlier settings with the corresponding errors before asking. |
 | 18 · Prediction intervals | On Factor Xa and Mpro each model has two alternatives. Using both gives six ordered comparisons per task. Choosing one gives three. The effect on coverage and width is unmeasured. |
 | 19 · Multiclass HER2 | Two of five training methods use agreement with ten neighbours. The classes are unordered. Agree how to measure agreement before assigning sample weights. |
+| 23 · Comparing budgets | Decide which tasks to group and the minimum number for a correlation. No extra models are fitted. |
+| 24 · Feature stability | Match feature names across folds. When folds offer different features, the denominator remains open. Predictions can still run. |
+| 25 · Reaction comparison | Read the 62 B10 results per task and select the reaction graph views. |
+| 26 · Conditional results | Check the generator, zero-shot ranking, MODNet and uncertainty intervals against the outline. |
 | 20 · Other feature selection methods | Check the earlier mRMR settings for maximum budget, number of candidate features and number of training samples. The comparison covers 39 tasks. |
 
 For [18](PAPERS_LEDGER_QUESTIONS.md#18-prediction-intervals-on-factor-xa-and-mpro) the ledger can now read, run and verify either choice. No models were selected for the December run.

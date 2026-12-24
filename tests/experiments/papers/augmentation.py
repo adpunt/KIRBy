@@ -43,6 +43,12 @@ def request(settings, task):
             raise ValueError(f'Check the fixed C21 hybrid budgets for {task}')
     elif comparison.get('hybrid') != 'pruned_winner':
         raise ValueError(f'Choose the fixed hybrid or the pruned winner for {task}')
+    else:
+        from experiments.orchestrate.plan import MOLECULE_MEAN_SEARCH_DATASETS
+        if task in MOLECULE_MEAN_SEARCH_DATASETS:
+            raise ValueError(
+                f'{task} C21 uses individual measurements. The pruned winner used one mean '
+                'per molecule. Choose how to select a hybrid for the measurement folds.')
     if set(comparison) != fields:
         raise ValueError(f'Check C21 settings {sorted(fields.symmetric_difference(comparison))} for {task}')
     for name in fields & {'top_n', 'n_seeds', 'max_candidates', 'augmentation_budget'}:

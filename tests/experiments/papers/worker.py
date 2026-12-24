@@ -221,6 +221,9 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
         return ([py, '-u', str(TESTS / 'experiments' / 'orchestrate' / 'search_unit.py'),
                  ds, '--fold', str(fold), '--n-folds', str(n)], env, None)
     if stage_name == 'paper2':
+        if row['kind'] != 'dataset':
+            from experiments.papers import paper2_comparisons
+            return paper2_comparisons.command(py, run_root, row_name, row, unit_key, st, env, verify_only)
         cmd = paper2.command(py, run_root, ds, unit_key, st, env, verify_only=verify_only)
         if cmd is not None:
             return cmd
@@ -392,7 +395,12 @@ def prepared_command(row_name, row, stage_name, unit_key, run_root, *, verify_on
         current = PapersLedger(run_root)
         current.load()
         settings = current.settings()
-        if independent_of_search(settings, row, stage_name, unit_key):
+        from experiments.papers import paper2_inputs
+        if stage_name == 'paper2' and paper2_inputs.original_only(settings, row['dataset'], unit_key):
+            why = current.original_search_hold(settings, row)
+            if why:
+                raise ValueError(why)
+        elif independent_of_search(settings, row, stage_name, unit_key):
             from experiments.papers.representation_cache import check_complete
             check_complete(settings['cache_dir'], row['dataset'], search_cache(settings, 'pruned'))
         else:

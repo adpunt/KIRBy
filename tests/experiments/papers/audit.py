@@ -549,7 +549,9 @@ def _verify_plan(current, tasks, settings, errors):
     elif (not settings.get('paper3_smoke') and tasks and not earlier
           and type(settings.get('open', {}).get(P.REDUCED_STEP)) is not bool):
         errors.append('Expected open.reduced_check to be true or false for the planned comparisons')
+    from experiments.papers import paper2_comparisons
     expected = dict(P.comparison_rows(tasks))
+    expected.update(paper2_comparisons.rows(tasks, settings))
     expected.update(P.sweep_rows(settings))
     if settings.get('paper3_smoke') and 'opig:opig_moleculeace_cliff_check' in expected:
         for key in P.MOLECULEACE_CHECKS:
@@ -770,7 +772,14 @@ def run(root, *, verify=False):
         current.settings()
         if state.get('kind') != 'papers':
             raise ValueError('Expected a Papers ledger')
+        from experiments.papers import paper2_comparisons
         valid = set(P.PAPER2_DATASETS) | dict(P.comparison_rows(P.PAPER2_DATASETS)).keys()
+        allowed = dict(paper2_comparisons.rows(state['rows'], current.settings(False)))
+        valid.update(allowed)
+        for label, wanted in allowed.items():
+            if label in state['rows'] and any(state['rows'][label].get(field) != wanted[field]
+                                              for field in ('kind', 'datasets', 'papers')):
+                errors.append(f'Different Paper 2 comparison inputs for {label}')
         valid.update('cross:' + name for name in P.MOLECULEACE_CHECKS)
         valid.update(P.model_sweep.PREFIX + task for task in P.model_sweep.ADAPTERS)
         for name, row in state['rows'].items():
