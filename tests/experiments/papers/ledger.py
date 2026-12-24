@@ -444,12 +444,15 @@ class PapersLedger(L_mod.Ledger):
         self.worker_failures = set()
         self._previous_build_seconds = 0
         self._ended_workers = {}
+        self._timeout_seconds = {}
+        self._deferred_retries = set()
 
     def check_ended_workers(self, listed):
         """Query accounting before taking the lock. First builds never retry."""
         if self.worker_device and 'KIRBY_VIEW_REQUEST' not in os.environ:
             from experiments.papers import job_status
-            self._ended_workers = job_status.ended_workers(self.state, listed)
+            self._timeout_seconds.clear()
+            self._ended_workers = job_status.ended_workers(self.state, listed, elapsed=self._timeout_seconds)
 
     def _confirmed_end(self, unit):
         # The lock reloads the ledger. Another worker may already have
@@ -857,6 +860,26 @@ class PapersLedger(L_mod.Ledger):
             return False
 
     def claim(self, job, host, dataset=None, mem_gb=None, stage_name=None, only_unit=None):
+        # A short general job should try other available work before using
+        # another attempt on a calculation that already ran longer. The last
+        # attempt's elapsed time says nothing about how much work was saved.
+        # Keep this preference until work_row selects the actual unit.
+        self._deferred_retries.clear()
+        if (not dataset and not stage_name and not only_unit and self._wall_end is not None
+                and self.worker_device == 'cpu' and self._timeout_seconds):
+            left = self._wall_end - time.monotonic()
+            self._deferred_retries = {key for key, seconds in self._timeout_seconds.items()
+                                      if seconds >= left}
+        if self._deferred_retries:
+            chosen = self._claim_ready(job, host, dataset, mem_gb, stage_name, only_unit)
+            if chosen is not None:
+                return chosen
+            # Never leave a usable allocation idle solely because a previous
+            # attempt reached the time limit. A saved fit can be almost done.
+            self._deferred_retries.clear()
+        return self._claim_ready(job, host, dataset, mem_gb, stage_name, only_unit)
+
+    def _claim_ready(self, job, host, dataset, mem_gb, stage_name, only_unit):
         st = self.settings()
         if self.smoke_retry_id is not None:
             self._check_smoke_retry(dataset, stage_name, only_unit)
@@ -991,6 +1014,9 @@ class PapersLedger(L_mod.Ledger):
         units = [k for k in units if not self.unit_hold_reason(
             row, stage, k, clean_checked=checked, later_id=later_id)]
         units = [k for k in units if self.fits_wall(stage['name'], k, row=row)]
+        if self._deferred_retries and not only_unit:
+            units = [k for k in units if stage['units'][k]['status'] != 'running'
+                     or (stage['units'][k].get('job'), stage['name'], k) not in self._deferred_retries]
         if stage['name'] == 'paper3' and row['dataset'] in P.CHECKPOINT:
             first = [k for k in units if self.unit_exp(k) in P.PAPER3_FULL_GRID_NOISE]
             return first or units

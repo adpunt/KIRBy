@@ -14,6 +14,8 @@ Adelaide chose both capped and uncapped alongside no augmentation in the main pr
 The main search settings on ARC still need updating after the isolated check. The two papers share the results.
 At 20:05:55 ARC confirmed eight main searches running, 37 of 55 pretraining comparisons recorded complete and 31 completed builds. Nine jobs reached their time limit. The [recovery check](../tests/experiments/papers/timeout_progress.py) counts saved scores and verifies the sequence predictions needed for FLAb. A saved score does not certify the whole search.
 
+General ARC jobs now try other eligible work before retrying a calculation whose last attempt lasted longer than the remaining time. This keeps the original attempt counts. Nine checks passed locally. The next ARC report needs to confirm which attempts resumed.
+
 MoleculeACE now waits for the 30 private source files. The production comparison uses the files from the separate five-fold check. It reads no scores from that check and needs no download. On synthetic data, changed files stopped reuse. A missing file held only this comparison. Production still needs ARC verification.
 
 The independent S01 and MoleculeACE checks can start before the main searches finish. The [ARC command](../tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc) checks both and keeps their output separate. The local checks of capped and uncapped scoring passed. ARC checks are outstanding. The waiting job estimate and slow warning now use completed folds of the same method.

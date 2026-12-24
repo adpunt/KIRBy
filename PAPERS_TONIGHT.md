@@ -97,6 +97,8 @@ A task’s main winners come from its five folds, including both augmentation me
 
 The time estimate and slow warning compare completed folds from the same search. The original, capped and uncapped methods each keep their own timings. Until the first fold of a method finishes for a task, the estimate for that method is unknown.
 
+24 December, 20:22 · A general ARC job now considers its time left before resuming a timed-out calculation. If the previous attempt ran longer than that, the job tries other eligible work first. If there is no alternative it can still resume. This does not change the four-attempt limit. The previous attempt’s duration is not an estimate of the time left.
+
 24 December, 20:05:55 · Eight main searches and ten pretraining comparisons were active. No build was running. All four FLAb builds reached their time limit. The three QM9 tasks and hERG blocking were waiting. Slurm accounting is still needed for Factor Xa main folds 0 and 3 (14323490 and 14323491). HLM fold 0 (14323492) had two minutes left. The four slow D2 folds advanced.
 
 24 December, 18:13:51 · Slurm confirmed 11 main searches, 10 pretraining search comparisons and one build running. All seven missing jobs hit their time limit. The status command now uses the same timeout checks as submission. It reports the saved attempts and confirmed active jobs separately. The [interactive ARC command](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc) includes a read of the work each timed-out job saved. Keep finished files and attempt counts. The check ignores already resumed jobs.

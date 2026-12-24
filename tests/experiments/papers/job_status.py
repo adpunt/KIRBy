@@ -111,10 +111,12 @@ def timeout_retries(state, *, elapsed=None, checked=None):
             yield name, step, key
 
 
-def ended_workers(state, listed):
+def ended_workers(state, listed, *, elapsed=None):
     """Confirm missing allocations outside the lock. Keep the exact attempts checked."""
     ended = defaultdict(list)
-    for _, step, name, key, unit, status, reason, _, _ in _checked_claims(state, listed=listed):
+    for _, step, name, key, unit, status, reason, _, seconds in _checked_claims(state, listed=listed):
+        if status == 'timeout' and elapsed is not None and seconds is not None:
+            elapsed[unit['job'], step, key] = seconds
         if status in ('timeout', 'other final'):
             ended[unit['job']].append((name, step, key, unit.copy(), reason))
     return ended

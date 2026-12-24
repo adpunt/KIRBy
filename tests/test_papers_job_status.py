@@ -169,6 +169,24 @@ def test_worker_skips_non_timeouts_and_keeps_next_task(claims, monkeypatch, end)
         assert saved_view(claims) == before
 
 
+@pytest.mark.parametrize('hours,alternative,expected', [
+    (1, True, 'logd'), (5, True, 'caco2'), (1, False, 'caco2'),
+])
+def test_short_job_prefers_other_work_before_a_long_timeout(claims, monkeypatch, hours,
+                                                          alternative, expected):
+    # The confirmed Caco-2 attempt ran for four hours.
+    check_missing(claims, monkeypatch, 'TIMEOUT')
+    claims.set_remaining_wall(hours * 3600)
+    with claims.locked():
+        if not alternative:
+            claims.state['rows'].pop('logd')
+        assert claims.claim('arc:22', 'host', mem_gb=64) == expected
+        assert claims.work_stage(claims.row(expected), 64)[1] == ['reps']
+        assert saved_view(claims)['attempts'] == 1
+        assert claims.start_unit(expected, 'reps', 'reps', 'arc:22', 'host')
+        assert saved_view(claims)['attempts'] == (1 if expected == 'logd' else 2)
+
+
 def test_timeout_retry_preserves_attempts_and_cannot_be_taken_twice(claims, monkeypatch):
     check_missing(claims, monkeypatch, 'TIMEOUT')
     with claims.locked():
