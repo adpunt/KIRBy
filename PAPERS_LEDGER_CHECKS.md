@@ -1,0 +1,30 @@
+# Papers 2 and 3 checks · 24 December 2026
+
+The Mac checks use small examples. No Mac test supplies a paper score.
+The [December run](PAPERS_LEDGER_STATUS.md#arc-on-24-december) and the isolated hERG Ki check on ARC remain separate.
+
+## What changed
+
+| Calculation | Failure reproduced | Change and evidence | Still to check on ARC |
+|---|---|---|---|
+| Augmentation in Paper 2 | With no augmentation in the main searches, the separate experiment could skip the augmented hybrid. | `939b3677` takes the Paper 2 choices separately. It checks the original hybrid on each fold and counts both kinds of decoy. | Scores on held-out samples after the comparison settings are chosen. |
+| Individual views and PCA | The searches learn features on each training split. The comparison expected one set of features across the five folds. This affects 10 molecular, 6 antibody and 2 reaction prediction tasks. | `953b3440` uses the features from each training split. A category unique to the first test fold gave 2 features in that fold and 3 in each other fold. Renaming the category repeated only the four affected folds. | Compare the saved features and scores with the first production pruned results for each affected domain. |
+
+## Local queue
+
+The queue started with 152 test files in nine groups. Each invocation stops after 115 seconds.
+The commands, interpreter, file hashes, logs and exit codes are in `/Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324`.
+The test names in `queue.json` identify the files. Each log has a matching JSON record.
+These checks use a shared checkout. The records list local edits that were present alongside the stated revision.
+
+| Check | Outcome | Time reported by the test runner |
+|---|---|---:|
+| Individual views, PCA, augmentation and training splits | 135 passed on the files committed in `953b3440` | 5.54 s |
+| Search checks in one invocation | Reached the limit. The shorter checks below replace this attempt. | 115 s |
+| Search inputs, available views, exclusions, budgets and reading saved searches | 79 passed, 31 warnings | 72.05 s |
+| Full comparisons, search coverage, original inputs, winners and recovery after interruption | 211 passed, 17 warnings | 53.58 s |
+| Reduced search settings, verification of saved scores and opening the main searches | 80 passed | 103.01 s |
+| Paper 2 coverage, first group | 359 passed. One older example lacked the new comparison settings for LogD. The reader refused it. | 25.90 s |
+| Paper 2 coverage, second group | 204 passed. One test expected hERG Ki to start after five pruned folds. Local changes outside `953b3440` require the full comparisons too. | 22.93 s |
+| Paper 2 outline check repeated with a complete LogD example | 49 passed, including refusal of the incomplete example and acceptance of an empty augmentation score for the unaugmented view. These tests overlap the first group. | 2.87 s |
+| Paper 2 opening checks using the published copies of `sections.py`, `ledger.py` and `audit.py` at `953b3440` | All 3 passed. The working copy has a separate change to the order in which calculations can start. | 4.65 s |

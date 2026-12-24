@@ -90,20 +90,36 @@ def test_c16_excludes_only_full_width_and_checks_each_fit():
 
 
 def test_c21_requires_both_comparisons_and_accepts_null_baseline_augmentation():
-    settings = dict(paper2=dict(c21_admission={'logd': ['capped']}))
+    from experiments.papers import augmentation
+    example = dict(view='ecfp4', hybrid='fixed', hybrid_budgets=[100], top_n=3,
+                   n_seeds=1, candidate_ranking='residual_correlation', max_candidates=4)
+    settings = dict(paper2=dict(c21_admission={'logd': ['capped']},
+                                c21_comparison={'logd': example}))
+    conditions = augmentation.single_conditions(example['top_n'])
     result = dict(dataset='logd', metric_name='rmse', lower_is_better=True,
                   models=['svm', 'dnn'], admission_methods_run=['capped'], n_folds=5,
-                  rep_results=[], hybrid_results=[], summary=dict(n_tests=2))
+                  result_version=augmentation.VERSION, top_n=example['top_n'],
+                  paper2_comparison=dict(example, methods=['capped']),
+                  selection='fixed', selection_scope='fold_train_rows', base_reps=['ecfp4'],
+                  rep_results=[], hybrid_results=[],
+                  summary=dict(n_tests=2 * len(conditions), n_skipped=0))
     for model in result['models']:
         for strategy in ['none', 'capped']:
             augmented = strategy != 'none'
             common = dict(model=model, augmentation_strategy=strategy, decoys_planted=augmented)
-            result['rep_results'].append(dict(common, aug_status='ok' if augmented else 'baseline',
-                per_fold=[dict(fold=i, base_heldout_score=.8,
-                               aug_heldout_score=.7 if augmented else None) for i in range(5)]))
-            result['hybrid_results'].append(dict(common, aug_status='ok',
-                per_fold=[dict(fold=i, heldout_score=.7) for i in range(5)]))
+            controls = {}
+            if augmented:
+                common.update(decoy_noise_per_fold=[0]*5, decoy_echo_per_fold=[1]*5)
+                controls = dict(decoys=dict(noise=0, echo=1))
+            for condition in conditions if augmented else ['A_baseline']:
+                result['rep_results'].append(dict(
+                    common, condition=condition, base_rep='ecfp4', aug_status='ok' if augmented else 'baseline',
+                    per_fold=[dict(fold=i, base_heldout_score=.8, base_dim=2048,
+                                   aug_heldout_score=.7 if augmented else None, **controls) for i in range(5)]))
+            result['hybrid_results'].append(dict(common, aug_status='ok', budget=100,
+                per_fold=[dict(fold=i, heldout_score=.7, **controls) for i in range(5)]))
     paper2.validate(result, 'logd', 'c21', settings)
+    rejected(result, 'c21', dict(paper2=dict(c21_admission={'logd': ['capped']})))
     rejected(dict(result, h1_skipped_reason='not run'), 'c21', settings)
     rejected(dict(result, hybrid_results=result['hybrid_results'][:-1]), 'c21', settings)
     result['rep_results'][-1]['per_fold'][2]['aug_heldout_score'] = float('nan')

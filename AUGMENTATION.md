@@ -1577,8 +1577,110 @@ The [October comparison](scratchpad/precompute_cuts/scripts/aug.py) averaged the
 The counts refer to matching task names. The old data, software and folds can differ from December.
 None passed the [earlier improvement rule](scratchpad/precompute_cuts/DECISIONS.md#step-8-augmentation-capped--uncapped) in the general search.
 The rule required more than 1% improvement, or more than 3% on the smaller datasets.
-The earlier kNN comparison recorded Spearman correlations of 0.400 and 0.412 for Ginkgo colloidal stability without augmentation and with uncapped augmentation.
-For HIC the corresponding scores were 0.573 and 0.594.
+The [October calculation](scratchpad/precompute_cuts/scripts/aug.py) filtered both kinds of search to the two downstream models listed for each task.
+The thesis reports which later kNN searches retained uncapped augmentation.
+The October scores used to justify that choice came from different models.
+
+#### Ginkgo results and the cost of augmentation
+
+The metric is **Spearman correlation**, averaged over the ten highest scores after the October restrictions on the search. Higher is better.
+Each entry gives the score, followed by the hours summed across all settings that supplied candidates.
+The October analysis and the kNN calculation below use the same restrictions on budget, feature selection and number of views.
+
+| Prediction task | Models compared | Without · score / h | Capped · score / h | Uncapped · score / h |
+|---|---|---:|---:|---:|
+| Colloidal stability | DNN and SVM | 0.39954 / 0.213 | 0.40621 / 2.302 | 0.41163 / 2.847 |
+| HIC retention | GP and DNN | 0.57317 / 0.166 | 0.59557 / 2.179 | 0.59434 / 1.305 |
+| Colloidal stability | kNN only | 0.30902 / 0.062 | 0.31115 / 0.756 | 0.30739 / 0.851 |
+| HIC retention | kNN only | 0.41313 / 0.039 | 0.44488 / 0.374 | 0.43814 / 0.343 |
+
+The October figures reproduced to all three printed decimal places and the recorded candidate counts.
+For colloidal stability, 6 of the top 10 unaugmented scores came from DNN and 4 from SVM. With uncapped augmentation the counts were 9 and 1.
+For HIC, GP supplied all ten scores under each of the three conditions.
+
+The number of available settings differs for colloidal stability.
+The October comparison included 1,641 without augmentation, 1,695 capped and 1,704 uncapped. The kNN counts were 816, 837 and 828.
+Restricting kNN to the same 714 settings across all three conditions gave mean Spearman correlations of 0.30662, 0.31115 and 0.30739 respectively.
+The best single kNN scores were 0.34841, 0.35820 and 0.34624.
+
+For HIC the October comparison had 900 settings per condition. All 450 kNN settings matched across the three conditions.
+The best single kNN scores were 0.44075, 0.46779 and 0.48198.
+
+The original files are the two Ginkgo databases under `/Volumes/seagate/slim_precompute`.
+The analysis uses the [October search restrictions](scratchpad/precompute_cuts/scripts/dist_all.json) and the [model pairs](scratchpad/precompute_cuts/DECISIONS.md).
+The thesis reports 16 datasets. The 24 matching task names from the earlier files do not reconstruct that exact list.
+
+### How much time did the searches take?
+
+Adelaide asked whether an augmented hybrid can win the main search for both papers. On 24 December she answered “yes”.
+The timing comparison below concerns the choice of where to evaluate augmentation.
+All scores here are from earlier searches. December held-out scores remain unmeasured.
+
+For 17 prediction tasks, the earlier general search recorded all three conditions for the same 20,542 settings across 32 combinations of task and model.
+Each setting includes a model, a budget and the way the hybrid selects its features.
+Each condition took the following time over those same settings.
+
+| Condition | What happens to the feature budget | Sum of recorded times | Relative to no augmentation |
+|---|---|---:|---:|
+| Without augmentation | The hybrid keeps its selected features. | 11.00 h | 1.00× |
+| Capped | Selected donor features replace features in the hybrid. | 107.46 h | 9.77× |
+| Uncapped | Selected donor features can take the hybrid over budget. | 100.86 h | 9.17× |
+| All three | Select the best candidate of the three kinds. | 219.33 h | 19.94× |
+
+The two augmented searches added **208.33 hours** across those settings.
+The [timer](https://github.com/adpunt/KIRBy/blob/4423a2cd/src/kirby/find_best_hybrid.py) covers the calculation of one setting across its folds.
+Several calculations can run in parallel or share saved work.
+The times exclude setup outside those calculations. They cannot establish the elapsed time or CPU hours for the December pruned searches.
+
+The [larger set of 77 comparisons](#how-large-were-the-changes) allows each method to match its own available settings.
+Capped augmentation took 112.44 h compared with 11.72 h for the same 20,997 unaugmented settings.
+Uncapped augmentation took 314.19 h compared with 49.84 h for the same 38,286 unaugmented settings.
+Those two comparisons share some of the original settings. Adding their original times would count some work twice.
+
+#### Scores and hours for the same settings under all three conditions
+
+Each entry gives the best five-fold search score and the total hours to evaluate the settings for that method.
+The choices and the scores use the same folds. Lower RMSE is better. Higher Spearman correlation, AUROC and Matthews correlation coefficient (MCC) are better.
+No test of statistical significance was used.
+
+| Prediction task | Model | Metric | Matched settings | Without · score / h | Capped · score / h | Uncapped · score / h |
+|---|---|---|---:|---:|---:|---:|
+| qm9 | DNN | RMSE | 144 | 0.31837 / 0.80 | 0.31671 / 8.41 | 0.31998 / 8.72 |
+| qm9 | LightGBM | RMSE | 144 | 0.34487 / 0.21 | 0.34481 / 4.12 | 0.34474 / 3.75 |
+| herg_ki | SVM | RMSE | 1536 | 0.54722 / 0.55 | 0.54846 / 6.80 | 0.54875 / 7.73 |
+| herg_ki | DNN | RMSE | 1120 | 0.55372 / 0.69 | 0.56484 / 8.26 | 0.56130 / 9.15 |
+| logd | DNN | RMSE | 144 | 0.40495 / 0.43 | 0.39896 / 5.04 | 0.40057 / 4.46 |
+| herg | LightGBM | AUROC | 144 | 0.86823 / 0.26 | 0.86831 / 1.62 | 0.86835 / 1.63 |
+| herg | XGBoost | AUROC | 192 | 0.86625 / 0.28 | 0.86624 / 2.04 | 0.86734 / 1.99 |
+| flab_expression_koenig | DNN | Spearman | 144 | 0.76048 / 0.26 | 0.76014 / 3.21 | 0.76114 / 2.93 |
+| ddg_combined | SVM | Spearman | 1448 | 0.43552 / 0.18 | 0.39894 / 2.59 | 0.43616 / 1.65 |
+| ddg_combined | DNN | Spearman | 1072 | 0.40958 / 0.22 | 0.43674 / 3.49 | 0.43674 / 2.95 |
+| ginkgo_titer | DNN | Spearman | 1440 | 0.43686 / 0.23 | 0.42918 / 2.12 | 0.44289 / 1.75 |
+| ginkgo_titer | RF | Spearman | 1440 | 0.42860 / 0.25 | 0.42123 / 2.30 | 0.40245 / 2.09 |
+| ginkgo_acsins | LightGBM | Spearman | 1440 | 0.58120 / 0.19 | 0.58166 / 2.19 | 0.58120 / 1.44 |
+| ginkgo_acsins | GP | Spearman | 1901 | 0.57736 / 0.39 | 0.57929 / 3.19 | 0.58492 / 2.98 |
+| ginkgo_colloidal | DNN | Spearman | 1248 | 0.41957 / 0.23 | 0.45545 / 2.78 | 0.43862 / 2.57 |
+| ginkgo_colloidal | SVM | Spearman | 1600 | 0.41404 / 0.12 | 0.41864 / 1.78 | 0.41846 / 1.28 |
+| ginkgo_hic | GP | Spearman | 1895 | 0.58545 / 0.42 | 0.61236 / 3.10 | 0.60442 / 2.95 |
+| ginkgo_hic | DNN | Spearman | 1440 | 0.57589 / 0.22 | 0.58781 / 2.90 | 0.58068 / 2.37 |
+| nt_H3K27me3 | DNN | MCC | 29 | 0.55472 / 0.16 | 0.55525 / 1.10 | 0.55593 / 0.93 |
+| nt_H3K27me3 | LightGBM | MCC | 48 | 0.55184 / 0.17 | 0.55154 / 1.15 | 0.55156 / 0.74 |
+| nt_H3K4me3 | DNN | MCC | 144 | 0.67227 / 0.60 | 0.67328 / 4.20 | 0.67109 / 5.14 |
+| nt_H3K4me3 | LightGBM | MCC | 144 | 0.66920 / 0.29 | 0.67032 / 1.63 | 0.67120 / 1.86 |
+| nt_H3K9ac | DNN | MCC | 144 | 0.52965 / 0.68 | 0.53171 / 5.15 | 0.53626 / 5.50 |
+| nt_H3K9ac | LightGBM | MCC | 144 | 0.51804 / 0.24 | 0.52063 / 2.02 | 0.52006 / 1.85 |
+| nt_H3K9me3 | DNN | MCC | 144 | 0.36798 / 0.83 | 0.36782 / 6.81 | 0.37096 / 6.25 |
+| nt_H3K9me3 | LightGBM | MCC | 144 | 0.34432 / 0.28 | 0.34480 / 3.07 | 0.34912 / 2.09 |
+| nt_promoter_tata | LightGBM | MCC | 144 | 0.71729 / 0.12 | 0.71845 / 1.08 | 0.71557 / 1.06 |
+| nt_promoter_tata | DNN | MCC | 144 | 0.69954 / 0.17 | 0.70001 / 1.53 | 0.69847 / 1.50 |
+| gb_human_enhancers_cohn | DNN | MCC | 136 | 0.51474 / 0.83 | 0.51221 / 5.63 | 0.51236 / 5.56 |
+| gb_human_enhancers_cohn | LightGBM | MCC | 144 | 0.50123 / 0.31 | 0.50175 / 2.27 | 0.50091 / 1.94 |
+| buchwald_hartwig | RF | RMSE | 288 | 13.72054 / 0.24 | 13.65616 / 3.67 | 13.65616 / 2.56 |
+| buchwald_hartwig | LightGBM | RMSE | 253 | 14.20298 / 0.18 | 14.40981 / 2.24 | 14.43852 / 1.51 |
+
+The matching rules below apply to this table too. Here each score needs five finite fold scores, a positive recorded time, and both augmentation methods on the same settings.
+A task missing from this table may have a single method recorded in the larger comparison.
+The 17 tasks cannot represent every model and every dataset planned for December.
 
 ### Choosing the hybrid before or after adding features
 

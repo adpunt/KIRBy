@@ -8,6 +8,8 @@ The 3 QM9 prediction tasks use the same scaffold groups.
 Adelaide also wants per-series models and vector models on transformed nucleotide sequences.
 Adelaide chose QM9 structures with stereochemistry.
 Adelaide approved explicit hydrogens for the hERG blocking MolCLR view.
+On 24 December Adelaide answered **yes** to letting an augmented hybrid win in both papers.
+[Question 22](#22-can-augmentation-change-which-hybrid-wins) still concerns where the searches run.
 Question 7 concerns why two views might help on LogD, Caco-2 and hERG Ki.
 Question 16 concerns augmentation features. Neither changes the main searches.
 
@@ -319,6 +321,25 @@ The [Paper 2 comparison](AUGMENTATION.md#paper-2-augmentation-comparison) now re
 Question 16 remains open. No comparison with the winning hybrid from the current searches has been verified on ARC.
 
 ### 22. Can augmentation change which hybrid wins?
+
+**Yes.** On 24 December Adelaide answered “yes” to “Should a hybrid with augmentation be allowed to win the main search for Papers 2 and 3?”
+She then asked whether the augmented candidates should run in the main pruned searches and how much computation they took.
+The December run currently searches without augmentation. No change to the running searches has been made.
+
+**Where would the search run?** One ARC job takes a prediction task and an outer fold from the ledger.
+The job ranks candidate hybrids using the training samples. The outer test samples stay out of that choice.
+Only the selected hybrid goes forward to the comparisons that use that winner.
+
+| Where to compare augmented hybrids | Can augmentation change the budget and settings? | What needs checking |
+|---|---|---|
+| Inside the main pruned search | Yes, including which settings survive pruning. | The pruning decisions can change. Earlier unaugmented results cover only the candidates already evaluated. |
+| In a separate search using the settings from the main pruned searches | Yes, within the settings carried forward. | A setting discarded before adding augmentation could have won. The difference in held-out score and elapsed time is unmeasured. |
+| Add features only to the original winning hybrid | No. | This is a separate Paper 2 experiment. It cannot answer which augmented candidate would win a search. |
+
+The [three-way comparison](AUGMENTATION.md#how-much-time-did-the-searches-take) covers the same 20,542 settings under each condition.
+The recorded time was 11.00 hours without augmentation, 107.46 hours capped and 100.86 hours uncapped.
+The sum is 219.33 hours. This does not measure the cost of either December search plan.
+The [Ginkgo scores](AUGMENTATION.md#ginkgo-results-and-the-cost-of-augmentation) distinguish the models used in October from kNN.
 
 [Earlier search results](AUGMENTATION.md#12-should-augmentation-change-the-main-searches) cover 77 comparisons on 24 of the 39 current prediction tasks.
 The counts refer to earlier search scores. The difference in held-out scores is unmeasured.
