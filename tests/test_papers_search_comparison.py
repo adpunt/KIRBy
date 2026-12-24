@@ -8,6 +8,7 @@ def test_higher_auc_and_different_budgets(monkeypatch):
     def measurements(path, task, model, method, budget, best, lower):
         assert not lower
         return dict(scores={'a': .75, 'b': .875} if path == 'full' else {'a': .75},
+                    per_fold={'a': [.75] * 5, 'b': [.875] * 5}, feature_counts={},
                     widths=[budget], by_fold=True, seconds=3 if path == 'full' else 1)
 
     monkeypatch.setattr(matched_searches, '_measurements', measurements)
@@ -56,6 +57,7 @@ def test_compare_pruned_with_full_includes_discarded_votes_once(tmp_path, monkey
 
     def measurements(database, *_):
         return dict(scores={'a': .5, 'b': .75} if database == 'full' else {'a': .5},
+                    per_fold={'a': [.5] * 5, 'b': [.75] * 5}, feature_counts={},
                     widths=[10], by_fold=True, seconds=3. if database == 'full' else 1.)
 
     monkeypatch.setattr(matched_searches, '_measurements', measurements)

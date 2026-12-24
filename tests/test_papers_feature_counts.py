@@ -64,3 +64,35 @@ def test_capped_fit_over_budget_despite_mean_rounded_to_ten(tmp_path):
 def test_inconsistent_feature_counts_are_rejected(counts):
     with pytest.raises(ValueError, match='Inconsistent'):
         result_cache.feature_counts(dict(example(), features_by_fold=counts), 5)
+
+
+@pytest.mark.parametrize('difference', ['score', 'count', 'legacy'])
+def test_shared_settings_need_the_same_inner_folds(tmp_path, difference):
+    # Changing the order preserves the mean, spread and range. The affected
+    # configuration is shared, even though another one wins both searches.
+    best = example()
+    other = dict(best, allocation_method='other', score_mean=.5,
+                 fold_scores=[.25, .75, .5, .5, .5], score_std=(.125 / 5) ** .5)
+    changed = dict(other)
+    if difference == 'score':
+        changed['fold_scores'] = other['fold_scores'][::-1]
+    elif difference == 'count':
+        changed['features_by_fold'] = other['features_by_fold'][::-1]
+    else:
+        changed.pop('features_by_fold')
+    with result_cache.ResultCache('full', cache_dir=tmp_path) as full_db:
+        full_db.upsert_rows([best, other])
+    with result_cache.ResultCache('fast', cache_dir=tmp_path) as fast_db:
+        fast_db.upsert_rows([best, changed])
+    full = dict(prediction_task='logd', model='dnn', fold=0, metric='rmse', db=full_db.path,
+                by_condition={'10': {'uncapped': .25}}, lower_is_better=True, budget=10)
+    pairs = [dict(condition='uncapped', mode='fast', score=.25, loss=0.)]
+    measured = []
+    output = matched_searches.report({}, full, {'db': fast_db.path}, None, pairs, comparisons=measured)
+    if difference == 'legacy':
+        assert len(measured) == 1
+        assert not any(line.startswith('Check |') for line in output)
+    else:
+        assert measured == []
+        detail = 'different scores for 1' if difference == 'score' else 'feature counts for 1'
+        assert any(line.startswith('Check |') and detail in line for line in output)

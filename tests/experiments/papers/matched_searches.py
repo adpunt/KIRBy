@@ -22,6 +22,7 @@ def _measurements(path, task, model, method, budget, best, lower):
                FROM results WHERE tier=? AND objective='predictive' AND model=? AND aug_strategy=?
                AND budget=? AND rep_subset='all' AND tune=''"""
     scores, widths, times = {}, set(), []
+    per_fold, feature_counts = {}, {}
     inner_widths, complete = set(), True
     with closing(sqlite3.connect(path.as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
         db.row_factory = sqlite3.Row
@@ -33,9 +34,12 @@ def _measurements(path, task, model, method, budget, best, lower):
             if key in scores or not isinstance(score, (float, int)) or not math.isfinite(score):
                 raise ValueError(f'Unexpected configuration or score at {path}')
             scores[key] = score
+            per_fold[key] = json.loads(item['fold_scores_json'])
+            counts = result_cache.feature_counts(item, len(per_fold[key]))
+            if counts is not None:
+                feature_counts[key] = counts
             if score == best:
                 widths.add(features if type(features) is int and features > 0 else None)
-                counts = result_cache.feature_counts(item, len(json.loads(item['fold_scores_json'])))
                 if counts is None:
                     complete = False
                     if method == 'capped' and type(features) is int and features > budget:
@@ -49,7 +53,8 @@ def _measurements(path, task, model, method, budget, best, lower):
         raise ValueError(f'Saved scores disagree with the verified comparison at {path}')
     if complete:
         widths = inner_widths
-    return dict(scores=scores, widths=sorted(widths) if None not in widths else [], by_fold=complete,
+    return dict(scores=scores, per_fold=per_fold, feature_counts=feature_counts,
+                widths=sorted(widths) if None not in widths else [], by_fold=complete,
                 seconds=math.fsum(times) if len(times) == len(scores) else None)
 
 
@@ -124,10 +129,16 @@ def report(settings, full, fast, reduced, pairs, *, comparisons=None):
             outputs.append(_line(mode, pair['score'], pair['loss'], data))
             if detail:
                 outputs.append(detail)
-            changed = sum(score != reference['scores'][key] for key, score in data['scores'].items())
-            if changed:
+            changed = sum(score != reference['scores'][key]
+                          or data['per_fold'][key] != reference['per_fold'][key]
+                          for key, score in data['scores'].items())
+            counts = data['feature_counts']
+            other = reference['feature_counts']
+            different = sum(counts[key] != other[key] for key in counts.keys() & other.keys())
+            if changed or different:
                 outputs.append(f"Check | {task} fold {fold} {model} {label} | {mode} and full gave "
-                               f"different scores for {changed} shared configurations. "
+                               f"different scores for {changed} shared configurations and different "
+                               f"feature counts for {different} across the inner folds. "
                                f"This pair is excluded from the summary.")
                 continue
             measured.append((label, mode, pair['score'], best, data['seconds'], reference['seconds']))

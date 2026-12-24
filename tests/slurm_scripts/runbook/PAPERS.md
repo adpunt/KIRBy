@@ -270,7 +270,7 @@ python3 -Bu tests/experiments/papers/ledger.py --run "${NEW_RUN:?}" search-repor
 
 The report gives the number of verified fold pairs, the number with a worse score, and the mean and largest loss in the task’s metric. Each fold counts once. A positive loss favours full. The separate cap comparison uses full on both sides. There, a positive loss favours uncapped and a negative loss favours capped. Full covers only the budget chosen by pruning for that fold and model. Another budget could have worked better.
 
-If the same settings give different scores, the report flags the fold and omits that pair from the summary. Incomplete coverage is shown as a fraction of the planned folds. Each time is the sum for the same folds and budgets on both sides.
+For each shared configuration the report checks the individual inner fold scores, even if the means agree. It also checks each fold’s feature count when both searches saved them. A difference excludes that pair from the summary and appears in the report. Incomplete coverage is shown as a fraction of the planned folds. Each time is the sum for the same folds and budgets on both sides.
 
 For raw scores, feature counts and timings on each fold, run
 
