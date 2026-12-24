@@ -58,6 +58,34 @@ def test_inference_error_on_nonempty_chain_propagates_only_in_papers(method, inf
     assert not method(['AC'], ['']).any()
 
 
+@pytest.mark.parametrize('method, label', [
+    (antibody.embed_esmc, 'ESM-C'), (antibody.embed_esmc_cdr, 'ESM-C-CDR')])
+def test_esmc_reports_each_completed_sequence_group_in_papers_only(
+        method, label, inference, monkeypatch, capsys):
+    from unittest.mock import MagicMock
+
+    factory = Mock()
+    model = factory.from_pretrained.return_value.float.return_value.to.return_value
+    tensor = MagicMock()
+    model.logits.return_value.embeddings = tensor
+    mean = tensor.__getitem__.return_value.mean.return_value
+    mean.squeeze.return_value.cpu.return_value.numpy.return_value = np.ones(2)
+    monkeypatch.setitem(sys.modules, 'esm.models.esmc', SimpleNamespace(ESMC=factory))
+    monkeypatch.setitem(sys.modules, 'esm.sdk.api', SimpleNamespace(ESMProtein=Mock(), LogitsConfig=Mock()))
+    monkeypatch.setattr(antibody, 'get_cdr_residue_indices', lambda seq: [0])
+    monkeypatch.setattr(antibody, '_cdr_pool', lambda *args: np.ones((1, 2)))
+    sequences = ['AC'] * 21
+    values = method(sequences, sequences)
+    assert values.shape == (21, 4)
+    assert model.logits.call_count == 42
+    assert [s.strip() for s in capsys.readouterr().out.splitlines()] == [
+        f'{label}-{part} progress: {n}/21'
+        for part in ('heavy', 'light') for n in (0, 20, 21)]
+    monkeypatch.delenv('KIRBY_PAPERS_RUN')
+    np.testing.assert_array_equal(values, method(sequences, sequences))
+    assert not capsys.readouterr().out
+
+
 def test_valid_zeros_and_empty_chains(run):
     zeros = np.zeros(3)
     assert antibody._checked_embedding(zeros, 'AC', 'ESM3') is zeros

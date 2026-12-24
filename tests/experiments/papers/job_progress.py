@@ -11,6 +11,8 @@ from experiments.worker import parse_slurm_time
 # Reporting only. The ledger's rules for claiming or retrying work are independent.
 QUIET_SECONDS = 2 * PROGRESS_EVERY_S
 SLOW_FACTOR = 2
+SEQUENCE_COUNTS = frozenset(('ProstT5', 'ESM-C-heavy', 'ESM-C-light',
+                             'ESM-C-CDR-heavy', 'ESM-C-CDR-light'))
 
 
 def _duration(seconds):
@@ -41,10 +43,10 @@ def _longest(step, key, cluster):
 
 
 def _interval(new, old):
-    # ProstT5 writes only every 20 sequences. If both log tails end at
+    # ProstT5 and ESM-C report every 20 sequences. If both log tails end at
     # those counts, their file dates give the interval between reports.
     # A check may have been made long after either report.
-    if new.label == 'ProstT5' and new.event == new.size:
+    if new.label in SEQUENCE_COUNTS and new.event == new.size:
         return new.modified - old.modified if old.event == old.size else 0
     return new.at - old.at
 
@@ -101,22 +103,30 @@ def _position(point, history, timings, left, flags):
     elif not point.label:
         details.append(f'last output {_duration(gap)} ago, no count')
     pace, earlier = _pace(point, history, timings)
-    if point.label == 'ProstT5' and left and point.total > point.count and pace is None:
+    sequences = point.label in SEQUENCE_COUNTS
+    timed_count = sequences and point.event == point.size
+    if sequences and left and point.total > point.count and pace is None:
         needed = left / (point.total - point.count)
         details.append(f'wall allows {needed:.2f} s per sequence from the last count')
     if pace is not None:
         unit = ('configuration' if 'configuration' in point.label else
                 'epoch' if point.label == 'epoch' else
-                'sequence' if point.label == 'ProstT5' else 'sample')
+                'sequence' if sequences else 'sample')
         details.append(f'{pace:.2f} s per {unit}')
+        if timed_count and 'QUIET' in flags and point.count + 20 <= point.total:
+            interval = 20 * pace
+            details.append(f'20 sequences between reports take about {_duration(interval)} at recent speed')
+            if gap > interval:
+                details.append(f'next count overdue by {_duration(gap - interval)} at recent speed')
         if earlier is not None and pace >= SLOW_FACTOR * earlier:
             flags.append('SLOW')
             details.append(f'previously {earlier:.2f} s per {unit}')
         if (left is not None and point.total > point.count and 'CHECK PROGRESS' not in flags
-                and ('QUIET' not in flags or point.label == 'ProstT5' and point.event == point.size)):
+                and ('QUIET' not in flags or timed_count)):
             remaining = (point.total - point.count) * pace
-            if point.label == 'ProstT5' and point.event == point.size:
-                remaining -= max(gap, 0)
+            if timed_count:
+                # Silence cannot establish progress past the next expected count.
+                remaining -= min(max(gap, 0), 20 * pace)
             if remaining > left:
                 flags.append('WALL RISK')
                 details.append(f'about {_duration(remaining)} left in this part at recent speed')
@@ -220,6 +230,8 @@ def report(root, state, jobs=None, *, record=False, details=False, now=None):
     print(f'Progress | {len(issues) + len(other)} running units | {len(issues)} needing attention')
     if issues:
         print(' | '.join(f'{label} {n}' for label, n in counts.items()))
+        if sum(counts.values()) > len(issues):
+            print('Some units have more than one warning.')
         for line in issues:
             print(line)
     if details:

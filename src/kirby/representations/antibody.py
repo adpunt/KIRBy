@@ -518,6 +518,12 @@ def embed_igbert_cls(heavy_seqs: List[str], light_seqs: List[str]) -> np.ndarray
     return np.vstack(all_embs).astype(np.float32)
 
 
+def _esmc_progress(label, completed, total):
+    """Use the same sequence reporting interval as ProstT5 in Papers."""
+    if (completed == total or completed % 20 == 0) and os.environ.get('KIRBY_PAPERS_RUN'):
+        print(f'    {label} progress: {completed}/{total}', flush=True)
+
+
 def embed_esmc(heavy_seqs: List[str], light_seqs: List[str]) -> np.ndarray:
     """ESM-C 600M embeddings: H+L concatenated → (N, 2304).
 
@@ -542,7 +548,8 @@ def embed_esmc(heavy_seqs: List[str], light_seqs: List[str]) -> np.ndarray:
     config = LogitsConfig(sequence=True, return_embeddings=True)
     batch_size = 8
 
-    def _embed_seqs(seqs):
+    def _embed_seqs(seqs, label):
+        _esmc_progress(label, 0, len(seqs))
         all_embs = []
         for start in range(0, len(seqs), batch_size):
             batch = seqs[start:start + batch_size]
@@ -555,11 +562,12 @@ def embed_esmc(heavy_seqs: List[str], light_seqs: List[str]) -> np.ndarray:
                 # output.embeddings: (1, L, 1152) — mean-pool excluding BOS/EOS
                 emb = output.embeddings[:, 1:-1, :].mean(dim=1).squeeze(0).cpu().numpy()
                 batch_embs.append(emb)
+                _esmc_progress(label, start + len(batch_embs), len(seqs))
             all_embs.append(np.vstack(batch_embs))
         return np.vstack(all_embs)
 
-    h_embs = _embed_seqs(heavy_seqs)
-    l_embs = _embed_seqs(light_seqs)
+    h_embs = _embed_seqs(heavy_seqs, 'ESM-C-heavy')
+    l_embs = _embed_seqs(light_seqs, 'ESM-C-light')
     return _concat_hl(h_embs, l_embs, light_seqs)
 
 
@@ -698,8 +706,9 @@ def embed_esmc_cdr(heavy_seqs: List[str], light_seqs: List[str]) -> np.ndarray:
 
     config = LogitsConfig(sequence=True, return_embeddings=True)
 
-    def _embed_seqs(seqs):
+    def _embed_seqs(seqs, label):
         all_cdr_indices = [get_cdr_residue_indices(s) for s in seqs]
+        _esmc_progress(label, 0, len(seqs))
         all_embs = []
         for i, seq in enumerate(seqs):
             protein = ESMProtein(sequence=seq)
@@ -709,10 +718,11 @@ def embed_esmc_cdr(heavy_seqs: List[str], light_seqs: List[str]) -> np.ndarray:
             # CDR-pool over embeddings (1, L, 1152)
             emb = _cdr_pool(output.embeddings, [all_cdr_indices[i]])[0]
             all_embs.append(emb)
+            _esmc_progress(label, i + 1, len(seqs))
         return np.vstack(all_embs)
 
-    h_embs = _embed_seqs(heavy_seqs)
-    l_embs = _embed_seqs(light_seqs)
+    h_embs = _embed_seqs(heavy_seqs, 'ESM-C-CDR-heavy')
+    l_embs = _embed_seqs(light_seqs, 'ESM-C-CDR-light')
     return _concat_hl(h_embs, l_embs, light_seqs)
 
 

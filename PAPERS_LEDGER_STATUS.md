@@ -2,7 +2,8 @@
 
 [Numbered questions and decisions](PAPERS_LEDGER_QUESTIONS.md)
 
-**Main pruned searches open** · Check general ARC jobs and [refresh both retry previews](#commands-for-the-failed-builds) on the December run.
+**Main pruned searches open** · ARC accepted 150 general jobs. Avoid repeating the submissions.
+Next, [refresh both retry previews](#commands-for-the-failed-builds) on the December run.
 Keep the November run, settings, claims, pointer and caches unchanged.
 The new run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`.
 Use `--run "$NEW_RUN"` for this run because `CURRENT_PAPERS` still points to the November run.
@@ -41,9 +42,20 @@ The 3 failed QM9 builds and hERG blocking hold 20 molecular folds.
 The 400 full comparisons remain closed.
 
 ARC reported 29 general medium jobs running and none waiting for the December run when the searches opened.
-The proposed batch has 30 general jobs at 12 hours and 120 at 48 hours, each with 8 CPUs and 64 GB.
-Slurm estimated starts on 24 December at 13:55 for short, 27 December at 04:10 for medium and 31 January at 16:27 for long.
-The opening command submitted no jobs. Check the queue before any further submission.
+ARC then accepted 150 general jobs, each with 8 CPUs and 64 GB.
+Each line describes one submission. Times are Slurm estimates at submission.
+
+| Partition | Jobs | Time per job | First estimated start | ARC job identifiers |
+|---|---:|---|---|---|
+| short | 30 | 12 hours | 24 December at 13:19:07 | 14381176 through 14381205 |
+| medium | 120 | 48 hours | 27 December at 04:30:49 | 14381211 through 14381288 and 14381290 through 14381331 |
+
+The queue check counted all 150 jobs waiting. No main pruned fold had started.
+The script staggers the earliest starts by 10 seconds per job, explaining 136 jobs waiting for `BeginTime`.
+Each job takes available work when the allocation starts. The ledger reserves no fold in advance.
+A job can complete several units. The 150 folds have no matching production timings yet.
+The latest report counted 10 of the 29 running units needing attention, with 5 time limit warnings, 5 slow jobs and 3 quiet logs.
+The warnings overlap. Read the full report before drawing conclusions about an individual job.
 
 The preceding report showed 25 completed pretraining search comparisons, 25 running and 5 pending.
 The last score report covered 15 completed folds. Read the further scores separately from the main pruned searches.
@@ -65,6 +77,15 @@ Each estimate covers the current calculation only and uses the latest measured s
 ADME RLM folds 2, 3 and 4 took longer than prior folds and continued to advance.
 The last Trastuzumab–HER2 binary output named ESMC. Job `14323489` had no new output for 4 hours 14 minutes.
 Check the log and CPU use before concluding the job stalled.
+
+The earlier [ESM-C functions](src/kirby/representations/antibody.py) printed no counts during inference.
+New Papers builds report heavy and light sequences separately, every 20 sequences and at completion.
+An already running build keeps the code loaded at startup.
+The [progress report](tests/experiments/papers/job_progress.py) now estimates the time between counts for both ESM-C and ProstT5.
+For Koenig binding, 20 sequences at 67.65 seconds per sequence take about 22 minutes 33 seconds.
+The quiet log warning came after 10 minutes. The next count was still within the expected time.
+When a count is overdue, the report shows the delay and gives no credit for further unobserved groups of 20 sequences.
+The 41 local checks used synthetic inputs. No model weights, saved view values or queue priorities changed.
 
 #### QM9 and hERG blocking
 
@@ -334,7 +355,7 @@ python3 -Bu tests/experiments/papers/retry_failed_views.py --run "$NEW_RUN" --da
 ```
 
 The [preview](tests/experiments/papers/retry_failed_views.py) checks all 3 failed logs, the original links and any private builds.
-ARC should report 5,000 verified conversions, 4,992 distinct InChIKeys and 8 repeated keys.
+ARC reported 5,000 verified conversions, 4,992 distinct InChIKeys and 8 repeated keys on 24 December.
 Check the previously failed records and the preview identifier before applying a retry.
 ARC needs the saved PyG inputs and the reference from Git.
 The archive is only needed to regenerate the reference.

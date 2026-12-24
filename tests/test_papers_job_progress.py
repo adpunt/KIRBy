@@ -106,9 +106,24 @@ def test_prostt5_pace_uses_progress_times_when_first_check_is_late(live):
     assert 'QUIET' in second and 'WALL RISK' in second
     assert '50.00 s per sequence' in second
     assert '740 to 760 in 16 min' in second
+    assert '20 sequences between reports take about 16 min' in second
+    assert 'more than one warning' in second
     # A different encoder cannot inherit the last ProstT5 position or speed.
     other = live.check(1820, '  Loading SaProt (westlake-repl/SaProt_650M_AF2)...\n')
     assert 'last view mentioned SaProt' in other and 'ProstT5' not in other
+
+
+def test_esmc_counts_use_separate_times_for_heavy_and_light_sequences(live):
+    live.check(100, 'ESM-C-heavy progress: 0/5000\n')
+    out = live.check(500, 'ESM-C-heavy progress: 20/5000\n')
+    assert 'ESM-C-heavy 20/5000' in out and '20.00 s per sequence' in out
+    assert 'WALL RISK' in out
+    late = live.check(12500, record=False)
+    assert 'next count overdue by 3 h 13 min' in late and 'WALL RISK' in late
+    light = live.check(13000, 'ESM-C-heavy progress: 5000/5000\nESM-C-light progress: 0/5000\n')
+    assert 'ESM-C-light 0/5000' in light and '20.00 s per sequence' not in light
+    assert 'WALL RISK' not in light
+    assert '10.00 s per sequence' in live.check(13400, 'ESM-C-light progress: 40/5000\n')
 
 
 def test_quiet_view_log_shows_new_private_files_only(live):
