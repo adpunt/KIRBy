@@ -1,5 +1,7 @@
 # Papers ledger questions
 
+[Current questions, ARC status and handoff](PAPERS_LEDGER_BLOCKERS.md)
+
 **24 December** · Adelaide asked for the ledger first, then every open question, one at a time.
 The numbers identify topics in these notes.
 Adelaide answered questions 1 to 6.

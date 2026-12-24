@@ -1,6 +1,6 @@
 # Papers 2 and 3 ledger · 24 December 2026
 
-[Numbered questions and decisions](PAPERS_LEDGER_QUESTIONS.md) · [Local checks](PAPERS_LEDGER_CHECKS.md)
+[Start here after a chat change](PAPERS_LEDGER_BLOCKERS.md) · [Numbered questions and decisions](PAPERS_LEDGER_QUESTIONS.md) · [Local checks](PAPERS_LEDGER_CHECKS.md)
 
 **Six main pruned searches running** · ARC has 150 general jobs waiting. Avoid repeating the submissions.
 ARC applied [both retries](#qm9-and-herg-blocking). The four view builds are pending.

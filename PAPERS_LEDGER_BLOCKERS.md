@@ -1,0 +1,105 @@
+# Papers 2 and 3 · decisions, work and ARC handoff
+
+Updated on 24 December 2026. Start here after a chat change.
+[Decision record](PAPERS_LEDGER_QUESTIONS.md) · [Search scores and hours](AUGMENTATION.md#how-much-time-did-the-searches-take) · [Checks and failures](PAPERS_LEDGER_CHECKS.md) · [Run history](PAPERS_LEDGER_STATUS.md)
+
+## The main search comes first
+
+Adelaide chose to let **augmentation compete during the main pruned search for Papers 2 and 3**.
+Her words on 24 December were “Yes, I recommend letting augmentation compete during the main pruned search - then this needs to be fixed asap”.
+The search compares alternatives on the training samples for each outer fold. The outer test samples stay out of the choice.
+A hybrid that would have lost without augmentation must still be able to win with it.
+Adding features only after picking a winner would miss that possibility.
+
+**22 · Which versions compete?** Keep the original search. At a budget of 500 features, capped augmentation replaces features within the 500.
+Uncapped augmentation can take the total above 500. I recommend comparing both with the original wherever donors exist.
+This is the only question to present first. Record Adelaide's reply before changing the settings.
+
+- The registered lists give 31 of 39 tasks with donors, including all 3 QM9 tasks. That covers 155 of the 195 outer folds. Each version adds 155 comparisons at the level of task and fold. The other 40 folds have no registered donors.
+- On QM9, the earlier DNN mean of the ten best RMSE scores was 0.31837 without augmentation, 0.31671 capped and 0.31998 uncapped. Lower is better. These were search scores.
+- Over 20,542 matched settings the times summed to 11.00, 107.46 and 100.86 hours respectively. These sums cannot predict the elapsed time of December jobs. The effect on held-out scores is unmeasured.
+- [Ginkgo](AUGMENTATION.md#ginkgo-results-and-the-cost-of-augmentation) uses Spearman correlation. The October values 0.400 to 0.412 and 0.573 to 0.594 came from the general models. The table separates the kNN results.
+
+**Work to check before release.** Keep existing searches, original attempts and completed work. Verify that each condition uses the same samples, groups and inner splits.
+Check donor names, order and values on reuse. Check all models, budgets and exact ties against stored scores in the original metric.
+Verify that the unpruned comparisons and both papers read the winning condition with its selected features.
+Keep separate pretraining searches independent. No changes to November or shared caches.
+
+## Last report from ARC
+
+The latest output pasted by Adelaide was from `13e0e10a`. It predates the augmentation change.
+This is a record of that report. Always get fresh counts before another submission.
+
+| Work | Complete | Running | What remains |
+|---|---:|---:|---|
+| Build the views | 31 of 39 | 4 | 4 pending, 2 ready. The three QM9 properties share one build. The fourth task is hERG blocking. |
+| Main pruned search | 0 of 195 | 6 | 149 more ready under the earlier settings. The isolated hERG Ki fold took 7.27 hours and passed. It supplies no production result. |
+| Search comparisons for pretraining | 31 of 55 | 19 | 5 waiting. Actual pretraining is separate. |
+| Fast searches, full comparisons, Paper 2 and Paper 3 | Closed at the preceding report | 0 reported | Verify the main comparison before accepting dependent results. Check which comparisons have independent inputs. |
+
+There were 29 general ARC jobs running and 150 waiting, covering 150 of 151 ready calculations. Five running calculations needed attention.
+Do not repeat the two submissions based on these numbers. General jobs take more work from the ledger when time permits.
+Check hERG IC50 and the four FLAb builds first for time remaining. Compare successive counts. A quiet log alone cannot prove a stall.
+QM9 and hERG blocking have already been returned to the ledger. Do not apply either retry a second time.
+QM9 uses stereochemistry, 4,992 distinct molecules from 5,000 conversions and scaffold groups kept together. All three properties are in Paper 3.
+The hERG blocking MolCLR view uses explicit hydrogens.
+
+## Paper 2 decisions after the main search
+
+These questions affect individual comparisons. The labels match [the detailed record](PAPERS_LEDGER_QUESTIONS.md) and [the earlier results](PAPERS_LEDGER_STATUS.md#questions-waiting-for-adelaide).
+Ask one at a time. A proposed setting is still open until Adelaide gives a value.
+
+| Topic | What it changes and what evidence is needed |
+|---|---|
+| 7 · Identical molecules in one view | Keep all features in the original view on hERG Ki, Caco-2 and LogD. Add both partner views in full or just the features the hybrid selected. On LogD the full pair adds 3,661 features. Earlier hERG Ki SVM RMSE fell from 0.611 to 0.571 pKi with two other views, but the hybrid also dropped original features. The proposed comparison isolates the effect of adding features. |
+| 16 · Separate augmentation experiment | Compare the same single view and the same hybrid with and without augmentation. Choose the tasks, view, hybrid and feature selection settings. Two decoy donors test what is selected by chance. This measures the effect of adding features to a fixed starting point. Question 22 concerns choosing the winner. |
+| 21 · Count identical vectors | Check saved files before choosing which of 31 tasks still need counts. Earlier AbAgym EGFR results showed 432 of 659 antibodies shared amino acid composition. The first SVM and DNN hybrids had zero exact matches over five folds. Similar vectors and identical vectors answer different questions. |
+| 10 · Adams | Keeping all 229 positions gives 1,145 features. The outline specifies 1,140. Resolve the position count for the two comparisons. The effect on AUROC and Spearman correlation is unmeasured. |
+| 11 · Transfer | Which task supplies the selected features for another task? Check the 12 directions, equal sample counts and overlapping molecules before measuring transfer. |
+| 14 · Combining predictions | Choose tasks and models after checking the five-fold scores and times for each model with its own hybrid. |
+| 15 · Regularization | Specify the values to compare for LightGBM, XGBoost, GP and DNN where used. Report the earlier settings with the corresponding errors before asking. |
+| 18 · Prediction intervals | On Factor Xa and Mpro each model has two alternatives. Using both gives six ordered comparisons per task. Choosing one gives three. The effect on coverage and width is unmeasured. |
+| 19 · Multiclass HER2 | Two of five training methods use agreement with ten neighbours. The classes are unordered. Agree how to measure agreement before assigning sample weights. |
+| 20 · Other feature selection methods | Check the earlier mRMR settings for maximum budget, number of candidate features and number of training samples. The comparison covers 39 tasks. |
+
+The settings reader needs to accept and check the answers for 7, 10, 18 and 19. A reason for waiting by itself cannot release a calculation.
+For 12 and 13, the initial model sweep on new tasks and the sequence model and importance choices follow the separate dataset review.
+Keep all six nucleotide vector tasks, including TATA with LightGBM and DNN. Also compare direct sequences and transformations to vectors.
+Use the same samples, labels, groups and folds for that comparison. The sequence task list and sample counts remain open.
+
+## Paper 3 decisions and evidence
+
+The run contains 30 prediction tasks. The earlier preview listed 1,040 calculations followed by 800 later noise calculations.
+These counts include work that depends on completed searches. Read the [outline](PAPER_3_OUTLINE.md) before raising each question.
+The first four items below were separate reasons for waiting in the settings preview.
+
+| Comparison | What it needs |
+|---|---|
+| Neighbours on 30 tasks, s05 | Choose the hybrid on training data or give two named hybrids equal weight in the comparison. Name both if choosing equal weight. |
+| Feature importance on 30 tasks, s10 | Set how strongly importance changes the feature weights and whether to keep them as calculated, scale to mean one or scale to sum one. |
+| Four cliff calculations on 14 tasks | Select the calculations and similarity coefficients. Check the actual ARC settings. The earlier suggestion of five coefficients was withdrawn. The comparisons of removing or changing labels also need the detection and label handling methods. |
+| Compare similarity measures on four tasks | Specify the folds and repetitions. Recovery needs the original scores and the number of inner folds for recovery. Do not count the original and recovery scores as independent results. |
+| 17 · Noise experiments | Review the 31 standard calculations on fold 0 for each of hERG Ki, Caco-2, QM9 HLG and LogD. Review the 124 results before choosing any cuts for later folds. Check cutoff and alternative cleanup comparisons against the corresponding standard results. |
+| 8 and 9 · Separate MoleculeACE pair classifier | At a gap of at least 2.000 log units, two conversions changed 15 and 130 labels among 559,447 pairs relative to the recorded decimals. Separately, the 10,000-example SVM limit affects 6,093 of 115,010 fits. Resolve these for the classifier alone. It does not select a similarity coefficient. |
+
+Pretraining still needs verified locations and build records for the ChEMBL and combined ChEMBL and ZINC15 lists. Never use the 979-molecule check file as a corpus.
+Keep the agreed matched learning rates 0.001 and 0.0001, 256 samples per batch, patience 20 and all layers trainable.
+Calculate the regression label mean and standard deviation using only the samples that update the weights. Average validation loss over every prediction scored.
+
+## Optional handoff for a second chat
+
+> Read AGENTS.md, CLAUDE.md, VOCABULARY.md and PAPERS_LEDGER_BLOCKERS.md. Own only ARC progress reporting for the December Papers run. Give Adelaide one short command block at a time from the repository directory. Compare completed and failed calculations, time left, counts of configurations or sequences and work covered by waiting jobs. Check QM9, hERG blocking, hERG IC50 and the four FLAb tasks first. Recommend a general ledger submission only for ready work that still needs jobs. Prefer ARC for CPU work and HTC for GPU work. Leave code, settings, jobs, November and all shared caches unchanged. Return counts, job IDs, errors and recommendations to the main ledger chat if connected. Otherwise give Adelaide a short report to paste there.
+
+The following reports progress on the server. It saves the time and counts in the December run's progress logs. It submits no jobs.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy &&
+export KIRBY_SKIP_INSTALLS=1 &&
+source ./setup.sh &&
+export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7 &&
+git rev-parse --short HEAD &&
+python3 -Bu tests/slurm_scripts/queue_ledgers.py status --run "$NEW_RUN" --track --details |
+awk '/^(Step |reps |search_|full_check |pretraining|paper[23]|general |Change in completed|Progress |WALL RISK|SLOW|QUIET|CHECK |FAILED FIT|[0-9]+ (eligible|waiting)|qm9|herg |herg_ic50 |flab_)/'
+```
+
+Use `python3 -Bu tests/experiments/papers/ledger.py --run "$NEW_RUN" audit --jobs` to check claims against Slurm when a job disappears.
