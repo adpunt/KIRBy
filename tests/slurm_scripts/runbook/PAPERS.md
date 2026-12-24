@@ -582,3 +582,34 @@ Slurm chooses the node within the selected partition on each cluster.
 ## The commands
 
 Every command, and what to do when a unit fails, is in `RUN_BOTH_LEDGERS.md`.
+
+## First experiments on ARC
+
+Use the checkout containing `papers_early_checks.py`. Check current interactive allocations and the queue on the ARC login node first.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy
+export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
+export KIRBY_SKIP_INSTALLS=1
+source ./setup.sh
+squeue -M arc -h -u "$USER" -o '%i %a %P %T %L %C %m %R' | awk '$3=="interactive"'
+python3 -Bu tests/slurm_scripts/queue_ledgers.py check --summary --interactive --cpus 8 --mem 64G --time 00:59:00 --run "$NEW_RUN"
+```
+
+Reuse an existing ARC interactive session with enough time and memory. If one is needed and the queue check confirms this request, run this line on the ARC login node.
+
+```bash
+srun --clusters=arc -p interactive --time=00:59:00 --cpus-per-task=8 --mem=64G --pty /bin/bash
+```
+
+Inside the ARC allocation, use the checked revision. These are separate five-fold checks. They cannot open experiments in the live run. There is no batch submission.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy
+export KIRBY_SKIP_INSTALLS=1
+source ./setup.sh
+export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
+python3 -Bu tests/slurm_scripts/papers_early_checks.py --run "$NEW_RUN" --moleculeace-dir /data/stat-ecr/scat9264/moleculeace_benchmark
+```
+
+Look for FINISHED for the hERG Ki views, S01, C04, C01 and the separate MoleculeACE comparison. Each has up to 600 seconds. The command allows 300 seconds for the end of the allocation. WAIT means there was too little time to start that calculation. TIMEOUT means the calculation started and needs its log reviewed. Repeating with unchanged source settings checks earlier saved results and leaves failed attempts in place. Check each log before opening the corresponding production work. Main searches stay closed in both private runs.

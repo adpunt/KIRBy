@@ -61,7 +61,7 @@ The December run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`. Th
 
 | What can run | What must finish first |
 |---|---|
-| Paper 2 · C01, how well each view predicts on its own · 39 tasks | The views for that task |
+| Paper 2 · C01, the complexity and prediction score of each view · 39 tasks | The views for that task |
 | Paper 2 · C04, feature importance and neighbours · 26 regression tasks | The views for that task |
 | Paper 3 · S01, distances in each representation · 30 tasks | The representations for that task |
 | Paper 3 · MoleculeACE cliff check · one comparison | Its 30 source files |
@@ -69,6 +69,10 @@ The December run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`. Th
 | Experiments that use a main hybrid | All approved pruned searches for their own task. Check the settings for the experiment too. |
 | Experiments that change the training samples or labels | Run the required new search in that experiment. An original hybrid for comparison still needs the original search. |
 | Pretraining | Its own matched searches, molecule lists, model files and training checks |
+
+[Check the first four experiments on ARC](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc). One command checks hERG Ki and the separate MoleculeACE calculation. It leaves the December run alone.
+
+**Which searches belong inside Paper 2?** C06 changes model capacity, C23 changes how a model is assessed and C33 compares feature budgets. The scaffold and identical-vector experiments change the inputs. Each runs its own searches using the shorter list learned from the main searches. They can proceed before the separate comparison of full and reduced searches finishes. C24 also searches again after leaving out pairs of folds. The separate augmentation experiment, C21, can start from a fixed view or hybrid, or read the original winner for each fold. It needs its own choices first.
 
 ### ARC progress
 
