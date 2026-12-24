@@ -1554,3 +1554,188 @@ from somewhere other than new information, is not answered by anything measured 
 The four-rule local test keeps running. Four of its six pieces — the `borrow` and `both` donor
 sources, with 9 and 12 donor representations against curated's 3 to 5 — are where the rules can
 actually separate, and they can still overturn this.
+
+## 12. Should augmentation change the main searches?
+
+Evidence checked on 24 December 2026. No December search results are used here.
+
+The [thesis](thesis.tex#L1599) reports an earlier comparison on 16 datasets.
+The general search used no augmentation.
+The kNN searches for Ginkgo colloidal stability and HIC used uncapped augmentation.
+These are different searches.
+
+In the current Papers run, [the general, kNN and similarity searches](tests/experiments/papers/search_inputs.py) all use the settings for the main search.
+The [ledger](tests/experiments/papers/ledger.py) specifies no augmentation for those searches.
+The list of available donors is separate from the choice to use them.
+Capped augmentation makes room for selected donor features by replacing features within the budget.
+Uncapped augmentation adds selected donor features beyond the budget.
+
+### Earlier general searches
+
+The [October comparison](scratchpad/precompute_cuts/scripts/aug.py) averaged the 10 best scores after the earlier cuts.
+[Saved results](scratchpad/precompute_cuts/scripts/aug_res.json) cover uncapped augmentation for 24 of today's 39 prediction tasks and capped augmentation for 17.
+The counts refer to matching task names. The old data, software and folds can differ from December.
+None passed the [earlier improvement rule](scratchpad/precompute_cuts/DECISIONS.md#step-8-augmentation-capped--uncapped) in the general search.
+The rule required more than 1% improvement, or more than 3% on the smaller datasets.
+The earlier kNN comparison recorded Spearman correlations of 0.400 and 0.412 for Ginkgo colloidal stability without augmentation and with uncapped augmentation.
+For HIC the corresponding scores were 0.573 and 0.594.
+
+### Choosing the hybrid before or after adding features
+
+The earlier searches of the whole dataset also allow a different comparison within each downstream model.
+Select the best hybrid without augmentation. Read the score for the same settings with augmentation.
+Then find the best score across all the matched augmented settings.
+An improvement in the last comparison can be missed when only the original winner receives augmentation.
+
+For the Ginkgo colloidal DNN, Spearman correlation fell from 0.420 to 0.381 when capped augmentation was applied at the original winning settings.
+Selecting among the capped hybrids instead gave 0.455. The winning budget changed from 2,000 features to 500.
+For binding free energy, the corresponding DNN scores were 0.410, 0.324 and 0.437.
+For QM9 HLG, DNN RMSE was 0.31837, 0.31895 and 0.31671.
+These are search scores. The same folds selected the winners and supplied the scores.
+The gains have not been verified on independent outer folds.
+
+Across the 77 comparisons, adding features to the original winner missed an improvement in 35 comparisons where selecting again found one.
+Each comparison concerns one prediction task, one downstream model and one augmentation method.
+The counts use any improvement at six decimal places. The October rule used a minimum improvement in the mean of the ten best scores.
+
+| Method | Matched comparisons | Better score with the original winning settings | Better score after selecting again |
+|---|---:|---:|---:|
+| Capped | 33 | 6 | 22 |
+| Uncapped | 44 | 9 | 28 |
+| Both methods counted separately | 77 | 15 | 50 |
+
+The two methods cover different sets of tasks and settings. Several comparisons use the same samples.
+The absolute change in score and the time for each comparison appear below.
+
+<details>
+<summary>All 77 matched comparisons on 24 prediction tasks</summary>
+
+One line compares the same configurations with and without the named method on one prediction task and one downstream model.
+Lower RMSE is better. Higher Spearman correlation, AUROC and MCC are better.
+
+- **Original** is the best score without augmentation among configurations also available with the named method.
+- **Same settings** is the augmented score at the original winning settings.
+- **Best augmented** is the best augmented score across those same configurations.
+- Budgets count features. The two times sum the recorded configuration times for the matched comparisons in hours.
+  Configurations can run in parallel and share cached calculations. The totals cannot predict elapsed time on ARC.
+
+| Task | Model | Method | Metric | Matched configurations | Original | Same settings | Best augmented | Original budget | Augmented budget | Original hours | Augmented hours |
+|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| qm9 | DNN | capped | RMSE | 144 | 0.31837 | 0.31895 | 0.31671 | 1000 | 1000 | 0.80 | 8.41 |
+| qm9 | DNN | uncapped | RMSE | 144 | 0.31837 | 0.32115 | 0.31998 | 1000 | 1000 | 0.80 | 8.72 |
+| qm9 | LightGBM | capped | RMSE | 144 | 0.34487 | 0.34663 | 0.34481 | 1000 | 500 | 0.21 | 4.12 |
+| qm9 | LightGBM | uncapped | RMSE | 144 | 0.34487 | 0.34663 | 0.34474 | 1000 | 500 | 0.21 | 3.75 |
+| herg_ki | SVM | capped | RMSE | 1536 | 0.54722 | 0.54887 | 0.54846 | 1000 | 1000 | 0.55 | 6.80 |
+| herg_ki | SVM | uncapped | RMSE | 1920 | 0.54722 | 0.54875 | 0.54875 | 1000 | 1000 | 1.82 | 10.74 |
+| herg_ki | DNN | capped | RMSE | 1152 | 0.55372 | 0.57208 | 0.56484 | 2000 | 500 | 0.72 | 8.54 |
+| herg_ki | DNN | uncapped | RMSE | 1408 | 0.55372 | 0.57516 | 0.56130 | 2000 | 2000 | 1.70 | 12.23 |
+| caco2 | DNN | uncapped | RMSE | 1440 | 0.26959 | 0.27046 | 0.26844 | 2000 | 2000 | 2.60 | 16.64 |
+| caco2 | SVM | uncapped | RMSE | 1440 | 0.27148 | 0.26958 | 0.26958 | 1000 | 1000 | 2.09 | 11.15 |
+| logd | DNN | capped | RMSE | 144 | 0.40495 | 0.40695 | 0.39896 | 2000 | 2000 | 0.43 | 5.04 |
+| logd | DNN | uncapped | RMSE | 144 | 0.40495 | 0.40481 | 0.40057 | 2000 | 2000 | 0.43 | 4.46 |
+| adme_rlm | SVM | uncapped | RMSE | 1419 | 0.47690 | 0.47201 | 0.47201 | 1000 | 1000 | 1.86 | 21.14 |
+| adme_rlm | DNN | uncapped | RMSE | 864 | 0.49183 | 0.49245 | 0.49126 | 2000 | 2000 | 0.96 | 13.73 |
+| adme_hlm | SVM | uncapped | RMSE | 768 | 0.42166 | 0.41892 | 0.41766 | 1000 | 500 | 1.16 | 10.21 |
+| adme_hlm | DNN | uncapped | RMSE | 568 | 0.43088 | 0.43266 | 0.43118 | 2000 | 2000 | 0.63 | 8.55 |
+| adme_mdr1 | SVM | uncapped | RMSE | 1920 | 0.43063 | 0.42819 | 0.42819 | 1000 | 1000 | 4.59 | 24.00 |
+| adme_mdr1 | DNN | uncapped | RMSE | 1432 | 0.43445 | 0.43552 | 0.43306 | 2000 | 2000 | 3.50 | 19.45 |
+| herg | LightGBM | capped | AUROC | 144 | 0.86823 | 0.86538 | 0.86831 | 250 | 2000 | 0.26 | 1.62 |
+| herg | LightGBM | uncapped | AUROC | 144 | 0.86823 | 0.86596 | 0.86835 | 250 | 1000 | 0.26 | 1.63 |
+| herg | XGBoost | capped | AUROC | 192 | 0.86625 | 0.86532 | 0.86624 | 1000 | 1000 | 0.28 | 2.04 |
+| herg | XGBoost | uncapped | AUROC | 192 | 0.86625 | 0.86241 | 0.86734 | 1000 | 1000 | 0.28 | 1.99 |
+| flab_expression_koenig | SVM | capped | Spearman | 192 | 0.77156 | 0.77221 | 0.77221 | 2000 | 2000 | 0.63 | 3.85 |
+| flab_expression_koenig | DNN | capped | Spearman | 144 | 0.76048 | 0.75152 | 0.76014 | 2000 | 2000 | 0.26 | 3.21 |
+| flab_expression_koenig | DNN | uncapped | Spearman | 144 | 0.76048 | 0.75667 | 0.76114 | 2000 | 2000 | 0.26 | 2.93 |
+| flab_binding_koenig | RF | uncapped | Spearman | 896 | 0.51676 | 0.50872 | 0.51413 | 250 | 250 | 2.08 | 13.36 |
+| flab_expression_adams | DNN | uncapped | Spearman | 952 | 0.42811 | 0.41734 | 0.43142 | 1000 | 1000 | 2.92 | 16.31 |
+| flab_binding_adams | LightGBM | uncapped | AUROC | 1012 | 0.63164 | 0.62491 | 0.63254 | 100 | 100 | 1.08 | 6.65 |
+| flab_binding_adams | XGBoost | uncapped | AUROC | 1664 | 0.62645 | 0.62549 | 0.62722 | 1000 | 1000 | 3.14 | 15.13 |
+| ddg_combined | SVM | capped | Spearman | 1552 | 0.43552 | 0.37438 | 0.39894 | 250 | 100 | 0.18 | 2.78 |
+| ddg_combined | SVM | uncapped | Spearman | 1472 | 0.43552 | 0.43616 | 0.43616 | 250 | 250 | 0.18 | 1.68 |
+| ddg_combined | DNN | capped | Spearman | 1128 | 0.40958 | 0.32366 | 0.43674 | 100 | 2000 | 0.23 | 3.70 |
+| ddg_combined | DNN | uncapped | Spearman | 1128 | 0.40958 | 0.33118 | 0.43674 | 100 | 2000 | 0.23 | 3.12 |
+| ginkgo_titer | DNN | capped | Spearman | 1440 | 0.43686 | 0.42561 | 0.42918 | 1000 | 2000 | 0.23 | 2.12 |
+| ginkgo_titer | DNN | uncapped | Spearman | 1440 | 0.43686 | 0.40177 | 0.44289 | 1000 | 1000 | 0.23 | 1.75 |
+| ginkgo_titer | RF | capped | Spearman | 1440 | 0.42860 | 0.40382 | 0.42123 | 250 | 500 | 0.25 | 2.30 |
+| ginkgo_titer | RF | uncapped | Spearman | 1440 | 0.42860 | 0.36417 | 0.40245 | 250 | 2000 | 0.25 | 2.09 |
+| ginkgo_acsins | LightGBM | capped | Spearman | 1440 | 0.58120 | 0.56291 | 0.58166 | 2000 | 2000 | 0.19 | 2.19 |
+| ginkgo_acsins | LightGBM | uncapped | Spearman | 1440 | 0.58120 | 0.58120 | 0.58120 | 2000 | 2000 | 0.19 | 1.44 |
+| ginkgo_acsins | GP | capped | Spearman | 1908 | 0.57736 | 0.53766 | 0.57929 | 50 | 250 | 0.39 | 3.19 |
+| ginkgo_acsins | GP | uncapped | Spearman | 1902 | 0.57736 | 0.54041 | 0.58493 | 50 | 250 | 0.39 | 2.98 |
+| ginkgo_colloidal | DNN | capped | Spearman | 1296 | 0.41957 | 0.38085 | 0.45545 | 2000 | 500 | 0.24 | 2.89 |
+| ginkgo_colloidal | DNN | uncapped | Spearman | 1304 | 0.41957 | 0.35140 | 0.43862 | 2000 | 1000 | 0.24 | 2.70 |
+| ginkgo_colloidal | SVM | capped | Spearman | 1608 | 0.41404 | 0.41253 | 0.41864 | 1000 | 2000 | 0.12 | 1.79 |
+| ginkgo_colloidal | SVM | uncapped | Spearman | 1648 | 0.41404 | 0.41482 | 0.41846 | 1000 | 2000 | 0.13 | 1.33 |
+| ginkgo_hic | GP | capped | Spearman | 1895 | 0.58545 | 0.59500 | 0.61236 | 1000 | 250 | 0.42 | 3.10 |
+| ginkgo_hic | GP | uncapped | Spearman | 1905 | 0.58545 | 0.59644 | 0.60442 | 1000 | 250 | 0.42 | 2.96 |
+| ginkgo_hic | DNN | capped | Spearman | 1440 | 0.57589 | 0.55716 | 0.58781 | 1000 | 1000 | 0.22 | 2.90 |
+| ginkgo_hic | DNN | uncapped | Spearman | 1440 | 0.57589 | 0.56976 | 0.58068 | 1000 | 1000 | 0.22 | 2.37 |
+| nt_H3K27me3 | DNN | capped | MCC | 29 | 0.55472 | 0.55314 | 0.55525 | 250 | 250 | 0.16 | 1.10 |
+| nt_H3K27me3 | DNN | uncapped | MCC | 144 | 0.56867 | 0.56409 | 0.56784 | 2000 | 1000 | 1.07 | 7.18 |
+| nt_H3K27me3 | LightGBM | capped | MCC | 48 | 0.55184 | 0.54828 | 0.55154 | 1000 | 2000 | 0.17 | 1.15 |
+| nt_H3K27me3 | LightGBM | uncapped | MCC | 144 | 0.55205 | 0.54800 | 0.55156 | 2000 | 500 | 0.48 | 2.23 |
+| nt_H3K4me3 | DNN | capped | MCC | 144 | 0.67227 | 0.67328 | 0.67328 | 1000 | 1000 | 0.60 | 4.20 |
+| nt_H3K4me3 | DNN | uncapped | MCC | 144 | 0.67227 | 0.66556 | 0.67109 | 1000 | 1000 | 0.60 | 5.14 |
+| nt_H3K4me3 | LightGBM | capped | MCC | 144 | 0.66920 | 0.67032 | 0.67032 | 2000 | 2000 | 0.29 | 1.63 |
+| nt_H3K4me3 | LightGBM | uncapped | MCC | 144 | 0.66920 | 0.67120 | 0.67120 | 2000 | 2000 | 0.29 | 1.86 |
+| nt_H3K9ac | DNN | capped | MCC | 144 | 0.52965 | 0.53171 | 0.53171 | 2000 | 2000 | 0.68 | 5.15 |
+| nt_H3K9ac | DNN | uncapped | MCC | 144 | 0.52965 | 0.52713 | 0.53626 | 2000 | 2000 | 0.68 | 5.50 |
+| nt_H3K9ac | LightGBM | capped | MCC | 144 | 0.51804 | 0.51895 | 0.52063 | 2000 | 1000 | 0.24 | 2.02 |
+| nt_H3K9ac | LightGBM | uncapped | MCC | 144 | 0.51804 | 0.51561 | 0.52006 | 2000 | 2000 | 0.24 | 1.85 |
+| nt_H3K9me3 | DNN | capped | MCC | 144 | 0.36798 | 0.35217 | 0.36782 | 1000 | 1000 | 0.83 | 6.81 |
+| nt_H3K9me3 | DNN | uncapped | MCC | 144 | 0.36798 | 0.36152 | 0.37096 | 1000 | 1000 | 0.83 | 6.25 |
+| nt_H3K9me3 | LightGBM | capped | MCC | 144 | 0.34432 | 0.34163 | 0.34480 | 1000 | 1000 | 0.28 | 3.07 |
+| nt_H3K9me3 | LightGBM | uncapped | MCC | 144 | 0.34432 | 0.33891 | 0.34912 | 1000 | 500 | 0.28 | 2.09 |
+| nt_promoter_tata | LightGBM | capped | MCC | 144 | 0.71729 | 0.71010 | 0.71845 | 2000 | 500 | 0.12 | 1.08 |
+| nt_promoter_tata | LightGBM | uncapped | MCC | 144 | 0.71729 | 0.71178 | 0.71557 | 2000 | 1000 | 0.12 | 1.06 |
+| nt_promoter_tata | DNN | capped | MCC | 144 | 0.69954 | 0.69131 | 0.70001 | 1000 | 1000 | 0.17 | 1.53 |
+| nt_promoter_tata | DNN | uncapped | MCC | 144 | 0.69954 | 0.69847 | 0.69847 | 1000 | 1000 | 0.17 | 1.50 |
+| gb_human_enhancers_cohn | DNN | capped | MCC | 144 | 0.51474 | 0.50647 | 0.51221 | 1000 | 1000 | 0.87 | 5.94 |
+| gb_human_enhancers_cohn | DNN | uncapped | MCC | 136 | 0.51474 | 0.50692 | 0.51236 | 1000 | 500 | 0.83 | 5.56 |
+| gb_human_enhancers_cohn | LightGBM | capped | MCC | 144 | 0.50123 | 0.49907 | 0.50174 | 500 | 1000 | 0.31 | 2.27 |
+| gb_human_enhancers_cohn | LightGBM | uncapped | MCC | 144 | 0.50123 | 0.49732 | 0.50091 | 500 | 2000 | 0.31 | 1.94 |
+| buchwald_hartwig | RF | capped | RMSE | 288 | 13.72054 | 13.75993 | 13.65616 | 500 | 1000 | 0.24 | 3.67 |
+| buchwald_hartwig | RF | uncapped | RMSE | 1424 | 13.58883 | 13.63041 | 13.63041 | 500 | 500 | 4.68 | 12.75 |
+| buchwald_hartwig | LightGBM | capped | RMSE | 253 | 14.20298 | 14.40981 | 14.40981 | 250 | 250 | 0.18 | 2.24 |
+| buchwald_hartwig | LightGBM | uncapped | RMSE | 1408 | 14.05731 | 14.38528 | 14.28271 | 250 | 250 | 4.44 | 14.14 |
+
+Source files are the task databases in `/Volumes/seagate/slim_precompute`.
+The comparison uses the general search with a predictive objective, five folds, seed 42, the registered models and the eight Papers budgets.
+Each match requires the same label and group hashes, fold settings, view names and dimensions, metric, prediction type, model, evaluator, budget and feature selection settings.
+Only recorded scores with five fold scores, no recorded imputation and one result per condition entered the comparison.
+The comparison uses all matched configurations before the October cuts. Coverage differs between methods.
+The saved view names and dimensions alone cannot verify identical feature values across runs.
+
+</details>
+
+### What the independent controls show
+
+The [framework comparison](tests/experiments/framework/f24_augmentation_admission.py) used three folds, 250 features, LightGBM and random forest.
+Each line counts completed comparisons with both controls available.
+The last count requires zero features from either decoy donor and a better mean score than both the original hybrid and the matched random features.
+
+| Prediction task | Method | Matched comparisons | No decoy features | No decoy features and better than both controls |
+|---|---|---:|---:|---:|
+| Caco-2 | Capped | 463 | 148 | 46 |
+| Caco-2 | Uncapped | 447 | 142 | 44 |
+| Buchwald–Hartwig | Capped | 312 | 67 | 0 |
+| Buchwald–Hartwig | Uncapped | 326 | 76 | 0 |
+| Koenig expression | Capped | 265 | 142 | 36 |
+| Koenig expression | Uncapped | 266 | 145 | 39 |
+
+These counts come from the saved hybrid comparisons in `tests/experiments/results/framework/f24_augmentation_admission_*` for the three named tasks.
+The measurements share samples and folds. The counts are descriptive and cannot establish a universal method.
+
+### Consequences for the ledger
+
+The current [validation](tests/experiments/papers/pruned_winners.py) expects a main search without augmentation.
+A separate comparison on the chosen hybrid leaves the main search and dependent results unchanged.
+Allowing augmented hybrids to win the main search requires the additional scores on each affected fold.
+Existing unaugmented scores can remain as controls. A change of winner requires checking downstream uses of the winner, its budget and the reduced search settings.
+Changing the global setting in an active run would also conflict with the [pretraining requirements](tests/experiments/papers/ledger.py).
+Verified single views are independent of the choice of augmentation.
+
+The [Paper 2 comparison](PAPER_2_OUTLINE.md#L167) adds features to a single view and a hybrid.
+That comparison alone cannot measure the effect of letting augmented hybrids win the main search.
+For a comparison of search methods, the original and augmented searches would need the same outer training samples and the same held-out samples.
+Each search would choose its own winner using training samples only. No choice between the two search methods has been recorded.

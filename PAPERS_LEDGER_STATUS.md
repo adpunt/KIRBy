@@ -8,6 +8,21 @@ Keep the November run, settings, claims, pointer and caches unchanged.
 The new run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`.
 Use `--run "$NEW_RUN"` for this run because `CURRENT_PAPERS` still points to the November run.
 
+### Which decisions could require more searches?
+
+1. **Both papers.** [Question 22](PAPERS_LEDGER_QUESTIONS.md#22-can-augmentation-change-which-hybrid-wins) asks whether augmented hybrids can win the main search.
+   The current searches exclude augmentation. The [77 earlier comparisons](AUGMENTATION.md#12-should-augmentation-change-the-main-searches) do not measure the effect on held-out samples.
+   Preserve the original searches. A change in the candidates requires additional scores before selecting budgets for the unpruned comparison and passing winners to either paper.
+2. **Each completed pruned fold.** The unpruned comparison checks the winning budget for each model, including exact ties.
+   The isolated hERG Ki result verified the pruned search. The unpruned comparison still needs verification.
+3. **Paper 2.** [Question 16](PAPERS_LEDGER_QUESTIONS.md#where-augmentation-fits) concerns a separate experiment on one view and a hybrid.
+   [Question 7](PAPERS_LEDGER_QUESTIONS.md#7-paper-2-comparison-for-molecules-with-identical-feature-values) concerns three molecular datasets.
+   Neither experiment must change the main searches.
+4. **Paper 3.** Review the first noise results for QM9 HLG, LogD, Caco-2 and hERG Ki before deciding the rest of the noise grid.
+   The cliff comparisons have separate settings. Check the [Paper 3 preview](tests/experiments/papers/paper_start.py) for the first reason each comparison is waiting.
+5. **Pretraining and new datasets.** Search comparisons and training on the two molecule lists have separate requirements.
+   New prediction tasks need a model sweep and review before joining the main searches.
+
 ### ARC on 24 December
 
 #### Latest production counts reported at `13e0e10a`
@@ -1746,10 +1761,11 @@ Use absolute paths from the login prompt and direct file checks with time limits
 ## Questions waiting for Adelaide
 
 Adelaide answered [questions 1 to 6](PAPERS_LEDGER_QUESTIONS.md).
-The remaining questions below leave the 39 main vector searches unchanged.
+Question 22 could change the choice of hybrid in the main searches. Questions 7 to 21 concern separate comparisons or future prediction tasks.
 
 | Choice | Evidence | Work waiting |
 |---|---|---|
+| 22. Augmentation during selection | [Earlier comparisons](AUGMENTATION.md#12-should-augmentation-change-the-main-searches). Adding features to the original winner improved 15 of 77 scores. Selecting again improved 50. | Choice of winner for both papers |
 | 7. Features from two other views | [Does telling more molecules apart lower held-out RMSE?](PAPERS_LEDGER_QUESTIONS.md#7-paper-2-comparison-for-molecules-with-identical-feature-values) The earlier hybrids could drop original features. Keeping them all has no measured RMSE yet. | Only the separate comparison on LogD, Caco-2 and hERG Ki |
 | 8. Classifier activity values | [Pair labels](#classifier-checks-on-21-december) differ across the three conversions. The inclusive gap is unchanged. | Separate classifier sweep |
 | 9. SVM limit for the separate classifier sweep | The 10,000-example limit blocks 6,093 fits. Running the same SVM above the limit would leave 0 blocked by the registry. Runtime is unmeasured. | The classifier sweep only |

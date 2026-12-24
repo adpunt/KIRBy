@@ -273,6 +273,9 @@ These concern separate comparisons. No choice of added features was recorded.
 In the [earlier hERG Ki comparison](thesis.tex#L2704), 105 molecules shared feature vectors with the graph kernel alone.
 With ECFP4 and PDV, 56 still shared vectors. With ECFP4 and MHG-GNN, none did.
 Mean held-out SVM RMSE over 5 folds was 0.611, 0.575 and 0.571 pKi respectively.
+For the DNN the corresponding errors were 0.624, 0.580 and 0.581 pKi.
+The DNN gave almost the same error with 56 molecules still sharing vectors as with none sharing vectors.
+The earlier hybrids retained between 72 and 252 of the original 276 graph-kernel features.
 The earlier hybrid could drop original features. Those scores cannot answer the question with every original feature kept.
 
 The 2 possibilities below refer only to that last comparison.
@@ -314,6 +317,19 @@ The full graph kernel alone gave 0.641 pKi. This check did not test adding MACCS
 The [current augmentation code](tests/experiments/complexity/c21_single_rep_augmentation.py) uses fixed hybrid settings and skips the augmented hybrid when the general search excludes augmentation.
 The [ledger check](tests/experiments/papers/paper2.py) requires the augmented hybrid.
 Question 16 remains open. No comparison with the winning hybrid from the current searches has been verified.
+
+### 22. Can augmentation change which hybrid wins?
+
+[Earlier search results](AUGMENTATION.md#12-should-augmentation-change-the-main-searches) cover 77 comparisons on 24 of the 39 current prediction tasks.
+The counts refer to earlier search scores. The difference in held-out scores is unmeasured.
+
+| Where augmentation enters | Earlier comparisons improving on the unaugmented winner | Effect on the December run |
+|---|---:|---|
+| After choosing the hybrid | 15 of 77 | A separate experiment can use the current winners. |
+| While choosing the hybrid | 50 of 77 | Each affected fold needs augmented candidates evaluated separately. The existing searches supply unaugmented results. |
+
+Question 22 affects the choice of hybrid for both papers. Question 16 concerns adding features to an existing hybrid and a strong single view in Paper 2.
+Question 7 concerns whether two specific views distinguish molecules with identical feature values.
 
 ## MoleculeACE pair classifier
 
@@ -363,3 +379,8 @@ The earlier limits remain historical values.
 The [census](tests/experiments/opig_shared_vectors_census.py) counts samples with identical feature values on up to 31 prediction tasks.
 Check the saved files against the current inputs and the outline before asking for the list of remaining tasks.
 This count is separate from the comparison in question 7.
+
+The earlier AbAgym EGFR file records 432 of 659 antibodies with identical amino acid composition to at least one other antibody.
+The sequences were distinct. The first SVM and DNN hybrids had zero identical vectors on all five folds.
+The count measures exact matches. How well a model distinguishes similar antibodies with different vectors is a separate question.
+The source is `opig/shared_vectors_census/opig_shared_vectors_census.partial.jsonl` in the 10 October results.
