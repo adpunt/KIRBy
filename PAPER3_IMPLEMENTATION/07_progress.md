@@ -12,7 +12,9 @@ brief, not only written.
 In progress. [Tonight’s shared list](../PAPERS_TONIGHT.md) records the outstanding steps for all chats.
 Adelaide chose both capped and uncapped alongside no augmentation in the main pruned search.
 The main search settings on ARC still need updating after the isolated check. The two papers share the results.
-The 18:13:51 ARC report confirmed 11 main searches running, 37 of 55 pretraining comparisons recorded complete and 31 completed builds. Seven earlier jobs reached their time limit on the first attempt. The [recovery check](../tests/experiments/papers/timeout_progress.py) counts saved scores and verifies the sequence predictions needed for FLAb. A saved score does not certify the whole search.
+At 20:05:55 ARC confirmed eight main searches running, 37 of 55 pretraining comparisons recorded complete and 31 completed builds. Nine jobs reached their time limit. The [recovery check](../tests/experiments/papers/timeout_progress.py) counts saved scores and verifies the sequence predictions needed for FLAb. A saved score does not certify the whole search.
+
+MoleculeACE now waits for the 30 private source files. The production comparison uses the files from the separate five-fold check. It reads no scores from that check and needs no download. On synthetic data, changed files stopped reuse. A missing file held only this comparison. Production still needs ARC verification.
 
 The independent S01 and MoleculeACE checks can start before the main searches finish. The [ARC command](../tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc) checks both and keeps their output separate. The local checks of capped and uncapped scoring passed. ARC checks are outstanding. The waiting job estimate and slow warning now use completed folds of the same method.
 
@@ -382,7 +384,7 @@ Recovery now skips those metadata files. It still checks every batch of scores a
 
 ### 24 December 2026 · Main pruned search for both papers
 
-Adelaide wants augmentation to compete in the main pruned search. The choice of capped, uncapped or both is still open.
+Adelaide wants augmentation to compete in the main pruned search. On 24 December Adelaide chose both capped and uncapped.
 Keep the original folds and their attempts. Each extra condition searches all registered budgets on the same training samples.
 There are 155 folds with augmentation features and 40 without them. The search selects by the original metric after checking all required scores. Pretraining has separate searches.
 

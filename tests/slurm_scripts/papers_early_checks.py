@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shlex
 import sys
 import tempfile
 import time
@@ -46,6 +47,10 @@ def prepare(source, data=None):
             or settings.get('paper3_smoke') or settings.get('experiments_search') != 'pruned'):
         raise ValueError('Supply the December or later production run with pruned searches')
     key = [str(source), settings, str(data) if data else TASK]
+    if data:
+        # A change in even one target at the same path needs a separate check.
+        digests = moleculeace_check.source_hashes(data)
+        key.append(digests)
     token = hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:16]
     label = 'moleculeace' if data else TASK
     root = source.parent / f'check_early_{label}_{token}'
@@ -60,6 +65,8 @@ def prepare(source, data=None):
     saved = current.settings()
     if data:
         moleculeace_check.check_plan(current, saved)
+        if saved['moleculeace_check'] != digests:
+            raise ValueError('MoleculeACE inputs changed while preparing the check')
     elif (saved.get('worker_smoke') is not True or saved.get('paper3_smoke')
           or set(current.state['rows']) != {TASK}
           or {k for k, v in saved['open'].items() if v} != {'paper2', 'paper3'}
@@ -181,7 +188,10 @@ def run(source, data, limit, check=None, saved_work=False):
         try:
             root = prepare(source, data.resolve(strict=True))
             print(f'Isolated MoleculeACE check | {root}', flush=True)
-            ok &= run_one(root, BENCHMARK, limit)
+            finished = run_one(root, BENCHMARK, limit)
+            ok &= finished
+            if finished:
+                print(f'MOLECULEACE_CHECK={shlex.quote(str(root))}')
         except (OSError, ValueError, KeyError, TypeError) as exc:
             print(f'Check MoleculeACE | {exc}')
             ok = False

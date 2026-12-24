@@ -1119,6 +1119,12 @@ class PapersLedger(L_mod.Ledger):
                 issue = self._classification_issue(row['dataset'], standard)
                 if issue:
                     return f'waiting for {key} with {issue}'
+            if unit_key == 'opig_moleculeace_cliff_check' and not self._settings.get('paper3_smoke'):
+                from experiments.papers.moleculeace_check import private_files
+                try:
+                    private_files(self.root / 'comparisons' / 'moleculeace_benchmark')
+                except (OSError, ValueError) as exc:
+                    return str(exc)
             if unit_key == P.RECOVERY:
                 why = self.recovery_wait()
                 if why:
@@ -1994,6 +2000,9 @@ def main(argv=None):
         from experiments.papers import early_experiments
         p.add_argument('--only', nargs='+', choices=early_experiments.AVAILABLE[paper],
                        help='add just these experiments while the rest of this paper stays closed')
+        if paper == 'paper3':
+            p.add_argument('--moleculeace-check', type=Path,
+                           help='use the 30 inputs from a verified isolated MoleculeACE check')
     p = sub.add_parser('worker-smoke', help='copy settings to a separate run with all 5 folds')
     p.add_argument('--source', required=True)
     p.add_argument('--datasets', nargs='+', default=None)
@@ -2129,7 +2138,8 @@ def main(argv=None):
         from experiments.papers.paper_start import start
         paper = a.cmd.removesuffix('-start')
         try:
-            start(root, paper=paper, apply=a.apply, only=a.only)
+            start(root, paper=paper, apply=a.apply, only=a.only,
+                  moleculeace=getattr(a, 'moleculeace_check', None))
         except (OSError, ValueError, TypeError, KeyError, TimeoutError) as exc:
             sys.exit(f'Cannot start Paper {paper[-1]}. {exc}')
         return

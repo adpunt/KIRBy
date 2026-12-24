@@ -227,7 +227,7 @@ def describe(current, proposed, paper='paper3'):
     print(f'Select pruned and open Paper {paper[-1]}. All other steps and experiment settings stay unchanged.')
 
 
-def start(root, *, apply=False, paper='paper3', only=None):
+def start(root, *, apply=False, paper='paper3', only=None, moleculeace=None):
     current = audit.Snapshot(root)
     path = current.root / ledger.SETTINGS_NAME
     if path.is_symlink() or path.stat().st_nlink != 1:
@@ -241,6 +241,13 @@ def start(root, *, apply=False, paper='paper3', only=None):
             current.state = future.state
             current._settings = future.settings(False)
     proposed = proposal(current, paper, only=only)
+    if moleculeace is not None:
+        from experiments.papers import moleculeace_check
+        if paper != 'paper3' or not only or moleculeace_check.UNIT not in only:
+            raise ValueError('Use --moleculeace-check with --only opig_moleculeace_cliff_check')
+        inputs = moleculeace_check.checked_inputs(current, moleculeace)
+        print('MoleculeACE | 30 files checked. Only the inputs will be copied if missing.')
+        print('The counts below describe the files currently in the production run, before any copy.')
     describe(current, proposed, paper)
     if not apply:
         print('Preview only. No changes or submissions.')
@@ -249,6 +256,9 @@ def start(root, *, apply=False, paper='paper3', only=None):
         if (path.is_symlink() or path.stat().st_nlink != 1 or path.read_bytes() != before
                 or proposal(current, paper, only=only) != proposed):
             raise ValueError('Plan or settings changed. Review the preview again.')
+        if moleculeace is not None:
+            moleculeace_check.copy_inputs(current, *inputs)
+            print('MoleculeACE | verified 30 private input files for production')
         if json.loads(before) == proposed:
             print(f'Paper {paper[-1]} already open with pruned searches.' if not only
                   else 'The selected experiments were already open. No changes.')

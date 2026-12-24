@@ -116,3 +116,10 @@ def test_other_runs_keep_their_original_partial_format(run, monkeypatch, unset):
     assert '_moleculeace_input' not in json.loads(run.output.read_text())['per_target'][0]
     assert check.main() == 0
     assert run.called == run.files[:1]
+
+
+def test_missing_papers_folder_never_uses_installed_files(run, monkeypatch):
+    monkeypatch.setattr(sys, 'argv', ['check', '--no-fetch', '--data-dir', str(run.output.parent / 'missing'),
+                                      '--output', str(run.output)])
+    assert check.main() == 2
+    assert not run.called and not run.output.exists()

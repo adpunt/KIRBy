@@ -141,7 +141,9 @@ def test_open_individual_experiments_while_older_jobs_finish(december, capsys):
         assert run.runnable_units(row, run.stage_of(row, 'paper2')) == ['c01']
         assert run.runnable_units(row, run.stage_of(row, 'paper3')) == ['s01']
         comparison = run.row('opig:opig_moleculeace_cliff_check')
-        assert run.runnable_units(comparison, run.stage_of(comparison, 'paper3')) == [comparison['dataset']]
+        step = run.stage_of(comparison, 'paper3')
+        assert not run.runnable_units(comparison, step)
+        assert '30 checked MoleculeACE files' in run.unit_hold_reason(comparison, step, comparison['dataset'])
     with pytest.raises(ValueError, match='outside'):
         worker.prepared_command(ds, row, 'paper2', 'c04', run.root)
     ledger.main(args[:-1] + ['c04', '--apply'])
@@ -202,7 +204,7 @@ def test_tonight_keeps_the_december_run_and_isolated_check_separate(december, mo
     assert 'Check arc 7 | herg_ki search_pruned search_f1 | TIMEOUT' in report
     assert 'Isolated check | prediction tasks 1 | 10 more' in report
     assert 'Production | prediction tasks 31 | 310 more' in report and token in report
-    assert 'c01 1 | c04 1 | s01 1 | opig_moleculeace_cliff_check 1' in report
+    assert 'c01 1 | c04 1 | s01 1 | opig_moleculeace_cliff_check 0' in report
     assert 'waiting ARC jobs 1' in report
     assert before == [p.read_bytes() for p in sources]
     assert not (run.root / 'cache_pruned_capped').exists()

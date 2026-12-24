@@ -7,6 +7,7 @@ The [December run](PAPERS_LEDGER_STATUS.md#arc-on-24-december) and the isolated 
 
 | Calculation | Failure reproduced | Change and evidence | Still to check on ARC |
 |---|---|---|---|
+| MoleculeACE in Paper 3 | The ledger offered the comparison with no private CSV files. The script could attempt a download. | On 30 synthetic targets, the production run copied inputs alone, rejected changed data and kept other experiments available. Two checks passed in 7.66 s, four in 8.21 s. Four checks of resume, copying and the preview passed in 12.66 s. | Verify the separate comparison, then check the production copy and result. |
 | Augmentation in Paper 2 | With no augmentation in the main searches, the separate experiment could skip the augmented hybrid. | `939b3677` takes the Paper 2 choices separately. It checks the original hybrid on each fold and counts both kinds of decoy. | Scores on held-out samples after the comparison settings are chosen. |
 | Individual views and PCA | The searches learn features on each training split. The comparison expected one set of features across the five folds. This affects 10 molecular, 6 antibody and 2 reaction prediction tasks. | `953b3440` uses the features from each training split. A category unique to the first test fold gave 2 features in that fold and 3 in each other fold. Renaming the category repeated only the four affected folds. | Compare the saved features and scores with the first production pruned results for each affected domain. |
 

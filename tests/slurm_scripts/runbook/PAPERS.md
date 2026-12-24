@@ -652,8 +652,19 @@ cd /data/stat-ecr/scat9264/KIRBy
 export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
 L=tests/experiments/papers/ledger.py
 python3 -Bu "$L" --run "$NEW_RUN" paper2-start --only c01 c04
-python3 -Bu "$L" --run "$NEW_RUN" paper3-start --only s01 opig_moleculeace_cliff_check
+python3 -Bu "$L" --run "$NEW_RUN" paper3-start --only s01
 ```
+
+The independent MoleculeACE comparison needs the 30 CSV files from the separate five-fold check. After that check reports FINISHED, paste its printed `MOLECULEACE_CHECK=...` line in the production shell. Preview this comparison separately. A missing file here leaves S01 available.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy
+export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
+python3 -Bu tests/experiments/papers/ledger.py --run "$NEW_RUN" paper3-start \
+  --only opig_moleculeace_cliff_check --moleculeace-check "${MOLECULEACE_CHECK:?Use the path printed after FINISHED}"
+```
+
+Look for `30 files checked`. The count of eligible calculations can still be zero before copying. Adding `--apply` verifies the isolated result again and copies just the 30 inputs. Existing files must match. The production run computes its own results. No download is needed.
 
 Check names and counts. Adding `--apply` to the reviewed command opens those calculations for general jobs on the updated code. Later uses of `--only` add to that list. Both full paper switches stay closed. Jobs already running older code still see closed papers. Opening an entire paper later removes its separate list. First check that no job using the old choice of winner can start that paper and that each planned output is ready to check.
 

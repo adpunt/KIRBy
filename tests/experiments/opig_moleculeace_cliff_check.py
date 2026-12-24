@@ -408,11 +408,14 @@ def main():
             paths = sorted(os.path.join(args.data_dir, f)
                            for f in os.listdir(args.data_dir)
                            if f.endswith('.csv') and f != 'datasets.csv')
-        if not paths:
+        if not paths and not papers:
             paths = installed_package_files()
         if names:
             keep = set(names)
             paths = [p for p in paths if os.path.basename(p) in keep]
+        if not paths and papers:
+            print(f'Missing private MoleculeACE files in {args.data_dir}', file=sys.stderr)
+            return 2
         if not paths:
             print(f'no CSVs in {args.data_dir} and MoleculeACE is not '
                   f'importable. Drop --no-fetch to download them.')

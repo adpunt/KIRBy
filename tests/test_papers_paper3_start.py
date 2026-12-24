@@ -129,7 +129,7 @@ def test_december_preview_uses_the_current_plan_and_skips_closed_searches(produc
     assert 'extend --all' not in out
     assert '1 marked running, check Slurm' in out
     assert 'paper3 | 1040 planned' in out and 'paper3_noise_rest | 800 planned' in out
-    assert 'opig:opig_moleculeace_cliff_check | 1 eligible' in out
+    assert 'opig:opig_moleculeace_cliff_check | 1 eligible' not in out
     assert 'logd |' not in out
     assert before == (path.read_bytes(), run.path.read_bytes())
     ledger.main(['--run', str(run.root), 'paper3-start', '--apply'])

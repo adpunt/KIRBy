@@ -1,5 +1,8 @@
 """Prepare the independent MoleculeACE comparison for the regular Papers worker."""
 import argparse
+import json
+import os
+from tempfile import TemporaryDirectory
 from pathlib import Path
 import shutil
 import sys
@@ -29,10 +32,90 @@ def check_plan(current, settings):
             or len(row['stages']) != 1 or not step or step.get('after') or set(step['units']) != {UNIT}):
         raise ValueError('Unexpected work in the MoleculeACE check')
     directory = current.root / 'comparisons' / 'moleculeace_benchmark'
-    files = benchmark.sources(directory)
-    if (directory.is_symlink() or directory.parent.is_symlink() or any(f.is_symlink() for f in files)
-            or settings['moleculeace_check'] != {f.name: pair_checkpoints._file(f) for f in files}):
-        raise ValueError('Private MoleculeACE files differ from the verified inputs')
+    expected = settings['moleculeace_check']
+    if not isinstance(expected, dict):
+        raise ValueError('Missing record of the verified MoleculeACE inputs')
+    verify_private(directory, expected)
+
+
+def source_hashes(directory):
+    return {p.name: pair_checkpoints._file(p) for p in benchmark.sources(directory)}
+
+
+def private_files(directory):
+    """Check the names without reading molecular data during job allocation."""
+    if directory.parent.is_symlink() or directory.is_symlink() or not directory.is_dir():
+        raise ValueError('Waiting for the 30 checked MoleculeACE files. Use paper3-start --moleculeace-check.')
+    paths = benchmark.sources(directory)
+    if {p for p in directory.glob('*.csv') if p.name != 'datasets.csv'} != set(paths):
+        raise ValueError(f'Unexpected CSV files in {directory}')
+    for path in paths:
+        if path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1 or not path.stat().st_size:
+            raise ValueError(f'Expected a private MoleculeACE file at {path}')
+    return paths
+
+
+def verify_private(directory, expected=None):
+    files = private_files(directory)
+    marker = directory / '_checked_sources.json'
+    if marker.is_symlink():
+        raise ValueError(f'Linked MoleculeACE input record at {marker}')
+    if marker.exists():
+        record = json.loads(marker.read_text())
+        if not isinstance(record, dict) or (expected is not None and expected != record):
+            raise ValueError(f'Different MoleculeACE input record at {marker}')
+        expected = record
+    if expected is not None and {p.name: pair_checkpoints._file(p) for p in files} != expected:
+        raise ValueError(f'MoleculeACE files differ from the checked inputs in {directory}')
+    return files
+
+
+def checked_inputs(current, check):
+    """Only the thirty input files can pass from an isolated check to production."""
+    check = Path(check)
+    if check.is_symlink() or check.resolve().is_relative_to(current.root.resolve()):
+        raise ValueError('Use the separate MoleculeACE check outside the production run')
+    from slurm_scripts.see_every_kind import papers_ledger, paper_status
+
+    isolated = papers_ledger(check)
+    settings = isolated.settings()
+    check_plan(isolated, settings)
+    status, detail = paper_status(isolated, NAME, 'paper3', UNIT)
+    if status != 'FINISHED':
+        raise ValueError(f'Finish the five-fold MoleculeACE check first. {status} {detail}')
+    origin = isolated.root / 'comparisons' / 'moleculeace_benchmark'
+    expected = settings['moleculeace_check']
+    destination = current.root / 'comparisons' / 'moleculeace_benchmark'
+    if destination.parent.is_symlink() or destination.is_symlink():
+        raise ValueError('Expected private production folders for MoleculeACE')
+    if destination.exists():
+        verify_private(destination, expected)
+    return origin, expected
+
+
+def copy_inputs(current, origin, expected):
+    """Publish verified CSVs together. Never copy a score or replace existing inputs."""
+    row = current.row(NAME)
+    step = current.stage_of(row, 'paper3')
+    directory = current.root / 'comparisons' / 'moleculeace_benchmark'
+    if directory.parent.is_symlink() or directory.is_symlink():
+        raise ValueError('Expected private production folders for MoleculeACE')
+    if directory.exists():
+        verify_private(directory, expected)
+        return
+    if row.get('claim') or step['units'][UNIT]['status'] != 'pending' or step['units'][UNIT]['attempts']:
+        raise ValueError('Check earlier MoleculeACE work before adding inputs')
+    directory.parent.mkdir(exist_ok=True)
+    with TemporaryDirectory(dir=directory.parent, prefix='.moleculeace_') as tmp:
+        pending = Path(tmp) / directory.name
+        pending.mkdir()
+        for path in private_files(origin):
+            shutil.copyfile(path, pending / path.name)
+        (pending / '_checked_sources.json').write_text(json.dumps(expected, sort_keys=True))
+        verify_private(pending, expected)
+        if directory.exists() or directory.is_symlink():
+            raise ValueError('Production MoleculeACE files changed during the copy')
+        os.rename(pending, directory)
 
 
 def prepare(source, root, data):

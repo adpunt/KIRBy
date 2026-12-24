@@ -345,7 +345,13 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
                         '--output', str(out / (unit_key + '.json'))]
                 if unit_key == 'opig_moleculeace_cliff_check':
                     env['KIRBY_CACHE_DIR'] = str(out)
-                    argv += ['--data-dir', str(out / 'moleculeace_benchmark')]
+                    directory = out / 'moleculeace_benchmark'
+                    if not st.get('paper3_smoke'):
+                        from experiments.papers.moleculeace_check import verify_private
+                        if not verify_only:
+                            verify_private(directory, st.get('moleculeace_check'))
+                        argv.append('--no-fetch')
+                    argv += ['--data-dir', str(directory)]
             return argv, env, out
         if unit_key == 's09':
             out = run_root / 'similarity'

@@ -114,6 +114,13 @@ def _first(current, jobs, retries, waiting):
     print('First experiments after ARC checks | ' +
           ' | '.join(f'{key} {counts[key]}' for keys in early_experiments.AVAILABLE.values()
                      for key in keys))
+    from experiments.papers import moleculeace_check
+    if moleculeace_check.NAME in current.state['rows'] and not counts[moleculeace_check.UNIT]:
+        directory = current.root / 'comparisons' / 'moleculeace_benchmark'
+        try:
+            moleculeace_check.private_files(directory)
+        except (ValueError, OSError) as exc:
+            print(f'MoleculeACE | {exc}')
     _coverage(current, eligible, waiting, 'Including those experiments')
 
 

@@ -77,3 +77,92 @@ def test_no_claimable_check_on_bad_inputs_or_overlapping_paths(source, problem):
     with pytest.raises(ValueError):
         check.prepare(root, dest, data)
     assert not dest.exists()
+
+
+def test_resume_only_on_same_targets(source):
+    import json
+    from slurm_scripts import papers_early_checks
+
+    root, _, shared = source
+    path = root / ledger.SETTINGS_NAME
+    settings = json.loads(path.read_text())
+    settings['experiments_search'] = 'pruned'
+    path.write_text(json.dumps(settings))
+    first = papers_early_checks.prepare(root, shared)
+    assert papers_early_checks.prepare(root, shared) == first
+    file = check.benchmark.sources(shared)[0]
+    original = file.read_bytes()
+    file.write_bytes(original.replace(b'1.0', b'2.0', 1))
+    second = papers_early_checks.prepare(root, shared)
+    assert first != second
+    assert (first / 'comparisons' / 'moleculeace_benchmark' / file.name).read_bytes() == original
+    assert (second / 'comparisons' / 'moleculeace_benchmark' / file.name).read_bytes() == file.read_bytes()
+
+
+def test_checked_inputs_only_no_results_or_network(source):
+    import json
+    from experiments.noise import cliff_rules as cr
+
+    root, isolated, shared = source
+    current = ledger.PapersLedger(root)
+    current.load()
+    settings = current.settings()
+    settings['open']['search_pruned'] = True
+    settings['experiments_search'] = 'pruned'
+    path = root / ledger.SETTINGS_NAME
+    path.write_text(json.dumps(settings))
+    first = check.prepare(*source)
+    original = path.read_bytes(), current.path.read_bytes()
+    production = root / 'comparisons' / 'moleculeace_benchmark'
+    args = ['--run', str(root), 'paper3-start', '--only', check.UNIT, '--moleculeace-check', str(isolated)]
+    with pytest.raises(SystemExit, match='Finish the five-fold'):
+        ledger.main(args + ['--apply'])
+    assert not production.exists() and (path.read_bytes(), current.path.read_bytes()) == original
+
+    inputs = first.settings()['moleculeace_check']
+    targets = []
+    for filename, digest in inputs.items():
+        target = Path(filename).stem
+        n = len((shared / filename).read_text().splitlines()) - 1
+        folds = []
+        for i in range(5):
+            count = n - len(range(i, n, 5))
+            scores = [dict(fold=i, scope='per_fold', similarity=s, gap=g, similarity_used_labels=False,
+                           both=0, ours_only=1, theirs_only=0, neither=count-1, n_molecules=count,
+                           n_theirs=0, n_ours=1, n_cliff_molecules_ours=1)
+                      for s, need in cr.SIMILARITY_NEEDS.items() if need == 'smiles' for g in cr.GAP_CRITERIA]
+            folds.append(dict(fold=i, scope='per_fold', target=target, n_molecules=count,
+                              n_cliff_molecules_moleculeace=0, errors={}, rows=scores))
+        targets.append(dict(target=target, scope='per_fold', n_molecules=n, _moleculeace_input=digest,
+                            per_fold=folds, rows=[r for f in folds for r in f['rows']]))
+    result = plan.result_file(isolated, 'paper3', check.NAME, check.UNIT)
+    result.write_text(json.dumps(dict(n_targets=30, scope='per_fold', gap_comparison='>=',
+                                      named_only=False, per_target=targets,
+                                      pooled=[dict(r, n_targets=30) for r in targets[0]['rows']])))
+    with first.locked():
+        first.finish_unit(check.NAME, 'paper3', check.UNIT, 'ok', rc=0)
+    ledger.main(args)
+    assert not production.exists() and (path.read_bytes(), current.path.read_bytes()) == original
+    ledger.main(args + ['--apply'])
+    ledger.main(args + ['--apply'])
+    assert current.path.read_bytes() == original[1]
+    assert not plan.result_file(root, 'paper3', check.NAME, check.UNIT).exists()
+    current.load()
+    row = current.row(check.NAME)
+    step = current.stage_of(row, 'paper3')
+    assert current.runnable_units(row, step) == [check.UNIT]
+    argv, _, _ = worker.command_for(check.NAME, row, 'paper3', check.UNIT, root)
+    assert '--no-fetch' in argv and str(production) in argv
+    copied = check.verify_private(production, inputs)
+    assert all(not p.samefile(shared / p.name) for p in copied)
+    saved = copied[0].read_bytes()
+    copied[0].write_bytes(saved.replace(b'1.0', b'2.0', 1))
+    with pytest.raises((ValueError, SystemExit), match='differ'):
+        ledger.main(args + ['--apply'])
+    with pytest.raises(ValueError, match='differ'):
+        worker.command_for(check.NAME, row, 'paper3', check.UNIT, root)
+    assert copied[0].read_bytes() != saved
+    copied[0].rename(production / 'missing')
+    assert not current.runnable_units(row, step)
+    copied[0].symlink_to(shared / copied[0].name)
+    assert not current.runnable_units(row, step)

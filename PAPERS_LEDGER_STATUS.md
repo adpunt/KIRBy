@@ -2,7 +2,7 @@
 
 [Tonight’s shared list](PAPERS_TONIGHT.md) · [Questions and evidence](PAPERS_LEDGER_BLOCKERS.md) · [Numbered questions and decisions](PAPERS_LEDGER_QUESTIONS.md) · [Local checks](PAPERS_LEDGER_CHECKS.md)
 
-**ARC at 18:13:51 UK time on 24 December** · Slurm confirmed 11 main searches, 10 pretraining comparisons and one view build active. Seven more calculations had hit their first time limit. Factor Xa fold 1 for pretraining had 75 of 180 LightGBM scores saved. Read the [job numbers and saved work](PAPERS_TONIGHT.md#arc-progress) before counting retries. The 150 waiting jobs covered 145 ready calculations by count before augmentation. Their running times were unknown. No new jobs have been submitted from this chat.
+**ARC at 20:05:55 UK time on 24 December** · Eight main searches and ten pretraining comparisons were running. Nine jobs had timed out. Check two further Factor Xa jobs with Slurm. Factor Xa fold 1 for pretraining had 75 of 180 LightGBM scores saved. Read the [job numbers and saved work](PAPERS_TONIGHT.md#arc-progress) before counting retries. The 150 waiting jobs covered 145 ready calculations by count before augmentation. Their running times were unknown. No new jobs have been submitted from this chat.
 At `7cf3aa83` all 34 saved pretraining searches and the files and headers of all 31 view builds passed verification.
 ARC 14323472 reached its time limit on the first attempt at ChEMBL FXa fold 1 for pretraining. Fifteen other pretraining searches were active at that earlier check.
 The queue report now recognises the earlier plan when both the reduced comparisons and their switch are absent. No extension is required to read it.
@@ -72,7 +72,7 @@ Other tasks can still be running. The local check used synthetic scores. Verific
 
 #### Checks still needed for the December run
 
-The latest ARC report used `13e0e10a`. The local checks below used synthetic scores and temporary ledgers on Seagate.
+An earlier ARC report used `13e0e10a`. The local checks below used synthetic scores and temporary ledgers on Seagate.
 Each line separates a software check from the evidence still needed on ARC.
 
 | Calculation | Evidence on 24 December | Next check |
@@ -103,8 +103,8 @@ An older plan without reduced comparisons can still pass. A partly added set of 
 #### Paper 2 eligibility
 
 The [preview](tests/experiments/papers/paper_start.py) separates decisions from unfinished searches.
-A local copy of the December plan had 877 Paper 2 calculations pending. Of those, 526 needed no further Paper 2 settings.
-The other 351 needed a choice or an earlier experiment. The preview lists the first unmet requirement for each calculation.
+A local copy of the December plan had 877 Paper 2 calculations pending. After the decision on C08, 528 needed no further Paper 2 settings.
+The other 349 needed a choice or an earlier experiment. The preview lists the first unmet requirement for each calculation.
 The final count of eligible calculations also checks the saved searches. The ARC counts remain unverified.
 
 A local check with synthetic scores let hERG Ki start C02 after all five pruned folds finished.
