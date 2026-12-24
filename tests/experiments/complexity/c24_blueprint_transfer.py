@@ -347,12 +347,12 @@ def _best_entry_for_model(searches, model, lower_is_better, *, task_type):
         cands.append((cond, entry))
     if not cands:
         return None, None
-    # Same order get_fold_best_search uses: score first, then 'none' before an
-    # augmentation condition on a tie.
+    # Match get_fold_best_search. On a tie retain the full result before
+    # comparing augmentation methods.
     aug_pref = {'none': 0, 'uncapped': 1, 'capped': 2}
     cands.sort(key=lambda c: (c[1]['score_mean'] if lower_is_better
                               else -c[1]['score_mean'],
-                              aug_pref.get(c[0], 99)))
+                              not c[1].get('full_search'), aug_pref.get(c[0], 99)))
     # c24 transfers between folds of one prediction task. An earlier recipe
     # for a different task type cannot supply either side of the comparison.
     chosen = cands[0]

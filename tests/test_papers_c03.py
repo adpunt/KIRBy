@@ -86,6 +86,7 @@ def augmented_c02(task, data, settings):
                 win = int(budget) in (10, 25)
                 entry.update(score=.8 if win else .9, aug_condition=winner if win else 'none',
                              tied_conditions=[winner] if win else sorted(methods))
+            fold['best_by_model'][model]['aug_condition'] = winner
             hybrid = fold['standard_selection'][model]['hybrids'][0]
             hybrid.update(features_by_rep={k: 4 for k in names[:6]}, aug_condition=winner,
                           heldout_score=.2 + .01 * fold['fold'])

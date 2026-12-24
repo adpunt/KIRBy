@@ -56,7 +56,6 @@ def grid_record(ds, sizes, widths, index):
     record['pca'] = {int(k): value for k, value in record['pca'].items()}
     record['heatmap'] = {m: {int(k): v for k, v in group.items()}
                          for m, group in record['heatmap'].items()}
-    record['best_by_model'] = {m: dict(importance='lightgbm_gain') for m in record['heatmap']}
     record['baselines'] = {m: dict(ranked_reps=list(widths), ranked_scores=[1.] * len(widths))
                            for m in record['heatmap']}
     return record

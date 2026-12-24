@@ -67,10 +67,17 @@ def c02(ds, sizes=None, widths=None):
                 m: dict(base=[dict(item(1.0), slot=f'base{i}', rep=v, n_features=widths[v])
                               for i, v in enumerate(views[:2], 1)],
                         hybrids=[dict(item(.8), slot='hybrid1', budget=25, aug_condition='none',
+                                      allocation_method='performance_weighted', importance_method='lightgbm_gain',
+                                      internal_evaluator='match', rep_count=None, step_size=None,
                                       n_features_built=25)],
                         hybrids_skipped_identical_features=['same selected features'])
                 for m in models},
-            heatmap={m: {str(b): dict(score=.8) for b in budgets} for m in models},
+            best_by_model={m: dict(model=m, budget=25, score_mean=.8, n_features=min(25, sum(widths.values())),
+                                   allocation='performance_weighted', importance='lightgbm_gain',
+                                   internal_evaluator='match', rep_count=None, rep_subset='all', step_size=None)
+                           for m in models},
+            heatmap={m: {str(b): dict(score=.8, n_features=min(b, sum(widths.values()))) for b in budgets}
+                     for m in models},
             pca={str(b): {m: dict(heldout_score=.9, n_components=min(n - 1, b, sum(widths.values())))
                           for m in models} for b in budgets}))
     return dict(dataset=ds, models=models, models_dropped=[], metric_name=info.metric, **extra,

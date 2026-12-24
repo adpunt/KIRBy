@@ -247,9 +247,11 @@ def test_saved_comparison_requires_matching_c02_scores_and_input(tmp_path):
     for fold in source['per_fold']:
         for row in fold['configs']:
             row['score_mean'] = .6
-        for entries in fold['heatmap'].values():
+        for model, entries in fold['heatmap'].items():
             for entry in entries.values():
                 entry['score'] = .6
+            fold['standard_selection'][model]['hybrids'][0]['train_score'] = .6
+            fold['best_by_model'][model]['score_mean'] = .6
     for row in source['configs']:
         row.update(fold_scores=[.6] * 5, score_mean=.6, score_std=0.)
     path.write_text(json.dumps(source))

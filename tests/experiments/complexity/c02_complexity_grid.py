@@ -192,6 +192,18 @@ def _config_key(r):
             r.get('step_size'))
 
 
+def _selected_config(first, configs, lower):
+    """Report the hybrid actually chosen for testing, including exact ties."""
+    best = (min if lower else max)(c['score_mean'] for c in configs)
+    key = _config_key(first)
+    for c in configs:
+        if (c['score_mean'] == first['score_mean'] == best
+                and c.get('aug_condition', 'none') == first['aug_condition']
+                and tuple(c[field] for field in CONFIGURATION_FIELDS) == key):
+            return c
+    raise ValueError(f"Cannot match the selected {first['model']} hybrid to its best training score")
+
+
 def _run_fold(k, tr, va, *, reps, labels, groups, augs, dataset_name,
               n_outer, models, factories, budgets, general_names, metric_name,
               metric_fn, lower_is_better, task_type, X_concat, aug_tiers,
@@ -236,12 +248,16 @@ def _run_fold(k, tr, va, *, reps, labels, groups, augs, dataset_name,
     for m in models:
         mc = [c for c in configs if c['model'] == m
               and c['score_mean'] is not None and np.isfinite(c['score_mean'])]
+        selection = sel.get(m) or {}
+        chosen = None
+        if 'searches' in selection and selection['hybrids']:
+            chosen = _selected_config(selection['hybrids'][0], mc, lower_is_better)
         heatmap[m] = {}
         for b in budgets:
             bc = [c for c in mc if c['budget'] == b]
             if bc:
-                best = (min if lower_is_better else max)(
-                    bc, key=lambda c: c['score_mean'])
+                best = (chosen if chosen and chosen['budget'] == b
+                        else (min if lower_is_better else max)(bc, key=lambda c: c['score_mean']))
                 heatmap[m][b] = {'score': best['score_mean'],
                                  'n_features': best['n_features']}
                 if len(searches) > 1:
@@ -249,11 +265,8 @@ def _run_fold(k, tr, va, *, reps, labels, groups, augs, dataset_name,
                     heatmap[m][b]['tied_conditions'] = sorted({
                         c['aug_condition'] for c in bc if c['score_mean'] == best['score_mean']})
         r = search.best_by_model.get(m)
-        if len(searches) > 1 and mc:
-            best = (min if lower_is_better else max)(mc, key=lambda c: c['score_mean'])
-            best_by_model[m] = {k: best[k] for k in (
-                'model', 'allocation', 'importance', 'budget', 'internal_evaluator',
-                'rep_count', 'score_mean', 'score_std', 'n_features', 'aug_condition')}
+        if chosen:
+            best_by_model[m] = {k: v for k, v in chosen.items() if k != 'fold_scores'}
         elif r is not None:
             best_by_model[m] = {
                 'model': m, 'allocation': r['allocation_method'],

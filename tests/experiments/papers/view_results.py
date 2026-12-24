@@ -218,10 +218,12 @@ def _task_scores(item, dataset, n_val):
 
 
 def _training_scores(record, dataset, models, budgets):
-    from experiments.complexity.c02_complexity_grid import CONFIGURATION_FIELDS
+    from experiments.complexity.c02_complexity_grid import CONFIGURATION_FIELDS, _selected_config
     from kirby.registry import require
 
-    better = min if require(dataset).lower_is_better else max
+    lower = require(dataset).lower_is_better
+    better = min if lower else max
+    configs = {model: [] for model in models}
     expected = set(selected_features.conditions(dataset))
     best, by_method = {}, {}
     for result in record['configs']:
@@ -240,6 +242,7 @@ def _training_scores(record, dataset, models, budgets):
             method = result.get('aug_condition', 'none')
             if method not in expected:
                 raise ValueError(f'Unexpected c02 augmentation for {dataset}')
+            configs[pair[0]].append(result)
             best[pair] = better(best.get(pair, score), score)
             scores = by_method.setdefault(pair, {})
             scores[method] = better(scores.get(method, score), score)
@@ -253,6 +256,18 @@ def _training_scores(record, dataset, models, budgets):
             tied = sorted(m for m, score in scores.items() if score == best[model, budget])
             if summary.get('aug_condition') not in tied or summary.get('tied_conditions') != tied:
                 raise ValueError(f'Inconsistent c02 winning condition for {dataset} {model} {budget}')
+    for model in models:
+        first = record['standard_selection'][model]['hybrids'][0]
+        tested = dict(first, model=model, score_mean=paper2._score(first, 'train_score'))
+        winner = _selected_config(tested, configs[model], lower)
+        saved = record['best_by_model'][model]
+        table = record['heatmap'][model]
+        summary = table.get(first['budget']) or table[str(first['budget'])]
+        if (any(saved[k] != winner[k] for k in (*CONFIGURATION_FIELDS, 'score_mean', 'n_features'))
+                or saved.get('aug_condition', 'none') != first['aug_condition']
+                or summary.get('aug_condition', 'none') != first['aug_condition']
+                or summary['n_features'] != winner['n_features']):
+            raise ValueError(f'Inconsistent c02 winning hybrid for {dataset} {model} fold {record["fold"]}')
     return best
 
 

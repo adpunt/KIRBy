@@ -76,6 +76,8 @@ def test_c02_uses_all_conditions_and_preserves_each_fold_identity():
         for model in data['models']:
             for h in fold['heatmap'][model].values():
                 h.update(score=.6, aug_condition='capped', tied_conditions=list(aug.METHODS))
+            fold['heatmap'][model]['25']['aug_condition'] = 'uncapped'
+            fold['best_by_model'][model].update(aug_condition='uncapped', score_mean=.6)
             selected = fold['standard_selection'][model]['hybrids'][0]
             selected.update(aug_condition='uncapped', train_score=.6, n_features_built=26,
                             features_by_rep={first: 25, 'augmentation_info/maccs': 1},
@@ -84,6 +86,10 @@ def test_c02_uses_all_conditions_and_preserves_each_fold_identity():
     assert len(data['configs']) == 3 * len(data['models']) * len(data['budgets'])
     assert all(len(x['fold_scores']) == 5 for x in data['configs'])
     paper2.validate(data, 'logd', 'c02', settings())
+    fold['best_by_model'][model]['aug_condition'] = 'capped'
+    with pytest.raises(ValueError, match='winning hybrid'):
+        paper2.validate(data, 'logd', 'c02', settings())
+    fold['best_by_model'][model]['aug_condition'] = 'uncapped'
     selected['aug_condition'] = 'capped'
     with pytest.raises(ValueError):
         paper2.validate(data, 'logd', 'c02', settings())
@@ -142,3 +148,33 @@ def test_selected_feature_indices_and_width_matched_comparison_include_donors():
         item['augmentation_info']['maccs']['n_features'] = 0
         with pytest.raises(ValueError):
             permutation_results._hybrid(item, 'svm', general, widths, record['n_val'], 'logd')
+
+
+@pytest.mark.parametrize('lower', [True, False])
+def test_full_result_keeps_tie_across_budgets_and_methods(monkeypatch, lower):
+    from types import SimpleNamespace
+    from experiments.complexity.c24_blueprint_transfer import _best_entry_for_model
+
+    def entry(budget, full=False):
+        return dict(model='dnn', budget=budget, score_mean=.55, full_search=full,
+                    blueprint=SimpleNamespace(task_type='regression'))
+
+    def search(*entries):
+        return SimpleNamespace(lower_is_better=lower,
+                               best_by_model_budget={'dnn': {r['budget']: r for r in entries}},
+                               best_by_model={'dnn': entries[-1]})
+
+    small = entry(10)
+    large = entry(500, True)
+    searches = {'none': search(small), 'uncapped': search(entry(25), large)}
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', 'synthetic')
+    monkeypatch.setattr(_shared, 'fold_searches', lambda *a, **kw: searches)
+    picked, info = _shared.get_fold_best_search(
+        {}, [], [], train_idx=[], fold_i=0, n_outer_folds=5,
+        downstream_model='dnn', dataset_name='logd')
+    assert picked is searches['uncapped'] and info['best_config'] is large
+    assert _shared.get_best_for_downstream(picked, 'dnn', budget=25)['budget'] == 25
+    assert _best_entry_for_model(searches, 'dnn', lower, task_type='regression') == ('uncapped', large)
+    # An actual improvement still takes precedence over any tie handling.
+    small['score_mean'] = .4 if lower else .7
+    assert _best_entry_for_model(searches, 'dnn', lower, task_type='regression') == ('none', small)

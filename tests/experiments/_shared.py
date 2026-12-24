@@ -2071,7 +2071,7 @@ def get_fold_best_search(reps, labels, groups, *, train_idx, fold_i,
     aug_pref = {'none': 0, 'uncapped': 1, 'capped': 2}
     candidates.sort(key=lambda item: (
         item[2]['score_mean'] if ref_lib else -item[2]['score_mean'],
-        aug_pref.get(item[0], 99)))
+        not item[2].get('full_search'), aug_pref.get(item[0], 99)))
     aug_cond, search, best = candidates[0]
 
     return search, {
@@ -9120,7 +9120,10 @@ def get_best_for_downstream(search, downstream_model, budget=None):
         if valid:
             lower = object_direction(search, 'the SearchResult passed to '
                                      'get_best_for_downstream')
-            return (min if lower else max)(valid, key=lambda r: r['score_mean'])
+            # A full comparison covers the selected budget. A tied score
+            # at another budget may come from pruning alone.
+            return min(valid, key=lambda r: (r['score_mean'] if lower else -r['score_mean'],
+                                              not r.get('full_search')))
 
     # Model-specific, budget-agnostic
     if search.best_by_model and downstream_model in search.best_by_model:
