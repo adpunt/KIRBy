@@ -95,11 +95,16 @@ def run_one(root, job, limit):
     return word == 'FINISHED'
 
 
-def run_augmentation(root, limit):
+def run_augmentation(root, limit, resume=None):
     """Check the read and rebuild of four example fits, away from both search caches."""
     from experiments.papers import check_augmentation, worker
 
     left = remaining_wall_s()
+    if limit is None:
+        if left is None or left <= RESERVE + 1:
+            print('WAIT | augmentation | need more than five minutes left on this allocation')
+            return False
+        limit = int(left) - RESERVE - 1
     if left is None or left <= limit + RESERVE:
         print(f'WAIT | augmentation | need more than {limit + RESERVE} seconds on this allocation')
         return False
@@ -113,20 +118,33 @@ def run_augmentation(root, limit):
     env.update(CUDA_VISIBLE_DEVICES='', KIRBY_PAPERS_GPU='0',
                PYTHONPATH=os.pathsep.join(filter(None, (str(tests.parent / 'src'), str(tests),
                                                         env.get('PYTHONPATH')))))
-    directory = Path(tempfile.mkdtemp(prefix='check_augmentation_', dir=logs))
-    log = directory / 'check.log'
-    print(f'Checking capped and uncapped features | {log}', flush=True)
+    if resume:
+        if (not resume.startswith('check_augmentation_') or Path(resume).name != resume
+                or (logs / resume).is_symlink() or not (logs / resume).is_dir()
+                or not (logs / resume / 'environment.json').is_file()):
+            raise ValueError('Give the name of a previous check_augmentation_ directory in this run')
+        directory = logs / resume
+        log = directory / f'check_{time.time_ns()}.log'
+    else:
+        directory = Path(tempfile.mkdtemp(prefix='check_augmentation_', dir=logs))
+        log = directory / 'check.log'
+    args = ['--run', str(root), '--directory', str(directory)]
+    if resume:
+        args.append('--resume')
+    print(f'Checking capped and uncapped features | up to {limit} seconds | {log}', flush=True)
     start = time.monotonic()
-    code = papers_first_checks._run('check_augmentation', limit,
-                                    ['--run', str(root), '--directory', str(directory)], log, env)
+    code = papers_first_checks._run('check_augmentation', limit, args, log, env)
     elapsed = time.monotonic() - start
     with log.open(errors='replace') as stream:
         for line in stream:
-            if line.startswith((TASK + ' |', 'Read back |', 'Checked ')):
+            if line.startswith((TASK + ' |', 'Read back |', 'Checked ', 'Fit |', 'Resume |',
+                                'Check score |', 'Rebuild features |')):
                 print(line.strip())
     if code != 0:
         reason = 'TIMEOUT' if code is None else f'Exit code {code}'
         print(f'{reason} | augmentation | {elapsed:.1f} seconds')
+        if code is None:
+            print(f'To continue, add --resume-augmentation {directory.name} to the command')
         papers_first_checks._summary('check_augmentation', log, True, crashed=code is not None and code < 0)
         return False
     for model in ('svm', 'dnn'):
@@ -164,7 +182,7 @@ def timed_out(source, limit):
     return code == 0
 
 
-def run(source, data, limit, check=None, saved_work=False, only=None):
+def run(source, data, limit, check=None, saved_work=False, only=None, resume=None):
     session()
     selected = set(only) if only else set(HERG)
     if not only:
@@ -174,6 +192,8 @@ def run(source, data, limit, check=None, saved_work=False, only=None):
             selected.add('moleculeace')
         if saved_work:
             selected.add('saved-work')
+    if resume and 'augmentation' not in selected:
+        raise ValueError('Use --only augmentation with --resume-augmentation')
     if 'augmentation' in selected and check is None:
         raise ValueError('Use --check with the separate hERG Ki run for augmentation')
     if 'moleculeace' in selected and data is None:
@@ -181,7 +201,7 @@ def run(source, data, limit, check=None, saved_work=False, only=None):
     ok = True
     if 'augmentation' in selected:
         try:
-            ok &= run_augmentation(check.resolve(strict=True), limit)
+            ok &= run_augmentation(check.resolve(strict=True), limit, resume)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             print(f'Check augmentation | {exc}')
             ok = False
@@ -227,16 +247,24 @@ def main(argv=None):
     parser.add_argument('--run', required=True, type=Path)
     parser.add_argument('--moleculeace-dir', type=Path)
     parser.add_argument('--check', type=Path, help='separate hERG Ki run with finished pruned fold 0')
+    parser.add_argument('--resume-augmentation', metavar='NAME',
+                        help='continue an earlier check_augmentation_ directory under --check/logs')
     parser.add_argument('--saved-work', action='store_true', help='check saved work after time limits')
     parser.add_argument('--only', choices=CHECKS, nargs='+',
                         help='run just the selected checks, including the views each experiment needs')
-    parser.add_argument('--unit-timeout', type=int, default=600, help='seconds per check')
+    times = parser.add_mutually_exclusive_group()
+    times.add_argument('--unit-timeout', type=int, default=600, help='seconds per check')
+    times.add_argument('--use-remaining', action='store_true',
+                       help='for --only augmentation use the allocation time left, reserving five minutes')
     args = parser.parse_args(argv)
+    if args.use_remaining and args.only != ['augmentation']:
+        parser.error('Use --use-remaining with --only augmentation')
     if args.unit_timeout <= 0:
         parser.error('Use a positive number of seconds')
     try:
-        return run(args.run.resolve(strict=True), args.moleculeace_dir, args.unit_timeout, args.check,
-                   args.saved_work, args.only)
+        limit = None if args.use_remaining else args.unit_timeout
+        return run(args.run.resolve(strict=True), args.moleculeace_dir, limit, args.check,
+                   args.saved_work, args.only, args.resume_augmentation)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         parser.error(str(exc))
 

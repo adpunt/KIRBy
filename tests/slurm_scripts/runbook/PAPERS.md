@@ -617,6 +617,15 @@ PYTHONPATH="$PWD/src:$PWD/tests" python3 -Bu tests/slurm_scripts/papers_early_ch
 
 The first check reuses the training molecules from hERG Ki fold 0. For the DNN and SVM, it takes the best recorded settings from the original search and tries each once with capped features and once with uncapped features. Look for four `Read back` lines reporting inner RMSE, feature counts and seconds. Each run writes to a fresh directory under the separate check’s logs. These four examples cannot select a winner. The production search tests the full set of settings for each method. Omit `--check` on a repeat if the four fits have already passed for this revision.
 
+To check just the four fits inside an existing ARC interactive session, from the separate checkout with setup loaded, use the command below. The command reserves five minutes before the allocation ends. A timeout prints `--resume-augmentation check_augmentation_...`. Append the printed arguments to the same command on the same revision in the next session. The check verifies the original fold, donor features, settings and saved score before continuing. Earlier directories without a record of the requested inputs need a new check.
+
+```bash
+P=/data/stat-ecr/scat9264/papers
+PYTHONPATH="$PWD/src:$PWD/tests" python3 -Bu tests/slurm_scripts/papers_early_checks.py \
+  --run "$P/run_2026_12_18_72fe9ec7" --check "$P/check_pruned_herg_ki_14327266" \
+  --only augmentation --use-remaining
+```
+
 Look for FINISHED for the hERG Ki views, S01, C04, C01 and the separate MoleculeACE comparison. Each has up to 600 seconds. The command allows 300 seconds for the end of the allocation. WAIT means there was too little time to start that calculation. TIMEOUT means the calculation started and needs its log reviewed. Repeating with unchanged source settings checks earlier saved results and leaves failed attempts in place. Check each log before opening the corresponding production work. Main searches stay closed in both private runs.
 
 With `--saved-work`, the command checks timeouts straight after augmentation. On another allocation, use `--only` with the names still needed. For example, append `--only s01 c04` to the command above to read the views first, then check these two experiments. The available names are `augmentation`, `saved-work`, `reps`, `s01`, `c04`, `c01` and `moleculeace`. Supply `--check` for augmentation and `--moleculeace-dir` for MoleculeACE.

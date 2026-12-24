@@ -4,7 +4,9 @@ Use an existing choice per model for a short fit and a database read. These
 scores cannot complete a search or select a winner for either paper.
 """
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
+import faulthandler
+import fcntl
 import hashlib
 import importlib.metadata
 import json
@@ -16,6 +18,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+from tempfile import NamedTemporaryFile
 import time
 
 import numpy as np
@@ -59,6 +62,44 @@ def requests(source):
                           rep_counts=[choice['rep_count']])
 
 
+def _digest(record):
+    return hashlib.sha256(json.dumps(
+        record, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
+
+
+def _publish(path, record):
+    with NamedTemporaryFile('w', dir=path.parent, delete=False) as out:
+        json.dump(record, out, sort_keys=True, allow_nan=False)
+        tmp = Path(out.name)
+    tmp.replace(path)
+
+
+def _request(cache, actual, grid):
+    path = cache / 'request.json'
+    request = dict(inputs=actual, configuration=grid)
+    if path.is_file():
+        if _digest(json.loads(path.read_text())) != _digest(request):
+            raise ValueError(f'Changed training inputs or settings in {cache}')
+    else:
+        if any(cache.iterdir()):
+            raise ValueError(f'No original input record in {cache}. Start a new check')
+        _publish(path, request)
+    return _digest(request)
+
+
+def _saved_score(file, model, method):
+    if not file.exists():
+        return None
+    with closing(sqlite3.connect(file.as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
+        found = db.execute('SELECT model, aug_strategy, score_mean FROM results').fetchall()
+    if not found:
+        return None
+    if (len(found) != 1 or found[0][:2] != (model, method)
+            or found[0][2] is None or not math.isfinite(found[0][2])):
+        raise ValueError(f'Expected exactly one {method} score at {file}')
+    return found[0][2]
+
+
 def fit(task, model, grid, data, train, held, saved, method, cache):
     from experiments import _shared
     from experiments.papers import clean_read
@@ -75,31 +116,50 @@ def fit(task, model, grid, data, train, held, saved, method, cache):
     if aug.original_inputs(actual) != saved:
         raise ValueError('Different samples, training splits, representations or settings')
     aug.check_inputs(actual, task, method)
+    request = _request(cache, actual, grid)
     start = time.monotonic()
+    file = full_budget._database(cache, task, 5, 0)
+    output = cache / 'check.json'
+    score = _saved_score(file, model, method)
+    if score is None and output.exists():
+        raise ValueError(f'Missing saved score at {file}')
     with _cache_root_override(cache):
-        scored = _shared.search_on_fold(
-            data['reps'], labels, groups, train_idx=train, fold_i=0, n_outer_folds=5,
-            dataset_name=task, augmentations=extra, only_augmentation=method,
-            task_type=spec.task_type, metric=spec.metric, input_kind='vector', label_horizon=0,
-            condition_suffix=saved['condition'], fixed_grid=grid,
-            require_complete_search=True)
-        if (scored.failures or set(scored) != {method} or scored[method] is None
-                or scored[method].config_failures or set(scored[method].best_by_model) != {model}):
-            raise ValueError(f'Incomplete {method} fit for {model}')
-        score = scored[method].best_by_model[model]['score_mean']
-        if not math.isfinite(score):
-            raise ValueError(f'Invalid {method} score for {model}')
-        file = full_budget._database(cache, task, 5, 0)
-        with closing(sqlite3.connect(file.as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
-            found = db.execute('SELECT model, aug_strategy, score_mean FROM results').fetchall()
-        if found != [(model, method, score)]:
-            raise ValueError(f'Expected exactly one {method} score at {file}')
+        if score is None:
+            print(f'Fit | {model} {method} | {budget} features requested', flush=True)
+            scored = _shared.search_on_fold(
+                data['reps'], labels, groups, train_idx=train, fold_i=0, n_outer_folds=5,
+                dataset_name=task, augmentations=extra, only_augmentation=method,
+                task_type=spec.task_type, metric=spec.metric, input_kind='vector', label_horizon=0,
+                condition_suffix=saved['condition'], fixed_grid=grid,
+                require_complete_search=True, verbose=True)
+            if (scored.failures or set(scored) != {method} or scored[method] is None
+                    or scored[method].config_failures or set(scored[method].best_by_model) != {model}):
+                raise ValueError(f'Incomplete {method} fit for {model}')
+            score = scored[method].best_by_model[model]['score_mean']
+            if not math.isfinite(score):
+                raise ValueError(f'Invalid {method} score for {model}')
+            file = full_budget._database(cache, task, 5, 0)
+            if _saved_score(file, model, method) != score:
+                raise ValueError(f'Changed score at {file}')
+        else:
+            print(f'Resume | {model} {method} | saved {spec.metric} {score:.6g}', flush=True)
+        print(f'Check score | {model} {method} | {time.monotonic()-start:.1f} s elapsed', flush=True)
         views = training_views.training_subset(data['reps'], train)
         result = clean_read._load(file, task, views, labels[train], groups[train], actual, grid,
                                   'general', 'predictive', spec, {})
         best = result.best_by_model[model]
         if best['score_mean'] != score or best['blueprint'].augmentation_strategy != method:
             raise ValueError(f'Changed {method} score or setting after reading {file}')
+        if output.exists():
+            result = json.loads(output.read_text())
+            recorded = result.pop('verified_sha256', None)
+            if (recorded != _digest([request, result, hashlib.sha256(file.read_bytes()).hexdigest()])
+                    or result['score'] != score or result['model'] != model or result['method'] != method
+                    or result['db'] != str(file) or result['metric'] != spec.metric
+                    or result['added'] <= 0 or result['features'] < result['added']):
+                raise ValueError(f'Changed saved augmentation check at {output}')
+            return dict(result, verified_sha256=recorded)
+        print(f'Rebuild features | {model} {method} | {time.monotonic()-start:.1f} s elapsed', flush=True)
         tr, va, info = _shared.build_fold_hybrid(
             views, {k: v[held] for k, v in data['reps'].items()}, labels[train],
             best['blueprint'], groups=groups[train],
@@ -117,9 +177,12 @@ def fit(task, model, grid, data, train, held, saved, method, cache):
     added = sum(n for k, n in counts.items() if k.startswith(selected_features.PREFIX))
     if not added:
         raise ValueError(f'{model} {method} did not exercise the added features')
-    return dict(model=model, method=method, budget=budget, features=tr.shape[1], added=added,
-                metric=spec.metric, score=score, seconds=round(time.monotonic() - start, 2),
-                inputs=actual['augmentation'], configuration=grid, db=str(file))
+    result = dict(model=model, method=method, budget=budget, features=tr.shape[1], added=added,
+                  metric=spec.metric, score=score, seconds=round(time.monotonic() - start, 2),
+                  inputs=actual['augmentation'], configuration=grid, db=str(file))
+    result['verified_sha256'] = _digest([request, result, hashlib.sha256(file.read_bytes()).hexdigest()])
+    _publish(output, result)
+    return result
 
 
 def evidence(root):
@@ -145,8 +208,37 @@ def evidence(root):
                 command=sys.argv, cwd=str(Path.cwd()), settings={k: os.environ.get(k) for k in keys})
 
 
-def check(root, directory):
-    from kirby.find_best_hybrid import nested_cv_outer_folds
+@contextmanager
+def _session(root, directory, resume):
+    if directory.is_symlink() or any(p.is_symlink() for p in directory.rglob('*')):
+        raise ValueError('Use a private augmentation check without links')
+    with (directory / '.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError(f'An augmentation check is already running in {directory}') from exc
+        path = directory / 'environment.json'
+        now = evidence(root)
+        if resume:
+            previous = json.loads(path.read_text())
+            for field in ('run', 'revision', 'files', 'version', 'versions', 'machine'):
+                if previous[field] != now[field]:
+                    raise ValueError(f'Changed {field} in {directory}. Start a new check')
+            if previous['settings'] != now['settings'] and any(
+                    previous['settings'].get(k) != v for k, v in now['settings'].items()
+                    if not k.startswith('SLURM_')):
+                raise ValueError('Changed augmentation check environment. Start a new check')
+            path = directory / f'environment_{time.time_ns()}.json'
+        with path.open('x') as output:
+            json.dump(now, output, sort_keys=True)
+        faulthandler.dump_traceback_later(300, repeat=True)
+        try:
+            yield
+        finally:
+            faulthandler.cancel_dump_traceback_later()
+
+
+def check(root, directory, resume=False):
     from slurm_scripts.papers_early_checks import session
 
     session()
@@ -156,9 +248,12 @@ def check(root, directory):
             or Path(os.environ.get('KIRBY_PAPERS_RUN', '')).resolve() != root
             or os.environ.get('KIRBY_STANDARD_PRUNED') != '1'):
         raise ValueError('Expected a private directory and the original search environment')
-    with (directory / 'environment.json').open('x') as output:
-        json.dump(evidence(root), output, sort_keys=True)
-    settings = current.settings()
+    with _session(root, directory, resume):
+        _examples(root, directory, current.settings())
+
+
+def _examples(root, directory, settings):
+    from kirby.find_best_hybrid import nested_cv_outer_folds
     original = pruned_winners.load(root, settings, TASK, 0, verify=True, method='none')
     data, train, saved = full_budget.fold_inputs(TASK, 0, 5)
     if saved != original['input_record']:
@@ -171,16 +266,15 @@ def check(root, directory):
     if not np.array_equal(train, tr) or set(groups[train]) & set(groups[held]):
         raise ValueError('Changed training samples or shared test scaffold')
     print(f'{TASK} | {len(train)} training molecules | {len(held)} held out | '
-          f'{len(data["augmentations"])} extra views | checks only', flush=True)
+          f'{len(data["augmentations"])} donor views | checks only', flush=True)
     results = []
     for model, grid in requests(original):
         for method in aug.METHODS:
             cache = directory / f'{model}_{method}'
-            cache.mkdir()
+            cache.mkdir(exist_ok=True)
             os.environ['KIRBY_CACHE_DIR'] = str(cache)
             saved_fit = fit(TASK, model, grid, data, train, held, saved, method, cache)
             results.append(saved_fit)
-            (cache / 'check.json').write_text(json.dumps(saved_fit, sort_keys=True, allow_nan=False))
             print(f"Read back | {model} {method} | budget {saved_fit['budget']} | "
                   f"{saved_fit['features']} features including {saved_fit['added']} added | "
                   f"inner {saved_fit['metric']} {saved_fit['score']:.6g} | {saved_fit['seconds']} s",
@@ -194,5 +288,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run', required=True, type=Path)
     parser.add_argument('--directory', required=True, type=Path)
+    parser.add_argument('--resume', action='store_true')
     args = parser.parse_args()
-    check(args.run.resolve(strict=True), args.directory)
+    check(args.run.resolve(strict=True), args.directory, args.resume)

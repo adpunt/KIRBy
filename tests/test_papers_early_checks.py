@@ -128,6 +128,20 @@ def test_only_the_isolated_search_can_be_used_for_augmentation(tmp_path, monkeyp
     assert len(list((root / 'logs').glob('check_augmentation_*'))) == 2
     assert all(path.read_bytes() == val for path, val in before.items())
     assert not (root / 'cache').exists()
+    folder = next((root / 'logs').glob('check_augmentation_*'))
+    (folder / 'environment.json').write_text('{}')
+
+    def continue_check(name, seconds, args, log, env):
+        assert seconds == 3299
+        assert args == ['--run', str(root), '--directory', str(folder), '--resume']
+        assert log.parent == folder and log.name != 'check.log'
+        return timeout(name, seconds, args, log, env)
+
+    monkeypatch.setattr(early.papers_first_checks, '_run', continue_check)
+    assert not early.run_augmentation(root, None, folder.name)
+    for bad in ('../other', 'check_augmentation_../a', str(folder), 'check_augmentation_missing'):
+        with pytest.raises(ValueError, match='previous check'):
+            early.run_augmentation(root, 600, bad)
 
 
 def test_timeout_counts_only_verified_sequence_predictions(tmp_path, monkeypatch):

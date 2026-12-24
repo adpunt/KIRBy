@@ -16,7 +16,7 @@
 | [Pretraining](#pretraining) | 37 of 55 search comparisons recorded complete. Four objectives passed a small ARC check. No production training result yet. | Finish the input builds, confirm storage and restart, read the full DNN winner for each fold, then verify training and the comparison with training from scratch. |
 | [Production and monitoring](#what-has-to-be-true-before-only-monitoring-remains) | The separate preview and the checkout used by waiting jobs differed. | Check the deployed code and run settings. Count genuinely available work, cover it with appropriate jobs, read the first saved results and report omissions, delays and failures. |
 
-**The next ARC check** uses hERG Ki to check how capped and uncapped hybrids are scored and reconstructed. Also check saved work after time limits. The [runbook](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc) separates checks from production. No new dataset, cliff choice or pretraining build needs to hold up an independent experiment.
+**The hERG Ki check on ARC** reached the ten-minute limit during the capped DNN example. No example had passed the score and feature checks. Use the remaining interactive time for the four examples and resume after any interruption. The separate check of saved work after twelve timeouts has finished. The [runbook](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc) separates checks from production. No new dataset, cliff choice or pretraining build needs to hold up an independent experiment.
 
 ## What the counts mean
 
@@ -82,7 +82,8 @@ On the login node use the [read-only report](tests/slurm_scripts/runbook/PAPERS.
 
 ## What to do first
 
-- [ ] **ARC progress chat** · Check how much work each of the twelve timed-out jobs saved. They are listed under ARC progress. Check FLAb, hERG IC50 and the two private rebuilds. Report the new queue count here.
+- [x] **ARC progress chat** · Read saved work after twelve timeouts. The counts are under ARC progress. Factor Xa folds 2 and 3 have pruning files. Their contents still need checking.
+- [ ] **ARC progress chat** · Check which calculations resumed, FLAb progress, hERG IC50 and the two private rebuilds. Report the new queue count here.
 - [ ] **Main ledger chat** · Both previews ran. Read the [augmentation checks](tests/slurm_scripts/runbook/PAPERS.md#augmentation-in-the-main-pruned-search) on the separate hERG Ki check and on the December run. Check the new searches and score reading on ARC. Add both to the December run, then confirm 505 searches across 195 outer folds. Preserve the original scores and attempts.
 - [ ] **Main ledger chat** · [Check the experiments against the searches they need](#which-searches-do-the-experiments-need). The full and reduced comparisons stay in the plan. ARC verification is separate.
 - [ ] **Main ledger chat** · Check that the existing jobs can still take work after each change. Preview the extra calculations. Compare each job's remaining time and memory with the work available. Use ARC for CPU work and HTC for GPU work. Submit general jobs to the ledger for any uncovered work.
@@ -96,7 +97,7 @@ On the login node use the [read-only report](tests/slurm_scripts/runbook/PAPERS.
 | Paper 3 similarity and noise | Check the [outline](PAPER_3_OUTLINE.md), including experiments with their own searches. Check the neighbour comparison, feature weights, hybrid comparison, and noise settings. | An example score for each calculation, the 124 first noise results when ready, and what the review still needs. |
 | Activity cliffs | Continue Adelaide’s settings work. Check the settings on ARC before opening each calculation. Keep the independent MoleculeACE check separate from the pair classifier. | Which similarity measures, detection and label handling methods, folds and repetitions are confirmed, which are open, and which results each one affects. |
 | F41 and F44 | Reconcile default model scores, source metrics and missing fits. Check importance methods after the four lists are selected. | Four checked model lists and the supported importance methods for each input. |
-| New datasets | Keep all six existing nucleotide vector tasks. Add direct sequences and transformed sequences using the same samples and folds. Check every other new dataset against the intake list. | Exact registered names, sample counts, model sweep results, approved models, and what to add to the run. |
+| New datasets | Hold new dataset additions and model sweeps during review of the hybrid search. Keep all six existing nucleotide vector tasks. After review, add direct sequences and transformed sequences using the same samples and folds. Check every other new dataset against the intake list. | Exact registered names, sample counts, model sweep results, approved models, and what to add to the run. |
 | Pretraining | Verify the ChEMBL and combined ChEMBL and ZINC15 lists, exclusions, repeated measurements, encoder files and training checks. | Actual input locations and counts, matched comparisons, and which calculations need CPU or GPU jobs. |
 
 Use this file across chats. Record the time, what actually ran, the result and the next action under your heading. A local check, an ARC check and a completed paper result are different. Leave changes to the shared ledger and job submissions with one chat at a time. Adelaide decides the scientific settings.
@@ -168,6 +169,8 @@ A task’s main winners come from its five folds, including both augmentation me
 | Pretraining comparisons | hERG IC50 fold 0 has 2,300 scores, LogD fold 2 has 3,200. Factor Xa fold 1 has 3,200, both DNN comparisons and 75 of 180 full LightGBM scores. | The first two have no comparison files yet. Factor Xa needs 105 more full LightGBM scores, its reduced comparison and both SVM comparisons. |
 | FLAb expression and binding | Verified ProstT5 sequences for Adams leave 95 for expression and 98 for binding. Each Koenig check found 2,017 of 4,277. | The two tasks read a shared sequence cache. Do not add the Koenig counts. Verify the remaining sequences and the finished representation files independently. |
 
+
+24 December, 20:57 · Slurm confirmed 17 active jobs and 150 waiting. Both Koenig tasks have 4,277 distinct sequences each. Binding already had 489 predictions at the start and needed 3,788. Expression started with none. The later check verified 2,017 for each task in the shared cache. These counts can overlap.
 
 The time estimate and slow warning compare completed folds from the same search. The original, capped and uncapped methods each keep their own timings. Until the first fold of a method finishes for a task, the estimate for that method is unknown.
 
@@ -241,7 +244,7 @@ The independent MoleculeACE check reads 30 source files. The pair classifier is 
 
 ### New datasets
 
-**No new single-view fit has been confirmed in the live December ledger.** The source notes and handoffs in this section are local to the shared Mac checkout. They document work that still needs deployment. The [intake tracker](PAPER2_DATASETS/README.md) and [task names](PAPER2_DATASETS/tasks.md) cover the work being prepared in the shared Mac checkout. On 24 December at 20:52, all 52 files of the LSST implementation and all 128 evidence files matched the review record before the shared registration changes. Those checks cover the reviewed revision. The new registration needs its own check.
+**New dataset additions and sweeps are on hold.** The LSST chat reported the hold on 24 December during the hybrid search review. No new single-view fit has been confirmed in the live December ledger. The source notes and handoffs in this section are local to the shared Mac checkout. They document work that still needs deployment. The [intake tracker](PAPER2_DATASETS/README.md) and [task names](PAPER2_DATASETS/tasks.md) cover the work being prepared in the shared Mac checkout. On 24 December at 20:52, all 52 files of the LSST implementation and all 128 evidence files matched the review record before the shared registration changes. Those checks cover the reviewed revision. The new registration needs its own check.
 
 For **each prediction task**, follow the same sequence.
 

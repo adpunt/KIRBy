@@ -1,4 +1,5 @@
 """Exercise the two fits, read the saved scores and reconstruct the selected features."""
+import json
 from pathlib import Path
 
 import numpy as np
@@ -33,5 +34,38 @@ def test_check_reads_both_methods_and_validates_training_inputs(tmp_path, monkey
         assert result['metric'] == 'rmse' and np.isfinite(result['score'])
         assert 0 < result['added'] <= result['features']
         assert Path(result['db']).is_relative_to(root)
+    from experiments import _shared
+    monkeypatch.setattr(_shared, 'search_on_fold', lambda *a, **k: pytest.fail('repeated fit'))
+    (root / 'check.json').rename(root / 'interrupted.json')
+    resumed = check.fit('logd', model, grid, data, train, test, saved, method, root)
+    assert resumed['score'] == result['score'] and resumed['added'] == result['added']
+    monkeypatch.setattr(_shared, 'build_fold_hybrid', lambda *a, **k: pytest.fail('repeated rebuild'))
+    assert check.fit('logd', model, grid, data, train, test, saved, method, root) == resumed
+    (root / 'check.json').write_text(json.dumps(dict(resumed, added=0)))
+    with pytest.raises(ValueError, match='Changed saved'):
+        check.fit('logd', model, grid, data, train, test, saved, method, root)
+    with pytest.raises(ValueError, match='Changed training'):
+        check.fit('logd', model, dict(grid, budgets=[25]), data, train, test, saved, method, root)
     with pytest.raises(ValueError, match='Different samples'):
         check.fit('logd', model, grid, data, train, test[::-1], saved, method, root)
+
+
+def test_resume_checks_code_before_reading_scores(tmp_path, monkeypatch):
+    proof = dict(run=str(tmp_path), revision='before', version='3.11', versions={},
+                 machine='x86_64', files={}, settings={'SLURM_JOB_ID': '1', 'OMP_NUM_THREADS': '1'})
+    monkeypatch.setattr(check, 'evidence', lambda root: proof)
+    with check._session(tmp_path, tmp_path, False):
+        with pytest.raises(ValueError, match='already running'):
+            with check._session(tmp_path, tmp_path, True):
+                pytest.fail('Same check started twice')
+    proof['settings']['SLURM_JOB_ID'] = '2'
+    with check._session(tmp_path, tmp_path, True):
+        assert len(list(tmp_path.glob('environment*.json'))) == 2
+    proof['revision'] = 'after'
+    with pytest.raises(ValueError, match='Changed revision'):
+        with check._session(tmp_path, tmp_path, True):
+            pytest.fail('Changed code')
+    (tmp_path / 'outside').symlink_to(tmp_path.parent)
+    with pytest.raises(ValueError, match='without links'):
+        with check._session(tmp_path, tmp_path, True):
+            pytest.fail('Unsafe link')
