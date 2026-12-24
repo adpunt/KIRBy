@@ -199,16 +199,13 @@ drawing features from several views or not.
   fitted on the components as they are. On each fold the hybrid is compared at its own
   budget, so neither side's width is chosen on held-out samples. There cannot be more
   components than training samples, so above that the two widths differ.
-- **Three sentences on the three other ways of choosing the same number of features**,
-  because one of them wins on part of the data and the reader has to know how it was
-  run. Recursive elimination ranks every feature of every input in one joined list,
-  fitting a forest and dropping a fixed share of the features at each step. mRMR ranks
-  features by their mutual information with the label minus their redundancy with the
-  features already taken, and it is capped at a feature count well below the
-  small-molecule budgets, so it has no result there -- say the cap and say which datasets
-  it therefore covers. Random features draw the budget uniformly from the same joined
-  list. All three are chosen on the fold's training samples, do not depend on the downstream
-  model, and are then scored with each of the dataset's models. Source c17.
+- **Could a simpler way of choosing features do as well?** Join the views and
+  choose features using the training samples of each fold. Recursive elimination
+  repeatedly fits a forest and removes the least important features. mRMR favours
+  features that help predict the label and add information beyond those already
+  chosen. Random selection gives every feature the same chance. Fit each downstream
+  model on each selection. State which budgets mRMR covered and the limits on
+  candidate features and training samples. Source C17.
 - **Three or four sentences on carrying a blueprint from one dataset to another.** The
   search runs once over every sample of a larger source dataset, and its two best blueprints
   with distinct selected features are carried to a smaller target. Both datasets are
@@ -466,17 +463,15 @@ closely it matched full on the same task before using it for repeated searches.
   held-out score barely moves across the whole budget range on most datasets, Caco-2 and
   LogD being the clearest. Source c09 for the curves, c02 for the per-fold picks, c17 for
   the comparators.
-- **Table, one row per dataset and downstream model, blocks by metric, plus one short
-  paragraph.** The hybrid against the other ways of choosing the same number of features
-  -- recursive elimination, random features and mRMR -- at the budget each fold picked,
-  one number per cell. The paragraph is the honest split, and it is not uniform: on the
-  small-molecule datasets the hybrid is ahead of all three on nearly every dataset,
-  downstream model and budget, while on the antibodies recursive elimination is ahead
-  more often than not and on CHO polyreactivity it is ahead everywhere, and on the
-  Buchwald--Hartwig reactions it is ahead at nearly every budget. mRMR beats the hybrid
-  wherever its feature cap lets it run, which is antibodies only. The comparison is
-  one table and the curves are already in the figure above, so it needs no figure of its
-  own. Source c17.
+- **One table by prediction task and downstream model, grouped by metric.**
+  Compare the hybrid with recursive elimination, random selection and mRMR at
+  the budget chosen on each fold's training samples. Give test scores for the same
+  folds and state how many folds each comparison covers. Report the actual feature
+  counts when they differ, particularly with uncapped augmentation. If mRMR
+  has no result at the chosen budget, leave that comparison unreported.
+  Use the curves above to show where the choice of method matters. Source C17.
+  The [thesis comparison](PAPERS_LEDGER_QUESTIONS.md#20-feature-selection-limits)
+  had different winners on different tasks. Use the new results for the paper.
 - **One figure, held-out score against the number of views, one panel per
   dataset and downstream model, one line per budget.** Where the gain comes from.
   Three things are scored at the same budget on the same folds, ranked by the same

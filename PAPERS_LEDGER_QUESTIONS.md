@@ -442,10 +442,34 @@ A test used `same_label_fraction` with a minimum of 0.1. Neither value was writt
 
 ### 20. Feature selection limits
 
-[C17](PAPERS_LEDGER_STATUS.md#c17-feature-selection) compares the hybrid with other ways of choosing features.
-One method, mRMR, chooses features that help predict the label and add information beyond features already chosen.
-The maximum feature budget, number of candidate features and number of training samples need checking against Adelaide's decisions.
-The earlier limits remain historical values.
+**Could a simpler way of choosing features do as well as a hybrid?** In [C17](PAPERS_LEDGER_STATUS.md#c17-feature-selection), mRMR joins all the views. It favours features that help predict the label and add information beyond those already chosen. Only this Paper 2 experiment on the 39 vector tasks waits for these limits. The main searches and Paper 3 can continue.
+
+**What the thesis found.** Each comparison uses one prediction task, one downstream model and one budget. Higher mean test Spearman correlation across five outer folds wins.
+
+| Prediction task | mRMR scored higher | Hybrid scored higher |
+|---|---:|---:|
+| AbAgym Ang2 | 6 | 0 |
+| Binding free energy | 0 | 2 |
+| Ginkgo AC-SINS | 1 | 3 |
+| Nanobody thermostability | 2 | 2 |
+
+At 50 features on Ang2, SVM scored 0.603 with mRMR and 0.450 with the hybrid. At 100 features on binding free energy, DNN scored 0.043 with mRMR and 0.329 with the hybrid. These 16 comparisons share data, so nine wins for mRMR do not establish a general advantage.
+
+The [thesis appendix](thesis_rework/stage1_takeaways_bullets/additional_files_body.tex#L2050) identifies the saved results. On 24 December I checked the five test scores behind each mean in the four original files. The thesis limit was 200 features. QM9 started at 500, so the thesis had no mRMR comparison for QM9. The new grid starts at ten features for molecules too.
+
+**First choice. At which budgets should we compare mRMR with the hybrid?** The other methods keep their budgets. With 2,000 candidates and enough features, the [calculation](tests/experiments/complexity/c17_information_theoretic_decomposition.py#L131) estimates redundancy once per pair below. The same selection serves every downstream model in that fold.
+
+| Maximum features | Budgets covered | Pairs checked per outer fold |
+|---:|---|---:|
+| 200, as in the thesis | 10, 25, 50, 100 | 194,950 |
+| 500 | Also 250 and 500 | 874,750 |
+| 2,000 | All eight | 1,999,000 |
+
+I recommend discussing 500 first. It includes the smallest QM9 budget in the thesis. At 2,000 features from 2,000 candidates, the model takes every candidate, so redundancy cannot affect which features it receives. A larger candidate list would preserve that comparison.
+
+**Two other choices remain open.** How many candidate features should mRMR consider after scoring each feature against the label? At 100 selected features, 500 candidates require 44,950 pair comparisons per fold and 2,000 require 194,950. How many training samples should it use to estimate those scores? On the hERG Ki check fold, a 2,000 sample limit and all training samples both use 1,129 molecules. On larger tasks they can differ. Model fitting always uses the full training fold. Differences in test scores and ARC hours for these choices remain unmeasured.
+
+No settings changed. The [June record](MASTER_ISSUES_2026_06_04.md#L101) describes the earlier 2,000 candidate features and 2,000 training samples. The [ledger](tests/experiments/papers/feature_selection_results.py#L14) needs all three choices for this run.
 
 ### 21. Which tasks still need the count of identical feature values?
 

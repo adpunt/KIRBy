@@ -66,7 +66,7 @@ Ask one at a time. A proposed setting is still open until Adelaide gives a value
 | 24 · Feature stability | Match feature names across folds. When folds offer different features, the denominator remains open. Predictions can still run. |
 | 25 · Reaction comparison | Read the 62 B10 results per task and select the reaction graph views. |
 | 26 · Conditional results | Check the generator, zero-shot ranking, MODNet and uncertainty intervals against the outline. |
-| 20 · Other feature selection methods | Check the earlier mRMR settings for maximum budget, number of candidate features and number of training samples. The comparison covers 39 tasks. |
+| [20 · Other feature selection methods](PAPERS_LEDGER_QUESTIONS.md#20-feature-selection-limits) | The thesis had 16 comparisons with mRMR, all on antibodies. mRMR scored higher nine times. Choose the maximum budget, candidate features and training samples for the new 39 tasks. |
 
 [Question 18](PAPERS_LEDGER_QUESTIONS.md#18-prediction-intervals-on-factor-xa-and-mpro) closed on 24 December. Paper 2 keeps the same model for the single view and the hybrid. This removes the settings hold on Factor Xa and Mpro.
 For [10](PAPERS_LEDGER_QUESTIONS.md#10-adams-sequence-positions) the ledger checks the explicit position count before fitting. The current files support all 229 positions. Using 228 would require resolving which position differs first.
