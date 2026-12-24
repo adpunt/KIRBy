@@ -182,11 +182,13 @@ def test_excluded_model_does_not_cost_a_search_attempt(monkeypatch):
     cfg = run._settings
     monkeypatch.setattr(run, 'settings', lambda reload=True: cfg)
     task = 'nt_promoter_tata'
+    # Build the example with the deliberately excluded model too, so the
+    # model-list consistency check cannot mask the sample-limit check.
+    monkeypatch.setattr(P, 'models_recorded', lambda name: True)
+    monkeypatch.setitem(P._GRID_SEEN, 'models', {task: ('lightgbm', 'svm')})
     row = P.build_row(task)
     run.state['rows'][task] = row
     run.stage_of(row, 'reps')['status'] = 'done'
-    monkeypatch.setattr(P, 'models_recorded', lambda name: True)
-    monkeypatch.setitem(P._GRID_SEEN, 'models', {task: ('lightgbm', 'svm')})
     cfg['open'][P.FULL_CHECK_STEP] = True
     for name in ('search_pruned', P.FULL_CHECK_STEP, 'search_fast'):
         step = run.stage_of(row, name)

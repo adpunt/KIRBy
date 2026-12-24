@@ -35,3 +35,13 @@ These checks use a shared checkout. The records list local edits that were prese
 | Ledger calculations and dependencies | 64 passed, 2 failed and 2 omitted. Both failures used an older hERG Ki example that lacked the training features for each fold. The omissions cover rewriting the plan and a separate test of all meta-learners. | 55.81 s |
 | Updated examples, first retry | The result file check passed. A second set of fold sizes in the meta-learner example still used different graph features. | 4.43 s |
 | Both hERG Ki ledger examples with their corresponding search inputs | 2 passed. The comparison still rejects a missing result or fold. | 4.33 s |
+| Scheduling, models and queues together | Stopped at the time limit with five failures visible. Repeating in shorter groups. | 115 s |
+| Model scheduling, resources and run changes | 153 passed. One TATA example expected an SVM warning after the model list had already changed. | 40.80 s |
+| Queue commands | 43 passed. One copy of the command in a temporary directory could not import the experiment code. | 92.28 s |
+| Antibody, molecular, genomic and cache checks, first group | 451 passed. | 39.16 s |
+| Repeated TATA and isolated queue checks | 2 passed. The TATA test starts with the excluded model in its example. The queue checks the live pointer before importing submission helpers. | 3.10 s |
+| Three-way ranking on synthetic scores | 12 passed. Two examples supplied rounded means inconsistent with the five stored scores. | 4.46 s |
+| Three-way ranking with baseline coverage and read-only search checks | 71 passed. Same two examples reproduced before updating the stored means. | 22.95 s |
+| Three-way ranking and search report | 21 passed. The tests cover lower RMSE, higher AUROC, exact ties, changed scores and donors, different splits, a missing method and an unchanged original database. | 5.19 s |
+| 07_views | Stopped at 115 s after 165 checks, one failure to isolate. No files in the run changed. | 115.08 s |
+| December queue report | The simulated ARC report ran on the earlier plan and changed neither file. It refused a missing switch beside planned comparisons and a second missing setting. One test passed. | 20.46 s |

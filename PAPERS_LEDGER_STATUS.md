@@ -2,7 +2,11 @@
 
 [Start here after a chat change](PAPERS_LEDGER_BLOCKERS.md) · [Numbered questions and decisions](PAPERS_LEDGER_QUESTIONS.md) · [Local checks](PAPERS_LEDGER_CHECKS.md)
 
-**Six main pruned searches running** · ARC has 150 general jobs waiting. Avoid repeating the submissions.
+**Nine main pruned searches running** in the ARC audit pasted on 24 December. The earlier report had 150 jobs waiting. Check the queue again before another submission.
+At `7cf3aa83` all 34 saved pretraining searches and the files and headers of all 31 view builds passed verification.
+ARC 14323472 reached its time limit on the first attempt at ChEMBL FXa fold 1 for pretraining. Fifteen other pretraining searches were active.
+The queue report now recognises the earlier plan when both the reduced comparisons and their switch are absent. No extension is required to read it.
+The two paper previews and the preview of 400 new reduced comparisons changed no settings.
 ARC applied [both retries](#qm9-and-herg-blocking). The four view builds are pending.
 Keep the November run, settings, claims, pointer and caches unchanged.
 The new run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`.

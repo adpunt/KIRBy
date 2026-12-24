@@ -293,6 +293,28 @@ def test_papers_only_no_work_or_unverified_delay_submits_nothing(tmp_path):
     assert not calls
 
 
+def test_queue_reads_running_plan_before_reduced_comparisons(tmp_path):
+    root = papers_fixture(tmp_path, {'search_pruned': True})
+    files = root / 'RUN_SETTINGS.json', root / 'ledger.json'
+    settings, state = (json.loads(f.read_text()) for f in files)
+    del settings['open']['reduced_check']
+    files[0].write_text(json.dumps(settings))
+    # A partly updated plan must still fail the same check.
+    out, calls = fake(tmp_path, 'status', '--run', str(root), expect=1)
+    assert 'Outdated Papers settings' in out and not calls
+    task = state['rows']['logd']
+    task['stages'] = [s for s in task['stages'] if s['name'] != 'reduced_check']
+    files[1].write_text(json.dumps(state))
+    saved = [f.read_bytes() for f in files]
+    out, calls = fake(tmp_path, 'status', '--run', str(root))
+    assert 'search_pruned | 0 | 2 | 2 | 0 | 1' in out and not calls
+    assert [f.read_bytes() for f in files] == saved
+    del settings['open']['paper2']
+    files[0].write_text(json.dumps(settings))
+    out, calls = fake(tmp_path, 'status', '--run', str(root), expect=1)
+    assert 'Outdated Papers settings' in out and not calls
+
+
 def test_papers_only_rejects_ineligible_or_outdated_runs_before_slurm(tmp_path):
     root = papers_fixture(tmp_path, {'search_pruned': True})
     path = root / 'ledger.json'

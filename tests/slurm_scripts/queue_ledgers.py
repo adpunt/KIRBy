@@ -366,12 +366,11 @@ def cmd_check(a):
 
 def papers_available(root, *, view_snapshot=False):
     """Check the plan and holds without claiming work. Confirm timeouts through Slurm."""
-    from copy import deepcopy
     tests = REPO / 'tests'
     if not (tests / 'experiments/papers/audit.py').is_file():
         raise ValueError('Missing Papers audit in this checkout')
     sys.path.insert(0, str(tests))
-    from experiments.papers import audit, job_status, ledger, plan
+    from experiments.papers import audit, job_status, ledger, plan, search_start
 
     timeouts = {}
 
@@ -387,7 +386,7 @@ def papers_available(root, *, view_snapshot=False):
     if state['kind'] != 'papers' or settings.get('worker_smoke') or settings.get('paper3_smoke'):
         raise ValueError('expected the live Papers run')
     if (not settings.get('cache_dir') or settings.get('n_outer_folds') != 5
-            or ledger.fill_missing_settings(deepcopy(settings))):
+            or search_start.missing_settings(current, settings, ())):
         raise ValueError('Outdated Papers settings. Check the extension preview')
     rows = state['rows']
     tasks = set(rows).intersection(plan.PAPER2_DATASETS)
@@ -662,8 +661,6 @@ def cmd_submit(a):
         return _submit_batch(a, None, [])
     from contextlib import nullcontext
     sys.path.insert(0, str(REPO / 'tests'))
-    from experiments.papers import resources, worker_queue
-
     # Named and general submissions share a lock. Running workers do not.
     try:
         if smoke:
@@ -672,6 +669,7 @@ def cmd_submit(a):
             requirements = _smoke_requirements(papers, a.timeout)
         else:
             papers = _papers_root(a.run)
+        from experiments.papers import resources, worker_queue
         lock = nullcontext(True) if a.dry_run else resources.worker_submissions(papers)
         with lock as acquired:
             if not acquired:
@@ -685,7 +683,7 @@ def cmd_submit(a):
                 sys.exit(f'{len(available)} eligible Paper 3 checks after waiting workers. '
                          f'{a.n} jobs requested. Nothing submitted.')
             return _submit_batch(a, papers, available, workers=workers, longest=max(requirements))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, ImportError) as exc:
         sys.exit(f'Cannot confirm the Papers batch. Check the queue before retrying. {exc}')
 
 

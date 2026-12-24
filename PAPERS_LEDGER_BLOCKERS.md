@@ -27,17 +27,24 @@ Keep separate pretraining searches independent. No changes to November or shared
 
 ## Last report from ARC
 
-The latest output pasted by Adelaide was from `13e0e10a`. It predates the augmentation change.
+The latest output pasted by Adelaide was from `7cf3aa83` on 24 December. It predates the augmentation change.
 This is a record of that report. Always get fresh counts before another submission.
 
 | Work | Complete | Running | What remains |
 |---|---:|---:|---|
 | Build the views | 31 of 39 | 4 | 4 pending, 2 ready. The three QM9 properties share one build. The fourth task is hERG blocking. |
-| Main pruned search | 0 of 195 | 6 | 149 more ready under the earlier settings. The isolated hERG Ki fold took 7.27 hours and passed. It supplies no production result. |
-| Search comparisons for pretraining | 31 of 55 | 19 | 5 waiting. Actual pretraining is separate. |
+| Main pruned search | 0 of 195 | 9 | 146 more ready under the earlier settings. The isolated hERG Ki fold took 7.27 hours and passed. It supplies no production result. |
+| Search comparisons for pretraining | 34 of 55 | 15 active, 1 timed out | 5 waiting. All 34 saved searches passed verification. Actual pretraining is separate. |
 | Fast searches, full comparisons, Paper 2 and Paper 3 | Closed at the preceding report | 0 reported | Verify the main comparison before accepting dependent results. Check which comparisons have independent inputs. |
 
-There were 29 general ARC jobs running and 150 waiting, covering 150 of 151 ready calculations. Five running calculations needed attention.
+The audit found 9 active pruned searches, 4 active view builds and 15 active pretraining searches.
+FXa pretraining search fold 1 (ARC 14323472) reached its time limit after 106,108 seconds on that fold. It had used 1 of 4 attempts. Check the saved progress before retrying. No exhausted attempts were reported.
+The old queue report stopped because the December plan does not yet include `reduced_check`. The preview would add 400 closed comparisons. It was never applied.
+At `13e0e10a` 150 jobs were waiting. The current waiting count is unknown until the queue report works again.
+All 31 completed builds passed the file and header checks. The loader checks the sample order and values before fitting.
+Paper 2 reported 526 calculations with no further Paper 2 settings needed and 351 awaiting a choice or an earlier experiment. None was eligible in that preview. Paper 3 reported one independent MoleculeACE check eligible in its preview. Neither preview opened a paper.
+The 02:09 timeout of ARC interactive job 14381669 is separate. The binary HER2 search moved on to 1,400 of 3,360 settings.
+The isolated hERG Ki search verified SVM at 500 features (inner RMSE 0.56546) and DNN at 2,000 (0.56455). Only the unpruned comparison was previewed.
 Do not repeat the two submissions based on these numbers. General jobs take more work from the ledger when time permits.
 Check hERG IC50 and the four FLAb builds first for time remaining. Compare successive counts. A quiet log alone cannot prove a stall.
 QM9 and hERG blocking have already been returned to the ledger. Do not apply either retry a second time.
