@@ -1750,7 +1750,7 @@ The remaining questions below leave the 39 main vector searches unchanged.
 
 | Choice | Evidence | Work waiting |
 |---|---|---|
-| 7. Partner features | All original LogD features plus both complete partners give 5,709 or 5,120 features. Adding selected partner features gives a different width per fold. Both RMSE values are unmeasured. | The partner comparison on LogD, Caco-2 and hERG Ki |
+| 7. Features from two other views | [Does telling more molecules apart lower held-out RMSE?](PAPERS_LEDGER_QUESTIONS.md#7-paper-2-comparison-for-molecules-with-identical-feature-values) The earlier hybrids could drop original features. Keeping them all has no measured RMSE yet. | Only the separate comparison on LogD, Caco-2 and hERG Ki |
 | 8. Classifier activity values | [Pair labels](#classifier-checks-on-21-december) differ across the three conversions. The inclusive gap is unchanged. | Separate classifier sweep |
 | 9. SVM limit for the separate classifier sweep | The 10,000-example limit blocks 6,093 fits. Running the same SVM above the limit would leave 0 blocked by the registry. Runtime is unmeasured. | The classifier sweep only |
 | 10. Adams positions | [Scaffold check](#paper-2-comparisons-on-21-december). All 229 positions give 1,145 positional features. The outline specifies 1,140 features. Neither change in AUROC or Spearman correlation has been measured. | 2 Adams scaffold comparisons |
@@ -1759,7 +1759,7 @@ The remaining questions below leave the 39 main vector searches unchanged.
 | 13. Default models and importance methods for sequence classification and sequence labelling | The default model tests and the [importance method tests](tests/experiments/framework/F44.md) are separate framework experiments. | Future per-series and per-time-step searches |
 | 14. Tasks and learners for the meta-learner with separate hybrids | Selection uses verified `c02` results and runtime. | Corresponding Paper 2 units |
 | 15. Regularization settings for `c16` | The [ledger](tests/experiments/papers/paper2.py) waits for the settings for LightGBM, XGBoost, GP and DNN where applicable. | Each affected prediction task |
-| 16. Augmentation in `c21` | [Paper 2](PAPER_2_OUTLINE.md) specifies one strong view and the hybrid. Prediction tasks, the view and the admission methods remain open. | `c21` only |
+| 16. Augmentation in `c21` | [Earlier hERG Ki check and current code](PAPERS_LEDGER_QUESTIONS.md#where-augmentation-fits). The code skips the augmented hybrid when the general search excludes augmentation. Prediction tasks, the view and which augmentation features to keep remain open. | `c21` only |
 | 17. Noise grid cuts | Review fold 0 on hERG Ki, Caco-2, QM9 HLG and LogD. | Selection after the representative results arrive |
 | 18. Other model for prediction intervals | [Three models](PAPERS_LEDGER_QUESTIONS.md#18-prediction-intervals-on-factor-xa-and-mpro) leave two alternatives per hybrid. | C08 on Factor Xa and Mpro |
 | 19. Multiclass training weights | [Training weights](PAPERS_LEDGER_QUESTIONS.md#19-training-weights-for-multiclass-her2) affect two of five comparisons. | C19 on multiclass HER2 |

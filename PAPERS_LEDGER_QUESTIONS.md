@@ -8,7 +8,8 @@ The 3 QM9 prediction tasks use the same scaffold groups.
 Adelaide also wants per-series models and vector models on transformed nucleotide sequences.
 Adelaide chose QM9 structures with stereochemistry.
 Adelaide approved explicit hydrogens for the hERG blocking MolCLR view.
-The next Paper 2 question concerns a comparison on LogD, Caco-2 and hERG Ki.
+Question 7 concerns why two views might help on LogD, Caco-2 and hERG Ki.
+Question 16 concerns augmentation features. Neither changes the main searches.
 
 After the [ledger checks](PAPERS_LEDGER_STATUS.md#work-available-to-the-100-general-jobs), return to each open topic.
 Give the prediction task, the calculation affected, the options, the measured differences and a recommendation before asking for a decision.
@@ -262,12 +263,20 @@ Random forest MCC is unmeasured in the October comparison.
 
 ## 7. Paper 2 comparison for molecules with identical feature values
 
-This comparison follows the main searches.
-The comparison counts how often different molecules still have identical feature values after adding 2 views.
-The choice affects only this comparison.
+On 24 December Adelaide wrote about the hybrid, “it picks what it picks”, and asked “What happened to using augmented features?”
+These concern separate comparisons. No choice of added features was recorded.
 
-The [outline](PAPER_2_OUTLINE.md#L304) keeps every original feature.
-Which features from the 2 partner views should be added?
+- The [count for each single view](PAPER_2_OUTLINE.md#L287) records how many distinct molecules it gives identical feature values. The view stays unchanged.
+- The main hybrid search selects features on each fold's training samples.
+- This [separate comparison](PAPER_2_OUTLINE.md#L304) asks whether telling more molecules apart also lowers held-out RMSE. It keeps every feature of the original view.
+
+In the [earlier hERG Ki comparison](thesis.tex#L2704), 105 molecules shared feature vectors with the graph kernel alone.
+With ECFP4 and PDV, 56 still shared vectors. With ECFP4 and MHG-GNN, none did.
+Mean held-out SVM RMSE over 5 folds was 0.611, 0.575 and 0.571 pKi respectively.
+The earlier hybrid could drop original features. Those scores cannot answer the question with every original feature kept.
+
+The 2 possibilities below refer only to that last comparison.
+Neither specifies which augmentation features to use.
 
 On hERG Ki and Caco-2, each fold keeps the graph-kernel features determined by its training molecules.
 The 276 features from the older hERG Ki file were determined across all molecules.
@@ -286,9 +295,25 @@ Each line counts only features added to the original view, using the dimensions 
 
 The complete pair measures what both views can distinguish.
 The selected features measure which distinctions survive the hybrid search.
-Both comparisons record held-out RMSE and the count of molecules still sharing identical feature values.
+The comparison calls for held-out RMSE and a count of molecules still sharing identical feature values across the dataset.
 Held-out RMSE and ARC time are unmeasured for both choices.
 The same choice applies to [Caco-2 and hERG Ki](tests/experiments/papers/remedy_results.py).
+
+### Where augmentation fits
+
+The [Paper 2 augmentation experiment](PAPER_2_OUTLINE.md#L167) compares one strong view and a hybrid, each with and without augmentation features.
+The [ledger](tests/experiments/papers/paper2.py) requests only the single view and the two pairs of views in question 7.
+The older script also has separate comparisons with augmentation features.
+
+An earlier hERG Ki check used LightGBM on 2 folds.
+The local file `tests/results/comparisons/opig_shared_vectors_remedy.json` records 25 graph-kernel features with and without 5 MACCS augmentation features.
+Of 1,412 molecules, 253 and 233 shared feature vectors on folds 0 and 1 respectively.
+With augmentation, the counts were 224 and 199. Mean held-out RMSE fell from 0.708 to 0.702 pKi.
+The full graph kernel alone gave 0.641 pKi. This check did not test adding MACCS to the full view.
+
+The [current augmentation code](tests/experiments/complexity/c21_single_rep_augmentation.py) uses fixed hybrid settings and skips the augmented hybrid when the general search excludes augmentation.
+The [ledger check](tests/experiments/papers/paper2.py) requires the augmented hybrid.
+Question 16 remains open. No comparison with the winning hybrid from the current searches has been verified.
 
 ## MoleculeACE pair classifier
 
