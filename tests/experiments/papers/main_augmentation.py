@@ -156,7 +156,7 @@ def inputs(task, method, augmentations, n):
             raise ValueError(f'Invalid augmentation donor {name} for {task}')
         widths[name], values[name] = int(x.shape[1]), digest(x)
     return {'augmentation': dict(method=method, order=list(augmentations), widths=widths,
-                                 values_sha256=values)}
+                                 values_sha256=values, require_complete_fits=True)}
 
 
 def check_inputs(details, task, method):
@@ -167,7 +167,8 @@ def check_inputs(details, task, method):
     info = details.get('augmentation')
     names = set(donors(task))
     if (not isinstance(info, dict) or not names or method not in METHODS
-            or set(info) != {'method', 'order', 'widths', 'values_sha256'}
+            or set(info) != {'method', 'order', 'widths', 'values_sha256', 'require_complete_fits'}
+            or info['require_complete_fits'] is not True
             or info['method'] != method or not isinstance(info['order'], list)
             or len(info['order']) != len(names) or set(info['order']) != names
             or any(not isinstance(info[k], dict) or set(info[k]) != names

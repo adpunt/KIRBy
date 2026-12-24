@@ -4121,6 +4121,9 @@ def _oof_base_residuals(X_base_train, y_train, is_classification, groups_train):
                       else GroupKFold(n_splits=n_splits))
                 _cv_groups = _g
             else:
+                if _g is not None and os.environ.get('KIRBY_PAPERS_RUN'):
+                    raise ValueError(f'Cannot keep groups together in {n_splits} folds '
+                                     f'for {n_tr} training samples')
                 cv = (StratifiedKFold(n_splits=n_splits, shuffle=True,
                                       random_state=42) if is_classification
                       else KFold(n_splits=n_splits, shuffle=True,
@@ -4144,6 +4147,12 @@ def _oof_base_residuals(X_base_train, y_train, is_classification, groups_train):
             _why = f'{type(_e_oof).__name__}: {_e_oof}'
     else:
         _why = f'only {n_tr} training rows, fewer than the 10 needed'
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        if residuals is None:
+            raise PapersEvaluatorError('Cannot rank augmentation features. '
+                                       f'Out-of-fold predictions failed. {_why}')
+        if residuals.shape != (n_tr,) or not np.isfinite(residuals).all():
+            raise PapersEvaluatorError('Expected a finite out-of-fold residual for every training sample')
     if residuals is None:
         try:
             est.fit(X_base_s, y_train)
@@ -4504,6 +4513,15 @@ def _pool_and_rank_aug_features(augmentations_train, augmentations_val,
     return ranked_tr, ranked_vl, ranked_prov
 
 
+def _augmentation_score(value, objective, method, count):
+    """A failed prediction cannot decide whether augmentation improves the score."""
+    if np.isfinite(value):
+        return float(value)
+    if objective == OBJECTIVE_PREDICTIVE and os.environ.get('KIRBY_PAPERS_RUN'):
+        raise PapersEvaluatorError(f'Invalid {method} prediction score with {count} augmentation features')
+    return -np.inf
+
+
 def augment_capped(
     X_base_train, X_base_val,
     base_feature_info,
@@ -4661,12 +4679,16 @@ def augment_capped(
         _rf_b = _rf_cls(n_estimators=50, max_depth=10, random_state=42,
                         n_jobs=-1)
         _rf_b.fit(_Xb, y_train)
-        base_imp = np.nan_to_num(_rf_b.feature_importances_, nan=0.0)
-        base_order = np.argsort(base_imp)[::-1]
+        base_imp = np.asarray(_rf_b.feature_importances_)
+        if os.environ.get('KIRBY_PAPERS_RUN') and (
+                base_imp.shape != (n_base,) or not np.isfinite(base_imp).all()):
+            raise ValueError('Expected finite importance for every original feature')
+        base_order = np.argsort(np.nan_to_num(base_imp, nan=0.0))[::-1]
         del _rf_b
-    except Exception:
-        # A pathological base matrix must not abort the whole search; fall back
-        # to the existing column order, which makes displacement drop the tail.
+    except Exception as exc:
+        if os.environ.get('KIRBY_PAPERS_RUN'):
+            raise PapersEvaluatorError(
+                f'Cannot rank the original features for capped augmentation. {exc}') from exc
         base_order = np.arange(n_base)
 
     # ---- map global base column positions back to (rep, local index) ----
@@ -4748,7 +4770,7 @@ def augment_capped(
         # _evaluate_allocation is higher-is-better. Non-finite means
         # infeasible: -inf so it can never beat k=0 rather than dropping out
         # of the comparison.
-        return float(s) if np.isfinite(s) else -np.inf
+        return _augmentation_score(s, objective, 'capped', k)
 
     # k=0 first and a strict '>' below, so ties go to the SMALLEST k: keeping
     # the base intact is the default outcome, not a fallback.
@@ -5011,7 +5033,7 @@ def augment_uncapped(
         # _evaluate_allocation is higher-is-better (it negates the metric when
         # lower_is_better). A non-finite score means infeasible — -inf so it can
         # never beat k=0, instead of being dropped from the comparison.
-        return float(s) if np.isfinite(s) else -np.inf
+        return _augmentation_score(s, objective, 'uncapped', k)
 
     # k=0 first, and strict '>' below, so ties go to the SMALLEST k — keeping
     # nothing is the default outcome, not a fallback.

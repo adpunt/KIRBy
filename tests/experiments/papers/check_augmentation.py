@@ -243,11 +243,11 @@ def fit(task, model, grid, data, train, held, saved, method, cache):
 def evidence(root):
     import kirby
     from experiments import _shared
-    from kirby import find_best_hybrid
+    from kirby import find_best_hybrid, hybrid
 
     repo = Path(__file__).resolve().parents[3]
     paths = [Path(p).resolve() for p in (__file__, kirby.__file__, _shared.__file__,
-             find_best_hybrid.__file__, selected_features.__file__, search_inputs.__file__,
+             find_best_hybrid.__file__, hybrid.__file__, selected_features.__file__, search_inputs.__file__,
              aug.__file__, pruned_winners.__file__)]
     if any(not p.is_relative_to(repo) for p in paths):
         raise ValueError(f'Check imported files for {repo}. Set PYTHONPATH to its src and tests directories')

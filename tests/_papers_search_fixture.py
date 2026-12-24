@@ -180,7 +180,8 @@ def write_scores(root, name, search, fold, *, models=None, budgets=None, input_r
                     details[kind]['aug_conditions'] = [method]
                 names = list(aug.donors(name))
                 details['augmentation'] = dict(method=method, order=names, widths=dict.fromkeys(names, 3),
-                                               values_sha256=dict.fromkeys(names, '3' * 64))
+                                               values_sha256=dict.fromkeys(names, '3' * 64),
+                                               require_complete_fits=True)
         inputs = path.parent.parent / 'papers_inputs' / (path.stem + '.json')
         inputs.parent.mkdir(exist_ok=True, parents=True)
         inputs.write_text(json.dumps(details))

@@ -590,3 +590,58 @@ def test_compare_three_conditions_and_keep_scoring_times_separate(tmp_path):
     full['scores_sha256'] = ''
     with pytest.raises(ValueError, match='changed'):
         search_report._conditions(full, source)
+
+@pytest.mark.parametrize('method', ['capped', 'uncapped'])
+def test_failed_augmentation_cannot_look_like_a_valid_loss(monkeypatch, method):
+    from kirby import hybrid
+
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', 'isolated')
+    x = np.arange(72, dtype=float).reshape(12, 6)
+    y = x[:, 0]
+    donor = x[:, :1]
+    args = dict(X_base_train=x, X_base_val=x, augmentations_train={'donor': donor},
+                augmentations_val={'donor': donor}, y_train=y, y_val=y, model=object(),
+                metric_fn=None, lower_is_better=True,
+                precomputed_ranking=(donor, donor, [('donor', 0)]))
+    if method == 'capped':
+        args.update(total_budget=6, base_feature_info={'a': {'selected_indices': np.arange(6)}})
+    choose = getattr(hybrid, 'augment_' + method)
+    for first, second, count in [(np.nan, 0.6, 0), (0.7, -np.inf, 1)]:
+        scores = iter([first, second])
+        monkeypatch.setattr(hybrid, '_evaluate_allocation', lambda *a, **kw: next(scores))
+        with pytest.raises(hybrid.PapersEvaluatorError, match=f'{method} prediction score with {count}'):
+            choose(**args)
+
+    scores = iter([0.7, 0.6])
+    assert choose(**args)['n_added'] == 0
+    if method == 'capped':
+        def broken(*a, **kw):
+            raise ValueError('unusable fit')
+        monkeypatch.setattr(hybrid.RandomForestRegressor, 'fit', broken)
+        with pytest.raises(hybrid.PapersEvaluatorError, match='unusable fit'):
+            choose(**args)
+
+
+def test_papers_require_predictions_outside_each_training_group(monkeypatch):
+    from kirby import hybrid
+    from sklearn import model_selection
+
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', 'isolated')
+    x = np.arange(36, dtype=float).reshape(12, 3)
+    y = x[:, 0]
+
+    def broken(*a, **kw):
+        raise ValueError('incomplete prediction')
+
+    monkeypatch.setattr(model_selection, 'cross_val_predict', broken)
+    with pytest.raises(hybrid.PapersEvaluatorError, match='incomplete prediction'):
+        hybrid._oof_base_residuals(x, y, False, np.arange(len(y)))
+    with pytest.raises(hybrid.PapersEvaluatorError, match='keep groups together'):
+        hybrid._oof_base_residuals(x, y, False, np.zeros(len(y)))
+
+    donors = {name: x for name in aug.donors('logd')}
+    details = aug.inputs('logd', 'capped', donors, len(y))
+    aug.check_inputs(details, 'logd', 'capped')
+    del details['augmentation']['require_complete_fits']
+    with pytest.raises(ValueError, match='donor inputs'):
+        aug.check_inputs(details, 'logd', 'capped')

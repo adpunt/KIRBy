@@ -16,7 +16,9 @@
 | [Pretraining](#pretraining) | 37 of 55 search comparisons recorded complete. Four objectives passed a small ARC check. No production training result yet. | Finish the input builds, confirm storage and restart, read the full DNN winner for each fold, then verify training and the comparison with training from scratch. |
 | [Production and monitoring](#what-has-to-be-true-before-only-monitoring-remains) | The separate preview and the checkout used by waiting jobs differed. | Check the deployed code and run settings. Count genuinely available work, cover it with appropriate jobs, read the first saved results and report omissions, delays and failures. |
 
-**The hERG Ki check on ARC** reached the ten-minute limit during the capped DNN example. No example had passed the score and feature checks. Use the remaining interactive time for the four examples and resume after any interruption. The separate check of saved work after twelve timeouts has finished. The [runbook](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc) separates checks from production. No new dataset, cliff choice or pretraining build needs to hold up an independent experiment.
+**The hERG Ki check on ARC** reached the ten-minute limit during the capped DNN example. The file size alone cannot confirm a saved score. The first check lacks the input record required for a restart. The updated check reports the saved score and feature count for each model and method and can resume with the same code and inputs.
+
+The local checks distinguished an unsuccessful fit from a valid loss. If adding features gives a worse validation score, the hybrid may keep zero augmentation features. If a fit fails, the comparison is incomplete. The new checks apply to the augmented searches. They leave the 195 original searches and the separate pretraining searches unchanged. The separate check of saved work after twelve timeouts has finished. The [runbook](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc) separates checks from production. No new dataset, cliff choice or pretraining build needs to hold up an independent experiment.
 
 ## Which results are missing?
 
