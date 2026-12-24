@@ -10156,7 +10156,14 @@ def find_best_hybrid(
     from kirby.hybrid import batch_mode_enabled
     with _cache_root_override(kwargs.get('cache_dir')), \
             batch_mode_enabled(kwargs.get('batch_mode', False)):
-        return _find_best_hybrid_inner(base_reps, labels, groups, **kwargs)
+        result = _find_best_hybrid_inner(base_reps, labels, groups, **kwargs)
+        if kwargs.get('match_unaugmented_models'):
+            expected = set(kwargs['models'])
+            actual = set(result.best_by_model)
+            if expected != actual:
+                raise ValueError(f"{kwargs.get('dataset_name')} {kwargs.get('augmentation_strategy')} "
+                                 f"expected scores for {sorted(expected)}, found {sorted(actual)}")
+        return result
 
 
 def _find_best_hybrid_inner(
@@ -10427,6 +10434,9 @@ def _find_best_hybrid_inner(
     # A caller publishing the winners must stop before any unsuccessful
     # configuration can affect pruning or disappear from the final comparison.
     require_complete_search: bool = False,
+    # Compare the same named models under different feature budgets. Preserve
+    # the original search's sample limits and dataset exclusions in every fit.
+    match_unaugmented_models: bool = False,
 ) -> SearchResult:
     """
     Find the best hybrid representation configuration.
@@ -10830,7 +10840,13 @@ def _find_best_hybrid_inner(
     # Normalize models to sorted list of names. Apply the same _max_samples
     # and empirical skips that _resolve_models uses, so cached metadata
     # matches the actual model list this run will produce.
-    _skip_set = _applied_skips(dataset_name, augmentation_strategy)
+    # Apply one model policy to the cache identity and the fits. Only the
+    # model list is matched. Feature selection and all saved scores still
+    # describe the actual augmentation strategy.
+    if match_unaugmented_models and (not isinstance(models, list) or not models):
+        raise ValueError('A matched augmentation comparison requires named models')
+    model_policy = 'none' if match_unaugmented_models else augmentation_strategy
+    _skip_set = _applied_skips(dataset_name, model_policy)
 
     # Cache-path dataset key. Every policy lookup above this line uses the TRUE
     # dataset_name; every cache path below uses _ds_cache. See cache_namespace.
@@ -10854,7 +10870,7 @@ def _find_best_hybrid_inner(
         # list matches the models actually run (otherwise a stale cache built
         # with SVM present could be reused for an uncapped large-n cell that now
         # skips SVM).
-        strat_cap = _STRATEGY_MAX_SAMPLES.get((name, augmentation_strategy))
+        strat_cap = _STRATEGY_MAX_SAMPLES.get((name, model_policy))
         if strat_cap is not None:
             max_s = strat_cap if max_s is None else min(max_s, strat_cap)
         return not (max_s is not None and n_samples is not None
@@ -10891,6 +10907,10 @@ def _find_best_hybrid_inner(
         )
     else:
         _norm_models = None  # single model instance
+    if match_unaugmented_models and _norm_models != sorted(models):
+        missing = sorted(set(models) - set(_norm_models))
+        raise ValueError(f'{dataset_name} {augmentation_strategy} cannot compare '
+                         f'{missing} on {n_samples} training samples with the original model limits')
 
     # Normalize adaptive_pruning to float threshold. `True` means the calibrated
     # default, not a literal — this line held 0.15 and silently overrode the
@@ -11465,10 +11485,12 @@ def _find_best_hybrid_inner(
     resolved_models = _resolve_models(models, task_type,
                                        n_samples=n_samples,
                                        dataset_name=dataset_name,
-                                       strategy=augmentation_strategy,
+                                       strategy=model_policy,
                                        speed=speed,
                                        input_kind=_defaults_kind,
                                        model_settings=_model_settings)
+    if match_unaugmented_models and sorted(resolved_models) != _norm_models:
+        raise ValueError(f'{dataset_name} {augmentation_strategy} models differ from the request')
     if verbose:
         print(f"Models: {list(resolved_models.keys())}")
         print(f"Representations: {list(base_reps.keys())} "

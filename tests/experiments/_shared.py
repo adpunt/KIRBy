@@ -1788,6 +1788,8 @@ def search_on_fold(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
                     label_horizon=label_horizon),
             )
             _kw.update(_grid_kw)
+            if only_augmentation is not None:
+                _kw['match_unaugmented_models'] = True
             if condition_suffix is not None:
                 _kw['condition_suffix'] = condition_suffix
             if adaptive_pruning is not None:

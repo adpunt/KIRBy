@@ -294,6 +294,7 @@ def test_condition_reaches_every_search_with_training_data_only(tmp_path, monkey
             np.testing.assert_array_equal(kw['augmentations'][k], v[train])
         assert kw['augmentation_strategy'] == method and kw['adaptive_pruning_schedule']
         grid = record['distance' if kw['tier'] == 'general_distance' else 'general']
+        assert kw['match_unaugmented_models']
         assert kw['models'] == grid['models'] and kw['budgets'] == grid['budgets']
         assert kw['require_complete_search']
         calls.append((kw['tier'], kw['objective']))
@@ -322,3 +323,105 @@ def test_search_only_check_keeps_its_unset_paper_source(tmp_path):
     token = enable.change(tmp_path, ('capped',))
     enable.change(tmp_path, ('capped',), token)
     assert json.loads(path.read_text())['experiments_search'] is None
+
+
+def test_real_search_and_rebuild_keep_added_features(tmp_path, monkeypatch):
+    """Use a synthetic signal carried only by the extra features."""
+    from experiments import _shared as shared
+    from experiments.papers import selected_features as sf
+
+    rng = np.random.default_rng(646)
+    groups = np.repeat(np.arange(40), 2)
+    train, test = np.arange(64), np.arange(64, 80)
+    views = {name: rng.normal(size=(80, 12)) for name in ('first', 'second')}
+    extra = {name: rng.normal(size=(80, 3)) for name in aug.donors('logd')}
+    y = next(iter(extra.values()))[:, 0].copy()
+    settings = settings_for(tmp_path)
+    scores = {}
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
+    monkeypatch.setenv('KIRBY_RESULT_DB', '1')
+    monkeypatch.setenv('KIRBY_TUNE', '0')
+    for method in ('none', 'capped', 'uncapped'):
+        cache = aug.cache(settings, 'pruned', method)
+        monkeypatch.setenv('KIRBY_CACHE_DIR', str(cache))
+        result = shared.search_on_fold(
+            views, y, groups, train_idx=train, fold_i=0, n_outer_folds=5,
+            dataset_name='logd', augmentations=extra, only_augmentation=method,
+            task_type='regression', metric='rmse', input_kind='vector', label_horizon=0,
+            fixed_grid=dict(models=['svm'], budgets=[10], allocation_methods=['power_2'],
+                            importance_methods=['lightgbm_gain'], internal_evaluators=['lightgbm'],
+                            rep_counts=[None], n_folds=2),
+            require_complete_search=True)
+        assert not result.failures, result.failures
+        assert set(result[method].best_by_model) == {'svm'}, method
+        best = result[method].best_by_model['svm']
+        bp = best['blueprint']
+        assert bp.augmentation_strategy == method
+        scores[method] = best['score_mean']
+        path = pruned_winners._database(settings, 'logd', 0, method)
+        with sqlite3.connect(path.as_uri() + '?mode=ro', uri=True) as db:
+            saved = db.execute('SELECT model, aug_strategy, aug_names, score_mean FROM results').fetchall()
+        expected = aug.constants('logd', method)
+        assert saved == [('svm', method, expected['aug_names'], best['score_mean'])]
+        tr, va, info = shared.build_fold_hybrid(
+            {k: x[train] for k, x in views.items()}, {k: x[test] for k, x in views.items()},
+            y[train], bp, groups=groups[train],
+            augmentations_train={k: x[train] for k, x in extra.items()} if method != 'none' else None,
+            augmentations_val={k: x[test] for k, x in extra.items()} if method != 'none' else None)
+        counts = sf.feature_counts(info)
+        assert (tr.shape[0], va.shape[0]) == (len(train), len(test))
+        assert tr.shape[1] == va.shape[1] == sum(counts.values())
+        added = sum(n for name, n in counts.items() if name.startswith(sf.PREFIX))
+        assert (added > 0) == (method != 'none')
+        row = dict(features_by_rep=counts, **sf.expected(settings, 'logd', 'paper2', 'c02'))
+        sf.add_widths(row, method, extra)
+        with sf.checking(settings, 'logd', 'paper2', 'c02', row):
+            sf.check_counts(row, {k: x.shape[1] for k, x in views.items()}, method, 10, tr.shape[1])
+    assert min(scores['capped'], scores['uncapped']) < scores['none']
+
+
+def test_uncapped_and_capped_use_original_model_limits(tmp_path, monkeypatch):
+    """Check model selection before any fit, including hERG IC50 sized training sets."""
+    from importlib import import_module
+
+    engine = import_module('kirby.find_best_hybrid')
+    real = engine._resolve_models
+    monkeypatch.setenv('KIRBY_CACHE_DIR', str(tmp_path))
+
+    class Selected(Exception):
+        pass
+
+    def inspect(models, task_type, **kwargs):
+        assert kwargs['strategy'] == 'none'
+        assert list(real(models, task_type, **kwargs)) == ['svm']
+        raise Selected
+
+    def select(task, method, n):
+        x = np.arange(n, dtype=float)
+        engine.find_best_hybrid(
+            {'a': x[:, None], 'b': x[::-1, None]}, x, np.arange(n), models=['svm'],
+            dataset_name=task, metric='rmse', task_type='regression',
+            augmentations={'extra': x[:, None]}, augmentation_strategy=method,
+            match_unaugmented_models=True, verbose=False)
+
+    monkeypatch.setattr(engine, '_resolve_models', inspect)
+    for task, n in [('herg_ic50', 9607), ('flab_binding_koenig', 5001)]:
+        with pytest.raises(Selected):
+            select(task, 'uncapped', n)
+    with pytest.raises(ValueError, match='10001 training samples'):
+        select('herg_ic50', 'uncapped', 10001)
+    # A normal standalone search retains its own policy.
+    assert not real(['svm'], 'regression', n_samples=9607,
+                    dataset_name='herg_ic50', strategy='uncapped')
+
+
+def test_missing_score_cannot_be_a_successful_matched_search(monkeypatch):
+    from importlib import import_module
+    from types import SimpleNamespace
+
+    engine = import_module('kirby.find_best_hybrid')
+    monkeypatch.setattr(engine, '_find_best_hybrid_inner',
+                        lambda *args, **kwargs: SimpleNamespace(best_by_model={'dnn': {}}))
+    with pytest.raises(ValueError, match='logd capped.*svm'):
+        engine.find_best_hybrid({}, [], models=['dnn', 'svm'], dataset_name='logd',
+                                augmentation_strategy='capped', match_unaugmented_models=True)

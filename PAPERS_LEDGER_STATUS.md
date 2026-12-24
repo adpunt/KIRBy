@@ -12,6 +12,8 @@ Keep the November run, settings, claims, pointer and caches unchanged.
 The new run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`.
 Use `--run "$NEW_RUN"` for this run because `CURRENT_PAPERS` still points to the November run.
 
+**Main search update, 24 December.** The new code compares the same models with and without augmentation, saves each score separately and checks the selected features in both papers. The [artificial example](PAPERS_LEDGER_CHECKS.md) reproduced a missing SVM score and passed after the fix. The [choice of methods](PAPERS_LEDGER_BLOCKERS.md#the-main-search-comes-first) remains open. No new settings or submissions on ARC are implied by the local checks.
+
 ### Which decisions could require more searches?
 
 1. **Both papers.** Adelaide chose to let augmentation compete **during the main pruned search**. [Question 22](PAPERS_LEDGER_QUESTIONS.md#22-can-augmentation-change-which-hybrid-wins) records her words.
