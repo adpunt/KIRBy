@@ -16,6 +16,7 @@ Give the prediction task, the calculation affected, the options, the measured di
 - Questions 7 and 10 to 16 concern Paper 2 and new prediction tasks.
 - Questions 8 and 9 concern the separate cliff classifier sweep.
 - Question 17 follows the representative noise results on fold 0.
+- Topics 18 to 21 record the additional Paper 2 requirements found in the December preview. They leave the main searches unchanged.
 
 ## QM9 SELFIES conversion
 
@@ -309,3 +310,31 @@ The separate matched-pair kernel still needs up to 699.44 GiB for one training m
 ## Questions 10 to 17
 
 [Later choices and results still needed](PAPERS_LEDGER_STATUS.md#questions-waiting-for-adelaide)
+
+## Additional Paper 2 requirements
+
+### 18. Prediction intervals on Factor Xa and Mpro
+
+[C08](tests/experiments/complexity/c08_calibration.py) checks the prediction interval when a different model uses the features chosen for the first model.
+With two models there is only one other model. Factor Xa and Mpro each have three models.
+Using both alternatives would give six ordered pairs of models per task. Choosing one per model would give three.
+The choice is open. The differences in interval width and coverage are unmeasured.
+
+### 19. Training weights for multiclass HER2
+
+[C19](tests/experiments/complexity/c19_importance_weighted_training.py) compares five ways of training a model.
+Two use a weight for each training sample based on agreement with its ten nearest neighbours.
+The HER2 class numbers have no numerical order. The way to measure agreement for these labels remains open.
+
+### 20. Feature selection limits
+
+[C17](PAPERS_LEDGER_STATUS.md#c17-feature-selection) compares the hybrid with other ways of choosing features.
+One method, mRMR, chooses features that help predict the label and add information beyond features already chosen.
+The maximum feature budget, number of candidate features and number of training samples need checking against Adelaide's decisions.
+The earlier limits remain historical values.
+
+### 21. Which tasks still need the count of identical feature values?
+
+The [census](tests/experiments/opig_shared_vectors_census.py) counts samples with identical feature values on up to 31 prediction tasks.
+Check the saved files against the current inputs and the outline before asking for the list of remaining tasks.
+This count is separate from the comparison in question 7.

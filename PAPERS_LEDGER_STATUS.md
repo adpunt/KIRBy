@@ -64,7 +64,7 @@ Each line separates a software check from the evidence still needed on ARC.
 | Paper 3 | The local preview found the independent MoleculeACE comparison before the first pruned fold finished. The four representative prediction tasks still need 124 standard noise results for fold 0. | Check the comparison and the first complete task on ARC. Review fold 0 before any later noise folds. |
 
 Use the current run with the KIRBy environment active. Each command reads the saved plan.
-The last command previews the effect of opening Paper 3. It changes no settings and submits no jobs.
+The last two commands preview each paper separately. Both leave the settings and queue unchanged.
 
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy
@@ -72,11 +72,24 @@ export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
 L=tests/experiments/papers/ledger.py
 python3 -Bu "$L" --run "$NEW_RUN" audit --verify
 python3 -Bu "$L" --run "$NEW_RUN" audit --jobs
+python3 -Bu "$L" --run "$NEW_RUN" paper2-start
 python3 -Bu "$L" --run "$NEW_RUN" paper3-start
 ```
 
 At `4bc64398`, the audit reports the number of verified results for each step.
 An older plan without reduced comparisons can still pass. A partly added set of reduced comparisons needs attention.
+
+#### Paper 2 eligibility
+
+The [preview](tests/experiments/papers/paper_start.py) separates decisions from unfinished searches.
+A local copy of the December plan had 877 Paper 2 calculations pending. Of those, 526 needed no further Paper 2 settings.
+The other 351 needed a choice or an earlier experiment. The preview lists the first unmet requirement for each calculation.
+The final count of eligible calculations also checks the saved searches. The ARC counts remain unverified.
+
+A local check with synthetic scores let hERG Ki start C02 after all five pruned folds finished.
+LogD was still waiting for its own folds. Paper 3 and the comparisons with open settings stayed closed.
+The check used no trained models. On ARC, read the first production fold and check the saved inputs before opening either paper.
+Only an explicit `--apply` changes the selected paper's switch. No jobs are submitted by either command.
 
 #### Checking the unpruned comparison without repeating hERG Ki
 
@@ -1748,6 +1761,10 @@ The remaining questions below leave the 39 main vector searches unchanged.
 | 15. Regularization settings for `c16` | The [ledger](tests/experiments/papers/paper2.py) waits for the settings for LightGBM, XGBoost, GP and DNN where applicable. | Each affected prediction task |
 | 16. Augmentation in `c21` | [Paper 2](PAPER_2_OUTLINE.md) specifies one strong view and the hybrid. Prediction tasks, the view and the admission methods remain open. | `c21` only |
 | 17. Noise grid cuts | Review fold 0 on hERG Ki, Caco-2, QM9 HLG and LogD. | Selection after the representative results arrive |
+| 18. Other model for prediction intervals | [Three models](PAPERS_LEDGER_QUESTIONS.md#18-prediction-intervals-on-factor-xa-and-mpro) leave two alternatives per hybrid. | C08 on Factor Xa and Mpro |
+| 19. Multiclass training weights | [Training weights](PAPERS_LEDGER_QUESTIONS.md#19-training-weights-for-multiclass-her2) affect two of five comparisons. | C19 on multiclass HER2 |
+| 20. Feature selection limits | [The mRMR calculation](#c17-feature-selection) needs the maximum budget, candidate features and training samples. | C17 on 39 prediction tasks |
+| 21. Identical feature values | Check earlier files for [the census](#paper-2-comparisons-on-21-december) before choosing which tasks to resume. | The census on up to 31 prediction tasks |
 
 ## Search instructions
 
@@ -1757,7 +1774,7 @@ The remaining questions below leave the 39 main vector searches unchanged.
 - “just figure out an industry standard way to solve this” · For exact ties the ledger uses increasing feature count and keeps all tied scores.
   [Scikit-learn](https://github.com/scikit-learn/scikit-learn/blob/main/sklearn/model_selection/_search.py#L790-L803) selects the first best rank using [NumPy](https://numpy.org/doc/stable/reference/generated/numpy.argmin.html).
   The increasing order is a ledger convention.
-- “The reduced search is implemented using the approved conditional expansion up to three.” · Verify on ARC after all 195 standard pruned folds finish.
+- “The reduced search is implemented using the approved conditional expansion up to three.” · Verify each prediction task after its five pruned folds finish. Check the complete run after all 195 folds.
 - “Default model testing stays out of the ledger” · The initial sweep on a new prediction task belongs in the ledger.
 - “start fresh from the thesis results” · Earlier full searches need proof of unchanged settings and inputs before reuse.
 

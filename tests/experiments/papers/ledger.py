@@ -1845,8 +1845,9 @@ def main(argv=None):
     p = sub.add_parser('smoke', help='make a separate Paper 3 fold 0 run')
     p.add_argument('--source', required=True)
     p.add_argument('--search', choices=('pruned',), help='select pruned in the isolated run only')
-    p = sub.add_parser('paper3-start', help='preview the independent Paper 3 start')
-    p.add_argument('--apply', action='store_true', help='select pruned and open Paper 3')
+    for paper in ('paper2', 'paper3'):
+        p = sub.add_parser(f'{paper}-start', help=f'preview the independent Paper {paper[-1]} start')
+        p.add_argument('--apply', action='store_true', help=f'select pruned and open Paper {paper[-1]}')
     p = sub.add_parser('worker-smoke', help='copy settings to a separate run with all 5 folds')
     p.add_argument('--source', required=True)
     p.add_argument('--datasets', nargs='+', default=None)
@@ -1975,12 +1976,13 @@ def main(argv=None):
         current.load()
         print(*sections.report(current.state), sep='\n')
         return
-    if a.cmd == 'paper3-start':
-        from experiments.papers.paper3_start import start
+    if a.cmd in ('paper2-start', 'paper3-start'):
+        from experiments.papers.paper_start import start
+        paper = a.cmd.removesuffix('-start')
         try:
-            start(root, apply=a.apply)
-        except (OSError, ValueError, TypeError, KeyError) as exc:
-            sys.exit(f'Cannot start Paper 3. {exc}')
+            start(root, paper=paper, apply=a.apply)
+        except (OSError, ValueError, TypeError, KeyError, TimeoutError) as exc:
+            sys.exit(f'Cannot start Paper {paper[-1]}. {exc}')
         return
     if a.cmd == 'search-report':
         from experiments.papers import search_report

@@ -17,10 +17,11 @@ The [per-task check](../tests/experiments/papers/verify_reduced.py) checks all f
 It compares the original inputs and winning scores with the reduced search settings used by noise and similarity experiments.
 The local check with synthetic scores for ChEMBL FXa passed while LogD had no completed folds. No models ran.
 
-The [Paper 3 preview](../tests/experiments/papers/paper3_start.py) uses the ledger's scheduling checks.
+The [Paper 3 preview](../tests/experiments/papers/paper_start.py) uses the ledger's scheduling checks.
 It reports work that would become eligible on the current plan, including the independent comparison with published MoleculeACE labels.
 The December plan can use that preview before it adds the separate reduced comparisons.
 The local check preserved the running search and active pretraining settings. The November searches remain for inspection only.
+The Paper 2 preview now shares those checks. All nine local checks passed, including protection against concurrent edits and opening one paper while the other stays closed.
 
 ARC still needs to verify the comparison and the first completed production folds.
 The review of standard noise results on fold 0 still covers hERG Ki, Caco-2, QM9 HOMO–LUMO gap and LogD.
