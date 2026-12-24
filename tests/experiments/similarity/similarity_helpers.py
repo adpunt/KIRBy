@@ -231,7 +231,7 @@ def scale_fold(X_train, X_other=None):
     return A, B
 
 
-def knn_lists(X_train, X_query=None, *, metric, k_max=20):
+def knn_lists(X_train, X_query=None, *, metric, k_max=20, distance_fn=None):
     """Each query row's k_max nearest training rows under one decided distance.
 
     Returns (idx, dist), each (n_query, k). With X_query None the query rows
@@ -247,8 +247,9 @@ def knn_lists(X_train, X_query=None, *, metric, k_max=20):
     k = int(min(k_max, len(A) - (1 if self_rows else 0)))
     if k < 1:
         raise ValueError(f'knn_lists: {len(A)} training rows leave no neighbour')
+    distance = ss.feature_distance if distance_fn is None else distance_fn
     return ss._lists_from_distance(
-        lambda s, e: ss.feature_distance(Q[s:e], A, metric),
+        lambda s, e: distance(Q[s:e], A, metric),
         len(Q), len(A), k, self_rows=self_rows)
 
 
@@ -299,7 +300,7 @@ def score_prediction(y_true, pred, proba, classes, metric_name, metric_fn):
 
 
 def knn_sweep(X_train, y_train, X_val, y_val, *, axes, metric_name, metric_fn,
-              is_clf, scale=True):
+              is_clf, scale=True, distance_fn=None):
     """Predict each held-out row from its nearest training rows, at every
     decided setting: one row per (distance, neighbour count, counting scheme).
 
@@ -312,8 +313,8 @@ def knn_sweep(X_train, y_train, X_val, y_val, *, axes, metric_name, metric_fn,
         X_train, X_val = scale_fold(X_train, X_val)
     rows = []
     for metric in axes['metrics']:
-        idx, dist = knn_lists(X_train, X_val, metric=metric,
-                              k_max=axes['k_max'])
+        idx, dist = knn_lists(X_train, X_val, metric=metric, k_max=axes['k_max'],
+                              distance_fn=distance_fn)
         for k in axes['ks']:
             if k > idx.shape[1]:
                 rows.extend({'distance': metric, 'k': int(k), 'scheme': s,

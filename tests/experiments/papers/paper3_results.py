@@ -531,7 +531,7 @@ def _similarity_files(directory, task):
 
 def similarity_inputs(directory, task, settings, reduced_id):
     """Load the exact three comparisons read by the Papers s09 summary."""
-    from experiments.papers import additional_search
+    from experiments.papers import additional_search, s05_distances
 
     if not reduced_id:
         raise ValueError(f'{task} s09 needs the search ID used by s08')
@@ -563,6 +563,7 @@ def similarity_inputs(directory, task, settings, reduced_id):
         extra['similarity_training_views'] = details
     return inputs, dict(reduced_search_id=reduced_id, similarity_files=files, **extra,
                         s05_settings=inputs['s05_knn_prediction']['paper3_settings'],
+                        s05_distances=dict(s05_distances.FORMULAS),
                         **additional_search.importance_identity(task))
 
 
@@ -730,7 +731,9 @@ def validate_result(path, name, key, data, settings, *, reduced_search_ids=None)
                          and data.get('similarity_files') == _similarity_files(path.parent.parent, name),
                          f'{name} s09 no longer matches its saved scores')
                 similarity_settings.verify(settings, name, 's05', data.get('s05_settings'))
-                from experiments.papers import augmentation, training_views
+                from experiments.papers import augmentation, s05_distances, training_views
+                _require(data.get('s05_distances') == s05_distances.FORMULAS,
+                         f'{name} s09 needs the S05 binary and count distance checks')
                 if (name in plan.PAPER3_DATASETS and
                         training_views.RULES.keys() & set(augmentation.views_for(name)['general'])):
                     _, evidence = similarity_inputs(path.parent.parent, name, settings,

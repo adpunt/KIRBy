@@ -195,6 +195,7 @@ def _expected_arms(task, record, models):
 
 
 def s05_fold(task, record, fold, models, axes, selection):
+    from experiments.papers import s05_distances
     from experiments.similarity import s05_knn_prediction as s05
 
     with _at(f'{task} s05 fold {fold}'):
@@ -208,12 +209,15 @@ def s05_fold(task, record, fold, models, axes, selection):
                     arm['kind'] == 'hybrid' and arm['hybrid'] == selected), 'Different selected representation')
                 _require(not arm['conditions_unavailable'] and set(arm['conditions']) == set(s05.CONDITIONS),
                          f"Missing weighting {arm['conditions_unavailable']}")
+                extra = s05_distances.definitions(arm['training_feature_kind'])
+                _require(arm['overlap_distances'] == extra, 'Missing or changed overlap distances')
+                settings = dict(axes, metrics=[*axes['metrics'], *extra])
                 for condition, result in arm['conditions'].items():
                     with _at(condition):
                         _errors(result)
-                        _knn(result['rows'], axes, record['n_train'], record['metric'])
+                        _knn(result['rows'], settings, record['n_train'], record['metric'])
                         if selection == 'training':
-                            _knn(result['training'], axes, record['n_train'] - 1, record['metric'])
+                            _knn(result['training'], settings, record['n_train'] - 1, record['metric'])
 
 
 def _s05_summary(result):

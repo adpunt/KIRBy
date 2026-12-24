@@ -45,30 +45,40 @@ def _bit_counts(X):
     return a, C
 
 
-def dist_tanimoto(X):
+def _products(X, Y):
+    """Use row norms for a query block against a separate training matrix."""
+    Xf = X.astype(np.float64, copy=Y is None)
+    if Y is None:
+        G = Xf @ Xf.T
+        a = np.diag(G).copy()
+        return G, a[:, None] + a[None, :]
+    Yf = Y.astype(np.float64, copy=False)
+    a = np.einsum('ij,ij->i', Xf, Xf)
+    b = np.einsum('ij,ij->i', Yf, Yf)
+    return Xf @ Yf.T, a[:, None] + b[None, :]
+
+
+def dist_tanimoto(X, Y=None):
     """Tanimoto / Jaccard = c/(a+b-c). The de-facto standard coefficient.
     Works for binary AND count vectors (continuous Tanimoto: c=<x,y>,
     a=<x,x>, b=<y,y>)."""
-    Xf = X.astype(np.float64)
-    G = Xf @ Xf.T
-    a = np.diag(G).copy()
-    denom = a[:, None] + a[None, :] - G
+    G, norms = _products(X, Y)
+    denom = norms - G
     with np.errstate(divide='ignore', invalid='ignore'):
         sim = np.where(denom > 0, G / denom, 0.0)
-    np.fill_diagonal(sim, 1.0)
+    if Y is None:
+        np.fill_diagonal(sim, 1.0)
     return 1.0 - sim
 
 
-def dist_dice(X):
+def dist_dice(X, Y=None):
     """Dice = 2c/(a+b). Monotonic with Tanimoto for a single query, but the
     (n,n) geometry differs, so it is a distinct metric here."""
-    Xf = X.astype(np.float64)
-    G = Xf @ Xf.T
-    a = np.diag(G).copy()
-    denom = a[:, None] + a[None, :]
+    G, denom = _products(X, Y)
     with np.errstate(divide='ignore', invalid='ignore'):
         sim = np.where(denom > 0, 2.0 * G / denom, 0.0)
-    np.fill_diagonal(sim, 1.0)
+    if Y is None:
+        np.fill_diagonal(sim, 1.0)
     return 1.0 - sim
 
 
@@ -83,10 +93,15 @@ def dist_cosine(X):
     return np.clip(1.0 - sim, 0.0, 2.0)
 
 
-def dist_soergel(X):
+def dist_soergel(X, Y=None):
     """Soergel = sum|xi-yi| / sum max(xi,yi). Best-tier per Bajusz 2015; for
     binary vectors it equals Tanimoto distance, but for COUNT vectors it is a
     genuinely different (true-metric) distance."""
+    if Y is not None:
+        # The same ratio using sum(max) = (sum(X) + sum(Y) + L1) / 2.
+        # Avoid allocating query rows x training rows x features for S05.
+        from kirby.similarity.preprocessing import overlap_distance
+        return overlap_distance(X, Y, coefficient='soergel')
     Xf = X.astype(np.float64)
     n = Xf.shape[0]
     D = np.zeros((n, n))

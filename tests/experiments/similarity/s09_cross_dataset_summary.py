@@ -557,6 +557,9 @@ def _read_s05(r):
         extras['knn_delta_heldout'] = dict(
             e, metric=metric, lower_is_better=lib,
             source='s05 fold_reselection_result.knn')
+        counts = (r.get('fold_reselection') or {}).get('option_counts')
+        if counts is not None:
+            extras['knn_delta_heldout']['option_counts'] = counts
     return rows, extras, absent
 
 

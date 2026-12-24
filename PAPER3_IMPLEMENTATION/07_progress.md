@@ -403,3 +403,7 @@ The 49 local checks include the saved similarity inputs and their summary. The A
 ### 24 December 2026 · Checking the similarity scores before combining them
 
 S02 checks the best single representation against the training scores. S05 checks each comparison against its saved scores. Failed fits keep a fold incomplete. S09 reads S02, S05 and S08 and runs last as requested in E6. Five artificial examples passed in 10.64 seconds. They do not determine which further S05 comparison to use. Checking the saved scores on ARC is still outstanding.
+
+### 24 December 2026 · Neighbour distances on binary and count features
+
+S05 uses Tanimoto and Dice on binary inputs and also Soergel on counts. Each training split determines which distances apply before scaling or weighting. The definitions match F18. For counts [2, 0] and [1, 0], the three distances are 1/3, 1/5 and 1/2 respectively. The added distances use the selected features and require no extra searches. S09 reports the observed option counts. Asking for equal numbers of settings when the counts differ gives an explicit reason the comparison is unavailable. Neither this change nor the five local examples selects the further S05 comparison.

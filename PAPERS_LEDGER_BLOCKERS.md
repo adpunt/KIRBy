@@ -93,7 +93,7 @@ The first four items below were separate reasons for waiting in the settings pre
 
 | Comparison | What it needs |
 |---|---|
-| Neighbours on 30 tasks, s05 | Choose the hybrid on training data or give two named hybrids equal weight in the comparison. Name both if choosing equal weight. |
+| Neighbours on 30 tasks, s05 | The paper keeps the fixed comparison and the one that chooses settings using the other folds. To allow for unequal numbers of choices, either choose using training samples only or compare the same number of options on each side. Two named hybrids can still have different counts if their features allow different distances. See [S05](PAPERS_TONIGHT.md#paper-3-similarity-and-noise). |
 | Feature importance on 30 tasks, s10 | Set how strongly importance changes the feature weights and whether to keep them as calculated, scale to mean one or scale to sum one. |
 | Four cliff calculations on 14 tasks | Select the calculations and similarity coefficients. Check the actual ARC settings. The earlier suggestion of five coefficients was withdrawn. The comparisons of removing or changing labels also need the detection and label handling methods. |
 | Compare similarity measures on four tasks | Specify the folds and repetitions. Recovery needs the original scores and the number of inner folds for recovery. Do not count the original and recovery scores as independent results. |

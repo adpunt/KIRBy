@@ -41,6 +41,11 @@ counting, the scaffold group not excluded), in two conditions:
 Importance weighting in a similarity experiment's own distance (its power and
 its rescaling) is still open (handoff 2.10); the code and power are as they were.
 
+For Papers, add Tanimoto and Dice on 0/1 features and counts, plus Soergel
+on counts. Determine this separately from each arm's raw training rows.
+The extra distances use those raw features, with and without the same
+importance multipliers. The ordinary distances keep their original scaling.
+
 DECIDED 2026-10-06 (Adelaide delegated): no budget axis. Each hybrid is built
 at the budget its per-fold search chose; the 3 decided distance budgets are not
 swept here (sweeping them would multiply hybrid builds and kNN sweeps by 3).
@@ -77,7 +82,7 @@ from experiments._shared import (
     flatten_fold_weights, importance_feature_weights, fold_reselection,
 )
 from experiments.decided_grid import decided_models, decided_search, is_decided
-from experiments.papers import similarity_scores
+from experiments.papers import s05_distances, similarity_scores
 from experiments.papers.model_limits import training_size
 from experiments.similarity.similarity_helpers import (
     fold_training_inputs, saved_training_fold,
@@ -229,6 +234,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         experiment_sidecar(output_dir, 's05_knn_prediction', dataset_name),
         run_identity('s05_knn_prediction', dataset_name, data, config,
                      kwargs=kwargs, version=CHECKPOINT_VERSION, selection=selection, options=options,
+                     **({'overlap_distances': s05_distances.FORMULAS} if papers else {}),
                      knn_axes={k: v for k, v in axes.items() if k != 'source'},
                      conditions=list(CONDITIONS),
                      single_importance=imp_method, **size_stamp))
@@ -359,6 +365,25 @@ def _run_fold(data, dataset_name, fold_i, n_folds, train_idx, val_idx, *,
                 or rec['unavailable'].get('distance_search')
                 or 'not selected')
 
+    papers = similarity_scores.papers()
+
+    def sweep(weights=None, *, training=False):
+        def score(train, held, settings, **kwargs):
+            if weights is not None:
+                train = train * weights
+                if not training:
+                    held = held * weights
+            return knn_sweep(
+                train, y_tr, None if training else held, y_tr if training else y_va,
+                axes=settings, metric_name=metric_name, metric_fn=metric_fn,
+                is_clf=is_clf, scale=False, **kwargs)
+
+        rows = score(A, B, axes)
+        if arm.get('overlap_distances'):
+            extra = dict(axes, metrics=list(arm['overlap_distances']))
+            rows.extend(score(raw_train, raw_held, extra, distance_fn=s05_distances.distance))
+        return rows
+
     for name, kind, payload, model in arms:
         arm = {'kind': kind, 'conditions': {}, 'conditions_unavailable': {}}
         # Build and scale the arm's features, then sweep the unweighted
@@ -369,20 +394,24 @@ def _run_fold(data, dataset_name, fold_i, n_folds, train_idx, val_idx, *,
             if kind == 'single':
                 arm['representation'] = payload
                 X = np.asarray(reps[payload])
-                A, B = scale_fold(X[train_idx], X[val_idx])
+                raw_train, raw_held = X[train_idx], X[val_idx]
                 feat_info = None
             else:
                 arm['hybrid'] = entry_record(payload)
                 arm['selected_for_model'] = model
-                X_tr_h, X_va_h, feat_info = build_fold_entry(
+                raw_train, raw_held, feat_info = build_fold_entry(
                     data, payload, train_idx=train_idx, val_idx=val_idx,
                     model_factory=factories.get(model) if model else None,
                     metric_fn=metric_fn, lower_is_better=lower_is_better)
-                A, B = scale_fold(X_tr_h, X_va_h)
+            if papers:
+                features = s05_distances.feature_kind(raw_train)
+                arm['training_feature_kind'] = features
+                arm['overlap_distances'] = s05_distances.definitions(features)
+                if arm['overlap_distances'] and s05_distances.feature_kind(raw_held) == 'continuous':
+                    raise ValueError('Held-out values are incompatible with the training fingerprints or counts')
+            A, B = scale_fold(raw_train, raw_held)
             arm['width_built'] = int(A.shape[1])
-            rows = knn_sweep(A, y_tr, B, y_va, axes=axes,
-                             metric_name=metric_name, metric_fn=metric_fn,
-                             is_clf=is_clf, scale=False)
+            rows = sweep()
             arm['conditions']['unweighted'] = {
                 'rows': rows,
                 'best_on_this_fold': best_knn_setting(rows, lower_is_better),
@@ -416,9 +445,7 @@ def _run_fold(data, dataset_name, fold_i, n_folds, train_idx, val_idx, *,
             if w.shape[0] != A.shape[1]:
                 raise ValueError(f'weight/feature mismatch: w={w.shape[0]} '
                                  f'vs X={A.shape[1]}')
-            rows_w = knn_sweep(A * w, y_tr, B * w, y_va, axes=axes,
-                               metric_name=metric_name, metric_fn=metric_fn,
-                               is_clf=is_clf, scale=False)
+            rows_w = sweep(w)
             arm['conditions']['importance_weighted'] = {
                 'rows': rows_w,
                 'best_on_this_fold': best_knn_setting(rows_w,
@@ -431,10 +458,7 @@ def _run_fold(data, dataset_name, fold_i, n_folds, train_idx, val_idx, *,
                   f"{why[:120]}")
         if selection == 'training':
             for condition, block in arm['conditions'].items():
-                features = A if condition == 'unweighted' else A * w
-                block['training'] = knn_sweep(
-                    features, y_tr, None, y_tr, axes=axes, metric_name=metric_name,
-                    metric_fn=metric_fn, is_clf=is_clf, scale=False)
+                block['training'] = sweep(None if condition == 'unweighted' else w, training=True)
         rec['arms'][name] = arm
 
     for name, why in rec['arms_missing'].items():
@@ -495,12 +519,24 @@ def _summarise(results, n_folds, axes, lower_is_better, metric_name, *, quiet=Fa
                     for n, c in cells.items() if c['kind'] == 'hybrid']
     base_cands = {n: list(c['fold_scores']) for n, c in cells.items()
                   if c['kind'] == 'single' and c['condition'] == 'unweighted'}
+    # The features chosen on a fold can change which distances are defined.
+    # Count only the options fold_reselection can actually compare on it.
+    def counts(kind, index):
+        return sum(1 for cell in cells.values()
+                   if cell['kind'] == kind
+                   and (kind == 'hybrid' or cell['condition'] == 'unweighted')
+                   and cell['n_folds_scored'] >= min(2, n_folds)
+                   and cell['fold_scores'][index] is not None
+                   and np.isfinite(cell['fold_scores'][index]))
+
     results['fold_reselection'] = {
         'lower_is_better': bool(lower_is_better),
         'recipe_selection': 'fold_train_rows',
         'exclude_folds': [],
         'candidates_by_model': {'knn': hybrid_cands} if hybrid_cands else {},
         'baselines_by_model': {'knn': base_cands} if base_cands else {},
+        'option_counts': [dict(fold=int(f), hybrid=counts('hybrid', int(f)),
+                               single=counts('single', int(f))) for f in results['per_fold']],
         'note': ('every hybrid and representation was chosen on its own '
                  "fold's training rows; the re-pick is over kNN cells (arm, "
                  'condition, distance, neighbour count, counting scheme) by '
@@ -650,8 +686,11 @@ def _selected_comparison(results, lower_is_better):
         counts = {kind: len(values) for kind, values in available.items()}
         record = {'fold': int(f), 'option_counts': counts}
         out.append(record)
-        if not all(counts.values()) or (not training and counts['single'] != counts['hybrid']):
+        if not all(counts.values()):
             record['unavailable'] = 'No comparable settings'
+            continue
+        if not training and counts['single'] != counts['hybrid']:
+            record['unavailable'] = 'The selected hybrids and single representations have unequal option counts'
             continue
         for kind, values in available.items():
             best = max(values, key=lambda k: sign * values[k][0])

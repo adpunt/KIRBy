@@ -119,7 +119,9 @@ The December plan lacks these six comparisons from the outline. The two marked t
 
 ### Paper 3 similarity and noise
 
-Local examples for S02, S05, S08 and S10 now fit the features on the training samples and use the same features for prediction. S08 and S10 reject missing fits before completion or reuse. An undefined Spearman correlation due to constant predictions is recorded separately. Check the saved scores on ARC. S02 checks the winning single representation against the training scores. S05 checks the fixed and selected scores. S09 verifies the three input comparisons before it reports them. The extra distances for binary features and counts in S05 still need implementing. Check training features in the noise experiments too.
+Local examples for S02, S05, S08 and S10 now fit the features on the training samples and use the same features for prediction. S08 and S10 reject missing fits before completion or reuse. An undefined Spearman correlation due to constant predictions is recorded separately. Check the saved scores on ARC. S02 checks the winning single representation against the training scores. S05 checks the fixed and selected scores. S09 verifies the three input comparisons before it reports them. S05 now includes Tanimoto and Dice for binary features, plus Soergel for counts. No new search is needed. The checks on the noise experiments are next.
+
+S05 compares predictions from nearest neighbours in a hybrid and in a single representation. A choice from more settings can look better just by chance. Across five folds of 30 tasks, the ordinary distances alone give 10,320 single settings and up to 30,060 hybrid settings when both importance conditions are included. Choosing on training samples would add up to 40,380 training scores for those distances. On each fold add 24 settings per binary representation and 36 per count representation. The real counts depend on the features that win each fold. The competing approach would compare equal numbers of settings. No fixed pair of hybrids is available on all 30 tasks. Keep both original readings and their counts. The additional comparison is still open.
 
 ### Activity cliffs
 

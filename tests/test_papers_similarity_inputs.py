@@ -60,6 +60,8 @@ def test_summary_requires_unchanged_input_files_and_search_identity(results):
         check.validate_result(path, TASK, 's09', record, SETTINGS, reduced_search_ids={TASK: IDENTITY})
 
     verify(summary)
+    with pytest.raises(ValueError, match='S05 binary and count'):
+        verify(dict(summary, s05_distances={}))
     changed = dict(SETTINGS, paper3=dict(s05_selection='equal',
                                         s05_options=['distance_hybrid', 'similarity_hybrid']))
     with pytest.raises(ValueError, match='KIRBY_S05_SELECTION'):

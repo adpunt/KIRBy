@@ -47,7 +47,8 @@ def neighbours(models, axes, names, fold=0):
     for key in ('distance_hybrid', 'similarity_hybrid'):
         arms[key] = dict(kind='hybrid', hybrid=sel[key])
     for arm in arms.values():
-        arm.update(width_built=1, conditions_unavailable={}, conditions={
+        arm.update(width_built=1, training_feature_kind='continuous', overlap_distances={},
+                   conditions_unavailable={}, conditions={
             c: dict(rows=rows(axes), training=rows(axes)) for c in ('unweighted', 'importance_weighted')})
     missing = {f'general_{m}_2':
                f'the per-fold general search gave {m} fewer than 2 hybrids with distinct selected features'
