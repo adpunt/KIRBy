@@ -54,6 +54,31 @@ def test_no_job_on_login_or_in_batch(tmp_path, monkeypatch):
         early.run(tmp_path, None, 600)
 
 
+def test_choose_remaining_checks_on_short_session(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(early, 'session', lambda: None)
+    monkeypatch.setattr(early, 'prepare', lambda source, data=None: tmp_path)
+    monkeypatch.setattr(early, 'run_one', lambda root, job, seconds: not calls.append(job[2]))
+    monkeypatch.setattr(early, 'run_augmentation', lambda *a: not calls.append('augmentation'))
+    monkeypatch.setattr(early, 'timed_out', lambda *a: not calls.append('saved-work'))
+    flags = ['--run', str(tmp_path), '--check', str(tmp_path), '--saved-work',
+             '--moleculeace-dir', str(tmp_path)]
+    assert early.main(flags) == 0
+    assert calls == ['augmentation', 'saved-work', 'reps', 's01', 'c04', 'c01', early.BENCHMARK[2]]
+    calls.clear()
+    assert early.main(flags + ['--only', 'augmentation']) == 0
+    assert calls == ['augmentation']
+    calls.clear()
+    assert early.main(flags + ['--only', 's01', 'c01']) == 0
+    assert calls == ['reps', 's01', 'c01']
+    calls.clear()
+    assert early.main(['--run', str(tmp_path), '--only', 'saved-work']) == 0
+    assert calls == ['saved-work']
+    with pytest.raises(SystemExit):
+        early.main(['--run', str(tmp_path), '--only', 'augmentation'])
+    assert calls == ['saved-work']
+
+
 def test_only_the_isolated_search_can_be_used_for_augmentation(tmp_path, monkeypatch):
     import json
     from experiments.papers import check_augmentation as check

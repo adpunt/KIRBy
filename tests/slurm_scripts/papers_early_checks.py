@@ -28,6 +28,8 @@ CASES = ((TASK, 'reps', 'reps'), (TASK, 'paper3', 's01'),
          (TASK, 'paper2', 'c04'), (TASK, 'paper2', 'c01'))
 BENCHMARK = (moleculeace_check.NAME, 'paper3', moleculeace_check.UNIT)
 RESERVE = 300
+HERG = tuple(job[2] for job in CASES)
+CHECKS = ('augmentation', 'saved-work', *HERG, 'moleculeace')
 
 
 def session():
@@ -162,28 +164,49 @@ def timed_out(source, limit):
     return code == 0
 
 
-def run(source, data, limit, check=None, saved_work=False):
+def run(source, data, limit, check=None, saved_work=False, only=None):
     session()
+    selected = set(only) if only else set(HERG)
+    if not only:
+        if check is not None:
+            selected.add('augmentation')
+        if data is not None:
+            selected.add('moleculeace')
+        if saved_work:
+            selected.add('saved-work')
+    if 'augmentation' in selected and check is None:
+        raise ValueError('Use --check with the separate hERG Ki run for augmentation')
+    if 'moleculeace' in selected and data is None:
+        raise ValueError('Use --moleculeace-dir with the 30 checked CSV files')
     ok = True
-    if check is not None:
+    if 'augmentation' in selected:
         try:
             ok &= run_augmentation(check.resolve(strict=True), limit)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             print(f'Check augmentation | {exc}')
             ok = False
-    try:
-        root = prepare(source)
-        print(f'Isolated hERG Ki check | {root}', flush=True)
-        for job in CASES:
-            passed = run_one(root, job, limit)
-            ok &= passed
-            if not passed and job[1] == 'reps':
-                print('The three hERG Ki experiments need the views first.')
-                break
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        print(f'Check hERG Ki | {exc}')
-        ok = False
-    if data is not None:
+    if 'saved-work' in selected:
+        try:
+            ok &= timed_out(source, limit)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f'Check saved work | {exc}')
+            ok = False
+    if selected.intersection(HERG):
+        try:
+            root = prepare(source)
+            print(f'Isolated hERG Ki check | {root}', flush=True)
+            for job in CASES:
+                if job[1] != 'reps' and job[2] not in selected:
+                    continue
+                passed = run_one(root, job, limit)
+                ok &= passed
+                if not passed and job[1] == 'reps':
+                    print('The three hERG Ki experiments need the views first.')
+                    break
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f'Check hERG Ki | {exc}')
+            ok = False
+    if 'moleculeace' in selected:
         # This comparison has its own 30 inputs and can run if hERG Ki failed.
         try:
             root = prepare(source, data.resolve(strict=True))
@@ -195,12 +218,6 @@ def run(source, data, limit, check=None, saved_work=False):
         except (OSError, ValueError, KeyError, TypeError) as exc:
             print(f'Check MoleculeACE | {exc}')
             ok = False
-    if saved_work:
-        try:
-            ok &= timed_out(source, limit)
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            print(f'Check saved work | {exc}')
-            ok = False
     print('No production settings or claims changed. No jobs submitted.')
     return int(not ok)
 
@@ -211,13 +228,15 @@ def main(argv=None):
     parser.add_argument('--moleculeace-dir', type=Path)
     parser.add_argument('--check', type=Path, help='separate hERG Ki run with finished pruned fold 0')
     parser.add_argument('--saved-work', action='store_true', help='check saved work after time limits')
+    parser.add_argument('--only', choices=CHECKS, nargs='+',
+                        help='run just the selected checks, including the views each experiment needs')
     parser.add_argument('--unit-timeout', type=int, default=600, help='seconds per check')
     args = parser.parse_args(argv)
     if args.unit_timeout <= 0:
         parser.error('Use a positive number of seconds')
     try:
         return run(args.run.resolve(strict=True), args.moleculeace_dir, args.unit_timeout, args.check,
-                   args.saved_work)
+                   args.saved_work, args.only)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         parser.error(str(exc))
 

@@ -2,7 +2,7 @@
 
 [Tonight’s shared list](PAPERS_TONIGHT.md) · [Questions and evidence](PAPERS_LEDGER_BLOCKERS.md) · [Numbered questions and decisions](PAPERS_LEDGER_QUESTIONS.md) · [Local checks](PAPERS_LEDGER_CHECKS.md)
 
-**ARC at 20:05:55 UK time on 24 December** · Eight main searches and ten pretraining comparisons were running. Nine jobs had timed out. Check two further Factor Xa jobs with Slurm. Factor Xa fold 1 for pretraining had 75 of 180 LightGBM scores saved. Read the [job numbers and saved work](PAPERS_TONIGHT.md#arc-progress) before counting retries. The 150 waiting jobs covered 145 ready calculations by count before augmentation. Their running times were unknown. No new jobs have been submitted from this chat.
+**ARC on 24 December, 20:32 to 20:36 UK time** · The [shared list](PAPERS_TONIGHT.md) gives all twelve timeouts and queue estimates. Seven main searches and ten pretraining comparisons were running. The five interrupted main searches held 10,415 scores. No main fold was recorded complete. The 150 waiting jobs use earlier code. Estimates with the reviewed code give 154 ready now, 384 with both approved searches and 457 after opening the first three experiments. Check the actual settings, time and memory before topping up. No new job was submitted from this chat.
 At `7cf3aa83` all 34 saved pretraining searches and the files and headers of all 31 view builds passed verification.
 ARC 14323472 reached its time limit on the first attempt at ChEMBL FXa fold 1 for pretraining. Fifteen other pretraining searches were active at that earlier check.
 The queue report now recognises the earlier plan when both the reduced comparisons and their switch are absent. No extension is required to read it.

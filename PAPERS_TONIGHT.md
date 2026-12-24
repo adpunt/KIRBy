@@ -1,11 +1,11 @@
 # Papers 2 and 3 · what still needs doing
 
-**24 December · ARC snapshot at 20:05:55 UK time.** The ledger is running searches. Neither paper is collecting its experiment results yet. The first priority is to add the two approved searches while keeping the work already done. The next priority is to start each experiment as soon as its own inputs are ready.
+**24 December · ARC report at 20:32 UK time and saved scores at 20:36.** The ledger is running searches. Neither paper is collecting its experiment results yet. The first priority is to add the two approved searches while keeping the work already done. The next priority is to start each experiment as soon as its own inputs are ready.
 
 | Work in the December run | Finished | What still needs to happen |
 |---|---:|---|
 | Build and check the views | 31 of 39 | Resume four FLAb builds after their time limits. Finish the private rebuilds for three QM9 properties and hERG blocking. |
-| Main searches | 0 of 195 original folds | 8 confirmed running. Add 155 capped and 155 uncapped searches on the same folds. |
+| Main searches | 0 of 195 original folds | 7 confirmed running. Add 155 capped and 155 uncapped searches on the same folds. |
 | Full comparisons | 0 of 400 | Check the full search at the selected budget for each model and fold. |
 | Reduced comparisons | Absent from this run | Add 400 after checking compatibility with existing jobs. |
 | Paper 2 | 0 of 877 | Open the experiments with checked inputs and settings. Six further comparisons from the outline are listed below. |
@@ -13,7 +13,17 @@
 | Pretraining | 37 of 55 search comparisons recorded, 0 of 220 training calculations | Verify the three newest comparisons, the molecule lists and the training checks. |
 | New datasets and sequence comparisons | No initial model sweeps registered in this run | Add the new work after the input and model checks. Keep the current 39 vector tasks. |
 
-The two papers share 30 prediction tasks. Count their searches once. One ARC job can finish several calculations. The last report found **150 waiting jobs for 145 ready calculations**, before adding augmentation. Slurm confirmed 18 active calculations and nine timeouts. Two more Factor Xa jobs need an accounting check. Include confirmed retries in the next count. There were no matching runtimes for those 145 calculations. The [ARC queue preview](tests/slurm_scripts/runbook/PAPERS.md#top-up-general-arc-jobs) now subtracts existing waiting jobs. Check it again after adding the two searches. C03 needs at least 100G. The report matches those jobs separately from the usual 64G jobs. Work still closed needs a fresh count as it opens.
+The two papers share 30 prediction tasks. Count their searches once. One ARC job can finish several calculations. The report compared the code in the separate check (`6dd51f30`) with the checkout used by waiting jobs (`b0ea8b23`). They differed in 69 files. Seven main searches and ten pretraining comparisons were running. **Update the checkout after the checks, then count again before submitting.** The run changed during the report.
+
+| Estimate with the checked code | Ready | Beyond 150 waiting ARC jobs |
+|---|---:|---:|
+| Current work including nine retries | 154 | 4 |
+| After adding capped and uncapped searches | 384 | 234 |
+| After also opening C01, C04 and S01 | 457 | 307 |
+
+Use the line that matches the work actually open. These counts have no matching runtimes. The other three retries are pretraining comparisons waiting behind the main searches. MoleculeACE still needs the private files.
+
+The [ARC queue preview](tests/slurm_scripts/runbook/PAPERS.md#top-up-general-arc-jobs) now subtracts existing waiting jobs. Check it again after adding the two searches. C03 needs at least 100G. The report matches those jobs separately from the usual 64G jobs. Work still closed needs a fresh count as it opens.
 
 **What the 31 completed builds could support.** Of these, 23 have augmentation features. Five folds and two extra searches per fold give 230 searches after enabling augmentation. The eight unfinished tasks account for the other 80. Separately, the completed builds cover 31 C01, 20 C04 and 22 S01 calculations. These are potential counts based on the task list. The ARC report checks the files and the queue.
 
@@ -25,7 +35,7 @@ On the login node use the [read-only report](tests/slurm_scripts/runbook/PAPERS.
 
 ## What to do first
 
-- [ ] **ARC progress chat** · Check how much work each of the nine timed-out jobs saved. They are listed under ARC progress. Check FLAb, hERG IC50 and the two private rebuilds. Report the new queue count here.
+- [ ] **ARC progress chat** · Check how much work each of the twelve timed-out jobs saved. They are listed under ARC progress. Check FLAb, hERG IC50 and the two private rebuilds. Report the new queue count here.
 - [ ] **Main ledger chat** · Run the [two previews](tests/slurm_scripts/runbook/PAPERS.md#augmentation-in-the-main-pruned-search) on the separate hERG Ki check and on the December run. Check the new searches and score reading on ARC. Add both to the December run, then confirm 505 searches across 195 outer folds. Preserve the original scores and attempts.
 - [x] **Main ledger chat** · [Matched the experiments to the searches they need](#which-searches-do-the-experiments-need). The full and reduced comparisons stay in the plan. ARC verification is separate.
 - [ ] **Main ledger chat** · Check that the existing jobs can still take work after each change. Preview the extra calculations. Compare each job's remaining time and memory with the work available. Use ARC for CPU work and HTC for GPU work. Submit general jobs to the ledger for any uncovered work.
@@ -101,6 +111,10 @@ A task’s main winners come from its five folds, including both augmentation me
 
 The time estimate and slow warning compare completed folds from the same search. The original, capped and uncapped methods each keep their own timings. Until the first fold of a method finishes for a task, the estimate for that method is unknown.
 
+24 December, 20:36 · Five interrupted main searches held 10,415 scores in total. This includes scores from different searches and does not establish a completed fold. Two Factor Xa folds had no scores in the main table. Check the separate adaptive pruning files before estimating what remains.
+
+24 December, 20:32 · All twelve timeouts used the first of four attempts. Nine can resume now. The three pretraining comparisons wait behind the main searches. The six eligible builds cover the four FLAb tasks, one shared QM9 build and hERG blocking. HLM fold 0 and Factor Xa folds 0 and 3 are confirmed timeouts.
+
 24 December, 20:22 · A general ARC job now considers its time left before resuming a timed-out calculation. If the previous attempt ran longer than that, the job tries other eligible work first. If there is no alternative it can still resume. This does not change the four-attempt limit. The previous attempt’s duration is not an estimate of the time left.
 
 24 December, 20:05:55 · Eight main searches and ten pretraining comparisons were active. No build was running. All four FLAb builds reached their time limit. The three QM9 tasks and hERG blocking were waiting. Slurm accounting is still needed for Factor Xa main folds 0 and 3 (14323490 and 14323491). HLM fold 0 (14323492) had two minutes left. The four slow D2 folds advanced.
@@ -110,8 +124,10 @@ The time estimate and slow warning compare completed folds from the same search.
 | What timed out | Job numbers | Evidence so far |
 |---|---|---|
 | FLAb expression for Koenig | 14323488 | The log reached 2,000 of 4,277 sequences. Check the saved predictions. |
-| Main search, HER2 binary fold 0 | 14323489 | The log reached 2,999 of 3,360 configurations. Check the saved scores. |
-| Main search, Factor Xa fold 2 | 14323481 | Saved counts needed |
+| Main search, HER2 binary fold 0 | 14323489 | 2,975 general search scores saved. The log reached 2,999 of 3,360 configurations. |
+| Main search, Factor Xa fold 0 | 14323490 | 2,560 general search scores saved. |
+| Main search, Factor Xa folds 2 and 3 | 14323481 and 14323491 | Both main tables were empty. Check progress during pruning. |
+| Main search, HLM fold 0 | 14323492 | 3,360 general, 1,400 similarity and 120 kNN search scores saved. |
 | Pretraining comparisons, hERG IC50 fold 0 and LogD fold 2 | 14323480 and 14323479 | Saved counts needed |
 | Pretraining comparison, Factor Xa fold 1 | 14323472 | 75 of 180 LightGBM scores saved. Resume the remaining 105 in this comparison. The log reached 78. Verify the pruned search and DNN comparisons independently. |
 | FLAb binding for Koenig, expression and binding for Adams | 14323474, 14323483 and 14323484 | Check finished views and saved ProstT5 predictions before estimating the remaining time. |

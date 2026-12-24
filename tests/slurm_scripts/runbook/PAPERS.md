@@ -619,7 +619,9 @@ The first check reuses the training molecules from hERG Ki fold 0. For the DNN a
 
 Look for FINISHED for the hERG Ki views, S01, C04, C01 and the separate MoleculeACE comparison. Each has up to 600 seconds. The command allows 300 seconds for the end of the allocation. WAIT means there was too little time to start that calculation. TIMEOUT means the calculation started and needs its log reviewed. Repeating with unchanged source settings checks earlier saved results and leaves failed attempts in place. Check each log before opening the corresponding production work. Main searches stay closed in both private runs.
 
-The last check reads work saved by jobs that Slurm confirms timed out and the ledger still lists as running. A later attempt takes precedence. Pruned counts exclude preliminary scores used for pruning. Full and reduced counts use the model and settings from that fold. A missing or invalid file cannot establish completion. The FLAb counts use verified predictions for distinct sequences in that task. Different tasks can share sequences. Do not add their counts. No job is restarted by this report.
+With `--saved-work`, the command checks timeouts straight after augmentation. On another allocation, use `--only` with the names still needed. For example, append `--only s01 c04` to the command above to read the views first, then check these two experiments. The available names are `augmentation`, `saved-work`, `reps`, `s01`, `c04`, `c01` and `moleculeace`. Supply `--check` for augmentation and `--moleculeace-dir` for MoleculeACE.
+
+The timeout check reads work saved by jobs that Slurm confirms timed out and the ledger still lists as running. A later attempt takes precedence. Pruned counts exclude preliminary scores used for pruning. Full and reduced counts use the model and settings from that fold. A missing or invalid file cannot establish completion. The FLAb counts use verified predictions for distinct sequences in that task. Different tasks can share sequences. Do not add their counts. No job is restarted by this report.
 
 ## Top up general ARC jobs
 
