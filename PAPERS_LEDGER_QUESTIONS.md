@@ -325,6 +325,14 @@ The earlier experiment used fixed hybrid settings and skipped the augmented hybr
 The [Paper 2 comparison](AUGMENTATION.md#paper-2-augmentation-comparison) now reads its own settings, including the named single view and the choice of hybrid.
 Question 16 remains open. No comparison with the winning hybrid from the current searches has been verified on ARC.
 
+### 16. Which comparisons belong in the separate Paper 2 augmentation experiment?
+
+**Open.** [C21](AUGMENTATION.md#paper-2-augmentation-comparison) measures the change in prediction when the starting view stays the same. The hybrid also stays the same. Question 22 already settled how a hybrid wins the main search.
+
+There are 31 tasks with engineered features and eight antibody tasks without any. For example, anti-coronavirus binding has ten ordinary views. Start with one view, compare its prediction score with the score after adding selected features from the other nine, and compare that with adding equally many random features. The original hybrid provides another reference. There are no engineered features to add to the hybrid for this task.
+
+The eight tasks can support that comparison if Adelaide chooses it. The code requires the explicit choice `other_views`. The effect on held-out scores and computation time is unmeasured. The other C21 choices, including the starting views and how many features each view offers, remain open. These settings leave both main searches unchanged.
+
 ### 22. Can augmentation change which hybrid wins?
 
 **Yes.** On 24 December Adelaide answered “yes” to “Should a hybrid with augmentation be allowed to win the main search for Papers 2 and 3?”

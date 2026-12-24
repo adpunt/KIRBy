@@ -77,8 +77,19 @@ def test_echo_uses_training_values_only():
 
 
 @pytest.mark.parametrize('hybrid', ['fixed', 'pruned_winner'])
-def test_independent_augmentation(monkeypatch, task, hybrid):
+@pytest.mark.parametrize('engineered', [True, False])
+def test_independent_augmentation(monkeypatch, task, hybrid, engineered):
     options = settings(hybrid)
+    if not engineered:
+        monkeypatch.setitem(c21.DATASET_REPS[task], 'augmentation', [])
+        with pytest.raises(ValueError, match='Choose the other views'):
+            augmentation.request(options, task)
+        options['paper2']['c21_comparison'][task]['sources'] = 'other_views'
+    else:
+        forbidden = copy.deepcopy(options)
+        forbidden['paper2']['c21_comparison'][task]['sources'] = 'other_views'
+        with pytest.raises(ValueError, match='sources'):
+            augmentation.request(forbidden, task)
     assert paper2.hold(options, dict(dataset=task), {}, 'c21') is None
     env = {'KIRBY_SEARCH_AUG': 'none'}
     paper2.command('python', '.', task, 'c21', options, env)
@@ -89,7 +100,7 @@ def test_independent_augmentation(monkeypatch, task, hybrid):
 
     x = np.arange(60, dtype=float).reshape(12, 5)
     data = dict(labels=x[:, 0], groups=np.arange(12), task_type='regression',
-                reps={'view': x, 'another': x + 1}, augmentations={'donor': x[:, :1]})
+                reps={'view': x, 'another': x + 1}, augmentations={'donor': x[:, :1]} if engineered else {})
     folds = [(np.arange(6), np.arange(6, 12)), (np.arange(6, 12), np.arange(6))]
     spec = dict(allocation_methods='weighted_global', importance_methods='lightgbm_gain',
                 internal_evaluators='match', budgets=[2, 3], rep_count=None,
@@ -136,21 +147,29 @@ def test_independent_augmentation(monkeypatch, task, hybrid):
     result = c21.run(data, {'n_splits': 2}, None, task, **augmentation.arguments(task))
     assert len(originals) == (2 if hybrid == 'pruned_winner' else 0)
     assert all(bp.augmentation_strategy == 'none' for bp in originals)
-    assert len(result['rep_results']) == 11
-    assert len(result['hybrid_results']) == (3 if hybrid == 'pruned_winner' else 6)
+    assert len(result['rep_results']) == (11 if engineered else 5)
+    assert len(result['hybrid_results']) == (3 if engineered else 1) * (1 if hybrid == 'pruned_winner' else 2)
+    if not engineered:
+        assert {r['condition'] for r in result['rep_results']} == {
+            'A_baseline', 'C_topreps_n2', 'R_rand_n2'}
+        assert result['h1_skipped_reason'] == augmentation.NO_ENGINEERED
 
     def check(value):
         paper2._check_c21(value, task, options, 2, ['model'])
         augmentation.check_sources(value, task, 'example/complexity')
 
     check(result)
+    altered = copy.deepcopy(result)
+    altered['aug_reps'] = [] if engineered else ['phantom']
+    with pytest.raises(ValueError, match='Incomplete c21'):
+        check(altered)
     for group in ('rep_results', 'hybrid_results'):
         shortened = copy.deepcopy(result)
         shortened[group].pop()
         with pytest.raises(ValueError, match='Missing c21'):
             check(shortened)
         duplicate = copy.deepcopy(result)
-        duplicate[group][-1] = duplicate[group][-2]
+        duplicate[group].append(duplicate[group][-1])
         with pytest.raises(ValueError, match='repeated'):
             check(duplicate)
     if hybrid == 'pruned_winner':
@@ -158,6 +177,8 @@ def test_independent_augmentation(monkeypatch, task, hybrid):
         changed['hybrid_results'][0]['per_fold'][0]['source_sha256'] = 'old'
         with pytest.raises(ValueError, match='Changed C21 search'):
             check(changed)
+        if not engineered:
+            return
         result['hybrid_results'][-1]['per_fold'][1]['winner'] = 'different'
         with pytest.raises(ValueError, match='Different original'):
             check(result)

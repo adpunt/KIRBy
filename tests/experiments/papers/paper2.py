@@ -466,7 +466,10 @@ def _check_c21(data, ds, settings, count, models):
     comparison = augmentation.request(settings, ds)
     methods = comparison['methods']
     view = comparison['view']
-    conditions = augmentation.single_conditions(comparison['top_n'])
+    other_views_only = comparison.get('sources') == augmentation.OTHER_VIEWS
+    conditions = augmentation.single_conditions(comparison['top_n'], other_views_only=other_views_only)
+    expected_names = augmentation.views_for(ds)
+    reason = augmentation.NO_ENGINEERED if other_views_only else None
     budgets = comparison.get('hybrid_budgets', [None])
     summary = data.get('summary') or {}
     if (data.get('result_version') != augmentation.VERSION
@@ -475,7 +478,9 @@ def _check_c21(data, ds, settings, count, models):
             or data.get('base_reps') != [view] or data.get('top_n') != comparison['top_n']
             or data.get('selection') != comparison['hybrid']
             or data.get('selection_scope') != 'fold_train_rows'
-            or data.get('augmentation_skipped_reason') or data.get('h1_skipped_reason')
+            or data.get('augmentation_skipped_reason') or data.get('h1_skipped_reason') != reason
+            or data.get('aug_reps') != sorted(expected_names.get('augmentation') or ())
+            or set(data.get('base_dims') or {}) != set(expected_names['general'])
             or summary.get('n_tests') != len(models) * len(methods) * len(conditions)
             or summary.get('n_skipped') != 0 or data.get('n_folds') != count):
         raise ValueError(f'Incomplete c21 augmentation for {ds}')
@@ -485,7 +490,8 @@ def _check_c21(data, ds, settings, count, models):
             expected = {(m, 'none', 'A_baseline') for m in models}
             expected.update((m, s, c) for m in models for s in methods for c in conditions)
         else:
-            expected = {(m, s, b) for m in models for s in ['none', *methods] for b in budgets}
+            strategies = ['none'] if other_views_only else ['none', *methods]
+            expected = {(m, s, b) for m in models for s in strategies for b in budgets}
         seen = set()
         originals = {}
         for item in data.get(group) or []:

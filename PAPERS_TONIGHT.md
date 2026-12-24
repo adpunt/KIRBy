@@ -15,6 +15,8 @@
 
 The two papers share 30 prediction tasks. Count their searches once. One ARC job can finish several calculations. The last report found **150 waiting jobs for 145 ready calculations**, before adding augmentation. Slurm confirmed 18 active calculations and nine timeouts. Two more Factor Xa jobs need an accounting check. Include confirmed retries in the next count. There were no matching runtimes for those 145 calculations. The [ARC queue preview](tests/slurm_scripts/runbook/PAPERS.md#top-up-general-arc-jobs) now subtracts existing waiting jobs. Check it again after adding the two searches. C03 needs at least 100G. The report matches those jobs separately from the usual 64G jobs. Work still closed needs a fresh count as it opens.
 
+**What the 31 completed builds could support.** Of these, 23 have augmentation features. Five folds and two extra searches per fold give 230 searches after enabling augmentation. The eight unfinished tasks account for the other 80. Separately, the completed builds cover 31 C01, 20 C04 and 22 S01 calculations. These are potential counts based on the task list. The ARC report checks the files and the queue.
+
 ## One ARC report
 
 On the login node use the [read-only report](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight). Compare **Now**, **With both searches**, and **Including those experiments**. These are alternative totals. Use the last figure only after both changes have actually been made. Check the code used by [waiting jobs](tests/slurm_scripts/runbook/PAPERS.md#use-the-checked-revision-for-the-waiting-jobs). Changing the preview copy leaves those jobs on the original checkout. The number beyond waiting jobs estimates how many extra jobs could start distinct calculations today. Check again when more work opens.
@@ -115,6 +117,8 @@ The time estimate and slow warning compare completed folds from the same search.
 24 December, 17:14 · Revision `b0ea8b23` could read the December queue. Slurm confirmed 10 main searches, 11 pretraining comparisons and one FLAb build. The earlier verification read 34 completed search comparisons and checked all 31 completed builds.
 
 ### Paper 2
+
+The [separate C21 comparison](PAPERS_LEDGER_QUESTIONS.md#16-which-comparisons-belong-in-the-separate-paper-2-augmentation-experiment) can use the other ordinary views on the eight antibody tasks with no engineered features. This needs an explicit choice. These eight already have their original main searches. The eight unfinished builds above concern different tasks.
 
 S03 compares the label information in the features a hybrid took from each view with random features and principal components of the same size. The calculation now includes features added by augmentation. A small check passed for both methods and rejected a missing added view.
 

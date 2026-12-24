@@ -1190,11 +1190,13 @@ def run(data, config, output_dir, dataset_name, top_n=DEFAULT_TOP_N,
     fitted = winners = None
     if paper_comparison is not None:
         from experiments.papers import augmentation
+        other_views_only = paper_comparison.get('sources') == augmentation.OTHER_VIEWS
         if (not with_controls or not with_decoys or skip_single_rep
                 or base_reps != [paper_comparison['view']]
                 or list(strategies) != paper_comparison['methods']
                 or set(models) != set(_decided_m) or n_folds_run != n_folds
-                or set(aug_reps) != set(aug_rep_names) or not aug_reps
+                or set(aug_reps) != set(aug_rep_names)
+                or other_views_only != (not ds_config.get('augmentation'))
                 or set(top_tier_reps) != set(ds_config['general'])):
             raise ValueError(f'Incomplete Paper 2 augmentation inputs for {dataset_name}')
         fitted, winners = augmentation.prepare(
@@ -1280,7 +1282,8 @@ def run(data, config, output_dir, dataset_name, top_n=DEFAULT_TOP_N,
                                   condition_keys=ALL_CONDITION_KEYS)
                 for views in fitted]
             conditions = fold_conditions[0]
-            expected = {'A_baseline', *augmentation.single_conditions(top_n)}
+            expected = {'A_baseline', *augmentation.single_conditions(
+                top_n, other_views_only=other_views_only)}
             if any(set(c) != expected for c in fold_conditions):
                 raise ValueError(f'Incomplete C21 donors for {dataset_name}')
         if len(conditions) == 1:
@@ -1685,6 +1688,8 @@ def run(data, config, output_dir, dataset_name, top_n=DEFAULT_TOP_N,
     h1_skip_reason = None
     _gen_aug = [c for c in decided_aug_conditions(dataset_name, 'general')
                 if c != 'none']
+    if paper_comparison is not None and other_views_only:
+        h1_skip_reason = augmentation.NO_ENGINEERED
     if strategies and not _gen_aug and paper_comparison is None:
         h1_skip_reason = (
             f'H1 would add extra features to the general-grid hybrid H0, but '

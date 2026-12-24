@@ -6,6 +6,8 @@ from pathlib import Path
 
 VARIABLE = 'KIRBY_C21_COMPARISON'
 VERSION = 'c21_training_samples_2026_12_24'
+OTHER_VIEWS = 'other_views'
+NO_ENGINEERED = 'No engineered augmentation features are registered for this prediction task.'
 
 
 def _positive(value):
@@ -31,6 +33,15 @@ def request(settings, task):
     if not isinstance(comparison, dict):
         raise ValueError(f'waiting for paper2.c21_comparison.{task}')
     fields = {'view', 'hybrid', 'n_seeds', 'top_n'}
+    views = views_for(task)
+    if not views.get('augmentation'):
+        # Only an explicit request can run the comparison that is defined
+        # without engineered features. Missing files never select this path.
+        if comparison.get('sources') != OTHER_VIEWS:
+            raise ValueError(f'{NO_ENGINEERED} Choose the other views explicitly for {task}')
+        if len(set(views['general'])) < 2:
+            raise ValueError(f'C21 needs a second general view for {task}')
+        fields.add('sources')
     if 'all' in methods:
         fields.add('augmentation_budget')
     if any(m != 'all' for m in methods):
@@ -57,11 +68,8 @@ def request(settings, task):
     if ('candidate_ranking' in fields and comparison['candidate_ranking']
             not in ('residual_correlation', 'rf_importance')):
         raise ValueError(f'Check the C21 candidate ranking for {task}')
-    views = views_for(task)
     if comparison['view'] not in views['general']:
         raise ValueError(f'Choose a registered single view for {task}')
-    if not views.get('augmentation'):
-        raise ValueError(f'No engineered augmentation donors registered for {task}')
     return dict(methods=methods, **comparison)
 
 
@@ -77,10 +85,12 @@ def arguments(task):
     options = request({'paper2': from_environment(task)}, task)
     return dict(base_reps=[options['view']], strategies=options['methods'],
                 paper_comparison=options, **{
-                    k: v for k, v in options.items() if k not in ('view', 'hybrid', 'methods')})
+                    k: v for k, v in options.items() if k not in ('view', 'hybrid', 'methods', 'sources')})
 
 
-def single_conditions(top_n):
+def single_conditions(top_n, *, other_views_only=False):
+    if other_views_only:
+        return (f'C_topreps_n{top_n}', f'R_rand_n{top_n}')
     return ('B_aug', f'C_topreps_n{top_n}', f'D_both_n{top_n}',
             f'R_rand_n{top_n}', 'R_randaug')
 

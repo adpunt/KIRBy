@@ -1895,13 +1895,16 @@ The main searches have a separate setting. Selecting a method for C21 leaves the
 The [preview](tests/experiments/papers/paper_start.py) counts pending tasks with and without registered engineered features.
 Of the 39 registered vector tasks, 31 have engineered features and eight lack them.
 The eight are the two AbAgym tasks, both CDR flexibility tasks, anti-coronavirus binding, both HER2 tasks and antibody humanness.
-The comparison with features from other views remains defined. C21 cannot report a complete comparison with the missing engineered features.
+Each of those eight tasks has ten general views. The comparison with features from the other nine views remains defined. C21 cannot report an improvement from engineered features on those tasks.
+
+For these eight tasks only, the named choice `sources` set to `other_views` allows the following comparison. Score the chosen view at its full width, then add selected features from the other nine views. Compare against adding the same number of randomly chosen features. Retain both decoys and score the original hybrid. Record why the engineered features could not be added. The choice is open. A registered engineered feature set missing from disk must still be repaired. Its absence cannot enable this option.
 
 For each prediction task the ledger reads `paper2.c21_admission` and `paper2.c21_comparison` by task name.
 Both remain unset until chosen. The comparison names one single view and the hybrid to use.
 
 | Input | Meaning |
 |---|---|
+| `sources` | Only for the eight tasks without engineered features. Requires an explicit choice of `other_views`. |
 | `c21_admission` | List of methods for deciding which features to keep. The code accepts `capped`, `uncapped` and `all`. |
 | `view` | Name of the single view from the task's general search. |
 | `hybrid` | `pruned_winner` uses the verified winner for each model and outer fold. `fixed` uses the fixed C21 comparison. |
