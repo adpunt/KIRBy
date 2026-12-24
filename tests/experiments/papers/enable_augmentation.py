@@ -110,17 +110,22 @@ def _write(path, data):
         Path(stream.name).unlink(missing_ok=True)
 
 
-def _update(current, proposed, additions):
-    path = current.root / ledger.SETTINGS_NAME
-    original = path.read_bytes()
-    for method in aug.choices(proposed):
-        aug.prepare(proposed, method)
+def add_units(current, additions):
+    """Update the in-memory plan, including any completed original search."""
     for name, keys in additions.items():
         step = current.stage_of(current.row(name), STEP)
         for key in keys:
             step['units'][key] = plan.OP._unit()
         if step['status'] in ledger.CLOSED:
             step.update(status='pending', ended=None, seconds=None)
+
+
+def _update(current, proposed, additions):
+    path = current.root / ledger.SETTINGS_NAME
+    original = path.read_bytes()
+    for method in aug.choices(proposed):
+        aug.prepare(proposed, method)
+    add_units(current, additions)
     if json.loads(original) != current.settings(False) or path.read_bytes() != original:
         raise ValueError('Settings changed. Repeat the preview.')
     encoded = (json.dumps(proposed, indent=1) + '\n').encode()

@@ -154,3 +154,63 @@ def test_open_individual_experiments_while_older_jobs_finish(december, capsys):
     with pytest.raises(ValueError, match='already open'):
         paper_start.start(run.root, paper='paper2', apply=True, only=['c01'])
     assert complete == run.settings()
+
+
+def test_tonight_keeps_the_december_run_and_isolated_check_separate(december, monkeypatch, capsys):
+    from experiments.papers import enable_augmentation, job_status, worker_queue
+    from slurm_scripts import papers_tonight as tonight
+
+    run = december
+    settings = run.settings()
+    settings['experiments_search'] = 'pruned'
+    path = run.root / ledger.SETTINGS_NAME
+    path.write_text(json.dumps(settings))
+    task = 'herg_ki'
+    check = ledger.PapersLedger(run.root.parent / 'check')
+    smoke = ledger.default_settings(check.root / 'cache', None)
+    smoke['open']['search_pruned'] = smoke['worker_smoke'] = True
+    check.init(plan.build_rows(datasets=[task]), smoke, pointer=False)
+    for cfg in [settings, smoke]:
+        write_views(cfg, task)
+    with run.locked():
+        row = run.row(task)
+        reps = run.stage_of(row, 'reps')
+        reps['units']['reps']['status'] = 'ok'
+        run.close_stage_if_done(task, reps)
+        stage = run.stage_of(row, 'search_pruned')
+        stage['units']['search_f1'].update(status='running', attempts=1, job='arc:7:a:1')
+        stage['units']['search_f2'].update(status='running', attempts=1, job='arc:8:a:1')
+        stage['status'] = 'running'
+
+    def checked(state):
+        live = state['rows'][task]
+        units = run.stage_of(live, 'search_pruned')['units']
+        yield 'arc', 'search_pruned', task, 'search_f1', units['search_f1'], 'timeout', 'TIMEOUT', 'short', 40
+        yield 'arc', 'search_pruned', task, 'search_f2', units['search_f2'], 'active', 'RUNNING', 'short', None
+
+    monkeypatch.setattr(job_status, '_checked_claims', checked)
+    jobs = [dict(cluster='arc', id='45', name=worker_queue.prefix(run.root) + '43200',
+                 partition='short', reason='Priority', state='PD', mem_mb=65536)]
+    monkeypatch.setattr(tonight.queue, 'my_jobs', lambda strict: jobs)
+    token = enable_augmentation.change(run.root, ['capped', 'uncapped'])
+    sources = [path, run.path, check.path, check.root / ledger.SETTINGS_NAME]
+    before = [p.read_bytes() for p in sources]
+    capsys.readouterr()
+    tonight.report(run.root, check.root)
+    report = capsys.readouterr().out
+    assert 'Pruned, original | 0/195 | 1 | 0 | 4' in report
+    assert 'Check arc 7 | herg_ki search_pruned search_f1 | TIMEOUT' in report
+    assert 'Isolated check | prediction tasks 1 | 10 more' in report
+    assert 'Production | prediction tasks 31 | 310 more' in report and token in report
+    assert 'c01 1 | c04 1 | s01 1 | opig_moleculeace_cliff_check 1' in report
+    assert 'waiting ARC jobs 1' in report
+    assert before == [p.read_bytes() for p in sources]
+    assert not (run.root / 'cache_pruned_capped').exists()
+    assert 'With both searches' in report
+    enable_augmentation.change(run.root, ['capped', 'uncapped'], apply=token)
+    capsys.readouterr()
+    tonight.report(run.root)
+    repeat = capsys.readouterr().out
+    assert 'both already planned' in repeat and 'With both searches' not in repeat
+    assert 'Pruned, capped | 0/155 | 0 | 0 | 5' in repeat
+    assert 'Pruned, uncapped | 0/155 | 0 | 0 | 5' in repeat

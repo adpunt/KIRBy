@@ -641,3 +641,17 @@ python3 -Bu "$L" --run "$NEW_RUN" paper3-start --only s01 opig_moleculeace_cliff
 ```
 
 Check names and counts. Adding `--apply` to the reviewed command opens those calculations for general jobs on the updated code. Later uses of `--only` add to that list. Both full paper switches stay closed. Jobs already running older code still see closed papers. Opening an entire paper later removes its separate list. First check that no job using the old choice of winner can start that paper and that each planned output is ready to check.
+
+## One report for tonight
+
+This checks the December run and previews both approved searches on it and the separate hERG Ki check. It reads Slurm and reports the effect of opening C01, C04, S01 and the independent MoleculeACE experiment. It makes no changes to the run, results or jobs.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy
+export KIRBY_SKIP_INSTALLS=1
+source ./setup.sh
+P=/data/stat-ecr/scat9264/papers
+python3 -Bu tests/slurm_scripts/papers_tonight.py --run "$P/run_2026_12_18_72fe9ec7" --check "$P/check_pruned_herg_ki_14327266"
+```
+
+Use the updated code, including when the production checkout is still on an earlier revision and you use a separate checkout for the preview. Only confirmed active work counts as running. The report checks known time limits and the 64G request. Jobs can end before a long calculation finishes, especially when there are no previous timings. Use `status --track --details` to follow the counts in each log. Recheck the files in `audit --verify` before treating a result as verified.

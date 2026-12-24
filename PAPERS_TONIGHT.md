@@ -15,6 +15,10 @@
 
 The two papers share 30 prediction tasks. Count their searches once. One ARC job can finish several calculations. The last report found **150 waiting jobs for 146 ready calculations**, before adding augmentation. Seven jobs recorded as running had no matching live job. Those seven need checking. The [ARC queue preview](tests/slurm_scripts/runbook/PAPERS.md#top-up-general-arc-jobs) now subtracts existing waiting jobs. Check it again after adding the two searches. A full waiting list today does not cover experiments that are still closed.
 
+## One ARC report
+
+On the login node use the [read-only report](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight). Compare **Now**, **With both searches**, and **Including those experiments**. These are alternative totals. Use the last figure only after both changes have actually been made. The number beyond waiting jobs estimates how many extra jobs could start distinct calculations today. Check again when more work opens.
+
 ## What to do first
 
 - [ ] **ARC progress chat** · Check the seven missing jobs against Slurm and the saved results. Job 14323472 timed out during the Factor Xa pretraining comparison on fold 1. Identify what can resume. Check FLAb, hERG IC50 and the two private rebuilds. Report the new queue count here.

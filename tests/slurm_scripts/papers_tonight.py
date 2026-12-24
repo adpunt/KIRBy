@@ -1,0 +1,177 @@
+"""Show the work available now and the effect of the two approved searches.
+
+Read one production run and, optionally, the isolated hERG Ki check. No
+changes to settings, saved work, Slurm jobs or progress history.
+"""
+import argparse
+from collections import Counter
+from copy import deepcopy
+from pathlib import Path
+import sys
+import time
+
+TESTS = Path(__file__).resolve().parents[1]
+if str(TESTS) not in sys.path:
+    sys.path.insert(0, str(TESTS))
+
+from experiments.papers import (audit, early_experiments, enable_augmentation,
+                                 job_progress, job_status, ledger, main_augmentation, paper_start,
+                                 plan, worker_queue)
+from slurm_scripts import queue_ledgers as queue
+
+
+def _preview(current, settings, retries, additions=None):
+    """Evaluate the same timeouts on a private copy of the saved work."""
+    class ReadOnly(audit.Snapshot):
+        def settings(self, reload=True):
+            return self._settings
+
+        def unit_runnable(self, unit):
+            return id(unit) in retry_ids or super().unit_runnable(unit)
+
+    reader = ReadOnly(current.root)
+    reader._settings = settings
+    reader.state = deepcopy(current.state) if additions else current.state
+    if additions:
+        enable_augmentation.add_units(reader, additions)
+    retry_ids = {id(reader.stage_of(reader.row(task), step)['units'][key])
+                 for task, step, key in retries if step != plan.LEGACY_FULL_STEP}
+    return reader
+
+
+def _name(title, key):
+    if title == 'search_pruned':
+        method = key.partition('__')[2] or 'original'
+        return f'Pruned, {method}'
+    return {
+        'reps': 'Build views', 'full_check': 'Full comparison',
+        'reduced_check': 'Reduced comparison', 'paper2': 'Paper 2', 'paper3': 'Paper 3',
+        'search_fast': 'Fast searches', 'paper3_noise_rest': 'Later noise results',
+        'pretraining_searches': 'Pretraining searches', 'pretraining': 'Pretraining',
+        'search_reps_excluded': 'Searches with views left out', 'model_sweep': 'Initial model sweep',
+    }.get(title, title)
+
+
+def _counts(current, checked, ready):
+    progress = {}
+    for row in current.state['rows'].values():
+        for step in row['stages']:
+            for key, unit in step['units'].items():
+                totals = progress.setdefault(_name(step['name'], key), Counter())
+                totals[unit['status']] += 1
+                totals['planned'] += 1
+    for _, step, _, key, _, status, *_ in checked:
+        if status == 'active':
+            progress[_name(step, key)]['active'] += 1
+    for _, step, key in ready:
+        progress[_name(step['name'], key)]['ready'] += 1
+    print('Work | recorded complete | confirmed active | failed | ready for ARC')
+    for name, c in progress.items():
+        print(f"{name} | {c['ok']}/{c['planned']} | {c['active']} | {c['failed']} | {c['ready']}")
+
+
+def _warnings(live, checked, jobs):
+    allocations = {(job['cluster'], job['id']): job for job in jobs}
+    now = int(time.time())
+    warnings = {}
+    for cluster, step, task, key, unit, status, *_ in checked:
+        if status != 'active':
+            continue
+        stage = live.stage_of(live.row(task), step)
+        flags, info = job_progress._unit(live.root, task, stage, key, unit, allocations, now, False)
+        for label in flags:
+            warnings.setdefault(label, []).append(info[1].split(' job ')[-1].split()[0])
+    for label, ids in warnings.items():
+        print(f'{label} | {len(ids)} running calculations | jobs {", ".join(ids)}')
+
+
+def _coverage(current, ready, waiting, title):
+    times = [current.required_wall(row, step['name'], key) for row, step, key in ready]
+    left = worker_queue.unmatched(times, waiting)
+    print(f'{title} | {len(times)} ready | waiting ARC jobs {len(waiting)} | '
+          f'{len(left)} beyond waiting jobs | {times.count(0)} without measured times')
+    return len(left)
+
+
+def _first(current, jobs, retries, waiting):
+    cfg = current.settings(False)
+    for paper, keys in early_experiments.AVAILABLE.items():
+        if cfg['open'].get(paper):
+            continue
+        present = [key for key in keys if any(
+            key in step['units'] for row in current.state['rows'].values()
+            for step in row['stages'] if step['name'] == paper)]
+        if present:
+            cfg = paper_start.proposal(current, paper, only=present)
+            current = _preview(current, cfg, retries)
+    eligible = list(queue.papers_candidates(current, cfg, jobs))
+    counts = Counter(key for _, step, key in eligible
+                     if key in early_experiments.AVAILABLE.get(step['name'], ()))
+    print('First experiments after ARC checks | ' +
+          ' | '.join(f'{key} {counts[key]}' for keys in early_experiments.AVAILABLE.values()
+                     for key in keys))
+    _coverage(current, eligible, waiting, 'Including those experiments')
+
+
+def _augment(current, label):
+    proposed, tasks, additions, token = enable_augmentation._proposal(current, main_augmentation.METHODS)
+    n = sum(map(len, additions.values()))
+    print(f'{label} | prediction tasks {len(tasks)} | {n} more capped and uncapped searches in total'
+          + (f' | preview {token}' if n else ' | both already planned'))
+    return proposed, additions
+
+
+def report(root, check=None):
+    current = queue.papers_available(root, view_snapshot=True)
+    cfg = current.settings()
+    jobs = queue.my_jobs(strict=True)
+    checked = list(job_status._checked_claims(current.state))
+    retries = set(job_status.timeout_retries(current.state, checked=checked))
+    live = _preview(current, cfg, retries)
+    waiting = worker_queue.pending(root, jobs)
+    ready = list(queue.papers_candidates(live, cfg, jobs))
+    print(f'Papers run {current.root}')
+    _counts(live, checked, ready)
+    _coverage(live, ready, waiting, 'Now')
+    for cluster, step, task, key, unit, status, reason, _, _ in checked:
+        if status != 'active':
+            job = (unit.get('job') or '?').split(':')[:2]
+            note = 'timeout within attempt limit' if (task, step, key) in retries else 'check saved work'
+            print(f'Check {" ".join(job)} | {task} {step} {key} | {reason} | {note}')
+    _warnings(live, checked, jobs)
+    for job in jobs:
+        if job['partition'] == 'interactive':
+            print(f"Interactive | {job['cluster']} {job['id']} {job['state']} | {job.get('left')} left"
+                  f" | {job['mem_mb']} MiB")
+    if check is not None:
+        isolated = ledger.PapersLedger(check)
+        isolated.load()
+        if isolated.settings().get('worker_smoke') is not True:
+            raise ValueError('Expected a separate search check for --check')
+        _augment(isolated, 'Isolated check')
+    settings, additions = _augment(current, 'Production')
+    future = _preview(current, settings, retries, additions)
+    if additions:
+        after = list(queue.papers_candidates(future, settings, jobs))
+        _coverage(future, after, waiting, 'With both searches')
+    _first(future, jobs, retries, waiting)
+    if current.settings() != cfg:
+        raise ValueError('Settings changed. Repeat the report.')
+    if current.load() != live.state:
+        print('Work changed during this report. The counts describe the initial snapshot.')
+    print('Preview only. No settings, results or jobs changed.')
+
+
+def main(argv=None):
+    args = argparse.ArgumentParser(description=__doc__)
+    args.add_argument('--run', required=True, type=Path)
+    args.add_argument('--check', type=Path)
+    a = args.parse_args(argv)
+    try:
+        report(a.run, a.check)
+    except (ValueError, OSError, TypeError, KeyError, ImportError, AttributeError) as exc:
+        args.error(str(exc))
+
+
+if __name__ == '__main__':
+    main()

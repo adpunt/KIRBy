@@ -100,9 +100,10 @@ def _checked_claims(state, *, report_errors=False, listed=None):
             yield cluster, step, name, key, unit, *details
 
 
-def timeout_retries(state, *, elapsed=None):
+def timeout_retries(state, *, elapsed=None, checked=None):
     """An absent job alone never qualifies a running unit for the queue estimate."""
-    for _, step, name, key, unit, status, _, _, seconds in _checked_claims(state):
+    for _, step, name, key, unit, status, _, _, seconds in (
+            _checked_claims(state) if checked is None else checked):
         attempts = unit.get('attempts')
         if status == 'timeout' and type(attempts) is int and 0 < attempts < MAX_ATTEMPTS_STALE:
             if elapsed is not None:
