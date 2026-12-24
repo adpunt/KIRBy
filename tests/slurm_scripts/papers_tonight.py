@@ -7,6 +7,7 @@ import argparse
 from collections import Counter
 from copy import deepcopy
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import time
@@ -137,16 +138,29 @@ def _augment(current, label, fast_uncapped=False):
               'One search per outer fold.')
     if changes and label == 'Production':
         print(f'PRODUCTION_PREVIEW={token}')
-    return proposed, additions
+    return proposed, additions, token if changes else None
+
+
+def _apply_line(worker_repo, root, settings, token):
+    """Keep the production command and reviewed settings together."""
+    script = Path(worker_repo).resolve() / 'tests/experiments/papers/enable_augmentation.py'
+    command = ['python3', '-Bu', str(script), '--run', str(root),
+               '--methods', *main_augmentation.choices(settings)]
+    if main_augmentation.fast_uncapped(settings):
+        command.append('--fast-uncapped')
+    code = shlex.quote(str(script.parents[3]))
+    return f'cd {code} && PYTHONPATH="$PWD/src:$PWD/tests" ' + shlex.join([*command, '--apply', token])
 
 
 def _worker_code(worker_repo):
     """Waiting general jobs read their original checkout only when they start."""
     paths = ('setup.sh', 'tests/slurm_scripts/papers_worker.sh',
              'tests/experiments/papers/*.py', 'tests/experiments/_shared.py',
-             'tests/experiments/orchestrate/search_unit.py', 'tests/experiments/decided_grid.py',
-             'tests/experiments/opig_moleculeace_cliff_check.py', 'src/kirby/find_best_hybrid.py',
-             'src/kirby/representations/*.py')
+             'tests/experiments/orchestrate/*.py', 'tests/experiments/decided_grid.py',
+             'tests/experiments/reduc*.py', 'tests/experiments/opig_moleculeace_cliff_check.py',
+             'tests/experiments/complexity/*.py', 'tests/experiments/similarity/*.py',
+             'tests/experiments/noise/*.py', 'tests/experiments/cliffs/*.py',
+             'src/kirby/*.py')
 
     def git(directory, *args):
         return subprocess.run(['git', '-C', str(directory), '--no-pager', *args],
@@ -205,7 +219,9 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False):
         if isolated.settings().get('worker_smoke') is not True:
             raise ValueError('Expected a separate search check for --check')
         _augment(isolated, 'Isolated check', fast_uncapped)
-    settings, additions = _augment(current, 'Production', fast_uncapped)
+        from experiments.papers.check_augmentation import progress
+        progress(isolated.root)
+    settings, additions, token = _augment(current, 'Production', fast_uncapped)
     future = _preview(current, settings, retries, additions)
     if additions:
         print('After adding augmentation | ' + main_augmentation.progress(future.state, settings))
@@ -217,6 +233,9 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False):
     if current.load() != live.state:
         print('Work changed during this report. The counts describe the initial snapshot.')
     print('Preview only. No settings, results or jobs changed.')
+    if token and worker_repo is not None and not prefix:
+        print('After reviewing the ARC checks and this preview, add the searches with')
+        print(_apply_line(worker_repo, current.root, settings, token))
 
 
 def main(argv=None):

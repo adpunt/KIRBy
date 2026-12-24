@@ -100,6 +100,68 @@ def _saved_score(file, model, method):
     return found[0][2]
 
 
+def _finished(output, request, file, model, method, metric, score):
+    result = json.loads(output.read_text())
+    recorded = result.pop('verified_sha256', None)
+    if (recorded != _digest([request, result, hashlib.sha256(file.read_bytes()).hexdigest()])
+            or result['score'] != score or result['model'] != model or result['method'] != method
+            or result['db'] != str(file) or result['metric'] != metric
+            or result['added'] <= 0 or result['features'] < result['added']):
+        raise ValueError(f'Changed saved augmentation check at {output}')
+    return dict(result, verified_sha256=recorded)
+
+
+def progress(root):
+    """Read the latest isolated check without importing data or restarting any fit."""
+    logs = root / 'logs'
+    try:
+        if logs.is_symlink():
+            raise ValueError('Expected a private logs directory')
+        attempts = [p for p in logs.glob('check_augmentation_*') if p.is_dir() and not p.is_symlink()]
+        if not attempts:
+            print('hERG Ki | no isolated augmentation check found')
+            return
+        directory = max(attempts, key=lambda p: p.stat().st_mtime_ns)
+        environment = directory / 'environment.json'
+        if environment.is_symlink():
+            raise ValueError(f'Linked environment file at {environment}')
+        info = json.loads(environment.read_text()) if environment.is_file() else {}
+        if info and Path(info['run']).resolve() != root.resolve():
+            raise ValueError(f'Different run at {directory}')
+        saved = 0
+        resumable = bool(info.get('revision') and (directory / '.lock').is_file())
+        done = []
+        for model in ('dnn', 'svm'):
+            for method in aug.METHODS:
+                folder = directory / f'{model}_{method}'
+                db = full_budget._database(folder, TASK, 5, 0)
+                result, request = folder / 'check.json', folder / 'request.json'
+                if result.is_symlink() or request.is_symlink():
+                    raise ValueError(f'Linked check files in {folder}')
+                if (db.exists() or result.exists()) and not request.is_file():
+                    resumable = False
+                score = _saved_score(db, model, method)
+                if score is not None:
+                    saved += 1
+                if result.is_file() and request.is_file() and score is not None:
+                    digest = _digest(json.loads(request.read_text()))
+                    done.append(_finished(result, digest, db, model, method, 'rmse', score))
+        print(f'hERG Ki | {directory.name} | {saved}/4 scores saved | '
+              f'{len(done)}/4 feature checks recorded and unchanged')
+        for fit_record in done:
+            print(f"  {fit_record['model']} {fit_record['method']} | "
+                  f"inner RMSE {fit_record['score']:.6g} | {fit_record['features']} features "
+                  f"including {fit_record['added']} added")
+        if len(done) < 4:
+            if resumable:
+                print(f"  If interrupted, use revision {info['revision'][:8]} and "
+                      f"add --resume-augmentation {directory.name}")
+            else:
+                print('  This earlier check cannot resume because it lacks the original input record.')
+    except (OSError, ValueError, TypeError, KeyError, sqlite3.Error) as exc:
+        print(f'hERG Ki | could not verify the isolated augmentation check | {exc}')
+
+
 def fit(task, model, grid, data, train, held, saved, method, cache):
     from experiments import _shared
     from experiments.papers import clean_read
@@ -151,14 +213,7 @@ def fit(task, model, grid, data, train, held, saved, method, cache):
         if best['score_mean'] != score or best['blueprint'].augmentation_strategy != method:
             raise ValueError(f'Changed {method} score or setting after reading {file}')
         if output.exists():
-            result = json.loads(output.read_text())
-            recorded = result.pop('verified_sha256', None)
-            if (recorded != _digest([request, result, hashlib.sha256(file.read_bytes()).hexdigest()])
-                    or result['score'] != score or result['model'] != model or result['method'] != method
-                    or result['db'] != str(file) or result['metric'] != spec.metric
-                    or result['added'] <= 0 or result['features'] < result['added']):
-                raise ValueError(f'Changed saved augmentation check at {output}')
-            return dict(result, verified_sha256=recorded)
+            return _finished(output, request, file, model, method, spec.metric, score)
         print(f'Rebuild features | {model} {method} | {time.monotonic()-start:.1f} s elapsed', flush=True)
         tr, va, info = _shared.build_fold_hybrid(
             views, {k: v[held] for k, v in data['reps'].items()}, labels[train],

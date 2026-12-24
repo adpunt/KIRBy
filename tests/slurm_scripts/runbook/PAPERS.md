@@ -644,11 +644,11 @@ test "$(git rev-parse HEAD)" = "$REV" &&
 export KIRBY_SKIP_INSTALLS=1 &&
 source ./setup.sh &&
 PYTHONPATH="$PWD/src:$PWD/tests" python3 -Bu tests/slurm_scripts/papers_early_checks.py \
-  --run "$P/run_2026_12_18_72fe9ec7" --check "$P/check_pruned_herg_ki_14327266" --saved-work \
+  --run "$P/run_2026_12_18_72fe9ec7" --saved-work \
   --moleculeace-dir /data/stat-ecr/scat9264/moleculeace_benchmark
 ```
 
-The first check reuses the training molecules from hERG Ki fold 0. For the DNN and SVM, it takes the best recorded settings from the original search and tries each once with capped features and once with uncapped features. Look for four `Read back` lines reporting inner RMSE, feature counts and seconds. Each run writes to a fresh directory under the separate check’s logs. These four examples cannot select a winner. The production search tests the full set of settings for each method. Omit `--check` on a repeat if the four fits have already passed for this revision.
+The separate augmentation check below reuses the training molecules from hERG Ki fold 0. For the DNN and SVM, it takes the best recorded settings from the original search and tries each once with capped features and once with uncapped features. Look for four `Read back` lines reporting inner RMSE, feature counts and seconds. Each run writes to a fresh directory under the separate check’s logs. These four examples cannot select a winner. The production search tests the full set of settings for each method. Omit `--check` on a repeat if the four fits have already passed for this revision.
 
 To check just the four fits inside an existing ARC interactive session, from the separate checkout with setup loaded, use the command below. The command reserves five minutes before the allocation ends. A timeout prints `--resume-augmentation check_augmentation_...`. Append the printed arguments to the same command on the same revision in the next session. The check verifies the original fold, donor features, settings and saved score before continuing. Earlier directories without a record of the requested inputs need a new check.
 
@@ -661,7 +661,7 @@ PYTHONPATH="$PWD/src:$PWD/tests" python3 -Bu tests/slurm_scripts/papers_early_ch
 
 Look for FINISHED for the hERG Ki views, S01, C04, C01 and the separate MoleculeACE comparison. Each has up to 600 seconds. The command allows 300 seconds for the end of the allocation. WAIT means there was too little time to start that calculation. TIMEOUT means the calculation started and needs its log reviewed. Repeating with unchanged source settings checks earlier saved results and leaves failed attempts in place. Check each log before opening the corresponding production work. Main searches stay closed in both private runs.
 
-With `--saved-work`, the command checks timeouts straight after augmentation. On another allocation, use `--only` with the names still needed. For example, append `--only s01 c04` to the command above to read the views first, then check these two experiments. The available names are `augmentation`, `saved-work`, `reps`, `s01`, `c04`, `c01` and `moleculeace`. Supply `--check` for augmentation and `--moleculeace-dir` for MoleculeACE.
+The first command checks saved work after timeouts, then the independent experiments. On another allocation, use `--only` with the names still needed. For example, append `--only s01 c04` to the command above to read the views first, then check these two experiments. The available names are `augmentation`, `saved-work`, `reps`, `s01`, `c04`, `c01` and `moleculeace`. Supply `--check` for augmentation and `--moleculeace-dir` for MoleculeACE.
 
 The timeout check reads work saved by jobs that Slurm confirms timed out and the ledger still lists as running. A later attempt takes precedence. If a search timed out during pruning, the report counts early scores in the saved pruning file separately from configurations with scores on all inner folds. A configuration can appear in both counts. The next job checks which work it can reuse. Fast counts refer to saved configurations. Full and reduced counts use the model and settings for that fold and show how many scores are left. A missing or invalid file cannot establish completion. The FLAb counts use verified predictions for distinct sequences in that task. Different tasks can share sequences. Do not add their counts. No job is restarted by this report.
 
@@ -733,6 +733,8 @@ export REV="$(git rev-parse FETCH_HEAD)" && (
 )
 ```
 
+The isolated check reports how many of the four scores were saved and how many have a matching record of the rebuilt features. An empty score database contributes zero. An interrupted check with a matching input record can continue on the indicated revision.
+
 The preview ID covers the exact settings in the report, including `--fast-uncapped`. If the report shows an earlier fast search has run, preserve the earlier scores and review the separate comparison before making any change.
 
 Waiting jobs from the December submission run the code in `/data/stat-ecr/scat9264/KIRBy` when Slurm starts them. The report compares tracked files there with the copy under `preview_$REV`. If these differ or either copy cannot be checked, the report labels the queue counts as estimates after updating the code. Jobs already running can still use earlier code.
@@ -751,18 +753,18 @@ git merge --ff-only "$REV" &&
 test "$(git rev-parse HEAD)" = "$REV" &&
 export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7 KIRBY_SKIP_INSTALLS=1 &&
 source ./setup.sh &&
-python3 -Bu tests/slurm_scripts/papers_tonight.py --run "$NEW_RUN" --worker-repo "$PWD"
+python3 -Bu tests/slurm_scripts/papers_tonight.py --run "$NEW_RUN" --worker-repo "$PWD" --fast-uncapped
 ```
 
-Use the **Production** preview for the December run. It should add 310 searches on 31 tasks if neither method has been added yet. Keep the 195 original searches. The separate hERG Ki preview applies only to its own folder. Check that the report shows matching code. Paste its `PRODUCTION_PREVIEW=...` line and run the following to add the approved searches.
+Use the **Production** preview for the December run. It should add 310 searches on 31 tasks if neither method has been added yet. Keep the 195 original searches. The separate hERG Ki preview applies only to its own folder. Check that the report shows matching code. After the ARC checks, use the single command printed at the end of the matching production report. It includes the run path, methods and preview ID. The equivalent commands below also repeat the report after the change. Use the `PRODUCTION_PREVIEW=...` line from this same report.
 
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy &&
 test "$(git rev-parse HEAD)" = "${REV:?Use the checked revision}" &&
 export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7 &&
 python3 -Bu tests/experiments/papers/enable_augmentation.py --run "$NEW_RUN" \
-  --methods capped uncapped --apply "${PRODUCTION_PREVIEW:?Use the reviewed December preview}" &&
-python3 -Bu tests/slurm_scripts/papers_tonight.py --run "$NEW_RUN" --worker-repo "$PWD"
+  --methods capped uncapped --fast-uncapped --apply "${PRODUCTION_PREVIEW:?Use the reviewed December preview}" &&
+python3 -Bu tests/slurm_scripts/papers_tonight.py --run "$NEW_RUN" --worker-repo "$PWD" --fast-uncapped
 ```
 
 Once both methods are in the December run, [preview additional general jobs](#top-up-general-arc-jobs). Recount after opening each group of experiments.

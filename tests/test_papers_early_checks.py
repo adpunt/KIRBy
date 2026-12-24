@@ -196,3 +196,43 @@ def test_timeout_report_skips_active_and_changed_attempts(tmp_path, monkeypatch,
     output = capsys.readouterr().out
     assert '3 recorded scores' in output and 'Slurm did not confirm' in output
     assert 'Changed | 3' in output and 'obsolete failure' not in output
+
+
+def test_augmentation_progress_counts_scores_separately_from_rebuilt_features(tmp_path, capsys):
+    import hashlib
+    import json
+    import sqlite3
+    from experiments.papers import check_augmentation as check
+
+    folder = tmp_path / 'logs' / 'check_augmentation_one'
+    root = folder / 'dnn_capped'
+    db = check.full_budget._database(root, 'herg_ki', 5, 0)
+    db.parent.mkdir(parents=True)
+    with sqlite3.connect(db) as conn:
+        conn.execute('CREATE TABLE results(model TEXT, aug_strategy TEXT, score_mean REAL)')
+        conn.commit()
+    (folder / 'environment.json').write_text(json.dumps(dict(run=str(tmp_path), revision='6dd51f30')))
+    before = db.stat()
+    check.progress(tmp_path)
+    output = capsys.readouterr().out
+    assert '0/4 scores saved' in output and 'cannot resume' in output
+    assert before.st_mtime_ns == db.stat().st_mtime_ns
+    with sqlite3.connect(db) as conn:
+        conn.execute("INSERT INTO results VALUES ('dnn','capped',.45)")
+    (folder / 'environment.json').write_text(json.dumps(dict(run=str(tmp_path), revision='ab123456')))
+    (folder / '.lock').touch()
+    (root / 'request.json').write_text('{"budget": 10}')
+    check.progress(tmp_path)
+    output = capsys.readouterr().out
+    assert '1/4 scores saved' in output and '0/4 feature checks' in output
+    assert '--resume-augmentation check_augmentation_one' in output
+    data = dict(model='dnn', method='capped', score=.45, db=str(db), metric='rmse', features=10, added=3)
+    data['verified_sha256'] = check._digest([check._digest({'budget': 10}), data,
+                                             hashlib.sha256(db.read_bytes()).hexdigest()])
+    (root / 'check.json').write_text(json.dumps(data))
+    check.progress(tmp_path)
+    output = capsys.readouterr().out
+    assert '1/4 feature checks' in output and 'inner RMSE 0.45' in output
+    (root / 'request.json').write_text('{"budget": 20}')
+    check.progress(tmp_path)
+    assert 'could not verify' in capsys.readouterr().out

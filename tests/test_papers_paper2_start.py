@@ -204,6 +204,7 @@ def test_tonight_keeps_the_december_run_and_isolated_check_separate(december, mo
     report = capsys.readouterr().out
     assert 'Estimate after updating the code | With both searches' in report
     assert 'Check the production checkout before adding jobs' in report
+    assert '--apply' not in report
     assert 'Pruned, original | 0/195 | 1 | 0 | 4' in report
     assert 'Check arc 7 | herg_ki search_pruned search_f1 | TIMEOUT' in report
     assert 'Isolated check | prediction tasks 1 | 10 more' in report
@@ -225,8 +226,10 @@ def test_tonight_keeps_the_december_run_and_isolated_check_separate(december, mo
     fast = enable_augmentation.change(run.root, ['capped', 'uncapped'], fast_uncapped=True)
     assert fast != token
     capsys.readouterr()
-    tonight.report(run.root, fast_uncapped=True)
+    monkeypatch.setattr(tonight, '_worker_code', lambda folder: True)
+    tonight.report(run.root, worker_repo=run.root.parent, fast_uncapped=True)
     preview = capsys.readouterr().out
+    assert f'--methods capped uncapped --fast-uncapped --apply {fast}' in preview
     assert f'PRODUCTION_PREVIEW={fast}' in preview
     assert 'Fast uses uncapped' in preview and '0 more capped' in preview
     assert 'augmentation' not in run.settings()['searches']['fast']
