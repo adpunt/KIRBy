@@ -1,18 +1,49 @@
-# Papers 2 and 3 · what still needs doing
+# Papers 2 and 3 · master list
 
-**24 December · one of five immediate tasks complete.** Three are in progress. Opening the first experiments on ARC comes next. None of the [five conditions for monitoring alone](#what-has-to-be-true-before-only-monitoring-remains) is fully met. The two papers have no production experiment results yet.
+**24 December 2026. The existing searches have started. Neither paper is running in full.** The December run covers 39 vector prediction tasks. Paper 3 shares 30 of them. The new datasets have a separate list below. A completed search supplies inputs for experiments. It does not by itself answer a paper question.
 
-**Next on ARC** · Check capped and uncapped augmentation on hERG Ki and read the saved work after time limits. Then update the checkout that the waiting jobs use and add the two approved searches. Check the first experiments separately. Each can open when its own inputs pass. [Steps and commands](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc).
+## What still needs doing
 
-### How far along are we?
-
-| Immediate task | State | What will finish it |
+| Work | What we have | What the ledger chat must deliver next |
 |---|---|---|
-| Identify the searches each experiment needs | Done | [List by experiment](#which-searches-do-the-experiments-need) |
-| Resume interrupted work | In progress | Check twelve timeouts. Confirm that ARC resumes from verified scores, pruning records and sequence predictions. |
-| Include both kinds of augmentation | In progress | Both ARC previews succeeded. Verify four example fits, add the 310 searches and confirm the 195 originals are intact. |
-| Cover the work with jobs | In progress | Replace the older code used by waiting jobs after checking the update. Count again and cover the gaps. |
-| Open the first experiments | Awaiting ARC | Verify hERG Ki and MoleculeACE separately. Open each checked experiment, then read a production result. |
+| [The existing vector tasks](#arc-report-at-2032-uk-time) | ARC recorded 31 of 39 completed builds. Seven original pruned folds were active. | Verify the resumed FLAb work, all three QM9 properties and hERG blocking. Verify recovered scores and pruning records on the interrupted folds. |
+| [Hybrid searches](#four-ways-of-finding-a-hybrid) | The December run contains the original searches. Two previews succeeded. | Check both augmentation methods and the winners on ARC. Preserve the original searches. Add both methods to the main search. Check full, fast, reduced and searches inside experiments separately. |
+| [Paper 2](#paper-2) | The ledger lists 877 calculations for the existing tasks. It has no completed experiment results in the latest report. | Check each experiment against the [outline](PAPER_2_OUTLINE.md#experiments-to-run), including six comparisons outside that total. Start C01 and C04 from checked views. Open each other calculation as its own requirements are met. |
+| [Paper 3 similarity and noise](#paper-3-similarity-and-noise) | 30 tasks. The 1,040 calculations include cliff work. Another 800 cover later noise folds. | Start S01 from checked representations. Check the six similarity and five noise experiments and both comparisons of hybrid metrics. Monitor the first 124 noise results when they appear. |
+| [Activity cliffs](#activity-cliffs) | The [revised outline](PAPER_3_OUTLINE.md#methods) describes six uses. The December plan has four cliff calculations per small-molecule task. | Match each result to the settings Adelaide is reviewing. Check the independent MoleculeACE result, the pair classifier and the ChEMBL comparison separately. Record any missing calculation before counting coverage. |
+| [New datasets](#new-datasets) | The intake list covers 19 entries, often with several targets and inputs. No initial model fits are in the December plan. | Check each research-specific view and model, complete the initial single-view fits and show Adelaide the scores. Transfer her choice of two models and up to ten views for each retained task into its searches and experiments. |
+| [Four lists of sequence models](#sequence-models-and-importance-methods) | F41 and F44 are separate framework experiments. Their results inform the models and importance methods to use on sequences. | Check the outstanding F41 results. Review the four lists with Adelaide, test the selected settings through KIRBy, then check F44. A default list and the two models for a particular dataset are separate choices. |
+| [Pretraining](#pretraining) | 37 of 55 search comparisons recorded complete. Four objectives passed a small ARC check. No production training result yet. | Finish the input builds, confirm storage and restart, read the full DNN winner for each fold, then verify training and the comparison with training from scratch. |
+| [Production and monitoring](#what-has-to-be-true-before-only-monitoring-remains) | The separate preview and the checkout used by waiting jobs differed. | Check the deployed code and run settings. Count genuinely available work, cover it with appropriate jobs, read the first saved results and report omissions, delays and failures. |
+
+**The next ARC check** uses hERG Ki to check how capped and uncapped hybrids are scored and reconstructed. Also check saved work after time limits. The [runbook](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc) separates checks from production. No new dataset, cliff choice or pretraining build needs to hold up an independent experiment.
+
+## What the counts mean
+
+| Count | What it counts |
+|---|---|
+| 39 | Prediction tasks using the current vector inputs. One dataset can have several prediction tasks. QM9 has three. |
+| 195 | Five outer folds for each of those 39 tasks. Each fold has different test samples. |
+| 505 | Planned main searches after adding augmentation. Each of the 31 tasks with donors gets three searches per fold. The other eight get one per fold. The number of folds is still 195. |
+| 400 | One comparison per downstream model per fold. There are 80 task and model combinations. Factor Xa and Mpro each have three models. The other 37 tasks have two. Full and reduced each have 400 comparisons. |
+| 150 | General ARC jobs waiting at the last report. A job takes available work when it starts and can take another calculation when it finishes. |
+
+Three experiments can start from the current views alone, C01, C04 and S01. They run on many prediction tasks. The independent MoleculeACE check has separate inputs. Never divide a count of experiments, jobs, or local checks by the 195 folds.
+
+## Four ways of finding a hybrid
+
+Paper 2 asks what happens to prediction accuracy and compute when the search considers fewer settings. Both papers can use the winning hybrid from the main pruned search. The other three searches test the search procedure. They do not have to finish before the papers can use that winner.
+
+At a budget of 500 features, **original** uses ordinary views, **capped** makes room for augmentation features within 500, and **uncapped** can exceed 500. Record the requested budget and the feature count actually used. [Earlier matched results and costs](AUGMENTATION.md#capped-and-uncapped-on-the-same-search-settings) are search scores. The December comparison still needs results.
+
+| Search | What it changes | Where augmentation enters |
+|---|---|---|
+| Pruned | Tries eight budgets. Uses early inner folds to remove poorly performing settings. | Each approved method starts from the complete list and can win. The three methods have separate saved scores and pruning records. |
+| Full | Tries all settings without pruning at the best pruned budget for that model on that fold. | All methods from that fold compete again inside the same comparison. This measures the effect of pruning at that budget. It cannot establish the best full result over all eight budgets. |
+| Fast | Uses a fixed shorter list of settings at all eight budgets. | Currently original only. This would change both the settings and which features are available. Keep this distinction visible when comparing scores. |
+| Reduced | Learns shorter lists of importance methods, allocation methods, internal evaluators and representation counts from the task’s five pruned folds. Compares all eight budgets. | All approved methods contribute to those lists and compete in the comparison. This measures how much of the earlier result the lists retain on the same data. |
+
+The pruned and fast searches also include the kNN search and the similarity search where defined. The full and reduced comparisons concern the general search only. The pretraining comparisons have their own search. [Which searches run inside experiments](#which-searches-do-the-experiments-need) is a separate question.
 
 ### ARC report at 20:32 UK time
 
@@ -23,7 +54,7 @@
 | Full comparisons | 0 of 400 | Check the full search at the selected budget for each model and fold. |
 | Reduced comparisons | Absent from this run | Add 400 after checking compatibility with existing jobs. |
 | Paper 2 | 0 of 877 | Open the experiments with checked inputs and settings. Six further comparisons from the outline are listed below. |
-| Paper 3 | 0 of 1,040, plus 800 later noise calculations | Start the independent MoleculeACE check. Verify the other experiments and review the first noise results before the later folds. |
+| Paper 3 | 0 of 1,040, plus 800 later noise calculations | Start the independent MoleculeACE check. Verify the other experiments and report the first noise results during monitoring. |
 | Pretraining | 37 of 55 search comparisons recorded, 0 of 220 training calculations | Verify the three newest comparisons, the molecule lists and the training checks. |
 | New datasets and sequence comparisons | No initial model sweeps registered in this run | Add the new work after the input and model checks. Keep the current 39 vector tasks. |
 
@@ -50,8 +81,8 @@ On the login node use the [read-only report](tests/slurm_scripts/runbook/PAPERS.
 ## What to do first
 
 - [ ] **ARC progress chat** · Check how much work each of the twelve timed-out jobs saved. They are listed under ARC progress. Check FLAb, hERG IC50 and the two private rebuilds. Report the new queue count here.
-- [ ] **Main ledger chat** · Run the [two previews](tests/slurm_scripts/runbook/PAPERS.md#augmentation-in-the-main-pruned-search) on the separate hERG Ki check and on the December run. Check the new searches and score reading on ARC. Add both to the December run, then confirm 505 searches across 195 outer folds. Preserve the original scores and attempts.
-- [x] **Main ledger chat** · [Matched the experiments to the searches they need](#which-searches-do-the-experiments-need). The full and reduced comparisons stay in the plan. ARC verification is separate.
+- [ ] **Main ledger chat** · Both previews ran. Read the [augmentation checks](tests/slurm_scripts/runbook/PAPERS.md#augmentation-in-the-main-pruned-search) on the separate hERG Ki check and on the December run. Check the new searches and score reading on ARC. Add both to the December run, then confirm 505 searches across 195 outer folds. Preserve the original scores and attempts.
+- [ ] **Main ledger chat** · [Check the experiments against the searches they need](#which-searches-do-the-experiments-need). The full and reduced comparisons stay in the plan. ARC verification is separate.
 - [ ] **Main ledger chat** · Check that the existing jobs can still take work after each change. Preview the extra calculations. Compare each job's remaining time and memory with the work available. Use ARC for CPU work and HTC for GPU work. Submit general jobs to the ledger for any uncovered work.
 - [ ] **Main ledger chat** · Check one saved result for each type of experiment on ARC, including recovery after a time limit. Open each verified route as soon as its requirements are met. Confirm that the ledger can read the saved results.
 
@@ -62,14 +93,15 @@ On the login node use the [read-only report](tests/slurm_scripts/runbook/PAPERS.
 | Paper 2 | Match the [outline](PAPER_2_OUTLINE.md) to the planned calculations. Check the separate augmentation experiment, the comparisons of identical samples, and transfer between tasks. | Which experiment produces each result, missing experiments, saved scores, and any setting still needed. |
 | Paper 3 similarity and noise | Check the [outline](PAPER_3_OUTLINE.md), including experiments with their own searches. Check the neighbour comparison, feature weights, hybrid comparison, and noise settings. | An example score for each calculation, the 124 first noise results when ready, and what the review still needs. |
 | Activity cliffs | Continue Adelaide’s settings work. Check the settings on ARC before opening each calculation. Keep the independent MoleculeACE check separate from the pair classifier. | Which similarity measures, detection and label handling methods, folds and repetitions are confirmed, which are open, and which results each one affects. |
+| F41 and F44 | Reconcile default model scores, source metrics and missing fits. Check importance methods after the four lists are selected. | Four checked model lists and the supported importance methods for each input. |
 | New datasets | Keep all six existing nucleotide vector tasks. Add direct sequences and transformed sequences using the same samples and folds. Check every other new dataset against the intake list. | Exact registered names, sample counts, model sweep results, approved models, and what to add to the run. |
-| Pretraining | Verify the ChEMBL and combined ChEMBL and ZINC15 lists, exclusions, repeated measurements, encoder files and training checks. | Actual input locations and counts, matched comparisons, and which calculations are ready for HTC. |
+| Pretraining | Verify the ChEMBL and combined ChEMBL and ZINC15 lists, exclusions, repeated measurements, encoder files and training checks. | Actual input locations and counts, matched comparisons, and which calculations need CPU or GPU jobs. |
 
 Use this file across chats. Record the time, what actually ran, the result and the next action under your heading. A local check, an ARC check and a completed paper result are different. Leave changes to the shared ledger and job submissions with one chat at a time. Adelaide decides the scientific settings.
 
 ## Choices still needed
 
-**Main search settled.** Adelaide chose “both uncapped and capped” on 24 December. At a budget of 500, capped keeps the total within 500. Uncapped can go over 500. Both compete with the original on training data. A task without extra views keeps the original search.
+**Main search settled.** Adelaide chose “both uncapped and capped” on 24 December. At a budget of 500, capped keeps the total within 500. Uncapped can go over 500. Both compete with the original on training data. A task without donors keeps the original search.
 
 - **Paper 2** · [Questions and evidence](PAPERS_LEDGER_BLOCKERS.md#paper-2-decisions-after-the-main-search) cover C16 regularization, C17 feature selection, C19 multiclass weights, C21 augmentation of a fixed starting view or hybrid, combining predictions, Adams positions, transfer, and identifying and separating identical samples. Check existing results before asking for new runs.
 - **Paper 3** · [Questions and evidence](PAPERS_LEDGER_BLOCKERS.md#paper-3-decisions-and-evidence) cover the neighbour comparison, feature weights, similarity measures, cliff cleanup, the separate pair classifier and the noise review. Bring each decision back with its effect on a named result.
@@ -77,11 +109,14 @@ Use this file across chats. Record the time, what actually ran, the result and t
 
 ## What has to be true before only monitoring remains
 
-- [ ] Every result in the two outlines has a place to run and a check that reads its scores. New datasets are accounted for separately.
-- [ ] Each open choice has an answer from Adelaide or a named result she needs to see first. No unrelated work waits for that answer.
-- [ ] The live ledger includes all approved work, keeps completed results and resumes interrupted work. All running entries match Slurm or have an explained delay.
-- [ ] Enough jobs are waiting for the work they can actually run. Check again as searches finish and experiments become ready. Report which work still needs a longer allocation or a GPU.
-- [ ] The final check lists any missing, failed, incomplete or unverified results by experiment and prediction task.
+Check these separately for each group of experiments. Report the entire study as ready for monitoring only when every included group meets them. New datasets can enter independently as their comparisons finish.
+
+- [ ] Each result in the two outlines has a named calculation or a named analysis of an existing result. Each can be verified. List unresolved choices and any missing code separately.
+- [ ] The approved settings and intended tasks are in the live plan. A job can take the next calculation as soon as its own inputs are ready. Check the first completed production result of each kind before relying on the rest.
+- [ ] The updated code is installed where the waiting jobs start. The live ledger preserves the completed work and can resume interrupted work. Check job coverage by memory, time and device whenever work opens.
+- [ ] The report distinguishes work awaiting inputs, a setting, a job or a retry. It identifies failed, slow, stalled and invalid results. The final audit reconciles the figures and tables to the saved scores.
+
+**During monitoring** review the 124 first noise results, resolve failures, respond to slow work and add jobs when needed. The review gives Adelaide evidence to make later cuts. [The instruction](PAPER3_IMPLEMENTATION/09_brief_for_codex.md#c1-representative-datasets-run-fold-0-first) leaves the queue running.
 
 ## Reports from each chat
 
@@ -112,9 +147,9 @@ The December run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`. Th
 | Paper 2 · C21, the separate augmentation experiment | A fixed starting point needs no main search. Using the original winner needs the five original folds only. The choice is still open. |
 | Paper 2 · C06, C23, C24, C33, combining predictions, scaffold comparisons, transfer, reaction fingerprints and separating identical vectors | The task’s main searches. Each experiment runs the additional searches it needs for the changed inputs or comparison. |
 | Paper 3 · S02, S05 and S10 | The task’s main winners and each experiment’s own settings. |
-| Paper 3 · S08 and S09 | S08 runs its additional searches at matched budgets. S09 reads the results of S02, S05 and S08. |
+| Paper 3 · S08 and S09 | S08 runs its additional searches at matched budgets. S09 reads the results of S02, S05, S08 and S10. |
 | Paper 3 · noise, activity cliffs and the two comparisons of similarity measures | The relevant tasks’ main folds and the settings for that calculation. Run any searches needed for changed training samples, labels or features inside the experiment. |
-| Paper 3 · 800 later noise calculations | Review the 124 first results across hERG Ki, Caco-2, LogD and QM9 before opening later folds. |
+| Paper 3 · 800 later noise calculations | Each needs its own fold 0 result. Run folds 1 to 4 behind earlier work. Notify Adelaide when the first 124 results from hERG Ki, Caco-2, LogD and QM9 are available for review. Keep other work running. |
 | Pretraining | Its own matched searches, molecule lists, model files and training checks |
 
 A task’s main winners come from its five folds, including both augmentation methods where available. Experiments that need a shorter list of settings can get it from those main searches. They can proceed while the full and reduced comparisons are still running. For hERG IC50, a result based on individual measurements needs its own search when the main search used molecule means.
@@ -195,13 +230,64 @@ The independent MoleculeACE check reads 30 source files. The pair classifier is 
 
 ### New datasets
 
-Keep the six current nucleotide vector tasks. Compare direct sequences with vectors made by transforming the sequences on the same samples, labels, groups and folds. The subset, sample counts and models for the new comparisons are open. Check the sequence dependencies on ARC before fitting.
+**No new single-view fit has been confirmed in the live December ledger.** The source notes and handoffs in this section are local to the shared Mac checkout. They document work that still needs deployment. The [intake tracker](PAPER2_DATASETS/README.md) and [task names](PAPER2_DATASETS/tasks.md) cover the work being prepared in the shared Mac checkout. On 24 December at 20:52, all 52 files of the LSST implementation and all 128 evidence files matched the review record before the shared registration changes. Those checks cover the reviewed revision. The new registration needs its own check.
 
-The 24 December LSST review matched 622 earlier configurations to the model and view list. It accepted 465 direct sequence scores and six transformed vector scores. For 142 Transformer configurations the review could not establish that scaling used training samples alone. Nine Inception configurations timed out. The separate two-tree random forest check only tested whether the code ran. No production model sweep for LSST is in the December run.
+For **each prediction task**, follow the same sequence.
+
+1. Identify the target, metric and direction, source data, split, groups and any time gap. Check the published comparison on the authors’ split separately from the paper’s evaluation.
+2. Match each proposed model and view to the research that motivated it. Record its exact settings, preprocessing, implementation, input shape and any incompatibility. Show which approaches have only been tried on the original input. Verify that each hybrid can use the selected features together.
+3. Register the single-view fits, check the planned list against the request, and test a real fit through the ledger, saved output, audit and report. Check CPU commands on ARC and GPU commands on HTC. Keep direct sequences and their transformations separate, with identical samples, labels, groups and folds for matching comparisons.
+4. Run the approved initial fits. Report the metric, held-out score, sample count, elapsed time and missing, invalid or timed-out fits for each setting. Preserve every fit after review. Adelaide selects two tested models and up to ten tested views per retained task. Only Adelaide can remove a task or condition.
+5. Check the exact selected inputs and model settings against the running search. Register and verify each retained task’s folds and applicable experiments with the same metric and split. Recheck the selection after an input or setting changes. Confirm eligibility, job coverage and the first verified result separately.
+
+| Dataset or set of tasks | Evidence or next check specific to this dataset |
+|---|---|
+| [LSST](PAPER2_DATASETS/lsst_handoff.md) | Direct light curves and transformed vectors passed isolated fits. Reconcile the older flattened forest with the separate sequence and transformed implementations. Check scaling for the earlier Transformer results. |
+| [Crop](PAPER2_DATASETS/crop_handoff.md) | Both inputs passed isolated fits. Check the published split and the grouped comparison separately. 2,753 test samples match training samples in the archive. |
+| [RoBo6](PAPER2_DATASETS/robo6_deployment.md) | Separate direct and transformed CPU checks passed. Verify source models and GPU requirements. Keep accuracy and the source macro F1 distinct. |
+| [FI-2010](PAPER2_DATASETS/fi2010_deployment.md) | Five horizons with two inputs each passed isolated CPU checks. Verify model and view coverage, CUDA and memory on the approved requests. The diagnostic fits do not supply the paper scores. |
+| [BEANS bats](PAPER2_DATASETS/beans.md) | Check shared recording groups and distinguish the encoder from the classifier. |
+| [WiSig](PAPER2_DATASETS/wisig.md) | Check the receiver split and polar feature pairing. |
+| [RML22](PAPER2_DATASETS/rml22.md) | Verify the release and class definitions before comparing ten-class and eleven-class results. |
+| [Speck](PAPER2_DATASETS/speck.md) | Treat each depth as a separate task. Check validation reuse and classification of individual pairs. |
+| [DroneRF](PAPER2_DATASETS/dronerf.md) | Check recording groups and frame alignment for the three targets. |
+| [LOBench](PAPER2_DATASETS/lobench.md) | Verify the source stock split, feature order, class labels and separate fits per stock. |
+| [Qlib CSI300](PAPER2_DATASETS/qlib.md) | Align dates and stocks, verify the history used by each model and report daily Rank IC. |
+| [MASTER](PAPER2_DATASETS/master.md) | Check the universes and horizons separately. Dropping unlabelled stocks changes attention inputs. |
+| [Corporate bonds](PAPER2_DATASETS/bonds.md) | Check the source feature order, weights, date split, missing values and uncentred R². |
+| [Option returns](PAPER2_DATASETS/options.md) | Keep the ten targets separate. Check the monthly refits and the return units for each. |
+| [VOLARE](PAPER2_DATASETS/volare.md) | Distinguish a point forecast from an average over future dates. Check the source panel. |
+| [Daily yfinance](PAPER2_DATASETS/yfinance.md) | Specify the universe, dates and prediction target before comparing models. |
+| [Nucleotides](PAPER2_DATASETS/nucleotide.md) | Retain all six vector tasks, including LightGBM and DNN for vector TATA. Check the proposed sequence tasks and transformed vectors separately. Sequence subset and sample count still need Adelaide. |
+| [Matbench](PAPER2_DATASETS/matbench.md) | Check the six vector regression tasks and supplied folds. Distinguish models needing structures. MODNet needs the matching C02 results. |
+| [ProteinGym](PAPER2_DATASETS/proteingym.md) | Check mutation identities and supplied folds. Residue features need a distinct input for convolution. |
+
+The local queue serialises heavy checks. On 24 December at 20:48, LSST was running and FI-2010, RoBo6 and Crop were waiting. That snapshot covers four implementation chats. Each dataset handoff must identify which fits actually passed. [Registration and handoff](PAPER2_DATASETS/before_the_sweep.md).
+
+### Sequence models and importance methods
+
+[Framework experiment F41](tests/experiments/framework/F41_SERVER_RUN.md) supplies evidence for four default lists. Track each list through the model settings, selection by Adelaide and verification in KIRBy. The separate experiments remain outside the Papers job count. The ledger must check which actual models and settings reach each dataset.
+
+| Input | Fast tier | Full tier |
+|---|---|---|
+| One label for a whole sequence | Review the per-series scores and time for the shorter list | Review the complete per-series candidates and their settings |
+| One label at an ordered endpoint | Review the per-time-step scores and time for the shorter list | Review the complete per-time-step candidates and their settings |
+
+The local [F41 snapshot](tests/experiments/framework/F41_VERIFICATION.md#coverage-and-queue-reconciliation-on-24-december) contains 9,463 scored configurations. It also records 7,094 missing, 5,425 timed out, 229 errors and 142 LSST Transformer results needing verification. Reconcile the jobs and saved evidence before repeating work. F41 covers a subset of the new tasks. Transformed vectors use the vector defaults.
+
+[F44](tests/experiments/framework/F44.md) compares importance methods. It needs the selected fast models, tasks, endpoints, views and search settings. Check the paired held-out scores, agreement, timeouts and time per method. Carry only Adelaide’s choices into the sequence searches. Neither F41 nor F44 counts as a completed initial fit in the Papers run.
 
 ### Pretraining
 
-Small ARC training check (`PRETRAINING_CHECKS_2026-12-23.md`) · All four objectives completed in a separate check with 512 molecules per list. The large builds still need their storage, interruption and 8,192-molecule GROVER checks. Keep training closed until the actual lists, exclusions and files pass.
+[Pretraining checks](PRETRAINING_CHECKS_2026-12-23.md) cover 11 prediction tasks. For each task and outer fold, the selected DNN blueprint comes from the **full** search at the best pruned budget for that training set. This is independent of the main augmentation decision. Do not add the 55 searches with views left out to the completed comparison count.
+
+| Work | Evidence and next action |
+|---|---|
+| Molecule lists | ARC checked 35,734 exclusions, 1,059,058 ChEMBL molecules and 11,000,000 molecules in the combined list. Confirm the deployed paths, repeated measurement rule, labels, order and exclusions when production reads them. |
+| Feature builds | Check quota, persistent storage, scratch matrices and the full 8,192-molecule GROVER block. Verify interruption and restart without losing completed blocks. Match the deployed builder and encoder files. |
+| Search results | 37 of 55 comparisons recorded complete. The supplied verification covered 34. Check the remaining scores, including the interrupted hERG IC50, LogD and Factor Xa comparisons, before reusing them. |
+| Training | 11 tasks × 5 folds × 4 objectives give 220 calculations. Activity and hidden features use ChEMBL. Descriptors and functional groups use the combined list. Each objective passed a separate check on 512 molecules per list. Verify full-size inputs and the first production fit. |
+| Paper 2 result | Compare further training with training from scratch on the same downstream folds. Check the training-only scaling, validation loss, checkpoint and test scores. Follow the [conditional section](PAPER_2_OUTLINE.md#if-the-hybrid-pretraining-works--conditional-nothing-assumed) for published checkpoints and any later retraining. |
 
 ### Opening experiments as they become ready
 
