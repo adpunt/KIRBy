@@ -18,7 +18,7 @@ if str(TESTS) not in sys.path:
 
 from experiments.papers import (audit, early_experiments, enable_augmentation,
                                  job_progress, job_status, ledger, main_augmentation, paper_start,
-                                 plan, worker_queue)
+                                 plan, search_start, worker_queue)
 from slurm_scripts import queue_ledgers as queue
 
 
@@ -68,13 +68,29 @@ def _counts(current, checked, ready):
     for _, step, _, key, _, status, *_ in checked:
         if status == 'active':
             progress[_name(step, key)]['active'] += 1
+    ready_units = set()
     for _, step, key in ready:
         progress[_name(step['name'], key)]['ready'] += 1
+        ready_units.add(id(step['units'][key]))
     print('Work | recorded complete | confirmed active | failed | ready for ARC')
     for name, c in progress.items():
         print(f"{name} | {c['ok']}/{c['planned']} | {c['active']} | {c['failed']} | {c['ready']}")
+    for task in current.settings(reload=False).get(search_start.PAUSED, ()):
+        print(f'Paused | {task} | pruned, fast, full and reduced searches')
+    limit = ledger.L_mod.MAX_ATTEMPTS_FAILED
     for (task, step), keys in failed.items():
-        print(f'Failed | {task} | {step} | {", ".join(keys)}')
+        units = current.stage_of(current.row(task), step)['units']
+        details = []
+        for key in keys:
+            unit = units[key]
+            attempts = unit.get('attempts')
+            if type(attempts) is not int or attempts < 1:
+                details.append(f'{key} (check attempt count)')
+                continue
+            state = ('no automatic retry' if attempts >= limit else
+                     'eligible for retry' if id(unit) in ready_units else 'retry waiting')
+            details.append(f'{key} ({attempts} of {limit} attempts, {state})')
+        print(f'Failed | {task} | {step} | {", ".join(details)}')
 
 
 def _warnings(live, checked, jobs):

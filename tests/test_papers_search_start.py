@@ -633,3 +633,99 @@ def test_isolated_paper3_fold_includes_its_own_full_comparisons(tmp_path):
     assert isolated.hold_reason(row, work) is None
     assert '0 of 2' in isolated.full_winner_hold(['herg_ki'])
     assert before == (source.path.read_bytes(), source.settings())
+
+
+def test_pause_keeps_work_and_applies_to_augmented_searches(tmp_path, capsys):
+    from experiments.papers import enable_augmentation
+    from slurm_scripts import papers_tonight
+
+    task = 'ginkgo_acsins'
+    current = _make(tmp_path, [task, 'ginkgo_titer'])
+    search_start.start(current.root, ['search_pruned'], apply=True)
+    with current.locked():
+        stage = current.stage_of(current.row(task), 'search_pruned')
+        stage['units']['search_f0'].update(status='failed', attempts=1, error='undefined')
+        stage['units']['search_f1'].update(status='failed', attempts=2)
+        stage['units']['search_f2'].update(status='running', attempts=1, job='arc:1:h:2')
+        stage['units']['search_f3'].update(status='ok', attempts=1)
+    before = current.path.read_bytes()
+    path = current.root / ledger.SETTINGS_NAME
+    original = path.read_bytes()
+    args = ['--run', str(current.root), '--pause-task', task]
+    search_start.main(args)
+    assert path.read_bytes() == original and current.path.read_bytes() == before
+    capsys.readouterr()
+    papers_tonight._counts(current, [], [(task, stage, 'search_f0')])
+    out = capsys.readouterr().out
+    assert 'search_f0 (1 of 2 attempts, eligible for retry)' in out
+    assert 'search_f1 (2 of 2 attempts, no automatic retry)' in out
+
+    search_start.main([*args, '--apply'])
+    cfg = current.settings()
+    assert cfg[search_start.TASKS] == ['ginkgo_titer']
+    assert cfg[search_start.PAUSED] == [task]
+    assert current.path.read_bytes() == before
+    assert not search_start.hold(cfg, task, 'reps')
+    assert not search_start.hold(cfg, task, 'paper3')
+    for step in search_start.STANDARD:
+        assert 'paused' in search_start.hold(cfg, task, step)
+        assert not search_start.hold(cfg, 'ginkgo_titer', step)
+    search_start.main([*args, '--apply'])
+    assert current.settings() == cfg
+    papers_tonight._counts(current, [], [])
+    out = capsys.readouterr().out
+    assert 'Paused | ginkgo_acsins' in out and 'search_f0 (1 of 2 attempts, retry waiting)' in out
+    search_start.start(current.root, ['search_pruned'], apply=True, domains=['antibody'])
+    assert current.settings() == cfg
+    methods = ['capped', 'uncapped']
+    token = enable_augmentation.change(current.root, methods, fast_uncapped=True)
+    enable_augmentation.change(current.root, methods, fast_uncapped=True, apply=token)
+    current.load()
+    expanded = current.path.read_bytes()
+    stage = current.stage_of(current.row(task), 'search_pruned')
+    assert len(stage['units']) == 15
+    assert 'paused' in current.hold_reason(current.row(task), stage)
+    search_start.start(current.root, ['search_pruned'], apply=True)
+    assert current.settings()[search_start.TASKS] == ['ginkgo_titer']
+    search_start.main(['--run', str(current.root), '--resume-task', task, '--apply'])
+    assert current.path.read_bytes() == expanded
+    assert current.settings()[search_start.TASKS] == [task, 'ginkgo_titer']
+    assert search_start.PAUSED not in current.settings()
+    assert not search_start.hold(current.settings(), task, 'search_pruned')
+
+
+def test_pause_does_not_admit_tasks_or_overwrite_concurrent_changes(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from experiments.papers import audit
+
+    current = _make(tmp_path, ['ginkgo_acsins', 'logd'])
+    search_start.start(current.root, ['search_pruned'], apply=True, domains=['molecular'])
+    before = current.settings()
+    for task in ('ginkgo_acsins', 'herg'):
+        with pytest.raises(ValueError, match='previously opened'):
+            search_start.start(current.root, resume_task=task, apply=True)
+    with pytest.raises(ValueError, match='separately'):
+        search_start.start(current.root, ['full_check'], pause_task='logd', apply=True)
+    assert current.settings() == before
+    original = audit.Snapshot.locked
+
+    @contextmanager
+    def concurrent(reader, **kwargs):
+        with original(reader, **kwargs) as state:
+            _settings(current, independent_change=True)
+            yield state
+    monkeypatch.setattr(audit.Snapshot, 'locked', concurrent)
+    with pytest.raises(ValueError, match='settings changed'):
+        search_start.start(current.root, pause_task='logd', apply=True)
+    assert current.settings() == dict(before, independent_change=True)
+
+
+def test_bad_pause_never_opens_a_task(tmp_path):
+    current = _make(tmp_path)
+    search_start.start(current.root, ['search_pruned'], apply=True)
+    for value in (None, ['logd'], ['absent'], 'logd'):
+        original = _settings(current, paused_search_tasks=value)
+        assert search_start.PAUSED in search_start.hold(current.settings(), 'logd', 'search_pruned')
+        with pytest.raises(ValueError, match='paused_search_tasks'):
+            search_start.start(current.root, ['search_pruned'], apply=True)
+        assert (current.root / ledger.SETTINGS_NAME).read_bytes() == original

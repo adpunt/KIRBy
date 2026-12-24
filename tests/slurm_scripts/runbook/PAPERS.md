@@ -628,6 +628,25 @@ Slurm chooses the node within the selected partition on each cluster.
 
 Every command, and what to do when a unit fails, is in `RUN_BOTH_LEDGERS.md`.
 
+## Pause searches for one prediction task
+
+A failed fit can start on another job if it has used only one of two attempts. A Slurm time limit has a separate limit of four attempts. The [ARC report](#one-report-for-tonight) shows the attempts on each failed fold and whether a job can take it now.
+
+Use the separate checkout on the login node. This example previews a pause on Ginkgo AC-SINS. It leaves the other Ginkgo tasks open.
+
+```bash
+P=/data/stat-ecr/scat9264/papers
+cd "$P/preview_${REV:?Use the revision printed by the report}" &&
+test "$(git rev-parse HEAD)" = "$REV" &&
+export NEW_RUN="$P/run_2026_12_18_72fe9ec7" KIRBY_SKIP_INSTALLS=1 &&
+source ./setup.sh && export PYTHONPATH="$PWD/src:$PWD/tests" &&
+python3 -Bu tests/experiments/papers/search_start.py --run "$NEW_RUN" --pause-task ginkgo_acsins
+```
+
+To apply the preview, repeat the Python command with `--apply`. This changes the list of open searches for the named task. It holds new pruned, fast, full and reduced searches, including later additions for capped and uncapped augmentation. Older jobs at `b0ea8b23` also read the list of open tasks when choosing work. Running fits keep going. Saved attempts and scores are unchanged. Repeat any earlier preview of a change to the run settings, as its identifier may have changed.
+
+Once the failed fit is understood and corrected, replace `--pause-task` with `--resume-task`. Preview first and use `--apply` to lift the pause. All earlier prerequisites and attempt limits still apply. Lifting a pause cannot retry a fold that used both attempts.
+
 ## Check Ginkgo and the first experiments in one ARC session
 
 Use the [separate checkout](#one-report-for-tonight) and its printed `REV`. The [allocation command below](#first-experiments-on-arc) runs separately. Wait for the compute node prompt. The login node cannot run the checks.
@@ -644,7 +663,7 @@ PYTHONPATH="$PWD/src:$PWD/tests" python3 -Bu tests/slurm_scripts/papers_early_ch
   --only ginkgo s01 c04 c01 moleculeace augmentation --use-remaining
 ```
 
-The Ginkgo report compares the earlier choice of views with the highest finite scores. A diagnostic fit can still return an undefined Spearman correlation. The report records the predictions and labels as counts. Each failed production search stays failed until reviewed.
+The Ginkgo report compares the earlier choice of views with the highest finite scores. A diagnostic fit can still return an undefined Spearman correlation. The report records the predictions and labels as counts. The diagnostic leaves production unchanged. To stop an automatic retry while checking a failure, [pause the affected task](#pause-searches-for-one-prediction-task).
 
 The next checks cover distances in each representation, feature importance and distances, the properties of each view, and the independent MoleculeACE comparison. A failure on Ginkgo leaves them free to run. Each check before augmentation has up to 600 seconds. Augmentation uses the remaining time apart from the final five minutes. If time runs out, use only the unfinished checks. Keep the revision and the printed `--resume-augmentation` argument when continuing a compatible check. Use `--use-remaining` only when the list includes augmentation. All example scores stay out of production.
 

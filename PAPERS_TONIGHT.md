@@ -4,6 +4,8 @@
 
 ## Where to resume
 
+**24 December, 23:32 UK time.** A different job can retry a failed fit after its first attempt. The ARC report now shows each failed fold’s attempt count. The [optional AC-SINS pause](tests/slurm_scripts/runbook/PAPERS.md#pause-searches-for-one-prediction-task) keeps all its new searches on hold through a change to augmentation. Five local checks passed. No pause has been applied on ARC by this chat. The other Ginkgo tasks can continue.
+
 **24 December, 23:24 UK time.** [Eight original pruned folds have saved scores](#arc-progress) across five prediction tasks. They await verification. All five Ginkgo AC-SINS folds have failed. It is a separate task from Ginkgo titer and colloidal stability. The ARC check below reads all five failures.
 
 **24 December, 23:03 UK time.** Use [one ARC session](tests/slurm_scripts/runbook/PAPERS.md#check-ginkgo-and-the-first-experiments-in-one-arc-session) to check Ginkgo, C01, C04, S01, MoleculeACE and the four augmentation fits. The Ginkgo report and independent experiments go first. Augmentation can resume if interrupted. Keep each completed result. The 12 local checks covered the command, including a failure and a timeout. The combined command still needs an ARC run. No submission or change to the production ledger.
@@ -224,7 +226,7 @@ With full winners enabled, each model gets its own budget on each of the task’
 | Ginkgo AC-SINS fold 3 | Both representations lacked a score for `performance_weighted`. Fold 4 running in 14323506. | Check whether the same cause applies. A grouping problem has not been established. |
 | LogD | Main fold 0 in 14323496 timed out at 21:18:21. Pretraining comparison fold 3 in 14323498 timed out at 21:37:28. 14 timeouts in total. | Check saved predictions and pruning progress before counting unfinished work. |
 
-**What the local examples reproduced at 22:59.** The original search could select two views whose scores were undefined ahead of views scoring 0.8 and 0.5. The corrected search selects the highest finite scores first. The check on ARC now prints both selections when they differ. Only the ARC scores can show whether the error affected Ginkgo. Keep the failed searches on hold.
+**What the local examples reproduced at 22:59.** The original search could select two views whose scores were undefined ahead of views scoring 0.8 and 0.5. The corrected search selects the highest finite scores first. The check on ARC now prints both selections when they differ. Only the ARC scores can show whether the error affected Ginkgo. Check the attempt count and [pause AC-SINS](tests/slurm_scripts/runbook/PAPERS.md#pause-searches-for-one-prediction-task) to prevent another start while investigating.
 
 A separate small Gaussian process fit gave one prediction value for 12 different validation labels. All 288 kernel values between training and validation samples were zero. Spearman correlation was undefined. No Gaussian process setting changed. Check the fitted kernel and predictions on ARC before choosing a response.
 

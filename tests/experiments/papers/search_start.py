@@ -16,6 +16,7 @@ from experiments.papers import main_augmentation as aug, plan
 
 
 TASKS = 'open_search_tasks'
+PAUSED = 'paused_search_tasks'
 INITIAL = ('search_pruned', plan.FULL_CHECK_STEP)
 STANDARD = (*INITIAL, 'search_fast', plan.REDUCED_STEP)
 DOMAINS = ('molecular', 'antibody', 'nucleotide', 'reaction')
@@ -45,15 +46,29 @@ def eligible(rows, *, new_run=False):
                   and not pending(task))
 
 
+def _task_lists(settings):
+    tasks, paused = settings.get(TASKS, []), settings.get(PAUSED, [])
+    for key, names in ((TASKS, tasks), (PAUSED, paused)):
+        if (not isinstance(names, list)
+                or any(type(t) is not str or t not in plan.PAPER2_DATASETS for t in names)
+                or len(names) != len(set(names))):
+            raise ValueError(f'Check {key} in RUN_SETTINGS.json')
+    if set(tasks).intersection(paused) or (paused and TASKS not in settings):
+        raise ValueError(f'Check {TASKS} and {PAUSED} in RUN_SETTINGS.json')
+    return tasks, paused
+
+
 def hold(settings, task, step):
     """The task list only affects the standard searches and comparisons."""
     if (step not in STANDARD or settings.get('worker_smoke') or settings.get('paper3_smoke')
-            or TASKS not in settings):
+            or (TASKS not in settings and PAUSED not in settings)):
         return None
-    tasks = settings[TASKS]
-    if (not isinstance(tasks, list) or any(type(t) is not str or t not in plan.PAPER2_DATASETS for t in tasks)
-            or len(tasks) != len(set(tasks))):
-        return f'Check {TASKS} in RUN_SETTINGS.json'
+    try:
+        tasks, paused = _task_lists(settings)
+    except ValueError as exc:
+        return str(exc)
+    if task in paused:
+        return f'{task} searches paused in RUN_SETTINGS.json'
     why = pending(task)
     if why:
         return f'{task} is waiting for {why}'
@@ -117,9 +132,11 @@ def _proposal(current, settings, steps, domains=None, *, use_full_winners=False)
                     or actual.get('after') != expected.get('after')):
                 raise ValueError(f'Check {task} {step} with extend --all --dry-run')
     proposal = deepcopy(settings)
-    released = eligible(rows)
-    old = settings.get(TASKS, [])
-    if not isinstance(old, list) or set(old).difference(released) or len(set(old)) != len(old):
+    old, paused = _task_lists(settings)
+    if set(paused).difference(tasks):
+        raise ValueError(f'Check {PAUSED} against the prediction tasks in this run')
+    released = [t for t in eligible(rows) if t not in paused]
+    if set(old).difference(released):
         raise ValueError(f'Check existing {TASKS}. No task will be removed.')
     if TASKS not in settings and any(settings['open'].get(k) for k in STANDARD):
         raise ValueError('Check the already open searches before changing the list of prediction tasks')
@@ -227,8 +244,11 @@ def _report(current, proposed):
         domain = plan.dataset_info(task)[0]
         folds[domain] += proposed['n_outer_folds']
         choice = plan.model_sweep.selection_hold(reader, task, proposed) or pending(task)
+        paused = task in proposed.get(PAUSED, [])
         deferred = not choice and task not in proposed[TASKS]
-        if choice:
+        if paused:
+            waiting['searches paused'].append(task)
+        elif choice:
             waiting[choice.removeprefix(f'{task} is waiting for ')].append(task)
         elif deferred:
             waiting['waiting for a separate search preview'].append(task)
@@ -241,7 +261,9 @@ def _report(current, proposed):
             for key, unit in group['units'].items():
                 status = unit['status']
                 if status == 'pending':
-                    if deferred:
+                    if paused:
+                        status = 'paused'
+                    elif deferred:
                         status = 'waiting for a separate search preview'
                     elif choice:
                         status = 'waiting for settings'
@@ -338,7 +360,50 @@ def _isolated_full(current, settings, steps, domains, *, report):
     return proposed
 
 
-def start(root, steps, *, apply=False, domains=None, isolated=False, use_full_winners=False):
+def _change_task(current, settings, task, *, resume, report):
+    """Exclude a paused task from the list used by earlier jobs as well."""
+    root = current.root.resolve()
+    state = current.state
+    if (root.name == 'run_2026_11_03' or state.get('kind') != 'papers'
+            or Path(state['root']).resolve() != root or settings.get('worker_smoke')
+            or settings.get('paper3_smoke') or settings['open'].get('search_pruned') is not True
+            or TASKS not in settings):
+        raise ValueError('Use the production run with the main pruned searches open')
+    tasks, paused = _task_lists(settings)
+    registered = {name for name, row in state['rows'].items()
+                  if row['kind'] == 'dataset' and name == row['dataset']}
+    if set(tasks + paused + [task]).difference(registered) or task not in tasks + paused:
+        raise ValueError(f'{task} has no previously opened searches in this run')
+    row = current.row(task)
+    if not current.stage_of(row, 'search_pruned') or current.stage_of(row, plan.LEGACY_FULL_STEP):
+        raise ValueError(f'Check the recorded searches for {task}')
+    proposal = deepcopy(settings)
+    if resume and task in paused:
+        why = pending(task) or plan.model_sweep.selection_hold(current, task, settings)
+        if why:
+            raise ValueError(why)
+        proposal[TASKS] = sorted([*tasks, task])
+        proposal[PAUSED].remove(task)
+        if not proposal[PAUSED]:
+            del proposal[PAUSED]
+    if not resume and task in tasks:
+        proposal[TASKS].remove(task)
+        proposal[PAUSED] = sorted([*paused, task])
+    if report:
+        action = 'Resume' if resume else 'Pause'
+        print(f'{action} | {task} | pruned, fast, full and reduced searches')
+        for step in row['stages']:
+            if step['name'] in STANDARD:
+                tally = Counter(u['status'] for u in step['units'].values())
+                print(step['name'] + ' | ' + ' | '.join(f'{n} {s}' for s, n in sorted(tally.items())))
+        print('Only new starts are affected. Running jobs, attempts and saved scores are preserved.')
+        if proposal == settings:
+            print('Already in the requested state.')
+    return proposal
+
+
+def start(root, steps=(), *, apply=False, domains=None, isolated=False, use_full_winners=False,
+          pause_task=None, resume_task=None):
     from experiments.papers import audit, ledger
 
     current = audit.Snapshot(root)
@@ -348,7 +413,16 @@ def start(root, steps, *, apply=False, domains=None, isolated=False, use_full_wi
     before = path.read_bytes()
     current.load()
 
+    change_task = pause_task is not None or resume_task is not None
+    if change_task and (steps or domains or isolated or use_full_winners
+                        or (pause_task is not None and resume_task is not None)):
+        raise ValueError('Pause or resume one task separately from opening searches')
+
     def proposed(*, report=False):
+        if change_task:
+            task = pause_task if pause_task is not None else resume_task
+            return _change_task(current, json.loads(before), task, resume=resume_task is not None,
+                                report=report)
         if isolated:
             if use_full_winners:
                 raise ValueError('The isolated comparison does not open paper experiments')
@@ -356,12 +430,12 @@ def start(root, steps, *, apply=False, domains=None, isolated=False, use_full_wi
         return _proposal(current, json.loads(before), steps, domains, use_full_winners=use_full_winners)
 
     proposal = proposed(report=True)
-    if not isolated:
+    if not isolated and not change_task:
         _report(current, proposal)
     if not apply:
         print('Preview only. No file changed and no job submitted.')
         return
-    if not isolated and not proposal[TASKS]:
+    if not isolated and not change_task and not proposal[TASKS]:
         raise ValueError('No prediction tasks have all required choices')
     with current.locked(write=False):
         if (path.is_symlink() or path.stat().st_nlink != 1 or path.read_bytes() != before
@@ -379,15 +453,21 @@ def start(root, steps, *, apply=False, domains=None, isolated=False, use_full_wi
                     os.replace(stream.name, path)
                 finally:
                     Path(stream.name).unlink(missing_ok=True)
-    print(('Open in the isolated check only | ' if isolated else 'Open for eligible prediction tasks | ')
-          + ', '.join(steps))
+    if change_task:
+        print(f'Searches paused | {pause_task}' if pause_task else f'Pause lifted | {resume_task}')
+    else:
+        print(('Open in the isolated check only | ' if isolated else 'Open for eligible prediction tasks | ')
+              + ', '.join(steps))
     print('No jobs submitted. Other switches and priorities are unchanged.')
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run', required=True, type=Path)
-    parser.add_argument('--steps', nargs='+', choices=STANDARD)
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument('--steps', nargs='+', choices=STANDARD)
+    action.add_argument('--pause-task', help='Keep new searches for this prediction task on hold')
+    action.add_argument('--resume-task', help='Lift a pause without resetting attempts')
     parser.add_argument('--isolated', action='store_true',
                         help='continue an isolated pruned search with --steps full_check')
     parser.add_argument('--domains', nargs='+', choices=DOMAINS,
@@ -396,12 +476,13 @@ def main(argv=None):
                         help='use the full prediction search at each model’s selected budget for both papers')
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args(argv)
-    if args.apply and not args.steps:
+    change_task = args.pause_task is not None or args.resume_task is not None
+    if args.apply and not args.steps and not change_task:
         parser.error('Name the steps that passed their server checks with --steps')
     try:
-        steps = args.steps or (('search_pruned',) if args.domains else INITIAL)
+        steps = () if change_task else (args.steps or (('search_pruned',) if args.domains else INITIAL))
         start(args.run.resolve(), steps, apply=args.apply, domains=args.domains, isolated=args.isolated,
-              use_full_winners=args.use_full_winners)
+              use_full_winners=args.use_full_winners, pause_task=args.pause_task, resume_task=args.resume_task)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, TimeoutError) as exc:
         parser.error(str(exc))
 
