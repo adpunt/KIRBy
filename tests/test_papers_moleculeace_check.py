@@ -129,16 +129,18 @@ def test_checked_inputs_only_no_results_or_network(source):
             count = n - len(range(i, n, 5))
             scores = [dict(fold=i, scope='per_fold', similarity=s, gap=g, similarity_used_labels=False,
                            both=0, ours_only=1, theirs_only=0, neither=count-1, n_molecules=count,
-                           n_theirs=0, n_ours=1, n_cliff_molecules_ours=1)
+                           n_theirs=0, n_ours=1, n_cliff_molecules_ours=1, matthews_correlation=None,
+                           recall_of_their_cliffs=None, share_of_ours_in_theirs=0.)
                       for s, need in cr.SIMILARITY_NEEDS.items() if need == 'smiles' for g in cr.GAP_CRITERIA]
             folds.append(dict(fold=i, scope='per_fold', target=target, n_molecules=count,
                               n_cliff_molecules_moleculeace=0, errors={}, rows=scores))
         targets.append(dict(target=target, scope='per_fold', n_molecules=n, _moleculeace_input=digest,
                             per_fold=folds, rows=[r for f in folds for r in f['rows']]))
     result = plan.result_file(isolated, 'paper3', check.NAME, check.UNIT)
+    from experiments.opig_moleculeace_cliff_check import pool
     result.write_text(json.dumps(dict(n_targets=30, scope='per_fold', gap_comparison='>=',
                                       named_only=False, per_target=targets,
-                                      pooled=[dict(r, n_targets=30) for r in targets[0]['rows']])))
+                                      pooled=pool(targets))))
     with first.locked():
         first.finish_unit(check.NAME, 'paper3', check.UNIT, 'ok', rc=0)
     ledger.main(args)

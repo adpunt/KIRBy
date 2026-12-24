@@ -1,6 +1,20 @@
 # Papers 2 and 3 · what still needs doing
 
-**24 December · ARC report at 20:32 UK time and saved scores at 20:36.** The ledger is running searches. Neither paper is collecting its experiment results yet. The first priority is to add the two approved searches while keeping the work already done. The next priority is to start each experiment as soon as its own inputs are ready.
+**24 December · one of five immediate tasks complete.** Three are in progress. Opening the first experiments on ARC comes next. None of the [five conditions for monitoring alone](#what-has-to-be-true-before-only-monitoring-remains) is fully met. The two papers have no production experiment results yet.
+
+**Next on ARC** · Check capped and uncapped augmentation on hERG Ki and read the saved work after time limits. Then update the checkout that the waiting jobs use and add the two approved searches. Check the first experiments separately. Each can open when its own inputs pass. [Steps and commands](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc).
+
+### How far along are we?
+
+| Immediate task | State | What will finish it |
+|---|---|---|
+| Identify the searches each experiment needs | Done | [List by experiment](#which-searches-do-the-experiments-need) |
+| Resume interrupted work | In progress | Check twelve timeouts. Confirm that ARC resumes from verified scores, pruning records and sequence predictions. |
+| Include both kinds of augmentation | In progress | Both ARC previews succeeded. Verify four example fits, add the 310 searches and confirm the 195 originals are intact. |
+| Cover the work with jobs | In progress | Replace the older code used by waiting jobs after checking the update. Count again and cover the gaps. |
+| Open the first experiments | Awaiting ARC | Verify hERG Ki and MoleculeACE separately. Open each checked experiment, then read a production result. |
+
+### ARC report at 20:32 UK time
 
 | Work in the December run | Finished | What still needs to happen |
 |---|---:|---|
@@ -111,7 +125,9 @@ A task’s main winners come from its five folds, including both augmentation me
 
 The time estimate and slow warning compare completed folds from the same search. The original, capped and uncapped methods each keep their own timings. Until the first fold of a method finishes for a task, the estimate for that method is unknown.
 
-24 December, 20:36 · Five interrupted main searches held 10,415 scores in total. This includes scores from different searches and does not establish a completed fold. Two Factor Xa folds had no scores in the main table. Check the separate adaptive pruning files before estimating what remains.
+24 December, 20:38 · Factor Xa folds 2 and 3 both have records from adaptive pruning. Fold 3 logged 1,859 of 4,800 configurations. Check the records before counting saved scores. FLAb logs show 2,060 of 2,205 sequences for Adams binding, 2,300 of 2,401 for Adams expression, 1,220 of 3,788 for Koenig binding and 2,000 of 4,277 for Koenig expression. These positions still need checking against the saved predictions.
+
+24 December, 20:36 · Five interrupted main searches held 10,415 scores in total. This includes scores from different searches and does not establish a completed fold. Two Factor Xa folds had no scores in the main table.
 
 24 December, 20:32 · All twelve timeouts used the first of four attempts. Nine can resume now. The three pretraining comparisons wait behind the main searches. The six eligible builds cover the four FLAb tasks, one shared QM9 build and hERG blocking. HLM fold 0 and Factor Xa folds 0 and 3 are confirmed timeouts.
 
@@ -125,8 +141,8 @@ The time estimate and slow warning compare completed folds from the same search.
 |---|---|---|
 | FLAb expression for Koenig | 14323488 | The log reached 2,000 of 4,277 sequences. Check the saved predictions. |
 | Main search, HER2 binary fold 0 | 14323489 | 2,975 general search scores saved. The log reached 2,999 of 3,360 configurations. |
-| Main search, Factor Xa fold 0 | 14323490 | 2,560 general search scores saved. |
-| Main search, Factor Xa folds 2 and 3 | 14323481 and 14323491 | Both main tables were empty. Check progress during pruning. |
+| Main search, Factor Xa fold 0 | 14323490 | 2,560 general search scores saved. The log reached 2,567 of 4,784. |
+| Main search, Factor Xa folds 2 and 3 | 14323481 and 14323491 | Both main tables were empty. Both pruning files exist. Their contents still need checking. |
 | Main search, HLM fold 0 | 14323492 | 3,360 general, 1,400 similarity and 120 kNN search scores saved. |
 | Pretraining comparisons, hERG IC50 fold 0 and LogD fold 2 | 14323480 and 14323479 | Saved counts needed |
 | Pretraining comparison, Factor Xa fold 1 | 14323472 | 75 of 180 LightGBM scores saved. Resume the remaining 105 in this comparison. The log reached 78. Verify the pruned search and DNN comparisons independently. |
@@ -156,6 +172,8 @@ The December plan lacks these six comparisons from the outline. The two marked t
 | Tentative · trastuzumab–HER2 | Confirm the zero-shot comparison. The existing script also runs other comparisons. |
 
 ### Paper 3 similarity and noise
+
+For MoleculeACE the ledger now checks each Matthews correlation, recall and precision against the counts of molecules. It checks the combined results over 30 targets and keeps the last complete file if one calculation fails. The isolated five-fold check is still needed on ARC.
 
 S01 now checks the held-out Spearman correlation for each representation, distance and fold. It compares the mean and spread with the fold scores. Four local checks passed. [The first ARC check](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc) still needs to run.
 

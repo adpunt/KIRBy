@@ -88,24 +88,38 @@ def test_failed_metric_or_candidate(metrics, tmp_path):
 
 def test_opig_target_and_class_coverage(tmp_path):
     from experiments.cliffs import pair_checkpoints
+    from experiments.opig_moleculeace_cliff_check import pool
     directory = tmp_path / 'moleculeace_benchmark'
     directory.mkdir()
     path = tmp_path / 'opig_moleculeace_cliff_check.json'
     scores = [dict(fold=0, scope='per_fold', similarity=s, gap=g, similarity_used_labels=False,
                    both=2, ours_only=1, theirs_only=1, neither=4, n_molecules=8, n_theirs=3,
-                   n_ours=3, n_cliff_molecules_ours=3)
+                   n_ours=3, n_cliff_molecules_ours=3, matthews_correlation=7/15,
+                   recall_of_their_cliffs=2/3, share_of_ours_in_theirs=2/3)
               for s, need in cr.SIMILARITY_NEEDS.items() if need == 'smiles' for g in cr.GAP_CRITERIA]
     targets = [dict(target=t, n_molecules=10, scope='per_fold', rows=scores, per_fold=[
         dict(fold=0, scope='per_fold', target=t, n_molecules=8, n_cliff_molecules_moleculeace=3,
              errors={}, rows=scores)]) for t in sorted(checks.MOLECULEACE_TARGETS)]
     key = 'opig_moleculeace_cliff_check'
     data = dict(n_targets=30, targets_failed=[], gap_comparison='>=', named_only=False,
-                scope='per_fold', per_target=targets, pooled=[dict(r, n_targets=30) for r in scores])
+                scope='per_fold', per_target=targets, pooled=pool(targets))
     for t in targets:
         source = directory / (t['target'] + '.csv')
         source.write_text(t['target'])
         t['_moleculeace_input'] = pair_checkpoints._file(source)
     validate(path, key, data)
+    for field in ('matthews_correlation', 'share_of_ours_in_theirs', 'recall_of_their_cliffs'):
+        original = scores[0].pop(field)
+        with pytest.raises(ValueError, match=field):
+            validate(path, key, data)
+        scores[0][field] = 0.0
+        with pytest.raises(ValueError, match=field):
+            validate(path, key, data)
+        scores[0][field] = original
+    for field in ('matthews_correlation_pooled', 'matthews_correlation_per_target_median', 'both'):
+        changed = [dict(data['pooled'][0], **{field: 10}), *data['pooled'][1:]]
+        with pytest.raises(ValueError, match='MoleculeACE summary'):
+            validate(path, key, dict(data, pooled=changed))
     source.write_text('changed')
     with pytest.raises(ValueError, match='MoleculeACE CSV'):
         validate(path, key, data)

@@ -295,12 +295,22 @@ def _targets(names):
     _require(Counter(names) == Counter(MOLECULEACE_TARGETS), 'Expected all 30 distinct MoleculeACE targets')
 
 
+def check_benchmark_target(target, folds):
+    """Validate the counts and agreement scores before reusing any MoleculeACE target."""
+    try:
+        _opig(target, folds)
+    except (KeyError, TypeError, AttributeError, IndexError, OverflowError) as exc:
+        raise ValueError(f'Incomplete MoleculeACE target. {exc}') from exc
+
+
 def _opig(target, folds):
     from experiments.noise import cliff_rules as cr
 
     expected = set(product((s for s, need in cr.SIMILARITY_NEEDS.items() if need == 'smiles'),
                            cr.GAP_CRITERIA))
-    _require(target['scope'] == 'per_fold' and [v['fold'] for v in target['per_fold']] == folds,
+    _require(not target.get('refused') and not target.get('errors') and not target.get('error')
+             and type(target['n_molecules']) is int and target['scope'] == 'per_fold'
+             and [v['fold'] for v in target['per_fold']] == folds,
              f"Wrong folds for {target['target']}")
     if len(folds) > 1:
         _require(sum(v['n_molecules'] for v in target['per_fold']) ==
@@ -308,17 +318,29 @@ def _opig(target, folds):
     for v in target['per_fold']:
         n, positives = v['n_molecules'], v['n_cliff_molecules_moleculeace']
         _require(v['target'] == target['target'] and v['scope'] == 'per_fold' and not v['errors']
+                 and type(positives) is int and type(n) is int and not v.get('n_rows_dropped_unparseable_label')
                  and 0 <= positives <= n and 0 < n < target['n_molecules'], 'Invalid MoleculeACE fold')
         _require(Counter((r['similarity'], r['gap']) for r in v['rows']) == Counter(expected),
                  f"Missing or duplicate cliff definitions for {target['target']}")
         for r in v['rows']:
             tp, fp, fn, tn = (r[k] for k in ('both', 'ours_only', 'theirs_only', 'neither'))
             _require(r['fold'] == v['fold'] and r['scope'] == 'per_fold'
-                     and r['similarity_used_labels'] is False and min(tp, fp, fn, tn) >= 0
+                     and r['similarity_used_labels'] is False and not r.get('error')
+                     and all(type(k) is int and k >= 0 for k in (tp, fp, fn, tn))
                      and tp + fp + fn + tn == r['n_molecules'] == n
                      and tp + fn == positives == r['n_theirs']
                      and tp + fp == r['n_cliff_molecules_ours'] == r['n_ours'],
                      f"Inconsistent cliff classes for {target['target']}")
+            denominator = math.sqrt((tp + fp) * (tp + fn) * (tn + fp) * (tn + fn))
+            expected_scores = {
+                'matthews_correlation': (tp * tn - fp * fn) / denominator if denominator else None,
+                'recall_of_their_cliffs': tp / (tp + fn) if tp + fn else None,
+                'share_of_ours_in_theirs': tp / (tp + fp) if tp + fp else None,
+            }
+            for key, expected_score in expected_scores.items():
+                _require(key in r and (r[key] is None if expected_score is None else
+                         type(r[key]) in (float, int) and math.isclose(r[key], expected_score)),
+                         f"Missing or inconsistent {key} for {target['target']} fold {v['fold']}")
     _require(target['rows'] == [r for f in target['per_fold'] for r in f['rows']],
              'Incomplete MoleculeACE summary')
 
@@ -428,7 +450,7 @@ def _moleculeace(key, data, folds, *, directory=None, settings=None):
         _require(not t.get('refused') and not t.get('errors'), f'Unfinished target {name}')
         _require({r['fold'] for r in t['rows']} == set(folds), f'Missing scores for {name}')
         if key == 'opig_moleculeace_cliff_check':
-            _opig(t, folds)
+            check_benchmark_target(t, folds)
         elif key == 'moleculeace_agreement':
             check_agreement_target(t, folds, views)
         elif key == 'moleculeace_cliff_model':
@@ -441,10 +463,14 @@ def _moleculeace(key, data, folds, *, directory=None, settings=None):
             _require({r['target'] for r in t['rows']} == (
                 MOLECULEACE_TARGETS if name == 'pooled' else {name}), 'Missing classifier target names')
     if key == 'opig_moleculeace_cliff_check':
-        expected = Counter((r['fold'], r['similarity'], r['gap']) for t in targets for r in t['rows'])
-        measured = {(r['fold'], r['similarity'], r['gap']): r['n_targets'] for r in data['pooled']}
-        _require(len(measured) == len(data['pooled']) and measured == dict(expected),
-                 'Missing or duplicate MoleculeACE summary')
+        from experiments.opig_moleculeace_cliff_check import pool
+
+        def summary(records):
+            return {(r['fold'], r['similarity'], r['gap']): r for r in records}
+
+        measured = summary(data['pooled'])
+        _require(len(measured) == len(data['pooled']) and measured == summary(pool(targets)),
+                 'Missing, duplicate or inconsistent MoleculeACE summary')
         from experiments.cliffs import pair_checkpoints
         for t in targets:
             path = directory / 'moleculeace_benchmark' / (t['target'] + '.csv')

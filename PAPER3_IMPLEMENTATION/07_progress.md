@@ -12,9 +12,11 @@ brief, not only written.
 In progress. [Tonight’s shared list](../PAPERS_TONIGHT.md) records the outstanding steps for all chats.
 Adelaide chose both capped and uncapped alongside no augmentation in the main pruned search.
 The main search settings on ARC still need updating after the isolated check. The two papers share the results.
-At 20:05:55 ARC confirmed eight main searches running, 37 of 55 pretraining comparisons recorded complete and 31 completed builds. Nine jobs reached their time limit. The [recovery check](../tests/experiments/papers/timeout_progress.py) counts saved scores and verifies the sequence predictions needed for FLAb. A saved score does not certify the whole search.
+At 20:32 ARC confirmed seven main searches running, 37 of 55 pretraining comparisons recorded complete and 31 completed builds. Twelve jobs reached their time limit. The [recovery check](../tests/experiments/papers/timeout_progress.py) counts saved scores and verifies the sequence predictions needed for FLAb. A saved score does not certify the whole search.
 
 General ARC jobs now try other eligible work before retrying a calculation whose last attempt lasted longer than the remaining time. This keeps the original attempt counts. Nine checks passed locally. The next ARC report needs to confirm which attempts resumed.
+
+The independent MoleculeACE comparison now checks the Matthews correlation and the two directions of agreement against the molecule counts. It recomputes the combined results before accepting them. The local check rejected a combined correlation of 10 and repeated only the target with missing scores. ARC scores are outstanding.
 
 MoleculeACE now waits for the 30 private source files. The production comparison uses the files from the separate five-fold check. It reads no scores from that check and needs no download. On synthetic data, changed files stopped reuse. A missing file held only this comparison. Production still needs ARC verification.
 

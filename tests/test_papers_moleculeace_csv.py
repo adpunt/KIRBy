@@ -28,10 +28,17 @@ def run(monkeypatch, tmp_path):
     monkeypatch.setattr(check, 'fetch', lambda *a: pytest.fail('Unexpected download'))
     monkeypatch.setattr(check, 'installed_package_files', lambda: pytest.fail('Unexpected package data'))
     called = []
+    monkeypatch.setattr(check.cr, 'SIMILARITY_NEEDS', {'ecfp4': 'smiles'})
+    monkeypatch.setattr(check.cr, 'GAP_CRITERIA', ['gap'])
 
     def score(path, named_only):
         called.append(Path(path))
-        return {'target': Path(path).stem, 'rows': []}
+        target = Path(path).stem
+        row = dict(fold=0, scope='per_fold', similarity='ecfp4', gap='gap', similarity_used_labels=False,
+                   n_cliff_molecules_ours=2, **check.cr.score_against_labels([1, 1, 0, 0], [1, 0, 1, 0]))
+        fold = dict(fold=0, target=target, n_molecules=4, n_cliff_molecules_moleculeace=2,
+                    scope='per_fold', rows=[row], errors={})
+        return dict(target=target, n_molecules=5, scope='per_fold', rows=[row], per_fold=[fold])
 
     monkeypatch.setattr(check, 'score_target', score)
     return SimpleNamespace(files=files, output=output, partial=partial, called=called, score=score)
@@ -76,6 +83,48 @@ def test_change_during_scoring_is_never_recorded(run, monkeypatch):
     assert check.main() == 1
     assert not run.partial.exists()
     assert not run.output.exists()
+
+
+def test_partial_score_needs_the_matthews_correlation(run):
+    assert check.main() == 0
+    records = [json.loads(line) for line in run.partial.read_text().splitlines()]
+    for rows in (records[1]['rows'], records[1]['per_fold'][0]['rows']):
+        del rows[0]['matthews_correlation']
+    run.partial.write_text(''.join(json.dumps(rec) + '\n' for rec in records))
+    run.called.clear()
+    assert check.main() == 0
+    assert run.called == run.files[1:2]
+    assert json.loads(run.output.read_text())['pooled'][0]['matthews_correlation_pooled'] == 0.
+
+
+def test_papers_rejects_unreadable_cliff_labels(tmp_path, monkeypatch):
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
+    monkeypatch.setenv('KIRBY_PAPER3', '1')
+    bad = tmp_path / 'invalid.csv'
+    bad.write_text('smiles,y [pEC50/pKi],cliff_mol\nC,1.0,unknown\n')
+    with pytest.raises(ValueError, match='Invalid MoleculeACE inputs'):
+        check.score_target(bad)
+
+
+def test_incomplete_target_keeps_the_previous_file_and_valid_scores(run, monkeypatch):
+    assert check.main() == 0
+    previous = run.output.read_bytes()
+    run.files[1].write_text('new')
+    run.called.clear()
+
+    def incomplete(path, named_only):
+        result = run.score(path, named_only)
+        result['rows'][0]['matthews_correlation'] = 0.99
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(check, 'score_target', incomplete)
+        assert check.main() == 1
+    assert run.called == run.files[1:2]
+    assert run.output.read_bytes() == previous
+    run.called.clear()
+    assert check.main() == 0
+    assert run.called == run.files[1:2]
 
 
 def test_change_to_resumed_target_prevents_publication(run, monkeypatch):

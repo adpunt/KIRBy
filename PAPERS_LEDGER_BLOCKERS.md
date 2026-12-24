@@ -28,18 +28,18 @@ Uncapped augmentation can take the total above 500. The [ARC preview](tests/slur
 
 **Reading the results.** C02 keeps each condition separate when averaging training scores. At a given budget it records all tied conditions. The shared vector census counts the hybrid that actually won, including the added features. C08, C09, C17, C18, C19 and C22 keep the requested budget and check how many features were actually used. C11 records added features per fold. C24 counts added features when measuring how consistently the same features win across folds. It distinguishes the hybrid chosen by the main search from a separate search that leaves out two folds. C18 uses the actual views and feature count in its matched comparison. C22 still measures the effect of shuffling each original view while keeping added features fixed. S02 and S08 now compare conditions at each budget. Local examples for each change are in the [check record](PAPERS_LEDGER_CHECKS.md).
 
-**What remains on ARC.** Revision `28810552` contains the queue fix, the three possible search conditions and the full comparison checks. [Six local checks](PAPERS_LEDGER_CHECKS.md) passed with the committed ledger, audit and section reports. The last ARC report still predates this code. No ARC output yet verifies the new methods. Keep existing searches, original attempts and completed work. Verify that each condition uses the same samples, groups and inner splits.
+**What remains on ARC.** The separate checkout at `6dd51f30` previewed 310 new searches for production and ten for the isolated check. Waiting jobs were still using `b0ea8b23`. The previews fit no models. Keep existing searches, original attempts and completed work. Verify that each condition uses the same samples, groups and inner splits.
 Check donor names, order and values on reuse. Check all models, budgets and exact ties against stored scores in the original metric.
 Verify that the unpruned comparisons and both papers read the winning condition with its selected features.
 Keep separate pretraining searches independent. No changes to November or shared caches.
 
 ## Last report from ARC
 
-Use the [shared counts and job numbers](PAPERS_TONIGHT.md#arc-progress). At 20:05:55 UK time on 24 December, 18 jobs were active. Nine timeouts were confirmed. Check Slurm accounting for two further Factor Xa jobs. There were 150 waiting jobs for 145 listed calculations before augmentation and before checking the retries.
+Use the [shared counts and job numbers](PAPERS_TONIGHT.md#arc-progress). On 24 December, ARC confirmed twelve timeouts. Nine are eligible to resume now. The other three are pretraining comparisons. The report at 20:32 counted 150 waiting ARC jobs against 154 calculations, including the nine retries. The waiting jobs use older code. Check the revision before adding augmentation or submitting more jobs.
 The December plan does not yet include `reduced_check`. The preview would add 400 closed comparisons. It was never applied.
 All 31 completed builds passed the file and header checks. The loader checks the sample order and values before fitting.
 The older ARC preview showed no eligible Paper 2 experiment. With Question 18 closed the local preview counts 528 calculations with no further Paper 2 settings required and 349 awaiting a choice or an earlier experiment. Each still needs its inputs checked. The earlier preview counted the independent MoleculeACE check without its inputs. The corrected preview checks the 30 private files first. Neither preview opened a paper.
-The 02:09 timeout of ARC interactive job 14381669 is separate. The binary HER2 search moved on to 1,400 of 3,360 settings.
+The 02:09 timeout of ARC interactive job 14381669 is separate. The binary HER2 search later timed out at 2,999 of 3,360 configurations with 2,975 scores saved.
 The isolated hERG Ki search verified SVM at 500 features (inner RMSE 0.56546) and DNN at 2,000 (0.56455). Only the unpruned comparison was previewed.
 Do not repeat the two submissions based on these numbers. General jobs take more work from the ledger when time permits.
 Check hERG IC50 and the four FLAb builds first for time remaining. Compare successive counts. A quiet log alone cannot prove a stall.
@@ -101,7 +101,7 @@ The [ARC progress chat](codex://threads/01a2a861-b9d7-7ac3-8a2e-1e1546d9d7ed) ha
 The main chat owns augmentation and the decisions for Papers 2 and 3. Use the text below only if the ARC chat needs replacing.
 
 ```text
-Read CLAUDE.md, VOCABULARY.md, AGENTS.md and PAPERS_LEDGER_BLOCKERS.md. Take over ARC progress reporting for run_2026_12_18_72fe9ec7. Give me one short command block at a time. Start with the queue report fix in b0ea8b23 and check the FXa fold 1 timeout, job 14323472. Track QM9, hERG, FLAb, slow jobs and whether enough jobs are waiting. Leave code, settings, jobs and caches unchanged. Send each short report to the main Codex thread 01a27ea6-ed61-7941-8e52-e7602e6f134d using send_message_to_thread. If unavailable, give me the summary to paste there.
+Read CLAUDE.md, VOCABULARY.md, AGENTS.md and PAPERS_LEDGER_BLOCKERS.md. Take over ARC progress reporting for run_2026_12_18_72fe9ec7. Give me one short command block at a time. Read PAPERS_TONIGHT.md and compare the latest ARC report with the listed timeouts. Report progress since that reading and which attempts actually resumed. Track QM9, hERG, FLAb, slow jobs and whether enough jobs are waiting. Leave code, settings, jobs and caches unchanged. Send each short report to the main Codex thread 01a27ea6-ed61-7941-8e52-e7602e6f134d using send_message_to_thread. If unavailable, give me the summary to paste there.
 ```
 
 Prefer ARC for CPU work and HTC for GPU work. Leave November untouched. Check for changes since the last report before recommending another general ledger submission.

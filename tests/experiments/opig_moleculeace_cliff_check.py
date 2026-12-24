@@ -205,7 +205,12 @@ def read_target(path):
 # ---------------------------------------------------------------------------
 
 def score_target(path, named_only=False, verbose=True):
-    smiles, y, their_cliff, dropped = read_target(path)
+    if os.getenv('KIRBY_PAPER3') == '1' and os.getenv('KIRBY_PAPERS_RUN'):
+        from experiments.papers.check_moleculeace_files import read_source
+        smiles, y, flags = read_source(Path(path))
+        their_cliff, dropped = np.asarray(flags, dtype=bool), 0
+    else:
+        smiles, y, their_cliff, dropped = read_target(path)
     name = os.path.basename(path)[:-4]
     if os.environ.get('KIRBY_PAPER3') != '1':
         return _score_rows(name, smiles, y, their_cliff, dropped, named_only, verbose)
@@ -395,7 +400,9 @@ def main():
     papers = paper3 and bool(os.environ.get('KIRBY_PAPERS_RUN'))
     if papers:
         from experiments.cliffs import pair_checkpoints
-        from experiments.papers.paper3_results import MOLECULEACE_TARGETS
+        from experiments.papers.paper3_results import MOLECULEACE_TARGETS, check_benchmark_target
+
+        folds = [0] if os.environ.get('KIRBY_PAPER3_SMOKE') == '1' else list(range(5))
 
         expected = sorted(f'{name}.csv' for name in MOLECULEACE_TARGETS)
         if names is not None and sorted(names) != expected:
@@ -469,6 +476,12 @@ def main():
                             or rec.get('_moleculeace_input') != inputs[target]):
                         continue
                 if rec.get('_identity') == identity:
+                    if papers and not args.named_only:
+                        try:
+                            check_benchmark_target(rec, folds)
+                        except ValueError as exc:
+                            print(f'  Ignoring incomplete comparison for {target}. {exc}', flush=True)
+                            continue
                     done[rec['target']] = rec
         if done:
             print(f'  resuming: {len(done)} target(s) already finished in '
@@ -486,6 +499,8 @@ def main():
             continue
         try:
             res = score_target(path, named_only=args.named_only)
+            if papers and not args.named_only:
+                check_benchmark_target(res, folds)
         except Exception as exc:
             print(f'  FAILED {os.path.basename(path)}: '
                   f'{type(exc).__name__}: {exc}')
@@ -503,6 +518,9 @@ def main():
                                             default=float) + '\n')
             separator = ''
 
+    if papers and failed:
+        print(f'Incomplete comparison. Kept {len(results)} targets for the next attempt.', file=sys.stderr)
+        return 1
     pooled = pool(results) if results else []
     if paper3:
         for fold in sorted({r['fold'] for r in pooled}):
@@ -547,8 +565,12 @@ def main():
                 print(f'Changed MoleculeACE input before saving {path}', file=sys.stderr)
                 return 1
     os.makedirs(os.path.dirname(out) or '.', exist_ok=True)
-    with open(out, 'w') as fh:
-        json.dump(payload, fh, indent=2, default=float)
+    if papers:
+        from experiments.papers.representation_cache import _write_record
+        _write_record(Path(out), json.dumps(payload, indent=2, default=float).encode())
+    else:
+        with open(out, 'w') as fh:
+            json.dump(payload, fh, indent=2, default=float)
     print(f'\n  written {out} ({payload["seconds"]}s, {len(results)} targets'
           + (f', {len(failed)} failed' if failed else '') + ')')
     return 1 if failed else 0
