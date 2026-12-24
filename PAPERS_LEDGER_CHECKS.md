@@ -32,3 +32,6 @@ These checks use a shared checkout. The records list local edits that were prese
 | Paper 3 similarity and cliff comparisons, first group | 160 passed. Recovery after an interruption mistook a macOS metadata file starting with `._` for a saved score. | 34.90 s |
 | Paper 3 similarity and cliff comparisons, second group including recovery | 200 passed after excluding macOS metadata. The recovery test also checked the original file after a failed write. | 20.55 s |
 | Dispatch, scheduling, job status and progress | 251 passed. | 36.03 s |
+| Ledger calculations and dependencies | 64 passed, 2 failed and 2 omitted. Both failures used an older hERG Ki example that lacked the training features for each fold. The omissions cover rewriting the plan and a separate test of all meta-learners. | 55.81 s |
+| Updated examples, first retry | The result file check passed. A second set of fold sizes in the meta-learner example still used different graph features. | 4.43 s |
+| Both hERG Ki ledger examples with their corresponding search inputs | 2 passed. The comparison still rejects a missing result or fold. | 4.33 s |

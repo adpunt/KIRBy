@@ -260,6 +260,18 @@ def test_unrecorded_models_hold_every_step_but_reps(env, monkeypatch):
         assert 'not recorded' in L.hold_reason(row, stage(L, 'logd', 'search_pruned'))
 
 
+def _herg_grid_from_search(ledger, sizes=None):
+    from test_paper2_vector import c02
+    from experiments.papers import pruned_winners
+    inputs = [pruned_winners.load(ledger.root, ledger.settings(), 'herg_ki', i)['input_record']
+              for i in range(5)]
+    result = c02('herg_ki', sizes, widths=inputs[0]['widths'])
+    for data, saved in zip(result['per_fold'], inputs):
+        data['training_views'] = saved['training_views']
+        data['training_view_widths'] = {k: saved['widths'][k] for k in saved['training_views']}
+    return result
+
+
 def test_ok_needs_a_result_file(env):
     L = make(env)
     with L.locked():
@@ -267,8 +279,10 @@ def test_ok_needs_a_result_file(env):
         assert stage(L, 'herg_ki', 'paper2')['units']['c02']['status'] == 'failed'
     d = L.root / 'complexity' / 'c02_complexity_matching_grid'
     d.mkdir(parents=True)
-    from test_paper2_vector import c02
-    complete = c02('herg_ki')
+    from _papers_search_fixture import write_scores
+    for i in range(5):
+        write_scores(L.root, 'herg_ki', 'pruned', i, winners=True)
+    complete = _herg_grid_from_search(L)
     folds = complete['per_fold']
     for result, status in [({'result_status': 'ok'}, 'failed'),
                            (dict(complete, dataset='logd'), 'failed'),
@@ -429,13 +443,13 @@ def test_opening_paper2_runs_the_others_and_holds_it_until_named(env, monkeypatc
     del check['per_fold'][0]['n_train']
     path.write_text(json.dumps(check))
     assert 'Cannot verify c02' in L.unit_hold_reason(r, s, 'meta_f0')
-    check = c02('herg_ki', [249, 251, 250, 250, 250])
+    check = _herg_grid_from_search(L, [249, 251, 250, 250, 250])
     path.write_text(json.dumps(check))
     assert 'gp accepts at most 1000 training samples' in L.unit_hold_reason(r, s, 'meta_f0')
     assert 'meta_f0' not in L.runnable_units(r, s)
     assert 'meta_f1' in L.runnable_units(r, s)
     assert 'meta_f2' in L.runnable_units(r, s)
-    check = c02('herg_ki', [250] * 5)
+    check = _herg_grid_from_search(L, [250] * 5)
     path.write_text(json.dumps(check))
     assert L.unit_hold_reason(r, s, 'meta_f0') is None
     assert 'meta_f0' in L.runnable_units(r, s)
