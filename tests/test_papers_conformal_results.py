@@ -208,3 +208,55 @@ def test_legacy_score_only_without_probabilities(monkeypatch):
     heldout, reason = c08._calibrate(x[:40], x[40:], y[:40], y[40:], None,
                                      _Model, 0, lambda actual, predicted: .25, True)
     assert reason is None and heldout['val_score'] == .25 and np.isnan(heldout['picp'])
+
+
+@pytest.mark.parametrize('task', ['chembl_qsar_fxa', 'chembl_qsar_mpro'])
+@pytest.mark.parametrize('n_other', [1, 2])
+def test_three_models_keep_every_requested_comparison(task, n_other, tmp_path, monkeypatch):
+    from experiments.papers import paper2
+
+    models = plan._registered_models(task)
+    pairs = {m: [o for o in models if o != m][:n_other] for m in models}
+    settings = {'paper2': {'c08_mismatched_models': {task: pairs}}}
+    assert paper2.hold(settings, dict(dataset=task), {}, 'c08') is None
+    env = {}
+    paper2.command('python', tmp_path, task, 'c08', settings, env)
+    monkeypatch.setenv(checks.VARIABLE, env[checks.VARIABLE])
+    data = _result(monkeypatch, task)
+    assert data['mismatched_fitted_model'] == pairs
+    paper2.validate(data, task, 'c08', settings)
+    for fold in data['per_fold']:
+        for model, targets in pairs.items():
+            for hybrid in fold['models'][model]['hybrids']:
+                conditions = hybrid['conditions']
+                assert set(conditions) == {'optimal', 'underfit', 'overfit'} | {
+                    f'mismatched__{other}' for other in targets}
+                for other in targets:
+                    fitted = conditions[f'mismatched__{other}']
+                    assert fitted['fitted_model'] == other
+                    assert fitted['features_by_rep'] == conditions['overfit']['features_by_rep']
+    changed = copy.deepcopy(settings)
+    changed['paper2']['c08_mismatched_models'][task][models[0]] = [models[-1]]
+    with pytest.raises(ValueError, match='mismatch'):
+        paper2.validate(data, task, 'c08', changed)
+    first = data['per_fold'][0]['models'][models[0]]['hybrids'][0]
+    del first['conditions'][f'mismatched__{pairs[models[0]][-1]}']
+    data['summary'] = c08._summarise(data['per_fold'])
+    with pytest.raises(ValueError, match='conditions'):
+        paper2.validate(data, task, 'c08', settings)
+
+
+def test_three_models_reject_missing_self_duplicate_and_unknown_alternatives(tmp_path):
+    from experiments.papers import paper2
+
+    ds = 'chembl_qsar_fxa'
+    a, b, c = plan._registered_models(ds)
+    invalid = ({a: bad, b: [a], c: [a]} for bad in (c, [a], [b, b], ['invalid'], []))
+    for supplied in (None, {}, {a: [b]}, *invalid):
+        settings = {'paper2': {'c08_mismatched_models': {ds: supplied}}}
+        assert 'mismatched models' in paper2.hold(settings, dict(dataset=ds), {}, 'c08')
+        with pytest.raises(ValueError, match='mismatched models'):
+            paper2.command('python', tmp_path, ds, 'c08', settings, {})
+    env = {checks.VARIABLE: 'stale'}
+    paper2.command('python', tmp_path, 'logd', 'c08', {}, env)
+    assert checks.VARIABLE not in env

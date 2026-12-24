@@ -388,10 +388,23 @@ The separate matched-pair kernel still needs up to 699.44 GiB for one training m
 
 ### 18. Prediction intervals on Factor Xa and Mpro
 
-[C08](tests/experiments/complexity/c08_calibration.py) checks the prediction interval when a different model uses the features chosen for the first model.
-With two models there is only one other model. Factor Xa and Mpro each have three models.
-Using both alternatives would give six ordered pairs of models per task. Choosing one per model would give three.
-The choice is open. The differences in interval width and coverage are unmeasured.
+[C08](tests/experiments/complexity/c08_calibration.py) checks how often the prediction interval includes the true value and how wide the interval is.
+For this comparison, it rebuilds the hybrid at the largest width, asking for as many features as all the original views combined.
+It gives those same features to a different model. Only the model changes.
+
+For example, if the DNN chose the features for Factor Xa, LightGBM and SVM can each use them.
+For Mpro, the alternatives to the DNN are LightGBM and random forest.
+With two models only one alternative exists. These are the two tasks with three models.
+
+| Alternatives for each original model | Ordered model pairs per task | Change in coverage and interval width |
+|---|---:|---|
+| One named alternative | 3 | Unmeasured |
+| Both alternatives | 6 | Unmeasured |
+
+I recommend both so that the ordering of the models cannot determine the comparison.
+This choice is open. It only affects C08 for these two tasks.
+The ledger accepts explicit lists in `paper2.c08_mismatched_models` by task and original model.
+It checks each fitted model and each fold against the lists. No lists have been set.
 
 ### 19. Training weights for multiclass HER2
 

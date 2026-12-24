@@ -104,16 +104,17 @@ def result_file(root, ds, key):
     return Path(root) / 'comparisons' / key / ds / (name + '.json')
 
 
-def _pending_choice(ds, key):
+def _pending_choice(ds, key, settings):
     if key == REMEDY:
         return f'waiting for the partner features to add beside every original feature on {ds}'
     if key == SCAFFOLD and ds in ('flab_binding_adams', 'flab_expression_adams'):
         return f'waiting for the Adams positional view on {ds}. The data have 229 positions and the outline specifies 228.'
     if key == 'c08':
-        from experiments.papers.plan import _registered_models
-        models = [model for model in _registered_models(ds) if model != 'knn']
-        if len(models) > 2:
-            return f'waiting for the C08 mismatched models for {ds}'
+        from experiments.papers import conformal_results
+        try:
+            conformal_results.request(settings, ds)
+        except ValueError as exc:
+            return str(exc)
     if key == 'c19':
         from experiments.dataset_policy import MULTICLASS_DATASETS
         if ds in MULTICLASS_DATASETS:
@@ -124,7 +125,7 @@ def _pending_choice(ds, key):
 def hold(settings, row, stage, key):
     ds = row['dataset']
     options = settings.get('paper2') or {}
-    choice = _pending_choice(ds, key)
+    choice = _pending_choice(ds, key, settings)
     if choice:
         return choice
     if key == 'c17':
@@ -165,13 +166,19 @@ def hold(settings, row, stage, key):
 
 def command(py, root, ds, key, settings, env, *, verify_only=False):
     """Set the experiment options in the worker environment before dispatch."""
-    choice = _pending_choice(ds, key)
+    choice = _pending_choice(ds, key, settings)
     # Reduced-search verification inspects the two standalone commands
     # without claiming work, running either script or accepting results.
     if choice and not (verify_only and key in (SCAFFOLD, REMEDY)):
         raise ValueError(choice)
     options = settings.get('paper2') or {}
     env['KIRBY_PAPER2_TASK'] = ds
+    if key == 'c08':
+        from experiments.papers import conformal_results
+        env.pop(conformal_results.VARIABLE, None)
+        requested = conformal_results.request(settings, ds)
+        if requested is not None:
+            env[conformal_results.VARIABLE] = json.dumps({ds: requested})
     if key.startswith('meta_f'):
         env['KIRBY_PAPER2_META_LEARNERS'] = json.dumps(options.get('meta_learners'))
     if key == 'c16':
@@ -538,7 +545,7 @@ def validate(data, ds, key, settings, *, complexity_dir=None):
 def _validate(data, ds, key, settings, *, complexity_dir=None):
     from experiments.papers import additional_search
 
-    choice = _pending_choice(ds, key)
+    choice = _pending_choice(ds, key, settings)
     if choice:
         raise ValueError(choice)
     count = settings.get('n_outer_folds') or 5
@@ -607,7 +614,7 @@ def _validate(data, ds, key, settings, *, complexity_dir=None):
             return check_sources(data, ds, key, count, complexity_dir)
         if key == 'c08':
             from experiments.papers.conformal_results import validate as calibration
-            return calibration(data, ds, count)
+            return calibration(data, ds, count, settings=settings)
         if key == 'c09':
             from experiments.papers.formal_results import validate as formal
             return formal(data, ds, count, complexity_dir)

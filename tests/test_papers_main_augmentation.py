@@ -330,6 +330,9 @@ def test_real_search_and_rebuild_keep_added_features(tmp_path, monkeypatch):
     from experiments import _shared as shared
     from experiments.papers import selected_features as sf
 
+    from experiments.papers import clean_read
+    from kirby.registry import require
+
     rng = np.random.default_rng(646)
     groups = np.repeat(np.arange(40), 2)
     train, test = np.arange(64), np.arange(64, 80)
@@ -337,6 +340,9 @@ def test_real_search_and_rebuild_keep_added_features(tmp_path, monkeypatch):
     extra = {name: rng.normal(size=(80, 3)) for name in aug.donors('logd')}
     y = next(iter(extra.values()))[:, 0].copy()
     settings = settings_for(tmp_path)
+    grid = dict(models=['svm'], budgets=[10], allocation_methods=['power_2'],
+                importance_methods=['lightgbm_gain'], internal_evaluators=['lightgbm'],
+                rep_counts=[None])
     scores = {}
     monkeypatch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
     monkeypatch.setenv('KIRBY_RESULT_DB', '1')
@@ -348,9 +354,7 @@ def test_real_search_and_rebuild_keep_added_features(tmp_path, monkeypatch):
             views, y, groups, train_idx=train, fold_i=0, n_outer_folds=5,
             dataset_name='logd', augmentations=extra, only_augmentation=method,
             task_type='regression', metric='rmse', input_kind='vector', label_horizon=0,
-            fixed_grid=dict(models=['svm'], budgets=[10], allocation_methods=['power_2'],
-                            importance_methods=['lightgbm_gain'], internal_evaluators=['lightgbm'],
-                            rep_counts=[None], n_folds=2),
+            fixed_grid=grid,
             require_complete_search=True)
         assert not result.failures, result.failures
         assert set(result[method].best_by_model) == {'svm'}, method
@@ -363,8 +367,17 @@ def test_real_search_and_rebuild_keep_added_features(tmp_path, monkeypatch):
             saved = db.execute('SELECT model, aug_strategy, aug_names, score_mean FROM results').fetchall()
         expected = aug.constants('logd', method)
         assert saved == [('svm', method, expected['aug_names'], best['score_mean'])]
+        train_views = {k: x[train] for k, x in views.items()}
+        saved_inputs = search_inputs.record('logd', dict(reps=views, labels=y, groups=groups,
+                                                         augmentations=extra),
+                                            train, test, fold=0, n=5, seed=42, suffix=None, method=method)
+        restored = clean_read._load(path, 'logd', train_views, y[train], groups[train],
+                                    saved_inputs, grid, 'general', 'predictive', require('logd'), {})
+        assert restored.best_by_model['svm']['score_mean'] == scores[method]
+        bp = restored.best_by_model['svm']['blueprint']
+        assert bp.augmentation_strategy == method
         tr, va, info = shared.build_fold_hybrid(
-            {k: x[train] for k, x in views.items()}, {k: x[test] for k, x in views.items()},
+            train_views, {k: x[test] for k, x in views.items()},
             y[train], bp, groups=groups[train],
             augmentations_train={k: x[train] for k, x in extra.items()} if method != 'none' else None,
             augmentations_val={k: x[test] for k, x in extra.items()} if method != 'none' else None)

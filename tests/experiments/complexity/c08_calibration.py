@@ -23,7 +23,8 @@ LogisticRegression are gone too: neither is one of the dataset's two models.
 DECIDED 2026-10-06 (Adelaide delegated): the 'mismatched' condition fits the
 dataset's other decided model on each hybrid as built at the overfit width
 (the summed width of the representations). On a dataset with one decided model
-it is not run, and the reason is stored.
+it is not run, and the reason is stored. Papers tasks with three models
+require the alternatives for each model to be specified in the run settings.
 """
 import sys
 import os
@@ -62,6 +63,8 @@ ONE_CLASS = 'only one held-out class'
 
 # DECIDED 2026-10-06 (Adelaide delegated): what 'mismatched' fits. Stored in
 # the result file.
+EXPLICIT_MISMATCHED_RULE = ("each requested alternative model fitted on the same hybrid "
+                            "as the original model at the sum of the view widths")
 MISMATCHED_RULE = ("the dataset's other decided model, fitted on the hybrid "
                    "chosen for this model as built at the overfit width (the "
                    "summed width of the representations)")
@@ -504,7 +507,7 @@ def run(data, config, output_dir, dataset_name, conditions=None,
     folds = nested_cv_outer_folds(reps, labels, groups_arr, n_folds, SEED,
                                   task_type)
 
-    # Models: the dataset's two decided models only (DECISIONS.md Step 1).
+    # Use only the task's registered prediction models.
     models = [m for m in decided_models(dataset_name, 'general') if m != 'knn']
     factories = get_model_factories(
         models, task_type=task_type,
@@ -524,8 +527,14 @@ def run(data, config, output_dir, dataset_name, conditions=None,
 
     # The model each model's 'mismatched' condition fits, or why it is not
     # run.
+    from experiments.papers import conformal_results
+    chosen = conformal_results.requested_by_job(dataset_name, models) if papers else None
+    mismatch_rule = EXPLICIT_MISMATCHED_RULE if chosen is not None else MISMATCHED_RULE
     other_model, other_model_missing = {}, {}
     for m in models:
+        if chosen is not None:
+            other_model[m] = chosen[m]
+            continue
         _others = [o for o in models if o != m]
         if not _others:
             other_model_missing[m] = (
@@ -538,7 +547,7 @@ def run(data, config, output_dir, dataset_name, conditions=None,
         else:
             other_model[m] = _others[0]
     if 'mismatched' in all_conditions:
-        print(f"  mismatched: {MISMATCHED_RULE}")
+        print(f"  mismatched: {mismatch_rule}")
         for m, why in other_model_missing.items():
             print(f"    {m}: {why}")
 
@@ -653,14 +662,16 @@ def run(data, config, output_dir, dataset_name, conditions=None,
                 # The overfit-width build, kept so 'mismatched' fits the other
                 # model on the same features.
                 overfit_built = None
-                for cond in all_conditions:
-                    if cond == 'mismatched' and m not in other_model:
+                targets = conformal_results.mismatches(other_model.get(m))
+                fits = [name for base in all_conditions
+                        for name in (targets if base == 'mismatched' else [base])]
+                for cond in fits:
+                    if cond in targets and m not in other_model:
                         row['conditions'][cond] = {
                             'heldout': None,
                             'skipped_reason': other_model_missing[m]}
                         continue
-                    fit_model = (other_model[m] if cond == 'mismatched'
-                                 else m)
+                    fit_model = targets.get(cond, m)
                     fit_factory = factories[fit_model]
                     if cond == 'underfit' and uf_budget is None:
                         row['conditions'][cond] = {
@@ -668,7 +679,7 @@ def run(data, config, output_dir, dataset_name, conditions=None,
                         print(f"    fold {k} {m:8s} hybrid{i} underfit "
                               f"skipped: {uf_reason}")
                         continue
-                    budget = cond_budget[cond]
+                    budget = cond_budget['mismatched' if cond in targets else cond]
                     c = {'budget_asked': int(budget), 'fitted_model': fit_model}
                     if cond == 'optimal':
                         c['train_row_score'] = e.get('score_mean')
@@ -678,7 +689,7 @@ def run(data, config, output_dir, dataset_name, conditions=None,
                         if _why:
                             c['train_row_score_note'] = _why
                     try:
-                        if cond == 'mismatched' and overfit_built is not None:
+                        if cond in targets and overfit_built is not None:
                             built = overfit_built
                         else:
                             # The hybrid is built for model m (its own
@@ -701,7 +712,7 @@ def run(data, config, output_dir, dataset_name, conditions=None,
                                 **fold_hybrid_scoring_kwargs(
                                     bp, model=factory(), metric_fn=metric_fn,
                                     lower_is_better=lower_is_better))
-                        if cond in ('overfit', 'mismatched'):
+                        if cond == 'overfit' or cond in targets:
                             overfit_built = built
                         X_tr_h, X_va_h, fi = built
                     except Exception as ex:
@@ -782,10 +793,10 @@ def run(data, config, output_dir, dataset_name, conditions=None,
             'underfit': UNDERFIT_BUDGET_RULE,
             'overfit': f'the summed width of the representations, {total_dim} '
                        f'features',
-            'mismatched': (f'{MISMATCHED_RULE}; asks for {total_dim} '
+            'mismatched': (f'{mismatch_rule}. Requests {total_dim} '
                            f'features'),
         },
-        'mismatched_rule': MISMATCHED_RULE,
+        'mismatched_rule': mismatch_rule,
         'mismatched_fitted_model': other_model,
         'mismatched_not_run_reason': other_model_missing,
         'c02_not_read_reason': c02_note,

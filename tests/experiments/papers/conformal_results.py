@@ -1,8 +1,50 @@
 """Verify the C08 fits, held-out intervals or sets, and summaries for Papers."""
 import json
 import math
+import os
 
 from experiments.papers import selected_features
+
+
+VARIABLE = 'KIRBY_C08_MISMATCHED_MODELS'
+
+
+def request(settings, task, models=None):
+    """Each original model has its own explicit list of other models to fit."""
+    if models is None:
+        from experiments.papers.plan import _registered_models
+        models = [m for m in _registered_models(task) if m != 'knn']
+    by_task = (settings.get('paper2') or {}).get('c08_mismatched_models', {})
+    if not isinstance(by_task, dict):
+        raise ValueError('Expected C08 mismatched models by prediction task')
+    if len(models) <= 2:
+        if task in by_task:
+            raise ValueError(f'{task} has at most one other C08 model')
+        return None
+    pairs = by_task.get(task)
+    if pairs is None:
+        raise ValueError(f'waiting for the C08 mismatched models for {task}')
+    if not isinstance(pairs, dict) or set(pairs) != set(models):
+        raise ValueError(f'Expected C08 mismatched models for every model on {task}')
+    for model, others in pairs.items():
+        if (not isinstance(others, list) or not others
+                or any(target not in models or target == model for target in others)
+                or len(set(others)) != len(others)):
+            raise ValueError(f'Check C08 mismatched models for {task} {model}')
+    return pairs
+
+
+def requested_by_job(task, models):
+    raw = os.environ.get(VARIABLE)
+    return request({'paper2': {'c08_mismatched_models': json.loads(raw) if raw is not None else {}}},
+                   task, models)
+
+
+def mismatches(target):
+    # The original two-model results record one target as a string.
+    if isinstance(target, list):
+        return {f'mismatched__{model}': model for model in target}
+    return {'mismatched': target}
 
 
 def _require(ok, where):
@@ -106,7 +148,9 @@ def _slots(data, fold, model, grid, info, widths, where):
     for i, row in enumerate(hybrids, 1):
         name = f'{where} hybrid{i}'
         fits = row['conditions']
-        _require('error' not in row and row['slot'] == f'hybrid{i}' and set(fits) == set(c08.ALL_CONDITIONS)
+        targets = mismatches(data['mismatched_fitted_model'].get(model))
+        expected = (set(c08.ALL_CONDITIONS) - {'mismatched'}) | set(targets)
+        _require('error' not in row and row['slot'] == f'hybrid{i}' and set(fits) == expected
                  and set(c08.HYBRID_FIELDS) <= row.keys() and row['label'] and row['aug_condition'] in selected_features.conditions()
                  and row['budget'] in grid['budgets'] and row['rep_count'] in counts
                  and row['allocation_method'] in grid['allocation_methods']
@@ -114,24 +158,24 @@ def _slots(data, fold, model, grid, info, widths, where):
                  and row['internal_evaluator'] in evaluators, f'{name} recipe or conditions')
         total = data['total_dim']
         under, reason = c08._underfit_for(row['budget'], total, data['budget_list'])
-        other = data['mismatched_fitted_model'].get(model)
-        for condition, budget in [('optimal', row['budget']), ('underfit', under),
-                                  ('overfit', total), ('mismatched', total)]:
+        budgets = {'optimal': row['budget'], 'underfit': under, 'overfit': total,
+                   **dict.fromkeys(targets, total)}
+        for condition, budget in budgets.items():
             fit = fits[condition]
-            target = other if condition == 'mismatched' else model
+            target = targets.get(condition, model)
             if target is None or budget is None:
                 why = reason if budget is None else data['mismatched_not_run_reason'][model]
                 _require(fit == dict(heldout=None, skipped_reason=why), f'{name} {condition} skip')
                 continue
             splits.add(_fit(fit, fold, target, info, condition, budget, widths,
                              f'{name} {condition}', row['aug_condition']))
-        if other is not None:
-            _require(fits['mismatched']['features_by_rep'] == fits['overfit']['features_by_rep'],
-                     f'{name} mismatched features')
+            if condition in targets:
+                _require(fit['features_by_rep'] == fits['overfit']['features_by_rep'],
+                         f'{name} {condition} features')
     return splits
 
 
-def validate(data, ds, count):
+def validate(data, ds, count, *, settings=None):
     """Check the actual fits before a saved C08 result can satisfy a Papers unit."""
     from experiments import dataset_policy  # noqa: F401  Register prediction tasks.
     from experiments.complexity import c08_calibration as c08
@@ -162,12 +206,15 @@ def validate(data, ds, count):
                  and _positive(count) and _positive(fp['n_samples'])
                  and len(folds) == fp['n_splits'] == data['n_outer_folds'] == data['n_outer_folds_built'] == count,
                  f'{ds} models, conditions or folds')
+        chosen = request(settings or {}, ds, models)
         other = data['mismatched_fitted_model']
+        expected = chosen if chosen is not None else {
+            m: next(o for o in models if o != m) for m in models if len(models) == 2}
         skipped = {m: f'not run: {ds} has one decided model ({m}), so there is no other model to fit'
                    for m in models if len(models) == 1}
-        _require(data['mismatched_rule'] == c08.MISMATCHED_RULE and data['mismatched_not_run_reason'] == skipped
-                 and set(other) == set(models) - set(skipped)
-                 and all(target in models and target != m for m, target in other.items()), f'{ds} mismatch')
+        rule = c08.EXPLICIT_MISMATCHED_RULE if chosen is not None else c08.MISMATCHED_RULE
+        _require(data['mismatched_rule'] == rule and data['mismatched_not_run_reason'] == skipped
+                 and other == expected, f'{ds} mismatch')
         dims = data['_rep_dims']
         widths = dims['per_rep']
         _require(widths and sorted(widths) == data['representations'] == view_results._views(ds)
