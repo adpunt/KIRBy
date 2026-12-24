@@ -201,6 +201,12 @@ With full winners enabled, each model gets its own budget on each of the task’
 | Ginkgo AC-SINS fold 3 | Both representations lacked a score for `performance_weighted`. Fold 4 running in 14323506. | Check whether the same cause applies. A grouping problem has not been established. |
 | LogD | Main fold 0 in 14323496 timed out at 21:18:21. Pretraining comparison fold 3 in 14323498 timed out at 21:37:28. 14 timeouts in total. | Check saved predictions and pruning progress before counting unfinished work. |
 
+**What the local examples reproduced at 22:59.** The original search could select two views whose scores were undefined ahead of views scoring 0.8 and 0.5. The corrected search selects the highest finite scores first. The check on ARC now prints both selections when they differ. Only the ARC scores can show whether the error affected Ginkgo. Keep the failed searches on hold.
+
+A separate small Gaussian process fit gave one prediction value for 12 different validation labels. All 288 kernel values between training and validation samples were zero. Spearman correlation was undefined. No Gaussian process setting changed. Check the fitted kernel and predictions on ARC before choosing a response.
+
+A separate issue concerned the fraction of the feature budget used for augmentation. The search could read saved scores from a different fraction. The correction checks the exact fraction, step size, model and views. The December main searches distinguish capped and uncapped by method. The local tests found no reason to repeat all original searches.
+
 **Ginkgo AC-SINS.** The local file contained 242 samples in the saved local order. The 20 inner validation folds had 24 to 34 distinct labels each. The internal evaluator also had 32 to 34 distinct validation labels. Check ARC before concluding why Spearman was undefined. The old log blamed the groups without checking predictions.
 
 Use [check_ginkgo.py](tests/experiments/papers/check_ginkgo.py) on an interactive ARC CPU in the separate copy of the code with setup complete. The command reads failed original folds only. Each fold needs the original training samples, views, groups, labels, feature importance and allocation scores. The old log omitted representation count, so each matching count is checked. Record which folds gave constant predictions and which views lacked a score. An error during these checks cannot complete an experiment or change the retry count.

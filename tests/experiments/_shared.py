@@ -6826,8 +6826,8 @@ def build_fold_hybrid(train_reps, val_reps, y_train, blueprint,
                 f"({_rep_count_source}). Missing: {sorted(_missing)}.")
         # Score first, then name, so two representations on the same score
         # resolve the same way on every run.
-        _ranked = sorted(train_reps,
-                         key=lambda r: (-_scores.get(r, float('-inf')), r))
+        from kirby._view_order import ranked
+        _ranked = ranked(train_reps, _scores, by_name=True)
         _keep = set(_ranked[:_rep_count])
         train_reps = {k: v for k, v in train_reps.items() if k in _keep}
         val_reps = {k: v for k, v in val_reps.items() if k in _keep}

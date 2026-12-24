@@ -310,7 +310,7 @@ def test_original_only_reads_the_verified_fold_before_augmentation(fold, tmp_pat
         _shared.fold_standard_selection(**options, original_only=True)
 
 
-def _save_comparisons(root, args, monkeypatch):
+def _save_comparisons(root, args, monkeypatch, *, legacy=False):
     from experiments.papers import full_check, full_budget, main_augmentation as aug, plan, saved_search
 
     task = args['dataset_name']
@@ -332,6 +332,10 @@ def _save_comparisons(root, args, monkeypatch):
                                       internal_evaluator=ev, augmentation_strategy=method,
                                       n_folds=5, metric='rmse', objective='predictive',
                                       lower_is_better=True)
+                # The first view has no score in inner fold zero. All other
+                # views tie, so the search keeps the next views in input order.
+                if count and not legacy:
+                    bp._corrected_view_sets = {0: tuple(sorted(bp.reps[1:count + 1]))}
                 winner = 'capped' if model == 'dnn' else 'uncapped'
                 score = (.0625 if method == winner and j == 0 else
                          .25 if method == 'none' else .125)
@@ -354,6 +358,14 @@ def _save_comparisons(root, args, monkeypatch):
         with engine._cache_root_override(aug.cache(settings, 'pruned', method)):
             _allocations(path.stem, args, args['train_idx'], evaluators, full.require(task))
     return reports
+
+
+@pytest.mark.parametrize('fold', [('capped', 'uncapped')], indirect=True)
+def test_full_winner_refuses_a_changed_selection(fold, tmp_path, monkeypatch):
+    _, args = fold
+    _save_comparisons(tmp_path, args, monkeypatch, legacy=True)
+    with pytest.raises(SystemExit, match='different selection of views'):
+        _shared.fold_searches(**args)
 
 
 @pytest.mark.parametrize('fold', [('capped', 'uncapped')], indirect=True)

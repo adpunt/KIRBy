@@ -10,7 +10,7 @@ from experiments import _shared
 from experiments.papers import audit, full_search_audit as full, ledger, pruned_winners
 from experiments.papers import saved_search, search_inputs, training_views
 from experiments.reduced_search import clean_tier
-from kirby import _ranking, result_cache
+from kirby import _ranking, _view_order, result_cache
 from kirby.find_best_hybrid import (
     BUILTIN_METRICS, DEFAULT_N_FOLDS, HIGH_DIM_FILTER_THRESHOLD, SearchResult,
     _PERIOD_AWARE_METRIC_NAMES, _aggregate_results, _baseline_cache_path, _db_row_to_result,
@@ -195,6 +195,13 @@ def _load(path, task, reps, labels, groups, saved, grid, tier, objective, spec, 
     evaluators = {r['internal_evaluator'] for r in results}
     alloc = {} if geometry else _allocation_scores(
         path.stem, reps, labels, groups, evaluators, spec, scored, dependencies)
+    if not geometry:
+        changed = _view_order.changes({'all': reps}, evaluators, grid['rep_counts'],
+                                      scored, alloc, metric)
+        for r in results:
+            bp = r['blueprint']
+            expected = changed.get(('all', r['internal_evaluator'], bp.rep_count))
+            _view_order.check(bp, expected, path)
     best = {}
     for name, scores in baselines.items():
         values = [scores[m] for m in models if np.isfinite(scores[m])]

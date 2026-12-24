@@ -74,6 +74,7 @@ def _scores(cache, namespace, reps, y, groups, tr, i, evaluator, importance):
 def replay(cache, namespace, reps, labels, groups, saved, logged):
     """Only the outer training samples reach the original fit function."""
     from experiments._shared import resolve_pruning_mode
+    from kirby._view_order import changed_selections
     from kirby.find_best_hybrid import (BUILTIN_METRICS, DEFAULT_N_FOLDS,
                                         _evaluate_hybrid_config, _make_cv_splitter,
                                         _normalize_pruning_schedule, get_model)
@@ -91,6 +92,9 @@ def replay(cache, namespace, reps, labels, groups, saved, logged):
         print(f'  Inner fold {i} | {len(tr)} training samples | {len(va)} validation samples | '
               f'{np.unique(labels[va]).size} distinct validation labels', flush=True)
         ranks, scores = _scores(cache, namespace, reps, labels, groups, tr, i, ev, imp)
+        for n, (before, after) in changed_selections(reps, scores, counts).items():
+            print(f'  {n} views | previous selection {", ".join(before)} | '
+                  f'highest scoring views {", ".join(after)}', flush=True)
         for count in counts:
             try:
                 result = _evaluate_hybrid_config(

@@ -78,7 +78,7 @@ warnings.filterwarnings('ignore')
 # kirby._warn is stdlib-only and imports nothing from the package, so this is
 # safe at module scope and does not pull lightgbm in ahead of torch.
 from kirby._warn import KirbyWarning, warn_once  # noqa: E402
-from kirby import _ranking  # noqa: E402
+from kirby import _ranking, _view_order  # noqa: E402
 from kirby.noise_spec import TrainingNoise, label_rows  # noqa: E402
 # ⛔ kirby.registry is NOT imported at module scope. It runs verify_registry()
 # on import, which imports BUILTIN_METRICS from this file, so importing it here
@@ -6401,9 +6401,7 @@ def _evaluate_hybrid_config(
                     f"similarity objective and blended objectives deliberately "
                     f"do not precompute them, and no geometry ranking was "
                     f"computed for this fold either.")
-            _ranked = sorted(train_reps,
-                             key=lambda r: _rank_scores.get(r, float('-inf')),
-                             reverse=True)
+            _ranked = _view_order.ranked(train_reps, _rank_scores)
             _keep = set(_ranked[:rep_count])
             train_reps = {k: v for k, v in train_reps.items() if k in _keep}
             val_reps = {k: v for k, v in val_reps.items() if k in _keep}
@@ -8753,6 +8751,11 @@ def _run_search(
         prep_factory=prep_factory,
     )
 
+    _changed_views = _view_order.changes(
+        dict(zip(rep_set_names, rep_sets)), {c[7] for c in configs}, search_rep_counts,
+        len(_fold_splits_for_cache), alloc_cache, metric_name,
+        fold_reps=fold_reps, geometry_key=_GEOMETRY_RANK_KEY)
+
     def _eval_cfg(cfg, fold_indices=None):
         (rep_set, rep_set_name, alloc, bgt, imp,
          model_name, model, eval_name, n_rep) = cfg
@@ -8768,6 +8771,9 @@ def _run_search(
         if rep_set_name != 'all':
             result['rep_subset'] = rep_set_name
         result['rep_count'] = n_rep
+        selected = _changed_views.get((rep_set_name, eval_name, n_rep))
+        if selected and fold_indices is None:
+            result['blueprint']._corrected_view_sets = selected
         return result
 
     # ── Checkpoint helpers ──
@@ -8793,7 +8799,8 @@ def _run_search(
             # so _load_checkpoint can validate parameter alignment.
             wrapper = {
                 '_cache_meta': checkpoint_meta or {},
-                'payload': data,
+                'payload': (dict(data, corrected_view_sets=_changed_views)
+                            if _changed_views else data),
             }
             fd, tmp = tempfile.mkstemp(dir=str(checkpoint_path.parent), suffix='.tmp')
             with os.fdopen(fd, 'wb') as f:
@@ -8858,7 +8865,7 @@ def _run_search(
                 if k in stored and k not in checkpoint_meta:
                     _discard(f"{k} set in the stored checkpoint but not here")
                     return None
-        return wrapper['payload']
+        return _view_order.resume(wrapper['payload'], _changed_views)
 
     def _cfg_key(cfg):
         """Hashable key for a config tuple (excludes model callable)."""
@@ -8890,11 +8897,6 @@ def _run_search(
         d.update(_rc_cfg_const)
         return d
 
-    def _blank_step(k):
-        # step_size blanked on both sides of a match, so a two-phase refinement
-        # row (same recipe, different step) is still reused.
-        return tuple(k)[:-1] + ('',)
-
     # The name each model is FILED under. A model is stored by its name alone,
     # so a caller handing in two different estimators under one name shared
     # every row. An estimator that is what the registry builds for its name
@@ -8925,11 +8927,24 @@ def _run_search(
             finally:
                 _rc.close()
 
-    def _rc_key_for(cfg, step=None):
-        return _blank_step(_rc_key(_rc_cfg_dict(
+    def _rc_key_for(cfg):
+        # Refinement runs separately. Only reuse a score from the exact
+        # configuration, including the step size and augmentation fraction.
+        return _rc_key(_rc_cfg_dict(
             cfg[1], cfg[2], cfg[3], cfg[4],
-            _model_db_names.get(cfg[5], cfg[5]), cfg[7],
-            _DEFAULT_STEP_SIZE if step is None else step, cfg[8])))
+            _model_db_names.get(cfg[5], cfg[5]), cfg[7], _DEFAULT_STEP_SIZE, cfg[8]))
+
+    def _check_saved_views(row):
+        if not _changed_views and not getattr(row.get('blueprint'), '_corrected_view_sets', None):
+            return True
+        n = int(row['rep_count']) if row.get('rep_count') else None
+        name = row['rep_subset'].removeprefix(PRUNED_FOLD0_SUBSET)
+        selected = _changed_views.get((name, row['internal_evaluator'], n))
+        if row['rep_subset'] != name:
+            # A single saved vote has no blueprint. Repeat the vote if needed.
+            return not selected
+        _view_order.check(row.get('blueprint'), selected, result_db_dataset)
+        return True
 
     # ── Adaptive pruning (multi-stage): mid-flight + end-of-fold-0 ──
     pruned_strategies = set()
@@ -8995,8 +9010,9 @@ def _run_search(
 
     if _pruning_enabled:
         _n_configs_before_pruning = total
-        _verify_pruning = (bool(os.environ.get('KIRBY_PAPERS_RUN'))
-                           and os.environ.get('KIRBY_STANDARD_PRUNED') == '1')
+        _verify_pruning = (bool(_changed_views) or
+                           (bool(os.environ.get('KIRBY_PAPERS_RUN'))
+                            and os.environ.get('KIRBY_STANDARD_PRUNED') == '1'))
         # Check if fold 0 is already done (from checkpoint)
         # Earlier Papers checkpoints could rank stored scores ahead of fresh
         # scores. Replay those votes once without discarding the stored fits.
@@ -9055,6 +9071,7 @@ def _run_search(
             # the rows themselves survive.
             if _rc_rows:
                 _f0_by_key = {}
+                _requested = {_rc_key_for(c) for c in configs}
                 for _row in _rc_rows:
                     _fs = _row.get('fold_scores')
                     if not _fs:
@@ -9067,7 +9084,7 @@ def _run_search(
                             or any(x is None or not np.isfinite(x) for x in _vv)):
                         continue
                     _v = float(np.mean(_vv))
-                    _k = _blank_step(_row['_cfg_key'])
+                    _k = _row['_cfg_key']
                     # A recipe pruned at fold 0 by an earlier run is stored under
                     # a marked rep_subset so it can never be read back as a
                     # finished result — it holds one fold. Un-mark it here: its
@@ -9076,7 +9093,12 @@ def _run_search(
                     # every recipe it has already rejected.
                     if str(_k[0]).startswith(PRUNED_FOLD0_SUBSET):
                         _k = (str(_k[0])[len(PRUNED_FOLD0_SUBSET):],) + _k[1:]
-                    _f0_by_key[_k] = float(_v)
+                    try:
+                        if _k in _requested and _check_saved_views(_row):
+                            _f0_by_key[_k] = float(_v)
+                    except ValueError:
+                        _finish_store()
+                        raise
                 _n_seed = 0
                 for _cfg in configs:
                     _ck = _cfg_key(_cfg)
@@ -9480,23 +9502,21 @@ def _run_search(
     # disk when they are there, so the returned importance_cache/alloc_cache
     # are always populated.
     if _rc is not None:
-        # Which recipes THIS call asked for, ignoring step_size. Every stored
-        # row for the identity used to be appended to `results` wholesale, so a
-        # call that asked for one budget was ranked over -- and reported --
-        # every budget a previous call had ever stored under the same data and
-        # folds. best_by_model could name a recipe this invocation never
-        # requested. Rows all stay in the database; the run now reports what it
-        # asked for. step_size is blanked on both sides of the match so a
-        # two-phase refinement row (same recipe, different step) is still reused.
+        # This database can hold other budgets and augmentation settings.
         _asked = {_rc_key_for(c) for c in configs}
         _n_stored = 0
         _n_other = 0
         for _row in _rc_rows:
             _n_stored += 1
             _rk = _row['_cfg_key']
-            if _blank_step(_rk) not in _asked:
+            if _rk not in _asked:
                 _n_other += 1
                 continue
+            try:
+                _check_saved_views(_row)
+            except ValueError:
+                _finish_store()
+                raise
             # The store files rows under the search identity, which includes
             # whether the models were tuned (result_db identity 'tune'), so a
             # stored row has this search's tune setting. Stamped back on, so
@@ -9540,15 +9560,8 @@ def _run_search(
         ck = _cfg_key(cfg)
         if ck in full_done_keys:
             continue
-        if _rc is not None:
-            # The main loop never varies step_size (it uses _evaluate_hybrid_config's
-            # default, _DEFAULT_STEP_SIZE); only two-phase refinement does, and
-            # those rows carry their own step_size, so they never match here.
-            _ck_canon = _rc_key(_rc_cfg_dict(cfg[1], cfg[2], cfg[3], cfg[4],
-                                             cfg[5], cfg[7], _DEFAULT_STEP_SIZE,
-                                             cfg[8]))
-            if _ck_canon in _rc_done:
-                continue
+        if _rc is not None and _rc_key_for(cfg) in _rc_done:
+            continue
         try:
             result = _eval_cfg(cfg)
             results.append(result)
@@ -9591,9 +9604,9 @@ def _run_search(
                         _n_new = 0
                         for _row in _rc.fetch_rows(result_db_identity):
                             _rk = _row['_cfg_key']
-                            if (_rk in _rc_done
-                                    or _blank_step(_rk) not in _asked):
+                            if _rk in _rc_done or _rk not in _asked:
                                 continue
+                            _check_saved_views(_row)
                             results.append(dict(_db_row_to_result(_row),
                                                 tune=bool(tune_per_fold)))
                             _rc_done.add(_rk)
@@ -12048,7 +12061,7 @@ def restrict_to_rep_count(reps, blueprint, scores=None, *, context=''):
         raise ValueError(
             f"{context}: the recipe asks for {rc} representations and only "
             f"{len(have)} of the {len(reps)} given carry a score ({src}).")
-    ranked = sorted(have, key=lambda r: (-float(scores[r]), r))
+    ranked = _view_order.ranked(have, scores, by_name=True)
     keep = set(ranked[:rc])
     return ({k: v for k, v in reps.items() if k in keep},
             {'rep_count_applied': rc, 'rep_count_ranked_by': src,
