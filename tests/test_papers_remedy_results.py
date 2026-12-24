@@ -28,12 +28,17 @@ def writer(monkeypatch):
     return module
 
 
-def _case(writer, monkeypatch, path, ds='caco2', *, single=False):
+def _settings(ds, method):
+    return {'paper2': {'partner_features': {ds: method}}}
+
+
+def _case(writer, monkeypatch, path, ds='caco2', *, single=False, method='selected'):
     """Use the script's output, full fold count, models, views and named partners."""
     monkeypatch.setenv('KIRBY_PAPERS_RUN', str(path))
     monkeypatch.setenv('KIRBY_PAPER2_TASK', ds)
-    # The production comparison stays closed until the partner features are decided.
-    monkeypatch.setattr(paper2, '_pending_choice', lambda name, key: None)
+    settings = _settings(ds, method)
+    _, env, _ = paper2.command('python', path, ds, paper2.REMEDY, settings, {})
+    monkeypatch.setenv(remedy_results.VARIABLE, env[remedy_results.VARIABLE])
     monkeypatch.setattr(additional_search, 'metadata', lambda name: {'reduced_search_id': 'synthetic'})
     monkeypatch.setattr(_shared, 'get_config', lambda x: {'n_splits': 5})
     monkeypatch.setattr(_shared, 'get_domain_metric', lambda x: ('rmse', None, True))
@@ -41,7 +46,14 @@ def _case(writer, monkeypatch, path, ds='caco2', *, single=False):
     names = complexity_helpers.DATASET_REPS[ds]['general']
     target = 'top_torsion' if ds == 'logd' else 'graph_kernel'
     views = {name: (index + 1)[:, None].copy() for name in names}
-    views[target] = (index // 2 + 1)[:, None]
+    views[target] = np.column_stack([index // 2 + 1, np.ones_like(index)])
+
+    def graph_table(smiles):
+        assert len(smiles) == len(index)
+        return SimpleNamespace(view=lambda tr: views[target].copy(),
+                               vocabulary=lambda tr: [int(tr[0]), len(tr)])
+
+    monkeypatch.setattr(molecular, 'graph_kernel_table', graph_table)
     data = dict(labels=index.astype(float), groups=index.copy(), domain='molecular',
                 reps=views, smiles=['C' * (i + 1) for i in index], task_type='regression')
     monkeypatch.setattr(writer.census, 'cached_reps', lambda task: set(views))
@@ -68,7 +80,7 @@ def _case(writer, monkeypatch, path, ds='caco2', *, single=False):
 
     def build(train, held, labels, bp, **kw):
         name = bp.reps[0]
-        return train[name], held[name], {name: {'selected_indices': [0]}}
+        return train[name][:, :1], held[name][:, :1], {name: {'selected_indices': [0]}}
 
     monkeypatch.setattr(_shared, 'fold_standard_selection', selection)
     monkeypatch.setattr(_shared, 'build_fold_hybrid', build)
@@ -80,7 +92,7 @@ def _case(writer, monkeypatch, path, ds='caco2', *, single=False):
     def run():
         writer.main()
         result = json.loads(out.read_text())
-        paper2.validate(result, ds, paper2.REMEDY, {})
+        paper2.validate(result, ds, paper2.REMEDY, settings)
         return result
 
     return SimpleNamespace(data=data, checks=checks, calls=called, run=run, out=out, folds=folds)
@@ -112,10 +124,31 @@ def test_paired_fits_and_recovery(writer, monkeypatch, tmp_path, ds):
     assert len(case.calls) == 23
 
 
+def test_change_to_training_graph_features_repeats_only_that_fold(writer, monkeypatch, tmp_path):
+    case = _case(writer, monkeypatch, tmp_path)
+    case.run()
+    previous = set(case.calls)
+    original = molecular.graph_kernel_table
+
+    def changed_table(smiles):
+        table = original(smiles)
+        vocab = table.vocabulary
+        table.vocabulary = lambda tr: vocab(tr) + ([101] if 2 not in tr else [])
+        return table
+
+    monkeypatch.setattr(molecular, 'graph_kernel_table', changed_table)
+    new = case.run()
+    assert len(case.calls) == 12
+    assert all(k == 2 and (k, ns) not in previous for k, ns in case.calls[-2:])
+    assert case.run() == new and len(case.calls) == 12
+
+
 def test_reject_partial_scores_wrong_pair_and_saved_summary(writer, monkeypatch, tmp_path):
     result = _case(writer, monkeypatch, tmp_path).run()
     for damage in (
             lambda d, f, m: d['per_dataset'][0].pop('molecular_keys_method'),
+            lambda d, f, m: f.update(input_id='0' * 64),
+            lambda d, f, m: m['slots']['hybrid2'].update(partner_indices_sha256='0' * 64),
             lambda d, f, m: d['per_dataset'][0]['choice']['partner_sets'].reverse(),
             lambda d, f, m: d['per_dataset'][0]['choice'].pop('still_tied_with_each_whole_set'),
             lambda d, f, m: d['per_dataset'][0]['choice'].pop('target_molecules_sharing_a_row'),
@@ -137,7 +170,7 @@ def test_reject_partial_scores_wrong_pair_and_saved_summary(writer, monkeypatch,
         fold = broken['per_fold'][2]
         damage(broken, fold, fold['models']['dnn'])
         with pytest.raises(ValueError, match='partner comparison'):
-            paper2.validate(broken, 'caco2', paper2.REMEDY, {})
+            paper2.validate(broken, 'caco2', paper2.REMEDY, _settings('caco2', 'selected'))
 
 
 def test_census_and_partner_comparison_agree_on_signed_zero(writer, monkeypatch, tmp_path):
@@ -153,7 +186,7 @@ def test_one_distinct_hybrid_needs_evidence(writer, monkeypatch, tmp_path):
     assert len(result['rows']) == 12
     result['per_fold'][1]['models']['svm']['hybrids_skipped_identical_features'] = []
     with pytest.raises(ValueError, match='selected views'):
-        remedy_results.validate(result, 'caco2', 5)
+        remedy_results.validate(result, 'caco2', 5, method='selected')
 
 
 def test_failed_fit_never_saved(writer, monkeypatch, tmp_path):
@@ -196,3 +229,35 @@ def test_builders_use_the_same_sample_and_reject_nonfinite_views(writer, monkeyp
     values[0, 0] = np.nan
     assert not writer.cache_check(data, [name], 150, compared=[name])[name]['matches']
     assert not writer.cache_check(data, [name], 150)[name]['checked']
+
+
+@pytest.mark.parametrize('method', ['all', 'selected'])
+def test_retaining_original_measures_all_molecules_and_scores_only_test_fold(writer, monkeypatch, tmp_path, method):
+    case = _case(writer, monkeypatch, tmp_path, method=method)
+    result = case.run()
+    measured = result['retaining_original']
+    assert len(measured) == (4 if method == 'all' else 8)
+    for pair in measured:
+        assert len(pair['folds']) == 5
+        for entry in pair['folds']:
+            assert entry['held_out'] == 4 and entry['all_molecules'] == 20
+            assert entry['original_features'] == 2
+            assert entry['originally_identical'] == 20
+            assert entry['still_identical'] == (20 if pair['source'] == 'hybrid1' else 0)
+            assert entry['total_features'] == {'all': 4, 'hybrid1': 2, 'hybrid2': 3}[pair['source']]
+    with pytest.raises(ValueError, match='partner features'):
+        remedy_results.validate(result, 'caco2', 5, method='all' if method == 'selected' else 'selected')
+    model = result['per_fold'][0]['models']['svm']
+    fit = next(iter(model['retaining_original'].values()))
+    fit['original_features'] -= 1
+    result['retaining_original'] = remedy_results.paired_results(result['per_fold'])
+    with pytest.raises(ValueError, match='partner comparison'):
+        remedy_results.validate(result, 'caco2', 5, method=method)
+
+
+def test_no_unrequested_partner_choice(tmp_path):
+    for value in (None, '', 'default'):
+        settings = _settings('caco2', value)
+        assert 'partner features' in paper2.hold(settings, dict(dataset='caco2'), {}, paper2.REMEDY)
+        with pytest.raises(ValueError, match='partner features'):
+            paper2.command('python', tmp_path, 'caco2', paper2.REMEDY, settings, {})

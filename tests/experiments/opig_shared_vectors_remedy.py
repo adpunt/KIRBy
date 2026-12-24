@@ -608,6 +608,36 @@ def _fold_search_failures(pool_reps, labels, groups, tr, k, n_outer,
                           f'{type(e).__name__}: {e}'}]
 
 
+def _retain_original(reps, target, partners, selection, tr, te, labels, model, metric_fn, original_rmse):
+    """Append partner features without changing any original feature or the ordinary hybrid."""
+    matrices = [np.asarray(reps[target])]
+    indices = {}
+    for name in partners:
+        values = np.asarray(reps[name])
+        if selection is None:
+            matrices.append(values)
+            continue
+        selected = np.asarray(selection.get(name, {}).get('selected_indices', []))
+        if selected.size and (selected.ndim != 1 or selected.dtype.kind not in 'iu'
+                              or selected.min() < 0 or selected.max() >= values.shape[1]
+                              or len(np.unique(selected)) != len(selected)):
+            raise ValueError(f'Invalid partner feature indices for {name}')
+        indices[name] = selected.astype(int).tolist()
+        if indices[name]:
+            matrices.append(values[:, indices[name]])
+    combined = np.column_stack(matrices)
+    if len(matrices) == 1:
+        score = original_rmse
+    else:
+        score, why = _heldout_score(combined[tr], combined[te], labels[tr], labels[te],
+                                    model, 'regression', metric_fn)
+        if why:
+            raise ValueError(f'{target} with {partners} on {model}: {why}')
+    return dict(original_features=int(matrices[0].shape[1]), total_features=int(combined.shape[1]),
+                partners=list(partners), selected_indices=indices if selection is not None else None,
+                heldout_rmse=score, molecules_still_identical=int(tie_stats(combined)['n_tied_rows']))
+
+
 def run_arm_fold(arm, pool_reps, data, dataset_name, folds, k, models, metric,
                  target, args, input_id=None):
     """One outer fold of one C arm: A, 2 base representations, 2 hybrids.
@@ -647,6 +677,12 @@ def run_arm_fold(arm, pool_reps, data, dataset_name, folds, k, models, metric,
            'selection_scope': 'fold_train_rows',
            'metric': metric_name, 'lower_is_better': bool(lower),
            'search_failures': [], 'shortfall': [], 'models': {}}
+    if input_id:
+        from experiments.papers import training_views
+        rec['original'] = dict(width=int(pool_reps[target].shape[1]),
+                               **training_views.fold_details({target: pool_reps[target]}))
+        rec['partner_features'] = args.partner_features
+        rec['input_id'] = input_id
 
     # A search that RAISES (an undecided grid, a failed build inside the
     # identical-features check) is recorded like one that returned nothing:
@@ -696,6 +732,13 @@ def run_arm_fold(arm, pool_reps, data, dataset_name, folds, k, models, metric,
                                  m, task_type, metric_fn)
         mrec['target_alone'] = {'rep': target, 'heldout_score': sc,
                                 'error': why}
+
+        if input_id:
+            partners = DEFAULT_PARTNER_SETS[dataset_name][int(arm[1:]) - 1]
+            mrec['retaining_original'] = {}
+            if args.partner_features == 'all':
+                mrec['retaining_original']['all'] = _retain_original(
+                    pool_reps, target, partners, None, tr, te, labels, m, metric_fn, sc)
 
         bd = s.get('base_detail') or {}
         base_sel = bd.get('selected') or []
@@ -751,6 +794,13 @@ def run_arm_fold(arm, pool_reps, data, dataset_name, folds, k, models, metric,
                 r: int(len(info['selected_indices']))
                 for r, info in fi.items()
                 if isinstance(info, dict) and 'selected_indices' in info}
+            if input_id and args.partner_features == 'selected':
+                row['partner_indices_sha256'] = remedy_results.fingerprint({
+                    name: np.asarray(fi.get(name, {}).get('selected_indices', [])).tolist()
+                    for name in partners})
+                mrec['retaining_original'][f'hybrid{i}'] = _retain_original(
+                    pool_reps, target, partners, fi, tr, te, labels, m, metric_fn,
+                    mrec['target_alone']['heldout_score'])
             row['n_features'] = int(np.asarray(X_tr_h).shape[1])
             sc, why = _heldout_score(X_tr_h, X_te_h, y_tr, y_te, m, task_type,
                                      metric_fn)
@@ -1153,7 +1203,10 @@ def write_output(path, rows, per_dataset, per_fold, *, complete=False):
                                 'rows': rows, 'per_dataset': per_dataset,
                                 'per_fold': per_fold})
         if complete and os.environ.get('KIRBY_PAPERS_RUN'):
-            remedy_results.validate(result, stamp['prediction_task'], per_dataset[0]['n_outer_folds'])
+            task = stamp['prediction_task']
+            result['retaining_original'] = remedy_results.paired_results(per_fold)
+            remedy_results.validate(result, task, per_dataset[0]['n_outer_folds'],
+                                    method=remedy_results.job_request(task))
         json.dump(result, f, indent=1)
     os.replace(tmp, path)
 
@@ -1348,6 +1401,7 @@ def main():
                 or args.partner_sets or args.reps or args.models or args.skip_cache_check
                 or args.no_ties or args.tie_decimals is not None or args.sweep_slice or args.smoke):
             raise ValueError(f'Expected the complete Papers shared-vector comparison for {ds}')
+        args.partner_features = remedy_results.job_request(ds)
 
     args.models = ([m.strip() for m in args.models.split(',') if m.strip()]
                    if args.models else None)
@@ -1688,8 +1742,20 @@ def main():
         if papers:
             from experiments.papers.comparison_inputs import fold_ids
             from experiments.papers.additional_search import metadata
-            inputs = fold_ids(data, folds, models=models, metric=metric_name,
-                              target=target, partners=partner_sets, **metadata(ds))
+            from experiments.papers import training_views
+            # Inner splits learn their own graph features from the original inputs.
+            prepared = training_views.prepare(data, {target: reps_all[target]})
+            originals = [training_views.for_fold(prepared, tr) for tr, _ in folds]
+            meta['original_by_fold'] = [
+                dict(width=int(x[target].shape[1]), **training_views.fold_details(x))
+                for x in originals]
+            meta['partner_features'] = args.partner_features
+            meta['partner_widths'] = {name: int(reps_all[name].shape[1])
+                                      for pair in partner_sets for name in pair}
+            meta['split_ids'] = fold_ids(
+                data, folds, models=models, metric=metric_name, target=target,
+                partners=partner_sets, partner_features=args.partner_features, **metadata(ds))
+            inputs = [remedy_results.input_id(meta, k) for k in range(len(folds))]
             meta['n_samples'] = len(labels)
             meta['molecular_keys_method'] = census.MOLECULAR_KEYS_METHOD
             meta['search_grid'] = 'reduced'
@@ -1723,7 +1789,8 @@ def main():
                     else:
                         print(f'  {arm} fold {k} of {n_outer} '
                               f'({time.time() - t0:.0f}s)', flush=True)
-                        rec = run_arm_fold(arm, rep_pool, data, ds, folds, k,
+                        views = {**rep_pool, **originals[k]} if papers else rep_pool
+                        rec = run_arm_fold(arm, views, data, ds, folds, k,
                                            models, metric, target, args,
                                            input_id=inputs[k] if papers else None)
                         if papers:

@@ -80,7 +80,7 @@ Ask one at a time. A proposed setting is still open until Adelaide gives a value
 For [18](PAPERS_LEDGER_QUESTIONS.md#18-prediction-intervals-on-factor-xa-and-mpro) the ledger can now read, run and verify either choice. No models were selected for the December run.
 For [10](PAPERS_LEDGER_QUESTIONS.md#10-adams-sequence-positions) the ledger checks the explicit position count before fitting. The current files support all 229 positions. Using 228 would require resolving which position differs first.
 For [19](PAPERS_LEDGER_QUESTIONS.md#19-training-weights-for-multiclass-her2) the proposed rule counts matching labels among the ten nearest training samples. The rule and the minimum weight both need an answer. The code checks all five comparisons when they are supplied.
-For 7 the code still needs to accept and check the choice of partner features.
+For 7 the ledger now accepts either choice per prediction task. It records held-out RMSE with the original view alone and with the added features, plus counts of molecules with identical features. The choice remains open. It does not affect the main search.
 For 12 and 13, the initial model sweep on new tasks and the sequence model and importance choices follow the separate dataset review.
 Keep all six nucleotide vector tasks, including TATA with LightGBM and DNN. Also compare direct sequences and transformations to vectors.
 Use the same samples, labels, groups and folds for that comparison. The sequence task list and sample counts remain open.
@@ -106,7 +106,7 @@ Calculate the regression label mean and standard deviation using only the sample
 
 ## Optional handoff for a second chat
 
-The [ARC progress chat](codex://threads/01a2a861-b9d7-7ac3-8a2e-1e1546d9d7ed) has the handoff. Its report on 24 December confirmed the local check at `b0ea8b23`. It is waiting for fresh ARC output on FXa and queue coverage. One chat is enough for ARC.
+The [ARC progress chat](codex://threads/01a2a861-b9d7-7ac3-8a2e-1e1546d9d7ed) has the handoff. Its 24 December report confirmed the local check at `b0ea8b23` and the increase from 31 to 34 completed pretraining searches. It is waiting for fresh ARC output on FXa and queue coverage. One chat is enough for ARC.
 The main chat owns augmentation and the decisions for Papers 2 and 3. Use the text below only if the ARC chat needs replacing.
 
 ```text

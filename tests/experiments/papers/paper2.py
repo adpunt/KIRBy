@@ -106,7 +106,11 @@ def result_file(root, ds, key):
 
 def _pending_choice(ds, key, settings):
     if key == REMEDY:
-        return f'waiting for the partner features to add beside every original feature on {ds}'
+        from experiments.papers import remedy_results
+        try:
+            remedy_results.request(settings, ds)
+        except ValueError as exc:
+            return str(exc)
     if key == SCAFFOLD:
         from experiments.papers import scaffold_results
         try:
@@ -222,6 +226,10 @@ def command(py, root, ds, key, settings, env, *, verify_only=False):
     cmd = [py, '-u', str(HERE.parent / (key + '.py')), '--datasets', ds,
            '--output-dir', str(folder)]
     if key == REMEDY:
+        from experiments.papers import remedy_results
+        env.pop(remedy_results.VARIABLE, None)
+        if not choice:
+            env[remedy_results.VARIABLE] = remedy_results.request(settings, ds)
         cmd.extend(['--compare', 'A', 'C'])
     return cmd, env, folder
 
@@ -592,8 +600,8 @@ def _validate(data, ds, key, settings, *, complexity_dir=None):
                     raise ValueError(f'Missing or invalid attainable AUROC for {ds}')
             from experiments.papers.census_results import validate as census
             return census(data, ds, count)
-        from experiments.papers.remedy_results import validate as remedy
-        return remedy(data, ds, count)
+        from experiments.papers import remedy_results
+        return remedy_results.validate(data, ds, count, method=remedy_results.request(settings, ds))
     if key == SCAFFOLD:
         from experiments.papers.scaffold_results import validate as scaffold
         return scaffold(data, ds, count, settings=settings)

@@ -304,7 +304,10 @@ The complete pair measures what both views can distinguish.
 The selected features measure which distinctions survive the hybrid search.
 The comparison calls for held-out RMSE and a count of molecules still sharing identical feature values across the dataset.
 Held-out RMSE and ARC time are unmeasured for both choices.
-The same choice applies to [Caco-2 and hERG Ki](tests/experiments/papers/remedy_results.py).
+The [ledger](tests/experiments/papers/remedy_results.py) now reads the choice for each prediction task from `paper2.partner_features`.
+With `all` it adds every feature in the named pair. With `selected` it adds only the features the hybrid took from those two views. If the hybrid chose none, the original score and count stay the same.
+It records the ordinary hybrid separately. Neither option changes the main search or the separate augmentation comparison.
+The choice remains open. The [local checks](PAPERS_LEDGER_CHECKS.md) used artificial inputs.
 
 ### Where augmentation fits
 

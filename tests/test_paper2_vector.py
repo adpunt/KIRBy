@@ -190,19 +190,19 @@ def test_c02_hours(tmp_path):
     assert item['hybrid'] == [.8] * 5
 
 
-def test_comparison_restart_rejects_empty_folds_even_with_completion_marker(monkeypatch):
-    monkeypatch.setattr(P2, '_pending_choice', lambda ds, key: None)
+def test_comparison_restart_rejects_empty_folds_even_with_completion_marker():
+    settings = {'paper2': {'partner_features': {'logd': 'selected'}}}
     rows = [dict(dataset='logd', arm=name, fold=k)
             for name in ('C1', 'C2') for k in range(5)]
     doc = dict(prediction_task='logd', per_dataset=[dict(dataset='logd')], per_fold=rows)
     with pytest.raises(ValueError):
-        P2.validate(doc, 'logd', P2.REMEDY, {})
+        P2.validate(doc, 'logd', P2.REMEDY, settings)
     doc['result_status'] = 'ok'
     with pytest.raises(ValueError):
-        P2.validate(doc, 'logd', P2.REMEDY, {})
+        P2.validate(doc, 'logd', P2.REMEDY, settings)
     rows[-1]['fold'] = 1
     with pytest.raises(ValueError):
-        P2.validate(doc, 'logd', P2.REMEDY, {})
+        P2.validate(doc, 'logd', P2.REMEDY, settings)
 
 
 def test_classification_excluded_from_c04(monkeypatch):
