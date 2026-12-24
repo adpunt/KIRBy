@@ -75,7 +75,26 @@ python3 -Bu "$L" --run "$NEW_RUN" audit --jobs
 python3 -Bu "$L" --run "$NEW_RUN" paper3-start
 ```
 
-#### Production after the QM9 and hERG retries
+At `4bc64398`, the audit reports the number of verified results for each step.
+An older plan without reduced comparisons can still pass. A partly added set of reduced comparisons needs attention.
+
+#### Checking the unpruned comparison without repeating hERG Ki
+
+The [isolated fold](#verified-herg-ki-search) took 7 hours 16 minutes on ARC.
+This preview reads its saved scores and checks the view build. It leaves the December and November runs alone.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy
+CHECK=/data/stat-ecr/scat9264/papers/check_pruned_herg_ki_14327266
+python3 -Bu tests/experiments/papers/search_start.py --run "$CHECK" --isolated --steps full_check
+```
+
+Expect only hERG Ki fold 0, with 500 features for the SVM and 2,000 for the DNN.
+Adding `--apply` to this command opens the comparison in that isolated folder only. It submits no jobs.
+The check uses the same saved pruned scores for both models. Neither score counts toward production.
+Local checks used synthetic data. The ARC comparison remains to be run.
+
+#### Earlier production counts just after the QM9 and hERG retries
 
 ARC reported 29 running jobs and 150 waiting for priority.
 The running jobs included 2 main pruned searches, 23 pretraining search comparisons and 4 antibody view builds.

@@ -237,7 +237,60 @@ def _report(current, proposed):
     print('Eligible before Slurm, wall and memory checks | ' + (', '.join(ready) or 'none'))
 
 
-def start(root, steps, *, apply=False, domains=None):
+def _isolated_full(current, settings, steps, domains, *, report):
+    """Continue an isolated pruned check without repeating or copying a fit."""
+    from experiments.papers import audit, pruned_winners
+    from slurm_scripts import papers_smoke
+
+    root = current.root
+    if (tuple(steps) != (plan.FULL_CHECK_STEP,) or domains is not None
+            or root.resolve().name == 'run_2026_11_03'
+            or settings.get('worker_smoke') is not True or settings.get('paper3_smoke')
+            or settings['open'].get('search_pruned') is not True
+            or any(flag for name, flag in settings['open'].items() if name not in INITIAL)
+            or len(current.state['rows']) != 1):
+        raise ValueError('Expected one isolated pruned check and --steps full_check')
+    task, row = next(iter(current.state['rows'].items()))
+    if (task not in plan.PAPER2_DATASETS or row['kind'] != 'dataset' or row['dataset'] != task
+            or row.get('claim') is not None or current.stage_of(row, plan.LEGACY_FULL_STEP)
+            or any(u['status'] == 'running' for s in row['stages'] for u in s['units'].values())):
+        raise ValueError('Expected an isolated prediction task with no active job')
+    full = current.stage_of(row, plan.FULL_CHECK_STEP)
+    main = current.stage_of(row, 'search_pruned')
+    keys = plan.full_check_units(task, 5)
+    if (not keys or not full or set(full['units']) != set(keys) or not main
+            or set(main['units']) != {plan.SEARCH_UNIT.format(fold=i) for i in range(5)}):
+        raise ValueError('Check the isolated pruned folds and comparison models')
+    view = papers_smoke._isolated(root, task, plan.FULL_CHECK_STEP, keys[0])
+    if view.settings(False) != settings or view.state != current.state:
+        raise ValueError('The isolated run changed. Repeat the preview.')
+    audit._verify_views(current, task)
+    papers_smoke.require_views(view, task)
+    proposed = deepcopy(settings)
+    proposed['open'][plan.FULL_CHECK_STEP] = True
+    reader = preview_reader(current, proposed)
+    why = reader.step_hold(row, full)
+    if why:
+        raise ValueError(why)
+    ready = reader.runnable_units(row, full)
+    if not ready:
+        raise ValueError('No full comparison has a completed, matching pruned fold')
+    sources = {}
+    for key in ready:
+        model, number = plan.FULL_CHECK_UNIT_RE.fullmatch(key).groups()
+        fold = int(number)
+        if fold not in sources:
+            audit.verify_search_scores(settings, task, 'search_pruned', plan.SEARCH_UNIT.format(fold=fold))
+            pruned_winners.bound_inputs(root, settings, task, fold)
+            sources[fold] = pruned_winners.load(root, settings, task, fold, verify=True)
+        if report:
+            result = sources[fold]['models'][model]
+            print(f"Isolated check | {task} | {key} | {min(result['top_budgets'])} features "
+                  f"| pruned {sources[fold]['metric']} {result['score']}")
+    return proposed
+
+
+def start(root, steps, *, apply=False, domains=None, isolated=False):
     from experiments.papers import audit, ledger
 
     current = audit.Snapshot(root)
@@ -246,16 +299,23 @@ def start(root, steps, *, apply=False, domains=None):
         raise ValueError('Use a separate settings file for the new run')
     before = path.read_bytes()
     current.load()
-    proposal = _proposal(current, json.loads(before), steps, domains)
-    _report(current, proposal)
+
+    def proposed(*, report=False):
+        if isolated:
+            return _isolated_full(current, json.loads(before), steps, domains, report=report)
+        return _proposal(current, json.loads(before), steps, domains)
+
+    proposal = proposed(report=True)
+    if not isolated:
+        _report(current, proposal)
     if not apply:
         print('Preview only. No file changed and no job submitted.')
         return
-    if not proposal[TASKS]:
+    if not isolated and not proposal[TASKS]:
         raise ValueError('No prediction tasks have all required choices')
     with current.locked(write=False):
         if (path.is_symlink() or path.stat().st_nlink != 1 or path.read_bytes() != before
-                or _proposal(current, json.loads(before), steps, domains) != proposal):
+                or proposed() != proposal):
             raise ValueError('The plan or settings changed. Review the preview again.')
         if json.loads(before) != proposal:
             with NamedTemporaryFile('w', dir=current.root, delete=False) as stream:
@@ -269,7 +329,8 @@ def start(root, steps, *, apply=False, domains=None):
                     os.replace(stream.name, path)
                 finally:
                     Path(stream.name).unlink(missing_ok=True)
-    print('Open for eligible prediction tasks | ' + ', '.join(steps))
+    print(('Open in the isolated check only | ' if isolated else 'Open for eligible prediction tasks | ')
+          + ', '.join(steps))
     print('No jobs submitted. Other switches and priorities are unchanged.')
 
 
@@ -277,6 +338,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run', required=True, type=Path)
     parser.add_argument('--steps', nargs='+', choices=STANDARD)
+    parser.add_argument('--isolated', action='store_true',
+                        help='continue an isolated pruned search with --steps full_check')
     parser.add_argument('--domains', nargs='+', choices=DOMAINS,
                         help='Open pruned searches for these domains and keep already open tasks')
     parser.add_argument('--apply', action='store_true')
@@ -285,7 +348,7 @@ def main(argv=None):
         parser.error('Name the steps that passed their server checks with --steps')
     try:
         steps = args.steps or (('search_pruned',) if args.domains else INITIAL)
-        start(args.run.resolve(), steps, apply=args.apply, domains=args.domains)
+        start(args.run.resolve(), steps, apply=args.apply, domains=args.domains, isolated=args.isolated)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, TimeoutError) as exc:
         parser.error(str(exc))
 

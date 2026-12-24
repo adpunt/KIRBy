@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from _papers_search_fixture import write_views
+from _papers_search_fixture import write_scores, write_views
 from experiments import _shared
 from experiments.papers import ledger, plan, representation_cache, search_start, worker
 
@@ -49,6 +49,83 @@ def _settings(current, **changes):
     path = current.root / ledger.SETTINGS_NAME
     path.write_text(json.dumps(dict(current.settings(), **changes)))
     return path.read_bytes()
+
+
+def _isolated_views(run, task):
+    _done(run, [task])
+    log = run.root / 'logs' / f'{task}__reps__reps.log'
+    log.parent.mkdir(exist_ok=True)
+    log.write_text(f'{task} 15/15 COMPLETE\n')
+    with run.locked():
+        run.stage_of(run.row(task), 'reps')['units']['reps']['log'] = str(log)
+    return log
+
+
+def test_isolated_full_uses_only_the_verified_fold_in_an_older_check(tmp_path, capsys):
+    from slurm_scripts import papers_smoke
+
+    task = 'herg_ki'
+    source = _make(tmp_path, (task,))
+    original = (source.path.read_bytes(), (source.root / ledger.SETTINGS_NAME).read_bytes())
+    run = ledger.make_worker_smoke(source.root, tmp_path / 'check', [task],
+                                   check_searches=['search_pruned'])
+    cfg = run.settings()
+    cfg['open'].pop(plan.REDUCED_STEP)
+    path = run.root / ledger.SETTINGS_NAME
+    path.write_text(json.dumps(cfg))
+    log = _isolated_views(run, task)
+    db = write_scores(run.root, task, 'pruned', 0, winners=True, labels_hash=1)
+    with run.locked():
+        row = run.row(task)
+        row['stages'].remove(run.stage_of(row, plan.REDUCED_STEP))
+        main = run.stage_of(row, 'search_pruned')
+        main['units']['search_f0'].update(status='ok', attempts=1)
+        run.close_stage_if_done(task, main)
+    before = (run.path.read_bytes(), path.read_bytes(), db.read_bytes())
+    args = ['--run', str(run.root), '--steps', 'full_check', '--isolated']
+    log.write_text('interrupted\n')
+    with pytest.raises(ValueError, match='Missing representation build summary'):
+        search_start.start(run.root, ['full_check'], apply=True, isolated=True)
+    log.write_text(f'{task} 15/15 COMPLETE\n')
+    capsys.readouterr()
+    search_start.main(args)
+    out = capsys.readouterr().out
+    assert out.count('Isolated check |') == 2 and 'Preview only' in out
+    assert 'full__svm__f0' in out and 'full__dnn__f0' in out and '__f1' not in out
+    assert before == (run.path.read_bytes(), path.read_bytes(), db.read_bytes())
+    search_start.main(args + ['--apply'])
+    cfg['open']['full_check'] = True
+    assert run.settings() == cfg
+    search_start.main(args + ['--apply'])
+    assert run.settings() == cfg
+    for model in ('svm', 'dnn'):
+        key = plan.FULL_CHECK_UNIT.format(model=model, fold=0)
+        assert papers_smoke.preflight(run.root, task, 'full_check', key, 600, 64) == 600
+    assert before[0] == run.path.read_bytes() and before[2] == db.read_bytes()
+    assert original == (source.path.read_bytes(), (source.root / ledger.SETTINGS_NAME).read_bytes())
+    db.rename(db.with_suffix('.missing'))
+    with pytest.raises(ValueError, match='completed, matching pruned fold'):
+        search_start.start(run.root, ['full_check'], apply=True, isolated=True)
+    assert run.settings() == cfg
+
+
+def test_isolated_full_refuses_production_unfinished_and_active_checks(tmp_path):
+    task = 'herg_ki'
+    source = _make(tmp_path, (task,))
+    with pytest.raises(ValueError, match='isolated pruned check'):
+        search_start.start(source.root, ['full_check'], apply=True, isolated=True)
+    run = ledger.make_worker_smoke(source.root, tmp_path / 'check', [task],
+                                   check_searches=['search_pruned'])
+    _isolated_views(run, task)
+    before = (run.root / ledger.SETTINGS_NAME).read_bytes()
+    with pytest.raises(ValueError, match='completed, matching pruned fold'):
+        search_start.start(run.root, ['full_check'], apply=True, isolated=True)
+    with run.locked():
+        main = run.stage_of(run.row(task), 'search_pruned')
+        main['units']['search_f0'].update(status='running', attempts=1)
+    with pytest.raises(ValueError, match='no active job'):
+        search_start.start(run.root, ['full_check'], apply=True, isolated=True)
+    assert before == (run.root / ledger.SETTINGS_NAME).read_bytes()
 
 
 def test_fresh_plan_preview_is_read_only_and_retains_every_task(tmp_path, capsys):

@@ -1,6 +1,5 @@
 """One isolated Papers worker check. Preflight never claims a unit or writes a report."""
 import argparse
-from copy import deepcopy
 import math
 import os
 from pathlib import Path
@@ -11,7 +10,7 @@ else:
     import see_every_kind as checks
 
 from experiments.orchestrate import ledger as base, runner
-from experiments.papers import audit, ledger, plan, representation_cache, smoke_retry
+from experiments.papers import audit, ledger, plan, representation_cache, search_start, smoke_retry
 from experiments.worker import remaining_wall_s
 
 
@@ -35,8 +34,9 @@ def _isolated(root, dataset, step, unit):
             or type(settings.get('n_outer_folds')) is not int or settings['n_outer_folds'] != 5
             or settings.get('aug_conditions') != ['none']
             or not isinstance(settings.get('future_work'), list)
-            or ledger.fill_missing_settings(deepcopy(settings))
-            or any(type(settings['open'][s]) is not bool for s in plan.GATED_STEPS)):
+            or search_start.missing_settings(view, settings, (step,))
+            or any(type(settings['open'][s]) is not bool for s in plan.GATED_STEPS
+                   if s in settings['open'])):
         raise ValueError('Expected current worker-smoke settings with all 5 outer folds')
     root = view.root
     cache = Path(settings['cache_dir'])
@@ -62,6 +62,12 @@ def _isolated(root, dataset, step, unit):
         if path.is_symlink() or (path.is_file() and path.stat().st_nlink != 1):
             raise ValueError(f'Linked worker output at {path}')
     return view
+
+
+def require_views(view, dataset):
+    word, detail = checks.paper_status(view, dataset, 'reps', 'reps')
+    if word != 'FINISHED':
+        raise ValueError(f'Representation check {word}. {detail}')
 
 
 def _check(root, dataset, step, unit, seconds, mem_gb, *, retry_timeout, gpu):
@@ -123,9 +129,7 @@ def _check(root, dataset, step, unit, seconds, mem_gb, *, retry_timeout, gpu):
     elif not sweep:
         if gpu:
             raise ValueError('GPU checks require a first view build')
-        word, detail = checks.paper_status(view, dataset, 'reps', 'reps')
-        if word != 'FINISHED':
-            raise ValueError(f'Representation check {word}. {detail}')
+        require_views(view, dataset)
     view.unit_timeout = seconds
     return view.required_wall(row, step, unit), attempt, (dataset, *peers)
 
