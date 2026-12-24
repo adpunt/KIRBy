@@ -10,7 +10,7 @@ import sys
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from experiments.papers import (full_budget, full_check, job_status, ledger, main_augmentation,
+from experiments.papers import (audit, full_budget, full_check, job_status, ledger, main_augmentation,
                                  plan, pretraining_searches, representation_cache, search_inputs)
 
 
@@ -22,7 +22,7 @@ def pruned_counts(path, inputs, method):
     """
     if not path.exists():
         return 'no pruned database yet'
-    before = full_budget.audit._stamp(path)
+    before = audit._search_stamp(path)
     counts = Counter()
     with closing(sqlite3.connect(path.as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
         db.row_factory = sqlite3.Row
@@ -37,10 +37,20 @@ def pruned_counts(path, inputs, method):
             if full_budget.audit._scores(item, item['metric']) != inputs['inner_folds']:
                 raise ValueError(f'Changed number of training folds at {path}')
             counts[item['tier'], item['objective'], item['model']] += 1
-    if before != full_budget.audit._stamp(path):
+    if before != audit._search_stamp(path):
         raise ValueError(f'Database changed during the check at {path}')
     detail = ', '.join(f'{t} {o} {m} {n}' for (t, o, m), n in sorted(counts.items()))
     return f'{sum(counts.values())} recorded scores' + (f' ({detail})' if detail else '')
+
+
+def search_progress(db, inputs, method, *, general_only=False):
+    from experiments.papers import pruning_progress
+
+    scores = pruned_counts(db, inputs, method)
+    partial = list(pruning_progress.counts(db, inputs, method, general_only=general_only))
+    if not partial:
+        return scores
+    return ' | '.join([scores, *partial, 'The next job checks which pruning scores it can reuse.'])
 
 
 def comparison_counts(base, task, fold, source, reduction):
@@ -68,7 +78,7 @@ def pretraining(root, settings, task, key):
         raise ValueError(f'Unexpected input record size at {path}')
     inputs = json.loads(path.read_text())
     pretraining_searches._inputs(settings, task, fold, inputs, path)
-    count = pruned_counts(db, inputs, 'none')
+    count = search_progress(db, inputs, 'none', general_only=True)
     if not any((base / kind).exists() for kind in ('full', 'reduced')):
         return f'{count} | no full or reduced comparison file yet'
     source, reduction = pretraining_searches._comparison_source(settings, base, task, fold)
@@ -97,6 +107,28 @@ def sequences(root, task):
     return f'ProstT5 {saved}/{len(seen)} unique sequences verified, {len(seen) - saved} left'
 
 
+def comparison_progress(root, settings, task, step, key):
+    """Recover the exact comparison directory from the verified pruned scores."""
+    if step == plan.FULL_CHECK_STEP:
+        model, fold, budget, source, cache = full_check._request(root, settings, task, key, verify=True)
+        grid = full_budget._check(task, fold, model, budget, source, 5)
+    else:
+        from experiments.papers import reduced_check
+        current = audit.Snapshot(root)
+        current.load()
+        if current.settings() != settings:
+            raise ValueError('Settings changed while checking reduced scores')
+        model, fold, source, _, grid, cache = reduced_check.request(current, task, key, verify_only=True)
+    db = full_budget._database(cache, task, 5, fold)
+    if db.exists():
+        saved, total = full_budget._read(db, task, model, source, grid, partial=True)
+    else:
+        saved = 0
+        total = len(full_budget._methods(source, task)) * sum(
+            1 for _ in full_budget.saved_search._order(grid, source['widths'], model))
+    return f'{saved}/{total} comparison scores checked, {total - saved} left'
+
+
 def saved_work(root, settings, task, step, key):
     if task not in plan.PAPER2_DATASETS:
         return 'check the calculation log'
@@ -111,14 +143,19 @@ def saved_work(root, settings, task, step, key):
         return count
     if step == plan.PRETRAINING_COMPARISON:
         return pretraining(root, settings, task, key)
-    if step == 'search_pruned':
+    if step in (plan.FULL_CHECK_STEP, plan.REDUCED_STEP):
+        return comparison_progress(root, settings, task, step, key)
+    if step in ('search_pruned', 'search_fast'):
+        search = step.removeprefix('search_')
         fold, method = main_augmentation.parse(settings, task, step, key)
-        inputs, _ = search_inputs._saved(settings, task, 'pruned', fold, method)
+        inputs, _ = search_inputs._saved(settings, task, search, fold, method)
         if inputs is None:
             return 'no search input record yet'
-        db, _ = search_inputs._paths(settings, task, 'pruned', fold, method)
+        db, _ = search_inputs._paths(settings, task, search, fold, method)
         full_check._plain(root, db)
-        return pruned_counts(db, inputs, method)
+        if search == 'fast':
+            return pruned_counts(db, inputs, method) if db.exists() else 'no fast database yet'
+        return search_progress(db, inputs, method)
     return 'check the calculation log'
 
 

@@ -647,7 +647,7 @@ Look for FINISHED for the hERG Ki views, S01, C04, C01 and the separate Molecule
 
 With `--saved-work`, the command checks timeouts straight after augmentation. On another allocation, use `--only` with the names still needed. For example, append `--only s01 c04` to the command above to read the views first, then check these two experiments. The available names are `augmentation`, `saved-work`, `reps`, `s01`, `c04`, `c01` and `moleculeace`. Supply `--check` for augmentation and `--moleculeace-dir` for MoleculeACE.
 
-The timeout check reads work saved by jobs that Slurm confirms timed out and the ledger still lists as running. A later attempt takes precedence. Pruned counts exclude preliminary scores used for pruning. Full and reduced counts use the model and settings from that fold. A missing or invalid file cannot establish completion. The FLAb counts use verified predictions for distinct sequences in that task. Different tasks can share sequences. Do not add their counts. No job is restarted by this report.
+The timeout check reads work saved by jobs that Slurm confirms timed out and the ledger still lists as running. A later attempt takes precedence. If a search timed out during pruning, the report counts early scores in the saved pruning file separately from configurations with scores on all inner folds. A configuration can appear in both counts. The next job checks which work it can reuse. Fast counts refer to saved configurations. Full and reduced counts use the model and settings for that fold and show how many scores are left. A missing or invalid file cannot establish completion. The FLAb counts use verified predictions for distinct sequences in that task. Different tasks can share sequences. Do not add their counts. No job is restarted by this report.
 
 ## Top up general ARC jobs
 
@@ -713,9 +713,11 @@ export REV="$(git rev-parse FETCH_HEAD)" && (
   source ./setup.sh &&
   PYTHONPATH="$PWD/src:$PWD/tests" python3 -Bu tests/slurm_scripts/papers_tonight.py \
     --run "$P/run_2026_12_18_72fe9ec7" --check "$P/check_pruned_herg_ki_14327266" \
-    --worker-repo /data/stat-ecr/scat9264/KIRBy
+    --worker-repo /data/stat-ecr/scat9264/KIRBy --fast-uncapped
 )
 ```
+
+The preview ID covers the exact settings in the report, including `--fast-uncapped`. If the report shows an earlier fast search has run, preserve the earlier scores and review the separate comparison before making any change.
 
 Waiting jobs from the December submission run the code in `/data/stat-ecr/scat9264/KIRBy` when Slurm starts them. The report compares tracked files there with the copy under `preview_$REV`. If these differ or either copy cannot be checked, the report labels the queue counts as estimates after updating the code. Jobs already running can still use earlier code.
 

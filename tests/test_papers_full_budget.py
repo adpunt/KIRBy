@@ -259,6 +259,46 @@ def test_full_comparison_uses_every_verified_condition_and_its_donors(tmp_path, 
     assert len(calls) == 3
 
 
+def test_pruning_checkpoint_before_any_full_score(tmp_path):
+    import pickle
+    from experiments.papers import timeout_progress
+    engine = import_module('kirby.find_best_hybrid')
+    data, (task, fold, model, _, source) = _inputs('chembl_qsar_fxa')
+    record = source['input_record']
+    grid = record['general']
+    db = fb.source_path(tmp_path, task, 5, fold)
+    tier = fb.clean_tier(task)
+    path = engine._search_checkpoint_path(db.stem, tier, 'none', record['condition'])
+    path.parent.mkdir(exist_ok=True, parents=True)
+    meta = engine._make_search_meta(
+        db.stem, tier, 'none', {k: x[:4] for k, x in data['reps'].items()}, data['labels'][:4],
+        data['groups'][:4], grid['models'], record['metric'], data['task_type'],
+        record['inner_folds'], record['seed'], grid['budgets'], objective='predictive')
+    meta['condition_suffix'] = record['condition']
+    a, b, i, e, n = next(fb.saved_search._order(grid, record['widths'], model))
+    key = ('all', a, b, i, model, e, n)
+    entry = (key, dict(score_mean=0.42, blueprint=engine.Blueprint(list(data['reps']), a, i, b)))
+    votes = [entry]
+    saved = dict(_cache_meta=meta, payload=dict(fold0_done=False, fold0_results=votes))
+    path.write_bytes(pickle.dumps(saved))
+    before = path.read_bytes(), path.stat().st_mtime_ns
+    message = timeout_progress.search_progress(db, record, 'none')
+    assert 'no pruned database yet' in message and 'general pruning scores saved for 1 of ' in message
+    assert before == (path.read_bytes(), path.stat().st_mtime_ns) and not db.exists()
+    with pytest.raises(ValueError, match='pruning inputs'):
+        timeout_progress.search_progress(db, dict(record, labels_hash='9'), 'none')
+    votes.append(entry)
+    path.write_bytes(pickle.dumps(saved))
+    with pytest.raises(ValueError, match='pruning configurations'):
+        timeout_progress.search_progress(db, record, 'none')
+    path.write_bytes(pickle.dumps(dict(saved, unexpected=Path)))
+    with pytest.raises(ValueError, match='Unexpected saved object'):
+        timeout_progress.search_progress(db, record, 'none')
+    path.write_bytes(before[0][:20])
+    with pytest.raises(ValueError, match='Cannot read pruning'):
+        timeout_progress.search_progress(db, record, 'none')
+
+
 def test_timeout_checks_the_matching_scores_and_preserves_the_database(tmp_path):
     from experiments.papers import timeout_progress
 

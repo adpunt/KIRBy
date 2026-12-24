@@ -172,6 +172,9 @@ def test_one_pruned_fold_releases_its_models_then_audits_both_stores(run, monkey
     assert path.parent == folder and db.read_bytes() == before
     report = json.loads(path.read_text())
     assert calls == [report['configurations']] and len(report['full_winners']) == 2
+    from experiments.papers import timeout_progress
+    assert timeout_progress.saved_work(run.root, run.settings(), TASK, CHECK, unit) == (
+        f"{calls[0]}/{calls[0]} comparison scores checked, 0 left")
     assert report['model'] == model and report['fold'] == FOLD and report['budget'] == budget
     assert report['top_budgets'] == sorted(details['general']['budgets'])
     assert report['source']['input_record'] == details
@@ -271,6 +274,9 @@ def test_reduced_comparison_waits_for_all_folds_and_checks_every_budget(run, mon
     output = folder / f'{unit}.json'
     report = run.read_result(output, TASK, step, unit)
     assert report['reduced_search_id'] == record['id']
+    from experiments.papers import timeout_progress
+    assert timeout_progress.saved_work(run.root, run.settings(), TASK, step, unit) == (
+        f"{calls[0]}/{calls[0]} comparison scores checked, 0 left")
     assert len(report['budgets']) == 8
     assert report['loss_against_pruned'] == pytest.approx(-.075)
     assert reduced_check.main(command[3:]) == 0

@@ -532,6 +532,9 @@ def test_fast_with_donors_matches_only_uncapped_full(tmp_path):
         scores(tmp_path, method, value)
     source = pruned_winners.load(tmp_path, settings, 'logd', 0, verify=True)
     db = write_scores(tmp_path, 'logd', 'fast', 0, method='uncapped')
+    from experiments.papers import timeout_progress
+    status = timeout_progress.saved_work(tmp_path, settings, 'logd', 'search_fast', 'search_f0')
+    assert 'recorded scores' in status and 'pruning' not in status
     result = search_report._fast(settings, 'logd', 'search_f0', source)
     first = result['dnn']
     assert first['by_condition']['500'] == {'uncapped': .2}

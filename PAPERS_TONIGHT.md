@@ -82,9 +82,9 @@ On the login node use the [read-only report](tests/slurm_scripts/runbook/PAPERS.
 
 ## What to do first
 
-- [x] **ARC progress chat** · Read saved work after twelve timeouts. The counts are under ARC progress. Factor Xa folds 2 and 3 have pruning files. Their contents still need checking.
+- [x] **ARC progress chat** · Read saved work after twelve timeouts. The counts are under ARC progress. Factor Xa folds 2 and 3 have pruning files. The updated `--only saved-work` check reports early scores separately. Their counts on ARC are still unknown.
 - [ ] **ARC progress chat** · Check which calculations resumed, FLAb progress, hERG IC50 and the two private rebuilds. Report the new queue count here.
-- [ ] **Main ledger chat** · Both previews ran. Read the [augmentation checks](tests/slurm_scripts/runbook/PAPERS.md#augmentation-in-the-main-pruned-search) on the separate hERG Ki check and on the December run. Check the new searches and score reading on ARC. Add both to the December run, then confirm 505 searches across 195 outer folds. Preserve the original scores and attempts.
+- [ ] **Main ledger chat** · The earlier previews covered the two additional pruned searches. A new preview with `--fast-uncapped` includes the fast comparison. Read the [augmentation checks](tests/slurm_scripts/runbook/PAPERS.md#augmentation-in-the-main-pruned-search) on the separate hERG Ki check and on the December run. Check the new searches and score reading on ARC. Add both to the December run, then confirm 505 searches across 195 outer folds. Preserve the original scores and attempts.
 - [ ] **Main ledger chat** · [Check the experiments against the searches they need](#which-searches-do-the-experiments-need). The full and reduced comparisons stay in the plan. ARC verification is separate.
 - [ ] **Main ledger chat** · Check that the existing jobs can still take work after each change. Preview the extra calculations. Compare each job's remaining time and memory with the work available. Use ARC for CPU work and HTC for GPU work. Submit general jobs to the ledger for any uncovered work.
 - [ ] **Main ledger chat** · Check one saved result for each type of experiment on ARC, including recovery after a time limit. Open each verified route as soon as its requirements are met. Confirm that the ledger can read the saved results.
