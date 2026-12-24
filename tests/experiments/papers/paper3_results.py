@@ -568,8 +568,8 @@ def similarity_inputs(directory, task, settings, reduced_id):
 
 
 def check_s01(task, result, *, data=None, splits=None):
-    """Check the training features recorded for every fold. On restart also compare their values."""
-    from experiments.papers import augmentation, plan, training_views
+    """Check the training features, held-out correlations and spread across folds."""
+    from experiments.papers import augmentation, plan, similarity_scores, training_views
 
     if task not in plan.PAPER3_DATASETS:
         return
@@ -583,7 +583,9 @@ def check_s01(task, result, *, data=None, splits=None):
     for i, record in enumerate(records):
         why = f'{task} S01 fold {i}'
         _require(isinstance(record, dict) and record.get('fold') == i
-                 and set(record.get('reps', {})) == names, f'Missing representations for {why}')
+                 and isinstance(record.get('reps'), dict) and set(record['reps']) == names
+                 and all(isinstance(rep, dict) for rep in record['reps'].values()),
+                 f'Missing representations for {why}')
         training_views.check(record, names, why)
         widths = record.get('training_view_widths', {})
         _require(isinstance(widths, dict) and set(widths) == fitted
@@ -593,6 +595,7 @@ def check_s01(task, result, *, data=None, splits=None):
             current = training_views.for_fold(prepared, splits[i][0])
             _require(all(record.get(k) == v for k, v in training_views.fold_details(current).items()),
                      f'Different training features for {why}')
+    similarity_scores.s01_result(task, result, names, splits)
 
 
 def _similarity_records(key, data):

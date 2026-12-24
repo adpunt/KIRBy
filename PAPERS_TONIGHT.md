@@ -71,6 +71,8 @@ The December run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`. Th
 
 #### Which searches do the experiments need?
 
+**Check before combining changes from other chats.** A proposed schedule would make C01, C04 and S01 wait for every full comparison for the prediction task. These experiments do not use the winners. Keep the checks for starting them from the views alone when testing a change to the order of work.
+
 **96 calculations can run without a main search** once their own inputs pass and the experiments are opened. That covers C01, C04, S01 and the independent MoleculeACE check across all planned tasks. The live report counts how many are ready on ARC.
 
 | What can run | What must finish first |
@@ -138,6 +140,8 @@ The December plan lacks these six comparisons from the outline. The two marked t
 | Tentative · trastuzumab–HER2 | Confirm the zero-shot comparison. The existing script also runs other comparisons. |
 
 ### Paper 3 similarity and noise
+
+S01 now checks the held-out Spearman correlation for each representation, distance and fold. It compares the mean and spread with the fold scores. Four local checks passed. [The first ARC check](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc) still needs to run.
 
 Local examples for S02, S05, S08 and S10 now fit the features on the training samples and use the same features for prediction. S08 and S10 reject missing fits before completion or reuse. An undefined Spearman correlation due to constant predictions is recorded separately. Check the saved scores on ARC. S02 checks the winning single representation against the training scores. S05 checks the fixed and selected scores. S09 verifies the three input comparisons before it reports them. S05 now includes Tanimoto and Dice for binary features, plus Soergel for counts. No new search is needed.
 

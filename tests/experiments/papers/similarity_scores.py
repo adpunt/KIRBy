@@ -103,6 +103,58 @@ def _selection(task, record, selection, models):
     return why
 
 
+def s01_rep(name, record, axes, n_pairs, width=None):
+    """Check each distance before saving or reusing a representation in S01."""
+    with _at(f'S01 {name}'):
+        _errors(record)
+        _require(type(record['dim']) is int and record['dim'] > 0
+                 and (width is None or record['dim'] == width), 'Different feature count')
+        scores = record['by_distance']
+        _require(set(scores) == set(axes['metrics']), 'Different distances')
+        for metric, score in scores.items():
+            _errors(score)
+            _require(score['distance'] == metric, 'Mislabeled distance')
+            missing = score['sac_n_pairs_undefined_distance']
+            _require(type(missing) is int and 0 <= missing <= n_pairs, 'Invalid pair count')
+            reason = score.get('sac_undefined')
+            value = score['sac_rho']
+            if value is None:
+                reasons = ('one pair',) if n_pairs == 1 else ('constant distances', 'constant label differences')
+                _require(reason in reasons, f'Missing {metric} correlation')
+            else:
+                _score(value, 'Spearman')
+                _require(reason is None and n_pairs > 1 and missing < n_pairs and -1 <= value <= 1,
+                         f'Invalid {metric} correlation')
+
+
+def s01_result(task, result, names, splits=None):
+    from experiments.similarity import s01_similarity_baseline as s01
+    from experiments.similarity.similarity_helpers import knn_axes
+
+    with _at(f'{task} S01'):
+        _require(result['metric_name'] == 'spearman' and result['lower_is_better'] is False,
+                 'Different correlation metric')
+        records = result['folds']
+        size = records[0]['n_train'] + records[0]['n_val']
+        axes = knn_axes(None, size)
+        _require(result['knn_axes']['metrics'] == axes['metrics'], 'Different S01 distances')
+        for i, fold in enumerate(records):
+            _errors(fold)
+            nt, nv = fold['n_train'], fold['n_val']
+            _require(type(nt) is int and type(nv) is int and nt > 0 and nv >= 2 and nt + nv == size
+                     and (splits is None or (nt, nv) == tuple(map(len, splits[i]))),
+                     f'Different sample counts in fold {i}')
+            sample = fold['sac_sampling']
+            count = sample['n_pairs']
+            _require(type(count) is int and 0 < count <= sample['n_pairs_available'] == nv * (nv - 1) // 2,
+                     f'Invalid pair counts in fold {i}')
+            for name, rep in fold['reps'].items():
+                s01_rep(name, rep, axes, count)
+        summary = s01._summarise(records, names, axes, paper3=True)
+        _require(json.dumps(summary, sort_keys=True) == json.dumps(result['by_rep'], sort_keys=True),
+                 'S01 summary differs from the fold scores')
+
+
 def _correlations(rows, axes, weightings):
     expected = set(product(axes['metrics'], ['unweighted', *weightings]))
     _require(len(rows) == len(expected) and {(r['distance'], r['weighting']) for r in rows} == expected,

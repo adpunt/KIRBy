@@ -94,6 +94,61 @@ def test_s01_fits_features_on_training_samples_and_checks_restart(tmp_path, monk
     monkeypatch.setattr(s01, '_score_rep_fold', track)
     assert run()['folds'][0]['training_views'] != result['folds'][0]['training_views']
     assert scored == ['graph_kernel'] * 5
+    from experiments._checkpoint import Checkpoint
+    path = tmp_path / 's01_similarity_baseline' / f'{task}.json'
+    current = json.loads(path.read_text())
+    with monkeypatch.context() as env:
+        env.delenv('KIRBY_PAPER3')
+        paper3_results.validate_result('.', task, 's01', current, {'n_outer_folds': 5})
+    current['by_rep']['a']['cosine']['sac_rho_mean'] = -2
+    with pytest.raises(ValueError, match='S01 summary'):
+        paper3_results.validate_result('.', task, 's01', current, {'n_outer_folds': 5})
+    del current['folds'][0]['reps']['a']['by_distance']['cosine']
+    with pytest.raises(ValueError, match='Different distances'):
+        paper3_results.validate_result('.', task, 's01', current, {'n_outer_folds': 5})
+    path.write_text(json.dumps(current))
+    get = Checkpoint.get
+
+    def incomplete(self, **key):
+        saved = get(self, **key)
+        if key['fold'] == 0 and key['rep'] == 'a':
+            del saved['by_distance']['cosine']['sac_rho']
+        return saved
+
+    scored.clear()
+    with monkeypatch.context() as patch:
+        patch.setattr(Checkpoint, 'get', incomplete)
+        assert 'error' not in run()
+    assert scored == ['a']
+    repaired = json.loads(path.read_text())
+    paper3_results.validate_result('.', task, 's01', repaired, {'n_outer_folds': 5})
+    assert run() == {'resumed': True}
     del result['folds'][0]['training_views']
     with pytest.raises(ValueError, match='training views'):
         paper3_results.validate_result('.', task, 's01', result, {'n_outer_folds': 5})
+
+
+def test_s01_undefined_correlation_has_a_reason(monkeypatch):
+    import numpy as np
+    import pytest
+    from experiments.papers import similarity_scores
+    from experiments.similarity import s01_similarity_baseline as s01
+
+    monkeypatch.setenv('KIRBY_PAPER3', '1')
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', 'synthetic')
+    axes = {'metrics': ['manhattan']}
+    tr, va = np.arange(3), np.arange(3, 6)
+    pairs = np.triu_indices(3, k=1)
+    ranks = s01.permuted_delta_ranks(va, *pairs, is_clf=False)
+    saved = s01._score_rep_fold('a', np.ones((6, 2)), tr, va, tr, va, axes,
+                                pairs=pairs, perm_ranks=ranks, viol_ref=None, is_classification=False)
+    score = saved['by_distance']['manhattan']
+    assert score['sac_rho'] is None and score['sac_undefined'] == 'constant distances'
+    similarity_scores.s01_rep('a', saved, axes, 3)
+    del score['sac_undefined']
+    with pytest.raises(ValueError, match='Missing manhattan correlation'):
+        similarity_scores.s01_rep('a', saved, axes, 3)
+    for value in (float('nan'), float('inf'), True, 1.1):
+        score['sac_rho'] = value
+        with pytest.raises(ValueError, match='Invalid'):
+            similarity_scores.s01_rep('a', saved, axes, 3)

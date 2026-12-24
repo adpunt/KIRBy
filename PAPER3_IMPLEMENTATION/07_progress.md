@@ -18,6 +18,8 @@ General ARC jobs now try other eligible work before retrying a calculation whose
 
 MoleculeACE now waits for the 30 private source files. The production comparison uses the files from the separate five-fold check. It reads no scores from that check and needs no download. On synthetic data, changed files stopped reuse. A missing file held only this comparison. Production still needs ARC verification.
 
+S01 now requires the Spearman correlation or an explanation for every representation, distance and fold. The ledger reconstructs the mean and spread from the saved scores. Four local checks passed, including repair of a single incomplete comparison. The first production scores still need checking on ARC.
+
 The independent S01 and MoleculeACE checks can start before the main searches finish. The [ARC command](../tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc) checks both and keeps their output separate. The local checks of capped and uncapped scoring passed. ARC checks are outstanding. The waiting job estimate and slow warning now use completed folds of the same method.
 
 ## 24 December 2026 · Papers ledger checks

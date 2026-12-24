@@ -143,7 +143,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     results['representations'] = rep_audit
     registered = paper3 and bool(os.getenv('KIRBY_PAPERS_RUN'))
     if registered:
-        from experiments.papers import training_views
+        from experiments.papers import similarity_scores, training_views
         reps = training_views.prepare(data, reps)
 
     # The kNN record (KNN_SEARCH_SPACE_RECORD.md axes 2, 4, 5, 6): which
@@ -230,12 +230,21 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             if rep_name in fold_rec.get('training_views', {}):
                 key.update(fold_rec['training_views'][rep_name])
             if _ck.done(**key):
-                fold_rec['reps'][rep_name] = _ck.get(**key)
-                continue
+                saved = _ck.get(**key)
+                try:
+                    if registered:
+                        similarity_scores.s01_rep(rep_name, saved, axes, len(pairs[0]), X.shape[1])
+                except ValueError as exc:
+                    print(f"    Repeating {rep_name} in fold {fold_i}. {exc}")
+                else:
+                    fold_rec['reps'][rep_name] = saved
+                    continue
             rec = _score_rep_fold(
                 rep_name, np.asarray(X), tr, va, y_tr, y_va, axes,
                 pairs=pairs, perm_ranks=perm_ranks, viol_ref=viol_ref,
                 is_classification=is_classification)
+            if registered:
+                similarity_scores.s01_rep(rep_name, rec, axes, len(pairs[0]), X.shape[1])
             _ck.put(rec, **key)
             fold_rec['reps'][rep_name] = rec
         print(f"    fold {fold_i + 1} done in {time.time() - _t_fold:.1f}s")
@@ -521,6 +530,16 @@ def _score_rep_fold(rep_name, X, tr, va, y_tr, y_va, axes, *, pairs,
                                             if len(perm_rhos) else float('nan'),
         }
         if os.getenv('KIRBY_PAPER3') == '1':
+            if os.getenv('KIRBY_PAPERS_RUN') and not np.isfinite(sac_rho):
+                if len(pair_dists) < 2:
+                    reason = 'one pair'
+                elif np.all(delta == delta[0]):
+                    reason = 'constant label differences'
+                elif np.all(pair_dists == pair_dists[0]):
+                    reason = 'constant distances'
+                else:
+                    raise ValueError(f'Invalid Spearman correlation for {rep_name} {metric}')
+                rec['by_distance'][metric].update(sac_rho=None, sac_undefined=reason)
             continue
         idx, dist, sali = _neighbours_and_sali(
             X_va, X_tr, y_va, y_tr, metric, axes['k_max'], is_classification)
@@ -555,10 +574,12 @@ def _score_rep_fold(rep_name, X, tr, va, y_tr, y_va, axes, *, pairs,
     return rec
 
 
-def _summarise(fold_records, reps, axes):
+def _summarise(fold_records, reps, axes, *, paper3=None):
     """Per representation and distance: each fold's scores, their mean, and
     their spread over folds (standard deviation; 'one fold, no spread' with
     a single fold). No test across folds."""
+    if paper3 is None:
+        paper3 = os.getenv('KIRBY_PAPER3') == '1'
     out = {}
     for rep_name in reps:
         by_metric = {}
@@ -601,7 +622,9 @@ def _summarise(fold_records, reps, axes):
                 widths = [fr.get('training_view_widths', {}).get(rep_name) for fr in fold_records]
                 by_metric[metric].update(dim=widths[0] if len(set(widths)) == 1 else None,
                                          per_fold_n_features=widths)
-            if os.getenv('KIRBY_PAPER3') == '1':
+            if paper3:
+                if not any(v is not None and np.isfinite(v) for v in sac):
+                    by_metric[metric]['sac_rho_fold_sd'] = 'no defined folds'
                 continue
             by_metric[metric].update({
                 'violation_rate_per_fold': viol,
