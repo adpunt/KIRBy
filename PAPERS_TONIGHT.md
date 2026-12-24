@@ -4,6 +4,8 @@
 
 ## Where to resume
 
+**24 December, 22:20 UK time.** ARC at `b0ea8b23` recorded its first three completed main folds. Their scores still need verification. Ginkgo AC-SINS folds 0, 1 and 2 stopped at ten features with the Gaussian process, DeepLIFT and the DNN internal evaluator. Fold 3 stopped because neither representation could be scored. Fold 4 was running. Check the predictions and labels on the training splits and the specific error before any retry. Do not replace an undefined correlation with zero. LogD reached two more time limits. [Latest job report](#arc-progress).
+
 **24 December, 22:13 UK time.** ARC loaded the separate copy at `f51810ef` on `arc-login02`. No fit started there. Production jobs and settings are unchanged by that command. The next check needs an [interactive ARC CPU](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc). There is no reason to repeat the original pruned hERG Ki search.
 
 The check uses the same 1,129 training molecules and keeps 283 out of selection. It tries the capped and uncapped versions of one DNN and one SVM hybrid. For each it records validation scores for the different amounts of augmentation, the inner RMSE and the final feature count. If none improves on the original features, zero added features is a valid result. An absent or invalid score cannot establish that.
@@ -184,6 +186,26 @@ With full winners enabled, each model gets its own budget on each of the task’
 [Check augmentation and the first four experiments on ARC](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc). The first command checks whether the hERG Ki DNN and SVM add augmentation features, then reads the four saved scores and rebuilds the hybrids. Use the separate checks for S01, C04, C01 and MoleculeACE. Each can proceed independently of augmentation. It leaves the December run alone. The local check used synthetic data. The first ARC augmentation attempt exceeded its time limit. See the saved work below.
 
 ### ARC progress
+
+24 December, 22:20 · The ARC progress chat reported 31 of 39 builds and 37 of 55 pretraining comparisons complete. Three of 195 original pruned searches recorded complete. Slurm listed 15 active jobs and 150 waiting for 142 eligible calculations before counting retries. Current coverage including retries needs a fresh report. No new job was submitted here.
+
+| Calculation | What ARC reported | Next check |
+|---|---|---|
+| Ginkgo AC-SINS original search | No finite Gaussian process score for folds 0 and 2 with `performance_weighted` or fold 1 with `softmax_T1`. All three used ten features, DeepLIFT and the DNN internal evaluator during adaptive pruning. | Identify the inner fold and representation count. Check whether labels, predictions or the fit prevented Spearman correlation. |
+| Ginkgo AC-SINS fold 3 | Both representations lacked a score for `performance_weighted`. Fold 4 running in 14323506. | Check whether the same cause applies. A grouping problem has not been established. |
+| LogD | Main fold 0 in 14323496 timed out at 21:18:21. Pretraining comparison fold 3 in 14323498 timed out at 21:37:28. 14 timeouts in total. | Check saved predictions and pruning progress before counting unfinished work. |
+
+**Ginkgo AC-SINS.** The local file contained 242 samples in the saved local order. The 20 inner validation folds had 24 to 34 distinct labels each. The internal evaluator also had 32 to 34 distinct validation labels. Check ARC before concluding why Spearman was undefined. The old log blamed the groups without checking predictions.
+
+Use [check_ginkgo.py](tests/experiments/papers/check_ginkgo.py) on an interactive ARC CPU in the separate copy of the code with setup complete. The command reads failed original folds only. Each fold needs the original training samples, views, groups, labels, feature importance and allocation scores. The old log omitted representation count, so each matching count is checked. Record which folds gave constant predictions and which views lacked a score. An error during these checks cannot complete an experiment or change the retry count.
+
+```bash
+python3 -Bu tests/experiments/papers/check_ginkgo.py --run /data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
+```
+
+Seven synthetic checks passed in 3.45 seconds with nine warnings. A further check in 2.97 seconds verified the separate view and search directories, refusal after a changed label and use of training samples only. No GP setting, scoring rule or grouping changed.
+
+The progress chat reported hERG Ki main fold 0 active. Four D2 folds advanced. Factor Xa main fold 1 and hERG IC50 pretraining comparisons on folds 2 and 4 risk reaching the time limit. No builds were active for QM9, hERG blocking or FLAb. The 150 waiting ARC jobs cannot be counted as eight spare jobs until retries are included.
 
 24 December, 20:54 · ARC checked all twelve timeouts in `logs/timeout_progress_zd66cyfn/check.log`. No job or attempt changed. The hERG Ki augmentation check in `logs/check_augmentation_s0hc_orv/check.log` reached its 600-second limit. Its last reported configuration took 91.1 seconds, including 84.6 building the hybrid. Check the separate fit files before repeating anything.
 

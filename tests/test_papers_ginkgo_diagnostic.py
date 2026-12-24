@@ -1,0 +1,116 @@
+"""The failure report must keep undefined scores separate from valid ones."""
+from importlib import import_module
+
+import numpy as np
+import pytest
+
+from experiments.papers import check_ginkgo as check
+
+engine = import_module('kirby.find_best_hybrid')
+
+
+def test_use_logged_error_and_every_possible_representation_count():
+    from experiments.papers import search_inputs
+    grid = search_inputs.expected_grid(check.TASK, 'full')[0]
+    text = ('  !! fold-0 eval FAILED [gp/softmax_T1/deeplift/b=10/ev=dnn]: '
+            'ValueError: No finite score for gp/softmax_T1/deeplift/b=10/ev=dnn')
+    model, choice, counts = check.failed_settings(text, grid, list('abcdef'))
+    assert (model, choice) == ('gp', ('softmax_T1', 10, 'deeplift', 'dnn'))
+    assert counts == list(grid['rep_counts'])
+    with pytest.raises(ValueError, match='differs'):
+        check.failed_settings(text.replace('b=10', 'b=9'), grid, list('abcdef'))
+    with pytest.raises(ValueError, match='No recorded'):
+        check.failed_settings('only a log line about successful fits', grid, list('abcdef'))
+
+
+def test_only_saved_validation_scores_are_replayed(tmp_path, capsys, monkeypatch):
+    from kirby.hybrid import internal_holdout_split
+
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
+    rng = np.random.default_rng(42)
+    groups = np.repeat(np.arange(4), 12)
+    labels = rng.normal(size=len(groups))
+    views = {k: rng.normal(size=(len(groups), 6)) for k in ('one', 'two')}
+    namespace = 'ginkgo_acsins__ocv5f0s42'
+    splitter, _ = engine._make_cv_splitter(groups, 5, 42, task_type='regression')
+    for i, (tr, va) in enumerate(splitter.split(labels, labels, groups)):
+        inputs = {k: v[tr] for k, v in views.items()}
+        split = internal_holdout_split(len(tr), labels[tr], groups[tr])
+        for kind, field, name, digest, payload in (
+                ('alloc', 'evaluator', 'dnn', engine._fold_input_hash(inputs, labels[tr], *split),
+                 {'metric_scores': {'spearman': {'one': 0.4, 'two': 0.3}}}),
+                ('importance', 'method', 'deeplift', engine._fold_input_hash(inputs, labels[tr]),
+                 {k: np.arange(6.) for k in inputs})):
+            with engine._cache_root_override(tmp_path):
+                path = engine._fold_score_cache_path(namespace, kind, i, name, digest)
+            meta = dict(kind='fold_' + kind, fold_idx=i, input_hash=digest)
+            meta[field] = name
+            assert engine._save_cache_with_meta(path, meta, payload)
+    before = {p: p.read_bytes() for p in tmp_path.rglob('*') if p.is_file()}
+    request = dict(pruning='calibrated', seed=42, metric='spearman', inner_folds=4)
+    logged = ('gp', ('performance_weighted', 10, 'deeplift', 'dnn'), [None])
+    with monkeypatch.context() as patch:
+        patch.setattr(engine, '_predict_for_metric', lambda m, x, fn: np.full(len(x), 1.))
+        check.replay(tmp_path, namespace, views, labels, groups, request, logged)
+    report = capsys.readouterr().out
+    assert 'inner fold 0' in report and '12 distinct finite labels' in report, report
+    assert '1 distinct finite predictions' in report and 'fitted kernel' in report
+    assert {p: p.read_bytes() for p in tmp_path.rglob('*') if p.is_file()} == before
+    with pytest.raises(ValueError, match='Check .*alloc'):
+        check.replay(tmp_path, namespace, views, labels[::-1], groups, request, logged)
+
+
+def test_absent_allocation_scores_do_not_blame_groups(monkeypatch):
+    from kirby.hybrid import _require_scored_reps
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', 'test')
+    with pytest.raises(ValueError, match='12 distinct labels') as exc:
+        _require_scored_reps({'a': np.nan, 'b': np.nan}, 'predictive',
+                             'allocate_performance_weighted', np.arange(12.))
+    assert 'GET BETTER GROUPS' not in str(exc.value)
+
+
+def test_diagnosis_matches_saved_fold_and_leaves_pending_folds_alone(tmp_path, monkeypatch):
+    import json
+    import os
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from experiments.noise import noise_helpers
+    from experiments.papers import ledger, search_inputs
+
+    task = check.TASK
+    root = tmp_path.resolve()
+    base = root / 'cache'
+    cache = root / 'cache_pruned'
+    settings = ledger.default_settings(base, None)
+    settings['open']['search_pruned'] = True
+    settings['experiments_search'] = 'pruned'
+    units = {f'search_f{i}': {'status': 'failed' if i == 1 else 'running'} for i in range(5)}
+    current = SimpleNamespace(load=lambda: None, settings=lambda: settings,
+                              state={'root': str(root), 'kind': 'papers'}, row=lambda t: {},
+                              stage_of=lambda *_: {'units': units})
+    monkeypatch.setattr(check.audit, 'Snapshot', lambda _: current)
+    names = noise_helpers.DATASET_REPS[task]['general']
+    labels = np.arange(80.)
+    groups = np.repeat(np.arange(5), 16)
+    data = dict(reps={k: labels.reshape(-1, 1) for k in names}, labels=labels,
+                task_type='regression', groups=groups)
+    monkeypatch.setattr(noise_helpers, 'load_noise_data', lambda _: (data, names))
+    seen = []
+    monkeypatch.setattr(check.representation_cache, 'check_complete', lambda *args: seen.append(args))
+    (root / 'logs').mkdir()
+    (root / 'logs' / f'{task}__search_pruned__search_f1.log').write_text(
+        '!! fold-0 eval FAILED [gp/softmax_T1/deeplift/b=10/ev=dnn]: ValueError')
+    tr, te = engine.nested_cv_outer_folds(data['reps'], labels, groups, 5, 42, 'regression')[1]
+    with patch.dict(os.environ, ledger.settings_env(settings, 'pruned'), KIRBY_PAPERS_RUN=str(root)):
+        actual = search_inputs.record(task, data, tr, te, fold=1, n=5, seed=42, suffix=None)
+        _, path = search_inputs._paths(settings, task, 'pruned', 1)
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(actual))
+        monkeypatch.setattr(check, 'replay', lambda *args: seen.append(args))
+        assert check.check(root) == 0
+        assert len(seen) == 2 and seen[0] == (base, task, cache)
+        assert seen[1][:2] == (cache, 'ginkgo_acsins__ocv5f1s42')
+        np.testing.assert_array_equal(seen[1][3], labels[tr])
+        labels[0] += 1
+        assert check.check(root) == 1
+        assert len(seen) == 3

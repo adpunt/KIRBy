@@ -1,0 +1,182 @@
+"""Diagnose the failed Ginkgo AC-SINS pruning fits on ARC without retrying a ledger calculation."""
+import argparse
+import os
+from pathlib import Path
+import re
+import sys
+from unittest.mock import patch
+
+import numpy as np
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from experiments.papers import (audit, full_check, ledger, representation_cache,
+                                saved_search, search_inputs, training_views)
+
+TASK = 'ginkgo_acsins'
+FAILED = re.compile(r'fold-0 eval FAILED \[([\w.-]+)/([\w.-]+)/([\w.-]+)/b=(\d+)/ev=([\w.-]+)\]')
+
+
+def failed_settings(log, grid, names):
+    """The older log omits representation count. Check every matching count in order."""
+    matches = FAILED.findall(log)
+    if not matches:
+        raise ValueError('No recorded pruning error in the search log')
+    model, allocation, importance, budget, evaluator = matches[-1]
+    choice = (allocation, int(budget), importance, evaluator)
+    if model not in grid['models']:
+        raise ValueError(f'Unexpected model {model}')
+    counts = [cfg[-1] for cfg in saved_search._order(grid, names, model) if cfg[:-1] == choice]
+    if not counts:
+        raise ValueError('The logged configuration differs from the saved search')
+    return model, choice, counts
+
+
+def _scores(cache, namespace, reps, y, groups, tr, i, evaluator, importance):
+    """Use the same saved importance and allocation scores, including undefined values."""
+    from kirby.find_best_hybrid import (_cache_root_override, _fold_input_hash,
+                                        _fold_score_cache_path, _load_cache_with_meta,
+                                        _training_split)
+    from kirby.hybrid import internal_holdout_split
+
+    train = {key: _training_split(x, tr)[0] for key, x in reps.items()}
+    it, iv = internal_holdout_split(len(tr), y[tr], groups[tr], dataset_name=namespace)
+
+    def load(kind, name, *split):
+        digest = _fold_input_hash(train, y[tr], *split)
+        with _cache_root_override(cache):
+            path = _fold_score_cache_path(namespace, kind, i, name, digest)
+        full_check._plain(cache, path)
+        field = 'method' if kind == 'importance' else 'evaluator'
+        meta = {'kind': 'fold_' + kind, field: name, 'fold_idx': i, 'input_hash': digest}
+        if not path.is_file() or path.stat().st_nlink != 1:
+            raise ValueError(f'Check {path}')
+        before = audit._stamp(path)
+        values = _load_cache_with_meta(path, meta)
+        if not isinstance(values, dict) or before != audit._stamp(path):
+            raise ValueError(f'Missing, changed or mismatched scores at {path}')
+        return values
+
+    scores = load('alloc', evaluator, it, iv)['metric_scores']['spearman']
+    imp = load('importance', importance)
+    if (set(scores) != set(reps) or set(imp) != set(reps)
+            or any(np.shape(imp[k]) != (x.shape[-1],) or not np.isfinite(imp[k]).all()
+                   for k, x in train.items())):
+        raise ValueError('Check saved view names and importance scores')
+    missing = [k for k, v in scores.items() if not np.isfinite(v)]
+    print(f'  {evaluator} | {len(np.unique(y[tr[iv]]))} distinct validation labels | '
+          f'{len(missing)} of {len(scores)} views without Spearman'
+          + (f' | {", ".join(missing)}' if missing else ''), flush=True)
+    return imp, scores
+
+
+def replay(cache, namespace, reps, labels, groups, saved, logged):
+    """Only the outer training samples reach the original fit function."""
+    from experiments._shared import resolve_pruning_mode
+    from kirby.find_best_hybrid import (BUILTIN_METRICS, DEFAULT_N_FOLDS,
+                                        _evaluate_hybrid_config, _make_cv_splitter,
+                                        _normalize_pruning_schedule, get_model)
+    model, (alloc, budget, imp, ev), counts = logged
+    schedule, _, _ = resolve_pruning_mode(saved['pruning'])
+    schedule = _normalize_pruning_schedule(None, schedule)
+    splitter, grouped = _make_cv_splitter(groups, DEFAULT_N_FOLDS, saved['seed'],
+                                         task_type='regression', shrink_to_fit=True)
+    splits = list(splitter.split(np.empty((len(groups), 0)), labels, groups))
+    if not grouped or len(splits) != saved['inner_folds'] or saved['metric'] != 'spearman':
+        raise ValueError('Check inner folds and metric')
+    metric, lower = BUILTIN_METRICS['spearman']
+    findings = 0
+    for i, (tr, va) in enumerate(splits[:schedule.get('vote_folds', 1)]):
+        print(f'  Inner fold {i} | {len(tr)} training samples | {len(va)} validation samples | '
+              f'{np.unique(labels[va]).size} distinct validation labels', flush=True)
+        ranks, scores = _scores(cache, namespace, reps, labels, groups, tr, i, ev, imp)
+        for count in counts:
+            try:
+                result = _evaluate_hybrid_config(
+                    reps, labels, alloc, budget, imp, get_model(model, 'regression'), model,
+                    internal_evaluator=ev, groups=groups, n_folds=DEFAULT_N_FOLDS,
+                    metric_fn=metric, metric_name='spearman', lower_is_better=lower,
+                    seed=saved['seed'], augmentation_strategy='none', precomputed_folds=splits,
+                    importance_cache={(i, imp): ranks}, alloc_cache={(i, ev, 'spearman'): scores},
+                    fold_indices=[i], rep_count=count, task_type='regression', dataset_name=namespace,
+                    require_complete_search=True, use_hybrid_eval_cache=False)
+                print(f'  Representation count {count or "all"} | Spearman {result["score_mean"]:.8g}')
+            except ValueError as exc:
+                print(f'  Check | {exc}', flush=True)
+                findings += 1
+    if not findings:
+        print('  The error did not recur on these saved inputs. Keep the failed record for review.')
+
+
+def check(root):
+    import requests
+    from experiments import _shared
+    from experiments.noise.noise_helpers import load_noise_data
+    from kirby.find_best_hybrid import nested_cv_outer_folds
+
+    current = audit.Snapshot(root)
+    current.load()
+    settings = current.settings()
+    views = root / 'cache'
+    if (current.state.get('kind') != 'papers' or current.state['root'] != str(root)
+            or Path(settings['cache_dir']) != views or views.is_symlink()
+            or settings.get('n_outer_folds') != 5 or settings.get('worker_smoke')):
+        raise ValueError('Use the Papers production run with its private cache')
+    units = current.stage_of(current.row(TASK), 'search_pruned')['units']
+    failed = [f for f in range(5) if units[f'search_f{f}']['status'] == 'failed']
+    if not failed:
+        print('No failed original Ginkgo AC-SINS folds to inspect.')
+        return 0
+    env = ledger.settings_env(settings, 'pruned')
+    env.update(KIRBY_PAPERS_RUN=str(root), KIRBY_STANDARD_PRUNED='1',
+               KIRBY_TUNE='0', KIRBY_PAPERS_BUILD_ENTROPY='0')
+    cache = Path(env['KIRBY_CACHE_DIR'])
+    if cache != root / 'cache_pruned' or cache.is_symlink():
+        raise ValueError('Check the original search directory')
+    for key in ('KIRBY_SEARCH_BUDGETS', 'KIRBY_SEARCH_REPS_EXCLUDE', 'KIRBY_REDUCED_SEARCH'):
+        os.environ.pop(key, None)
+    os.environ.update(env)
+    representation_cache.check_complete(views, TASK, cache)
+    with patch.object(requests.Session, 'request', side_effect=ValueError('No downloads')), \
+            patch.object(_shared, '_publish_papers_view', side_effect=ValueError('No builds')):
+        data, _ = load_noise_data(TASK)
+    y, groups = np.asarray(data['labels']), np.asarray(data['groups'])
+    splits = nested_cv_outer_folds(data['reps'], y, groups, 5, 42, 'regression')
+    issues = 0
+    for fold in failed:
+        try:
+            db, _ = search_inputs._paths(settings, TASK, 'pruned', fold)
+            saved, _ = search_inputs._saved(settings, TASK, 'pruned', fold)
+            tr, held = splits[fold]
+            sample = dict(data, reps=dict(data['reps']))
+            actual = search_inputs.record(TASK, sample, tr, held, fold=fold, n=5, seed=42, suffix=None)
+            if saved != actual or set(groups[tr]) & set(groups[held]):
+                raise ValueError('Check the training samples, groups, labels, views and settings')
+            log = root / 'logs' / f'{TASK}__search_pruned__search_f{fold}.log'
+            full_check._plain(root, log)
+            with log.open('rb') as stream:
+                stream.seek(max(0, log.stat().st_size - 65536))
+                logged = failed_settings(stream.read().decode(errors='replace'),
+                                         saved['general'], saved['view_order'])
+            print(f'Outer fold {fold} | checked {len(tr)} training samples | '
+                  f'{logged[0]} {logged[1]}', flush=True)
+            replay(cache, db.stem, training_views.training_subset(sample['reps'], tr),
+                   y[tr], groups[tr], saved, logged)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f'Cannot check outer fold {fold} | {exc}', flush=True)
+            issues += 1
+    print('Diagnostic fits only. No changes to ledger attempts, saved scores or settings.')
+    return int(issues != 0)
+
+
+if __name__ == '__main__':
+    from slurm_scripts.papers_early_checks import session
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--run', type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        session(args.run)
+        raise SystemExit(check(args.run.resolve()))
+    except (OSError, ValueError, KeyError) as error:
+        parser.error(str(error))

@@ -1337,6 +1337,11 @@ def _require_scored_reps(baseline_scores, objective, where,
     # split that was never the problem -- tcga_brca_pam50 (4 classes) and
     # tz_her2_multiclass (3) both land here every time.
     _components, _ = normalise_objective(objective)
+    if OBJECTIVE_PREDICTIVE in _components and os.environ.get('KIRBY_PAPERS_RUN'):
+        labels = (f'{len(np.unique(val_labels))} distinct labels among '
+                  f'{len(val_labels)} validation samples. ' if val_labels is not None else '')
+        raise ValueError(head + labels + 'Check predictions and scores for '
+                         + ', '.join(sorted(baseline_scores)) + '.')
     if is_clf and val_labels is not None and OBJECTIVE_SIMILARITY in _components:
         n_classes = int(len(np.unique(np.asarray(val_labels).ravel())))
         if n_classes > 2:

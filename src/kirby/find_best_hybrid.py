@@ -6046,6 +6046,25 @@ def _reraise_if_environment(exc, where):
         ) from exc
 
 
+def _prediction_failure(model, X, labels, predictions):
+    """Describe an undefined score without printing any labels or predictions."""
+    def counts(values, name):
+        values = np.asarray(values).ravel()
+        finite = values[np.isfinite(values)]
+        return (f'{np.unique(finite).size} distinct finite {name} '
+                f'({len(finite)} of {len(values)} finite)')
+
+    detail = [counts(labels, 'labels'), counts(predictions, 'predictions')]
+    if isinstance(model, _SkGPR) and hasattr(model, 'kernel_'):
+        detail.append(f'fitted kernel {model.kernel_}')
+        # A very small difference can disappear when adding the training mean.
+        # Count differences before that addition. Never score these values here.
+        kernel = model.kernel_(X, model.X_train_)
+        detail.append(f'{np.count_nonzero(kernel)} of {kernel.size} nonzero kernel values')
+        detail.append(counts(kernel @ model.alpha_, 'predictions before restoring the training scale'))
+    return ', '.join(detail)
+
+
 def _evaluate_hybrid_config(
     base_reps: Dict[str, np.ndarray],
     labels: np.ndarray,
@@ -6124,6 +6143,7 @@ def _evaluate_hybrid_config(
     # The per-fold scaling and missing-value fill of a grid view. See
     # grid_preprocessing_factory; None is every vector caller.
     prep_factory=None,
+    require_complete_search: bool = False,
 ) -> dict:
     """Evaluate a single hybrid configuration. Returns result dict.
 
@@ -6611,6 +6631,11 @@ def _evaluate_hybrid_config(
                 if aug_val_features is not None:
                     X_val = np.concatenate([X_val, aug_val_features], axis=-1)
         except Exception as _fold_err:
+            if require_complete_search:
+                raise ValueError(
+                    f'{dataset_name} inner fold {fold_idx} failed to build a hybrid '
+                    f'with representation count {rep_count or "all"}, '
+                    f'internal evaluator {internal_evaluator}. {_fold_err}') from _fold_err
             import traceback
             traceback.print_exc()
             # Recorded, not just printed: a configuration that lost a fold is
@@ -6707,6 +6732,12 @@ def _evaluate_hybrid_config(
         _step_seconds['predict'] += time.time() - _t_step
         with _period_rows(_periods, val_idx):
             score = metric_fn(y_val, y_pred)
+        if require_complete_search and not _blend_with_model and not np.isfinite(score):
+            raise ValueError(
+                f'No finite score for {model_name}/{allocation_method}/{importance_method}/'
+                f'b={budget}/ev={internal_evaluator} | {dataset_name} inner fold {fold_idx} | '
+                f'representation count {rep_count or "all"} | {metric_name} | '
+                f'{_prediction_failure(m, X_val_s, y_val, y_pred)}')
         fold_scores.append(score)
         fold_n_features.append(X_train.shape[-1])
         # Full classic metric set for this fold, plus the designated
@@ -8729,7 +8760,7 @@ def _run_search(
             base_reps=rep_set, allocation_method=alloc, budget=bgt,
             importance_method=imp, model=model, model_name=model_name,
             internal_evaluator=eval_name, fold_indices=fold_indices,
-            rep_count=n_rep, **_common_kwargs,
+            rep_count=n_rep, require_complete_search=require_complete_search, **_common_kwargs,
         )
         if require_complete_search and (result.get('score_mean') is None
                                         or not np.isfinite(result['score_mean'])):
