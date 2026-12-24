@@ -1,6 +1,5 @@
 """Inspect saved pruning scores after a time limit without running the search."""
 import io
-import math
 import pickle
 import pickletools
 
@@ -61,11 +60,18 @@ def _count(path, db, inputs, tier, objective, method, grid):
     entries = record['payload'].get('fold0_results')
     if not isinstance(entries, list):
         raise ValueError(f'Check pruning scores at {path}')
+    from kirby.find_best_hybrid import _valid_pruning_score
+    vote = meta.get('pruning_vote_folds')
+    if vote is not None and (type(vote) is not int or vote < 1):
+        raise ValueError(f'Invalid number of pruning folds at {path}')
     seen = set()
     for key, result in entries:
-        score = result.get('score_mean') if isinstance(result, dict) else None
-        if (key not in allowed or key in seen or type(score) not in (float, int)
-                or not math.isfinite(score)):
+        scores = result.get('fold_scores') if isinstance(result, dict) else None
+        # Older input records can omit the schedule. Report only what is
+        # present. The search checks its own schedule before reusing scores.
+        n = min(vote, inputs['inner_folds']) if vote else (
+            len(scores) if isinstance(scores, list) else 0)
+        if (key not in allowed or key in seen or not _valid_pruning_score(result, n)):
             raise ValueError(f'Check pruning configurations and scores at {path}')
         seen.add(key)
     return len(seen), len(allowed)

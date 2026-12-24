@@ -74,6 +74,13 @@ def test_actual_search_and_rebuild_agree_on_views(tmp_path, monkeypatch, signal)
             score()
         return
     result = score()
+    # Ensure the same reader used for timeout reports accepts an actual fit.
+    import pickle
+    from experiments.papers import pruning_progress
+    path = tmp_path / 'fit.ckpt.pkl'
+    path.write_bytes(pickle.dumps(dict(payload=dict(fold0_results=[((), result)]))))
+    recovered = pruning_progress._read(path)['payload']['fold0_results'][0][1]
+    assert engine._valid_pruning_score(recovered, 1)
     assert result['features_by_fold'] == [result['n_features']]
     assert set(result['blueprint'].allocation_per_fold[0]) == {'c', 'd'}
     chosen, _ = engine.restrict_to_rep_count(views, result['blueprint'], scores)

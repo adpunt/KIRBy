@@ -155,6 +155,8 @@ Check these separately for each group of experiments. Report the entire study as
 
 ### Main ledger
 
+**24 December, 23:21 UK time. Restart after pruning.** The December search uses the first two inner folds for pruning. A database entry for a discarded configuration used to store their mean alone. New entries keep both scores and distinguish the model settings. An older average does not supply either individual score. The separate pruning file can still preserve work. A local example recovered the three saved scores when it returned to the same model. Another repeated two inconsistent or duplicate fits and retained the same settings as an uninterrupted search. Eight local checks passed. Check the saved work from Factor Xa folds 2 and 3 on ARC. The original jobs ran different code.
+
 24 December, 20:16 · The independent MoleculeACE comparison could offer work before the data were available. It now waits for the private CSV files. The [ARC instructions](tests/slurm_scripts/runbook/PAPERS.md#open-just-the-checked-experiments) copy only checked inputs. S01 can start separately.
 
 The December run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`. The separate hERG Ki run is for checking the code. Its scores stay out of both papers.

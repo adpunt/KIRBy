@@ -203,3 +203,68 @@ def test_older_completed_vote_is_replayed_once_and_invalid_scores_do_not_vote(tm
     _, survivors, calls, _ = _vote(tmp_path, monkeypatch, 'restored', partial=resumed)
     assert not calls
     assert kept == survivors
+    # An apparently complete checkpoint must still have consistent votes.
+    resumed['fold0_results'][0][1]['fold_scores'] = [1., 0.]
+    resumed['fold0_results'].append(resumed['fold0_results'][1])
+    _, survivors, calls, _ = _vote(tmp_path, monkeypatch, 'repaired', partial=resumed)
+    assert len(calls) == 2
+    assert kept == survivors
+
+
+def test_model_settings_match_for_pruning_and_restart(tmp_path, monkeypatch):
+    """Keep scores for each set of model settings even if the public name is shared."""
+    from sklearn.linear_model import Ridge
+    from kirby.result_cache import ResultCache
+    grid = decided_grid.full_space_lists(use_environment=False)
+    allocations = grid['allocation_methods']
+    visited = []
+    checkpoint = tmp_path / 'same.ckpt.pkl'
+
+    def evaluate(**kw):
+        visited.append(kw['allocation_method'])
+        mean = float(allocations.index(kw['allocation_method']))
+        return dict(score_mean=mean, fold_scores=[mean - .25, mean + .25])
+
+    def stop(*args, **kwargs):
+        raise InterruptedVote()
+
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
+    monkeypatch.setenv('KIRBY_STANDARD_PRUNED', '1')
+    monkeypatch.setattr(engine, '_evaluate_hybrid_config', evaluate)
+    monkeypatch.setattr(engine, '_write_pruning_record', stop)
+
+    def search(estimator):
+        visited.clear()
+        with pytest.raises(InterruptedVote):
+            engine._run_search(
+                base_reps={str(i): np.ones((10, 2)) for i in range(4)},
+                labels=np.arange(10.), groups=None, models={'rf': estimator},
+                metric_fn=None, n_folds=5, precomputed_folds=[], require_complete_search=True,
+                lower_is_better=True, importance_cache_override={'supplied': True}, verbose=False,
+                adaptive_pruning_schedule=engine.DEFAULT_PRUNING_SCHEDULE,
+                checkpoint_path=checkpoint, checkpoint_meta={'task': 'synthetic'},
+                result_db_dataset='synthetic', result_db_identity={'tier': 'general'},
+                result_db_cache_dir=tmp_path, budgets=[10], importance_methods=['treeshap'],
+                internal_evaluators=['dnn'], allocation_methods=allocations, rep_counts=[2])
+        return len(visited)
+
+    first = Ridge(alpha=1.)
+    second = Ridge(alpha=2.)
+    standard = engine.DEFAULT_MODELS['rf']['regressor']()
+    assert search(first) == len(allocations)
+    assert search(first) == 0
+    assert search(second) == len(allocations)
+    assert search(standard) == len(allocations)
+    assert search(standard) == 0
+    with ResultCache('synthetic', cache_dir=tmp_path) as db:
+        saved = db.fetch_rows({'tier': 'general'})
+        assert saved and all(item['rep_subset'].startswith(engine.PRUNED_FOLD0_SUBSET)
+                             for item in saved)
+        assert all(r['fold_scores'] == [r['score_mean'] - .25, r['score_mean'] + .25]
+                   and r['metrics'][engine._PRUNING_FOLDS] == [0, 1] for r in saved)
+        assert {r['model'] for r in saved} == {
+            'rf', engine._model_cache_name('rf', first, 'regression'),
+            engine._model_cache_name('rf', second, 'regression')}
+    # With the last checkpoint for a different model, recover this model's
+    # eliminated configurations from its own saved scores.
+    assert search(first) == len(allocations) - len(saved) // 3

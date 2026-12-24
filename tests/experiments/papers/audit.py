@@ -204,10 +204,10 @@ def _check_pruned_search(db, path, name, saved, title, tier, objective, metric):
     seen = set()
     cursor = db.cursor()
     cursor.row_factory = sqlite3.Row
-    # A pruning vote has its own rep_subset, one score and no blueprint.
+    # A pruning vote has its own rep_subset, early scores and no blueprint.
     # Neither require a completed fit for a vote nor let one replace a fit.
     query = f"""SELECT {','.join(KEY_COLS)}, score_mean, score_std, ranking_metric,
-                       fold_scores_json, length(blueprint)>0 AS has_blueprint
+                       fold_scores_json, n_features, metrics_json, length(blueprint)>0 AS has_blueprint
                 FROM results WHERE tier=? AND objective=? AND rep_subset='all'
                 AND aug_strategy=? AND tune=''"""
     for row in cursor.execute(query, (tier, objective, method)):

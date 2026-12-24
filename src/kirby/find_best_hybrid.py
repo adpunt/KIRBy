@@ -507,6 +507,7 @@ def _cache_stats_summary() -> str:
 # caller who asks for none of them would otherwise be served a file written by
 # a caller who asked for one.
 _OPT_IN_META_KEYS = (
+    'custom_models',
     'training_view_id',
     'training_view_ids',
     'tune',
@@ -521,6 +522,8 @@ _OPT_IN_META_KEYS = (
     'pruning_checkpoints',
     'pruning_tail_drop',
     'pruning_min_configs',
+    'pruning_vote_folds',
+    'pruning_axis_vote_rules',
     'pruning_strategy_top_n',
     'model_pruning_overrides',
     'pruning_final_strategy_threshold',
@@ -7540,12 +7543,30 @@ _PAPERS_SAVE_SECONDS = 5 * 60
 # two-phase refinement is the only path that varies step_size per result.
 _DEFAULT_STEP_SIZE = 5
 
-# rep_subset prefix for a row that holds ONE fold's score, stored because the
-# recipe was pruned at the end of fold 0 and would otherwise leave no trace.
-# No search ever asks for a rep_subset with this prefix, so the reuse pass
-# below cannot match one and a one-fold score can never be ranked beside a
-# five-fold mean. The fold-0 pruning vote strips the prefix on purpose.
+# Keep pruning scores separate from complete fits, even if they share all
+# settings. Older pruning records stored the mean as if it were one fold.
+# Only a record with the actual fold indices can safely supply individual scores.
+_PRUNING_FOLDS = '_kirby_pruning_folds'
 PRUNED_FOLD0_SUBSET = '__prunedf0__'
+
+
+def _valid_pruning_score(result, n_folds):
+    """Check a saved vote. Earlier checkpoints sometimes kept only the verified mean."""
+    import math
+
+    def finite(value):
+        return (isinstance(value, (float, int, np.integer, np.floating))
+                and not isinstance(value, bool) and math.isfinite(value))
+
+    if not isinstance(result, dict) or not finite(result.get('score_mean')):
+        return False
+    if 'fold_scores' not in result:
+        return True
+    values = result['fold_scores']
+    return (isinstance(values, (list, tuple)) and len(values) == n_folds
+            and all(finite(v) for v in values)
+            and result['score_mean'] == float(np.mean(values))
+            and ('score_std' not in result or result['score_std'] == float(np.std(values))))
 
 
 def _pruned_keys_sha256(keys):
@@ -8884,6 +8905,16 @@ def _run_search(
         # rep_set_name, alloc, bgt, imp, model_name, eval_name, rep_count
         return (cfg[1], cfg[2], cfg[3], cfg[4], cfg[5], cfg[7], cfg[8])
 
+    # A checkpoint includes pruning decisions across models. It must use the
+    # same settings as the individual scores, even when two models share a name.
+    _model_db_names = {name: _model_cache_name(name, model, task_type or 'regression')
+                       for name, model in (models or {}).items()}
+    if checkpoint_path is not None:
+        checkpoint_meta = dict(checkpoint_meta or {})
+        custom = tuple(sorted((key, value) for key, value in _model_db_names.items()
+                              if key != value))
+        if custom:
+            checkpoint_meta['custom_models'] = custom
     ckpt = _load_checkpoint()
 
     # ── Durable cross-run reuse: per-dataset SQLite result store ──
@@ -8908,21 +8939,6 @@ def _run_search(
              'rep_count': rep_count}
         d.update(_rc_cfg_const)
         return d
-
-    # The name each model is FILED under. A model is stored by its name alone,
-    # so a caller handing in two different estimators under one name shared
-    # every row. An estimator that is what the registry builds for its name
-    # keeps the bare name, so nothing a list caller writes changes; anything
-    # else gains a short settings fingerprint. Stripped again on read
-    # (_db_row_to_result), so the name a result REPORTS is unchanged and
-    # best_by_model_budget still keys on 'rf'.
-    _model_db_names = {}
-    for _mn, _mo in (models or {}).items():
-        try:
-            _model_db_names[_mn] = _model_cache_name(
-                _mn, _mo, task_type or 'regression')
-        except Exception:
-            _model_db_names[_mn] = _mn
 
     if result_db_identity is not None and result_db_dataset is not None:
         from .result_cache import ResultCache as _ResultCache, cfg_key as _rc_key
@@ -9025,11 +9041,24 @@ def _run_search(
         _verify_pruning = (bool(_changed_views) or
                            (bool(os.environ.get('KIRBY_PAPERS_RUN'))
                             and os.environ.get('KIRBY_STANDARD_PRUNED') == '1'))
-        # Check if fold 0 is already done (from checkpoint)
-        # Earlier Papers checkpoints could rank stored scores ahead of fresh
-        # scores. Replay those votes once without discarding the stored fits.
-        if (ckpt and ckpt.get('fold0_done')
-                and (not _verify_pruning or ckpt.get('papers_ordered_votes') is True)):
+        # Use the same test for saving eliminated scores and choosing the surviving fits.
+        _AXIS_CFG_POS = {'allocation_method': 2, 'importance_method': 4,
+                         'internal_evaluator': 7, 'rep_count': 8}
+
+        def _survives_pruning(cfg):
+            if cfg[2] in pruned_strategies:
+                return False
+            for _ax, _cut in pruned_by_axis.items():
+                if cfg[_AXIS_CFG_POS[_ax]] in _cut:
+                    return False
+            grp = (cfg[5], cfg[7], cfg[8])
+            if grp in dropped_pairs and (cfg[2], cfg[4]) in dropped_pairs[grp]:
+                return False
+            return True
+
+        # Recompute pruning decisions from the saved scores in search order.
+        # A completion marker alone cannot confirm the individual votes.
+        if ckpt and ckpt.get('fold0_done') and not _verify_pruning:
             fold0_results_saved = ckpt['fold0_results']  # list of (cfg_key, result)
             pruned_strategies = ckpt.get('pruned_strategies', set())
             pruned_by_axis = {k: set(v) for k, v in
@@ -9103,11 +9132,20 @@ def _run_search(
                     # fold-0 score is exactly what this vote needs, and reading
                     # it is what stops every later run re-fitting fold 0 for
                     # every recipe it has already rejected.
-                    if str(_k[0]).startswith(PRUNED_FOLD0_SUBSET):
+                    _early = str(_k[0]).startswith(PRUNED_FOLD0_SUBSET)
+                    if _early:
                         _k = (str(_k[0])[len(PRUNED_FOLD0_SUBSET):],) + _k[1:]
+                        _meta = _row.get('metrics') or {}
+                        if (not isinstance(_meta, dict)
+                                or _meta.get(_PRUNING_FOLDS) != list(range(len(_fs)))
+                                or not all(x is not None and np.isfinite(x) for x in _fs)
+                                or _row.get('score_mean') != float(np.mean(_fs))
+                                or _row.get('score_std') != float(np.std(_fs))):
+                            continue
                     try:
-                        if _k in _requested and _check_saved_views(_row):
-                            _f0_by_key[_k] = float(_v)
+                        if (_k in _requested and (not _early or _k not in _f0_by_key)
+                                and _check_saved_views(_row)):
+                            _f0_by_key[_k] = dict(score_mean=_v, fold_scores=_vv)
                     except ValueError:
                         _finish_store()
                         raise
@@ -9119,10 +9157,7 @@ def _run_search(
                     _f0 = _f0_by_key.get(_rc_key_for(_cfg))
                     if _f0 is None:
                         continue
-                    # score_mean is the only field the two pruning steps read
-                    # off a fold-0 result (_compute_tail_prunes and the
-                    # end-of-fold-0 strategy vote).
-                    fold0_results.append((_ck, {'score_mean': _f0}))
+                    fold0_results.append((_ck, _f0))
                     fold0_done_keys.add(_ck)
                     _n_seed += 1
                 if _n_seed and verbose:
@@ -9147,7 +9182,15 @@ def _run_search(
             # stored score only where the fit would have been evaluated.
             _votes_to_replay = {}
             if _verify_pruning:
-                _votes_to_replay = dict(fold0_results)
+                # A duplicate or inconsistent vote needs another fit. The same
+                # scores must produce the same cuts as an uninterrupted run.
+                _duplicates = set()
+                for _key, _result in fold0_results:
+                    if _key in _votes_to_replay:
+                        _duplicates.add(_key)
+                    _votes_to_replay[_key] = _result
+                for _key in _duplicates:
+                    _votes_to_replay.pop(_key)
                 fold0_results = []
                 dropped_pairs = {}
 
@@ -9173,9 +9216,7 @@ def _run_search(
                 _skip = _is_dropped(cfg)
                 if _verify_pruning:
                     _saved_vote = _votes_to_replay.pop(ck, None)
-                    if (not _skip and isinstance(_saved_vote, dict)
-                            and isinstance(_saved_vote.get('score_mean'), (int, float, np.number))
-                            and np.isfinite(_saved_vote['score_mean'])):
+                    if not _skip and _valid_pruning_score(_saved_vote, len(_vote_fold_idx)):
                         fold0_results.append((ck, _saved_vote))
                         _skip = True
                 elif ck in fold0_done_keys:
@@ -9356,54 +9397,46 @@ def _run_search(
                               f"groups, folds {_vote_fold_idx}): "
                               f"{sorted(_cut, key=str)}")
 
-            # ── Persist the fold-0 scores of the recipes that were just
-            # pruned ──
-            # A pruned recipe finishes fold 0 and then leaves no row, so the
-            # next run over the same data has nothing on disk for it and
-            # re-fits fold 0 for every recipe it already rejected, forever.
-            # Measured on a five-allocation search: cold 16.4 s, warm 9.4 s,
-            # and the warm run printed the same two pruned names again.
-            #
-            # These rows are filed under a rep_subset that no search ever asks
-            # for, so `_asked` below cannot match them and they can never be
-            # read back as a finished result — which matters, because they hold
-            # ONE fold, and a one-fold mean must never sit beside a five-fold
-            # one. The fold-0 seeding above un-marks them deliberately.
-            if _rc is not None and pruned_strategies and result_db_identity:
+            # Store every evaluated configuration removed by pruning. A
+            # checkpoint can already have the mean but lack individual scores.
+            # Never pass that mean off as a score from a single fold.
+            if (_rc is not None and result_db_identity
+                    and (pruned_strategies or pruned_by_axis or dropped_pairs)):
                 _cfg_by_key = {_cfg_key(c): c for c in configs}
                 _f0_by_ck = {k: r for k, r in fold0_results}
                 _pruned_rows = []
                 for _ck, _c in _cfg_by_key.items():
-                    if _c[2] not in pruned_strategies:
+                    if _survives_pruning(_c):
                         continue
                     _r = _f0_by_ck.get(_ck)
                     if not _r:
                         continue
                     _s = _r.get('score_mean')
-                    if _s is None or not np.isfinite(_s):
+                    _scores = _r.get('fold_scores') or []
+                    if (len(_scores) != len(_vote_fold_idx)
+                            or not all(x is not None and np.isfinite(x) for x in _scores)
+                            or _s != float(np.mean(_scores))):
                         continue
                     _pruned_rows.append(_result_to_db_row(
                         result_db_identity,
                         {'rep_subset': PRUNED_FOLD0_SUBSET + str(_c[1]),
                          'allocation_method': _c[2], 'budget': _c[3],
-                         'importance_method': _c[4], 'model': _c[5],
+                         'importance_method': _c[4], 'model': _model_db_names[_c[5]],
                          'internal_evaluator': _c[7],
                          'rep_count': _c[8],
                          'step_size': _DEFAULT_STEP_SIZE,
-                         'score_mean': float(_s), 'score_std': 0.0,
-                         'fold_scores': [float(_s)],
+                         'score_mean': float(_s), 'score_std': float(np.std(_scores)),
+                         'fold_scores': list(_scores), 'metrics': {_PRUNING_FOLDS: _vote_fold_idx},
                          'n_features': None, 'blueprint': None},
                         _rc_ranking_metric, _rc_cfg_const, result_db_rep_pool))
                 if _pruned_rows:
                     try:
                         _rc.upsert_rows(_pruned_rows)
                         if verbose:
-                            print(f"    stored fold 0 for {len(_pruned_rows)} "
-                                  f"pruned recipes, so the next run reads the "
-                                  f"vote instead of re-fitting it")
+                            print(f"    saved scores from folds {_vote_fold_idx} "
+                                  f"for {len(_pruned_rows)} configurations removed by pruning")
                     except Exception as _e:
-                        print(f"    could not store the pruned recipes' "
-                              f"fold-0 scores: {_e}")
+                        print(f"    Could not save pruning scores. {_e}")
 
             # Save completed fold 0 + pruning decisions
             _save_checkpoint({
@@ -9424,21 +9457,6 @@ def _run_search(
             print(f"  Pruned {len(pruned_strategies)}/{len(search_allocation)} strategies "
                   f"(top-{_strategy_top_n} in <{_prune_frac:.0%} of groups): "
                   f"{sorted(pruned_strategies)}")
-
-        # Rebuild config list without pruned strategies AND tail-pruned pairs
-        _AXIS_CFG_POS = {'allocation_method': 2, 'importance_method': 4,
-                         'internal_evaluator': 7, 'rep_count': 8}
-
-        def _survives_pruning(cfg):
-            if cfg[2] in pruned_strategies:
-                return False
-            for _ax, _cut in pruned_by_axis.items():
-                if cfg[_AXIS_CFG_POS[_ax]] in _cut:
-                    return False
-            grp = (cfg[5], cfg[7], cfg[8])
-            if grp in dropped_pairs and (cfg[2], cfg[4]) in dropped_pairs[grp]:
-                return False
-            return True
 
         # ⛔ pruned_by_axis MUST be in this condition. It was not until
         # 2026-09-18, so whenever the only thing a run pruned was a per-axis
