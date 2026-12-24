@@ -173,12 +173,9 @@ def _apply_line(worker_repo, root, settings, token):
     return f'cd {code} && PYTHONPATH="$PWD/src:$PWD/tests" ' + shlex.join([*command, '--apply', token])
 
 
-def _worker_code(worker_repo):
-    """Waiting general jobs read their original checkout only when they start."""
-    # A matching search script is insufficient if the selected models or the
-    # code building the views are different. Compare the shared launch scripts,
-    # the per-experiment entry points and the code they import in this run.
-    paths = ('setup.sh', 'tests/precompute_reps.py',
+def _worker_paths():
+    """Include the shared launch scripts, experiment entry points and model code."""
+    return ('setup.sh', 'tests/precompute_reps.py',
              'tests/slurm_scripts/papers_worker.sh', 'tests/slurm_scripts/ledgers_worker.sh',
              'tests/slurm_scripts/papers_views.py', 'tests/slurm_scripts/queue_ledgers.py',
              'tests/experiments/decided_grid.json', ':(glob)tests/experiments/*.py',
@@ -189,17 +186,22 @@ def _worker_code(worker_repo):
              'tests/experiments/noise/*.py', 'tests/experiments/cliffs/*.py',
              'src/kirby/*.py', 'src/noise_inject/*.py')
 
-    def git(directory, *args):
-        return subprocess.run(['git', '-C', str(directory), '--no-pager', *args],
-                              capture_output=True, text=True, timeout=10, check=True).stdout.strip()
 
+def _git(directory, *args):
+    return subprocess.run(['git', '-C', str(directory), '--no-pager', *args],
+                          capture_output=True, text=True, timeout=10, check=True).stdout.strip()
+
+
+def _worker_code(worker_repo):
+    """Waiting general jobs read their original checkout only when they start."""
+    paths = _worker_paths()
     try:
         here = TESTS.parent
-        preview = git(here, 'rev-parse', '--verify', 'HEAD')
-        actual = git(worker_repo, 'rev-parse', '--verify', 'HEAD')
+        preview = _git(here, 'rev-parse', '--verify', 'HEAD')
+        actual = _git(worker_repo, 'rev-parse', '--verify', 'HEAD')
         print(f'Code | report {preview[:8]} | waiting jobs from {worker_repo} at {actual[:8]}')
-        changes = git(worker_repo, 'diff', '--no-ext-diff', '--name-only', preview, '--', *paths)
-        local = git(here, 'diff', '--no-ext-diff', '--name-only', 'HEAD', '--', *paths)
+        changes = _git(worker_repo, 'diff', '--no-ext-diff', '--name-only', preview, '--', *paths)
+        local = _git(here, 'diff', '--no-ext-diff', '--name-only', 'HEAD', '--', *paths)
     except (OSError, subprocess.SubprocessError):
         print('Check | Could not compare the report with the checkout used by waiting jobs.')
         return False
@@ -210,6 +212,48 @@ def _worker_code(worker_repo):
         return False
     print('The tracked Papers job files checked match. Jobs already running can use earlier code.')
     return True
+
+
+def _active_code(root, worker_repo, checked, jobs):
+    """A general job can take another calculation after it finishes the current one."""
+    from experiments.papers import cache_history
+
+    root = Path(root).resolve()
+    prefix = worker_queue.prefix(root)
+    live = {f"{j['cluster']}:{j['id']}": ('', f"{j['cluster']}:{j['id']}") for j in jobs
+            if j['name'].startswith(prefix) and j['state'] not in ('PD', 'CF')
+            and j['cluster'] in ('arc', 'htc') and j['id'].isdigit()}
+    for cluster, _, task, _, unit, status, *_ in checked:
+        if status == 'active':
+            job = unit.get('job') or ''
+            match = cache_history._JOB.fullmatch(job)
+            if match and cluster == match[1]:
+                live[f'{cluster}:{match[2]}'] = task, job
+    if not live:
+        return
+    known, grouped = {}, {}
+    logs = Path(worker_repo) / 'logs' / 'papers_workers'
+    for identifier, (task, job) in sorted(live.items()):
+        version = cache_history._revision(logs, root, task, job, known)
+        grouped.setdefault(version, []).append(identifier)
+    review = False
+    for version, identifiers in sorted(grouped.items()):
+        state = 'check launch log'
+        if version != 'unknown':
+            try:
+                changes = _git(TESTS.parent, 'diff', '--no-ext-diff', '--name-only',
+                               version + '^{commit}', 'HEAD', '--', *_worker_paths())
+                state = 'job files differ' if changes else 'job files match'
+            except (OSError, subprocess.SubprocessError):
+                state = 'cannot compare revisions'
+        line = f'Active jobs | launch {version} | {len(identifiers)} | {state}'
+        if state != 'job files match':
+            review = True
+            line += ' | ' + ', '.join(identifiers)
+        print(line)
+    if review:
+        print('Check active jobs before opening fast, full, reduced or the whole of either paper. '
+              'A job can take another calculation under its earlier rules.')
 
 
 def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=False):
@@ -227,6 +271,8 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=Fa
         print('Queue estimates assume the checked code is installed before waiting jobs start. '
               'Check the production checkout before adding jobs.')
         prefix = 'Estimate after updating the code | '
+    if worker_repo is not None:
+        _active_code(current.root, worker_repo, checked, jobs)
     print(main_augmentation.progress(live.state, cfg))
     _counts(live, checked, ready)
     from experiments.papers import paper_results, search_report

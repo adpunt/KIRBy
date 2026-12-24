@@ -203,6 +203,8 @@ With full winners enabled, each model gets its own budget on each of the task’
 
 ### ARC progress
 
+**24 December, 23:37 UK time.** [The ARC report](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight) checks running jobs separately from the checkout used by waiting jobs. At `b0ea8b23`, a job recognises only the original pruned search names. Check the revisions of running jobs before opening fast, full, reduced or an entire paper. The four independent experiments can open separately after their checks. Four local checks passed. The current ARC launch revisions are unverified.
+
 **24 December, 23:24 UK time. Eight saved original searches.** The ARC progress chat read the best inner validation scores for each model. These still need the ledger and database checks. The feature counts are the requested budgets. These scores cannot establish performance on the outer test samples.
 
 | Prediction task | Fold | Metric | Model, score, budget | Other model, score, budget |

@@ -812,6 +812,10 @@ The preview ID covers the exact settings in the report, including `--fast-uncapp
 
 Waiting jobs from the December submission run the code in `/data/stat-ecr/scat9264/KIRBy` when Slurm starts them. The report compares tracked files there with the copy under `preview_$REV`. If these differ or either copy cannot be checked, the report labels the queue counts as estimates after updating the code. Jobs already running can still use earlier code.
 
+The `Active jobs` lines group running jobs by the revision printed when each job started. The report compares the tracked job files in that revision with the reviewed commit. It cannot detect local edits present only at launch. A missing or conflicting log leaves the revision unknown. Check the listed job numbers before opening full, fast, reduced or either entire paper.
+
+For example, on `b0ea8b23`, only names such as `search_f0` can start a pruned search. That revision ignores `search_f0__capped` and `search_f0__uncapped`. Full and fast comparisons keep their earlier names, so an older job could apply the earlier rules to those comparisons. Opening only C01, C04, S01 or the independent MoleculeACE comparison keeps the main paper switches closed for older jobs.
+
 Only confirmed active work counts as running. The report checks known time limits and the 64G request. Jobs can end before a long calculation finishes, especially when there are no previous timings. Use `status --track --details` to follow the counts in each log. Recheck the files in `audit --verify` before treating a result as verified.
 
 ## Use the checked revision for the waiting jobs
