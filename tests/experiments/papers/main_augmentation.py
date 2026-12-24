@@ -142,18 +142,25 @@ def grid_for(grid, method):
     return dict(grid, aug_conditions=[method])
 
 
+def check_donors(task, augmentations, n):
+    order = donors(task)
+    if not order or set(augmentations or {}) != set(order):
+        raise ValueError(f'Missing or unexpected augmentation donors for {task}')
+    for name, x in augmentations.items():
+        if len(getattr(x, 'shape', ())) != 2 or x.shape[0] != n or x.shape[1] <= 0:
+            raise ValueError(f'Invalid augmentation donor {name} for {task}')
+
+
 def inputs(task, method, augmentations, n):
     from experiments.papers.search_inputs import digest
 
     if method == 'none':
         return {}
-    order = donors(task)
-    if method not in METHODS or not order or set(augmentations or {}) != set(order):
-        raise ValueError(f'Missing or unexpected augmentation donors for {task}')
+    if method not in METHODS:
+        raise ValueError(f'Unexpected augmentation method for {task}')
+    check_donors(task, augmentations, n)
     widths, values = {}, {}
     for name, x in augmentations.items():
-        if len(x.shape) != 2 or x.shape[0] != n or x.shape[1] <= 0:
-            raise ValueError(f'Invalid augmentation donor {name} for {task}')
         widths[name], values[name] = int(x.shape[1]), digest(x)
     return {'augmentation': dict(method=method, order=list(augmentations), widths=widths,
                                  values_sha256=values, require_complete_fits=True)}

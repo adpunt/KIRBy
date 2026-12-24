@@ -655,3 +655,75 @@ def test_papers_require_predictions_outside_each_training_group(monkeypatch):
     del details['augmentation']['require_complete_fits']
     with pytest.raises(ValueError, match='donor inputs'):
         aug.check_inputs(details, 'logd', 'capped')
+
+
+@pytest.mark.parametrize('step,unit,task,tier,objective', [
+    ('paper2', 'c02', 'herg_ic50', 'general', 'predictive'),
+    ('paper2', 'c24', 'logd', 'general', 'predictive'),
+    ('paper3', 's08', 'logd', 'general_distance', 'predictive'),
+    ('paper3', 's05', 'herg_ic50', 'general', 'similarity'),
+])
+def test_changed_training_or_budget_matches_requested_methods(
+        tmp_path, monkeypatch, step, unit, task, tier, objective):
+    from importlib import import_module
+    from types import SimpleNamespace
+    from experiments import _shared, reduction_record
+    from experiments.papers import additional_search as added, selected_features
+
+    settings = settings_for(tmp_path)
+    env = ledger.settings_env(settings, 'pruned')
+    env.update(KIRBY_PAPERS_RUN=str(tmp_path), KIRBY_PAPERS_CLEAN_READ='1')
+    selected_features.configure(env, settings, task, step, unit)
+    request = ledger.reduction_request(settings, {'dataset': task}, paper3=step == 'paper3')
+    request['records'] = {task: 'verified'}
+    mode = added.mode(step, unit, task)
+    assert mode in (added.REDUCED, added.EXTRA)
+    env[mode] = json.dumps(request)
+    if mode == added.REDUCED:
+        env['KIRBY_SEARCH_PRUNING'] = 'none'
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    for key in (added.REDUCED, added.EXTRA):
+        if key != mode:
+            monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(reduction_record, 'reduced_record',
+                        lambda *a, **kw: {'id': 'verified', 'lists': {}})
+    labels = np.arange(30, dtype=float)
+    tr = np.arange(2, 22)
+    donors = {name: labels.reshape(-1, 1) for name in aug.donors(task)}
+    assert donors
+    calls = []
+    def capture(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(config_failures=[])
+    engine = import_module('kirby.find_best_hybrid')
+    monkeypatch.setattr(engine, 'find_best_hybrid', capture)
+    monkeypatch.setattr(_shared, '_FOLD_SEARCH_MEMO', {})
+    def run(**kwargs):
+        with added.reduced():
+            return _shared.fold_searches(
+                {'a': labels.reshape(-1, 1)}, labels, np.arange(30), train_idx=tr,
+                fold_i=1, n_outer_folds=5, dataset_name=task, augmentations=donors, tier=tier,
+                objective=objective, task_type='regression', **kwargs)
+    assert list(run()) == ['none', 'capped', 'uncapped']
+    assert [c['augmentation_strategy'] for c in calls] == ['none', 'capped', 'uncapped']
+    assert calls[0]['augmentations'] is None
+    for c in calls:
+        assert c['match_unaugmented_models'] and c['models'] == calls[0]['models']
+        assert c['budgets'] == calls[0]['budgets'] and c['adaptive_pruning_schedule'] is None
+        assert c['cache_namespace'].startswith('reduced_verified_')
+        np.testing.assert_array_equal(c['labels'], labels[tr])
+    for c in calls[1:]:
+        for key, values in donors.items():
+            np.testing.assert_array_equal(c['augmentations'][key], values[tr])
+    assert list(run(original_only=True)) == ['none']
+    with monkeypatch.context() as other:
+        other.delenv(selected_features.VARIABLE)
+        assert list(run()) == ['none']
+    with monkeypatch.context() as changed:
+        changed.setenv(selected_features.VARIABLE, json.dumps([task, ['capped']]))
+        with pytest.raises(ValueError, match='augmentation differs'):
+            run()
+    donors.pop(next(iter(donors)))
+    with pytest.raises(ValueError, match='augmentation donors'):
+        run()

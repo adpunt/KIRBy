@@ -1699,31 +1699,37 @@ def search_on_fold(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
             raise SystemExit(f'{dataset_name} fold {fold_i}: cannot read the saved '
                              f'pruned search. {exc}') from exc
 
+    matched_methods = None
     if os.environ.get('KIRBY_REDUCED_SEARCH'):
         from experiments.reduced_search import reduce_search
+        from experiments.papers import additional_search
         if (os.environ.get('KIRBY_PAPERS_CLEAN_READ') == '1'
                 and {'cache_namespace', 'cache_dir', 'dataset_name'}.intersection(_grid_kw)):
             raise SystemExit('A reduced search cannot override its cache or prediction task')
         request = json.loads(os.environ['KIRBY_REDUCED_SEARCH'])
+        if only_augmentation is None:
+            matched_methods = additional_search.selected_conditions(
+                dataset_name, request, augmentations, len(labels))
         record_id = reduce_search(_grid_kw, dataset_name, request)
         # Keep later searches out of the standard search's result database.
         cache_namespace = f'reduced_{record_id}_' + (cache_namespace or nested_cv_cache_namespace(
             fold_i, n_outer_folds, seed))
 
-    # Augmentation conditions are Step 8's: 'none' everywhere, plus 'uncapped'
-    # on the distance search of ginkgo_colloidal and ginkgo_hic. 'capped' is
-    # cut on every dataset.
-    from experiments.decided_grid import decided_aug_conditions
-    aug_conditions = ['none']
-    if augmentations is not None and len(augmentations) > 0:
-        aug_conditions += [c for c in decided_aug_conditions(dataset_name, tier)
-                           if c != 'none']
-
+    # A main search runs one requested method. Experiments using a different
+    # training set or budget can compare the same methods in a single process.
     if only_augmentation is not None:
         if (only_augmentation not in ('none', 'capped', 'uncapped')
                 or only_augmentation != 'none' and not augmentations):
             raise ValueError(f'Missing donors or invalid augmentation for {dataset_name}')
         aug_conditions = [only_augmentation]
+    elif matched_methods:
+        aug_conditions = matched_methods
+    else:
+        from experiments.decided_grid import decided_aug_conditions
+        aug_conditions = ['none']
+        if augmentations:
+            aug_conditions += [c for c in decided_aug_conditions(dataset_name, tier)
+                               if c != 'none']
 
     namespace = (cache_namespace if cache_namespace is not None
                  else nested_cv_cache_namespace(fold_i, n_outer_folds, seed))
@@ -1789,7 +1795,7 @@ def search_on_fold(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
                     label_horizon=label_horizon),
             )
             _kw.update(_grid_kw)
-            if only_augmentation is not None:
+            if only_augmentation is not None or matched_methods:
                 _kw['match_unaugmented_models'] = True
             if condition_suffix is not None:
                 _kw['condition_suffix'] = condition_suffix
@@ -1853,6 +1859,7 @@ def fold_searches(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
         reps = training_views.for_fold(reps, train_idx)
     memo_key = (
         os.environ.get("KIRBY_REDUCED_SEARCH"), dataset_name, tier, cache_namespace,
+        os.environ.get('KIRBY_PAPERS_MAIN_AUGMENTATION'), original_only,
         # The active grid also applies when the caller supplies no budgets.
         tuple(os.environ.get('KIRBY_SEARCH_' + key) for key in (
             'SPACE', 'BUDGETS', 'PRUNING', 'AUG', 'REPS_EXCLUDE')),
@@ -1925,7 +1932,8 @@ def fold_searches(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
             adaptive_pruning=adaptive_pruning,
             train_labels=train_labels, noise_groups=noise_groups,
             fixed_grid=fixed_grid,
-            **({'only_augmentation': 'none'} if clean and original_only else {}),
+            **({'only_augmentation': 'none'} if original_only and os.environ.get('KIRBY_PAPERS_RUN')
+               else {}),
             require_complete_search=require_complete_search,
             input_kind=input_kind, label_horizon=label_horizon,
         )

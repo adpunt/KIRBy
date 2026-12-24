@@ -104,6 +104,22 @@ def mode(step, unit, task):
     return None
 
 
+def selected_conditions(task, request, augmentations, n_samples):
+    """Match the main choices when a different training split or budget requires a new fit."""
+    from experiments.papers import main_augmentation, selected_features
+
+    # Noise experiments and comparisons with their own feature choices can also
+    # read the lists learned from all three searches. Keep their own choices.
+    if not os.environ.get('KIRBY_PAPERS_RUN') or not os.environ.get(selected_features.VARIABLE):
+        return None
+    conditions = selected_features.conditions(task)
+    if (len(conditions) < 2
+            or request.get('augmentation', {}).get(task) != list(conditions[1:])):
+        raise ValueError(f'{task}: augmentation differs between the main and reduced searches')
+    main_augmentation.check_donors(task, augmentations, n_samples)
+    return conditions
+
+
 def record_id(task):
     raw = os.environ.get(EXTRA) or os.environ.get(REDUCED)
     if not raw:

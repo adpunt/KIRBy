@@ -157,6 +157,8 @@ The December run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`. Th
 
 24 December, 17:40 · In `052f75bd`, three experiments can start after a task’s views are checked. The separate MoleculeACE check can run as soon as its own data are available. These routes still need checking on ARC. In `97433b79`, the ChEMBL comparison reads all the methods in the main search. No experiment has been opened on ARC by either change.
 
+24 December, 22:37 · When an experiment changes the training samples or the feature budget, it can need another search. That search could use only the original features even when the experiment recorded capped and uncapped too. The fix checks the chosen methods and the views available for augmentation before fitting. Four small local checks passed for C02, C24, S05 and S08. They checked the training samples, models and budgets passed to each search. ARC still needs to verify the scores. This change leaves the original pruned searches intact.
+
 #### Which searches do the experiments need?
 
 **Check before combining changes from other chats.** A proposed schedule would make C01, C04 and S01 wait for every full comparison for the prediction task. These experiments do not use the winners. Keep the checks for starting them from the views alone when testing a change to the order of work.
