@@ -138,6 +138,25 @@ def test_new_fit_between_sparse_pruning_counts(live):
     assert 'CHECK PROGRESS' not in out and 'QUIET' not in out
 
 
+def test_search_reports_baselines_before_configuration_counts(live):
+    live.check(5, 'Evaluating full-dimension baselines [auc, BIGGER IS BETTER]...\n')
+    out = live.check(700, '  esm2 (dim=1280): dnn=0.872, svm=0.851\n')
+    assert 'last baseline reported for esm2' in out and 'CHECK PROGRESS' not in out
+    quiet = live.check(1310)
+    assert 'QUIET' in quiet and 'last baseline reported for esm2' in quiet
+    out = live.check(1400, '  Pre-computing importance: 4 methods × 5 folds × 10 reps...\n')
+    assert 'feature importance started' in out and 'esm2' not in out
+    out = live.check(2100, '  Importance pre-computed in 700.0s (20/20 successful, 0 read from disk)\n')
+    assert 'feature importance reported' in out and 'CHECK PROGRESS' not in out
+    assert 'allocation scores reported' in live.check(2300, '  Allocation scores pre-computed in 200.0s\n')
+    out = live.check(2400, '  Adaptive pruning: evaluating fold 0 for 4000 configs...\n')
+    assert 'adaptive pruning started' in out and 'allocation scores' not in out
+    assert 'pruning configuration 200/4000' in live.check(2510, '    fold 0: 200/4000\n')
+    out = live.check(2600, '  Evaluating 3344 configs (all 5 folds)...\n')
+    assert 'scoring across folds started' in out and '200/4000' not in out
+    assert 'scoring across folds started' not in live.check(2650, score(1))
+
+
 def test_prostt5_pace_uses_progress_times_when_first_check_is_late(live):
     live.jobs[0]['left'] = '20:52:00'
     live.check(100, '    ProstT5 progress: 740/4277\n', record=False)
@@ -334,6 +353,10 @@ def test_real_runner_updates_outside_lock_and_keeps_working(live, monkeypatch, b
         def wait(self, timeout):
             self.calls += 1
             if self.calls == 1:
+                # Simulate child output. The external drive can retain the old
+                # modification time while the parent holds its log open.
+                timestamp = datetime.fromisoformat(live.unit['started']).timestamp()
+                os.utime(live.log, (timestamp, timestamp))
                 raise subprocess.TimeoutExpired('example', timeout)
             return 0
 

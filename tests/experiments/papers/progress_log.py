@@ -15,8 +15,16 @@ from experiments.orchestrate import runner
 # Cap the work per running unit on login and compute nodes.
 TAIL = 65536
 _HEADER = re.compile(r'^=== (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) ')
-_PASS = re.compile(r'^(?:Evaluating \d+ configs \(all |Adaptive pruning: evaluating fold 0 |'
-                   r'Evaluating full-dimension baselines|Models: \[|\[dedup\] |Loading \S+ \()')
+_PASS = re.compile(r'^(?:Models: \[|\[dedup\] |Loading \S+ \()')
+_BASELINE = re.compile(r'^([\w.+-]{1,128}) \(dim=\d+(?:, (?:geometry|fine-tuned))?\): \S')
+_SEARCH_MESSAGES = {
+    'Evaluating full-dimension baselines': 'baseline scoring started',
+    'Pre-computing importance: ': 'feature importance started',
+    'Importance pre-computed in ': 'feature importance reported',
+    'Allocation scores pre-computed in ': 'allocation scores reported',
+    'Adaptive pruning: evaluating fold 0 ': 'adaptive pruning started',
+}
+_ACROSS_FOLDS = re.compile(r'^Evaluating \d+ configs \(all ')
 _SCORE = re.compile(r'^\[(\d{1,10})/(\d{1,10})\] ([^\s/]+)/.*?/b=(\d+)/ev=\S+: (score=|FAILED)')
 _PRUNE = re.compile(r'^fold 0: (\d{1,10})/(\d{1,10})\b')
 _VIEW = re.compile(r'^(?:([\w.+-]+) )?[Pp]rogress: (\d{1,10})/(\d{1,10})\b')
@@ -176,6 +184,18 @@ def step_counts(root, state, now):
         return now - prior['at'], {k: v - prior['ok'].get(k, 0) for k, v in counts.items()}
 
 
+def _search_part(line):
+    """Describe the latest message without treating a printed score as a verified result."""
+    if baseline := _BASELINE.match(line):
+        return f'last baseline reported for {baseline[1]}'
+    if _ACROSS_FOLDS.match(line):
+        return 'scoring across folds started'
+    for prefix, description in _SEARCH_MESSAGES.items():
+        if line.startswith(prefix):
+            return description
+    return ''
+
+
 def _measure(info, offset, data, started, now, history):
     """Only compare counters when the intervening output is visible."""
     point = Sample(now, info.st_ino, offset + len(data), int(info.st_mtime), now)
@@ -201,13 +221,16 @@ def _measure(info, offset, data, started, now, history):
             continue
         view = _VIEW_START.match(line)
         noise = _NOISE.match(line)
-        if header or view or noise or _PASS.match(line):
+        search = _search_part(line)
+        if header or view or noise or search or _PASS.match(line):
             point.label = point.part = ''
             if view:
                 point.part = 'last view mentioned ' + next(v for v in view.groups() if v)
             elif noise:
                 method = f' {noise[4]}' if noise[4] else ''
                 point.part = f'fold {noise[1]} level {noise[2]} repetition {noise[3]}{method}'
+            elif search:
+                point.part = search
             point.count = point.total = 0
             point.event = point.boundary = end
             timings.clear()

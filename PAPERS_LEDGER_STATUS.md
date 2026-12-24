@@ -28,7 +28,7 @@ ADME HLM fold 0 ran on ARC job `14323492` for 35 minutes. The latest log entry w
 Trastuzumab–HER2 binary fold 0 ran on ARC job `14323489` for 12 minutes. The latest log entry was 6 seconds old.
 Neither log gave a configuration count. The 27 completed pretraining comparisons still need a current score report.
 
-The latest summary counted 10 jobs needing attention. The preceding detailed report identified 9 jobs.
+The summary at 35 minutes into ADME HLM counted 10 jobs needing attention. The preceding detailed report identified 9 jobs.
 All 5 jobs at risk of reaching the time limit in the detailed report advanced between readings.
 Each line shows a single calculation. Remaining time assumes the latest speed continues for the rest of that calculation.
 
@@ -42,6 +42,31 @@ Each line shows a single calculation. Remaining time assumes the latest speed co
 
 The hERG IC50 speed changes across models and budgets. Koenig binding reports every 20 sequences, about 20 minutes at the measured speed.
 The 10 minutes without output fit that interval. ADME RLM folds 2 to 4 and ChEMBL D2 fold 1 were slow with over 34 hours left.
+
+#### Next ARC report on 24 December
+
+The counts of completed, running and waiting work were unchanged. ARC still had 29 running jobs and 150 waiting.
+The report identified 9 jobs needing attention. Koenig binding appeared under both quiet and at risk of reaching the time limit.
+All 5 jobs at risk advanced. Each line shows one job and the change since the preceding detailed report.
+
+| ARC job | Calculation | Progress | Estimated time left at recent speed | Time available |
+|---|---|---|---|---|
+| 14323480 | hERG IC50 pretraining search, fold 0 | 370 to 376 of 3,352 configurations | 162 h 34 min | 13 h 56 min |
+| 14323488 | Koenig expression, ProstT5 | 960 to 980 of 4,277 sequences | 53 h 50 min | 16 h 55 min |
+| 14323474 | Koenig binding, ProstT5 | 460 to 480 of 3,788 sequences | 54 h 29 min | 11 h 56 min |
+| 14323483 | Adams expression, ProstT5 | 1,340 to 1,360 of 2,401 sequences | 16 h 46 min | 14 h 26 min |
+| 14323484 | Adams binding, ProstT5 | 1,080 to 1,100 of 2,205 sequences | 18 h 46 min | 15 h 14 min |
+
+The hERG IC50 estimate uses 6 configurations with the SVM at 2,000 features. Other budgets and models can run at different speeds.
+ADME RLM folds 2, 3 and 4 had over 33 hours left. Koenig binding normally printed about every 19 minutes.
+Trastuzumab–HER2 binary fold 0 had no output for 10 minutes after running for 25 minutes. The last calculation on ARC needs checking.
+The [ledger](tests/experiments/papers/ledger.py) permits another attempt after Slurm confirms a timeout and the job has ended, up to 4 attempts in total.
+The pretraining comparison waits behind eligible main searches. Leave existing claims and attempts in place.
+
+In a simulated log, a baseline appeared after 11 minutes and the progress report still said there was no measured advance.
+The [progress check](tests/experiments/papers/progress_log.py) now names the most recent baseline, feature importance, allocation scores, pruning or scoring across folds before the first count.
+All 21 local progress checks passed. The test sets the simulated log time because the external drive retained the earlier file time until close.
+The change has yet to be checked against the running ARC searches.
 
 #### Saving completed work
 
