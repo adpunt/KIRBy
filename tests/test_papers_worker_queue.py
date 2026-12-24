@@ -82,6 +82,41 @@ def test_status_observes_search_holds_and_failed_units(tmp_path, monkeypatch, ca
     assert settings == (root / 'RUN_SETTINGS.json').read_bytes()
 
 
+def test_status_separates_retries_from_running_jobs(tmp_path, monkeypatch, capsys):
+    from test_queue_ledgers import papers_fixture
+    from experiments.papers import job_status
+
+    root = papers_fixture(tmp_path, {'search_pruned': True})
+    path = root / 'ledger.json'
+    state = json.loads(path.read_bytes())
+    step = next(s for s in state['rows']['logd']['stages'] if s['name'] == 'search_pruned')
+    for i, unit in enumerate(step['units'].values()):
+        unit.update(status='running', attempts=4 if i == 3 else 1, job=f'arc:{i + 1}',
+                    started='2026-12-24T16:00:00')
+    path.write_text(json.dumps(state))
+    before = path.read_bytes()
+    monkeypatch.setattr(queue, 'my_jobs', lambda strict: [waiting(root, 55, partition='medium')])
+
+    def query(cluster, ids, *, accounting=False):
+        assert cluster == 'arc'
+        if not accounting:
+            return {'1': {('RUNNING', 'medium', '2026-12-24T15:00:00', '')}}
+        assert ids == {'2', '3', '4', '5'}
+        return {k: {(state, 'medium', '2026-12-24T15:00:00', '2026-12-24T18:00:00')}
+                for k, state in [('2', 'TIMEOUT'), ('3', 'FAILED'), ('4', 'TIMEOUT')]}
+
+    monkeypatch.setattr(job_status, '_read', query)
+    queue.main(['status', '--run', str(root)])
+    out = capsys.readouterr().out
+    assert 'Claims | 5 recorded running | 1 active in Slurm | 1 eligible retries | 3 other or unconfirmed' in out
+    assert 'arc job 2 | TIMEOUT | eligible retry' in out
+    assert 'arc job 4 | TIMEOUT | excluded from ready work' in out
+    assert 'search_pruned | 0 | 5 | 0 | 0 | 0 | 1' in out
+    assert 'Progress | 1 running units' in out
+    assert queue.papers_available(root) == ([0], 4)
+    assert before == path.read_bytes()
+
+
 def test_one_unit_for_each_sufficient_wall():
     required = [0, 120, 9000, 15000, 80000]
     assert worker_queue.remaining(required, {'1': 15000, '2': 420, '3': 10000}, 2) == [15000, 80000]

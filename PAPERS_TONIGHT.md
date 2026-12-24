@@ -85,7 +85,7 @@ The December run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`. Th
 
 ### ARC progress
 
-24 December, 18:13:51 · Slurm confirmed 11 main searches, 10 pretraining search comparisons and one build running. All seven missing jobs hit their time limit. The next check is the saved work for each. Keep finished files and attempt counts.
+24 December, 18:13:51 · Slurm confirmed 11 main searches, 10 pretraining search comparisons and one build running. All seven missing jobs hit their time limit. The status command now uses the same timeout checks as submission. It reports the saved attempts and confirmed active jobs separately. The next check is the work each job saved. Keep finished files and attempt counts.
 
 | What timed out | Job numbers | Evidence so far |
 |---|---|---|
@@ -113,7 +113,7 @@ The December plan lacks these six comparisons from the outline. The two marked t
 | C03, how the number of features varies between groups of datasets | Local check passed. Choose the groups and the minimum size. C03 reads the corresponding C02 results. |
 | Transfer a hybrid from one prediction task to another | Local restart check passed. Confirm directions and check shared samples. Of 105 candidate pairs, 54 require nine additional QM9 properties. |
 | Reaction fingerprints | Local check passed. Verify 62 B10 results per task and select the views for the two searches. |
-| MODNet | Register the Matbench data and its published folds. Confirm the starting model and feature choices. |
+| MODNet | The ledger now checks the published folds, saved features, selected hybrids and prediction errors. Register Matbench, choose the inputs and check the MODNet environment first. |
 | Tentative · features used by a molecule generator | Check whether all four feature sets are distinct before deciding on a run. |
 | Tentative · trastuzumab–HER2 | Confirm the zero-shot comparison. The existing script also runs other comparisons. |
 

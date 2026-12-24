@@ -107,6 +107,27 @@ def report(current, jobs, candidates):
     print('Running jobs can take further units. Use ledger.py audit --jobs to check running claims.')
 
 
+def claims_report(checked, candidates):
+    """Report actual jobs separately from saved attempts that still say running."""
+    eligible = {id(step['units'][key]) for _, step, key in candidates}
+    active = set()
+    retries = 0
+    for cluster, step, name, key, unit, status, reason, _, _ in checked:
+        if status == 'active':
+            active.add(id(unit))
+            continue
+        retry = id(unit) in eligible
+        retries += int(retry)
+        job = (unit.get('job') or '?').split(':')
+        number = job[1] if len(job) > 1 else job[0]
+        print(f'CHECK | {name} {step} {key} | {cluster} job {number} | {reason} | '
+              f'{"eligible retry" if retry else "excluded from ready work"} | attempt {unit.get("attempts")}')
+    if checked:
+        print(f'Claims | {len(checked)} recorded running | {len(active)} active in Slurm | '
+              f'{retries} eligible retries | {len(checked) - len(active) - retries} other or unconfirmed')
+    return active
+
+
 def remaining(requirements, workers, n):
     """Estimate walls only. Allocated workers keep the ledger's priority order."""
     if not workers:

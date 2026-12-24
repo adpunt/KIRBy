@@ -223,7 +223,7 @@ def _unit(root, name, step, key, work, jobs, now, record):
     return list(dict.fromkeys(flags)), details
 
 
-def report(root, state, jobs=None, *, record=False, details=False, now=None):
+def report(root, state, jobs=None, *, record=False, details=False, now=None, active_ids=None):
     """Show every warning by default. --details also lists the other running units."""
     now = int(time.time()) if now is None else now
     allocations = None
@@ -234,7 +234,7 @@ def report(root, state, jobs=None, *, record=False, details=False, now=None):
     for name, row in state['rows'].items():
         for step in row['stages']:
             for key, work in step['units'].items():
-                if work['status'] != 'running':
+                if work['status'] != 'running' or (active_ids is not None and id(work) not in active_ids):
                     continue
                 flags, values = _unit(root, name, step, key, work, allocations, now, record)
                 counts.update(flags)

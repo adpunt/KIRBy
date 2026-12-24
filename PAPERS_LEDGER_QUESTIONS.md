@@ -471,3 +471,7 @@ The comparison runs a search on each training fold without the reaction graph fe
 ### 26. What is still conditional in Paper 2?
 
 The generator experiment needs four distinguishable feature sets. Its random comparison could use random numbers or a random subset of actual features. The outline leaves that open. The tentative trastuzumab–HER2 comparison concerns ranking candidates without fitting on their labels. MODNet requires the Matbench task list, published folds, model settings and C02 results before it can be compared. The choice of adding uncertainty intervals from 1,000 resamples of molecule groups can wait for the results. It does not hold any search.
+
+The [Matbench comparison](tests/experiments/papers/outline_comparisons.py) has five held-out folds. Each needs one reference fit and eight comparisons of the original features. Each selected C02 hybrid adds eight more fits per fold. One hybrid on each of six tasks gives 510 fits in total. Four on each gives 1,230. Runtime for these fits is unknown. The earlier short check used a smaller model and cannot establish a production time.
+
+For the tentative generator comparison, the [description](PAPER_2_OUTLINE.md#L256) specifies Gaussian values and the [open issue](PAPER_2_OUTLINE.md#L657) records the difference from the script. The two proposed trastuzumab rankings would give ten held-out AUROCs over five folds. The earlier whole-dataset ranking cannot supply them. Neither tentative comparison creates a job.

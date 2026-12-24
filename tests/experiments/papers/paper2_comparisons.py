@@ -3,11 +3,11 @@
 Settings select the C03 groups and the direction of each transfer. In an
 isolated run, include only comparisons with all their requested inputs.
 """
-from experiments.papers import c03, transfer
+from experiments.papers import c03, outline_comparisons, transfer
 
 
 def named(key):
-    return key == c03.KEY or transfer.is_transfer(key)
+    return key == c03.KEY or transfer.is_transfer(key) or outline_comparisons.named(key)
 
 
 def name(key):
@@ -28,9 +28,11 @@ def rows(tasks, settings):
         comparisons[c03.KEY] = group
     for key in transfer.units(settings):
         comparisons[key] = list(transfer.dependencies(key))
+    for key in outline_comparisons.units(settings):
+        comparisons[key] = list(outline_comparisons.dependencies(key))
     for key, deps in comparisons.items():
-        # Transfer-only QM9 properties have no main ledger entries. Show the
-        # comparison and its hold. Never use another property's folds.
+        # Show missing Matbench tasks and transfer-only QM9 properties in the
+        # complete plan. Never use another task's folds in their place.
         needed = [ds for ds in deps if ds in plan.PAPER2_DATASETS]
         if not set(needed).issubset(present) or not present:
             continue
@@ -45,7 +47,10 @@ def rows(tasks, settings):
 
 
 def check(row, key, settings):
-    deps = c03.tasks(settings) if key == c03.KEY else list(transfer.dependencies(key))
+    if outline_comparisons.named(key):
+        deps = list(outline_comparisons.dependencies(key))
+    else:
+        deps = c03.tasks(settings) if key == c03.KEY else list(transfer.dependencies(key))
     if (row['kind'] != name(key).split(':')[0] or row['dataset'] != key or row['papers'] != [2]
             or not deps or row.get('datasets') != deps):
         return 'Comparison needs its own prediction tasks and searches. Review the plan.'
@@ -53,6 +58,10 @@ def check(row, key, settings):
 
 
 def hold(root, settings, rows_by_name, row, key):
+    if outline_comparisons.named(key):
+        why = outline_comparisons.hold(root, settings, key, rows_by_name)
+        if why:
+            return why
     if transfer.is_transfer(key):
         why = transfer.hold(root, settings, key)
         if why:
@@ -66,6 +75,8 @@ def hold(root, settings, rows_by_name, row, key):
 
 
 def result_file(root, key):
+    if outline_comparisons.named(key):
+        return outline_comparisons.result_file(root, key)
     return c03.result_file(root) if key == c03.KEY else transfer.result_file(root, key)
 
 
@@ -86,6 +97,8 @@ def command(python, root, row_name, row, key, settings, env, verify_only):
     env.pop('KIRBY_PAPERS_CLEAN_READ', None)
     if key == c03.KEY:
         cmd = c03.command(python, root)
+    elif outline_comparisons.named(key):
+        cmd = outline_comparisons.command(python, root, settings, key)
     else:
         env['KIRBY_SEARCH_AUG'] = 'none'
         cmd = transfer.command(python, root, key)
@@ -97,6 +110,8 @@ def validate(data, root, key, settings):
         raise ValueError(f'Incomplete comparison {key}')
     if key == c03.KEY:
         return c03.validate(data, root, settings)
+    if outline_comparisons.named(key):
+        return outline_comparisons.validate(data, root, settings, key)
     return transfer.validate(data, root, settings, key)
 
 
@@ -105,6 +120,7 @@ def report(current, settings):
     from experiments.papers import reaction_comparison
 
     rows_by_name = current.state['rows']
+    outline_comparisons.report(current, settings)
     groups = c03.tasks(settings)
     if groups:
         print(f'C03 | {len(groups)} prediction tasks | '

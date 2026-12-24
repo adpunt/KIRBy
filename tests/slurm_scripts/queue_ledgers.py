@@ -386,6 +386,13 @@ def papers_available(root, *, view_snapshot=False):
     timeouts = {}
 
     class SubmissionCheck(audit.Snapshot):
+        def confirm_timeouts(self, checked=None):
+            elapsed = {}
+            for name, step, key in job_status.timeout_retries(self.state, elapsed=elapsed, checked=checked):
+                if step != plan.LEGACY_FULL_STEP:
+                    work = self.stage_of(self.row(name), step)['units'][key]
+                    timeouts[id(work)] = name, elapsed[name, step, key]
+
         def unit_runnable(self, unit):
             # Only the specific saved claim was checked. The worker rechecks
             # liveness and attempt counts under the lock on allocation.
@@ -434,12 +441,8 @@ def papers_available(root, *, view_snapshot=False):
     if view_snapshot:
         # A first build accepts no retries or existing claims.
         return current
-    elapsed = {}
     if running:
-        for name, step, key in job_status.timeout_retries(state, elapsed=elapsed):
-            if step != plan.LEGACY_FULL_STEP:
-                work = current.stage_of(rows[name], step)['units'][key]
-                timeouts[id(work)] = name, elapsed[name, step, key]
+        current.confirm_timeouts()
     ready, retries = [], 0
     for row, step, key in papers_candidates(current, settings):
         ready.append(current.required_wall(row, step['name'], key))
@@ -500,16 +503,21 @@ def cmd_status(a):
             job_progress.report(current.root, state, my_jobs(strict=True), record=a.track, details=True)
             return
         current = papers_available(a.run, view_snapshot=True)
-        from experiments.papers import worker_queue
+        from experiments.papers import job_status, worker_queue
 
         settings = current.settings()
         jobs = my_jobs(strict=True)
+        checked = list(job_status._checked_claims(current.state))
+        if checked:
+            current.confirm_timeouts(checked)
         candidates = list(papers_candidates(current, settings, jobs))
         if current.settings() != settings:
             raise ValueError('Settings changed during the check. Repeat the status command.')
         worker_queue.report(current, jobs, candidates)
+        active = worker_queue.claims_report(checked, candidates)
         from experiments.papers import job_progress
-        job_progress.report(current.root, current.state, jobs, record=a.track, details=a.details)
+        job_progress.report(current.root, current.state, jobs, record=a.track, details=a.details,
+                            active_ids=active)
         print_closed(a.run)
     except (OSError, ImportError, KeyError, ValueError, TypeError, AttributeError) as exc:
         sys.exit(f'Cannot check Papers jobs for {a.run}. {exc}')
