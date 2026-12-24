@@ -2198,7 +2198,7 @@ def fold_standard_selection(reps, labels, groups, *, train_idx, fold_i,
                 pooled.append(entry)
         lower = base_search.lower_is_better
         pooled.sort(key=lambda e: (e['score_mean'] if lower else -e['score_mean'],
-                                   e['label']))
+                                   not e.get('full_search'), e['label']))
         skipped = []
         if distinct_features and len(pooled) > 1:
             chosen, skipped = _distinct_feature_hybrids(
@@ -9604,6 +9604,9 @@ def top_hybrids(search, downstream_model, n=2, *, budget=None,
             'label': ident_str,
         }
 
+        if 'full_search' in row:
+            entry['full_search'] = row['full_search']
+
         # Collapse duplicate identities BEFORE the cut. Without this a
         # refinement row and a checkpoint-reload row describing the same
         # configuration can fill both hybrid slots, and the grid reads as two
@@ -9651,7 +9654,7 @@ def top_hybrids(search, downstream_model, n=2, *, budget=None,
             f"from the result database; whether they were tuned is not recorded")
 
     ranked = sorted(by_identity.values(),
-                    key=lambda e: ((e[0] if lower else -e[0]), e[1]))
+                    key=lambda e: ((e[0] if lower else -e[0]), not e[2].get('full_search'), e[1]))
     tie_at_cut = _sel_tie_at_cut([(e[0], e[1]) for e in ranked], n,
                                  lambda e: e[1])
     selected = []
@@ -10635,6 +10638,8 @@ def fingerprint_mismatch(stored, current):
         return 'the file records nothing about the data it was computed from'
     if not current:
         return None  # nothing to compare against; leave the file alone
+    if stored.get('full_winners_sha256') != current.get('full_winners_sha256'):
+        return 'the selected full search scores changed'
     if stored.get('main_search_augmentation') != current.get('main_search_augmentation'):
         return 'the main search augmentation conditions changed'
     if stored.get('reduced_search_ids') != current.get('reduced_search_ids'):

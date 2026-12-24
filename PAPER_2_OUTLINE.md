@@ -103,10 +103,10 @@ drawing features from several views or not.
     uses the settings that recovered the best pruned scores on this task so
     repeated experiments can try fewer configurations.
 - **Which hybrid supplies the prediction result?** Where augmentation is available,
-  let the original, capped and uncapped hybrids compete on training samples.
-  Choose the blueprint on the inner folds and report its score on the held-out
-  samples. Keep this choice separate from the comparison of search time and scores.
-  Fast needs no separate capped search for this purpose.
+  let the original, capped and uncapped hybrids compete. For each model and
+  outer fold, use the inner scores to select a budget by pruning. Run full
+  at that budget and take its best hybrid. Report the prediction score on
+  the held-out samples. Fast only measures the cost of using a shorter list.
 - **Scope of the full comparison.** For each model and fold, full checks the budget
   selected by pruned. Call it the best score at that budget. A comparison over all
   budgets would require full results at every budget. Compare time only where the

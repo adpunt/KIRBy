@@ -244,6 +244,22 @@ python3 -Bu tests/experiments/papers/ledger.py --run "${NEW_RUN:?}" search-repor
 
 A full comparison needs every requested method on its own fold. A reduced comparison needs them on all five folds. The earlier November plan remains separate.
 
+#### Choose the prediction result
+
+For each outer fold and model, pruning chooses the feature budget. Full then compares every configuration at that budget, including original, capped and uncapped when available. The best inner score selects the hybrid for prediction. The test samples take no part in either choice.
+
+Preview this **after** adding both augmentation methods to the ledger and **before** starting any experiments that read a main hybrid. In the production checkout with the project environment active, run
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy &&
+export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7 &&
+python3 -Bu tests/experiments/papers/search_start.py --run "$NEW_RUN" --steps full_check --use-full-winners
+```
+
+On the complete December plan, expect 400 model and fold comparisons with 206,400 general configurations across the selected budgets. The preview opens nothing. After checking the results on ARC, repeat the command with `--apply` to open full comparisons and record the choice. Paper 2, Paper 3, fast, reduced and pretraining retain their existing switches. No jobs are submitted. An earlier prediction experiment that has already started prevents the change.
+
+The ledger checks only the relevant tasks. C01, C04, S01 and the independent MoleculeACE check can still run before the searches finish. C21 can still use its fixed hybrid or its original pruned winner. Other feature budgets, kNN and similarity retain their own pruned scores. The full comparisons do not change the lists for reduced searches. Saved predictions are checked against the scores used to select their features.
+
 #### Compare each search with full
 
 ```bash

@@ -4,10 +4,11 @@ from contextvars import ContextVar
 import json
 import os
 
-from experiments.papers import main_augmentation as aug
+from experiments.papers import full_winners, main_augmentation as aug
 
 FIELD = 'main_search_augmentation'
 VARIABLE = 'KIRBY_PAPERS_MAIN_AUGMENTATION'
+FULL_VARIABLE = 'KIRBY_PAPERS_FULL_WINNERS'
 PREFIX = 'augmentation_info/'
 # Only experiments reading the main search. C21 uses its original hybrid.
 PAPER2 = frozenset(('c02', 'c08', 'c09', 'c11', 'c16', 'c17', 'c18', 'c19',
@@ -16,10 +17,14 @@ PAPER3 = frozenset(('s02', 's05', 's08', 's09', 's10'))
 _CHECK = ContextVar('paper_validation', default=None)
 
 
-def _selected(settings, task, step, key):
+def uses_main(step, key):
     from experiments.papers import plan
-    if not ((step == 'paper2' and (key in PAPER2 or plan.META_UNIT_RE.fullmatch(key)))
-            or (step == 'paper3' and key in PAPER3)):
+    return bool((step == 'paper2' and (key in PAPER2 or plan.META_UNIT_RE.fullmatch(key)))
+                or (step == 'paper3' and key in PAPER3))
+
+
+def _selected(settings, task, step, key):
+    if not uses_main(step, key):
         return ()
     if 'searches' not in settings:
         # A comparison checking its own earlier result has the worker request.
@@ -31,14 +36,23 @@ def _selected(settings, task, step, key):
 
 def expected(settings, task, step, key):
     extras = _selected(settings, task, step, key)
-    return {FIELD: list(extras)} if extras else {}
+    result = {FIELD: list(extras)} if extras else {}
+    if uses_main(step, key):
+        if 'searches' not in settings:
+            result.update(_worker_full(task))
+        elif full_winners.enabled(settings):
+            result[full_winners.FIELD] = full_winners.identity(settings, task)
+    return result
 
 
 def configure(env, settings, task, step, key):
     env.pop(VARIABLE, None)
-    extras = _selected(settings, task, step, key)
-    if extras:
-        env[VARIABLE] = json.dumps([task, extras])
+    env.pop(FULL_VARIABLE, None)
+    fields = expected(settings, task, step, key)
+    if FIELD in fields:
+        env[VARIABLE] = json.dumps([task, fields[FIELD]])
+    if full_winners.FIELD in fields:
+        env[FULL_VARIABLE] = json.dumps([task, fields[full_winners.FIELD]])
 
 
 def _worker(task=None):
@@ -50,17 +64,30 @@ def _worker(task=None):
     return name, aug.choices({'searches': {'pruned': {aug.FIELD: methods}}})
 
 
+def _worker_full(task):
+    if not os.environ.get('KIRBY_PAPERS_RUN') or not os.environ.get(FULL_VARIABLE):
+        return {}
+    name, digest = json.loads(os.environ[FULL_VARIABLE])
+    if (task is not None and name != task) or not isinstance(digest, str) or len(digest) != 64:
+        raise ValueError(f'Expected the full search for {task}')
+    return {full_winners.FIELD: digest}
+
+
 def identity():
-    methods = _worker()[1]
-    return {FIELD: list(methods)} if methods else {}
+    task, methods = _worker()
+    info = {FIELD: list(methods)} if methods else {}
+    return dict(info, **_worker_full(task))
 
 
 @contextmanager
 def checking(settings, task, step, key, record):
     """Validate saved results against their run, even outside a worker."""
-    extra = _selected(settings, task, step, key)
-    found = record.get(FIELD) if isinstance(record, dict) else None
-    if found != (list(extra) if extra else None):
+    fields = expected(settings, task, step, key)
+    extra = tuple(fields.get(FIELD, ()))
+    current = record if isinstance(record, dict) else {}
+    if current.get(full_winners.FIELD) != fields.get(full_winners.FIELD):
+        raise ValueError(f'{task} {key} used different full search scores')
+    if current.get(FIELD) != fields.get(FIELD):
         raise ValueError(f'{task} {key} used different main search conditions')
     token = _CHECK.set((task, extra))
     try:

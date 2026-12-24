@@ -194,6 +194,14 @@ def describe(current, proposed, paper='paper3'):
     for reason, n in counts.items():
         print(f'  {n} {reason}')
     print(f"Full comparisons | {comparisons['ok']} of {sum(comparisons.values())} recorded complete")
+    from experiments.papers import full_winners
+    use_full = full_winners.enabled(proposed)
+    if use_full:
+        print('Hybrid predictions use full scores at each model’s best pruned budget. '
+              'Each prediction task waits for its own full comparisons.')
+    else:
+        print('Hybrid predictions use pruned scores. To use full scores, preview '
+              'search_start.py --steps full_check --use-full-winners before starting those experiments.')
     if ready:
         title = 'Eligible pruned searches by fold' if aug.choices(proposed) else 'Eligible pruned folds'
         print(title + ' | ' + ', '.join(ready))
@@ -225,7 +233,10 @@ def describe(current, proposed, paper='paper3'):
             details = ' | ' + ', '.join(keys) if paper == 'paper2' else ''
             print(f'  {task} | {len(keys)} eligible{details}')
     print('Counts describe ledger status only. Verify completed scores per prediction task.')
-    print(f'Select pruned and open Paper {paper[-1]}. All other steps and experiment settings stay unchanged.')
+    if use_full:
+        print(f'Open Paper {paper[-1]} with the existing choice of full winners. Other steps stay unchanged.')
+    else:
+        print(f'Select pruned and open Paper {paper[-1]}. All other steps and experiment settings stay unchanged.')
 
 
 def start(root, *, apply=False, paper='paper3', only=None, moleculeace=None):
@@ -261,7 +272,7 @@ def start(root, *, apply=False, paper='paper3', only=None, moleculeace=None):
             moleculeace_check.copy_inputs(current, *inputs)
             print('MoleculeACE | verified 30 private input files for production')
         if json.loads(before) == proposed:
-            print(f'Paper {paper[-1]} already open with pruned searches.' if not only
+            print(f'Paper {paper[-1]} already open with the selected searches.' if not only
                   else 'The selected experiments were already open. No changes.')
             return
         with NamedTemporaryFile('w', dir=current.root, delete=False) as tmp:

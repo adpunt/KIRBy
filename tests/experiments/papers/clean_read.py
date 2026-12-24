@@ -75,6 +75,13 @@ def read(task, reps, labels, groups, train, fold, n, seed, suffix, namespace,
     conditions = source.get('conditions', {'none': saved})
     if set(paths) != set(conditions):
         raise ValueError('Missing pruned augmentation conditions')
+    from experiments.papers import full_winners
+    comparisons = ()
+    if (not original_only and tier == 'general' and objective == 'predictive'
+            and full_winners.enabled(settings)):
+        comparisons = full_winners.comparisons(root, settings, task, fold, verify=True)
+        if {entry.model for entry in comparisons} != set(grid['models']):
+            raise ValueError(f'Different full and pruned models for {task} fold {fold}')
     searches = _shared.PrecomputeResults()
     for method, file in paths.items():
         details = conditions[method]
@@ -85,20 +92,22 @@ def read(task, reps, labels, groups, train, fold, n, seed, suffix, namespace,
         with _cache_root_override(file.parent.parent):
             searches[method] = _read_one(file, stamps[method], task, training, labels[train],
                                         groups[train], details, grid, tier, objective, spec,
-                                        source['source_sha256'])
+                                        source['source_sha256'], comparisons)
+    full_winners.unchanged(comparisons)
     if stamps != {m: audit._search_stamp(p) for m, p in paths.items()}:
         raise ValueError('Pruned scores changed while reading conditions')
     return searches
 
 
-def _read_one(path, stamp, task, training, labels, groups, saved, grid, tier, objective, spec, digest):
+def _read_one(path, stamp, task, training, labels, groups, saved, grid, tier, objective, spec,
+              digest, comparisons=()):
     key = ('papers-clean', path, stamp, tier, objective, tuple(training), digest,
-           json.dumps(saved, sort_keys=True))
+           json.dumps(saved, sort_keys=True), comparisons)
     entry = _shared._FOLD_SEARCH_MEMO.get(key)
     if entry is None:
         dependencies = {}
         cached = _load(path, task, training, labels, groups, saved, grid,
-                       tier, objective, spec, dependencies)
+                       tier, objective, spec, dependencies, comparisons)
     else:
         cached, dependencies = entry
     for file, before in dependencies.items():
@@ -110,7 +119,24 @@ def _read_one(path, stamp, task, training, labels, groups, saved, grid, tier, ob
     return cached
 
 
-def _load(path, task, reps, labels, groups, saved, grid, tier, objective, spec, dependencies):
+def _with_full_scores(rows, identity, method, comparisons):
+    """Use every configuration at the selected budget. Keep the other budgets for fixed-budget comparisons."""
+    selected = {entry.model: result_cache.canon(entry.budget) for entry in comparisons}
+    kept = [row for row in rows if row['rep_subset'] == 'all'
+            and row['budget'] != selected[row['model']]]
+    complete = []
+    for entry in comparisons:
+        with _ReadOnly(entry.db) as db:
+            scores = [r for r in db.fetch_rows(identity) if r['aug_strategy'] == method]
+        if not scores or any(r['model'] != entry.model or r['budget'] != selected[entry.model]
+                             or r['rep_subset'] != 'all' for r in scores):
+            raise ValueError(f'Missing or mismatched full scores for {entry.model}, {method}')
+        complete.extend(scores)
+    return complete + kept
+
+
+def _load(path, task, reps, labels, groups, saved, grid, tier, objective, spec, dependencies,
+          comparisons=()):
     geometry = objective == 'similarity'
     metric = _objective_metric_name(objective) if geometry else spec.metric
     lower = False if geometry else spec.lower_is_better
@@ -124,6 +150,8 @@ def _load(path, task, reps, labels, groups, saved, grid, tier, objective, spec, 
                     rep_pool=_rep_pool_key([(k, v.shape) for k, v in reps.items()]))
     with _ReadOnly(path) as db:
         rows = db.fetch_rows(identity)
+    if comparisons:
+        rows = _with_full_scores(rows, identity, method, comparisons)
     scored = saved['inner_folds']
     models = grid['models']
     # KIRBy breaks exact ties by first occurrence. SQLite storage order can
@@ -154,6 +182,11 @@ def _load(path, task, reps, labels, groups, saved, grid, tier, objective, spec, 
         ordered[order[m].pop(cfg)] = r
         seen.add((None if geometry else m, r['budget']))
     results = [ordered[k] for k in sorted(ordered)]
+    if comparisons:
+        selected = {entry.model: entry.budget for entry in comparisons}
+        for r in results:
+            r['full_search'] = r['budget'] == selected[r['model']]
+        results.sort(key=lambda r: not r['full_search'])
     required = {(m, b) for m in ([None] if geometry else models) for b in grid['budgets']}
     if required != seen:
         raise ValueError(f'Incomplete {tier} {objective} scores at {path}')

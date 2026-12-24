@@ -117,7 +117,14 @@ def _worker(root, rows, settings, checked, name, stage, key, mode=additional_sea
     row = rows[name]
     if additional_search.mode(stage, key, row['dataset']) != mode:
         raise ValueError(f'{name} {stage} {key} uses the wrong search')
-    expected = ledger.reduction_request(settings, row)
+    expected = ledger.reduction_request(settings, row, paper3=stage in ('paper3', P.NOISE_REST_STEP))
+    if expected.get('use_full_winners'):
+        direct = {ds: _record(ds, expected) for ds in expected['datasets']}
+        for ds, record in direct.items():
+            if (not record.get('full_winners_sha256') or record['lists'] != checked[ds]['lists']
+                    or record['folds'] != checked[ds]['folds']):
+                raise ValueError(f'{ds}: the full search changed the reduced lists or pruned scores')
+        checked = direct
     expected['records'] = {ds: checked[ds]['id'] for ds in expected['datasets']}
     argv, env, _ = worker.prepared_command(name, row, stage, key, root, verify_only=True)
     # A mixed experiment must still read the calibrated search outside reduced().

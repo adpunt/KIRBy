@@ -72,19 +72,20 @@ class Snapshot(ledger.PapersLedger):
             self._ready = super().checkpoint_ready()
         return self._ready
 
-    def reduced_search_ids(self, name):
+    def reduced_search_ids(self, name, *, paper3=True):
         if not hasattr(self, '_ids'):
             self._ids = {}
-        if name not in self._ids:
-            self._ids[name] = super().reduced_search_ids(name)
-        return self._ids[name]
+        key = (name, paper3)
+        if key not in self._ids:
+            self._ids[key] = super().reduced_search_ids(name, paper3=paper3)
+        return self._ids[key]
 
     def reduction_hold(self, request):
         # All units for these prediction tasks use the same settings and folds
         # in this snapshot. Check each shared set of files once.
         if not hasattr(self, '_search_holds'):
             self._search_holds = {}
-        key = tuple(request['datasets'])
+        key = (tuple(request['datasets']), request.get('use_full_winners', False))
         if key not in self._search_holds:
             self._search_holds[key] = super().reduction_hold(request)
         return self._search_holds[key]

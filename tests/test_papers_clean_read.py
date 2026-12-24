@@ -14,6 +14,7 @@ from kirby.hybrid import RANKING_METRICS, internal_holdout_split
 from kirby.result_cache import ResultCache
 
 engine = import_module('kirby.find_best_hybrid')
+_create_scores = ResultCache.__init__
 
 
 def _allocations(namespace, data, train, evaluators, spec):
@@ -307,3 +308,75 @@ def test_original_only_reads_the_verified_fold_before_augmentation(fold, tmp_pat
     path.rename(path.with_suffix('.old'))
     with pytest.raises(SystemExit, match='cannot read'):
         _shared.fold_standard_selection(**options, original_only=True)
+
+
+def _save_comparisons(root, args, monkeypatch):
+    from experiments.papers import full_check, full_budget, main_augmentation as aug, plan, saved_search
+
+    task = args['dataset_name']
+    settings = ledger.read_settings(root)
+    settings.update(experiments_search='pruned', use_full_winners=True)
+    (root / ledger.SETTINGS_NAME).write_text(json.dumps(settings))
+    evaluators = set()
+    reports = []
+    for unit in plan.full_check_units(task, 1):
+        model, i, budget, source, cache = full_check._request(root, settings, task, unit)
+        inputs = source['input_record']
+        grid = dict(inputs['general'], budgets=[budget])
+        path = full_budget.source_path(cache, task, 5, i)
+        entries = []
+        for method in aug.methods(settings, task):
+            for j, (a, b, imp, ev, count) in enumerate(saved_search._order(grid, args['reps'], model)):
+                evaluators.add(ev)
+                bp = engine.Blueprint(list(args['reps']), a, imp, b, rep_count=count,
+                                      internal_evaluator=ev, augmentation_strategy=method,
+                                      n_folds=5, metric='rmse', objective='predictive',
+                                      lower_is_better=True)
+                winner = 'capped' if model == 'dnn' else 'uncapped'
+                score = (.0625 if method == winner and j == 0 else
+                         .25 if method == 'none' else .125)
+                entries.append(dict(aug.constants(task, method), model=model, tier=reduced_search.clean_tier(task),
+                                    objective='predictive', allocation_method=a, importance_method=imp,
+                                    budget=b, metric='rmse', ranking_metric='rmse', blueprint=bp,
+                                    internal_evaluator=ev, rep_count=count, score_mean=score, score_std=0.,
+                                    n_features=b, fold_scores=[score]*5, labels_hash=inputs['labels_hash'],
+                                    groups_hash=inputs['groups_hash'], rep_pool=repr(tuple(sorted(inputs['widths'].items())))))
+        with monkeypatch.context() as patch:
+            patch.setattr(ResultCache, '__init__', _create_scores)
+            with ResultCache(path.stem, cache) as db:
+                db.upsert_rows(entries)
+        scores = full_budget.inspect_store(task, i, model, budget, source, cache)
+        report = full_check._report(unit, model, i, budget, source, dict(scores, seconds=5.), ledger.now())
+        target = plan.result_file(root, plan.FULL_CHECK_STEP, task, unit)
+        full_check._save(root, target, full_check._checked(report, path))
+        reports.append(target)
+    for method in aug.methods(settings, task):
+        with engine._cache_root_override(aug.cache(settings, 'pruned', method)):
+            _allocations(path.stem, args, args['train_idx'], evaluators, full.require(task))
+    return reports
+
+
+@pytest.mark.parametrize('fold', [('capped', 'uncapped')], indirect=True)
+def test_full_winners_use_matching_models_and_preserve_other_budgets(fold, tmp_path, monkeypatch):
+    path, args = fold
+    original = path.read_bytes()
+    reports = _save_comparisons(tmp_path, args, monkeypatch)
+    results = _shared.fold_searches(**args)
+    chosen = _shared.fold_standard_selection(**args, n_base=1, n_hybrids=1, distinct_features=False)
+    for model, method in [('dnn', 'capped'), ('svm', 'uncapped')]:
+        entry = chosen[model]['hybrids'][0]
+        assert entry['aug_condition'] == method and entry['score_mean'] == .0625
+        best = _shared.top_hybrids(results[method], model, n=1)['selected'][0]
+        assert best['full_search'] and best['score_mean'] == .0625
+        assert best['blueprint'].augmentation_strategy == method
+        by_budget = results[method].best_by_model_budget[model]
+        assert len(by_budget) == 8
+        assert sum(r['full_search'] for r in by_budget.values()) == 1
+    assert path.read_bytes() == original
+    reports[0].unlink()
+    with pytest.raises(SystemExit, match='Waiting for the full search'):
+        _shared.fold_searches(**args)
+    for tier, objective in [('general_distance', 'predictive'), ('general', 'similarity')]:
+        other = _shared.fold_searches(**args, tier=tier, objective=objective)
+        assert all('full_search' not in r for result in other.values() for r in result.all_results)
+    assert set(_shared.fold_searches(**args, original_only=True)) == {'none'}

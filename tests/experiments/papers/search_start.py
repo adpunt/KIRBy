@@ -79,7 +79,7 @@ def missing_settings(current, settings, steps):
     return missing
 
 
-def _proposal(current, settings, steps, domains=None):
+def _proposal(current, settings, steps, domains=None, *, use_full_winners=False):
     from experiments.papers import ledger
 
     state = current.state
@@ -161,6 +161,21 @@ def _proposal(current, settings, steps, domains=None):
         proposal['experiments_search'] = 'pruned'
     if proposal['experiments_search'] != 'pruned':
         raise ValueError('Check the existing experiments_search selection. The standard source is pruned.')
+    from experiments.papers import full_winners
+    if use_full_winners and not full_winners.enabled(proposal):
+        if plan.FULL_CHECK_STEP not in steps:
+            raise ValueError('Use --use-full-winners with --steps full_check')
+        for task, row in rows.items():
+            for stage in row['stages']:
+                step = stage['name']
+                if step not in plan.EXPERIMENT_STEPS:
+                    continue
+                for key, unit in stage['units'].items():
+                    if (unit['status'] != 'pending' or unit['attempts']) and not (
+                            ledger.can_start_before_augmented_search(settings, row, step, key)):
+                        raise ValueError(f'{task} {key} already started using the earlier search. '
+                                         'Keep those results separate.')
+        proposal[full_winners.SETTING] = True
     return proposal
 
 
@@ -176,6 +191,24 @@ def preview_reader(current, proposed):
     reader.state = current.state
     reader._settings = proposed
     return reader
+
+
+def _full_size(current, settings):
+    """Count the general configurations at one selected budget per model and fold."""
+    from experiments.papers import full_search_audit, saved_search, search_inputs
+
+    total = 0
+    for task, row in current.state['rows'].items():
+        if row['kind'] != 'dataset' or task not in settings[TASKS]:
+            continue
+        grid, _ = search_inputs.expected_grid(task, 'full')
+        names = full_search_audit._representations(task)
+        multiplier = settings['n_outer_folds'] * len(aug.methods(settings, task))
+        # Every budget uses the same list of configurations.
+        one = dict(grid, budgets=[grid['budgets'][0]])
+        for model in grid['models']:
+            total += multiplier * sum(1 for _ in saved_search._order(one, names, model))
+    return total
 
 
 def _report(current, proposed):
@@ -223,7 +256,16 @@ def _report(current, proposed):
                     by_domain[domain][status] += 1
             if units:
                 ready.append(f'{task} {step} {len(units)} units')
-    print('Search source for both papers and reduced-search verification | ' + proposed['experiments_search'])
+    from experiments.papers import full_winners
+    if full_winners.enabled(proposed):
+        print('Both papers | full prediction scores at the budget selected by pruning '
+              'for each model and fold')
+        print('Pruned scores | other budgets, kNN, similarity and the lists for reduced searches')
+    else:
+        print('Search source for both papers and reduced-search verification | ' + proposed['experiments_search'])
+    if proposed['open'].get(plan.FULL_CHECK_STEP):
+        print(f'Full | one budget per model and fold, selected by pruning | '
+              f'{_full_size(current, proposed):,} general configurations planned')
     ready_tasks = sorted(set(proposed[TASKS]).difference(t for group in waiting.values() for t in group))
     print(f"{audit._count(len(ready_tasks), 'prediction task')} with the required choices | " +
           ', '.join(ready_tasks))
@@ -296,7 +338,7 @@ def _isolated_full(current, settings, steps, domains, *, report):
     return proposed
 
 
-def start(root, steps, *, apply=False, domains=None, isolated=False):
+def start(root, steps, *, apply=False, domains=None, isolated=False, use_full_winners=False):
     from experiments.papers import audit, ledger
 
     current = audit.Snapshot(root)
@@ -308,8 +350,10 @@ def start(root, steps, *, apply=False, domains=None, isolated=False):
 
     def proposed(*, report=False):
         if isolated:
+            if use_full_winners:
+                raise ValueError('The isolated comparison does not open paper experiments')
             return _isolated_full(current, json.loads(before), steps, domains, report=report)
-        return _proposal(current, json.loads(before), steps, domains)
+        return _proposal(current, json.loads(before), steps, domains, use_full_winners=use_full_winners)
 
     proposal = proposed(report=True)
     if not isolated:
@@ -348,13 +392,16 @@ def main(argv=None):
                         help='continue an isolated pruned search with --steps full_check')
     parser.add_argument('--domains', nargs='+', choices=DOMAINS,
                         help='Open pruned searches for these domains and keep already open tasks')
+    parser.add_argument('--use-full-winners', action='store_true',
+                        help='use the full prediction search at each model’s selected budget for both papers')
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args(argv)
     if args.apply and not args.steps:
         parser.error('Name the steps that passed their server checks with --steps')
     try:
         steps = args.steps or (('search_pruned',) if args.domains else INITIAL)
-        start(args.run.resolve(), steps, apply=args.apply, domains=args.domains, isolated=args.isolated)
+        start(args.run.resolve(), steps, apply=args.apply, domains=args.domains, isolated=args.isolated,
+              use_full_winners=args.use_full_winners)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, TimeoutError) as exc:
         parser.error(str(exc))
 

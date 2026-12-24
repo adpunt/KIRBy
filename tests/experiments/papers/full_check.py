@@ -71,30 +71,37 @@ def _checked(report, db):
     return dict(report, report_sha256=checksum)
 
 
+def existing(root, settings, task, unit):
+    """Read a report only if it still matches the pruned inputs and full database."""
+    model, fold, budget, source, cache = _request(root, settings, task, unit)
+    path = P.result_file(Path(root).resolve(), P.FULL_CHECK_STEP, task, unit)
+    if path.exists():
+        if (not path.is_file() or path.stat().st_nlink != 1
+                or path.stat().st_size > 2 * pruned_winners.MAX_BYTES):
+            raise ValueError(f'Invalid comparison file at {path}')
+        report = json.loads(path.read_text())
+        db = full_budget.source_path(cache, task, settings['n_outer_folds'], fold)
+        identity = dict(prediction_task=task, unit=unit, fold=fold, model=model, budget=budget,
+                        source=source, result_status='ok', db=str(db))
+        if (not isinstance(report, dict) or not db.is_file()
+                or any(report.get(k) != v for k, v in identity.items())):
+            raise ValueError(f'Stale or incomplete comparison at {path}')
+        # Earlier outputs are still checked against both stores by scan_disk,
+        # outside the claim lock. Never spend an attempt on a stale report.
+        if 'report_sha256' not in report:
+            raise ValueError(f'Existing comparison needs verification. Run the worker '
+                             f'without --no-sync and check {path} if still held.')
+        checksum = report.pop('report_sha256')
+        if checksum != _checked(report, db)['report_sha256']:
+            raise ValueError(f'Stale or incomplete comparison at {path}')
+        return dict(report, report_sha256=checksum)
+    return None
+
+
 def hold(root, settings, task, unit):
-    """Check the source index without opening the comparison database or creating paths."""
+    """Check a comparison without opening the score database or creating files."""
     try:
-        model, fold, budget, source, cache = _request(root, settings, task, unit)
-        path = P.result_file(Path(root).resolve(), P.FULL_CHECK_STEP, task, unit)
-        if path.exists():
-            if (not path.is_file() or path.stat().st_nlink != 1
-                    or path.stat().st_size > 2 * pruned_winners.MAX_BYTES):
-                raise ValueError(f'Invalid comparison file at {path}')
-            report = json.loads(path.read_text())
-            db = full_budget.source_path(cache, task, settings['n_outer_folds'], fold)
-            identity = dict(prediction_task=task, unit=unit, fold=fold, model=model, budget=budget,
-                            source=source, result_status='ok', db=str(db))
-            if (not isinstance(report, dict) or not db.is_file()
-                    or any(report.get(k) != v for k, v in identity.items())):
-                raise ValueError(f'Stale or incomplete comparison at {path}')
-            # Earlier outputs are still checked against both stores by scan_disk,
-            # outside the claim lock. Never spend an attempt on a stale report.
-            if 'report_sha256' not in report:
-                raise ValueError(f'Existing comparison needs verification. Run the worker '
-                                 f'without --no-sync and check {path} if still held.')
-            checksum = report.pop('report_sha256')
-            if checksum != _checked(report, db)['report_sha256']:
-                raise ValueError(f'Stale or incomplete comparison at {path}')
+        existing(root, settings, task, unit)
     except (OSError, KeyError, ValueError, TypeError, RecursionError, sqlite3.Error) as exc:
         return f'Cannot compare {task} {unit}. {exc}'
     return None

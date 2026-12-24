@@ -288,7 +288,7 @@ def uses_reduced_search(stage, key, dataset=None):
     return mode(stage, key, dataset) is not None
 
 
-def reduction_request(settings, row, *, comparison=False):
+def reduction_request(settings, row, *, comparison=False, paper3=False):
     """Use the agreed rule. No per-run numerical score gap is required."""
     from experiments.reduction_record import RULE
     if not comparison and settings.get('experiments_search') != 'pruned':
@@ -310,6 +310,10 @@ def reduction_request(settings, row, *, comparison=False):
                   if aug.choices(settings) and aug.donors(ds)}
     if conditions:
         request['augmentation'] = conditions
+    if paper3 and not comparison:
+        from experiments.papers import full_winners
+        if full_winners.enabled(settings):
+            request[full_winners.SETTING] = True
     return request
 
 
@@ -657,7 +661,9 @@ class PapersLedger(L_mod.Ledger):
         if name == P.LEGACY_FULL_STEP:
             return 'November full searches are for inspection only. Use full_check for the best budget.'
         if name in P.COMPARISON_STEPS:
-            if row['kind'] != 'dataset' or st.get('paper3_smoke'):
+            first = bool(st.get('paper3_smoke'))
+            if row['kind'] != 'dataset' or (first and not (
+                    name == P.FULL_CHECK_STEP and st.get('use_full_winners') is True)):
                 return 'Comparison requires a main prediction task'
             if st.get('n_outer_folds') != 5 or st.get('aug_conditions') != ['none']:
                 return 'Comparison requires the standard 5 outer folds without augmentation'
@@ -665,7 +671,7 @@ class PapersLedger(L_mod.Ledger):
             if why:
                 return why
             try:
-                planned = P.comparison_units(name, row['dataset'], 5)
+                planned = P.comparison_units(name, row['dataset'], 1 if first else 5)
             except ValueError as exc:
                 return str(exc)
             if set(planned) != stage['units'].keys():
@@ -1038,9 +1044,28 @@ class PapersLedger(L_mod.Ledger):
         request.pop('augmentation', None)
         return self.check_pruned_inputs(request, original_only=True)
 
+    def full_winner_hold(self, tasks):
+        """Check completion without opening score databases while assigning work."""
+        from experiments.papers import full_winners
+
+        settings = self.settings(False)
+        if not full_winners.enabled(settings):
+            return None
+        for ds in tasks:
+            work = self.stage_of(self.row(ds), P.FULL_CHECK_STEP)
+            keys = P.full_check_units(ds, 1 if settings.get('paper3_smoke') else settings['n_outer_folds'])
+            verified = sum(work['units'].get(k, {}).get('status') == 'ok' for k in keys) if work else 0
+            if not keys or verified != len(keys):
+                return f'waiting for full searches on {ds}, {verified} of {len(keys)} complete'
+        return None
+
     def check_pruned_inputs(self, request, *, original_only=False):
         from experiments.papers import pruned_winners
         from experiments.reduction_record import source_path
+        if request.get('use_full_winners'):
+            reason = self.full_winner_hold(request['datasets'])
+            if reason:
+                return reason
         for ds in request['datasets']:
             step = self.stage_of(self.row(ds), 'search_pruned')
             from experiments.papers import main_augmentation
@@ -1196,6 +1221,13 @@ class PapersLedger(L_mod.Ledger):
             why = self.reduction_hold(request)
             if why:
                 return why
+        if stage['name'] in P.EXPERIMENT_STEPS and not independent and self._settings.get('use_full_winners'):
+            from experiments.papers import selected_features
+            if (selected_features.uses_main(stage['name'], unit_key)
+                    or (stage['name'] != 'paper2' and uses_reduced_search(stage['name'], unit_key, row['dataset']))):
+                why = self.full_winner_hold(row.get('datasets') or [row['dataset']])
+                if why:
+                    return why
         if stage['name'] == P.REDUCED_STEP:
             from experiments.papers import reduced_check
             return reduced_check.hold(self, row['dataset'], unit_key)
@@ -1292,11 +1324,11 @@ class PapersLedger(L_mod.Ledger):
                 state = 'waiting'
         return state
 
-    def reduced_search_ids(self, name):
+    def reduced_search_ids(self, name, *, paper3=True):
         """Verify the saved reduction against the same clean folds used at dispatch."""
         from experiments.reduction_record import reduced_record
         import sqlite3
-        request = reduction_request(self.settings(False), self.row(name))
+        request = reduction_request(self.settings(False), self.row(name), paper3=paper3)
         why = self.reduction_hold(request)
         if why:
             raise ValueError(why)
@@ -1345,7 +1377,9 @@ class PapersLedger(L_mod.Ledger):
         reduced_ids = None
         if (not data.get('skipped') and data.get('result_status') != 'skipped'
                 and uses_reduced_search(step, key, name)):
-            reduced_ids = self.reduced_search_ids(name)
+            reduced_ids = (self.reduced_search_ids(name, paper3=False)
+                           if step == 'paper2' and settings.get('use_full_winners')
+                           else self.reduced_search_ids(name))
             if step == 'paper2' or key in P.PAPER3_EXPERIMENTS['similarity']:
                 if data.get('reduced_search_id') != reduced_ids[name]:
                     raise ValueError(f'{name} {key} has missing or changed reduced search settings')
@@ -1774,9 +1808,15 @@ def _paper3_smoke_plan(st, names):
     search = 'search_' + st['experiments_search']
     rows = {ds: P.build_row(ds, settings=st) for ds in names}
     rows.update(P.comparison_rows(names))
+    wanted = {'reps', search, 'paper3'}
+    if st.get('use_full_winners') is True:
+        wanted.add(P.FULL_CHECK_STEP)
     for row in rows.values():
-        row['stages'] = [s for s in row['stages'] if s['name'] in ('reps', search, 'paper3')]
+        row['stages'] = [s for s in row['stages'] if s['name'] in wanted]
         for step in row['stages']:
+            if step['name'] == P.FULL_CHECK_STEP:
+                first = P.full_check_units(row['dataset'], 1)
+                step['units'] = {key: step['units'][key] for key in first}
             if step['name'] == search:
                 step['units'] = {k: u for k, u in step['units'].items()
                                  if k.split('__')[0] == P.SEARCH_UNIT.format(fold=0)}
@@ -1805,6 +1845,9 @@ def make_smoke(source, root, datasets=None, *, search=None):
     st.update(paper3_smoke=True)
     search = f'search_{chosen}'
     st['open'] = {k: k in (search, 'paper3') for k in P.GATED_STEPS}
+    from experiments.papers import full_winners
+    if full_winners.enabled(st):
+        st['open'][P.FULL_CHECK_STEP] = True
     names = datasets or P.PAPER3_DATASETS
     rows = _paper3_smoke_plan(st, names)
     _smoke_caches(st, root, names, (chosen,))

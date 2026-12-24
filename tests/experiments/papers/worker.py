@@ -167,7 +167,8 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
         env.update(KIRBY_PAPERS_CLEAN_READ='1', KIRBY_TUNE='0')
     mode = additional_search.mode(stage_name, unit_key, row['dataset'])
     if mode:
-        env[mode] = json.dumps(reduction_request(st, row))
+        env[mode] = json.dumps(reduction_request(
+            st, row, paper3=stage_name in ('paper3', P.NOISE_REST_STEP)))
         env.update(KIRBY_TUNE='0', KIRBY_RESULT_DB='1')
         if mode == additional_search.REDUCED:
             env['KIRBY_SEARCH_PRUNING'] = 'none'

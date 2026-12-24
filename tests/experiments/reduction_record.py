@@ -101,6 +101,14 @@ def _inputs(dataset, request):
     relevant = {k: grid[k] for k in ('models', 'budgets', *(f + 's' for f in FIELDS))}
     if methods:
         relevant['augmentation'] = ['none', *methods]
+    if request.get('use_full_winners'):
+        from experiments.papers import full_winners, ledger
+
+        settings = ledger.read_settings(Path(request['cache']).parent)
+        if (not full_winners.enabled(settings)
+                or Path(request['cache']) != Path(ledger.search_cache(settings, 'pruned'))):
+            raise ValueError(f'{dataset}: different full search settings')
+        relevant[full_winners.FIELD] = full_winners.identity(settings, dataset)
     return paths, _revision(paths), json.dumps(relevant, sort_keys=True)
 
 
@@ -152,6 +160,9 @@ def _prepare(dataset, paths, revision, grid_json, *, verify_only=False):
     directory = target.parent
     if target.is_file() and not verify_only:
         return _saved(target, key)
+    # Paper 3 can use the full result on unchanged training samples. Only the
+    # pruned scores determine the lists for searches on changed samples.
+    full_digest = grid.pop('full_winners_sha256', None)
     methods = grid.pop('augmentation', ['none'])
     width = len(methods)
     sources = []
@@ -223,6 +234,8 @@ def _prepare(dataset, paths, revision, grid_json, *, verify_only=False):
         grid=grid,
         planned_per_fold=sizes(lists, grid),
     )
+    if full_digest:
+        record['full_winners_sha256'] = full_digest
     if width > 1:
         record['augmentation'] = methods
         record['planned_per_fold'] = {k: width * v for k, v in record['planned_per_fold'].items()}

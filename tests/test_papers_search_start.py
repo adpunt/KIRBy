@@ -24,6 +24,17 @@ def _make(tmp_path, tasks=('logd', 'herg_ki'), name='new'):
     return current
 
 
+def test_full_counts_one_budget_per_model_and_fold(tmp_path):
+    from experiments.papers import enable_augmentation
+
+    current = _make(tmp_path, plan.PAPER2_DATASETS)
+    search_start.start(current.root, ['search_pruned'], apply=True)
+    current.load()
+    assert search_start._full_size(current, current.settings()) == 80400
+    settings, *_ = enable_augmentation._proposal(current, ['capped', 'uncapped'], fast_uncapped=True)
+    assert search_start._full_size(current, settings) == 206400
+
+
 def _done(current, tasks):
     with current.locked():
         for task in tasks:
@@ -483,3 +494,142 @@ def test_qm9_fold_choice_leaves_views_and_normal_search_dependencies(tmp_path):
         row = current.row(task)
         assert not current.runnable_units(row, current.stage_of(row, 'search_pruned'))
     assert not any(current.settings()['open'].values())
+
+
+def test_full_winners_are_explicit_and_independent_results_survive(tmp_path, capsys):
+    from experiments.papers import full_winners
+
+    task = 'herg_ki'
+    current = _make(tmp_path, (task,))
+    search_start.start(current.root, ['search_pruned'], apply=True)
+    with current.locked():
+        row = current.row(task)
+        current.stage_of(row, 'paper2')['units']['c01'].update(status='ok', attempts=1)
+    before = current.path.read_bytes()
+    command = ['--run', str(current.root), '--steps', 'full_check', '--use-full-winners']
+    search_start.main(command)
+    assert not full_winners.enabled(current.settings())
+    assert 'one budget per model and fold' in capsys.readouterr().out
+    search_start.main(command + ['--apply'])
+    assert full_winners.enabled(current.settings())
+    assert not current.settings()['open']['paper2'] and not current.settings()['open']['paper3']
+    assert current.path.read_bytes() == before
+    assert '0 of 10' in current.full_winner_hold([task])
+    with current.locked():
+        row = current.row(task)
+        for unit in current.stage_of(row, 'full_check')['units'].values():
+            unit['status'] = 'ok'
+    assert current.full_winner_hold([task]) is None
+
+
+def test_existing_paper_predictions_cannot_be_relabelled_as_full(tmp_path):
+    current = _make(tmp_path, ('logd',))
+    search_start.start(current.root, ['search_pruned'], apply=True)
+    before = current.settings()
+    with current.locked():
+        step = current.stage_of(current.row('logd'), 'paper2')
+        step['units']['c02'].update(status='running', attempts=1)
+    with pytest.raises(ValueError, match='c02 already started'):
+        search_start.start(current.root, ['full_check'], apply=True, use_full_winners=True)
+    assert current.settings() == before
+
+
+def test_full_prediction_identity_excludes_searches_with_other_inputs(tmp_path, monkeypatch):
+    from experiments.papers import full_winners, selected_features
+    from experiments import reduction_record
+
+    task = 'logd'
+    current = _make(tmp_path, (task,))
+    row = current.row(task)
+    search_start.start(current.root, ['search_pruned', 'full_check'], apply=True, use_full_winners=True)
+    st = current.settings()
+    assert not ledger.reduction_request(st, row, comparison=True).get(full_winners.SETTING)
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', str(current.root))
+    monkeypatch.setattr(full_winners, 'identity', lambda st, ds: 'a' * 64)
+    for paper, key in [('paper2', 'c02'), ('paper3', 's02')]:
+        env = {}
+        selected_features.configure(env, st, task, paper, key)
+        monkeypatch.setenv(selected_features.FULL_VARIABLE, env[selected_features.FULL_VARIABLE])
+        record = selected_features.identity()
+        with selected_features.checking(st, task, paper, key, record):
+            assert record == {full_winners.FIELD: 'a' * 64}
+        with pytest.raises(ValueError, match='different full search'):
+            with selected_features.checking(st, task, paper, key, {}):
+                pytest.fail('Accepted an earlier pruned winner')
+    for paper, key in [('paper2', 'c01'), ('paper2', 'c04'), ('paper2', 'c21'), ('paper3', 's01')]:
+        selected_features.configure(env, st, task, paper, key)
+        assert selected_features.FULL_VARIABLE not in env
+    for i in range(5):
+        write_scores(current.root, task, 'pruned', i, labels_hash=i + 1, winners=True)
+    original = reduction_record.reduced_record(task, ledger.reduction_request(st, row, comparison=True),
+                                                verify_only=True)
+    req = ledger.reduction_request(st, row, paper3=True)
+    first = reduction_record.reduced_record(task, req, verify_only=True)
+    monkeypatch.setattr(full_winners, 'identity', lambda st, ds: 'b' * 64)
+    second = reduction_record.reduced_record(task, req, verify_only=True)
+    assert first['lists'] == second['lists'] == original['lists']
+    assert first['folds'] == second['folds'] == original['folds']
+    assert len({first['id'], second['id'], original['id']}) == 3
+
+
+def test_full_dependency_is_local_to_the_experiment_and_task(tmp_path, monkeypatch):
+    from experiments.papers import full_winners, selected_features
+
+    task = 'herg_ki'
+    current = _make(tmp_path)
+    search_start.start(current.root, ['search_pruned', 'full_check'], apply=True, use_full_winners=True)
+    cfg = current.settings()
+    cfg['open'].update(paper2=True, paper3=True)
+    _settings(current, **cfg)
+    _done(current, [task])
+    with current.locked():
+        row = current.row(task)
+        main = current.stage_of(row, 'search_pruned')
+        first = current.stage_of(row, 'paper2')
+        second = current.stage_of(row, 'paper3')
+        for i in range(5):
+            write_scores(current.root, task, 'pruned', i, labels_hash=i+1, winners=True)
+            main['units'][f'search_f{i}']['status'] = 'ok'
+        current.close_stage_if_done(task, main)
+        ready = current.runnable_units(row, first)
+        assert {'c01', 'c04', 'c06'} <= set(ready)
+        assert 'c02' not in ready
+        assert 's01' in current.runnable_units(row, second)
+        assert 's02' not in current.runnable_units(row, second, only_unit='s02')
+        assert 'n43__gaussian' not in current.runnable_units(row, second)
+        assert '0 of 10' in current.unit_hold_reason(row, first, 'c02')
+        work = current.stage_of(row, 'full_check')
+        for unit in work['units'].values():
+            unit['status'] = 'ok'
+        current.close_stage_if_done(task, work)
+        assert 'c02' in current.runnable_units(row, first)
+        assert 's02' in current.runnable_units(row, second, only_unit='s02')
+        assert 'n43__gaussian' in current.runnable_units(row, second)
+    with pytest.raises(ValueError, match='Waiting for the full search'):
+        worker.prepared_command(task, row, 'paper2', 'c02', current.root, verify_only=True)
+    monkeypatch.setattr(full_winners, 'identity', lambda st, ds: 'a' * 64)
+    for step, key in [('paper2', 'c02'), ('paper3', 's02')]:
+        _, env, _ = worker.prepared_command(task, row, step, key, current.root, verify_only=True)
+        assert json.loads(env[selected_features.FULL_VARIABLE]) == [task, 'a' * 64]
+    _, env, _ = worker.prepared_command(task, row, 'paper3', 'n43__gaussian', current.root, verify_only=True)
+    request = json.loads(env['KIRBY_REDUCED_SEARCH'])
+    assert request[full_winners.SETTING] is True
+    assert current.reduced_search_ids(task) == request['records']
+    assert request['records'] != current.reduced_search_ids(task, paper3=False)
+    _, env, _ = worker.prepared_command(task, row, 'paper2', 'c06', current.root, verify_only=True)
+    assert not json.loads(env['KIRBY_PAPERS_EXTRA_SEARCH']).get(full_winners.SETTING)
+
+
+def test_isolated_paper3_fold_includes_its_own_full_comparisons(tmp_path):
+    source = _make(tmp_path, ('herg_ki',))
+    search_start.start(source.root, ['search_pruned', 'full_check'], apply=True, use_full_winners=True)
+    before = source.path.read_bytes(), source.settings()
+    isolated = ledger.make_smoke(source.root, tmp_path / 'isolated', ['herg_ki'])
+    isolated.load()
+    row = isolated.row('herg_ki')
+    work = isolated.stage_of(row, plan.FULL_CHECK_STEP)
+    assert set(work['units']) == {'full__dnn__f0', 'full__svm__f0'}
+    assert isolated.settings()['open'][plan.FULL_CHECK_STEP]
+    assert isolated.hold_reason(row, work) is None
+    assert '0 of 2' in isolated.full_winner_hold(['herg_ki'])
+    assert before == (source.path.read_bytes(), source.settings())
