@@ -122,6 +122,7 @@ def _paper2_choices(current, settings):
 def describe(current, proposed, paper='paper3'):
     """Separate missing original inputs from unfinished work and later settings."""
     current = search_start.preview_reader(current, proposed)
+    from experiments.papers import main_augmentation as aug
     counts = Counter()
     comparisons = Counter()
     ready = []
@@ -133,11 +134,12 @@ def describe(current, proposed, paper='paper3'):
         comparisons.update(u['status'] for u in full['units'].values())
         hold = current.step_hold(row, main)
         eligible = []
-        for i in range(5):
-            unit = main['units'][plan.SEARCH_UNIT.format(fold=i)]
+        for key in aug.keys(proposed, ds, range(5)):
+            i, method = aug.parse(proposed, ds, 'search_pruned', key)
+            unit = main['units'][key]
             if unit['status'] == 'ok':
                 try:
-                    pruned_winners.bound_inputs(current.root, proposed, ds, i)
+                    pruned_winners.bound_inputs(current.root, proposed, ds, i, method=method)
                 except (OSError, ValueError, KeyError, TypeError, RecursionError):
                     counts['recorded complete, original inputs unverified'] += 1
                 else:
@@ -146,7 +148,7 @@ def describe(current, proposed, paper='paper3'):
                 counts['marked running, check Slurm'] += 1
             elif not current.unit_runnable(unit):
                 counts['no remaining attempt or skipped'] += 1
-            elif search_inputs.resume_hold(proposed, ds, 'pruned', i):
+            elif search_inputs.resume_hold(proposed, ds, 'pruned', i, method=method):
                 counts['unverified earlier inputs'] += 1
             elif hold and 'representations' in hold.lower():
                 counts['waiting for representations or their cache links'] += 1
@@ -154,10 +156,11 @@ def describe(current, proposed, paper='paper3'):
                 counts['waiting for another prerequisite'] += 1
             else:
                 counts['eligible before memory and wall checks'] += 1
-                eligible.append(str(i))
+                eligible.append(str(i) if method == 'none' else f'{i} {method}')
         if eligible:
             ready.append(f"{ds} ({','.join(eligible)})")
-    print(f"Paper {paper[-1]} | {len(tasks)} prediction tasks | {sum(counts.values())} pruned folds")
+    label = 'pruned folds' if not aug.choices(proposed) else 'pruned searches across ' + str(5 * len(tasks)) + ' folds'
+    print(f"Paper {paper[-1]} | {len(tasks)} prediction tasks | {sum(counts.values())} {label}")
     for reason, n in counts.items():
         print(f'  {n} {reason}')
     print(f"Full comparisons | {comparisons['ok']} of {sum(comparisons.values())} recorded complete")

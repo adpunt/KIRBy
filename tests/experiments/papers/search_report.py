@@ -18,7 +18,13 @@ def _scores(model, selected, metric):
         result = budgets[key]
         count = len(result['winners'])
         tied = f' | {count} tied blueprints' if count > 1 else ''
-        print(f"    {key} features | {result['score']} {metric}{tied}")
+        compared = result.get('by_condition')
+        methods = ''
+        if compared:
+            winners = list(dict.fromkeys(w['aug_condition'] for w in result['winners']))
+            methods = ' | ' + ' | '.join(f'{name} {v}' for name, v in compared.items())
+            methods += ' | best ' + ', '.join(winners)
+        print(f"    {key} features | {result['score']} {metric}{methods}{tied}")
     top = selected['top_budgets']
     label = 'Exact tie at' if len(top) > 1 else 'Best at'
     print(f"    {label} {', '.join(map(str, top))} features | selected {min(top)} features")
@@ -73,14 +79,18 @@ def _task(current, name, detailed):
     errors, warnings = [], []
     sources = {}
     comparisons = {}
+    from experiments.papers import main_augmentation as aug
+    settings = current.settings(False)
+    methods = aug.methods(settings, name)
     for key, unit in pruned.items():
         if unit['status'] != 'ok':
             continue
         try:
-            match = P.SEARCH_UNIT_RE.fullmatch(key)
-            if not match or key != P.SEARCH_UNIT.format(fold=int(match[1])):
-                raise ValueError('Invalid pruned fold')
-            fold = int(match[1])
+            fold, method = aug.parse(settings, name, 'search_pruned', key)
+            if method != 'none':
+                continue
+            if not all(pruned.get(aug.key(fold, m), {}).get('status') == 'ok' for m in methods):
+                continue
             pruned_winners.bound_inputs(current.root, current.settings(False), name, fold)
             sources[fold] = pruned_winners.load(current.root, current.settings(False),
                                                  name, fold, verify=True)
@@ -137,7 +147,13 @@ def _task(current, name, detailed):
         except ERRORS as exc:
             errors.append(f'{key} | {exc}')
     active = counts(pruned) + counts(checks) + counts(reduced_units) + counts(fast_units)
-    print(f"{name} | verified pruned folds {len(sources)}/{len(pruned)} "
+    n_folds = sum(P.SEARCH_UNIT_RE.fullmatch(k) is not None for k in pruned)
+    if len(methods) > 1:
+        for method in methods:
+            completed = sum(pruned.get(aug.key(i, method), {}).get('status') == 'ok'
+                            for i in range(settings['n_outer_folds']))
+            print(f"{name} | pruned {method} | {completed}/{n_folds} folds recorded complete")
+    print(f"{name} | verified pruned folds {len(sources)}/{n_folds} "
           f"| verified comparisons {len(comparisons)}/{len(checks)} "
           f"| {verified('matching fast folds', fast, fast_units)} "
           f"| {verified('reduced comparisons', reduced, reduced_units)} "
@@ -151,9 +167,14 @@ def _task(current, name, detailed):
     if detailed:
         for fold, source in sorted(sources.items()):
             work = pruned[P.SEARCH_UNIT.format(fold=fold)]
+            if len(methods) > 1:
+                for method in methods:
+                    timing = pruned[aug.key(fold, method)].get('seconds')
+                    print(f"Fold {fold} | pruned {method} | {_time(timing)}")
             direction = 'lower' if source['lower_is_better'] else 'higher'
             print(f"Fold {fold} | inner {source['metric']}, {direction} is better "
-                  f"| pruned unit across all models and budgets {_time(work.get('seconds'))}")
+                  + (f"| pruned unit across all models and budgets {_time(work.get('seconds'))}"
+                     if len(methods) == 1 else '| all requested conditions'))
             for model, selected in sorted(source['models'].items()):
                 _scores(model, selected, source['metric'])
                 if fold in fast:

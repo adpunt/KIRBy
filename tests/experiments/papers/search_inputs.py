@@ -9,6 +9,7 @@ from tempfile import NamedTemporaryFile
 import numpy as np
 
 from kirby import _ranking
+from experiments.papers import main_augmentation as aug
 
 PREFIX = 'Papers search inputs '
 
@@ -52,7 +53,7 @@ def _inner_splits(labels, groups, task_type, seed):
     return len(folds), hashlib.sha256(json.dumps(folds).encode()).hexdigest()
 
 
-def record(name, data, train, heldout, *, fold, n, seed, suffix):
+def record(name, data, train, heldout, *, fold, n, seed, suffix, method='none'):
     from experiments import dataset_policy  # noqa: F401  register prediction tasks
     from experiments.decided_grid import (decided_search, reps_excluded_env, search_pruning_mode,
                                           search_space_mode)
@@ -78,7 +79,9 @@ def record(name, data, train, heldout, *, fold, n, seed, suffix):
                 metric=task.metric, condition=suffix, **_ranking.identity(task.metric),
                 space=search_space_mode(), pruning=search_pruning_mode(),
                 excluded=sorted(reps_excluded_env() or ()),
-                general=decided_search(name), distance=decided_search(name, 'general_distance'),
+                general=aug.grid_for(decided_search(name), method),
+                distance=aug.grid_for(decided_search(name, 'general_distance'), method),
+                **aug.inputs(name, method, data.get('augmentations'), len(labels)),
                 labels_hash=str(_hash_bytes(_canonical_bytes(labels[train]))),
                 groups_hash=str(_hash_bytes(_canonical_bytes(groups[train]))),
                 inner_folds=count, inner_splits_sha256=splits,
@@ -97,14 +100,16 @@ def log(*args, **kwargs):
     return details
 
 
-def _paths(settings, task, search, fold):
+def _paths(settings, task, search, fold, method='none'):
     from experiments.papers import ledger, plan
     from experiments.reduction_record import source_path
     if (task not in plan.PAPER2_DATASETS or 'search_' + search not in plan.ACTIVE_SEARCH_STEPS
             or type(fold) is not int or not 0 <= fold < 5 or settings.get('n_outer_folds') != 5
             or settings.get('aug_conditions') != ['none']):
-        raise ValueError('Expected a main search on one of 5 outer folds without augmentation')
-    cache = Path(ledger.search_cache(settings, search)).absolute()
+        raise ValueError('Expected a main search on one of 5 outer folds with separate augmentation settings')
+    if method != 'none' and method not in aug.methods(settings, task):
+        raise ValueError(f'Unexpected {method} search for {task}')
+    cache = aug.cache(settings, search, method).absolute()
     db = source_path(cache, task, 5, fold)
     path = cache / 'papers_inputs' / (db.stem + '.json')
     if any(p.is_symlink() for p in (cache, db.parent, db, path.parent, path, cache / 'searches',
@@ -141,7 +146,7 @@ def check_view_order_and_distance(saved, names, description):
     training_views.check(saved, names, description)
 
 
-def _validate(saved, settings, task, search, fold, path):
+def _validate(saved, settings, task, search, fold, path, method='none'):
     from experiments import dataset_policy  # noqa: F401  register prediction tasks
     from experiments.papers import full_search_audit
     from experiments.reduced_search import clean_tier
@@ -152,12 +157,14 @@ def _validate(saved, settings, task, search, fold, path):
     excluded = sorted(cfg.get('reps_excluded') or ())
     names = set(full_search_audit._representations(task)).difference(excluded)
     general, distance = expected_grid(task, cfg['space'])
+    general, distance = aug.grid_for(general, method), aug.grid_for(distance, method)
     expected = dict(task=task, fold=fold, n_outer_folds=5, seed=42, space=cfg['space'],
                     pruning=cfg['pruning'], excluded=excluded, metric=require(task).metric,
                     condition=clean_tier(task).partition('__cond-')[2] or None,
                     general=general, distance=distance, **_ranking.identity(require(task).metric))
     if not isinstance(saved, dict) or any(k not in saved or saved[k] != v for k, v in expected.items()):
         raise ValueError(f'Mismatched search inputs at {path}')
+    aug.check_inputs(saved, task, method)
     check_view_order_and_distance(saved, names, path)
     shape = saved.get('widths')
     views = saved.get('views_sha256')
@@ -193,8 +200,8 @@ def _unrecorded_work(db):
     return False
 
 
-def _saved(settings, task, search, fold):
-    db, path = _paths(settings, task, search, fold)
+def _saved(settings, task, search, fold, method='none'):
+    db, path = _paths(settings, task, search, fold, method)
     if not path.exists():
         if _unrecorded_work(db):
             raise ValueError(f'Unverified earlier search for {task} fold {fold} in {db.parent.parent}')
@@ -202,14 +209,14 @@ def _saved(settings, task, search, fold):
     if path.stat().st_size > 2 ** 20:
         raise ValueError(f'Unexpected search input file size at {path}')
     saved = json.loads(path.read_text())
-    _validate(saved, settings, task, search, fold, path)
+    _validate(saved, settings, task, search, fold, path, method)
     return saved, path
 
 
-def resume_hold(settings, task, search, fold):
+def resume_hold(settings, task, search, fold, *, method='none'):
     """Do not spend a worker attempt trying to resume an unidentified partial search."""
     try:
-        _saved(settings, task, search, fold)
+        _saved(settings, task, search, fold, method)
     except (OSError, KeyError, TypeError, ValueError, RecursionError) as exc:
         return str(exc)
     return None
@@ -220,6 +227,25 @@ def _compare_task_inputs(settings, search, actual):
     from experiments.papers import ledger, plan
 
     task = actual['task']
+    if search == 'pruned':
+        # Concurrent jobs publish the original and donor records under the
+        # same ledger lock. Check both orders, including a donor finishing first.
+        method = actual.get('augmentation', {}).get('method', 'none')
+        for other_method in aug.methods(settings, task):
+            if not aug.cache(settings, search, other_method).is_dir():
+                continue
+            for i in range(settings['n_outer_folds']):
+                if other_method == method and i == actual['fold']:
+                    continue
+                _, path = _paths(settings, task, search, i, other_method)
+                if not path.is_file():
+                    continue
+                prior, _ = _saved(settings, task, search, i, other_method)
+                if i == actual['fold'] and aug.original_inputs(actual) != aug.original_inputs(prior):
+                    raise ValueError(f'{task} fold {i} differs across augmentation conditions')
+                if other_method != 'none' and method != 'none':
+                    if dict(prior['augmentation'], method=method) != actual['augmentation']:
+                        raise ValueError(f'{task} has different augmentation donors across searches')
     for step in plan.ACTIVE_SEARCH_STEPS:
         other = step[len('search_'):]
         if other == plan.REPS_EXCLUDED_SEARCH and task not in plan.PRETRAINING_DATASETS:
@@ -268,13 +294,14 @@ def begin(root, details):
     why = ledger.search_settings_hold(settings, search)
     if why:
         raise ValueError(why)
-    expected_cache = Path(ledger.search_cache(settings, search)).absolute()
+    method = details.get('augmentation', {}).get('method', 'none')
+    expected_cache = aug.cache(settings, search, method).absolute()
     if Path(os.environ['KIRBY_CACHE_DIR']).absolute() != expected_cache:
         raise ValueError(f'Wrong search cache for {task} {search}')
-    saved, path = _saved(settings, task, search, fold)
+    saved, path = _saved(settings, task, search, fold, method)
     payload = json.dumps(details, sort_keys=True, separators=(',', ':'), allow_nan=False)
     actual = json.loads(payload)
-    _validate(actual, settings, task, search, fold, path)
+    _validate(actual, settings, task, search, fold, path, method)
     needs_comparison = True
     if saved is None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -293,7 +320,7 @@ def begin(root, details):
                         os.replace(tmp.name, path)
             finally:
                 Path(tmp.name).unlink(missing_ok=True)
-        saved, _ = _saved(settings, task, search, fold)
+        saved, _ = _saved(settings, task, search, fold, method)
     if actual != saved:
         wrong = sorted(k for k in actual.keys() | saved.keys()
                        if k not in actual or k not in saved or actual[k] != saved[k])

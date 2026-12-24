@@ -4,7 +4,7 @@ import sqlite3
 import sys
 
 from experiments import reduced_search, reduction_record as records
-from experiments.papers import (additional_search, audit, ledger, plan as P,
+from experiments.papers import (additional_search, audit, ledger, main_augmentation as aug, plan as P,
                                 pruned_winners, search_inputs, worker)
 
 
@@ -28,31 +28,32 @@ def _progress(state, settings):
     tasks = {name for name, row in rows.items() if row['kind'] == 'dataset'}
     if tasks != set(P.PAPER2_DATASETS):
         raise ValueError(f'Expected all {len(P.PAPER2_DATASETS)} vector prediction tasks')
-    keys = {P.SEARCH_UNIT.format(fold=i) for i in FOLDS}
-    done = 0
+    done = total = 0
     for ds in P.PAPER2_DATASETS:
+        keys = set(aug.keys(settings, ds, FOLDS))
+        total += len(keys)
         row = rows[ds]
         units = _units(row, STEP)
         if row['dataset'] != ds or row.get('datasets') or set(units) != keys:
             raise ValueError(f'{ds} needs its own 5 standard pruned search folds')
         done += sum(unit['status'] == 'ok' for unit in units.values())
-    return done, len(tasks) * len(keys)
+    return done, total
 
 
 def _sources(root, settings, tasks=None):
-    cache = ledger.search_cache(settings, 'pruned')
     stamps = {}
     identities = set()
     for ds in (P.PAPER2_DATASETS if tasks is None else tasks):
-        for i in FOLDS:
-            path = records.source_path(cache, ds, len(FOLDS), i)
+        for key in aug.keys(settings, ds, FOLDS):
+            i, method = aug.parse(settings, ds, STEP, key)
+            path = records.source_path(aug.cache(settings, 'pruned', method), ds, len(FOLDS), i)
             stamp = audit._search_stamp(path)
             if path.is_symlink() or path.parent.is_symlink() or stamp[:2] in identities:
                 raise ValueError(f'Expected a separate standard search database for {ds} fold {i}')
             stamps[path] = stamp
             identities.add(stamp[:2])
-            for report in (pruned_winners._file(root, ds, i),
-                           search_inputs._paths(settings, ds, 'pruned', i)[1]):
+            for report in (pruned_winners._file(root, ds, i, method),
+                           search_inputs._paths(settings, ds, 'pruned', i, method)[1]):
                 stamps[report] = audit._stamp(report)
     return stamps
 
@@ -61,12 +62,10 @@ def _winners(root, settings, ds):
     """Verify the posted winners against both the database and the pre-fit input record."""
     common = None
     for fold in FOLDS:
-        audit.verify_search_scores(settings, ds, STEP, P.SEARCH_UNIT.format(fold=fold))
+        for key in aug.keys(settings, ds, [fold]):
+            audit.verify_search_scores(settings, ds, STEP, key)
         source = pruned_winners.load(root, settings, ds, fold, verify=True)
-        inputs, _ = search_inputs._saved(settings, ds, 'pruned', fold)
-        if not inputs or source['input_record'] != inputs:
-            raise ValueError(f'{ds} fold {fold} has different inputs from the pruned winners')
-        fingerprint = tuple(inputs[k] for k in ('labels_sha256', 'groups_sha256', 'views_sha256'))
+        fingerprint = pruned_winners.bound_inputs(root, settings, ds, fold)
         if common is not None and fingerprint != common:
             raise ValueError(f'{ds} changed labels, groups or representations between folds')
         common = fingerprint
@@ -207,11 +206,12 @@ def verify_task(root, ds):
             raise ValueError('Expected a production Paper 3 prediction task')
         request = ledger.reduction_request(settings, row)
         units = _units(row, STEP)
-        if set(units) != {P.SEARCH_UNIT.format(fold=i) for i in FOLDS}:
+        if set(units) != set(aug.keys(settings, ds, FOLDS)):
             raise ValueError('Expected five standard pruned folds')
         done = sum(u['status'] == 'ok' for u in units.values())
-        if done != 5:
-            print(f'{ds} | {done} of 5 standard pruned folds complete. No scores opened.')
+        if done != len(units):
+            title = 'folds' if len(units) == 5 else 'searches across five folds'
+            print(f'{ds} | {done} of {len(units)} standard pruned {title} complete. No scores opened.')
             return 1
         stamps = _sources(current.root, settings, [ds])
         record = _check_scores(current.root, settings, ds, request)
@@ -292,7 +292,8 @@ def run(root):
         state = current.load()
         settings = current.settings()
         done, total = _progress(state, settings)
-        print(f'{done} of {total} standard pruned search folds are ok.')
+        label = 'search folds' if total == 5 * len(P.PAPER2_DATASETS) else 'searches across all conditions'
+        print(f'{done} of {total} standard pruned {label} are ok.')
         if done != total:
             print('Waiting for all standard pruned folds. No search files were opened.')
             return 1

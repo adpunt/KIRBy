@@ -12,7 +12,7 @@ TESTS = Path(__file__).resolve().parents[2]
 if str(TESTS) not in sys.path:
     sys.path.insert(0, str(TESTS))
 
-from experiments.papers import plan
+from experiments.papers import main_augmentation as aug, plan
 
 
 TASKS = 'open_search_tasks'
@@ -259,7 +259,7 @@ def _isolated_full(current, settings, steps, domains, *, report):
     main = current.stage_of(row, 'search_pruned')
     keys = plan.full_check_units(task, 5)
     if (not keys or not full or set(full['units']) != set(keys) or not main
-            or set(main['units']) != {plan.SEARCH_UNIT.format(fold=i) for i in range(5)}):
+            or set(main['units']) != set(aug.keys(settings, task, range(5)))):
         raise ValueError('Check the isolated pruned folds and comparison models')
     view = papers_smoke._isolated(root, task, plan.FULL_CHECK_STEP, keys[0])
     if view.settings(False) != settings or view.state != current.state:
@@ -280,7 +280,8 @@ def _isolated_full(current, settings, steps, domains, *, report):
         model, number = plan.FULL_CHECK_UNIT_RE.fullmatch(key).groups()
         fold = int(number)
         if fold not in sources:
-            audit.verify_search_scores(settings, task, 'search_pruned', plan.SEARCH_UNIT.format(fold=fold))
+            for condition in aug.keys(settings, task, [fold]):
+                audit.verify_search_scores(settings, task, 'search_pruned', condition)
             pruned_winners.bound_inputs(root, settings, task, fold)
             sources[fold] = pruned_winners.load(root, settings, task, fold, verify=True)
         if report:

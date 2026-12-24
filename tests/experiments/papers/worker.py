@@ -38,7 +38,7 @@ for p in (REPO / 'src', TESTS, TESTS / 'experiments'):
 from experiments import worker as exp_worker                  # noqa: E402
 from experiments.orchestrate import ledger as L_mod, runner   # noqa: E402
 from experiments.papers import plan as P                      # noqa: E402
-from experiments.papers import additional_search, paper2, pretraining_inputs  # noqa: E402
+from experiments.papers import additional_search, main_augmentation, paper2, pretraining_inputs  # noqa: E402
 from experiments.papers.ledger import (PapersLedger, resolve_run,   # noqa: E402
                                        read_settings, settings_env, reduction_request,
                                        experiment_search_hold)
@@ -56,7 +56,7 @@ def verify_search(run_root, name, step, unit, log):
     from experiments.decided_grid import decided_models
     from experiments.papers import audit
 
-    match = P.SEARCH_UNIT_RE.fullmatch(unit)
+    match = (main_augmentation.UNIT_RE if step == 'search_pruned' else P.SEARCH_UNIT_RE).fullmatch(unit)
     if not match or not log:
         raise ValueError(f'Missing search fold or log for {name} {step} {unit}')
     # search_unit.py prints the sorted model names followed by any failures.
@@ -80,7 +80,8 @@ def verify_search(run_root, name, step, unit, log):
                 audit.verify_search_scores(read_settings(run_root), name, step, unit)
                 if step == 'search_pruned':
                     from experiments.papers import pruned_winners
-                    pruned_winners.bound_inputs(run_root, read_settings(run_root), name, int(match[1]))
+                    pruned_winners.bound_inputs(run_root, read_settings(run_root), name, int(match[1]),
+                                                method=match[2] or 'none')
             return
     raise ValueError(f'Missing search summary for {name} {step} {unit} in the latest attempt')
 
@@ -90,6 +91,7 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
     run_root = Path(run_root)
     env = runner.common_env(run_root)
     env.pop('KIRBY_PRETRAINING_SOURCE', None)
+    env.pop(main_augmentation.VARIABLE, None)
     env.pop('KIRBY_RUN', None)          # never the old experiments' ledger
     env['KIRBY_PAPERS_RUN'] = str(run_root)
     st = read_settings(run_root)
@@ -208,12 +210,14 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
         argv = [py, '-u', str(TESTS / 'precompute_reps.py'), ds, '--reps', ','.join(required_views(ds))]
         return argv, env, None
     if stage_name in P.SEARCH_STEPS:
-        m = P.SEARCH_UNIT_RE.match(unit_key)
+        fold, method = main_augmentation.parse(st, ds, stage_name, unit_key)
         n = st.get('n_outer_folds') or 5
-        if not m or int(m[1]) >= n:
-            raise ValueError(f'Invalid search fold {unit_key!r} for {ds}')
+        if method != 'none':
+            cache = main_augmentation.cache(st, 'pruned', method)
+            env.update(KIRBY_CACHE_DIR=str(cache), KIRBY_DATA_DIR=str(cache))
+            env[main_augmentation.VARIABLE] = method
         return ([py, '-u', str(TESTS / 'experiments' / 'orchestrate' / 'search_unit.py'),
-                 ds, '--fold', m.group(1), '--n-folds', str(n)], env, None)
+                 ds, '--fold', str(fold), '--n-folds', str(n)], env, None)
     if stage_name == 'paper2':
         cmd = paper2.command(py, run_root, ds, unit_key, st, env, verify_only=verify_only)
         if cmd is not None:
@@ -465,7 +469,9 @@ def main(argv=None):
         import math
         import re
         if (not os.environ.get('SLURM_JOB_ID') or not a.run or not a.dataset
-                or a.stage not in P.ACTIVE_SEARCH_STEPS or not P.SEARCH_UNIT_RE.fullmatch(a.unit or '')
+                or a.stage not in P.ACTIVE_SEARCH_STEPS
+                or not (main_augmentation.UNIT_RE if a.stage == 'search_pruned' else
+                        P.SEARCH_UNIT_RE).fullmatch(a.unit or '')
                 or a.max_units != 1 or not a.no_sync or a.dry_run or a.require_paper3_smoke
                 or not a.unit_timeout or not math.isfinite(a.unit_timeout)
                 or not re.fullmatch('[0-9a-f]{64}', a.expected_smoke_retry)):

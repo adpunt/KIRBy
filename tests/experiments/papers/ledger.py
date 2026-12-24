@@ -163,6 +163,12 @@ def search_settings_hold(settings, search):
     """A hand-cut grid must never be filed under the full search name."""
     if search == P.REPS_EXCLUDED_SEARCH:
         return excluded_search_hold(settings)
+    if search == 'pruned':
+        from experiments.papers import main_augmentation
+        try:
+            main_augmentation.choices(settings)
+        except (ValueError, KeyError, TypeError):
+            return 'Check searches.pruned.augmentation in RUN_SETTINGS.json'
     searches = settings.get('searches')
     cfg = searches.get(search) if isinstance(searches, dict) else None
     expected = {'pruned': ('full', 'calibrated'), 'fast': ('fast', None), 'full': ('full', None)}
@@ -272,10 +278,17 @@ def reduction_request(settings, row, *, comparison=False):
     n = settings['n_outer_folds']
     if type(n) is not int or n < 2:
         raise ValueError('invalid number of outer folds for reduced search')
-    return dict(cache=search_cache(settings, 'pruned'), rule=RULE,
-                smoke=bool(settings.get('paper3_smoke')),
-                n=n, folds=[0] if settings.get('paper3_smoke') else list(range(n)),
-                datasets=row.get('datasets') or [row['dataset']])
+    from experiments.papers import main_augmentation as aug
+    tasks = row.get('datasets') or [row['dataset']]
+    request = dict(cache=search_cache(settings, 'pruned'), rule=RULE,
+                   smoke=bool(settings.get('paper3_smoke')),
+                   n=n, folds=[0] if settings.get('paper3_smoke') else list(range(n)),
+                   datasets=tasks)
+    conditions = {ds: list(aug.methods(settings, ds)[1:]) for ds in tasks
+                  if aug.choices(settings) and aug.donors(ds)}
+    if conditions:
+        request['augmentation'] = conditions
+    return request
 
 
 def settings_env(settings, search=None):
@@ -349,7 +362,9 @@ def check_new_paths(root, settings):
 def check_extension_caches(settings):
     if not settings.get('cache_dir'):
         raise ValueError('Missing cache_dir in RUN_SETTINGS.json')
-    for search in P.SEARCHES:
+    from experiments.papers import main_augmentation
+    extra = ['pruned_' + method for method in main_augmentation.choices(settings)]
+    for search in (*P.SEARCHES, *extra):
         check_cache(search_cache(settings, search), settings.get('shared_cache'))
         _search_reps(settings, search, create=False)
 
@@ -744,6 +759,10 @@ class PapersLedger(L_mod.Ledger):
         if s is None:
             return False
         folds = [0] if st.get('paper3_smoke') else range(st['n_outer_folds'])
+        if step == 'search_pruned':
+            from experiments.papers import main_augmentation
+            return all(s['units'].get(k, {}).get('status') == 'ok'
+                       for k in main_augmentation.keys(st, row['dataset'], folds))
         return all(s['units'].get(P.SEARCH_UNIT.format(fold=i), {}).get('status') == 'ok'
                    for i in folds)
 
@@ -930,8 +949,9 @@ class PapersLedger(L_mod.Ledger):
         from experiments.reduction_record import source_path
         for ds in request['datasets']:
             step = self.stage_of(self.row(ds), 'search_pruned')
-            if not step or any(step['units'].get(P.SEARCH_UNIT.format(fold=i), {}).get(
-                    'status') != 'ok' for i in request['folds']):
+            from experiments.papers import main_augmentation
+            required = main_augmentation.keys(self.settings(False), ds, request['folds'])
+            if not step or any(step['units'].get(k, {}).get('status') != 'ok' for k in required):
                 return f'waiting for all standard pruned searches on {ds}'
             identity = None
             for i in request['folds']:
@@ -961,12 +981,13 @@ class PapersLedger(L_mod.Ledger):
         """
         options = self.settings(reload=False).get('paper3', {})
         if stage['name'] in P.ACTIVE_SEARCH_STEPS:
-            from experiments.papers import search_inputs
-            match = P.SEARCH_UNIT_RE.fullmatch(unit_key)
-            if not match:
-                return f'Unexpected search unit {unit_key}'
+            from experiments.papers import main_augmentation, search_inputs
+            try:
+                fold, method = main_augmentation.parse(self._settings, row['dataset'], stage['name'], unit_key)
+            except ValueError as exc:
+                return str(exc)
             return search_inputs.resume_hold(self._settings, row['dataset'],
-                                             stage['name'][len('search_'):], int(match[1]))
+                                             stage['name'][len('search_'):], fold, method=method)
         if stage['name'] == P.FULL_CHECK_STEP:
             from experiments.papers import full_check
             why = self.comparison_wait(row, unit_key)
@@ -1129,8 +1150,9 @@ class PapersLedger(L_mod.Ledger):
         if not match or int(match[2]) not in range(5):
             return f'Invalid model comparison {key}'
         step = self.stage_of(row, 'search_pruned')
-        search = P.SEARCH_UNIT.format(fold=int(match[2]))
-        if not step or step['units'].get(search, {}).get('status') != 'ok':
+        from experiments.papers import main_augmentation
+        required = main_augmentation.keys(self.settings(False), row['dataset'], [int(match[2])])
+        if not step or any(step['units'].get(k, {}).get('status') != 'ok' for k in required):
             return f'waiting for the standard pruned search on fold {match[2]}'
         return None
 
@@ -1540,6 +1562,10 @@ def _smoke_caches(st, root, names, searches):
     for name in searches:
         _search_reps(st, name, create=True)
         prepare_cache(search_cache(st, name), shared)
+    if 'pruned' in searches:
+        from experiments.papers import main_augmentation
+        for method in main_augmentation.choices(st):
+            main_augmentation.prepare(st, method)
 
 
 SMOKE_SEARCH_STEPS = (*P.ACTIVE_SEARCH_STEPS, *P.COMPARISON_STEPS, P.PRETRAINING_COMPARISON)
@@ -1601,7 +1627,7 @@ def _paper3_smoke_plan(st, names):
         for step in row['stages']:
             if step['name'] == search:
                 step['units'] = {k: u for k, u in step['units'].items()
-                                 if k == P.SEARCH_UNIT.format(fold=0)}
+                                 if k.split('__')[0] == P.SEARCH_UNIT.format(fold=0)}
     if 'opig:opig_moleculeace_cliff_check' in rows:
         for exp in P.MOLECULEACE_CHECKS:
             dependency = ('opig:opig_moleculeace_cliff_check' if exp == 'build_moleculeace'

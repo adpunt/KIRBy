@@ -45,3 +45,19 @@ These checks use a shared checkout. The records list local edits that were prese
 | Three-way ranking and search report | 21 passed. The tests cover lower RMSE, higher AUROC, exact ties, changed scores and donors, different splits, a missing method and an unchanged original database. | 5.19 s |
 | 07_views | Stopped at 115 s after 165 checks, one failure to isolate. No files in the run changed. | 115.08 s |
 | December queue report | The simulated ARC report ran on the earlier plan and changed neither file. It refused a missing switch beside planned comparisons and a second missing setting. One test passed. | 20.46 s |
+| Views, second group split by file | 97 passed. The main search code changed while this group ran. The tests cover molecular inputs, cache paths, hardware selection and numbering. | 95.36 s |
+| Isolated view reuse, private rebuilds and QM9 inputs | 52 passed. The three-molecule example for QM9 cannot stand in for 4,992 distinct molecules. The sample count check refused it. | 34.92 s |
+| Adding augmentation during searches | 19 passed. The example needs to identify a prediction task without augmentation features before counting the additions. | 6.64 s |
+| Adding augmentation, corrected example | 20 passed. All original attempts and running jobs survived. The separate QM9 example failed because its SELFormer view had only two features. | 17.62 s |
+| QM9 and reaction views, including the corrected isolated example | 53 passed. The synthetic source has an explicit order and 768 nonzero SELFormer features per molecule. The production checks are unchanged. | 20.09 s |
+| Representation cache, required views and retries | 105 passed. Each part of the earlier group that hit the time limit has now run. | 27.59 s |
+| Pretraining readiness, inputs and isolated checks | All 180 passed in the local checkout. The ARC molecule lists still need their own verification. | 71.85 s |
+| Unpruned comparison and C21 | All 28 passed, including a better augmented score, tied methods, changed augmentation values and the original hybrid for C21. | 6.52 s |
+| Remaining score and scheduling checks | 164 had passed at the time limit. Repeat the final group in smaller parts. | 115.09 s |
+| Search selection, read-only inputs, unpruned results and C21 | 36 passed, including the condition with the lowest error and the original comparison. | 38.36 s |
+| Remaining scheduling checks | The final 24 passed, including scope, time limits and missing views. The overlap covers the earlier stopping point. | 40.81 s |
+| Reduced comparison, five original and augmented folds, openings | All 38 passed. The additional searches kept the better uncapped RMSE, and changing just the capped database invalidated the previous reduced search. | 20.03 s |
+| Both papers reading the same completed fold | The paired example passed. It read all three searches from SQLite, selected RMSE 0.125 over 0.25, kept 0.25 for the C21 control, read distance and similarity searches, then refused changed features. New fits and writes were forbidden. | 12.15 s |
+| Training samples passed to the main search | Both examples stopped before the call because the isolated test had not registered LogD. | 8.36 s |
+| Training samples, second check | Both examples reached the lock that protects a search from simultaneous changes. The temporary folder still lacked a ledger file. | 12.08 s |
+| Training samples through preview, application and dispatch | Both methods passed. The test intercepted the call to the estimator and checked labels, groups, features, all budgets, registered models and pruning across general prediction, kNN and similarity. No fit ran. | 3.69 s |

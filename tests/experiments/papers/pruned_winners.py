@@ -13,6 +13,8 @@ from tempfile import NamedTemporaryFile
 from experiments.reduced_search import clean_tier
 from experiments.reduction_record import source_path, standard_search
 
+from experiments.papers import main_augmentation as aug
+
 MAX_BYTES = 8 * 1024 * 1024
 SCHEMA = 'pruned_winners_v2'
 
@@ -26,7 +28,7 @@ def standard_grid(task):
     return search_inputs.expected_grid(task, 'full')[0]
 
 
-def _database(settings, task, fold):
+def _database(settings, task, fold, method='none'):
     from experiments.papers import ledger, plan
 
     n = settings.get('n_outer_folds')
@@ -38,7 +40,9 @@ def _database(settings, task, fold):
         raise ValueError(why or 'Expected the clean pruned search without augmentation')
     if not settings.get('cache_dir'):
         raise ValueError('Missing Papers cache directory')
-    cache = Path(ledger.search_cache(settings, 'pruned')).absolute()
+    if method != 'none' and method not in aug.methods(settings, task):
+        raise ValueError(f'Unexpected pruned method {method} for {task}')
+    cache = aug.cache(settings, 'pruned', method).absolute()
     path = source_path(cache, task, n, fold)
     if (any(p.is_symlink() for p in (cache, path.parent, path))
             or settings.get('shared_cache') and cache.resolve() == Path(settings['shared_cache']).resolve()):
@@ -46,17 +50,17 @@ def _database(settings, task, fold):
     return path
 
 
-def record(settings, task, fold, *, inner_folds=None, verify=False):
+def record(settings, task, fold, *, inner_folds=None, verify=False, method='none'):
     """The caller checks completion in the ledger. No other fold enters the comparison."""
     from experiments import dataset_policy  # noqa: F401  register prediction tasks
     from experiments.papers import full_search_audit as full
 
-    path = _database(settings, task, fold)
+    path = _database(settings, task, fold, method)
     return record_from_path(path, task, fold, settings['n_outer_folds'], full._representations(task),
-                            inner_folds=inner_folds, verify=verify)
+                            inner_folds=inner_folds, verify=verify, method=method)
 
 
-def record_from_path(path, task, fold, n, names, *, inner_folds, verify):
+def record_from_path(path, task, fold, n, names, *, inner_folds, verify, method='none'):
     from experiments.papers import audit, full_search_audit as full
     from kirby.registry import require
 
@@ -69,7 +73,7 @@ def record_from_path(path, task, fold, n, names, *, inner_folds, verify):
                 lower_is_better=spec.lower_is_better)
     try:
         read = _read.__wrapped__ if verify else _read
-        summary, scored = read(path, revision, _json(info), _json(grid), _json(full._constants(task)),
+        summary, scored = read(path, revision, _json(info), _json(grid), _json(aug.constants(task, method)),
                                tuple(names))
     except (sqlite3.Error, SyntaxError, TypeError, AttributeError, OverflowError) as exc:
         raise ValueError(f'Cannot verify pruned search at {path}. {exc}') from exc
@@ -87,7 +91,7 @@ def _read(path, revision, info_json, grid_json, constants_json, names):
 
     info, grid, constants = map(json.loads, (info_json, grid_json, constants_json))
     task, metric = info['task'], info['metric']
-    source = standard_search(path, task, grid, verify_only=True)
+    source = standard_search(path, task, grid, verify_only=True, method=constants['aug_strategy'])
     identity = source.identity
     reps = ast.literal_eval(identity['rep_pool'])
     widths = dict(reps)
@@ -107,13 +111,13 @@ def _read(path, revision, info_json, grid_json, constants_json, names):
                        allocation_method, importance_method, internal_evaluator, rep_count,
                        score_mean, score_std, fold_scores_json, length(blueprint) AS has_blueprint
                 FROM results WHERE tier=? AND objective='predictive'
-                    AND aug_strategy='none' AND rep_subset='all' AND tune=''
+                    AND aug_strategy=? AND rep_subset='all' AND tune=''
                 ORDER BY model, budget, allocation_method, importance_method, internal_evaluator, rep_count"""
     with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
         db.row_factory = sqlite3.Row
         db.execute('PRAGMA trusted_schema=OFF')
         db.execute('PRAGMA query_only=ON')
-        for r in db.execute(query, (tier,)):
+        for r in db.execute(query, (tier, constants['aug_strategy'])):
             model, budget, score = r['model'], r['budget'], r['score_mean']
             if model not in models or any(r[k] != v for k, v in constants.items()):
                 raise ValueError(f'Unexpected model or search settings in {path}')
@@ -140,14 +144,15 @@ def _read(path, revision, info_json, grid_json, constants_json, names):
     return _json(dict(info, source_sha256=digest.hexdigest(), models=models)), len(source.scores[0].folds)
 
 
-def _file(root, task, fold):
-    path = Path(root) / 'pruned_winners' / f'{task}__f{fold}.json'
+def _file(root, task, fold, method='none'):
+    suffix = '' if method == 'none' else '__' + method
+    path = Path(root) / 'pruned_winners' / f'{task}__f{fold}{suffix}.json'
     if path.parent.is_symlink() or path.is_symlink():
         raise ValueError(f'Linked pruned search report at {path}')
     return path
 
 
-def _check(source, task, fold):
+def _check(source, task, fold, method='none'):
     from experiments import dataset_policy  # noqa: F401  register prediction tasks
     from experiments.papers import full_search_audit as full, plan, search_inputs
     from kirby import _ranking
@@ -165,6 +170,8 @@ def _check(source, task, fold):
             or any(source[k] != v for k, v in identity.items())):
         raise ValueError('Different pruned prediction task, models, budgets or metric')
     widths, details = source['widths'], source['input_record']
+    aug.check_inputs(details, task, method)
+    grid, distance = aug.grid_for(grid, method), aug.grid_for(distance, method)
     expected = dict(identity, seed=42, space='full', pruning='calibrated', excluded=[],
                     condition=clean_tier(task).partition('__cond-')[2] or None,
                     general=grid, distance=distance, widths=widths,
@@ -173,7 +180,7 @@ def _check(source, task, fold):
     views = details['views_sha256']
     search_inputs.check_view_order_and_distance(details, widths, f'{task} pruned fold {fold}')
     hashes = [details[k + '_sha256'] for k in ('train', 'heldout', 'labels', 'groups', 'inner_splits')]
-    if (set(details).difference({'training_views'}) != set(expected) | {'inner_folds', 'views_sha256', 'train_sha256',
+    if (set(details).difference({'training_views', 'augmentation'}) != set(expected) | {'inner_folds', 'views_sha256', 'train_sha256',
                                        'view_order', 'distance_metric', 'inner_splits_sha256',
                                        'heldout_sha256', 'labels_sha256', 'groups_sha256'}
             or _json({k: details[k] for k in expected}) != _json(expected)
@@ -210,23 +217,23 @@ def _envelope(db, revision, pruning, source):
                 pruning=list(map(list, pruning)), source=source)
 
 
-def save(root, settings, task, fold, input_record):
+def save(root, settings, task, fold, input_record, *, method='none'):
     """Publish only after validating the actual inputs against the finished fold."""
     from experiments.papers import audit, search_inputs
 
-    db = _database(settings, task, fold)
-    path = _file(root, task, fold)
+    db = _database(settings, task, fold, method)
+    path = _file(root, task, fold, method)
     revision = audit._search_stamp(db)
-    pruning = audit.pruning_revisions(db, task)
+    pruning = audit.pruning_revisions(db, task, method)
     try:
         details = json.loads(_json(input_record))
-        source = record(settings, task, fold, inner_folds=details['inner_folds'])
+        source = record(settings, task, fold, method=method, inner_folds=details['inner_folds'])
         source['input_record'] = details
-        _check(source, task, fold)
-        saved, _ = search_inputs._saved(settings, task, 'pruned', fold)
+        _check(source, task, fold, method)
+        saved, _ = search_inputs._saved(settings, task, 'pruned', fold, method)
         if saved != details:
             raise ValueError('The pruned scores and pre-fit inputs differ')
-        audit.verify_search_scores(settings, task, 'search_pruned', f'search_f{fold}')
+        audit.verify_search_scores(settings, task, 'search_pruned', aug.key(fold, method))
     except (KeyError, AttributeError, TypeError) as exc:
         raise ValueError(f'Invalid pruned search inputs. {exc}') from exc
     report = _envelope(db, revision, pruning, source)
@@ -240,7 +247,7 @@ def save(root, settings, task, fold, input_record):
     try:
         with stream:
             stream.write(raw)
-        if audit._search_stamp(db) != revision or audit.pruning_revisions(db, task) != pruning:
+        if audit._search_stamp(db) != revision or audit.pruning_revisions(db, task, method) != pruning:
             raise ValueError('Pruned search changed before saving')
         tmp.replace(path)
     finally:
@@ -248,15 +255,18 @@ def save(root, settings, task, fold, input_record):
     return source
 
 
-def load(root, settings, task, fold, *, verify=False):
+def load(root, settings, task, fold, *, verify=False, method=None):
     """Read a bounded summary. Only explicit verification reads the score database."""
     from experiments.papers import audit
 
-    db = _database(settings, task, fold)
-    path = _file(root, task, fold)
+    if method is None:
+        return aug.combine({m: load(root, settings, task, fold, verify=verify, method=m)
+                            for m in aug.methods(settings, task)})
+    db = _database(settings, task, fold, method)
+    path = _file(root, task, fold, method)
     stamp = audit._stamp(path)
     revision = audit._search_stamp(db)
-    pruning = audit.pruning_revisions(db, task)
+    pruning = audit.pruning_revisions(db, task, method)
     if stamp[2] > MAX_BYTES or not path.is_file():
         raise ValueError(f'Invalid pruned search report size or file at {path}')
     with path.open('rb') as stream:
@@ -270,45 +280,54 @@ def load(root, settings, task, fold, *, verify=False):
         if (report != _envelope(db, revision, pruning, source)
                 or digest != hashlib.sha256(_json(report).encode()).hexdigest()):
             raise ValueError(f'Changed pruned search or report at {path}')
-        _check(source, task, fold)
+        _check(source, task, fold, method)
         if verify:
             details = source['input_record']
-            actual = record(settings, task, fold, inner_folds=details['inner_folds'], verify=True)
+            actual = record(settings, task, fold, method=method, inner_folds=details['inner_folds'], verify=True)
             if dict(actual, input_record=details) != source:
                 raise ValueError('Saved winners differ from the pruned scores')
     except (KeyError, AttributeError, TypeError, RecursionError) as exc:
         raise ValueError(f'Invalid pruned search report at {path}. {exc}') from exc
     if (stamp != audit._stamp(path) or revision != audit._search_stamp(db)
-            or pruning != audit.pruning_revisions(db, task)):
+            or pruning != audit.pruning_revisions(db, task, method)):
         raise ValueError('Pruned search or report changed during verification')
     return source
 
 
-def bound_inputs(root, settings, task, fold):
+def bound_inputs(root, settings, task, fold, *, method=None):
     """Compare the stored pre-fit inputs with the completed report without reading scores."""
     from experiments.papers import audit, plan, search_inputs
     from kirby.find_best_hybrid import _distance_identity_token
 
-    db, inputs = search_inputs._paths(settings, task, 'pruned', fold)
-    report = _file(root, task, fold)
+    if method is None:
+        methods = aug.methods(settings, task)
+        checked = [bound_inputs(root, settings, task, fold, method=m) for m in methods]
+        if len(checked) > 1:
+            load(root, settings, task, fold)
+            return _json(checked)
+        return checked[0]
+    db, inputs = search_inputs._paths(settings, task, 'pruned', fold, method)
+    report = _file(root, task, fold, method)
     if not plan.models_recorded(task):
         raise ValueError(f'Missing registered models for {task}')
     saved = _json({k: settings.get(k) for k in ('cache_dir', 'shared_cache', 'n_outer_folds',
                                                 'aug_conditions', 'searches')})
     return _bound(Path(root), saved, task, fold, plan._GRID_SEEN['mtime'],
                   audit._search_stamp(db), audit._stamp(inputs), audit._stamp(report),
-                  audit.pruning_revisions(db, task), _distance_identity_token())
+                  audit.pruning_revisions(db, task, method), _distance_identity_token(), method)
 
 
 @lru_cache(maxsize=256)
-def _bound(root, saved, task, fold, grid_stamp, db_stamp, input_stamp, report_stamp, pruning, distance):
+def _bound(root, saved, task, fold, grid_stamp, db_stamp, input_stamp, report_stamp, pruning, distance, method):
     """Keep only a fingerprint per verified revision. Any changed file invalidates the check."""
     from experiments.papers import search_inputs
 
     settings = json.loads(saved)
-    source = load(root, settings, task, fold)
-    details, _ = search_inputs._saved(settings, task, 'pruned', fold)
+    source = load(root, settings, task, fold, method=method)
+    details, _ = search_inputs._saved(settings, task, 'pruned', fold, method)
     if not details or source['input_record'] != details:
         raise ValueError(f'{task} fold {fold} has different inputs from the pruned winners')
-    return _json([details[key] for key in (
-        'labels_sha256', 'groups_sha256', 'views_sha256', 'view_order', 'distance_metric')])
+    keys = ['labels_sha256', 'groups_sha256', 'views_sha256', 'view_order', 'distance_metric']
+    if method != 'none':
+        keys.append('augmentation')
+    return _json([details[key] for key in keys])

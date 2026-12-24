@@ -155,10 +155,14 @@ def main(argv=None):
     tr, va = folds[a.fold]
     papers = os.environ.get('KIRBY_PAPERS_RUN')
     if input_kind == 'vector' and papers:
-        from experiments.papers import search_inputs
+        from experiments.papers import main_augmentation, search_inputs
+        method = os.environ.get(main_augmentation.VARIABLE, 'none')
         inputs = search_inputs.log(a.dataset, data, tr, va, fold=a.fold, n=n,
-                                   seed=a.seed, suffix=suffix)
+                                   seed=a.seed, suffix=suffix, method=method)
         settings = search_inputs.begin(papers, inputs)
+        if method != 'none':
+            main_augmentation.run(papers, settings, inputs, data, tr, t0)
+            return
     _period_unit = data.get('period_unit')
     print(f"\n{a.dataset}: per-fold searches, fold {a.fold} of {n} "
           f"(train {len(tr)}, held out {len(va)}, {len(rep_names)} representations)")

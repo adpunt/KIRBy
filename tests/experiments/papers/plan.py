@@ -597,6 +597,10 @@ def build_row(ds, n_folds=None, settings=None):
             if ds in PRETRAINING_DATASETS:
                 stages.append(OP._stage(st, [SEARCH_UNIT.format(fold=i) for i in range(n)]))
             continue
+        if st == 'search_pruned' and settings:
+            from experiments.papers import main_augmentation
+            stages.append(OP._stage(st, main_augmentation.keys(settings, ds, range(n))))
+            continue
         applicable = st != f'search_{REPS_EXCLUDED_SEARCH}' or ds in PRETRAINING_DATASETS
         stages.append(OP._stage(st, [SEARCH_UNIT.format(fold=i) for i in range(n)]
                                 if applicable else []))

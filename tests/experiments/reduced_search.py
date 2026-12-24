@@ -66,8 +66,10 @@ class Search:
         return grouped
 
 
-def read_search(path, models, *, tier, filters=None, verify_only=False):
-    """Read only one untuned, unaugmented general search. Never open blueprints."""
+def read_search(path, models, *, tier, filters=None, verify_only=False, method='none'):
+    """Read one untuned general search without opening blueprints."""
+    if method not in ('none', 'capped', 'uncapped'):
+        raise ValueError('Unknown general search augmentation method')
     path = Path(path)
     if any(part.lower().startswith(('tcga', 'annitia', 'nhanes', 'connectome'))
            for part in path.resolve().parts):
@@ -89,7 +91,7 @@ def read_search(path, models, *, tier, filters=None, verify_only=False):
         identity += [k for k in ('step_size', 'input_kind', 'rep_factories_id', 'candidate_ranking',
                                   'greedy_tolerance', 'aug_names', 'augmentation_margin',
                                   'augmentation_fraction') if k in names]
-        where = dict(tier=tier, objective='predictive', aug_strategy='none', tune='',
+        where = dict(tier=tier, objective='predictive', aug_strategy=method, tune='',
                      rep_subset='all')
         if not set(filters or ()) <= set(identity):
             raise ValueError('selection must name search identity fields')

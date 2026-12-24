@@ -12,7 +12,7 @@ import time
 import numpy as np
 
 from experiments import dataset_policy
-from experiments.papers import full_search_audit as audit, plan, saved_search, search_inputs
+from experiments.papers import full_search_audit as audit, main_augmentation as aug, plan, saved_search, search_inputs
 from experiments.papers.pruned_winners import standard_grid
 from experiments.reduced_search import clean_tier
 from experiments.reduction_record import source_path
@@ -69,16 +69,42 @@ def _database(cache, task, n, fold):
     return path
 
 
+def _methods(source, task):
+    """Use the same conditions as the verified pruned scores for this fold."""
+    if 'conditions' not in source:
+        return ('none',)
+    records = source['conditions']
+    if (not isinstance(records, dict) or len(records) < 2
+            or records.get('none') != source['input_record']
+            or set(records).difference(('none', *aug.METHODS))):
+        raise ValueError(f'{task}: check augmentation conditions from the pruned search')
+    previous = None
+    for method, details in records.items():
+        aug.check_inputs(details, task, method)
+        if (aug.original_inputs(details) != source['input_record']
+                or any(details[name]['aug_conditions'] != [method] for name in ('general', 'distance'))):
+            raise ValueError(f'{task}: mismatched {method} inputs for comparison')
+        if method != 'none':
+            info = dict(details['augmentation'])
+            info.pop('method')
+            if previous is not None and previous != info:
+                raise ValueError(f'{task}: inconsistent augmentation features')
+            previous = info
+    return tuple(records)
+
+
 def _read(path, task, model, source, grid, *, partial=False, general_model_only=False):
     """Verify even resumed scores before allowing KIRBy to read this database."""
     before = audit._stamp(path)
     widths = source['widths']
+    methods = ('none',) if general_model_only else _methods(source, task)
     identity = dict(audit._constants(task), tier=clean_tier(task), objective='predictive',
                     model=model, labels_hash=source['labels_hash'], groups_hash=source['groups_hash'],
                     metric=source['metric'], rep_pool=_rep_pool_key([(k, (w,)) for k, w in widths.items()]))
     axes = ('allocation_method', 'budget', 'importance_method', 'internal_evaluator', 'rep_count')
-    expected = {tuple(map(result_cache.canon, cfg)): cfg
-                for cfg in saved_search._order(grid, widths, model)}
+    identities = {m: dict(identity, **aug.constants(task, m)) for m in methods}
+    expected = {((m,) if len(methods) > 1 else ()) + tuple(map(result_cache.canon, cfg)): cfg
+                for m in methods for cfg in saved_search._order(grid, widths, model)}
     scores, inner = {}, {}
     with closing(sqlite3.connect(path.as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
         db.row_factory = sqlite3.Row
@@ -94,8 +120,11 @@ def _read(path, task, model, source, grid, *, partial=False, general_model_only=
             query += " WHERE tier=? AND objective='predictive' AND model=?"
             params = (identity['tier'], model)
         for row in db.execute(query, params):
-            key = tuple(row[k] for k in axes)
-            wrong = [k for k, v in identity.items() if row[k] != v]
+            method = row['aug_strategy']
+            if method not in identities:
+                raise ValueError(f'{path}: unexpected augmentation condition {method}')
+            key = ((method,) if len(methods) > 1 else ()) + tuple(row[k] for k in axes)
+            wrong = [k for k, v in identities[method].items() if row[k] != v]
             if wrong or key not in expected or key in scores:
                 raise ValueError(f'{path}: unexpected or duplicate configuration {key}, differences {wrong}')
             if audit._scores(row, source['metric']) != source['input_record']['inner_folds']:
@@ -109,8 +138,13 @@ def _read(path, task, model, source, grid, *, partial=False, general_model_only=
     if not scores or len(scores) != len(expected):
         raise ValueError(f'{path}: found {len(scores)} of {len(expected)} configurations')
     best = (min if source['lower_is_better'] else max)(scores.values())
-    winners = [dict(allocation_method=a, importance_method=i, internal_evaluator=e, rep_count=c)
-               for k, (a, _, i, e, c) in expected.items() if scores[k] == best]
+    def winner(key):
+        a, _, i, e, c = expected[key]
+        entry = dict(allocation_method=a, importance_method=i, internal_evaluator=e, rep_count=c)
+        if len(methods) > 1:
+            entry['aug_condition'] = key[0]
+        return entry
+    winners = [winner(k) for k in expected if scores[k] == best]
     trials = [(k, scores[k], inner[k]) for k in sorted(scores)]
     digest = hashlib.sha256(json.dumps(trials, separators=(',', ':')).encode()).hexdigest()
     result = dict(score=best, winners=winners, configurations=len(scores), db=str(path),
@@ -123,10 +157,7 @@ def _read(path, task, model, source, grid, *, partial=False, general_model_only=
             score = choose(scores[k] for k in keys)
             by_budget[str(budget)] = dict(
                 score=score, configurations=len(keys),
-                winners=[dict(allocation_method=a, importance_method=i,
-                              internal_evaluator=e, rep_count=c)
-                         for k in keys if scores[k] == score
-                         for a, _, i, e, c in [expected[k]]])
+                winners=[winner(k) for k in keys if scores[k] == score])
         result.update(budgets=by_budget, top_budgets=[
             b for b in grid['budgets'] if by_budget[str(b)]['score'] == best])
         result.pop('winners')
@@ -169,20 +200,28 @@ def run_grid(task, fold, model, source, grid, *, n=5):
     if actual != expected:
         wrong = sorted(k for k in actual.keys() | expected.keys() if actual.get(k) != expected.get(k))
         raise ValueError(f'{task}: inputs differ from the pruned search in {wrong}')
+    methods = _methods(source, task)
+    for method in methods:
+        if method != 'none':
+            checked = aug.inputs(task, method, data.get('augmentations'), len(labels))
+            if checked['augmentation'] != source['conditions'][method]['augmentation']:
+                raise ValueError(f'{task}: {method} features differ from the pruned search')
     start = time.monotonic()
-    result = search_on_fold(
-        data['reps'], labels, groups, train_idx=np.asarray(train), fold_i=fold, n_outer_folds=n,
-        dataset_name=task, augmentations=data.get('augmentations'), task_type=spec.task_type,
-        metric=spec.metric, seed=42, verbose=True, condition_suffix=suffix,
-        input_kind='vector', label_horizon=horizon, models=[model], budgets=grid['budgets'],
-        fixed_grid=({k: v for k, v in grid.items() if k != 'aug_conditions'}
-                    if len(grid['budgets']) > 1 else None),
-        tier='general', objective='predictive', require_complete_search=True)
+    for method in methods:
+        result = search_on_fold(
+            data['reps'], labels, groups, train_idx=np.asarray(train), fold_i=fold, n_outer_folds=n,
+            dataset_name=task, augmentations=data.get('augmentations'), task_type=spec.task_type,
+            metric=spec.metric, seed=42, verbose=True, condition_suffix=suffix,
+            input_kind='vector', label_horizon=horizon, models=[model], budgets=grid['budgets'],
+            fixed_grid=({k: v for k, v in grid.items() if k != 'aug_conditions'}
+                        if len(grid['budgets']) > 1 else None),
+            tier='general', objective='predictive', require_complete_search=True,
+            **({'only_augmentation': method} if len(methods) > 1 else {}))
+        if result.failures or set(result) != {method} or result[method] is None:
+            raise ValueError(f'{task}: failed general search {result.failures}')
+        if result[method].config_failures:
+            raise ValueError(f"{task}: failed configuration {result[method].config_failures[0]}")
     seconds = time.monotonic() - start
-    if result.failures or set(result) != {'none'} or result['none'] is None:
-        raise ValueError(f'{task}: failed general search {result.failures}')
-    if result['none'].config_failures:
-        raise ValueError(f"{task}: failed configuration {result['none'].config_failures[0]}")
     result = dict(_read(path, task, model, source, grid), seconds=seconds)
     if len(grid['budgets']) > 1:
         result['resumed'] = resumed

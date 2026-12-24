@@ -93,7 +93,8 @@ def write_pruning_record(path, details, tier, grid, keys):
     )
 
     count = sum(1 for m in grid['models'] for _ in saved_search._order(grid, details['widths'], m))
-    stem = _search_cache_path(path.stem, tier, 'none', details['condition']).stem
+    method = details.get('augmentation', {}).get('method', 'none')
+    stem = _search_cache_path(path.stem, tier, method, details['condition']).stem
     report = path.parent.parent / 'searches' / (stem + '.pruning.json')
     report.parent.mkdir(exist_ok=True)
     report.write_text(json.dumps(dict(
@@ -112,7 +113,7 @@ def _pruned_scores(store, name, details, base, models, budgets, distance, simila
             continue
         values = dict(full_search_audit._constants(name), **base)
         values.update(tier=tier, objective=objective, metric=metric, ranking_metric=metric,
-                      score_std=0., blueprint={'synthetic': True})
+                      score_std=base.get('score_std', 0.), blueprint={'synthetic': True})
         importance = 'treeshap' if details['fold'] == 1 else 'deeplift'
         evaluator = 'knn' if title == 'distance' else 'rf'
         keys = [('all', a, b, importance, model, evaluator, None)
@@ -127,7 +128,8 @@ def _pruned_scores(store, name, details, base, models, budgets, distance, simila
 
 
 def write_scores(root, name, search, fold, *, models=None, budgets=None, input_record=None,
-                 distance=True, similarity=None, complete_general=False, winners=False, **changes):
+                 distance=True, similarity=None, complete_general=False, winners=False,
+                 method='none', **changes):
     from experiments._shared import DISTANCE_BUDGETS, FULL_BUDGETS
     from experiments.dataset_policy import similarity_objective_undefined
     from kirby import _ranking
@@ -135,7 +137,8 @@ def write_scores(root, name, search, fold, *, models=None, budgets=None, input_r
     from kirby.registry import require
 
     settings = ledger.read_settings(root)
-    cache = ledger.search_cache(settings, search)
+    from experiments.papers import main_augmentation as aug
+    cache = str(aug.cache(settings, search, method))
     path = source_path(cache, name, settings['n_outer_folds'], fold)
     if models is None:
         models = decided_models(name)
@@ -170,6 +173,14 @@ def write_scores(root, name, search, fold, *, models=None, budgets=None, input_r
             details['training_views'] = {
                 k: dict(rule=RULES[k], features_sha256='1' * 64, values_sha256='2' * 64)
                 for k in RULES.keys() & widths.keys()}
+        if method != 'none':
+            base.update(aug_strategy=method, aug_names=repr(tuple(sorted(aug.donors(name)))))
+            if input_record is None:
+                for kind in ('general', 'distance'):
+                    details[kind]['aug_conditions'] = [method]
+                names = list(aug.donors(name))
+                details['augmentation'] = dict(method=method, order=names, widths=dict.fromkeys(names, 3),
+                                               values_sha256=dict.fromkeys(names, '3' * 64))
         inputs = path.parent.parent / 'papers_inputs' / (path.stem + '.json')
         inputs.parent.mkdir(exist_ok=True, parents=True)
         inputs.write_text(json.dumps(details))
@@ -232,7 +243,7 @@ def write_scores(root, name, search, fold, *, models=None, budgets=None, input_r
                                    for b in FULL_BUDGETS])
     if winners:
         from experiments.papers import pruned_winners
-        pruned_winners.save(root, settings, name, fold, details)
+        pruned_winners.save(root, settings, name, fold, details, method=method)
     return path
 
 

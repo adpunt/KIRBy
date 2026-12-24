@@ -49,6 +49,12 @@ def _source_files(*folders):
 
 @pytest.mark.parametrize('task', plan.PRETRAINING_DATASETS)
 def test_original_views_and_order_survive_isolation(tmp_path, monkeypatch, task):
+    if task == 'qm9':
+        from experiments.papers import qm9_structures
+        # The miniature source has its own known sample order.
+        ident = _shared._rep_identity(ROWS)
+        monkeypatch.setattr(qm9_structures, 'ORDER', (ident['n_rows'], ident['sha1']))
+        monkeypatch.setitem(globals(), 'VALUES', np.ones((len(ROWS), 768), dtype=np.float32))
     source, isolated, original, target = _setup(tmp_path, monkeypatch, task)
     shared = Path(source['shared_cache']) / 'rep_cache' / task
     before = _source_files(original, shared)

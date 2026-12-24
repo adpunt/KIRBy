@@ -82,7 +82,7 @@ def single_conditions(top_n):
 def _source(root, task, fold):
     from experiments.papers import ledger, pruned_winners
 
-    return pruned_winners.load(root, ledger.read_settings(root), task, fold)
+    return pruned_winners.load(root, ledger.read_settings(root), task, fold, method='none')
 
 
 def _check_winner(source, task, model, bp, score):
@@ -129,6 +129,7 @@ def prepare(data, views, folds, task, models, metric, comparison):
             fitted[i], data['labels'], data['groups'], train_idx=train, fold_i=i,
             n_outer_folds=len(folds), dataset_name=task, models=list(models),
             task_type=data['task_type'], metric=metric, n_base=1, n_hybrids=1,
+            augmentations=data.get('augmentations'), original_only=True,
             require_complete_search=True)
         chosen = {}
         for model in models:

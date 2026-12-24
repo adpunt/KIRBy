@@ -88,6 +88,9 @@ def _check(root, dataset, step, unit, seconds, mem_gb, *, retry_timeout, gpu):
         expected = {'reps'}
     elif step in plan.COMPARISON_STEPS:
         expected = set(plan.comparison_units(step, dataset, 5))
+    elif step == 'search_pruned':
+        from experiments.papers import main_augmentation
+        expected = set(main_augmentation.keys(ledger.read_settings(root), dataset, range(5)))
     else:
         expected = {plan.SEARCH_UNIT.format(fold=i) for i in range(5)}
     if unit not in expected:

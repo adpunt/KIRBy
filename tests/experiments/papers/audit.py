@@ -134,10 +134,10 @@ def similarity_tier(name):
     return clean_tier(name).replace('general', 'general__obj-' + _objective_cache_token('similarity'), 1)
 
 
-def _pruning_path(path, tier, condition):
+def _pruning_path(path, tier, condition, method='none'):
     from kirby.find_best_hybrid import _search_cache_path
 
-    stem = _search_cache_path(path.stem, tier, 'none', condition).stem
+    stem = _search_cache_path(path.stem, tier, method, condition).stem
     return path.parent.parent / 'searches' / (stem + '.pruning.json')
 
 
@@ -166,7 +166,7 @@ def _checked_pruning_record(report, title):
     return before, info
 
 
-def pruning_revisions(path, name):
+def pruning_revisions(path, name, method='none'):
     """Keep a cheap record of each verified search when reading the winning budgets."""
     from experiments.papers import full_search_audit
     from experiments.reduced_search import clean_tier
@@ -175,7 +175,7 @@ def pruning_revisions(path, name):
     condition = clean_tier(name).partition('__cond-')[2] or None
     searches = full_search_audit._searches(name, grids=(None, None))
     for (tier, _), (title, _, _) in searches.items():
-        report = _pruning_path(path, tier, condition)
+        report = _pruning_path(path, tier, condition, method)
         revision, _ = _checked_pruning_record(report, title)
         revisions.append((report.name, *revision[1:]))
     return tuple(revisions)
@@ -187,9 +187,11 @@ def _check_pruned_search(db, path, name, saved, title, tier, objective, metric):
     from kirby.find_best_hybrid import _pruned_keys_sha256, _rep_pool_key
     from kirby.result_cache import KEY_COLS, canon
 
+    from experiments.papers import main_augmentation as aug
     grid = saved['distance' if title == 'kNN' else 'general']
     widths = saved['widths']
-    constants = full._constants(name)
+    method = saved.get('augmentation', {}).get('method', 'none')
+    constants = aug.constants(name, method)
     constants.update(labels_hash=saved['labels_hash'], groups_hash=saved['groups_hash'],
                      rep_pool=_rep_pool_key([(k, (w,)) for k, w in widths.items()]))
     # Use _run_search's key order. A matched evaluator may already be
@@ -206,8 +208,8 @@ def _check_pruned_search(db, path, name, saved, title, tier, objective, metric):
     query = f"""SELECT {','.join(KEY_COLS)}, score_mean, score_std, ranking_metric,
                        fold_scores_json, length(blueprint)>0 AS has_blueprint
                 FROM results WHERE tier=? AND objective=? AND rep_subset='all'
-                AND aug_strategy='none' AND tune=''"""
-    for row in cursor.execute(query, (tier, objective)):
+                AND aug_strategy=? AND tune=''"""
+    for row in cursor.execute(query, (tier, objective, method)):
         key = tuple(row[k] for k in ('rep_subset', 'allocation_method', 'budget',
                                      'importance_method', 'model', 'internal_evaluator', 'rep_count'))
         if key not in allowed or key in seen:
@@ -229,7 +231,7 @@ def _check_pruned_search(db, path, name, saved, title, tier, objective, metric):
 
     # The writer records the requested set before consuming any cached
     # scores, including on resume and when no settings were dropped.
-    report = _pruning_path(path, tier, saved['condition'])
+    report = _pruning_path(path, tier, saved['condition'], method)
     before, info = _checked_pruning_record(report, title)
     if (info.get('configs_before') != len(allowed)
             or info.get('configs_after') != len(seen)
@@ -251,14 +253,13 @@ def verify_search_scores(settings, name, step, key):
 
     if step not in P.SEARCH_STEPS or name not in P.PAPER2_DATASETS:
         raise ValueError('Expected a Papers vector search')
-    match = P.SEARCH_UNIT_RE.fullmatch(key)
+    from experiments.papers import main_augmentation as aug
+    fold, method = aug.parse(settings, name, step, key)
     n = settings['n_outer_folds']
-    if not match or not 0 <= int(match[1]) < n:
-        raise ValueError('Invalid search fold')
-    cache = ledger.search_cache(settings, step[len('search_'):])
+    cache = aug.cache(settings, step[len('search_'):], method)
     if step == 'search_full' and require(name).metric == 'auc':
         raise ValueError('Unverified historical AUROC predictions. Inspect with audit --full-searches.')
-    path = source_path(cache, name, n, int(match[1]))
+    path = source_path(cache, name, n, fold)
     if path.is_symlink() or path.parent.is_symlink():
         raise ValueError(f'Cannot verify a linked result database at {path}')
     before = _search_stamp(path)
@@ -269,7 +270,7 @@ def verify_search_scores(settings, name, step, key):
             reason = ledger.search_settings_hold(settings, step[len('search_'):])
             if reason:
                 raise ValueError(reason)
-        saved, marker = search_inputs._saved(settings, name, step[len('search_'):], int(match[1]))
+        saved, marker = search_inputs._saved(settings, name, step[len('search_'):], fold, method)
         if not saved:
             raise ValueError(f'Missing search inputs at {marker}')
         if step == f'search_{P.REPS_EXCLUDED_SEARCH}':
@@ -509,7 +510,7 @@ def _expected(row, settings):
         name = step['name']
         if settings.get('paper3_smoke'):
             if name == chosen:
-                yield name, {P.SEARCH_UNIT.format(fold=0)}
+                yield name, {k for k in step['units'] if k.split('__')[0] == P.SEARCH_UNIT.format(fold=0)}
                 continue
             if name not in ('reps', 'paper3'):
                 continue
@@ -630,9 +631,10 @@ def _verify_unit(current, name, step, key):
         verify_search_scores(current.settings(False), name, step, key)
         if step == 'search_pruned':
             from experiments.papers import pruned_winners
-            fold = int(P.SEARCH_UNIT_RE.fullmatch(key)[1])
-            pruned_winners.bound_inputs(current.root, current.settings(False), name, fold)
-            pruned_winners.load(current.root, current.settings(False), name, fold, verify=True)
+            from experiments.papers import main_augmentation as aug
+            fold, method = aug.parse(current.settings(False), name, step, key)
+            pruned_winners.bound_inputs(current.root, current.settings(False), name, fold, method=method)
+            pruned_winners.load(current.root, current.settings(False), name, fold, method=method, verify=True)
     elif step in P.RESULT_STEPS:
         checked_result(current, name, step, key)
     else:

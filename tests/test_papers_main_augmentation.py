@@ -1,0 +1,307 @@
+"""Independently scheduled pruned conditions with one verified ranking per fold."""
+import json
+from pathlib import Path
+import sqlite3
+import sys
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _papers_search_fixture import write_scores
+from experiments.papers import audit, ledger, main_augmentation as aug, plan, pruned_winners, search_inputs, worker
+
+
+def settings_for(root, methods=('capped', 'uncapped')):
+    settings = ledger.default_settings(root / 'cache', None)
+    settings['experiments_search'] = 'pruned'
+    settings['open']['search_pruned'] = True
+    settings['searches']['pruned'][aug.FIELD] = list(methods)
+    (root / ledger.SETTINGS_NAME).write_text(json.dumps(settings))
+    return settings
+
+
+def scores(root, method, score, *, task='logd', winners=True):
+    folds = [score] * 5
+    return write_scores(root, task, 'pruned', 0, method=method, score_mean=float(np.mean(folds)),
+                        fold_scores=folds, score_std=float(np.std(folds)), winners=winners)
+
+
+def test_plan_counts_preserve_all_original_keys_and_other_steps(tmp_path):
+    settings = settings_for(tmp_path)
+    assert sum(bool(aug.donors(t)) for t in plan.PAPER2_DATASETS) == 31
+    planned = []
+    for task in plan.PAPER2_DATASETS:
+        stages = {s['name']: s for s in plan.build_row(task, settings=settings)['stages']}
+        old = {s['name']: s for s in plan.build_row(task)['stages']}
+        planned.extend(stages['search_pruned']['units'])
+        for name in old:
+            if name == 'search_pruned':
+                assert old[name]['units'].keys() <= stages[name]['units'].keys()
+            else:
+                assert stages[name]['units'].keys() == old[name]['units'].keys()
+    assert len(planned) == 195 + 155 * 2
+    assert aug.methods(settings, 'humanness_therapeutic') == ('none',)
+    assert ledger.excluded_search_hold(settings) is None
+    assert ledger.settings_env(settings, 'reps_excluded')['KIRBY_SEARCH_AUG'] == 'none'
+
+
+@pytest.mark.parametrize('methods', [[], None, ['unknown'], ['none'], ['capped', 'capped'], 'uncapped'])
+def test_invalid_settings_cannot_enable_unplanned_work(tmp_path, methods):
+    settings = settings_for(tmp_path)
+    settings['searches']['pruned'][aug.FIELD] = methods
+    assert 'augmentation' in ledger.search_settings_hold(settings, 'pruned')
+    assert ledger.excluded_search_hold(settings) is None
+
+
+def test_main_search_commands_are_isolated_by_method(tmp_path, monkeypatch):
+    settings = settings_for(tmp_path)
+    monkeypatch.setenv(aug.VARIABLE, 'uncapped')
+    row = plan.build_row('logd', settings=settings)
+    for method in ('none', *aug.METHODS):
+        unit = aug.key(2, method)
+        argv, env, _ = worker.command_for('logd', row, 'search_pruned', unit, tmp_path)
+        assert argv[-4:] == ['--fold', '2', '--n-folds', '5']
+        assert env.get(aug.VARIABLE, 'none') == method
+        assert Path(env['KIRBY_CACHE_DIR']) == aug.cache(settings, 'pruned', method)
+        assert env['KIRBY_SEARCH_PRUNING'] == 'calibrated'
+        assert env['KIRBY_STANDARD_PRUNED'] == '1'
+    with pytest.raises(ValueError):
+        worker.command_for('logd', row, 'search_fast', 'search_f2__uncapped', tmp_path)
+    with pytest.raises(ValueError):
+        aug.parse(settings, 'abcov_kd', 'search_pruned', 'search_f0__capped')
+
+
+@pytest.mark.parametrize('task,values,expected', [
+    ('logd', [.35, .25, .30], 'capped'), ('herg', [.75, .77, .81], 'uncapped'),
+    ('logd', [.21, .32, .29], 'none')])
+def test_stored_scores_all_methods_all_tied_budgets_and_immutable_original(tmp_path, task, values, expected):
+    settings = settings_for(tmp_path)
+    original = scores(tmp_path, 'none', values[0], task=task)
+    before = original.read_bytes()
+    scores(tmp_path, 'capped', values[1], task=task)
+    with pytest.raises((ValueError, OSError)):
+        pruned_winners.load(tmp_path, settings, task, 0)
+    scores(tmp_path, 'uncapped', values[2], task=task)
+    report = pruned_winners.load(tmp_path, settings, task, 0, verify=True)
+    assert list(report['conditions']) == ['none', 'capped', 'uncapped']
+    for result in report['models'].values():
+        assert len(result['top_budgets']) == 8
+        assert result['score'] == float(np.mean([values[['none', 'capped', 'uncapped'].index(expected)]] * 5))
+        assert {w['aug_condition'] for b in result['budgets'].values() for w in b['winners']} == {expected}
+    pruned_winners.bound_inputs(tmp_path, settings, task, 0)
+    assert original.read_bytes() == before
+
+
+def test_compare_unrounded_values_and_reject_mismatched_splits(tmp_path):
+    settings = settings_for(tmp_path, ('capped',))
+    for method in ('none', 'capped'):
+        scores(tmp_path, method, .35)
+    sources = {m: pruned_winners.load(tmp_path, settings, 'logd', 0, method=m) for m in ('none', 'capped')}
+    tied = aug.combine(sources)['models']['dnn']['budgets']['500']['winners']
+    assert set(w['aug_condition'] for w in tied) == {'none', 'capped'}
+    sources['capped']['models']['dnn']['budgets']['1000']['score'] = np.nextafter(.35, 0.)
+    assert aug.combine(sources)['models']['dnn']['top_budgets'] == [1000]
+    sources['capped']['input_record']['inner_splits_sha256'] = 'c' * 64
+    with pytest.raises(ValueError, match='different inputs'):
+        aug.combine(sources)
+
+
+def test_changed_donor_or_pruning_record_never_validates(tmp_path):
+    settings = settings_for(tmp_path, ('uncapped',))
+    scores(tmp_path, 'none', .3)
+    scores(tmp_path, 'uncapped', .2)
+    saved, path = search_inputs._saved(settings, 'logd', 'pruned', 0, 'uncapped')
+    original = path.read_bytes()
+    saved['augmentation']['values_sha256']['maccs'] = '4' * 64
+    path.write_text(json.dumps(saved))
+    with pytest.raises(ValueError, match='different inputs'):
+        pruned_winners.bound_inputs(tmp_path, settings, 'logd', 0)
+    path.write_bytes(original)
+    db = pruned_winners._database(settings, 'logd', 0, 'uncapped')
+    report = next((db.parent.parent / 'searches').glob('*__uncapped.pruning.json'))
+    report.write_text('{}')
+    with pytest.raises(ValueError, match='pruning record'):
+        pruned_winners.load(tmp_path, settings, 'logd', 0)
+    assert pruned_winners.load(tmp_path, settings, 'logd', 0, method='none')['task'] == 'logd'
+
+
+def test_reject_changed_score_identity_and_missing_donors(tmp_path):
+    settings = settings_for(tmp_path, ('capped',))
+    with pytest.raises(ValueError, match='donors'):
+        aug.inputs('logd', 'capped', {}, 12)
+    db = scores(tmp_path, 'capped', .3)
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE results SET aug_names='()'")
+    conn.close()
+    with pytest.raises(ValueError, match='disagree'):
+        audit.verify_search_scores(settings, 'logd', 'search_pruned', 'search_f0__capped')
+
+
+def original_run(root):
+    cfg = ledger.default_settings(root / 'cache', root / 'shared')
+    cfg['experiments_search'] = 'pruned'
+    cfg['open'].update(search_pruned=True, pretraining_searches=True)
+    cfg['open'].pop(plan.REDUCED_STEP)
+    (root / 'cache' / 'rep_cache').mkdir(parents=True)
+    (root / 'shared' / 'rep_cache').mkdir(parents=True)
+    (root / 'shared' / 'result_db').mkdir()
+    saved = ledger.PapersLedger(root)
+    rows = plan.build_rows(['logd', 'tz_her2_binary'])
+    for row in rows.values():
+        row['stages'] = [s for s in row['stages'] if s['name'] != plan.REDUCED_STEP]
+    main = saved.stage_of(rows['logd'], 'search_pruned')
+    main['units']['search_f0'].update(status='ok', attempts=2, seconds=450)
+    main['units']['search_f1'].update(status='running', job='arc:143:host:7', attempts=1)
+    other = saved.stage_of(rows['logd'], 'pretraining_searches')
+    other['units']['search_f1'].update(status='running', job='arc:144:host:8', attempts=1)
+    saved.init(rows, cfg, pointer=False)
+    return saved
+
+
+def test_preview_adds_only_conditions_while_other_jobs_progress(tmp_path):
+    from experiments.papers import enable_augmentation as enable
+    current = original_run(tmp_path)
+    path = tmp_path / ledger.SETTINGS_NAME
+    before = current.path.read_bytes(), path.read_bytes()
+    original = current.settings()
+    token = enable.change(tmp_path, aug.METHODS)
+    assert before == (current.path.read_bytes(), path.read_bytes())
+    assert not (tmp_path / 'cache_pruned_capped').exists()
+    with pytest.raises(ValueError, match='Repeat the preview'):
+        enable.change(tmp_path, ('capped',), token)
+    with current.locked():
+        current.stage_of(current.row('logd'), 'search_pruned')['units']['search_f2'].update(
+            status='running', job='arc:145:host:9', attempts=2)
+    saved = json.loads(current.path.read_text())
+    assert enable.change(tmp_path, aug.METHODS, token) == token
+    cfg = current.settings()
+    for method in aug.METHODS:
+        folder = aug.cache(cfg, 'pruned', method)
+        assert (folder / 'rep_cache').resolve() == tmp_path / 'cache' / 'rep_cache'
+        assert not (folder / 'result_db').exists()
+    assert cfg['searches']['pruned'].pop('augmentation') == list(aug.METHODS)
+    assert cfg == original
+    current.load()
+    logd = current.stage_of(current.row('logd'), 'search_pruned')
+    assert len(logd['units']) == 15
+    for method in aug.METHODS:
+        for i in range(5):
+            assert logd['units'].pop(aug.key(i, method)) == plan.OP._unit()
+    assert current.state == saved
+    before = current.path.read_bytes(), path.read_bytes()
+    enable.change(tmp_path, aug.METHODS, token)
+    assert before == (current.path.read_bytes(), path.read_bytes())
+
+
+@pytest.mark.parametrize('hazard', ('consumed', 'linked', 'changed', 'november', 'interrupted'))
+def test_activation_preserves_other_work(tmp_path, monkeypatch, hazard):
+    from experiments.papers import enable_augmentation as enable
+    root = tmp_path / ('run_2026_11_03' if hazard == 'november' else 'new')
+    current = original_run(root)
+    if hazard == 'november':
+        with pytest.raises(ValueError, match='private'):
+            enable.change(root, aug.METHODS)
+        return
+    path = root / ledger.SETTINGS_NAME
+    token = enable.change(root, aug.METHODS)
+    if hazard == 'linked':
+        (root / 'cache_pruned_capped').symlink_to(root / 'shared')
+    elif hazard == 'changed':
+        cfg = current.settings()
+        cfg['open']['search_fast'] = True
+        path.write_text(json.dumps(cfg))
+    elif hazard == 'consumed':
+        with current.locked():
+            step = current.stage_of(current.row('logd'), 'full_check')
+            next(iter(step['units'].values())).update(status='running', attempts=1)
+    elif hazard == 'interrupted':
+        def fail(self):
+            raise OSError('write failed')
+        monkeypatch.setattr(ledger.PapersLedger, 'save', fail)
+    before = current.path.read_bytes(), path.read_bytes()
+    with pytest.raises((ValueError, OSError)):
+        enable.change(root, aug.METHODS, token)
+    assert before == (current.path.read_bytes(), path.read_bytes())
+
+
+def test_reduced_comparison_uses_each_condition_and_rejects_changes(tmp_path):
+    from experiments import reduction_record
+    from experiments.papers import verify_reduced
+    settings = settings_for(tmp_path)
+    task = 'logd'
+    request = ledger.reduction_request(settings, {'dataset': task}, comparison=True)
+    assert request['augmentation'] == {task: list(aug.METHODS)}
+    for fold in range(5):
+        for method, value in zip(('none', *aug.METHODS), (.75, .5, .25)):
+            write_scores(tmp_path, task, 'pruned', fold, method=method, score_mean=value,
+                         score_std=0., fold_scores=[value] * 5, winners=True)
+    result = verify_reduced._check_scores(tmp_path, settings, task, request)
+    assert len(result['folds']) == 5 and result['augmentation'] == ['none', *aug.METHODS]
+    assert all(m['aug_condition'] == 'uncapped' and m['score'] == .25
+               for fold in result['folds'] for m in fold['models'].values())
+    ordinary = dict(request)
+    del ordinary['augmentation']
+    reference = reduction_record.reduced_record(task, ordinary, verify_only=True)
+    assert reference['id'] != result['id']
+    assert all(v == 3 * reference['planned_per_fold'][k] for k, v in result['planned_per_fold'].items())
+    request['records'] = {task: result['id']}
+    path = pruned_winners._database(settings, task, 4, 'capped')
+    path.touch()
+    with pytest.raises(ValueError, match='changed after dispatch'):
+        reduction_record.reduced_record(task, request, verify_only=True)
+
+
+@pytest.mark.parametrize('method', aug.METHODS)
+def test_condition_reaches_every_search_with_training_data_only(tmp_path, monkeypatch, method):
+    from importlib import import_module
+    from types import SimpleNamespace
+    from time import time
+    from experiments import dataset_policy  # noqa: F401  register the example task
+    from experiments.papers import full_search_audit as full
+    from experiments.reduced_search import clean_tier
+    engine = import_module('kirby.find_best_hybrid')
+    from experiments.papers import enable_augmentation as enable
+    current = original_run(tmp_path)
+    enable.change(tmp_path, [method], enable.change(tmp_path, [method]))
+    cfg = current.settings()
+    task = 'logd'
+    spec = full.require(task)
+    for k, v in ledger.settings_env(cfg, 'pruned').items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
+    monkeypatch.setenv('KIRBY_STANDARD_PRUNED', '1')
+    monkeypatch.setenv('KIRBY_CACHE_DIR', str(aug.cache(cfg, 'pruned', method)))
+    monkeypatch.setenv(aug.VARIABLE, method)
+    for k in ('KIRBY_PAPERS_CLEAN_READ', 'KIRBY_SEARCH_BUDGETS', 'KIRBY_REDUCED_SEARCH'):
+        monkeypatch.delenv(k, raising=False)
+    data = dict(labels=np.arange(30, dtype=float), groups=np.arange(30),
+                reps={k: np.full((30, 4), i, dtype=float)
+                      for i, k in enumerate(full._representations(task))},
+                augmentations={k: np.arange(60).reshape(30, 2) for k in aug.donors(task)})
+    train, heldout = engine.nested_cv_outer_folds(data['reps'], data['labels'], data['groups'],
+                                                 5, 42, spec.task_type)[0]
+    suffix = clean_tier(task).partition('__cond-')[2] or None
+    record = search_inputs.record(task, data, train, heldout, fold=0, n=5,
+                                  seed=42, suffix=suffix, method=method)
+    actual = search_inputs.begin(tmp_path, record)
+    calls, saved = [], []
+
+    def capture(**kw):
+        np.testing.assert_array_equal(kw['labels'], data['labels'][train])
+        np.testing.assert_array_equal(kw['groups'], data['groups'][train])
+        for k, v in data['augmentations'].items():
+            np.testing.assert_array_equal(kw['augmentations'][k], v[train])
+        assert kw['augmentation_strategy'] == method and kw['adaptive_pruning_schedule']
+        grid = record['distance' if kw['tier'] == 'general_distance' else 'general']
+        assert kw['models'] == grid['models'] and kw['budgets'] == grid['budgets']
+        assert kw['require_complete_search']
+        calls.append((kw['tier'], kw['objective']))
+        return SimpleNamespace(config_failures=[])
+
+    monkeypatch.setattr(engine, 'find_best_hybrid', capture)
+    monkeypatch.setattr(pruned_winners, 'save', lambda *a, method: saved.append(method))
+    aug.run(tmp_path, actual, record, data, train, time())
+    assert calls == [('general', 'predictive'), ('general_distance', 'predictive'),
+                     ('general', 'similarity')]
+    assert saved == [method]

@@ -1600,7 +1600,7 @@ def search_on_fold(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
                    model_pruning_aggressiveness=None,
                    cache_namespace=None, condition_suffix=None,
         adaptive_pruning=None, fixed_grid=None, train_labels=None,
-        noise_groups=None, run_pruning=False,
+        noise_groups=None, run_pruning=False, only_augmentation=None,
         input_kind=None, label_horizon=None, require_complete_search=False):
     """Search hybrid recipes on ONE outer fold's TRAINING rows.
 
@@ -1687,7 +1687,7 @@ def search_on_fold(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
                 return clean_read.read(
                     dataset_name, reps, labels, groups, train_idx, fold_i, n_outer_folds,
                     seed, condition_suffix, cache_namespace, tier, objective, metric,
-                    task_type, input_kind, label_horizon, _grid_kw)
+                    task_type, input_kind, label_horizon, _grid_kw, augmentations=augmentations)
             if run_pruning or not additional_search.prepared_capacity(
                     dataset_name, _grid_kw, cache_namespace,
                     nested_cv_cache_namespace(fold_i, n_outer_folds, seed)):
@@ -1717,6 +1717,12 @@ def search_on_fold(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
     if augmentations is not None and len(augmentations) > 0:
         aug_conditions += [c for c in decided_aug_conditions(dataset_name, tier)
                            if c != 'none']
+
+    if only_augmentation is not None:
+        if (only_augmentation not in ('none', 'capped', 'uncapped')
+                or only_augmentation != 'none' and not augmentations):
+            raise ValueError(f'Missing donors or invalid augmentation for {dataset_name}')
+        aug_conditions = [only_augmentation]
 
     namespace = (cache_namespace if cache_namespace is not None
                  else nested_cv_cache_namespace(fold_i, n_outer_folds, seed))
@@ -1866,7 +1872,9 @@ def fold_searches(reps, labels, groups, *, train_idx, fold_i, n_outer_folds,
         tuple(sorted((k, view_width(v)) for k, v in reps.items())),
         tuple((k, v.inputs.source) for k, v in reps.items() if hasattr(v, 'inputs')
               and hasattr(v.inputs, 'source')),
-        tuple(sorted(augmentations.keys())) if augmentations else None,
+        (tuple((k, digest(v)) for k, v in augmentations.items())
+         if augmentations and os.environ.get('KIRBY_PAPERS_RUN') else
+         tuple(sorted(augmentations.keys())) if augmentations else None),
         # The training ROWS, not how many there are. `int(len(train_idx))` said
         # only the count, so two folds of the same size -- which is every fold
         # of an evenly-split dataset -- shared one entry and the second was
@@ -2093,7 +2101,8 @@ def fold_standard_selection(reps, labels, groups, *, train_idx, fold_i,
                             cache_namespace=None, condition_suffix=None,
         adaptive_pruning=None, distinct_features=True, budget=None,
         train_labels=None, noise_groups=None,
-        input_kind=None, label_horizon=None, require_complete_search=False):
+        input_kind=None, label_horizon=None, require_complete_search=False,
+        original_only=False):
     """The 2 best base representations and 2 best hybrids per model, one fold.
 
     budget: when given, the hybrids are the best at that budget (features)
@@ -2146,6 +2155,9 @@ def fold_standard_selection(reps, labels, groups, *, train_idx, fold_i,
         require_complete_search=require_complete_search,
         input_kind=input_kind, label_horizon=label_horizon)
     base_search = searches.get('none')
+    if original_only and base_search is not None:
+        # C21 adds features to the same original hybrid for every comparison.
+        searches = {'none': base_search}
     if base_search is None:
         fails = getattr(searches, 'failures', None) or []
         print(f"  fold {fold_i}: {dataset_name} {tier} search failed: "
@@ -2318,11 +2330,17 @@ def fold_neighbour_space_recipes(reps, labels, groups, *, train_idx, fold_i,
             if sim_search is None:
                 sim_why = 'the per-fold similarity search failed'
             else:
-                th = top_hybrids_across_models(
-                    sim_search, n=1, require_full=False,
-                    context=f'{dataset_name} similarity fold {fold_i}')
-                if th['selected']:
-                    sim_entry = dict(th['selected'][0], aug_condition='none')
+                candidates = []
+                for cond, srch in ss_.items():
+                    if srch is None or (cond != 'none' and not os.environ.get('KIRBY_PAPERS_RUN')):
+                        continue
+                    th = top_hybrids_across_models(
+                        srch, n=1, require_full=False,
+                        context=f'{dataset_name} similarity fold {fold_i}')
+                    candidates.extend(dict(e, aug_condition=cond) for e in th['selected'])
+                if candidates:
+                    choose = min if sim_search.lower_is_better else max
+                    sim_entry = choose(candidates, key=lambda e: e['score_mean'])
                 else:
                     from experiments.similarity.similarity_helpers import (
                         no_hybrid_reason)

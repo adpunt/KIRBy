@@ -99,6 +99,7 @@ def test_independent_augmentation(monkeypatch, task, hybrid):
     monkeypatch.setattr(augmentation, '_source', source)
 
     def select(*args, fold_i, train_idx, **kw):
+        assert kw['original_only'] is True
         np.testing.assert_array_equal(train_idx, folds[fold_i][0])
         bp = c21.Blueprint(reps=['view', 'another'], allocation_method='weighted_global',
                            importance_method='lightgbm_gain', budget=2 + fold_i,

@@ -30,13 +30,16 @@ class _ReadOnly(result_cache.ResultCache):
 
 
 def read(task, reps, labels, groups, train, fold, n, seed, suffix, namespace,
-         tier, objective, metric, task_type, kind, horizon, requested):
+         tier, objective, metric, task_type, kind, horizon, requested, *, augmentations=None):
     """Validate the caller's actual arrays even when the fold is already in memory."""
     root = Path(os.environ['KIRBY_PAPERS_RUN'])
     settings = ledger.read_settings(root)
     fold = int(fold)
     path = pruned_winners._database(settings, task, fold)
-    stamp = audit._search_stamp(path)
+    from experiments.papers import main_augmentation as aug
+    from kirby.find_best_hybrid import _cache_root_override
+    paths = {m: pruned_winners._database(settings, task, fold, m) for m in aug.methods(settings, task)}
+    stamps = {m: audit._search_stamp(p) for m, p in paths.items()}
     spec = require(task)
     objective = 'predictive' if objective is None else objective
     if (os.environ.get('KIRBY_PAPER2_TASK', task) != task
@@ -64,13 +67,33 @@ def read(task, reps, labels, groups, train, fold, n, seed, suffix, namespace,
         wrong = sorted(k for k in actual.keys() | saved.keys() if actual.get(k) != saved.get(k))
         raise ValueError(f'Different pruned search inputs in {wrong}')
 
-    key = ('papers-clean', path, stamp, tier, objective, tuple(reps), source['source_sha256'],
+    training = training_views.training_subset(data['reps'], train)
+    conditions = source.get('conditions', {'none': saved})
+    if set(paths) != set(conditions):
+        raise ValueError('Missing pruned augmentation conditions')
+    searches = _shared.PrecomputeResults()
+    for method, file in paths.items():
+        details = conditions[method]
+        if method != 'none':
+            donor_inputs = aug.inputs(task, method, augmentations, len(labels))
+            if donor_inputs['augmentation'] != details['augmentation']:
+                raise ValueError(f'Different augmentation donors on {task} fold {fold}')
+        with _cache_root_override(file.parent.parent):
+            searches[method] = _read_one(file, stamps[method], task, training, labels[train],
+                                        groups[train], details, grid, tier, objective, spec,
+                                        source['source_sha256'])
+    if stamps != {m: audit._search_stamp(p) for m, p in paths.items()}:
+        raise ValueError('Pruned scores changed while reading conditions')
+    return searches
+
+
+def _read_one(path, stamp, task, training, labels, groups, saved, grid, tier, objective, spec, digest):
+    key = ('papers-clean', path, stamp, tier, objective, tuple(training), digest,
            json.dumps(saved, sort_keys=True))
     entry = _shared._FOLD_SEARCH_MEMO.get(key)
     if entry is None:
-        training = training_views.training_subset(data['reps'], train)
         dependencies = {}
-        cached = _load(path, task, training, labels[train], groups[train], saved, grid,
+        cached = _load(path, task, training, labels, groups, saved, grid,
                        tier, objective, spec, dependencies)
     else:
         cached, dependencies = entry
@@ -80,7 +103,7 @@ def read(task, reps, labels, groups, train, fold, n, seed, suffix, namespace,
     if audit._search_stamp(path) != stamp:
         raise ValueError(f'Pruned search changed during the read at {path}')
     _shared._FOLD_SEARCH_MEMO[key] = cached, dependencies
-    return _shared.PrecomputeResults(none=cached)
+    return cached
 
 
 def _load(path, task, reps, labels, groups, saved, grid, tier, objective, spec, dependencies):
@@ -89,7 +112,9 @@ def _load(path, task, reps, labels, groups, saved, grid, tier, objective, spec, 
     lower = False if geometry else spec.lower_is_better
     stored_tier = (audit.similarity_tier(task) if geometry else
                    clean_tier(task).replace('general', tier, 1))
-    constants = full._constants(task)
+    from experiments.papers import main_augmentation as aug
+    method = saved.get('augmentation', {}).get('method', 'none')
+    constants = aug.constants(task, method)
     identity = dict(constants, tier=stored_tier, objective=objective, metric=metric,
                     labels_hash=saved['labels_hash'], groups_hash=saved['groups_hash'],
                     rep_pool=_rep_pool_key([(k, v.shape) for k, v in reps.items()]))
@@ -116,7 +141,7 @@ def _load(path, task, reps, labels, groups, saved, grid, tier, objective, spec, 
                 or list(bp.reps) != list(reps) or bp.metric != metric or bp.lower_is_better != lower
                 or bp.task_type != spec.task_type or bp.objective != objective
                 or bp.input_kind != 'vector' or bp.tabular_transformation
-                or bp.augmentation_strategy != 'none' or bp.forced_augmentations
+                or bp.augmentation_strategy != method or bp.forced_augmentations
                 or bp.seed != 42 or bp.n_folds != DEFAULT_N_FOLDS
                 or result_cache.canon(bp.rep_count) != row['rep_count']
                 or any(getattr(bp, k) != r[k] for k in ('allocation_method', 'importance_method',

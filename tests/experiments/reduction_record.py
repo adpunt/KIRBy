@@ -34,10 +34,10 @@ def standard_grid(dataset):
     )
 
 
-def standard_search(path, dataset, grid, *, verify_only=False, filters=None):
+def standard_search(path, dataset, grid, *, verify_only=False, filters=None, method='none'):
     models = grid['models']
     source = read_search(path, models, tier=clean_tier(dataset), verify_only=verify_only,
-                         filters=filters)
+                         filters=filters, method=method)
     groups = set(source.groups(models))
     expected = {(m, b) for m in models for b in grid['budgets']}
     if not models or len(set(models)) != len(models) or expected - groups:
@@ -91,9 +91,16 @@ def _inputs(dataset, request):
     folds = (0,) if request.get('smoke') else tuple(range(n))
     if n < 2 or tuple(request['folds']) != folds:
         raise ValueError(f'{dataset}: need all standard pruned outer folds')
-    paths = tuple(source_path(request['cache'], dataset, n, i) for i in folds)
+    methods = request.get('augmentation', {}).get(dataset, [])
+    if (not isinstance(methods, list) or any(m not in ('capped', 'uncapped') for m in methods)
+            or len(methods) != len(set(methods))):
+        raise ValueError(f'{dataset}: invalid pruned augmentation conditions')
+    caches = [request['cache'], *(f"{request['cache']}_{m}" for m in methods)]
+    paths = tuple(source_path(cache, dataset, n, i) for i in folds for cache in caches)
     grid = standard_grid(dataset)
     relevant = {k: grid[k] for k in ('models', 'budgets', *(f + 's' for f in FIELDS))}
+    if methods:
+        relevant['augmentation'] = ['none', *methods]
     return paths, _revision(paths), json.dumps(relevant, sort_keys=True)
 
 
@@ -145,10 +152,26 @@ def _prepare(dataset, paths, revision, grid_json, *, verify_only=False):
     directory = target.parent
     if target.is_file() and not verify_only:
         return _saved(target, key)
-    sources = [standard_search(path, dataset, grid, verify_only=verify_only) for path in paths]
-    identity = {
-        k: v for k, v in sources[0].identity.items() if k not in ('labels_hash', 'groups_hash')
-    }
+    methods = grid.pop('augmentation', ['none'])
+    width = len(methods)
+    sources = []
+    for j, path in enumerate(paths):
+        method = methods[j % width]
+        kw = {'method': method} if method != 'none' else {}
+        source = standard_search(path, dataset, grid, verify_only=verify_only, **kw)
+        if width > 1:
+            from experiments.papers import main_augmentation as aug
+            if source.identity['aug_names'] != aug.constants(dataset, method)['aug_names']:
+                raise ValueError(f'{dataset}: unexpected augmentation features in {path}')
+            if j % width:
+                original = sources[j - j % width]
+                if any(source.identity[k] != original.identity[k] for k in ('labels_hash', 'groups_hash')):
+                    raise ValueError(f'{dataset}: incompatible training samples across conditions')
+        sources.append(source)
+    ignored = {'labels_hash', 'groups_hash'}
+    if width > 1:
+        ignored.add('aug_names')
+    identity = {k: v for k, v in sources[0].identity.items() if k not in ignored}
     if any(any(s.identity[k] != v for k, v in identity.items()) for s in sources[1:]):
         raise ValueError(f'{dataset}: incompatible clean search settings across folds')
     # Counts at or above the pool size are filed once as the whole pool.
@@ -159,7 +182,7 @@ def _prepare(dataset, paths, revision, grid_json, *, verify_only=False):
             raise ValueError(f'{dataset}: inconsistent representation counts')
     lists = conditional_space(sources, grid, 3)
     evidence = []
-    for path, source in zip(paths, sources):
+    for j, (path, source) in enumerate(zip(paths, sources)):
         models = {}
         for model in grid['models']:
             rows = [s for s in source.scores if s.model == model]
@@ -174,7 +197,20 @@ def _prepare(dataset, paths, revision, grid_json, *, verify_only=False):
                 values=chosen.values,
                 source_count=len(rows),
             )
-        evidence.append(dict(source=path.name, models=models))
+        if width == 1:
+            evidence.append(dict(source=path.name, models=models))
+        else:
+            # Preserve the best of every condition under the same four lists.
+            # Keep one entry per outer fold and all ties in its source reports.
+            if j % width == 0:
+                evidence.append(dict(source=path.name, models={}, conditions={}))
+            entry = evidence[-1]
+            method = methods[j % width]
+            entry['conditions'][method] = models
+            for model, result in models.items():
+                previous = entry['models'].get(model)
+                if previous is None or source.direction * (result['score'] - previous['score']) > 0:
+                    entry['models'][model] = dict(result, aug_condition=method)
     if revision != _revision(paths):
         raise ValueError(f'{dataset}: clean results changed during reduction')
     record = dict(
@@ -187,6 +223,9 @@ def _prepare(dataset, paths, revision, grid_json, *, verify_only=False):
         grid=grid,
         planned_per_fold=sizes(lists, grid),
     )
+    if width > 1:
+        record['augmentation'] = methods
+        record['planned_per_fold'] = {k: width * v for k, v in record['planned_per_fold'].items()}
     record['id'] = _digest(record)[:16]
     if verify_only:
         return record

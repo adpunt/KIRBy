@@ -213,3 +213,47 @@ def test_never_open_immutable_with_side_files(tmp_path, monkeypatch, suffix, exi
         fb.inspect_store(*args, tmp_path)
     with pytest.raises(ValueError, match='side file'):
         fb.run_one(*args)
+
+
+def test_full_comparison_uses_every_verified_condition_and_its_donors(tmp_path, monkeypatch):
+    data, args = _inputs('logd')
+    task, fold, model, budget, source = args
+    data['augmentations'] = {k: np.arange(12).reshape(6, 2) for k in fb.aug.donors(task)}
+    plain = source['input_record']
+    source['conditions'] = {'none': plain}
+    for method in fb.aug.METHODS:
+        source['conditions'][method] = dict(
+            plain, general=fb.aug.grid_for(plain['general'], method),
+            distance=fb.aug.grid_for(plain['distance'], method),
+            **fb.aug.inputs(task, method, data['augmentations'], len(data['labels'])))
+    path, plain_results = _store(tmp_path, *args)
+    with pytest.raises(ValueError, match='configurations'):
+        fb.inspect_store(*args, tmp_path)
+    calls = []
+
+    class Result(dict):
+        failures = []
+
+    def search(reps, labels, groups, **kw):
+        method = kw['only_augmentation']
+        assert kw['models'] == [model] and kw['budgets'] == [budget]
+        assert np.array_equal(kw['train_idx'], np.arange(4))
+        calls.append(method)
+        if method != 'none':
+            entries = [dict(r, **fb.aug.constants(task, method), score_mean=.125, fold_scores=[.125] * 4)
+                       for r in plain_results]
+            with fb.result_cache.ResultCache(path.stem, cache_dir=tmp_path) as db:
+                db.upsert_rows(entries)
+        return Result({method: SimpleNamespace(config_failures=[])})
+
+    monkeypatch.setattr(fb, 'fold_inputs', lambda *a: (data, np.arange(4), dict(plain, pruning=None)))
+    monkeypatch.setattr(_shared, 'search_on_fold', search)
+    result = fb.run_one(*args)
+    assert calls == ['none', 'capped', 'uncapped']
+    assert result['score'] == .125 and result['configurations'] == 3 * len(plain_results)
+    assert {w['aug_condition'] for w in result['winners']} == {'capped', 'uncapped'}
+    assert fb.inspect_store(*args, tmp_path)['winners'] == result['winners']
+    next(iter(data['augmentations'].values()))[0, 0] += 1
+    with pytest.raises(ValueError, match='features differ'):
+        fb.run_one(*args)
+    assert len(calls) == 3

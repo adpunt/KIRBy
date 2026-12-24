@@ -39,10 +39,13 @@ def _allocations(namespace, data, train, evaluators, spec):
 
 
 @pytest.fixture
-def fold(tmp_path, monkeypatch):
+def fold(tmp_path, monkeypatch, request):
     task = 'herg_ic50'
     spec = full.require(task)
     settings = ledger.default_settings(tmp_path / 'cache', None)
+    methods = getattr(request, 'param', ())
+    if methods:
+        settings['searches']['pruned']['augmentation'] = list(methods)
     (tmp_path / ledger.SETTINGS_NAME).write_text(json.dumps(settings))
     for k, v in ledger.settings_env(settings, 'pruned').items():
         monkeypatch.setenv(k, v)
@@ -104,6 +107,34 @@ def fold(tmp_path, monkeypatch):
         db.conn.execute('DROP INDEX ix_identity')
         db.conn.commit()
     pruned_winners.save(tmp_path, settings, task, 0, inputs)
+
+    if methods:
+        import shutil
+        from experiments.papers import main_augmentation as aug
+        data['augmentations'] = {k: np.arange(60).reshape(30, 2) for k in aug.donors(task)}
+        for method in methods:
+            other = aug.cache(settings, 'pruned', method)
+            donor_db, donor_path = search_inputs._paths(settings, task, 'pruned', 0, method)
+            for folder in ('baselines', 'fold_scores'):
+                shutil.copytree(path.parent.parent / folder, other / folder)
+            details = search_inputs.record(task, data, tr, va, fold=0, n=5, seed=42,
+                                           suffix=suffix, method=method)
+            donor_path.parent.mkdir(parents=True)
+            donor_path.write_text(json.dumps(details))
+            new = []
+            for r in entries:
+                score = .125 if r['objective'] == 'predictive' else .5
+                new.append(dict(r, **aug.constants(task, method), score_mean=score,
+                                fold_scores=[score] * 5,
+                                blueprint=replace(r['blueprint'], augmentation_strategy=method)))
+            for (tier, _), (_, _, grid) in full._searches(task).items():
+                selected = [('all', r['allocation_method'], r['budget'], r['importance_method'],
+                             r['model'], r['internal_evaluator'], r['rep_count'])
+                            for r in new if r['tier'] == tier]
+                write_pruning_record(donor_db, details, tier, grid, selected)
+            with ResultCache(donor_db.stem, other) as db:
+                db.upsert_rows(new)
+            pruned_winners.save(tmp_path, settings, task, 0, details, method=method)
 
     def forbidden(*args, **kwargs):
         pytest.fail('Opened a writable search database or started a fit')
@@ -234,3 +265,26 @@ def test_additional_search_has_a_separate_namespace(fold, monkeypatch):
     monkeypatch.delenv('KIRBY_REDUCED_SEARCH')
     monkeypatch.setenv('KIRBY_SEARCH_PRUNING', 'calibrated')
     assert _shared.fold_searches(**args)['none'] is original
+
+
+@pytest.mark.parametrize('fold', [('capped', 'uncapped')], indirect=True)
+def test_augmented_winner_reaches_both_papers_without_new_search(fold):
+    _, args = fold
+    for tier, objective in [('general', 'predictive'), ('general_distance', 'predictive'),
+                            ('general', 'similarity')]:
+        loaded = _shared.fold_searches(**args, tier=tier, objective=objective)
+        assert set(loaded) == {'none', 'capped', 'uncapped'}
+        for method, search in loaded.items():
+            assert all(r['blueprint'].augmentation_strategy == method for r in search.all_results)
+    options = dict(args, n_base=1, n_hybrids=1, distinct_features=False)
+    selected = _shared.fold_standard_selection(**options)
+    original = _shared.fold_standard_selection(**options, original_only=True)
+    for name, item in selected.items():
+        winner = item['hybrids'][0]
+        assert winner['aug_condition'] in ('capped', 'uncapped')
+        assert winner['score_mean'] == .125
+        assert original[name]['hybrids'][0]['aug_condition'] == 'none'
+        assert original[name]['hybrids'][0]['score_mean'] == .25
+    next(iter(args['augmentations'].values()))[0, 0] += 1
+    with pytest.raises(SystemExit, match='Different augmentation donors'):
+        _shared.fold_standard_selection(**options)

@@ -370,3 +370,13 @@ The previous searches on ARC excluded augmentation. Preserve their scores and ch
 The recovery check on an external Mac disk found that a metadata file starting with `._` was read as a batch of scores.
 Recovery now skips those metadata files. It still checks every batch of scores and rejects conflicting values.
 [Local checks](../PAPERS_LEDGER_CHECKS.md) include the interrupted write and restart. All 200 checks in the second group passed.
+
+### 24 December 2026 · Main pruned search for both papers
+
+Adelaide wants augmentation to compete in the main pruned search. The choice of capped, uncapped or both is still open.
+Keep the original folds and their attempts. Each extra condition searches all registered budgets on the same training samples.
+There are 155 folds with augmentation features and 40 without them. The search selects by the original metric after checking all required scores. Pretraining has separate searches.
+
+[Local checks](../PAPERS_LEDGER_CHECKS.md) covered adding conditions to a copy of a running ledger, passing training samples to the search, verifying saved scores, comparing exact ties and reading an augmented winner for both papers. With artificial scores the augmented hybrid had RMSE 0.125 and the original had 0.25.
+These numbers test the code. No prediction task was measured.
+Check individual experiments that rebuild the winner and check a fit on ARC before using the new conditions for results. The [handoff](../PAPERS_LEDGER_BLOCKERS.md) records the last ARC counts and the remaining decisions.

@@ -1,7 +1,7 @@
 # Papers 2 and 3 · decisions, work and ARC handoff
 
 Updated on 24 December 2026. Start here after a chat change.
-[Decision record](PAPERS_LEDGER_QUESTIONS.md) · [Search scores and hours](AUGMENTATION.md#how-much-time-did-the-searches-take) · [Checks and failures](PAPERS_LEDGER_CHECKS.md) · [Run history](PAPERS_LEDGER_STATUS.md)
+[Copy the ARC handoff](#optional-handoff-for-a-second-chat) · [Decision record](PAPERS_LEDGER_QUESTIONS.md) · [Search scores and hours](AUGMENTATION.md#how-much-time-did-the-searches-take) · [Checks and failures](PAPERS_LEDGER_CHECKS.md) · [Run history](PAPERS_LEDGER_STATUS.md)
 
 ## The main search comes first
 
@@ -19,6 +19,8 @@ This is the only question to present first. Record Adelaide's reply before chang
 - On QM9, the earlier DNN mean of the ten best RMSE scores was 0.31837 without augmentation, 0.31671 capped and 0.31998 uncapped. Lower is better. These were search scores.
 - Over 20,542 matched settings the times summed to 11.00, 107.46 and 100.86 hours respectively. These sums cannot predict the elapsed time of December jobs. The effect on held-out scores is unmeasured.
 - [Ginkgo](AUGMENTATION.md#ginkgo-results-and-the-cost-of-augmentation) uses Spearman correlation. The October values 0.400 to 0.412 and 0.573 to 0.594 came from the general models. The table separates the kNN results.
+
+**Development on 24 December.** Local examples passed for adding alternatives to searches already in progress, comparing unrounded RMSE and AUROC, keeping exact ties and refusing incomplete or changed inputs. The unpruned comparison checks each selected method at the winning budget. C21 keeps the original hybrid for its separate question about adding features. These checks used artificial scores. No change was applied to the ARC plan.
 
 **Work to check before release.** Keep existing searches, original attempts and completed work. Verify that each condition uses the same samples, groups and inner splits.
 Check donor names, order and values on reuse. Check all models, budgets and exact ties against stored scores in the original metric.
@@ -95,7 +97,14 @@ Calculate the regression label mean and standard deviation using only the sample
 
 ## Optional handoff for a second chat
 
-> Read AGENTS.md, CLAUDE.md, VOCABULARY.md and PAPERS_LEDGER_BLOCKERS.md. Own only ARC progress reporting for the December Papers run. Give Adelaide one short command block at a time from the repository directory. Compare completed and failed calculations, time left, counts of configurations or sequences and work covered by waiting jobs. Check QM9, hERG blocking, hERG IC50 and the four FLAb tasks first. Recommend a general ledger submission only for ready work that still needs jobs. Prefer ARC for CPU work and HTC for GPU work. Leave code, settings, jobs, November and all shared caches unchanged. Return counts, job IDs, errors and recommendations to the main ledger chat if connected. Otherwise give Adelaide a short report to paste there.
+The [ARC progress chat](codex://threads/01a2a861-b9d7-7ac3-8a2e-1e1546d9d7ed) has the handoff. Its report on 24 December confirmed the local check at `b0ea8b23`. It is waiting for fresh ARC output on FXa and queue coverage. One chat is enough for ARC.
+The main chat owns augmentation and the decisions for Papers 2 and 3. Use the text below only if the ARC chat needs replacing.
+
+```text
+Read CLAUDE.md, VOCABULARY.md, AGENTS.md and PAPERS_LEDGER_BLOCKERS.md. Take over ARC progress reporting for run_2026_12_18_72fe9ec7. Give me one short command block at a time. Start with the queue report fix in b0ea8b23 and check the FXa fold 1 timeout, job 14323472. Track QM9, hERG, FLAb, slow jobs and whether enough jobs are waiting. Leave code, settings, jobs and caches unchanged. Send each short report to the main Codex thread 01a27ea6-ed61-7941-8e52-e7602e6f134d using send_message_to_thread. If unavailable, give me the summary to paste there.
+```
+
+Prefer ARC for CPU work and HTC for GPU work. Leave November untouched. Check for changes since the last report before recommending another general ledger submission.
 
 The following reports progress on the server. It saves the time and counts in the December run's progress logs. It submits no jobs.
 

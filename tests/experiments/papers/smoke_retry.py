@@ -32,9 +32,9 @@ def timeout_log(root, name, step, key, work):
 
 def attempt_id(root, settings, name, step, key, work):
     """Read the failed unit and original search inputs without changing either."""
-    from experiments.papers import search_inputs
+    from experiments.papers import main_augmentation as aug, search_inputs
 
-    match = plan.SEARCH_UNIT_RE.fullmatch(key)
+    match = (aug.UNIT_RE if step == 'search_pruned' else plan.SEARCH_UNIT_RE).fullmatch(key)
     if (settings.get('worker_smoke') is not True or settings.get('paper3_smoke')
             or step not in plan.ACTIVE_SEARCH_STEPS or not match
             or work.get('status') != 'failed' or work.get('rc') != 124
@@ -46,7 +46,8 @@ def attempt_id(root, settings, name, step, key, work):
     log = timeout_log(root, name, step, key, work)
     # The runner may have stopped before the first fit. In that case _saved
     # permits a missing input record only if there are no earlier scores.
-    inputs, _ = search_inputs._saved(settings, name, step.removeprefix('search_'), int(match[1]))
+    fold, method = aug.parse(settings, name, step, key)
+    inputs, _ = search_inputs._saved(settings, name, step.removeprefix('search_'), fold, method)
     evidence = [str(root), name, step, key, work, log, settings, inputs]
     return hashlib.sha256(json.dumps(evidence, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
