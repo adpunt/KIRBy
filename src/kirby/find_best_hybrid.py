@@ -7494,6 +7494,9 @@ def _evaluate_baselines(
 # SQLite store. Small enough that a killed job loses little; large enough to
 # avoid a commit per config. Each flush is its own transaction (crash-safe).
 _DB_FLUSH_INTERVAL = 25
+# During slow Papers searches, also save completed work at the five-minute
+# progress interval. The next save still waits for the current fit to finish.
+_PAPERS_SAVE_SECONDS = 5 * 60
 
 # The step_size the main search loop uses (it does not pass step_size into
 # _evaluate_hybrid_config, so the default applies). MUST match that default;
@@ -9091,6 +9094,8 @@ def _run_search(
 
             n_iter = len(_iter_configs)
             _f0_failures = []
+            _timed_votes = bool(checkpoint_path is not None and os.environ.get('KIRBY_PAPERS_RUN'))
+            _last_vote_save = time.monotonic() if _timed_votes else None
             for idx, cfg in enumerate(_iter_configs, 1):
                 ck = _cfg_key(cfg)
                 # A config already scored (resume) or already dropped is not
@@ -9170,9 +9175,11 @@ def _run_search(
                                       f"{len(new_drops_total)} (model, eval) groups "
                                       f"[active models: {sorted(active_models)}]")
 
-                if verbose and idx % 200 == 0:
+                _vote_due = (_timed_votes and not _skip
+                             and time.monotonic() - _last_vote_save >= _PAPERS_SAVE_SECONDS)
+                if verbose and (idx % 200 == 0 or _vote_due):
                     print(f"    fold 0: {idx}/{total}")
-                if idx % _CHECKPOINT_INTERVAL == 0:
+                if idx % _CHECKPOINT_INTERVAL == 0 or _vote_due:
                     _save_checkpoint({
                         'fold0_done': False,
                         # Keep later scores across a second interruption.
@@ -9183,6 +9190,8 @@ def _run_search(
                         'dropped_pairs': {k: list(v)
                                           for k, v in dropped_pairs.items()},
                     })
+                    if _timed_votes:
+                        _last_vote_save = time.monotonic()
 
             if _f0_failures:
                 print(f"  !! fold 0: {len(_f0_failures)} of {n_iter} configs "
@@ -9491,6 +9500,9 @@ def _run_search(
     # unchanged.
     _walk = (list(reversed(configs))
              if os.environ.get('KIRBY_SEARCH_REVERSE') == '1' else configs)
+    _since_db_read = 0
+    _timed_writes = bool(_rc is not None and os.environ.get('KIRBY_PAPERS_RUN'))
+    _last_db_write = time.monotonic() if _timed_writes else None
     for idx, cfg in enumerate(_walk, 1):
         (_, rep_set_name, alloc, bgt, imp,
          model_name, _, eval_name, n_rep) = cfg
@@ -9533,16 +9545,17 @@ def _run_search(
                     cfg[1], cfg[2], cfg[3], cfg[4],
                     _model_db_names.get(cfg[5], cfg[5]), cfg[7],
                     result.get('step_size', _DEFAULT_STEP_SIZE), cfg[8])))
-                if len(_rc_new_rows) >= _DB_FLUSH_INTERVAL:
+                _since_db_read += 1
+                if (_since_db_read >= _DB_FLUSH_INTERVAL
+                        or (_timed_writes and time.monotonic() - _last_db_write >= _PAPERS_SAVE_SECONDS)):
                     _rc.upsert_rows(_rc_new_rows)
                     _rc_new_rows.clear()
-                    # TWO JOBS ON ONE SEARCH (owner's choice, 2026-10-03). The
-                    # store was read once, at the start, so two jobs that began
-                    # the same search together each fitted every recipe. Read
-                    # it again at every write: recipes another job has stored
-                    # since are taken from the store and skipped here. No
-                    # in-progress flag, so a job killed by its time limit
-                    # cannot leave anything that blocks the next one.
+                    if _timed_writes:
+                        _last_db_write = time.monotonic()
+                if _since_db_read >= _DB_FLUSH_INTERVAL:
+                    _since_db_read = 0
+                    # After 25 new scores, skip any configurations completed by
+                    # another job. Earlier timed saves need no additional reads.
                     try:
                         _n_new = 0
                         for _row in _rc.fetch_rows(result_db_identity):

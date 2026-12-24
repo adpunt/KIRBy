@@ -1881,6 +1881,16 @@ def _check_3di(tokens: str, sequence: str) -> str:
     return tokens
 
 
+def _cached_papers_3di(path: Path, sequence: str):
+    """Accept only a complete prediction for the requested sequence."""
+    if path.is_symlink():
+        raise ValueError(f'Linked ProstT5 prediction at {path}')
+    if path.exists():
+        tokens = _read_prediction(path, ('ProstT5', sequence)).decode()
+        return _check_3di(tokens, sequence)
+    return None
+
+
 def _predict_3di_with_prostt5(
     sequences: List[str],
     device: str = None,
@@ -1927,16 +1937,14 @@ def _predict_3di_with_prostt5(
         if papers and not s:
             computed[h] = ''
             continue
-        if papers and cache_path.is_symlink():
-            raise ValueError(f'Linked ProstT5 prediction at {cache_path}')
-        if cache_path.exists():
-            if papers:
-                tokens = _read_prediction(cache_path, ('ProstT5', s)).decode()
-                computed[h] = _check_3di(tokens, s)
-            else:
-                computed[h] = cache_path.read_text()
+        if papers:
+            cached = _cached_papers_3di(cache_path, s)
         else:
+            cached = cache_path.read_text() if cache_path.exists() else None
+        if cached is None:
             to_compute[h] = s
+        else:
+            computed[h] = cached
 
     n_cached = len(computed)
     n_total_unique = len(unique_seqs)
@@ -1964,9 +1972,24 @@ def _predict_3di_with_prostt5(
         model = _PROSTT5_MODEL
         tokenizer = _PROSTT5_TOKENIZER
         compute_list = list(to_compute.items())
+        reused = 0
+
+        def progress(count):
+            if count % 20 == 0 or (papers and count == len(compute_list)):
+                extra = f' ({reused} reused since start)' if reused else ''
+                print(f"    ProstT5 progress: {count}/{len(compute_list)}{extra}")
 
         with torch.no_grad():
             for idx, (h, seq) in enumerate(compute_list):
+                if papers:
+                    # A different task can finish this sequence hours after the initial check.
+                    cache_path = cache_dir / f'checked_v2_{h}.3di'
+                    cached = _cached_papers_3di(cache_path, seq)
+                    if cached is not None:
+                        computed[h] = cached
+                        reused += 1
+                        progress(idx + 1)
+                        continue
                 try:
                     seq_clean = seq[:1000]  # ProstT5 practical limit
                     input_str = '<AA2fold> ' + ' '.join(list(seq_clean))
@@ -1996,7 +2019,6 @@ def _predict_3di_with_prostt5(
 
                 # Cache to disk
                 if papers:
-                    cache_path = cache_dir / f'checked_v2_{h}.3di'
                     identity = ('ProstT5', seq)
                     _publish_prediction(cache_path, lambda path: path.write_text(threedi), inputs=identity)
                     threedi = _check_3di(_read_prediction(cache_path, identity).decode(), seq)
@@ -2004,8 +2026,7 @@ def _predict_3di_with_prostt5(
                     (cache_dir / f"{h}.3di").write_text(threedi)
                 computed[h] = threedi
 
-                if (idx + 1) % 20 == 0:
-                    print(f"    ProstT5 progress: {idx + 1}/{len(compute_list)}")
+                progress(idx + 1)
 
     # Reassemble in original order
     return [computed[h] for h in seq_to_hash]

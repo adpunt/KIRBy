@@ -2,13 +2,59 @@
 
 [Numbered questions and decisions](PAPERS_LEDGER_QUESTIONS.md)
 
-**Main pruned searches open** · ARC accepted 150 general jobs. Avoid repeating the submissions.
-Next, [refresh both retry previews](#commands-for-the-failed-builds) on the December run.
+**Two main pruned searches running** · ARC has 150 general jobs waiting. Avoid repeating the submissions.
+ARC applied [both retries](#qm9-and-herg-blocking). The four view builds are pending.
 Keep the November run, settings, claims, pointer and caches unchanged.
 The new run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`.
 Use `--run "$NEW_RUN"` for this run because `CURRENT_PAPERS` still points to the November run.
 
 ### ARC on 24 December
+
+#### Production after the QM9 and hERG retries
+
+ARC reported 29 running jobs and 150 waiting for priority.
+The running jobs included 2 main pruned searches, 23 pretraining search comparisons and 4 antibody view builds.
+The ledger can give each waiting job distinct work. A further 5 units are eligible. Running jobs can take more work.
+
+Each line gives the counts from the same December ledger report. Eligible work is included in pending work.
+
+| Calculation | Complete | Running | Failed | Pending | Eligible |
+|---|---:|---:|---:|---:|---:|
+| View builds | 31 | 4 | 0 | 4 | 2 |
+| Main pruned folds | 0 | 2 | 0 | 193 | 153 |
+| Pretraining search comparisons | 27 | 23 | 0 | 5 | 0 |
+
+ADME HLM fold 0 ran on ARC job `14323492` for 35 minutes. The latest log entry was 14 seconds old.
+Trastuzumab–HER2 binary fold 0 ran on ARC job `14323489` for 12 minutes. The latest log entry was 6 seconds old.
+Neither log gave a configuration count. The 27 completed pretraining comparisons still need a current score report.
+
+The latest summary counted 10 jobs needing attention. The preceding detailed report identified 9 jobs.
+All 5 jobs at risk of reaching the time limit in the detailed report advanced between readings.
+Each line shows a single calculation. Remaining time assumes the latest speed continues for the rest of that calculation.
+
+| ARC job | Calculation | Observed progress | Estimated time left | Time available |
+|---|---|---|---|---|
+| 14323480 | hERG IC50 pretraining search, fold 0 | 359 to 370 of 3,352 configurations | 136 h 35 min | 14 h 15 min |
+| 14323488 | Koenig expression, ProstT5 | 920 to 960 of 4,277 sequences | 55 h 33 min | 17 h 15 min |
+| 14323474 | Koenig binding, ProstT5 | 440 to 460 of 3,788 sequences | 55 h 44 min | 12 h 16 min |
+| 14323483 | Adams expression, ProstT5 | 1,300 to 1,340 of 2,401 sequences | 17 h 9 min | 14 h 46 min |
+| 14323484 | Adams binding, ProstT5 | 1,040 to 1,080 of 2,205 sequences | 19 h 10 min | 15 h 34 min |
+
+The hERG IC50 speed changes across models and budgets. Koenig binding reports every 20 sequences, about 20 minutes at the measured speed.
+The 10 minutes without output fit that interval. ADME RLM folds 2 to 4 and ChEMBL D2 fold 1 were slow with over 34 hours left.
+
+#### Saving completed work
+
+At 164.91 seconds per configuration, the usual 25 scores between saves would take about 69 minutes.
+New Papers searches also save completed scores at the first completed fit after five minutes.
+The same timing applies during adaptive pruning. Reads of other jobs' scores still occur every 25 new scores.
+In a simulated interruption the search recovered 120 completed pruning scores, up from 100. The resumed search kept the same configurations.
+All 15 local search checks passed.
+
+ProstT5 saves each completed prediction. New Papers builds check for a matching saved prediction again immediately before computing each sequence.
+In a local check another job saved 19 predictions after the initial check. The model ran once for the 20 sequences.
+All 9 local ProstT5 checks passed. Jobs that start the same sequence simultaneously can still repeat work.
+ARC time saved is unmeasured. Already running calculations keep the code loaded at startup.
 
 #### Verified hERG Ki search
 
@@ -31,14 +77,14 @@ Every entry below gives the inner RMSE for one model and feature budget, rounded
 The isolated scores serve only to check the search. All 5 production folds still need their own results.
 No full comparison ran in the check.
 
-#### Production queue
+#### Production queue at submission
 
 The December run at `2e715c91` now uses the pruned search for both papers.
 All 39 vector prediction tasks passed the settings check.
 Of 195 main pruned folds, 150 were eligible when the searches opened.
 The 60 antibody, 50 molecular, 30 nucleotide and 10 reaction folds had no matching production times yet.
-Another 25 antibody folds need the 5 running view builds.
-The 3 failed QM9 builds and hERG blocking hold 20 molecular folds.
+Another 25 antibody folds needed the 5 running view builds.
+The 3 failed QM9 builds and hERG blocking held 20 molecular folds.
 The 400 full comparisons remain closed.
 
 ARC reported 29 general medium jobs running and none waiting for the December run when the searches opened.
@@ -54,11 +100,14 @@ The queue check counted all 150 jobs waiting. No main pruned fold had started.
 The script staggers the earliest starts by 10 seconds per job, explaining 136 jobs waiting for `BeginTime`.
 Each job takes available work when the allocation starts. The ledger reserves no fold in advance.
 A job can complete several units. The 150 folds have no matching production timings yet.
-The latest report counted 10 of the 29 running units needing attention, with 5 time limit warnings, 5 slow jobs and 3 quiet logs.
+The report at submission counted 10 of the 29 running units needing attention, with 5 time limit warnings, 5 slow jobs and 3 quiet logs.
 The warnings overlap. Read the full report before drawing conclusions about an individual job.
 
 The preceding report showed 25 completed pretraining search comparisons, 25 running and 5 pending.
-The last score report covered 15 completed folds. Read the further scores separately from the main pruned searches.
+The pretraining checks dated 23 December, updated on 24 December, report 23 verified comparisons.
+On LogD fold 0, the DNN gave 0.431982 inner RMSE with the full search and 0.433667 with the reduced search at 2,000 features.
+Adelaide wrote “Sure use full” for pretraining. Both papers still use the main pruned searches.
+The remaining completed comparisons need their own score report.
 The interactive allocation `14379894` reached its time limit at 00:26:39. The general jobs run independently.
 
 #### Progress before opening the main searches
@@ -87,18 +136,40 @@ The quiet log warning came after 10 minutes. The next count was still within the
 When a count is overdue, the report shows the delay and gives no credit for further unobserved groups of 20 sequences.
 The 41 local checks used synthetic inputs. No model weights, saved view values or queue priorities changed.
 
+#### CPU use during quiet calculations
+
+The new local [progress check](tests/experiments/papers/progress_log.py) reads the main experiment process's [Linux CPU time](https://man7.org/linux/man-pages/man5/proc_pid_stat.5.html) at each five-minute update.
+The check makes no additional Slurm requests.
+When the log or count stops advancing, the report compares two readings at least 10 minutes apart for the same attempt and process.
+The latest reading must be less than 10 minutes old.
+An unchanged reading gives `CHECK CPU`. Separate processes and GPUs can still be working.
+A rise in CPU time alone does not verify a completed calculation.
+The 20 local progress checks passed with synthetic logs and CPU readings. ARC readings are unverified.
+Jobs already running with older code have no CPU readings in their logs.
+
 #### QM9 and hERG blocking
 
 ARC verified all 5,000 QM9 conversions with stereochemistry, including all 21 earlier failures.
 The 8 repeated InChIKeys left 4,992 distinct molecules, including 20 of the 21 earlier failures.
 The ordered SMILES SHA1 was `0e2b0f89a4097ffe55640992b46dc00e992b6f23`.
-The preview `f2104f1a60b238422bf5` predates opening the main searches. The preview identifier includes the settings.
-Refresh the preview before retrying all 3 prediction tasks together.
+The first preview predates opening the main searches. The preview identifier includes the settings.
+The new preview on `arc-c296` covered all 3 prediction tasks together.
 
 Adelaide [approved explicit hydrogens for MolCLR](PAPERS_LEDGER_QUESTIONS.md#herg-blocking-molclr-inputs) on hERG blocking only.
 The hERG retry records the hydrogen choice and atom indices so earlier jobs leave the build for an updated job.
 The 70 local checks passed. The 30 checks covering retries and shared builds passed again with the job restriction.
-Neither preview changed a failed build. Both retries need fresh previews on ARC.
+Each line identifies a reviewed preview from `arc-c296` with RDKit 2026.09.3 after the main searches opened.
+
+| Prediction tasks | Preview identifier | Input check |
+|---|---|---|
+| QM9 gap, dipole moment and polarizability | `32fab774864a024505b2` | SELFIES 2.1.1 verified 5,000 conversions. The ordered list kept 4,992 distinct molecules. |
+| hERG blocking | `2bbc407a2a1d5c896666` | Explicit hydrogens enabled for MolCLR. The 7,772 molecules, 3,630 active labels, 4,002 scaffolds and 5 outer folds matched the previously checked current inputs. |
+
+Both retries reported pending private builds and retained earlier attempts. Neither retry submitted a job.
+The retry script kept the original directories under the December run's `cache` directory.
+The saved names were `qm9_before_rebuild_32fab774864a024505b2` and `herg_before_rebuild_2bbc407a2a1d5c896666`.
+The ledger allows one job to build the 14 shared QM9 views. Each QM9 task checks the files before starting its own searches.
+The three QM9 tasks account for 15 pruned folds. hERG blocking accounts for 5 more.
 
 ### ARC on 23 December
 
@@ -129,6 +200,7 @@ The search can pass over saved configurations.
 | WALL RISK | The longest matching fold exceeds elapsed time plus remaining wall, or at most 5 minutes remain. |
 | QUIET | The unit log has no new output for at least 10 minutes. A single long fit can explain the gap. |
 | CHECK PROGRESS | Output continued for at least 10 minutes without a measured advance. Some calculations report no counts. |
+| CHECK CPU | No increase in main process CPU time during a quiet calculation. Check for work in separate processes or on a GPU. |
 | CHECK JOB | The job update is missing or at least 10 minutes old, or Slurm could not confirm the running allocation. Check `audit --jobs`. |
 | CHECK LOG | The report cannot read or verify the current attempt's log. |
 | FAILED FIT | The last reported configuration failed. Check the unit log. |
@@ -378,8 +450,8 @@ Different fold assignments invalidate the preview.
 The retry stops if the run already has hERG blocking search files or results.
 All 20 local retry and sample order checks passed on 23 December.
 Use `python3 -Bu tests/experiments/papers/retry_failed_views.py --run "$NEW_RUN" --dataset herg` to refresh the preview.
-The previous hERG preview predates the MolCLR check.
-Each choice changes the preview, so review a new preview after the choice.
+The preview must show `"explicit_hydrogens": true` for hERG blocking.
+If the files or settings change before applying a retry, review a new preview.
 The preview leaves all jobs and files alone.
 An approved hERG retry keeps the original links together and leaves the shared arrays unchanged.
 The next available CPU job builds hERG blocking views in the private December folder.

@@ -64,7 +64,8 @@ No rule for repeats changed.
 
 **24 December, ARC** · RDKit 2026.09.3 and SELFIES 2.1.1 verified all 5,000 conversions with stereochemistry.
 The ARC preview confirmed 4,992 distinct molecules, 8 repeated keys and 20 previously failed records retained.
-The preview left all 3 failed builds unchanged.
+ARC then accepted the retry for all 3 prediction tasks. All 3 builds were pending at the next check.
+One job can build the shared views. Each task checks the saved views before starting its searches.
 
 ### How Garrett Morris and coauthors handled stereochemistry
 
@@ -267,18 +268,25 @@ The choice affects only this comparison.
 The [outline](PAPER_2_OUTLINE.md#L304) keeps every original feature.
 Which features from the 2 partner views should be added?
 
+On hERG Ki and Caco-2, each fold keeps the graph-kernel features determined by its training molecules.
+The 276 features from the older hERG Ki file were determined across all molecules.
+The earlier example of 3,348 total features therefore does not give the total for each fold.
 LogD starts with 2,048 topological torsion features.
-Each line shows one pair of partners and the resulting width.
+Each line counts only features added to the original view, using the dimensions reported on ARC.
 
-| Added views | All partner features | Only partner features selected by the hybrid |
-|---|---:|---|
-| ECFP4 and Mordred | 5,709 features | Depends on fold and model |
-| ECFP4 and MHG-GNN | 5,120 features | Depends on fold and model |
+| Prediction task | Added views | All partner features | Only partner features selected by the hybrid |
+|---|---|---:|---|
+| hERG Ki | ECFP4 and PDV | 2,248 features | Depends on fold and model |
+| hERG Ki | ECFP4 and MHG-GNN | 3,072 features | Depends on fold and model |
+| Caco-2 | ECFP4 and SMI-TED | 2,816 features | Depends on fold and model |
+| Caco-2 | ECFP4 and MHG-GNN | 3,072 features | Depends on fold and model |
+| LogD | ECFP4 and Mordred | 3,661 features | Depends on fold and model |
+| LogD | ECFP4 and MHG-GNN | 3,072 features | Depends on fold and model |
 
 The complete pair measures what both views can distinguish.
 The selected features measure which distinctions survive the hybrid search.
 Both comparisons record held-out RMSE and the count of molecules still sharing identical feature values.
-Both RMSE values are unmeasured.
+Held-out RMSE and ARC time are unmeasured for both choices.
 The same choice applies to [Caco-2 and hERG Ki](tests/experiments/papers/remedy_results.py).
 
 ## MoleculeACE pair classifier

@@ -77,6 +77,31 @@ def _pace(point, history, timings):
     return None, None
 
 
+def _cpu_change(point, history, flags):
+    """Compare two compute node observations from the same quiet calculation."""
+    latest = None
+    for old in reversed(history):
+        if old.event != point.event:
+            break
+        if not old.pid:
+            continue  # A manual status check has no compute node counters.
+        if latest is None:
+            if point.at - old.at >= QUIET_SECONDS:
+                break
+            latest = old
+            continue
+        if old.pid != latest.pid or old.cpu_ms > latest.cpu_ms:
+            break
+        elapsed = latest.at - old.at
+        if elapsed >= QUIET_SECONDS:
+            delta = latest.cpu_ms - old.cpu_ms
+            if not delta:
+                flags.append('CHECK CPU')
+            return (f'main process used {delta / 1000:g} CPU seconds in {_duration(elapsed)} '
+                    f'ending {_duration(point.at - latest.at)} ago')
+    return None
+
+
 def _position(point, history, timings, left, flags):
     details = []
     if point.label:
@@ -102,6 +127,10 @@ def _position(point, history, timings, left, flags):
         details.append(f'log active, no measured advance for {_duration(point.at - point.since)}')
     elif not point.label:
         details.append(f'last output {_duration(gap)} ago, no count')
+    if 'QUIET' in flags or 'CHECK PROGRESS' in flags:
+        change = _cpu_change(point, history, flags)
+        if change:
+            details.append(change)
     pace, earlier = _pace(point, history, timings)
     sequences = point.label in SEQUENCE_COUNTS
     timed_count = sequences and point.event == point.size
@@ -241,3 +270,5 @@ def report(root, state, jobs=None, *, record=False, details=False, now=None):
         print('Use --details for all running units.')
     if counts['QUIET'] or counts['CHECK PROGRESS']:
         print('A quiet log or unchanged count can also mean one long fit.')
+    if counts['CHECK CPU']:
+        print('Main process CPU time excludes separate processes and GPU work. Check before assuming a stall.')

@@ -2,6 +2,7 @@
 from importlib import import_module
 import json
 import pickle
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -16,7 +17,8 @@ class InterruptedVote(BaseException):
     pass
 
 
-def _vote(tmp_path, monkeypatch, name, *, saved=(), partial=None, lower=True, interrupt=False):
+def _vote(tmp_path, monkeypatch, name, *, saved=(), partial=None, lower=True, interrupt=False,
+          seconds_per_fit=0):
     checkpoint = tmp_path / (name + '.ckpt.pkl')
     if partial is not None:
         checkpoint.write_bytes(pickle.dumps({'_cache_meta': {}, 'payload': partial}))
@@ -65,6 +67,9 @@ def _vote(tmp_path, monkeypatch, name, *, saved=(), partial=None, lower=True, in
     with monkeypatch.context() as patch:
         patch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
         patch.setenv('KIRBY_STANDARD_PRUNED', '1')
+        if seconds_per_fit:
+            patch.setattr(engine, 'time', SimpleNamespace(
+                time=engine.time.time, monotonic=lambda: seconds_per_fit * len(visited)))
         patch.setattr(import_module('kirby.result_cache'), 'ResultCache', Store)
         patch.setattr(engine, '_model_cache_name', lambda name, *args: name)
         patch.setattr(engine, '_evaluate_hybrid_config', evaluate)
@@ -83,6 +88,64 @@ def _vote(tmp_path, monkeypatch, name, *, saved=(), partial=None, lower=True, in
                                         'internal_evaluators', 'rep_counts')})
         report = json.loads((tmp_path / (name + '.pruning.json')).read_text())
     return pickle.loads(checkpoint.read_bytes())['payload'], survivors, visited, report
+
+
+def test_slow_pruning_saves_between_normal_checkpoints(tmp_path, monkeypatch):
+    with pytest.raises(InterruptedVote):
+        _vote(tmp_path, monkeypatch, 'slow', interrupt=True, seconds_per_fit=30)
+    partial = pickle.loads((tmp_path / 'slow.ckpt.pkl').read_bytes())['payload']
+    assert not partial['fold0_done'] and len(partial['fold0_results']) == 120
+    original, survivors, calls, _ = _vote(tmp_path, monkeypatch, 'original')
+    resumed, kept, repeated, _ = _vote(tmp_path, monkeypatch, 'resumed', partial=partial)
+    assert len(repeated) == len(calls) - 120
+    assert kept == survivors and resumed['fold0_results'] == original['fold0_results']
+
+
+@pytest.mark.parametrize('papers', [True, False])
+def test_slow_search_saves_before_kill_without_extra_database_scans(tmp_path, monkeypatch, papers):
+    writes, reads = [], []
+    fits = 0
+
+    class Store:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def fetch_rows(self, *_):
+            reads.append(fits)
+            return []
+
+        def upsert_rows(self, batch):
+            writes.append(tuple(batch))
+
+    def evaluate(**kwargs):
+        nonlocal fits
+        if fits == 27:
+            raise InterruptedVote()
+        fits += 1
+        return dict(score_mean=float(fits))
+
+    if papers:
+        monkeypatch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
+    else:
+        monkeypatch.delenv('KIRBY_PAPERS_RUN', raising=False)
+    monkeypatch.setattr(engine, 'time', SimpleNamespace(
+        time=engine.time.time, monotonic=lambda: min(fits, 2) * 165))
+    monkeypatch.setattr(import_module('kirby.result_cache'), 'ResultCache', Store)
+    monkeypatch.setattr(engine, '_evaluate_hybrid_config', evaluate)
+    monkeypatch.setattr(engine, '_result_to_db_row', lambda identity, r, *a: r['score_mean'])
+    grid = decided_grid.full_space_lists(use_environment=False)
+    with pytest.raises(InterruptedVote):
+        engine._run_search(
+            base_reps={str(i): np.ones((10, 2)) for i in range(6)},
+            labels=np.arange(10.), groups=None, models={'dnn': object(), 'svm': object()},
+            metric_fn=None, n_folds=5, precomputed_folds=[], require_complete_search=True,
+            importance_cache_override={'supplied': True}, verbose=False,
+            result_db_dataset='synthetic', result_db_cache_dir=tmp_path, result_db_identity={},
+            **{k: grid[k] for k in ('budgets', 'importance_methods', 'allocation_methods',
+                                    'internal_evaluators', 'rep_counts')})
+    assert reads == [0, 25]
+    assert [len(batch) for batch in writes] == ([2, 23] if papers else [25])
+    assert [score for batch in writes for score in batch] == list(range(1, 26))
 
 
 @pytest.mark.parametrize('lower', [True, False])

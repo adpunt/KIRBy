@@ -88,6 +88,49 @@ def test_lively_log_and_heartbeat_can_hide_no_progress(live):
     assert 'QUIET' in out and 'CHECK JOB' in out and 'no log output for 13 min' in out
 
 
+def test_main_process_time_uses_only_own_linux_child(monkeypatch):
+    file = Path('/proc/567/stat')
+
+    def read(path):
+        assert path == file
+        return f'567 (a ) name) S {os.getpid()} 1 2 3 4 5 6 7 8 9 154 66 100 200'.encode()
+
+    monkeypatch.setattr(Path, 'read_bytes', read)
+    monkeypatch.setattr(os, 'sysconf', lambda key: 100)
+    assert logs._cpu_time(567) == (567, 2200)
+    monkeypatch.setattr(Path, 'read_bytes', lambda path: b'567 (other) R 0 1 2')
+    assert logs._cpu_time(567) == (0, 0)
+    monkeypatch.setattr(Path, 'read_bytes', lambda path: b'')
+    assert logs._cpu_time(567) == (0, 0)
+
+
+def test_quiet_cpu_readings_are_separate_from_manual_checks(live, monkeypatch):
+    live.check(1, score(42))
+    path, = (p for p in (live.root / 'logs/progress').iterdir() if p.name != 'checks.jsonl')
+    assert 'pid' not in json.loads(path.read_text())
+    assert 'CPU seconds' not in live.check(620)
+    readings = iter([500, 1700, 1700, 1700, 1700])
+    monkeypatch.setattr(logs, '_cpu_time', lambda pid: (pid, next(readings)) if pid else (0, 0))
+
+    def observe(after, pid=123):
+        logs.observe(live.root, 'herg_ki', live.step['name'], 'search_f0', live.unit,
+                     START + after, record=True, pid=pid)
+
+    observe(630)
+    live.check(650)
+    observe(930)
+    assert 'CHECK CPU' not in live.check(940)
+    observe(1230)
+    assert 'main process used 1.2 CPU seconds in 10 min' in live.check(1240)
+    observe(1530)
+    out = live.check(1540)
+    assert 'CHECK CPU' in out and '0 CPU seconds in 10 min' in out
+    assert 'CPU seconds' not in live.check(2200)  # counters are stale
+    observe(2250, pid=900)
+    assert 'CPU seconds' not in live.check(2260)
+    assert 'CHECK CPU' not in live.check(2270, score(43))
+
+
 def test_new_fit_between_sparse_pruning_counts(live):
     live.check(10, '  fold 0: 200/4000\n')
     out = live.check(800, '  step seconds: other 0.3, total 31.2\n')
@@ -286,6 +329,7 @@ def test_real_runner_updates_outside_lock_and_keeps_working(live, monkeypatch, b
 
     class Child:
         calls = 0
+        pid = 678
 
         def wait(self, timeout):
             self.calls += 1
@@ -294,6 +338,7 @@ def test_real_runner_updates_outside_lock_and_keeps_working(live, monkeypatch, b
             return 0
 
     monkeypatch.setattr(runner.subprocess, 'Popen', lambda *a, **kw: Child())
+    monkeypatch.setattr(logs, '_cpu_time', lambda pid: (pid, 1450))
     monkeypatch.setattr(runner, 'PROGRESS_EVERY_S', 0)
     result = runner.run_unit('herg_ki', live.row, 'search_pruned', 'search_f0', live.root,
                              heartbeat=lambda: updates.append(True),
@@ -301,4 +346,6 @@ def test_real_runner_updates_outside_lock_and_keeps_working(live, monkeypatch, b
     assert result['status'] == 'ok' and updates == [True]
     if not broken:
         path, = (live.root / 'logs/progress').iterdir()
-        assert json.loads(path.read_text())['size'] == live.log.stat().st_size
+        saved = json.loads(path.read_text())
+        assert saved['size'] == live.log.stat().st_size
+        assert saved['pid'] == Child.pid and saved['cpu_ms'] == 1450

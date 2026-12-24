@@ -122,6 +122,31 @@ def test_prostt5_reads_only_checked_private_predictions(run, inference):
         predict(['AC'])
 
 
+@pytest.mark.parametrize('valid', [True, False])
+def test_prostt5_checks_predictions_saved_after_the_initial_scan(run, inference, valid, capsys):
+    model, _ = inference
+    folder = run / 'cache/prostt5_3di'
+    others = [f'D{letter}' for letter in 'ACDEFGHIKLMNPQRSTVY']
+
+    def save_while_first_prediction_runs(**kwargs):
+        for seq in others:
+            path = folder / f'checked_v2_{protein._seq_hash(seq)}.3di'
+            inputs = ('ProstT5', seq if valid else 'GG')
+            protein._publish_prediction(path, lambda p: p.write_text('de'), inputs=inputs)
+        return [[1, 2]]
+
+    model.generate.side_effect = save_while_first_prediction_runs
+    sequences = ['AC', *others, 'ac', others[-1]]
+    if valid:
+        values = protein._predict_3di_with_prostt5(sequences)
+        assert values == ['ac', *(['de'] * len(others)), 'ac', 'de']
+        assert 'ProstT5 progress: 20/20 (19 reused since start)' in capsys.readouterr().out
+    else:
+        with pytest.raises(ValueError, match='changed inputs'):
+            protein._predict_3di_with_prostt5(sequences)
+    model.generate.assert_called_once()
+
+
 def _predictor(monkeypatch, save):
     builder = Mock()
     builder.return_value.predict.return_value.save.side_effect = save

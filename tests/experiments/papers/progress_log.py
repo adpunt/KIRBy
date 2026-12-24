@@ -40,6 +40,9 @@ class Sample:
     event: int = 0
     # A new comparison may use exactly the same model and number of configurations.
     boundary: int = 0
+    # The job records CPU time on the compute node. Login checks have no reading.
+    pid: int = 0
+    cpu_ms: int = 0
 
 
 def timestamp(value):
@@ -258,7 +261,26 @@ def _measure(info, offset, data, started, now, history):
     return point, timings
 
 
-def observe(root, name, step, key, work, now, *, record=False):
+def _cpu_time(pid):
+    """Read the experiment process on its compute node. Ignore unavailable counters."""
+    if type(pid) is not int or pid <= 0:
+        return 0, 0
+    try:
+        # Linux proc_pid_stat(5). The executable name can contain spaces and ')'.
+        data = Path(f'/proc/{pid}/stat').read_bytes()
+        fields = data.rsplit(b') ', 1)[1].split()  # starts at field 3, state
+        if int(fields[1]) != os.getpid():
+            return 0, 0
+        ticks = int(fields[11]) + int(fields[12])  # fields 14 and 15, user and system
+        hz = os.sysconf('SC_CLK_TCK')
+        if ticks >= 0 and hz > 0:
+            return pid, ticks * 1000 // hz
+    except (OSError, IndexError, ValueError, AttributeError):
+        pass
+    return 0, 0
+
+
+def observe(root, name, step, key, work, now, *, record=False, pid=None):
     """Return the current position, earlier checks and recent per-configuration seconds."""
     started = timestamp(work.get('started'))
     if started is None or started > now:
@@ -275,12 +297,17 @@ def observe(root, name, step, key, work, now, *, record=False):
     point, timings = _measure(info, offset, data, started, now, history)
     if record and (not history or point.at > history[-1].at):
         _writable(root)
-        _append(path, asdict(point))
+        point.pid, point.cpu_ms = _cpu_time(pid)
+        data = asdict(point)
+        if not point.pid:
+            # Jobs started before CPU reporting still read observations from login checks.
+            del data['pid'], data['cpu_ms']
+        _append(path, data)
     return point, history, timings
 
 
-def record(root, name, row, step, key):
+def record(root, name, row, step, key, *, pid=None):
     """Called outside the ledger lock at the usual five-minute update."""
     work = next(s for s in row['stages'] if s['name'] == step)['units'][key]
     if work.get('status') == 'running':
-        observe(root, name, step, key, work, int(time.time()), record=True)
+        observe(root, name, step, key, work, int(time.time()), record=True, pid=pid)

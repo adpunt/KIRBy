@@ -202,7 +202,8 @@ def run_unit(row_name, row, stage_name, unit_key, run_root, heartbeat=None,
                     # Keep progress reads and writes outside the ledger lock.
                     try:
                         from experiments.papers.progress_log import record
-                        record(run_root, row_name, row, stage_name, unit_key)
+                        record(run_root, row_name, row, stage_name, unit_key,
+                               pid=getattr(proc, 'pid', None))
                     except Exception as exc:
                         print(f'    Could not save progress for {row_name} {unit_key}. {exc}', flush=True)
                 if heartbeat:
