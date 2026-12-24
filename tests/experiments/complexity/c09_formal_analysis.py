@@ -675,10 +675,9 @@ def _run_fold(k, tr, va, *, reps, labels, groups, augs, dataset_name,
                           f"failed: {row['error']}")
                     hyb_rows.append(row)
                     continue
-                row['features_by_rep'] = {
-                    r: int(len(info['selected_indices']))
-                    for r, info in fi.items()
-                    if isinstance(info, dict) and 'selected_indices' in info}
+                from experiments.papers import selected_features
+                row['features_by_rep'] = selected_features.feature_counts(fi)
+                selected_features.add_widths(row, cond, aug_tr)
                 row.update(_measure_features(X_tr_h, X_va_h, y_va,
                                              X_full_tr, X_full_va, do))
                 if 'bias_variance' in do:

@@ -1,6 +1,8 @@
 """Check the C17 ranking, each fitted comparison and the reported means."""
 import math
 
+from experiments.papers import selected_features
+
 
 VARIABLES = {
     'max_budget': 'KIRBY_C17_MRMR_MAX_BUDGET',
@@ -69,16 +71,17 @@ def _hybrid(row, budget, model, widths, where):
               'step_size', 'rep_count')
     label = '/'.join(str(row[k]) for k in fields)
     _require(not row.get('signature_error') and row['budget'] == budget
-             and row['aug_condition'] == 'none' and config in _order(grid, widths, model)
+             and row['aug_condition'] in selected_features.conditions() and config in _order(grid, widths, model)
              and row['step_size'] == _DEFAULT_STEP_SIZE and row['tune'] in (None, False)
-             and row['label'] == f"{label}/all/{row['tune']}"
+             and row['label'] == selected_features.label(f"{label}/all/{row['tune']}", row['aug_condition'])
              and _finite(row['training_rows_score']), f'{where} configuration')
     # Each signature lists the sorted selected indices in each contributing view.
     # A hybrid may run out of features with positive importance below its budget.
     signature = row['feature_signature']
     counts = row['features_by_rep']
-    _require([name for name, _ in signature] == sorted(counts)
-             and row['n_features'] == sum(counts.values()) <= budget, f'{where} width')
+    widths = selected_features.check_counts(
+        row, widths, row['aug_condition'], budget, row['n_features'], where=f'c17 {where}')
+    _require([name for name, _ in signature] == sorted(counts), f'{where} width')
     for name, indices in signature:
         validate_ranking(indices, widths[name], counts[name])
         _require(indices == sorted(indices), f'{where} selected features')

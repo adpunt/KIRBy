@@ -565,8 +565,10 @@ def hybrid_pool(dataset_name):
     from experiments.decided_grid import decided_aug_conditions, is_decided
     entry = DATASET_REPS.get(_view_list_key(dataset_name)) or {}
     general = list(entry.get('general') or [])
-    # paratope and structural are left out of the added features
-    # (HYBRID_EXCLUDED_ADDED_FEATURES, decided 2026-10-06).
+    if os.getenv('KIRBY_PAPERS_RUN'):
+        from experiments.papers import main_augmentation, selected_features
+        if len(selected_features.conditions(dataset_name)) > 1:
+            return general, list(main_augmentation.donors(dataset_name))
     donors = [r for r in (entry.get('augmentation') or [])
               if r not in general and r not in HYBRID_EXCLUDED_ADDED_FEATURES]
     keeps_aug = False
@@ -662,7 +664,8 @@ def hybrid_rows(dataset_name, base, augs, labels, groups, *, task_type,
         # Earlier fold records identified only the names of the views. A
         # rebuilt view, changed label or different split changes the counts.
         if checkpoint_key is not None:
-            checkpoint_key = dict(checkpoint_key, metric=metric_name, task_type=task_type,
+            from experiments.papers.selected_features import identity
+            checkpoint_key = dict(checkpoint_key, **identity(), metric=metric_name, task_type=task_type,
                                   seed=seed, labels=digest(y), groups=digest(g) if g is not None else None,
                                   input_keys=digest(keys),
                                   first_blocks=digest(stereo_keys) if stereo_keys is not None else None,
@@ -724,7 +727,7 @@ def _hybrid_rows_one_fold(dataset_name, base, augs, y, g, tr, va, *, fold_i,
     from experiments._shared import (fold_standard_selection, fold_searches,
                                      build_fold_hybrid,
                                      fold_hybrid_scoring_kwargs, top_hybrids,
-                                     top_hybrids_across_models)
+                                     best_similarity_hybrid)
     from experiments.decided_grid import decided_models, is_decided
     from kirby.find_best_hybrid import get_model, BUILTIN_METRICS
     from kirby.result_cache import StaleResultDB
@@ -892,21 +895,12 @@ def _hybrid_rows_one_fold(dataset_name, base, augs, y, g, tr, va, *, fold_i,
                          f'fold\'s training rows failed: '
                          f'{_search_errors(ssr)}', 'similarity1')
             else:
-                # top_hybrids_across_models already passes require_full=False
-                # to top_hybrids; passing it again raised TypeError on every
-                # fold until 2026-10-05.
-                th = top_hybrids_across_models(
-                    sim, n=1,
-                    context=f'{dataset_name} similarity fold {fold_i}')
-                if th['selected']:
-                    # The similarity score's own direction, written beside
-                    # its training-row score (not the dataset metric's).
+                entry = best_similarity_hybrid(
+                    ssr, context=f'{dataset_name} similarity fold {fold_i}')
+                if entry is not None:
                     to_build.append(('similarity', 'similarity1', None,
-                                     dict(th['selected'][0],
-                                          aug_condition='none',
-                                          search_lower_is_better=bool(getattr(
-                                              sim, 'lower_is_better',
-                                              False)))))
+                                     dict(entry, search_lower_is_better=bool(
+                                         getattr(sim, 'lower_is_better', False)))))
                 else:
                     from experiments.similarity.similarity_helpers import (
                         no_hybrid_reason)

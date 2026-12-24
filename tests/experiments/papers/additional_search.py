@@ -41,7 +41,10 @@ def worker_importance():
     value = os.environ.get(IMPORTANCE_ENV)
     if value and value != 'classification':
         raise ValueError('Unexpected Papers feature importance task')
-    result = {IMPORTANCE_FIELD: value} if value else {}
+    from experiments.papers import selected_features
+    result = selected_features.identity()
+    if value:
+        result[IMPORTANCE_FIELD] = value
     if os.environ.get(AUROC_ENV):
         from kirby import _ranking
         if os.environ[AUROC_ENV] != _ranking.VERSION:

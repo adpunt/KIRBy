@@ -587,20 +587,17 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         print("  WARNING: no inner splits available - selection-based processes "
               "(top / weighted / topk / *_auto) will be skipped.")
 
-    # ---- Augmentation: Step 8's conditions only. ---------------------------
-    # The general search runs 'none' on every dataset (Step 8 keeps added
-    # features on the distance search of ginkgo_colloidal and ginkgo_hic
-    # only), so no c11 hybrid carries added features. search_on_fold applies
-    # this itself; the line below says so in the log and the result file.
     augmentations = data.get('augmentations') or None
-    aug_conditions = list(decided_aug_conditions(dataset_name, 'general'))
+    if papers:
+        from experiments.papers import selected_features
+        aug_conditions = list(selected_features.conditions(dataset_name))
+    else:
+        aug_conditions = list(decided_aug_conditions(dataset_name, 'general'))
     augmentation_note = None
-    if augmentations and not [c for c in aug_conditions if c != 'none']:
-        augmentation_note = (
-            f"augmentation comparison skipped on {dataset_name}: Step 8 cut "
-            f"added features from the general search (conditions "
-            f"{aug_conditions}); hybrids are built without them")
+    if augmentations and aug_conditions == ['none']:
+        augmentation_note = f'{dataset_name} general search uses the original features only'
         print(f"  {augmentation_note}")
+    feature_widths = {**rep_dims, **{name: int(x.shape[1]) for name, x in (augmentations or {}).items()}}
 
     # ---- Budgets (features): the decided general budgets. ------------------
     # Used by the PCA-matched control only (one row per budget). DECIDED
@@ -745,7 +742,16 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         touched = {r for r, n in alloc.items()
                    if isinstance(n, (int, float)) and n > 0}
         aug_info = info.get('augmentation_info') or {}
-        if isinstance(aug_info, dict):
+        if papers and cond != 'none':
+            touched = {name for name, part in info.items() if name in reps
+                       and isinstance(part, dict) and len(part.get('selected_indices', ()))}
+            added = {name: len(part['selected_indices']) for name, part in aug_info.items()
+                     if len(part['selected_indices'])}
+            if set(added).difference(augmentations or {}):
+                raise ValueError(f'Unknown augmentation view in {dataset_name} fold {f}')
+            touched.update(added)
+            rec['added_features'] = sum(added.values())
+        elif isinstance(aug_info, dict):
             touched |= {k for k in aug_info if k in reps}
         rec['reps_touched'] = sorted(touched)
         rec['n_features'] = int(np.asarray(X_tr_h).shape[1])
@@ -1069,7 +1075,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             for r in built:
                 touched |= set(r['reps_touched'])
             n_touch = len(touched) if touched else n_reps
-            touch_dim = sum(rep_dims.get(r, 0) for r in touched) or total_dim
+            touch_dim = sum(feature_widths.get(r, 0) for r in touched) or total_dim
             widths = [r['n_features'] if r is not None else None for r in recs]
             n_feat = next((w for w in reversed(widths) if w), 0)
             fit_m = (float(np.mean([r['fit_s'] for r in built]))
@@ -1078,7 +1084,9 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                       if built else float('nan'))
             row = {
                 'model': model_name, 'method': method, 'slot': slot,
-                'augmented': False, 'lineage': 'general', 'tier': 'general',
+                'augmented': any(r.get('added_features', 0) > 0 for r in built),
+                'added_features_per_fold': [r.get('added_features', 0) if r else None for r in recs],
+                'lineage': 'general', 'tier': 'general',
                 'objective': 'predictive',
                 'selection_scope': 'fold_train_rows',
                 'recipe_search': 'per_fold',

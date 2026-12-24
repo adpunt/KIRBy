@@ -385,3 +385,9 @@ Check individual experiments that rebuild the winner and check a fit on ARC befo
 
 The shared similarity comparison, s02 and s08 now compare the original and requested conditions on the fold's training scores.
 They keep the winning condition when rebuilding the hybrid for neighbours. A check using artificial scores selected capped at 10 features and uncapped at 25. All 31 checks passed, including the s08 and hERG checks. The server still needs to verify a real fit.
+
+### 24 December 2026 · Reusing similarity results
+
+For s02, s05, s08, s09 and s10, the requested augmentation conditions now travel with the result.
+A result saved for the original search alone cannot pass as a comparison of all requested conditions.
+The 49 local checks include the saved similarity inputs and their summary. The ARC run still needs a check on an allocated node.

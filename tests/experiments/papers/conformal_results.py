@@ -2,6 +2,8 @@
 import json
 import math
 
+from experiments.papers import selected_features
+
 
 def _require(ok, where):
     if not ok:
@@ -61,7 +63,7 @@ def _heldout(h, fold, model, info, where):
     return cal, scale
 
 
-def _fit(fit, fold, model, info, condition, budget, widths, where):
+def _fit(fit, fold, model, info, condition, budget, widths, where, method='none'):
     built = fit['n_features_built']
     train = fit['train_row_score']
     missing = f'the per-fold search did not use these settings at {budget} features'
@@ -71,10 +73,8 @@ def _fit(fit, fold, model, info, condition, budget, widths, where):
                   or (train is None and condition not in ('single', 'optimal')
                       and fit['train_row_score_note'] == missing)), f'{where} fit')
     if budget is not None:
-        parts = fit['features_by_rep']
-        _require(fit['fitted_model'] == model and built <= budget
-                 and all(type(n) is int and 0 <= n <= widths[name] for name, n in parts.items())
-                 and sum(parts.values()) == built, f'{where} model or width')
+        _require(fit['fitted_model'] == model, f'{where} model')
+        selected_features.check_counts(fit, widths, method, budget, built, where=f'c08 {where}')
     return _heldout(fit['heldout'], fold, model, info, where)
 
 
@@ -107,7 +107,7 @@ def _slots(data, fold, model, grid, info, widths, where):
         name = f'{where} hybrid{i}'
         fits = row['conditions']
         _require('error' not in row and row['slot'] == f'hybrid{i}' and set(fits) == set(c08.ALL_CONDITIONS)
-                 and set(c08.HYBRID_FIELDS) <= row.keys() and row['label'] and row['aug_condition'] == 'none'
+                 and set(c08.HYBRID_FIELDS) <= row.keys() and row['label'] and row['aug_condition'] in selected_features.conditions()
                  and row['budget'] in grid['budgets'] and row['rep_count'] in counts
                  and row['allocation_method'] in grid['allocation_methods']
                  and row['importance_method'] in grid['importance_methods']
@@ -123,7 +123,8 @@ def _slots(data, fold, model, grid, info, widths, where):
                 why = reason if budget is None else data['mismatched_not_run_reason'][model]
                 _require(fit == dict(heldout=None, skipped_reason=why), f'{name} {condition} skip')
                 continue
-            splits.add(_fit(fit, fold, target, info, condition, budget, widths, f'{name} {condition}'))
+            splits.add(_fit(fit, fold, target, info, condition, budget, widths,
+                             f'{name} {condition}', row['aug_condition']))
         if other is not None:
             _require(fits['mismatched']['features_by_rep'] == fits['overfit']['features_by_rep'],
                      f'{name} mismatched features')

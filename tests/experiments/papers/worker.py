@@ -151,6 +151,8 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
     # The checkpoint environment and completed outputs must agree on the
     # task used for feature importance. Never inherit a previous unit's task.
     additional_search.configure_identity(env, row['dataset'], stage_name, unit_key)
+    from experiments.papers import selected_features
+    selected_features.configure(env, st, row['dataset'], stage_name, unit_key)
     if stage_name in P.ACTIVE_SEARCH_STEPS:
         env.update(KIRBY_TUNE='0', KIRBY_RESULT_DB='1')
         env.pop('KIRBY_SEARCH_REVERSE', None)

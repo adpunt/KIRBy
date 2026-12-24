@@ -719,11 +719,9 @@ def run(data, config, output_dir, dataset_name, conditions=None,
                     # the summed width. budget_asked is the number asked for;
                     # this is the number built.
                     c['n_features_built'] = int(np.asarray(X_tr_h).shape[1])
-                    c['features_by_rep'] = {
-                        r: int(len(info['selected_indices']))
-                        for r, info in fi.items()
-                        if isinstance(info, dict)
-                        and 'selected_indices' in info}
+                    from experiments.papers import selected_features
+                    c['features_by_rep'] = selected_features.feature_counts(fi)
+                    selected_features.add_widths(c, aug_cond, tr_augs)
                     if fi.get('rep_count_kept') is not None:
                         c['rep_count_kept'] = fi['rep_count_kept']
                     try:

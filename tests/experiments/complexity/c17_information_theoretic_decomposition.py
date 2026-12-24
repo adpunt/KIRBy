@@ -1077,11 +1077,9 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                                                      and signature != e['feature_signature']):
                                     raise ValueError(f'c17 fold {k} {m} selected different features')
                                 hrow['feature_signature'] = signature
-                            hrow['features_by_rep'] = {
-                                r: int(len(info['selected_indices']))
-                                for r, info in (_fi or {}).items()
-                                if isinstance(info, dict)
-                                and 'selected_indices' in info}
+                            from experiments.papers import selected_features
+                            hrow['features_by_rep'] = selected_features.feature_counts(_fi)
+                            selected_features.add_widths(hrow, aug_cond, tr_a)
                             meas = _feature_measures(X_tr_h, X_va_h, y_va)
                             if meas is None:
                                 raise RuntimeError('the hybrid built 0 features')

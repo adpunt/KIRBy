@@ -382,7 +382,8 @@ def _fallback_importance_method(decided_methods):
 
 def _run_fold(k, tr, va, *, reps, labels, groups, dataset_name, n_outer,
               models, factories, budgets, general_names, metric_name,
-              metric_fn, lower_is_better, task_type, decided_imp_methods):
+              metric_fn, lower_is_better, task_type, decided_imp_methods,
+              augmentations=None):
     """Every arm c18 measures on one outer fold, per model and budget, as
     plain data."""
     ns = nested_cv_cache_namespace(k, n_outer, SEED)
@@ -395,6 +396,13 @@ def _run_fold(k, tr, va, *, reps, labels, groups, dataset_name, n_outer,
     # general list only.
     tr_all = {r: np.asarray(X)[tr] for r, X in reps.items()}
     va_all = {r: np.asarray(X)[va] for r, X in reps.items()}
+    from experiments.papers import selected_features
+    tr_aug = {r: np.asarray(X)[tr] for r, X in (augmentations or {}).items()}
+    va_aug = {r: np.asarray(X)[va] for r, X in (augmentations or {}).items()}
+    # The width-matched comparison uses exactly the contributing views.
+    # The fixed depth comparisons still use the general views only.
+    matched_tr = {**tr_all, **{selected_features.PREFIX + k: v for k, v in tr_aug.items()}}
+    matched_va = {**va_all, **{selected_features.PREFIX + k: v for k, v in va_aug.items()}}
     tr_gen = {r: tr_all[r] for r in general_names}
     va_gen = {r: va_all[r] for r in general_names}
     n_reps = len(general_names)
@@ -420,7 +428,7 @@ def _run_fold(k, tr, va, *, reps, labels, groups, dataset_name, n_outer,
             reps, labels, groups, train_idx=tr, fold_i=k,
             n_outer_folds=n_outer, dataset_name=dataset_name,
             models=list(models), task_type=task_type, metric=metric_name,
-            seed=SEED, budget=b)
+            seed=SEED, budget=b, augmentations=augmentations)
         for m in models:
             s = sel.get(m)
             mrec = rec['models'].setdefault(m, {'base': None, 'per_budget': {}})
@@ -543,10 +551,7 @@ def _run_fold(k, tr, va, *, reps, labels, groups, dataset_name, n_outer,
                         arm['error'] = f'{type(ex).__name__}: {ex}'
                 arms[cond] = arm
 
-            # Natural hybrids: the fold search's 2 best at this budget, each
-            # rebuilt on this fold's training rows. Base representations only
-            # (the search ran the 'none' augmentation condition), as the depth
-            # and uniform arms are.
+            # Rebuild the winning settings with their own added features.
             for i, e in enumerate(hybrids, 1):
                 name = _natural_arm_name(i)
                 bp = e['blueprint']
@@ -565,7 +570,8 @@ def _run_fold(k, tr, va, *, reps, labels, groups, dataset_name, n_outer,
                     nt0 = time.time()
                     X_tr_h, X_va_h, fi = build_fold_hybrid(
                         tr_all, va_all, y_tr, bp,
-                        augmentations_train=None, augmentations_val=None,
+                        augmentations_train=tr_aug if arm['aug_condition'] != 'none' else None,
+                        augmentations_val=va_aug if arm['aug_condition'] != 'none' else None,
                         groups=g_tr, budget_override=b,
                         # Dirty-run bug 1: the representation scores come from
                         # this fold's own search (the blueprint was built on
@@ -578,11 +584,8 @@ def _run_fold(k, tr, va, *, reps, labels, groups, dataset_name, n_outer,
                     natural_secs += time.time() - nt0
                     arm['width_built'] = int(np.asarray(X_tr_h).shape[1])
                     arm['width_scored_above_zero'] = None
-                    arm['features_by_rep'] = {
-                        r: int(len(info['selected_indices']))
-                        for r, info in fi.items()
-                        if isinstance(info, dict)
-                        and 'selected_indices' in info}
+                    arm['features_by_rep'] = selected_features.feature_counts(fi)
+                    selected_features.add_widths(arm, arm['aug_condition'], tr_aug)
                     arm['rep_count_applied'] = fi.get('rep_count_applied')
                     # How many representations actually gave this hybrid
                     # features, so it reads on the same axis as the pooled
@@ -619,7 +622,7 @@ def _run_fold(k, tr, va, *, reps, labels, groups, dataset_name, n_outer,
                    'matched_to': 'natural'}
             nat_reps = sorted(
                 r for r, c in ((nat or {}).get('features_by_rep') or {}).items()
-                if c and c > 0 and r in tr_all)
+                if c and c > 0 and r in matched_tr)
             nat_width = (nat or {}).get('width_built')
             if nat is None:
                 arm['not_run'] = (f'the search on this fold gave {m} no hybrid '
@@ -634,8 +637,8 @@ def _run_fold(k, tr, va, *, reps, labels, groups, dataset_name, n_outer,
                 arm['n_reps_used'] = len(nat_reps)
                 arm['width_target'] = int(nat_width)
                 X_tr, X_va = _uniform_allocation(
-                    {r: tr_all[r] for r in nat_reps},
-                    {r: va_all[r] for r in nat_reps},
+                    {r: matched_tr[r] for r in nat_reps},
+                    {r: matched_va[r] for r in nat_reps},
                     y_tr, nat_reps, int(nat_width),
                     method=imp_method, cache=imp_cache, is_clf=task_type == 'classification')
                 if X_tr is not None:
@@ -856,7 +859,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                 factories=factories, budgets=budgets,
                 general_names=general_names, metric_name=metric_name,
                 metric_fn=metric_fn, lower_is_better=lower_is_better,
-                task_type=task_type, decided_imp_methods=decided_imp_methods)
+                task_type=task_type, decided_imp_methods=decided_imp_methods,
+                augmentations=data.get('augmentations') if papers else None)
             if papers:
                 diversity_results.validate_fold(rec, *checks)
             # A fold whose search failed for a model is in the result file but

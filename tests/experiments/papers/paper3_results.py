@@ -525,7 +525,9 @@ def similarity_inputs(directory, task, settings, reduced_id):
         inputs[experiment] = data
     if files != _similarity_files(directory, task):
         raise ValueError(f'{task} similarity scores changed during the summary')
-    return inputs, dict(reduced_search_id=reduced_id, similarity_files=files,
+    from experiments.papers import selected_features
+    extra = selected_features.expected(settings, task, 'paper3', 's09')
+    return inputs, dict(reduced_search_id=reduced_id, similarity_files=files, **extra,
                         s05_settings=inputs['s05_knn_prediction']['paper3_settings'],
                         **additional_search.importance_identity(task))
 
@@ -593,7 +595,9 @@ def validate_result(path, name, key, data, settings, *, reduced_search_ids=None)
             from experiments.papers import additional_search, similarity_settings
             if additional_search.uses_importance('paper3', key):
                 evidence = data if key == 's09' else data.get('input_fingerprint')
-                additional_search.require_importance(evidence, name)
+                from experiments.papers import selected_features
+                with selected_features.checking(settings, name, 'paper3', key, evidence):
+                    additional_search.require_importance(evidence, name)
             if key == 's09' and reduced_search_ids is not None:
                 _require(data.get('reduced_search_id') == reduced_search_ids[name]
                          and data.get('similarity_files') == _similarity_files(path.parent.parent, name),

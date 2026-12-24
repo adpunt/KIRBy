@@ -1,6 +1,8 @@
 """Check the c18 comparisons before reusing a fold or accepting a report."""
 import math
 
+from experiments.papers import selected_features
+
 
 def _require(ok, where):
     if not ok:
@@ -42,10 +44,10 @@ def _conditions(group, model, budget, views, widths, where):
              and group['hybrid_shortfall'] == shortfall
              and group['importance_method_source'] == ('search' if n else 'fallback'), where)
 
-    def hand_built(key, names, target):
+    def hand_built(key, names, target, available=widths):
         row = arms[key]
         _fit(row, f'{where} {key}')
-        width = min(target, sum(widths[name] for name in names))
+        width = min(target, sum(available[name] for name in names))
         _require(row['importance_method'] == method and row['reps_used'] == names
                  and row['n_reps_used'] == len(names) and row['width_built'] == width,
                  f'{where} {key} views or width')
@@ -61,14 +63,14 @@ def _conditions(group, model, budget, views, widths, where):
         row = arms[key]
         _fit(row, f'{where} {key}')
         counts = row['features_by_rep']
+        selected_features.check_counts(row, widths, row['aug_condition'], budget,
+                                       row['width_built'], where=f'c18 {where} {key}')
         # A searched hybrid can stop before its budget. Count only views
         # which contributed features, even if more were offered to the search.
         _require(row['slot'] == f'hybrid{i}' and row['budget'] == row['recipe_budget']
                  == row['built_at_budget'] == budget and _finite(row['train_score'])
-                 and row['aug_condition'] == 'none' and row['importance_method']
+                 and row['aug_condition'] in selected_features.conditions() and row['importance_method']
                  and (i != 1 or row['importance_method'] == method)
-                 and all(type(v) is int and 0 <= v <= widths[k] for k, v in counts.items())
-                 and 0 < row['width_built'] == sum(counts.values()) <= budget
                  and row['n_reps_used'] == sum(v > 0 for v in counts.values()),
                  f'{where} {key} recipe or width')
 
@@ -78,7 +80,8 @@ def _conditions(group, model, budget, views, widths, where):
         first = arms['natural']
         names = sorted(k for k, v in first['features_by_rep'].items() if v > 0)
         _require(matched['width_target'] == first['width_built'], f'{where} matched width')
-        hand_built('uniform_all', names, first['width_built'])
+        available = selected_features.known_widths(first, widths, first['aug_condition'])
+        hand_built('uniform_all', names, first['width_built'], available)
     else:
         reason = (f'the search on this fold gave {model} no hybrid at budget {budget}, '
                   'so there is no natural arm to match')

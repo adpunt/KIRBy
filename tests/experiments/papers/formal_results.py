@@ -3,6 +3,8 @@ from contextlib import redirect_stdout
 import json
 import math
 
+from experiments.papers import selected_features
+
 
 def _require(ok, where):
     if not ok:
@@ -36,12 +38,9 @@ def _measurements(rows, widths, lower, where, budget=None):
         if budget is None:
             _require(widths[row['rep']] == row['n_features'], f'{context} view width')
         else:
-            # A requested budget is a maximum. Some views contribute no features.
-            parts = row['features_by_rep']
-            _require(row['budget'] == budget and row['label'] and row['aug_condition'] == 'none'
-                     and all(type(n) is int and 0 <= n <= widths[name] for name, n in parts.items())
-                     and sum(parts.values()) == row['n_features'] <= budget,
-                     f'{context} budget or width')
+            _require(row['budget'] == budget and row['label'], f'{context} budget')
+            selected_features.check_counts(row, widths, row['aug_condition'], budget,
+                                           row['n_features'], where=f'c09 {context}')
 
 
 def validate_fold(record, ds, models, budgets, metric, lower, widths, index, n_train, n_val):

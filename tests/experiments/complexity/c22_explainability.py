@@ -292,7 +292,8 @@ def _run_fold(k, tr, va, *, reps, labels, groups, augmentations,
             try:
                 X_tr_h, X_va_h, fi = build_fold_hybrid(
                     tr_reps, va_reps, y_tr, bp,
-                    augmentations_train=tr_augs, augmentations_val=va_augs,
+                    augmentations_train=tr_augs if row['aug_condition'] != 'none' else None,
+                    augmentations_val=va_augs if row['aug_condition'] != 'none' else None,
                     groups=g_tr,
                     # This fold's search measured these on this fold's
                     # training rows (dirty-run bug 1, 2026-10-05).
@@ -321,9 +322,11 @@ def _run_fold(k, tr, va, *, reps, labels, groups, augmentations,
                 if isinstance(v, dict) and 'n_features' in v}
             if fi.get('rep_count_applied') is not None:
                 row['rep_count_applied'] = int(fi['rep_count_applied'])
+            from experiments.papers import selected_features
+            selected_features.add_widths(row, row['aug_condition'], tr_augs)
             if fi.get('augmentation_info'):
                 row['augmentation_info'] = {
-                    a: {'n_features': v.get('n_features', 0)}
+                    a: {'n_features': int(len(v['selected_indices']))}
                     for a, v in fi['augmentation_info'].items()}
                 row['perm_note'] = (
                     'augmentation features are in this hybrid; they are '

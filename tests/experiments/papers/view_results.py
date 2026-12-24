@@ -2,7 +2,7 @@
 
 import math
 
-from experiments.papers import fit_coverage, paper2, training_views
+from experiments.papers import fit_coverage, paper2, selected_features, training_views
 
 
 def _views(dataset):
@@ -139,7 +139,8 @@ def _training_scores(record, dataset, models, budgets):
     from kirby.registry import require
 
     better = min if require(dataset).lower_is_better else max
-    best = {}
+    expected = set(selected_features.conditions(dataset))
+    best, by_method = {}, {}
     for result in record['configs']:
         # The writer needs these fields when combining checkpoints. A missing
         # field must be repaired at fold level before the summary is built.
@@ -153,9 +154,22 @@ def _training_scores(record, dataset, models, budgets):
             raise ValueError(f'Unexpected c02 configuration for {dataset}: {pair}')
         score = result['score_mean']
         if type(score) in (int, float) and math.isfinite(score):
+            method = result.get('aug_condition', 'none')
+            if method not in expected:
+                raise ValueError(f'Unexpected c02 augmentation for {dataset}')
             best[pair] = better(best.get(pair, score), score)
-    if len(best) != len(models) * len(budgets):
+            scores = by_method.setdefault(pair, {})
+            scores[method] = better(scores.get(method, score), score)
+    if (len(best) != len(models) * len(budgets)
+            or any(set(s) != expected for s in by_method.values())):
         raise ValueError(f'Missing c02 training scores for {dataset} fold {record["fold"]}')
+    if len(expected) > 1:
+        for (model, budget), scores in by_method.items():
+            table = record['heatmap'][model]
+            summary = table.get(budget) or table[str(budget)]
+            tied = sorted(m for m, score in scores.items() if score == best[model, budget])
+            if summary.get('aug_condition') not in tied or summary.get('tied_conditions') != tied:
+                raise ValueError(f'Inconsistent c02 winning condition for {dataset} {model} {budget}')
     return best
 
 
@@ -200,8 +214,13 @@ def validate_c02_fold(record, dataset, index, count, n_train, n_val, models, wid
                     raise ValueError(f'Wrong c02 base view for {dataset} fold {index} {model}')
             for i, item in enumerate(hybrids, 1):
                 if (item['slot'] != f'hybrid{i}' or item['budget'] not in budgets
-                        or not _positive(item['n_features_built']) or item['aug_condition'] != 'none'):
+                        or not _positive(item['n_features_built'])
+                        or item['aug_condition'] not in selected_features.conditions(dataset)):
                     raise ValueError(f'Wrong c02 hybrid for {dataset} fold {index} {model}')
+                if len(selected_features.conditions(dataset)) > 1:
+                    selected_features.check_counts(item, widths, item['aug_condition'],
+                                                   item['budget'], item['n_features_built'],
+                                                   where=f'c02 {dataset} fold {index} {model}')
             for item in base + hybrids:
                 paper2._score(item, 'train_score')
                 _task_scores(item, dataset, n_val)

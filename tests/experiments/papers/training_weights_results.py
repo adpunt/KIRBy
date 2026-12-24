@@ -2,6 +2,8 @@
 import json
 import math
 
+from experiments.papers import selected_features
+
 
 def _require(ok, where):
     if not ok:
@@ -82,14 +84,14 @@ def _slots(fold, model, grid, widths, conditions, budget, where):
                   for e in grid['internal_evaluators']}
     counts = {n if n is not None and n < len(widths) else None for n in grid['rep_counts']}
     for name, row in zip(c19.HYBRID_SLOTS, hybrids):
-        parts = row['features_by_rep']
-        _require(row['kind'] == 'hybrid' and row['label'] and row['aug_condition'] == 'none'
+        selected_features.check_counts(
+            row, widths, row['aug_condition'], row['budget'], row['n_features_built'],
+            where=f'c19 {where} {name}')
+        _require(row['kind'] == 'hybrid' and row['label'] and row['aug_condition'] in selected_features.conditions()
                  and row['budget'] in grid['budgets'] and (budget is None or row['budget'] == budget)
                  and row['allocation_method'] in grid['allocation_methods']
                  and row['importance_method'] in grid['importance_methods']
-                 and row['internal_evaluator'] in evaluators and row['rep_count'] in counts
-                 and all(type(n) is int and 0 <= n <= widths[rep] for rep, n in parts.items())
-                 and sum(parts.values()) == row['n_features_built'] <= row['budget'],
+                 and row['internal_evaluator'] in evaluators and row['rep_count'] in counts,
                  f'{where} {name} hybrid settings or width')
         _conditions(row, model, conditions, fold['n_train'], row['importance_method'], f'{where} {name}')
     for name, row in zip(c19.BASE_SLOTS, bases):

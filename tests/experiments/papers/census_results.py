@@ -74,6 +74,7 @@ def validate_fold(rows, record, ds, index, count, n_train, n_held_out, general):
     """Only a declared exclusion or a recorded duplicate can explain a missing slot."""
     from experiments.dataset_policy import DATASET_REGISTRY_DATA, similarity_objective_undefined
     from experiments.papers.plan import _registered_models
+    from experiments.papers import selected_features
 
     where = f'{ds} fold {index}'
     try:
@@ -131,7 +132,7 @@ def validate_fold(rows, record, ds, index, count, n_train, n_held_out, general):
                      and row['representation'] == f'hybrid[{model or "similarity"}#{slot}#fold{index}]'
                      and row['training_row_metric'] == (
                          'similarity_objective' if search == 'similarity' else info.metric)
-                     and _finite(row['training_row_score']) and row['aug_condition'] == 'none'
+                     and _finite(row['training_row_score']) and row['aug_condition'] in selected_features.conditions(ds)
                      and _sharing(row, n, 4) and row['n_held_out'] == n_held_out
                      and _count(held, n_held_out) and held <= row['n_molecules_sharing'] <= held + n_train,
                      f'{where} {key} hybrid counts')

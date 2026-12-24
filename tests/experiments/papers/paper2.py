@@ -299,6 +299,10 @@ def _check_c04(data, ds, count, settings):
 
 
 def _check_c11(data, models, count):
+    from experiments.papers.selected_features import conditions
+    methods = conditions()
+    if len(methods) > 1 and data.get('aug_conditions') != list(methods):
+        raise ValueError('Different c11 search conditions')
     if (data.get('n_outer_folds') != count or data.get('selection_scope') != 'fold_train_rows'
             or data.get('hybrid_recipe_search') != 'per_fold'):
         raise ValueError('Expected c11 selection on each outer fold’s training rows')
@@ -324,6 +328,18 @@ def _check_c11(data, models, count):
                 or any(type(v) not in (int, float) or not math.isfinite(v) for v in scores)):
             raise ValueError(f'Incomplete or inconsistent c11 scores for {model} {method}')
         seen.add(key)
+        if method == 'hybrid_top1' and len(methods) > 1:
+            added = row.get('added_features_per_fold') or []
+            recipes = row.get('recipes_per_fold') or []
+            if (len(added) != count or len(recipes) != count
+                    or any(type(n) is not int or n < 0 or not isinstance(h, dict)
+                           or h.get('aug_condition') not in methods
+                           or h['aug_condition'] == 'none' and n
+                           or type(h.get('n_features')) is not int or n > h['n_features']
+                           or h.get('heldout_score') != score
+                           for n, h, score in zip(added, recipes, scores))
+                    or row.get('augmented') is not any(added)):
+                raise ValueError(f'Inconsistent c11 augmentation for {model}')
         if method.endswith('_auto'):
             choices = row.get('auto_choice_per_fold') or []
             members = row.get('members_per_fold') or []
@@ -513,6 +529,13 @@ def _validate_vector(data, ds, key, settings, count):
 
 
 def validate(data, ds, key, settings, *, complexity_dir=None):
+    from experiments.papers import selected_features
+    evidence = data if key in SCRIPTS else data.get('input_fingerprint')
+    with selected_features.checking(settings, ds, 'paper2', key, evidence):
+        return _validate(data, ds, key, settings, complexity_dir=complexity_dir)
+
+
+def _validate(data, ds, key, settings, *, complexity_dir=None):
     from experiments.papers import additional_search
 
     choice = _pending_choice(ds, key)

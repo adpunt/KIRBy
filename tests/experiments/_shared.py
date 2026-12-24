@@ -2102,7 +2102,7 @@ def fold_standard_selection(reps, labels, groups, *, train_idx, fold_i,
         adaptive_pruning=None, distinct_features=True, budget=None,
         train_labels=None, noise_groups=None,
         input_kind=None, label_horizon=None, require_complete_search=False,
-        original_only=False):
+        original_only=False, include_searches=False):
     """The 2 best base representations and 2 best hybrids per model, one fold.
 
     budget: when given, the hybrids are the best at that budget (features)
@@ -2184,11 +2184,12 @@ def fold_standard_selection(reps, labels, groups, *, train_idx, fold_i,
                              n=n_hybrids + (4 if distinct_features and not all_distinct else 0),
                              budget=budget, context=ctx, require_full=False,
                              **({'include_remaining': True} if all_distinct else {}))
-            for e in th['selected']:
-                pooled.append(dict(e, aug_condition=cond))
-            for e in th.get('remaining', ()):
-                e['aug_condition'] = cond
-                pooled.append(e)
+            for e in (*th['selected'], *th.get('remaining', ())):
+                entry = dict(e, aug_condition=cond)
+                if cond != 'none' and os.getenv('KIRBY_PAPERS_RUN'):
+                    from experiments.papers.selected_features import label
+                    entry['label'] = label(entry['label'], cond)
+                pooled.append(entry)
         lower = base_search.lower_is_better
         pooled.sort(key=lambda e: (e['score_mean'] if lower else -e['score_mean'],
                                    e['label']))
@@ -2214,6 +2215,7 @@ def fold_standard_selection(reps, labels, groups, *, train_idx, fold_i,
             'hybrids': chosen,
             'hybrids_skipped_identical_features': skipped,
             'search': base_search,
+            **({'searches': searches} if include_searches and os.getenv('KIRBY_PAPERS_RUN') else {}),
             'selection_scope': 'fold_train_rows',
         }
     return out
@@ -10627,6 +10629,8 @@ def fingerprint_mismatch(stored, current):
         return 'the file records nothing about the data it was computed from'
     if not current:
         return None  # nothing to compare against; leave the file alone
+    if stored.get('main_search_augmentation') != current.get('main_search_augmentation'):
+        return 'the main search augmentation conditions changed'
     if stored.get('reduced_search_ids') != current.get('reduced_search_ids'):
         return 'the reduced search settings changed'
     if current.get('reduced_search_ids'):

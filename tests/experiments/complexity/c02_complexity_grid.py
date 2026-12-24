@@ -179,9 +179,8 @@ def _build_and_score(e, tr_reps, va_reps, y_tr, y_va, g_tr, augs, tr, va,
         precomputed_alloc_scores=getattr(bp, 'rep_scores', None),
         **fold_hybrid_scoring_kwargs(bp, model=factory(), metric_fn=metric_fn,
                                      lower_is_better=lower_is_better))
-    features_by_rep = {r: int(len(info['selected_indices']))
-                       for r, info in fi.items()
-                       if isinstance(info, dict) and 'selected_indices' in info}
+    from experiments.papers.selected_features import feature_counts
+    features_by_rep = feature_counts(fi)
     score = _fit_score(X_tr, X_va, y_tr, y_va, factory, metric_fn, report=report)
     return score, int(np.asarray(X_tr).shape[1]), features_by_rep
 
@@ -204,7 +203,7 @@ def _run_fold(k, tr, va, *, reps, labels, groups, augs, dataset_name,
     sel = fold_standard_selection(
         reps, labels, groups, train_idx=tr, fold_i=k, n_outer_folds=n_outer,
         dataset_name=dataset_name, models=list(models), augmentations=augs,
-        task_type=task_type, metric=metric_name, seed=SEED)
+        task_type=task_type, metric=metric_name, seed=SEED, include_searches=True)
     search = next((s['search'] for s in sel.values() if s is not None), None)
     rec = {'fold': k, 'n_train': int(len(tr)), 'n_val': int(len(va)),
            'cache_namespace': ns, 'selection_scope': 'fold_train_rows',
@@ -217,17 +216,22 @@ def _run_fold(k, tr, va, *, reps, labels, groups, augs, dataset_name,
         return rec
 
     # --- The grid, read off this fold's search (training rows only) --------
+    from experiments.papers import selected_features
+    searches = next((s['searches'] for s in sel.values() if s and 'searches' in s),
+                    {'none': search})
     configs = []
-    for r in search.all_results:
-        key = _config_key(r)
-        configs.append({
-            'model': key[0], 'allocation': key[1], 'importance': key[2],
-            'budget': key[3], 'internal_evaluator': key[4], 'rep_count': key[5],
-            'rep_subset': key[6], 'step_size': key[7],
-            'score_mean': r.get('score_mean'), 'score_std': r.get('score_std'),
-            'fold_scores': list(r.get('fold_scores') or []),
-            'n_features': r.get('n_features'),
-        })
+    for method, current in searches.items():
+        for r in current.all_results:
+            key = _config_key(r)
+            configs.append({
+                **({'aug_condition': method} if len(searches) > 1 else {}),
+                'model': key[0], 'allocation': key[1], 'importance': key[2],
+                'budget': key[3], 'internal_evaluator': key[4], 'rep_count': key[5],
+                'rep_subset': key[6], 'step_size': key[7],
+                'score_mean': r.get('score_mean'), 'score_std': r.get('score_std'),
+                'fold_scores': list(r.get('fold_scores') or []),
+                'n_features': r.get('n_features'),
+            })
     rec['configs'] = configs
 
     heatmap, best_by_model, baselines = {}, {}, {}
@@ -242,8 +246,17 @@ def _run_fold(k, tr, va, *, reps, labels, groups, augs, dataset_name,
                     bc, key=lambda c: c['score_mean'])
                 heatmap[m][b] = {'score': best['score_mean'],
                                  'n_features': best['n_features']}
+                if len(searches) > 1:
+                    heatmap[m][b]['aug_condition'] = best['aug_condition']
+                    heatmap[m][b]['tied_conditions'] = sorted({
+                        c['aug_condition'] for c in bc if c['score_mean'] == best['score_mean']})
         r = search.best_by_model.get(m)
-        if r is not None:
+        if len(searches) > 1 and mc:
+            best = (min if lower_is_better else max)(mc, key=lambda c: c['score_mean'])
+            best_by_model[m] = {k: best[k] for k in (
+                'model', 'allocation', 'importance', 'budget', 'internal_evaluator',
+                'rep_count', 'score_mean', 'score_std', 'n_features', 'aug_condition')}
+        elif r is not None:
             best_by_model[m] = {
                 'model': m, 'allocation': r['allocation_method'],
                 'importance': r['importance_method'], 'budget': r['budget'],
@@ -311,6 +324,7 @@ def _run_fold(k, tr, va, *, reps, labels, groups, augs, dataset_name,
                      row['features_by_rep']) = _build_and_score(
                         e, tr_reps, va_reps, y_tr, y_va, g_tr, augs, tr, va,
                         factory, metric_fn, lower_is_better, report=report)
+                    selected_features.add_widths(row, row['aug_condition'], augs)
                 except Exception as ex:
                     row['error'] = f'{type(ex).__name__}: {ex}'
             hyb_rows.append(row)
@@ -320,8 +334,9 @@ def _run_fold(k, tr, va, *, reps, labels, groups, augs, dataset_name,
         deltas = None
         if s['hybrids']:
             try:
-                deltas = _plain(hybrid_deltas(search, m,
-                                              hybrid=s['hybrids'][0]))
+                first = s['hybrids'][0]
+                source = searches[first['aug_condition']] if len(searches) > 1 else search
+                deltas = _plain(hybrid_deltas(source, m, hybrid=first))
             except Exception as ex:
                 deltas = {'error': f'{type(ex).__name__}: {ex}'}
         b1 = base_rows[0]['heldout_score'] if base_rows else None
@@ -434,8 +449,9 @@ def _configuration_means(ok):
     agg = {}
     for r in ok:
         for c in r.get('configs', []):
-            key = tuple(c[field] for field in CONFIGURATION_FIELDS)
+            key = tuple(c[field] for field in CONFIGURATION_FIELDS) + (c.get('aug_condition', 'none'),)
             a = agg.setdefault(key, {
+                **({'aug_condition': c['aug_condition']} if 'aug_condition' in c else {}),
                 'model': c['model'], 'allocation': c['allocation'],
                 'importance': c['importance'], 'budget': c['budget'],
                 'internal_evaluator': c['internal_evaluator'],
@@ -543,8 +559,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                      if c != 'none']):
                 aug_tiers.append(tier)
         if not aug_tiers:
-            aug_skip_reason = ('DECISIONS.md Step 8 cuts augmentation on this '
-                               "dataset's general and distance searches")
+            aug_skip_reason = 'No separate held-out augmentation comparison on this task'
     dist_factories = {}
     if 'general_distance' in aug_tiers:
         dist_factories = get_model_factories(
@@ -622,6 +637,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                 'model', 'allocation', 'importance', 'budget',
                 'internal_evaluator', 'rep_count', 'score_mean', 'score_std',
                 'n_features')},
+                **({'aug_condition': b['aug_condition']} if 'aug_condition' in b else {}),
                 'selection_scope': ('mean over outer folds of each fold\'s '
                                     'training-row score')}
 

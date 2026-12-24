@@ -1,6 +1,8 @@
 """Check the selected views, rebuilt hybrids and grouped shuffling scores in c22."""
 import math
 
+from experiments.papers import selected_features
+
 
 def _require(ok, where):
     if not ok:
@@ -51,24 +53,29 @@ def _hybrid(row, model, grid, widths, n_val, where):
     fields = ('allocation_method', 'importance_method', 'budget', 'internal_evaluator',
               'step_size', 'rep_count')
     label = '/'.join(str(row[key]) for key in fields)
-    _require(row['label'] in (label + '/all/None', label + '/all/False')
+    method = row['aug_condition']
+    labels = {selected_features.label(label + suffix, method) for suffix in ('/all/None', '/all/False')}
+    _require(row['label'] in labels
              and configuration in _order(grid, widths, model)
              and row['step_size'] == _DEFAULT_STEP_SIZE
              and row.get('rep_count_applied') == count
              and _positive(budget)
-             and row['objective'] == 'predictive' and row['aug_condition'] == 'none'
-             and not row.get('augmentation_info'), f'{where} search configuration')
+             and row['objective'] == 'predictive' and method in selected_features.conditions(), f'{where} search configuration')
 
     # A quota can exceed the number of features with positive importance.
     # Only views with at least one built feature are shuffled.
     quota, built = row['allocation'], row['allocation_built']
     active = {r for r, n in built.items() if n > 0}
+    counts = dict(built)
+    for donor, info in (row.get('augmentation_info') or {}).items():
+        counts[selected_features.PREFIX + donor] = info['n_features']
+    selected_features.check_counts(dict(row, features_by_rep=counts), widths,
+                                   method, budget, row['n_features'], where=f'c22 {where}')
     _require(len(quota) == (count or len(widths)) and set(built) <= set(quota)
              and all(type(n) is int and 0 <= n <= widths[r] for r, n in quota.items())
              and all(type(n) is int and 0 <= n <= quota[r] for r, n in built.items())
-             and active == {r for r, n in quota.items() if n > 0}
-             and _positive(row['n_features'])
-             and row['n_features'] == sum(built.values()) <= sum(quota.values()) <= budget,
+             and (method == 'capped' or active == {r for r, n in quota.items() if n > 0})
+             and sum(built.values()) <= sum(quota.values()) <= budget,
              f'{where} feature counts')
     _shuffling(row, active, n_val, where)
 

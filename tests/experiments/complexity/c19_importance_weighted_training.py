@@ -483,10 +483,9 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                     continue
                 # The width built, not the budget asked for.
                 row['n_features_built'] = int(np.asarray(X_tr_h).shape[1])
-                row['features_by_rep'] = {
-                    r: int(len(info['selected_indices']))
-                    for r, info in fi.items()
-                    if isinstance(info, dict) and 'selected_indices' in info}
+                from experiments.papers import selected_features
+                row['features_by_rep'] = selected_features.feature_counts(fi)
+                selected_features.add_widths(row, aug_cond, augmentations)
                 print(f"    {m} {slot}: {row['n_features_built']} features "
                       f"({row['allocation_method']}, "
                       f"{row['importance_method']}, budget {row['budget']}, "
