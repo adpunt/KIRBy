@@ -11,8 +11,8 @@ from tempfile import NamedTemporaryFile
 COMPONENT_VIEWS = frozenset(('onehot_components', 'component_descriptors', 'ligand_descriptors'))
 ENTROPY_VIEW = 'esm2_entropy_top20'
 ENTROPY_INPUTS = '_esm2_entropy_inputs'
-# hERG blocking still needs a separate MolCLR decision.
-HERG_EXPLICIT_HYDROGENS = None
+# hERG blocking only. Match MolCLR's prediction loader (24 December 2026).
+HERG_EXPLICIT_HYDROGENS = True
 MOLECULAR_INPUTS = {('qm9', 'selformer'), ('herg', 'molclr')}
 
 

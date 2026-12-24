@@ -168,6 +168,19 @@ def qm9_build_record(task):
     return f'{task} QM9 coordinate stereochemistry {SOURCE_SHA256}\n'.encode('ascii')
 
 
+def retry_build_record(task):
+    """Only jobs with the reviewed molecular conversion may claim the retry."""
+    if task == 'herg':
+        import json
+        from experiments.papers.representation_cache import molecular_input
+
+        inputs = json.dumps(molecular_input('herg', 'molclr'), sort_keys=True)
+        return f'herg MolCLR {inputs}\n'.encode('ascii')
+    if task in ('qm9', 'qm9_mu', 'qm9_alpha'):
+        return qm9_build_record(task)
+    raise ValueError(f'Unexpected molecular retry for {task}')
+
+
 def reaction_check_path(settings):
     return Path(settings['cache_dir']) / 'rep_cache' / '.checking-reactions'
 
@@ -190,14 +203,14 @@ def order_check_hold(settings, task):
     except OSError as exc:
         return f'Cannot read the sample order check for {task}. {exc}'
     else:
-        if folder == 'qm9':
-            expected = qm9_build_record(task)
+        if folder in ('qm9', 'herg'):
+            expected = retry_build_record(task)
             try:
                 if (not marker.is_symlink() and marker.is_file() and status.st_nlink == 1
                         and status.st_size == len(expected) and marker.read_bytes() == expected):
                     return None
             except OSError as exc:
-                return f'Cannot verify the QM9 order record for {task}. {exc}'
+                return f'Cannot verify the order record for {task}. {exc}'
         return f'Sample order check unfinished or failed for {task}. Repeat the check with --record.'
 
     # Apply the same restriction before reserving a job and before claiming work.

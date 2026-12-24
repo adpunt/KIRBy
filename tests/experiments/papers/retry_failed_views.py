@@ -188,12 +188,11 @@ def _review(current, snapshot, inputs, apply, path, tasks, verify):
             _pending(current, task)
         markers = []
         try:
-            if tasks == QM9_TASKS:
-                for task in tasks:
-                    marker = resources.order_check_path(snapshot['settings'], task)
-                    with marker.open('xb') as stream:
-                        markers.append(marker)
-                        stream.write(resources.qm9_build_record(task))
+            for task in tasks:
+                marker = resources.order_check_path(snapshot['settings'], task)
+                with marker.open('xb') as stream:
+                    markers.append(marker)
+                    stream.write(resources.retry_build_record(task))
             path.rename(archive)
         except Exception:
             for marker in markers:

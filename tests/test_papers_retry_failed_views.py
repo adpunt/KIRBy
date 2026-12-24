@@ -11,7 +11,6 @@ from experiments.papers import ledger, plan, representation_cache as views, retr
 
 @pytest.fixture
 def failed(tmp_path, monkeypatch):
-    monkeypatch.setattr(views, 'HERG_EXPLICIT_HYDROGENS', True)
     root, shared = tmp_path.resolve() / 'production', tmp_path.resolve() / 'original'
     cache = root / 'cache'
     folder = shared / 'rep_cache' / 'herg'
@@ -51,6 +50,17 @@ def test_no_retry_while_molclr_inputs_are_unset(failed, monkeypatch):
     before = current.path.read_bytes()
     token = retry.retry_herg(current.root)
     with pytest.raises(ValueError, match='hydrogen handling'):
+        retry.retry_herg(current.root, token)
+    assert current.path.read_bytes() == before and folder.is_dir()
+
+
+def test_herg_rejects_a_preview_with_implicit_hydrogens(failed, monkeypatch):
+    current, _, folder, _ = failed
+    before = current.path.read_bytes()
+    with monkeypatch.context() as previous:
+        previous.setattr(views, 'HERG_EXPLICIT_HYDROGENS', False)
+        token = retry.retry_herg(current.root)
+    with pytest.raises(ValueError, match='reviewed preview'):
         retry.retry_herg(current.root, token)
     assert current.path.read_bytes() == before and folder.is_dir()
 
@@ -179,7 +189,7 @@ def test_qm9_preview_and_recovery_preserve_all_views_and_searches(tmp_path, monk
         retry.retry_qm9(root, token)
 
 
-def test_review_and_retry_preserve_original_files_and_attempts(failed):
+def test_review_and_retry_preserve_original_files_and_attempts(failed, monkeypatch):
     current, shared, folder, log = failed
     original = {p: p.read_bytes() for p in [*shared.iterdir(), log, current.root / ledger.SETTINGS_NAME]}
     before = current.path.read_bytes()
@@ -191,6 +201,11 @@ def test_review_and_retry_preserve_original_files_and_attempts(failed):
     unit = step['units']['reps']
     assert step['status'] == unit['status'] == 'pending'
     assert unit['attempts'] == 2 and unit['previous_failures'][0]['job'] == 'arc:23'
+    marker = retry.resources.order_check_path(current.settings(), 'herg')
+    assert marker.read_bytes() == retry.resources.retry_build_record('herg')
+    with monkeypatch.context() as previous:
+        previous.setattr(views, 'HERG_EXPLICIT_HYDROGENS', False)
+        assert not current.runnable_units(current.row('herg'), step)
     assert current.runnable_units(current.row('herg'), step) == ['reps']
     assert not folder.exists()
     archived = folder.parents[1] / f'herg_before_rebuild_{token}'
@@ -229,5 +244,6 @@ def test_do_not_lose_views_or_release_work(failed, monkeypatch, problem):
     with pytest.raises((ValueError, OSError)):
         retry.retry_herg(current.root, token)
     assert current.path.read_bytes() == before
+    assert not retry.resources.order_check_path(current.settings(), 'herg').exists()
     assert (folder / 'ecfp4.npy').samefile(shared / 'ecfp4.npy')
     assert json.loads((folder / '_identity.json').read_bytes())['n_rows'] == 2

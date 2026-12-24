@@ -1,13 +1,13 @@
 # Papers ledger questions
 
-**23 December** · Adelaide asked for the ledger first, then every open question, one at a time.
+**24 December** · Adelaide asked for the ledger first, then every open question, one at a time.
 The numbers identify topics in these notes.
 Adelaide answered questions 1 to 6.
 The 39 vector tasks have their models.
 The 3 QM9 prediction tasks use the same scaffold groups.
 Adelaide also wants per-series models and vector models on transformed nucleotide sequences.
 Adelaide chose QM9 structures with stereochemistry.
-The hydrogen choice for the hERG blocking MolCLR view comes next.
+Adelaide approved explicit hydrogens for the hERG blocking MolCLR view.
 The next Paper 2 question concerns a comparison on LogD, Caco-2 and hERG Ki.
 
 After the [ledger checks](PAPERS_LEDGER_STATUS.md#work-available-to-the-100-general-jobs), return to each open topic.
@@ -49,7 +49,7 @@ The existing duplicate rule retains the first occurrence of each InChIKey.
 Both options restore `gdb_42130` and identify 4 more duplicates.
 The 4 additional duplicates are `gdb_29083`, `gdb_29136`, `gdb_115034` and `gdb_133443`.
 Neither option removes a molecule because conversion failed.
-ARC results, changes in held-out RMSE and rebuild hours remain unmeasured.
+Held-out RMSE and rebuild hours remain unmeasured.
 **23 December, Adelaide** · “sure keep stereochemistry”
 Use the original GDB bond orders and assign stereochemistry from the published QM9 coordinates.
 The same ordered structures supply all 14 views and the pretraining exclusion keys.
@@ -61,6 +61,10 @@ The HOMO–LUMO gaps differ by 0.324 eV.
 Of the 8 repeated keys, 7 pairs have different canonical isomeric SMILES.
 The [Paper 2 outline](PAPER_2_OUTLINE.md#L292) identifies repeats by the full InChIKey.
 No rule for repeats changed.
+
+**24 December, ARC** · RDKit 2026.09.3 and SELFIES 2.1.1 verified all 5,000 conversions with stereochemistry.
+The ARC preview confirmed 4,992 distinct molecules, 8 repeated keys and 20 previously failed records retained.
+The preview left all 3 failed builds unchanged.
 
 ### How Garrett Morris and coauthors handled stereochemistry
 
@@ -144,6 +148,11 @@ The earlier mapping disagreed with MolCLR on all 237,159 atoms across 7,772 loca
 The [Papers conversion](src/kirby/representations/molecular.py) now uses atomic number minus one for both options.
 
 MolCLR's [prediction loader](https://github.com/yuyangw/MolCLR/blob/3d3bc1912be27b0c97435fd9134f4d4c73d4c5ab/dataset/dataset_test.py#L124-L159) adds hydrogens.
+Garrett Morris and coauthors' [QuADMET-Former](https://github.com/arunraja-hub/quadmetformer#citation) includes [TDC hERG and hERG_Karim](https://github.com/arunraja-hub/quadmetformer/blob/b5789c52a2701009005b98930fae24f8c136142f/finetuning/preprocessing_tdc_dataset.py#L196-L206).
+The [authors' code](https://github.com/arunraja-hub/quadmetformer/blob/b5789c52a2701009005b98930fae24f8c136142f/finetuning/preprocessing_tdc_dataset.py#L345-L375) adds hydrogen atoms before building each graph.
+QuADMET-Former uses a different model and different hERG data from KIRBy.
+MolCLR's [pretraining code](https://github.com/yuyangw/MolCLR/blob/3d3bc1912be27b0c97435fd9134f4d4c73d4c5ab/dataset/dataset.py#L60-L66) leaves hydrogens implicit in one implementation.
+The [mixed pretraining implementation](https://github.com/yuyangw/MolCLR/blob/3d3bc1912be27b0c97435fd9134f4d4c73d4c5ab/dataset/dataset_mix.py#L86-L90) adds hydrogens.
 KIRBy previously left hydrogens implicit.
 The two options change the graph for 7,768 of 7,772 local molecules.
 
@@ -153,7 +162,10 @@ The two options change the graph for 7,768 of 7,772 local molecules.
 | Implicit hydrogens | 0 atoms | 237,159 atoms |
 
 The changes in held-out AUROC and ARC hours are unmeasured.
-Hydrogen handling remains open.
+
+**24 December, Adelaide** · “Sure that sounds good” in response to including hydrogen atoms in MolCLR for hERG blocking only.
+The [view build](tests/experiments/papers/representation_cache.py) now follows MolCLR's prediction code.
+The choice leaves the hERG Ki and IC50 tasks unchanged.
 
 ## 1. How should the worker average validation loss? Decided on 21 December
 

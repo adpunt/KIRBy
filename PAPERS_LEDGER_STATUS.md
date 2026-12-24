@@ -1,14 +1,83 @@
-# Papers 2 and 3 ledger · 23 December 2026
+# Papers 2 and 3 ledger · 24 December 2026
 
 [Numbered questions and decisions](PAPERS_LEDGER_QUESTIONS.md)
 
-**Next on ARC** · Check the [QM9 retry preview](#commands-for-the-failed-builds) on an allocated CPU.
-The preview leaves the failed attempts and files unchanged.
-Keep hERG blocking closed pending the [MolCLR hydrogen choice](PAPERS_LEDGER_QUESTIONS.md#herg-blocking-molclr-inputs).
-Verify a standard pruned fold before opening the main searches.
+**Main pruned searches open** · Check general ARC jobs and [refresh both retry previews](#commands-for-the-failed-builds) on the December run.
 Keep the November run, settings, claims, pointer and caches unchanged.
 The new run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`.
 Use `--run "$NEW_RUN"` for this run because `CURRENT_PAPERS` still points to the November run.
+
+### ARC on 24 December
+
+#### Verified hERG Ki search
+
+ARC job `14329711` completed outer fold 0 in 26,173.2 seconds.
+The [search report](tests/experiments/papers/search_report.py) and `audit --verify` verified the isolated result in `check_pruned_herg_ki_14327266`.
+The DNN had the lowest inner RMSE at 2,000 features and the SVM at 500 features.
+Every entry below gives the inner RMSE for one model and feature budget, rounded to 6 decimal places.
+
+| Budget in features | DNN | SVM |
+|---:|---:|---:|
+| 10 | 0.683065 | 0.656631 |
+| 25 | 0.619001 | 0.606971 |
+| 50 | 0.617810 | 0.591408 |
+| 100 | 0.596063 | 0.579920 |
+| 250 | 0.585472 | 0.572190 |
+| 500 | 0.573042 | 0.565462 |
+| 1,000 | 0.568574 | 0.566198 |
+| 2,000 | 0.564548 | 0.566209 |
+
+The isolated scores serve only to check the search. All 5 production folds still need their own results.
+No full comparison ran in the check.
+
+#### Production queue
+
+The December run at `2e715c91` now uses the pruned search for both papers.
+All 39 vector prediction tasks passed the settings check.
+Of 195 main pruned folds, 150 were eligible when the searches opened.
+The 60 antibody, 50 molecular, 30 nucleotide and 10 reaction folds had no matching production times yet.
+Another 25 antibody folds need the 5 running view builds.
+The 3 failed QM9 builds and hERG blocking hold 20 molecular folds.
+The 400 full comparisons remain closed.
+
+ARC reported 29 general medium jobs running and none waiting for the December run when the searches opened.
+The proposed batch has 30 general jobs at 12 hours and 120 at 48 hours, each with 8 CPUs and 64 GB.
+Slurm estimated starts on 24 December at 13:55 for short, 27 December at 04:10 for medium and 31 January at 16:27 for long.
+The opening command submitted no jobs. Check the queue before any further submission.
+
+The preceding report showed 25 completed pretraining search comparisons, 25 running and 5 pending.
+The last score report covered 15 completed folds. Read the further scores separately from the main pruned searches.
+The interactive allocation `14379894` reached its time limit at 00:26:39. The general jobs run independently.
+
+#### Progress before opening the main searches
+
+All 5 jobs at risk of reaching the time limit advanced between checks.
+Each estimate covers the current calculation only and uses the latest measured speed.
+
+| ARC job | Calculation | Progress | Estimated time left | Time available |
+|---|---|---|---|---|
+| 14323480 | hERG IC50 pretraining search, fold 0 | 332 of 3,352 configurations | 81 h 22 min | 15 h 59 min |
+| 14323488 | Koenig expression, ProstT5 | 860 of 4,277 sequences | 62 h 15 min | 18 h 59 min |
+| 14323474 | Koenig binding, ProstT5 | 360 of 3,788 sequences | 64 h 14 min | 14 h |
+| 14323483 | Adams expression, ProstT5 | 1,240 of 2,401 sequences | 18 h 28 min | 16 h 29 min |
+| 14323484 | Adams binding, ProstT5 | 980 of 2,205 sequences | 20 h 48 min | 17 h 17 min |
+
+ADME RLM folds 2, 3 and 4 took longer than prior folds and continued to advance.
+The last Trastuzumab–HER2 binary output named ESMC. Job `14323489` had no new output for 4 hours 14 minutes.
+Check the log and CPU use before concluding the job stalled.
+
+#### QM9 and hERG blocking
+
+ARC verified all 5,000 QM9 conversions with stereochemistry, including all 21 earlier failures.
+The 8 repeated InChIKeys left 4,992 distinct molecules, including 20 of the 21 earlier failures.
+The ordered SMILES SHA1 was `0e2b0f89a4097ffe55640992b46dc00e992b6f23`.
+The preview `f2104f1a60b238422bf5` predates opening the main searches. The preview identifier includes the settings.
+Refresh the preview before retrying all 3 prediction tasks together.
+
+Adelaide [approved explicit hydrogens for MolCLR](PAPERS_LEDGER_QUESTIONS.md#herg-blocking-molclr-inputs) on hERG blocking only.
+The hERG retry records the hydrogen choice and atom indices so earlier jobs leave the build for an updated job.
+The 70 local checks passed. The 30 checks covering retries and shared builds passed again with the job restriction.
+Neither preview changed a failed build. Both retries need fresh previews on ARC.
 
 ### ARC on 23 December
 
@@ -207,7 +276,7 @@ The [MolCLR atom indices](PAPERS_LEDGER_QUESTIONS.md#herg-blocking-molclr-inputs
 The ARC failure occurred before MolCLR ran.
 KIRBy previously passed carbon as hydrogen to the MolCLR encoder.
 The Papers conversion now uses MolCLR's atom indices and rejects unsupported atoms, chirality and bonds.
-The hydrogen choice remains open.
+The [24 December decision](PAPERS_LEDGER_QUESTIONS.md#herg-blocking-molclr-inputs) resolves the hydrogen choice.
 
 The [ledger](tests/experiments/papers/resources.py) holds hERG blocking independently.
 The 3 QM9 failures need the retry preview before the next attempt.
@@ -301,7 +370,7 @@ The [isolated antibody check](tests/experiments/papers/check_pruned_views.py) ca
 The isolated run has its own settings, ledger, logs and search caches.
 The view check still loads the ordered samples before the pruned search can start.
 The check does not copy any scores or change production priorities.
-ARC has not yet verified a completed standard pruned fold in the reports received here.
+The [hERG Ki search](#verified-herg-ki-search) passed verification on 24 December.
 
 ### ARC on 22 December
 
@@ -515,7 +584,7 @@ The 13:02 preview on 22 December confirmed all required search choices for 39 ve
 All 5 hERG Ki folds would be eligible before Slurm, memory and wall checks.
 The other 190 folds were waiting for views across 65 molecular folds, 85 antibody folds, 30 nucleotide folds and 10 reaction folds.
 The preview left the main searches and all 400 full comparisons closed.
-The isolated hERG Ki fold still needs a verified search report before opening production searches.
+The isolated hERG Ki report passed on 24 December. The production pruned searches are open.
 
 #### Independent MoleculeACE comparison
 

@@ -25,9 +25,16 @@ def test_molclr_uses_atomic_numbers(explicit):
         molecular._molclr_atoms(mol, explicit_hydrogens=None)
 
 
+def test_explicit_molclr_hydrogens_only_for_herg_blocking():
+    assert views.molecular_input('herg', 'molclr') == {
+        'explicit_hydrogens': True, 'atom_index': 'atomic_number_minus_one'}
+    for task in ('herg_ki', 'herg_ic50', 'qm9', 'logd'):
+        assert views.molecular_input(task, 'molclr') is None
+    assert views.molecular_input('herg', 'graphmvp') is None
+
+
 @pytest.mark.parametrize('values', [np.ones((1, 511)), np.full((1, 512), np.nan)])
 def test_incomplete_molclr_view_fails_before_publication(values, monkeypatch):
-    monkeypatch.setattr(views, 'HERG_EXPLICIT_HYDROGENS', True)
     monkeypatch.setattr(molecular, 'create_molclr', lambda *args, **kwargs: values)
     with pytest.raises(ValueError, match='Incomplete hERG'):
         views.build_molecular_view('herg', 'molclr', ['C'])
@@ -80,13 +87,13 @@ def test_only_new_private_view_with_verified_inputs(tmp_path, monkeypatch, task,
         views.load_view(path, _shared._rep_identity(smiles))
     path.unlink()
     if option:
-        monkeypatch.setattr(views, option, None)
-        with pytest.raises(ValueError, match='not been chosen'):
-            views.build_molecular_view(task, name, smiles)
-        monkeypatch.setattr(views, option, False)
+        with monkeypatch.context() as unset:
+            unset.setattr(views, option, None)
+            with pytest.raises(ValueError, match='not been chosen'):
+                views.build_molecular_view(task, name, smiles)
     values = np.ones((2, 768 if task == 'qm9' else 512), dtype=np.float32)
     def build(items, **kw):
-        assert items == smiles and list(kw.values()) == ([False] if option else [])
+        assert items == smiles and kw == ({'explicit_hydrogens': True} if option else {})
         return values
     monkeypatch.setattr(qm9, 'build', build)
     monkeypatch.setattr(molecular, 'create_molclr', build)
@@ -99,7 +106,7 @@ def test_only_new_private_view_with_verified_inputs(tmp_path, monkeypatch, task,
     assert not path.is_symlink()
     assert np.load(old).shape == (2, 3)
     if option:
-        monkeypatch.setattr(views, option, True)
+        monkeypatch.setattr(views, option, False)
     else:
         monkeypatch.setattr(qm9_structures, 'SOURCE_SHA256', 'stale')
     with pytest.raises(ValueError, match='molecular inputs'):

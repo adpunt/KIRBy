@@ -70,11 +70,7 @@ def test_fresh_plan_preview_is_read_only_and_retains_every_task(tmp_path, capsys
     for task in plan.PAPER2_DATASETS:
         row = current.row(task)
         step = current.stage_of(row, 'reps')
-        if task == 'herg':
-            assert 'hydrogen' in current.hold_reason(row, step)
-            assert not current.runnable_units(row, step)
-        else:
-            assert current.runnable_units(row, step) == ['reps']
+        assert current.runnable_units(row, step) == ['reps']
 
 
 def test_pruned_domain_preview_and_release_preserve_other_work(tmp_path, capsys):
@@ -98,11 +94,7 @@ def test_pruned_domain_preview_and_release_preserve_other_work(tmp_path, capsys)
     for task in plan.PAPER2_DATASETS:
         row = current.row(task)
         step = current.stage_of(row, 'reps')
-        if task == 'herg':
-            assert 'hydrogen' in current.hold_reason(row, step)
-            assert not current.runnable_units(row, step)
-        else:
-            assert current.runnable_units(row, step) == ['reps']
+        assert current.runnable_units(row, step) == ['reps']
     _done(current, ('logd', 'humanness_therapeutic', 'nt_promoter_tata'))
 
     def searches(task):
