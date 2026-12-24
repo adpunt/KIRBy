@@ -236,3 +236,12 @@ def test_augmentation_progress_counts_scores_separately_from_rebuilt_features(tm
     (root / 'request.json').write_text('{"budget": 20}')
     check.progress(tmp_path)
     assert 'could not verify' in capsys.readouterr().out
+
+def test_no_donor_chosen_needs_real_validation_scores():
+    from experiments.papers import check_augmentation as check
+
+    assert check.checked_choice(dict(added=0, admission_scores={'0': -.6, '5': -.7}))
+    assert check.checked_choice(dict(added=0, admission_scores={'0': -.6, '5': -.6}))
+    assert check.checked_choice(dict(added=5, admission_scores={'0': -.6, '5': -.5}))
+    for scores in (None, {}, {'0': -.6}, {'0': -.6, '5': float('nan')}, {'0': -.6, '5': -.5}):
+        assert not check.checked_choice(dict(added=0, admission_scores=scores))

@@ -152,7 +152,8 @@ def run_augmentation(root, limit, resume=None):
             folder = directory / f'{model}_{method}'
             result = json.loads((folder / 'check.json').read_text())
             db = Path(result['db']).resolve(strict=True)
-            if (result['model'] != model or result['method'] != method or result['added'] <= 0
+            if (result['model'] != model or result['method'] != method
+                    or not check_augmentation.checked_choice(result)
                     or result['metric'] != 'rmse' or not db.is_relative_to(folder) or not db.is_file()):
                 raise ValueError(f'Check the saved {model} {method} features in {folder}')
     print(f'FINISHED | augmentation | {elapsed:.1f} seconds | example fits only', flush=True)

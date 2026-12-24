@@ -2,6 +2,12 @@
 
 **24 December 2026. The existing searches have started. Neither paper is running in full.** The December run covers 39 vector prediction tasks. Paper 3 shares 30 of them. The new datasets have a separate list below. A completed search supplies inputs for experiments. It does not by itself answer a paper question.
 
+## Where to resume
+
+**24 December, 22:07 UK time.** ARC loaded the separate copy at `f51810ef` on `arc-login02`. No fit started there. Production jobs and settings are unchanged by that command. The next check needs an [interactive ARC CPU](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc). There is no reason to repeat the original pruned hERG Ki search.
+
+The check uses the same 1,129 training molecules and keeps 283 out of selection. It tries the capped and uncapped versions of one DNN and one SVM hybrid. For each it records validation scores for the different amounts of augmentation, the inner RMSE and the final feature count. If none improves on the original features, zero added features is a valid result. An absent or invalid score cannot establish that.
+
 ## What still needs doing
 
 | Work | What we have | What the ledger chat must deliver next |

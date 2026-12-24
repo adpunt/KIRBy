@@ -100,13 +100,30 @@ def _saved_score(file, model, method):
     return found[0][2]
 
 
+def checked_choice(record):
+    """Keeping the original features is valid when no addition beat them on validation."""
+    added = record.get('added')
+    if type(added) is not int or added < 0:
+        return False
+    scores = record.get('admission_scores')
+    if scores is None:
+        return added > 0  # Earlier checks saved only positive additions.
+    if (not isinstance(scores, dict) or '0' not in scores or len(scores) < 2
+            or any(not isinstance(k, str) or not k.isdecimal() or str(int(k)) != k
+                   or type(v) not in (float, int) or not math.isfinite(v)
+                   for k, v in scores.items())):
+        return False
+    # The search uses negative RMSE and keeps the smallest count on an exact tie.
+    return added == int(max(scores, key=lambda k: (scores[k], -int(k))))
+
+
 def _finished(output, request, file, model, method, metric, score):
     result = json.loads(output.read_text())
     recorded = result.pop('verified_sha256', None)
     if (recorded != _digest([request, result, hashlib.sha256(file.read_bytes()).hexdigest()])
             or result['score'] != score or result['model'] != model or result['method'] != method
             or result['db'] != str(file) or result['metric'] != metric
-            or result['added'] <= 0 or result['features'] < result['added']):
+            or not checked_choice(result) or result['features'] <= 0 or result['features'] < result['added']):
         raise ValueError(f'Changed saved augmentation check at {output}')
     return dict(result, verified_sha256=recorded)
 
@@ -230,9 +247,13 @@ def fit(task, model, grid, data, train, held, saved, method, cache):
     with selected_features.checking(settings, task, 'paper2', 'c02', record):
         selected_features.check_counts(record, actual['widths'], method, budget, tr.shape[1])
     added = sum(n for k, n in counts.items() if k.startswith(selected_features.PREFIX))
-    if not added:
-        raise ValueError(f'{model} {method} did not exercise the added features')
+    scores = {str(k): float(value) for k, value in (info.get('augmentation_rung_scores') or {}).items()}
+    if (not checked_choice(dict(added=added, admission_scores=scores))
+            or scores['0'] != info.get('augmentation_baseline')
+            or scores[str(added)] != info.get('augmentation_final')):
+        raise ValueError(f'Check the validation scores for {model} {method} and {added} added features')
     result = dict(model=model, method=method, budget=budget, features=tr.shape[1], added=added,
+                  admission_scores=scores,
                   metric=spec.metric, score=score, seconds=round(time.monotonic() - start, 2),
                   inputs=actual['augmentation'], configuration=grid, db=str(file))
     result['verified_sha256'] = _digest([request, result, hashlib.sha256(file.read_bytes()).hexdigest()])

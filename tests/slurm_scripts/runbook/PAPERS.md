@@ -665,6 +665,8 @@ The first command checks saved work after timeouts, then the independent experim
 
 The timeout check reads work saved by jobs that Slurm confirms timed out and the ledger still lists as running. A later attempt takes precedence. If a search timed out during pruning, the report counts early scores in the saved pruning file separately from configurations with scores on all inner folds. A configuration can appear in both counts. The next job checks which work it can reuse. Fast counts refer to saved configurations. Full and reduced counts use the model and settings for that fold and show how many scores are left. A missing or invalid file cannot establish completion. The FLAb counts use verified predictions for distinct sequences in that task. Different tasks can share sequences. Do not add their counts. No job is restarted by this report.
 
+The hERG Ki check can keep zero augmentation features. That is a valid outcome only when the recorded validation scores show that the original features did at least as well as the alternatives. The check never requires an improvement.
+
 ## Top up general ARC jobs
 
 Use this after checking the progress report, saved work from timeouts and the time each job needs. On the ARC login node, use the production checkout. The following example uses the 48-hour request already used for the December run. A calculation with no recorded duration is counted separately because the time needed is unknown.
