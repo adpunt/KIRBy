@@ -386,6 +386,21 @@ The separate matched-pair kernel still needs up to 699.44 GiB for one training m
 
 ## Additional Paper 2 requirements
 
+### 10. Adams sequence positions
+
+The [scaffold comparison](PAPERS_LEDGER_STATUS.md#paper-2-comparisons-on-21-december) asks whether a view of what changed from the reference antibody helps the hybrid.
+For the positional view, each position contributes five features. The binding and expression files from Adams both contain 229 positions.
+The two Koenig files have 228. These counts apply only to this comparison.
+
+| Input | Positions | Features | What the current files support |
+|---|---:|---:|---|
+| Full Adams sequences | 229 | 1,145 | Every observed position is retained |
+| Length in the outline | 228 | 1,140 | Needs a matching reference or an explanation of which position to exclude |
+
+I recommend keeping every observed position and recording the difference from Koenig. The effect on held-out scores is unmeasured.
+The decision is open. The ledger requires `paper2.adams_positions` to agree with the files before either Adams comparison starts.
+It also checks the ordered sequences, the reference and all retained positions on reuse. No position is removed automatically.
+
 ### 18. Prediction intervals on Factor Xa and Mpro
 
 [C08](tests/experiments/complexity/c08_calibration.py) checks how often the prediction interval includes the true value and how wide the interval is.

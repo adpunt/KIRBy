@@ -23,6 +23,13 @@ BINARY = 'flab_binding_adams'
 
 def _writer(monkeypatch, tmp_path, task=TASK, *, single=False):
     """Use real fold records, final JSON and the same checkpoint key as the worker."""
+    positions = 228
+    if task in scaffold_results.ADAMS:
+        env = {}
+        paper2.command('python', tmp_path, task, paper2.SCAFFOLD,
+                       {'paper2': {'adams_positions': 229}}, env)
+        monkeypatch.setenv(scaffold_results.VARIABLE, env[scaffold_results.VARIABLE])
+        positions = 229
     # The standalone script sets import paths and the tokenizer environment.
     with monkeypatch.context() as patch:
         patch.setattr(sys, 'path', sys.path.copy())
@@ -40,13 +47,13 @@ def _writer(monkeypatch, tmp_path, task=TASK, *, single=False):
     views = {'left': index[:, None], 'right': (index + 1)[:, None]}
     info = dataset_policy.DATASET_REGISTRY_DATA[task]
     data = dict(task_type=info.task_type, labels=index % 2 if task == BINARY else index,
-                heavy_seqs=['A' * 114] * len(index), light_seqs=['C' * 114] * len(index),
+                heavy_seqs=['A' * 114] * len(index), light_seqs=['C' * (positions - 114)] * len(index),
                 edit_distances=np.zeros(len(index), dtype=int),
                 groups=index, reps=views)
     monkeypatch.setattr(_shared, 'load_data', lambda *a, **kw: data)
     monkeypatch.setattr(writer, 'build_scaffold_reps', lambda *a: (
         {rep: np.tile(index[:, None], (1, width))
-         for rep, width in zip(writer.SCAFFOLD_REPS, (5, 1140))}, len(index)))
+         for rep, width in zip(writer.SCAFFOLD_REPS, (5, 5 * positions))}, len(index)))
     monkeypatch.setattr(engine, 'nested_cv_outer_folds', lambda *a: folds)
     monkeypatch.setattr(engine, 'get_model', lambda *a, **kw: object())
     monkeypatch.setattr(_shared, 'fold_hybrid_scoring_kwargs', lambda *a, **kw: {})
@@ -146,7 +153,7 @@ def test_reject_wrong_matrix_width_before_scaffold_selection(monkeypatch, tmp_pa
 def test_rebuilds_only_incomplete_saved_fold(monkeypatch, tmp_path, task):
     run, called, saved = _writer(monkeypatch, tmp_path, task)
     result = run()
-    scaffold_results.validate(result, task, 5)
+    scaffold_results.validate(result, task, 5, settings=scaffold_results.job_settings(task))
     row = result['per_fold'][0]['models']['rf']
     assert row['delta_held_out'] == 0
     assert [h['scaffold_features'] for h in row['hybrids']] == [0, 1]
@@ -245,7 +252,7 @@ def test_one_class_needs_evidence_of_a_completed_fit(monkeypatch, tmp_path):
     first = result['per_fold'][0]['models']['rf']['hybrids'][0]
     assert first.pop('held_out_undefined') == scaffold_results.ONE_CLASS
     with pytest.raises(ValueError, match='scaffold'):
-        scaffold_results.validate(result, BINARY, 5)
+        scaffold_results.validate(result, BINARY, 5, settings=scaffold_results.job_settings(BINARY))
 
 
 def test_legacy_scaffold_fit_keeps_earlier_behaviour(monkeypatch, tmp_path):
@@ -255,3 +262,22 @@ def test_legacy_scaffold_fit_keeps_earlier_behaviour(monkeypatch, tmp_path):
     monkeypatch.setattr(engine, '_outer_fit_score', lambda *a, **kw: (float('nan'), {}))
     result = run()
     assert result['per_fold'][0]['models']['rf']['base'][0]['held_out_score'] is None
+
+
+@pytest.mark.parametrize('task', sorted(scaffold_results.ADAMS))
+def test_explicit_position_count_is_checked_against_the_inputs(monkeypatch, tmp_path, task):
+    settings = {'paper2': {'adams_positions': 229}}
+    assert paper2.hold(settings, {'dataset': task}, {}, paper2.SCAFFOLD) is None
+    run, _, _ = _writer(monkeypatch, tmp_path, task)
+    data = run()
+    reference = data['reference']
+    assert reference['consensus']['widths']['dphyschem_pos'] == 1145
+    scaffold_results.validate(data, task, 5, settings=settings)
+    for count in (228, True, '229', None):
+        other = {'paper2': {'adams_positions': count}}
+        assert '229 positions' in paper2.hold(other, {'dataset': task}, {}, paper2.SCAFFOLD)
+        with pytest.raises(ValueError, match='229 positions'):
+            scaffold_results.validate(data, task, 5, settings=other)
+    reference['consensus']['widths']['dphyschem_pos'] = 1140
+    with pytest.raises(ValueError, match='scaffold reference'):
+        scaffold_results.validate(data, task, 5, settings=settings)

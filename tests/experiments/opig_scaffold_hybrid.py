@@ -815,7 +815,8 @@ def _run_one_dataset(ds, args, override, config, t0, ck):
         if missing:
             raise ValueError(f'{ds} missing scaffold comparison views {missing}')
         reference = scaffold_reference.report(data)
-        widths = scaffold_results.validate_reference(reference, ds, len(data['labels']))
+        requested = scaffold_results.job_settings(ds)
+        widths = scaffold_results.validate_reference(reference, ds, len(data['labels']), settings=requested)
         source = metadata(ds)
         if not source.get('reduced_search_id'):
             raise ValueError(f'{ds} needs the reduced search for its scaffold comparison')
@@ -958,7 +959,7 @@ def _run_one_dataset(ds, args, override, config, t0, ck):
         block['result_status'] = ('failed' if any(
             fold['search_failures'] for fold in block['per_fold']) else 'ok')
         if papers:
-            scaffold_results.validate(block, ds, n_requested)
+            scaffold_results.validate(block, ds, n_requested, settings=requested)
         with open(out_path + '.tmp', 'w') as stream:
             json.dump(block, stream, indent=1, default=_json_default)
         os.replace(out_path + '.tmp', out_path)

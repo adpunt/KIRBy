@@ -107,8 +107,12 @@ def result_file(root, ds, key):
 def _pending_choice(ds, key, settings):
     if key == REMEDY:
         return f'waiting for the partner features to add beside every original feature on {ds}'
-    if key == SCAFFOLD and ds in ('flab_binding_adams', 'flab_expression_adams'):
-        return f'waiting for the Adams positional view on {ds}. The data have 229 positions and the outline specifies 228.'
+    if key == SCAFFOLD:
+        from experiments.papers import scaffold_results
+        try:
+            scaffold_results.positions(ds, settings)
+        except ValueError as exc:
+            return str(exc)
     if key == 'c08':
         from experiments.papers import conformal_results
         try:
@@ -173,6 +177,11 @@ def command(py, root, ds, key, settings, env, *, verify_only=False):
         raise ValueError(choice)
     options = settings.get('paper2') or {}
     env['KIRBY_PAPER2_TASK'] = ds
+    if key == SCAFFOLD:
+        from experiments.papers import scaffold_results
+        env.pop(scaffold_results.VARIABLE, None)
+        if ds in scaffold_results.ADAMS and not choice:
+            env[scaffold_results.VARIABLE] = str(scaffold_results.positions(ds, settings))
     if key == 'c08':
         from experiments.papers import conformal_results
         env.pop(conformal_results.VARIABLE, None)
@@ -581,7 +590,7 @@ def _validate(data, ds, key, settings, *, complexity_dir=None):
         return remedy(data, ds, count)
     if key == SCAFFOLD:
         from experiments.papers.scaffold_results import validate as scaffold
-        return scaffold(data, ds, count)
+        return scaffold(data, ds, count, settings=settings)
     task = data.get('dataset') or (data.get('input_fingerprint') or {}).get('dataset')
     if (task or data.get('prediction_task')) != ds or data.get('prediction_task', ds) != ds:
         raise ValueError(f'Expected prediction task {ds}')

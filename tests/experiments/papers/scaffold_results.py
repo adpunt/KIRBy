@@ -1,5 +1,6 @@
 """Check mutation-difference views, selected features and held-out scores."""
 import math
+import os
 
 
 CONSTANT_RANKS = 'constant ranks'
@@ -22,8 +23,36 @@ def _digest(value):
             and all(ch in '0123456789abcdef' for ch in value))
 
 
-def validate_reference(reference, ds, samples):
+ADAMS = frozenset(('flab_binding_adams', 'flab_expression_adams'))
+VARIABLE = 'KIRBY_PAPER2_ADAMS_POSITIONS'
+
+
+def positions(ds, settings):
+    """No position is removed to reconcile the outline and the sequence files."""
+    if ds not in ADAMS:
+        return 228
+    requested = (settings.get('paper2') or {}).get('adams_positions')
+    if requested is None:
+        raise ValueError(f'Waiting for the Adams positional view on {ds}. '
+                         'The data have 229 positions and the outline specifies 228.')
+    if type(requested) is not int or requested != 229:
+        raise ValueError(f'{ds} has 229 positions. Check paper2.adams_positions '
+                         'and the reference sequences before fitting.')
+    return requested
+
+
+def job_settings(ds):
+    if ds not in ADAMS:
+        return {}
+    raw = os.environ.get(VARIABLE)
+    if raw is None or not raw.isdecimal():
+        raise ValueError(f'{ds} requires the Adams position count')
+    return {'paper2': {'adams_positions': int(raw)}}
+
+
+def validate_reference(reference, ds, samples, *, settings=None):
     """Check the agreed positions without choosing between disagreeing references."""
+    expected = positions(ds, settings or {})
     where = f'{ds} scaffold reference'
     try:
         _require(reference['samples'] == samples and _positive(samples)
@@ -40,9 +69,9 @@ def validate_reference(reference, ds, samples):
             length += info['lengths'][0]
         joined = reference['consensus']
         whole = reference['whole_chain']
-        _require(length == 228 and joined['uses_light'] is True and joined['tied_positions'] == []
+        _require(length == expected and joined['uses_light'] is True and joined['tied_positions'] == []
                  and joined['retained_positions'] == list(range(length)) and joined['dropped_positions'] == []
-                 and joined['widths'] == {'dphyschem': 5, 'dphyschem_pos': 1140}
+                 and joined['widths'] == {'dphyschem': 5, 'dphyschem_pos': 5 * expected}
                  and joined['mode_difference_positions'] == {'heavy': [], 'light': []}
                  and _digest(joined['reference_id']) and joined['reference_id'] == whole['reference_id'],
                  where)
@@ -139,7 +168,7 @@ def validate_fold(record, block, index, n_train, n_held_out):
         raise ValueError(f'Invalid scaffold comparison for {where}. {exc}') from exc
 
 
-def validate(data, ds, count):
+def validate(data, ds, count, *, settings=None):
     """Verify a complete Paper 2 comparison before publishing or accepting the file."""
     from experiments import dataset_policy
     from experiments.complexity.complexity_helpers import DATASET_REPS
@@ -150,7 +179,7 @@ def validate(data, ds, count):
         models = [m for m in _registered_models(ds) if m != 'knn']
         views = sorted(list(DATASET_REPS[ds]['general']) + _MUTATION_VIEWS)
         folds = data['per_fold']
-        validate_reference(data['reference'], ds, data['n_rows'])
+        validate_reference(data['reference'], ds, data['n_rows'], settings=settings)
         _require(isinstance(data.get('reduced_search_id'), str) and data['reduced_search_id'].strip(),
                  f'{ds} reduced search')
         _require(data['dataset'] == data['prediction_task'] == ds
