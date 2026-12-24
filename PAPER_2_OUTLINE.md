@@ -69,8 +69,9 @@ drawing features from several views or not.
 - Inputs: K feature matrices on the same samples, a label, one group label per sample, the
   metric, the task type, downstream models, budgets. Groups are required and there is no
   random-split fallback.
-- The six searched settings and their values: downstream model, budget, representation
-  count, importance method, allocation method, internal evaluator.
+- Describe the downstream model, budget, representation count, importance method,
+  allocation method and internal evaluator. Where augmentation features are available,
+  include the choice of augmentation in the search grid.
 - **One sentence beside the internal evaluator.** The evaluator that scores each single
   view during the search was checked against the downstream model itself, a
   near relative, a far one, a wider DNN and the internal evaluators in the dataset's search grid, each setting
@@ -84,27 +85,35 @@ drawing features from several views or not.
   each allocation method reached are read from them. Per dataset and downstream model, in
   the dataset's own metric, per fold with the spread across folds. This is what justifies searching
   the five allocation methods rather than fixing one. Source: the per-fold searches.
-- **What justifies the search space the runs use.** One table, one row per dataset, and one
-  paragraph. Each dataset was searched four ways on
-  the same folds: the complete space with no pruning (full), the complete space with the
-  calibrated pruning schedule (pruned), the engine's reduced lists (fast), and a space reduced
-  for that dataset alone off its own completed search. Fast holds one
-  importance method of the three and two representation counts of the four; pruned holds all
-  of them and deletes losing values after the search's own inner folds 0 and 1.
-  Columns: the best single view, full's best score, and for pruned, fast and reduced the
-  compute as a percentage of full's, the drop against full's best score, and the share of
-  full's gain over the best single view that the search keeps.
-  The sentence the table supports: pruned returns full's own winning blueprint in nearly every
-  case for roughly two thirds of full's compute, and fast returns a different one in almost
-  every case. ⛔ Provisional: read from fold 0 of a run still going. The paper's table is rebuilt
-  from the finished run over all five folds and every dataset, and no number is quoted until
-  then. The provisional table is in `PAPER_OUTLINE_NOTES.md`.
-  **What the paper says about when each search ran (Adelaide, 2026-12-16).** Full and pruned ran
-  once per dataset, as this comparison. Every search after it -- the noise conditions and the
-  cliff work -- ran in the reduced space. The cutoff that sets the reduced space is not chosen
-  yet, so its three columns are empty.
+- **Why run a shorter search?** Full tries every configuration at the budget being
+  compared. Use it as the reference. Compare the same prediction task, model, folds
+  and budget. Give the change in score in the task’s metric and the time saved
+  for the same work. Keep the standard uncapped setting the same on both sides
+  when augmentation is available.
+  - **Fast** tries a short, fixed list. Use it for a first look when time matters.
+    How much time does it save and how far is its best score from full?
+  - **Pruned** starts with the full list and stops trying settings that do poorly
+    on the first inner folds. Use it when a close match to full matters.
+    How often does it miss a better result, and by how much?
+  - **Capped or uncapped?** Uncapped allows augmentation features beyond the
+    requested budget. If the model must fit within that budget, capped makes
+    room for them. Compare their scores and actual feature counts at the same
+    requested budget. A cap can help prediction too.
+  - **Reduced** uses the settings that held up in the task’s pruned searches
+    when an experiment needs many more searches. Give this one sentence in the
+    paper and put the procedure for repeating it in the GitHub documentation.
+- **Which hybrid supplies the prediction result?** Where augmentation is available,
+  let the original, capped and uncapped hybrids compete on training samples.
+  Choose the blueprint on the inner folds and report its score on the held-out
+  samples. Keep this choice separate from the comparison of search time and scores.
+  Fast needs no separate capped search for this purpose.
+- **Scope of the full comparison.** For each model and fold, full checks the budget
+  selected by pruned. Call it the best score at that budget. A comparison over all
+  budgets would require full results at every budget. Compare time only where the
+  measurements cover the same work.
 - The three levels of splitting, every split keeping groups whole.
-- How the budget is split, and that it is a maximum rather than a target.
+- How the budget is split across views. A hybrid may use fewer features than
+  requested. Uncapped augmentation can take the total above the budget.
 - What is not specific to molecules: no SMILES, fingerprint or scaffold anywhere in the
   search code; the two chemical-sounding parts are a Jaccard kernel on any binary vector
   and an objective taking any pairwise distance.
@@ -164,8 +173,9 @@ drawing features from several views or not.
   training samples, both together, and only the features above the median importance.
   Run at 100 features where that is a decided budget and at the fold's best decided budget elsewhere, per fold and downstream model; the
   GP takes no sample weights. Source c19.
-- **TODO: a few sentences on adding augmentation features to one view and to the
-  hybrid.** One strong view at its full width, and the hybrid, each with a
+- **What do the augmentation features add to a fixed starting point?** C21 asks
+  this separately from choosing the best hybrid. One strong view at its full width,
+  and the hybrid, each with a
   handful of augmentation features added: the dataset's small engineered feature sets, the top
   features of every other view, or both, with two decoy donors put among
   the candidate donors. Not written until the method is refined and run; the admission rule
@@ -377,6 +387,23 @@ drawing features from several views or not.
 
 Headings state the finding. To be written from the inventory in `PAPER_EXPERIMENT_TABLES.md`.
 
+**Why use each search?** Give one small table per example, naming the prediction
+task, model, metric and budget. Use the same training folds throughout. Leave
+unmeasured times out. Report any loss in the original metric, such as an
+increase in RMSE. Check the size of the losses before describing them as small.
+
+| Search | When to use it | Score compared with full | Time saved |
+|---|---|---|---|
+| Full | Find the best score at the chosen budget | Reference | Reference |
+| Fast | Get a first result quickly | From matched folds | From matched runs |
+| Pruned | Try the full list and stop unpromising settings early | From matched folds | From matched runs |
+
+Follow with one example of what a strict feature limit changes. Give the capped
+and uncapped scores and the actual feature counts together. For reduced, say how
+closely it matched full on the same task before using it for repeated searches.
+
+**How well does the chosen hybrid predict?** Use the held-out scores below.
+
 - **Table, one row per dataset and downstream model, blocks by metric.** The hybrid
   against the best single view, and against the single view that
   turned out best on the held-out samples. Both picked and scored the same way, per fold.
@@ -384,7 +411,7 @@ Headings state the finding. To be written from the inventory in `PAPER_EXPERIMEN
   show per-fold scores here, because the thesis carries the fold detail in prose and a
   paper has no room for that. Source c02.
 - **A named negative: the datasets and downstream models where the search does not pay.**
-  One short paragraph in the text, no table. The hybrid the complete space finds is behind the
+  One short paragraph in the text, no table. The selected hybrid is behind the
   best single view, or ahead of it by almost nothing, on some dataset and downstream-model
   combinations, and the paragraph names them and gives both scores in the dataset's own metric.
   ⛔ Provisional: on fold 0 of a run still going this was 4 of the 30 combinations
@@ -585,9 +612,10 @@ Headings state the finding. To be written from the inventory in `PAPER_EXPERIMEN
   same number in about half the units on most datasets. Source s03.
 
 - What explains the unevenness between datasets.
-- Limitations: the search is costly and must be rerun when the data, inputs or model
-  change; each dataset's grid was cut by hand; adaptive pruning exists and was not used;
-  the search returns nothing below a handful of groups, whatever the number of samples.
+- Limitations. Changing the data, views or model can require another search.
+  Pruning may miss a better configuration. A reduced list learned and checked on
+  the same tasks gives evidence for those tasks. The search needs enough groups
+  to form the training and held-out folds.
 - **A limitation of the meta-learner over models with their own hybrids (Adelaide,
   2026-11-05).** Each model's blueprint and fixed features are chosen on the training folds,
   and the meta-learner trains on those models' predictions on the same training folds. So

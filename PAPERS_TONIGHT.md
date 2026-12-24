@@ -40,8 +40,10 @@ At a budget of 500 features, **original** uses ordinary views, **capped** makes 
 |---|---|---|
 | Pruned | Tries eight budgets. Uses early inner folds to remove poorly performing settings. | Each approved method starts from the complete list and can win. The three methods have separate saved scores and pruning records. |
 | Full | Tries all settings without pruning at the best pruned budget for that model on that fold. | All methods from that fold compete again inside the same comparison. This measures the effect of pruning at that budget. It cannot establish the best full result over all eight budgets. |
-| Fast | Uses a fixed shorter list of settings at all eight budgets. | Currently original only. This would change both the settings and which features are available. Keep this distinction visible when comparing scores. |
+| Fast | Uses a fixed shorter list of settings at all eight budgets. | The December setting is original only. Adelaide wants the standard uncapped comparison with full where augmentation is available. No separate capped fast search. |
 | Reduced | Learns shorter lists of importance methods, allocation methods, internal evaluators and representation counts from the task’s five pruned folds. Compares all eight budgets. | All approved methods contribute to those lists and compete in the comparison. This measures how much of the earlier result the lists retain on the same data. |
+
+Use full as the reference for time and changes in score at the same budget and augmentation setting. Keep this separate from the final held-out prediction. The existing paper experiments currently read pruned winners. A full comparison finding a better blueprint does not yet substitute it in those experiments.
 
 The pruned and fast searches also include the kNN search and the similarity search where defined. The full and reduced comparisons concern the general search only. The pretraining comparisons have their own search. [Which searches run inside experiments](#which-searches-do-the-experiments-need) is a separate question.
 
@@ -154,9 +156,18 @@ The December run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`. Th
 
 A task’s main winners come from its five folds, including both augmentation methods where available. Experiments that need a shorter list of settings can get it from those main searches. They can proceed while the full and reduced comparisons are still running. For hERG IC50, a result based on individual measurements needs its own search when the main search used molecule means.
 
-[Check augmentation and the first four experiments on ARC](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc). One command checks that the hERG Ki DNN and SVM use the extra features, then reads the four saved scores and rebuilds the hybrids. The same command checks S01, C04 and C01 separately, plus the independent MoleculeACE calculation. It leaves the December run alone. The local check used synthetic data. The ARC check is outstanding.
+[Check augmentation and the first four experiments on ARC](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc). One command checks that the hERG Ki DNN and SVM use the extra features, then reads the four saved scores and rebuilds the hybrids. The same command checks S01, C04 and C01 separately, plus the independent MoleculeACE calculation. It leaves the December run alone. The local check used synthetic data. The first ARC augmentation attempt exceeded its time limit. See the saved work below.
 
 ### ARC progress
+
+24 December, 20:54 · ARC checked all twelve timeouts in `logs/timeout_progress_zd66cyfn/check.log`. No job or attempt changed. The hERG Ki augmentation check in `logs/check_augmentation_s0hc_orv/check.log` reached its 600-second limit. Its last reported configuration took 91.1 seconds, including 84.6 building the hybrid. Check the separate fit files before repeating anything.
+
+| Interrupted work | Saved on ARC | What remains |
+|---|---|---|
+| Main searches | HLM fold 0 has 4,880 scores, Factor Xa fold 0 has 2,560 and HER2 binary fold 0 has 2,975. | Finish and verify each fold. Factor Xa folds 2 and 3 have pruning files and no saved final scores. Check the pruning records at restart. |
+| Pretraining comparisons | hERG IC50 fold 0 has 2,300 scores, LogD fold 2 has 3,200. Factor Xa fold 1 has 3,200, both DNN comparisons and 75 of 180 full LightGBM scores. | The first two have no comparison files yet. Factor Xa needs 105 more full LightGBM scores, its reduced comparison and both SVM comparisons. |
+| FLAb expression and binding | Verified ProstT5 sequences for Adams leave 95 for expression and 98 for binding. Each Koenig check found 2,017 of 4,277. | The two tasks read a shared sequence cache. Do not add the Koenig counts. Verify the remaining sequences and the finished representation files independently. |
+
 
 The time estimate and slow warning compare completed folds from the same search. The original, capped and uncapped methods each keep their own timings. Until the first fold of a method finishes for a task, the estimate for that method is unknown.
 
