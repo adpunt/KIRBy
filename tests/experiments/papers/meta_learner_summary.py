@@ -25,6 +25,72 @@ def _finite(value):
     return type(value) in (float, int) and math.isfinite(value)
 
 
+def best_condition(scores, methods, lower):
+    """Use the same training score and label tie break as fold_standard_selection."""
+    if not isinstance(scores, dict) or set(scores) != set(methods):
+        raise ValueError('Incomplete candidate augmentation comparisons')
+    for method, item in scores.items():
+        if (not isinstance(item, dict) or not _finite(item.get('score'))
+                or type(item.get('budget')) is not int or item['budget'] <= 0
+                or not isinstance(item.get('label'), str) or not item['label']
+                or (method != 'none' and not item['label'].endswith('/' + method))
+                or (method == 'none' and item['label'].endswith(('/capped', '/uncapped')))):
+            raise ValueError(f'Invalid {method} candidate training result')
+    return min(methods, key=lambda m: (scores[m]['score'] if lower else -scores[m]['score'],
+                                       scores[m]['label']))
+
+
+def verify_augmentation(data, lower):
+    """Check all candidate searches and the features used by the five fitted models."""
+    from experiments.papers import main_augmentation, selected_features, training_views
+
+    task = data['dataset']
+    methods = selected_features.conditions(task)
+    fp = data.get('input_fingerprint') or {}
+    searches = data['candidate_searches']
+    if fp.get(selected_features.FIELD, []) != list(methods[1:]):
+        raise ValueError('Different meta-learner augmentation conditions')
+    try:
+        widths = dict(fp.get('reps', []))
+    except (ValueError, TypeError) as exc:
+        raise ValueError('Invalid meta-learner view widths') from exc
+    training_views.check(data, widths, f'{task} meta-learner')
+    if (data.get('training_view_widths', {}) !=
+            {k: widths[k] for k in widths.keys() & training_views.RULES.keys()}):
+        raise ValueError('Different meta-learner training view widths')
+    donors = data.get('augmentation_inputs')
+    if len(methods) == 1:
+        if 'augmentation_inputs' in data:
+            raise ValueError('Unexpected meta-learner augmentation features')
+        if all('conditions' not in s and s.get('aug_condition', 'none') == 'none'
+               for s in searches.values()):
+            return  # Original comparisons saved before augmentation was added.
+    else:
+        if not isinstance(donors, dict) or 'method' in donors:
+            raise ValueError('Missing meta-learner augmentation inputs')
+        main_augmentation.check_inputs({'augmentation': dict(donors, method=methods[1])},
+                                       task, methods[1])
+    if not widths or any(type(v) is not int or v <= 0 for v in widths.values()):
+        raise ValueError('Missing meta-learner view widths')
+    for model, item in searches.items():
+        scores = item.get('conditions')
+        winner = best_condition(scores, methods, lower)
+        best = scores[winner]
+        if (item.get('aug_condition') != winner or item.get('recipe') != best['label']
+                or item.get('score') != best['score']):
+            raise ValueError(f'{model} differs from the best training hybrid')
+        if model not in data['models']:
+            continue
+        fitted = data['models'][model]
+        if (fitted.get('aug_condition') != winner or fitted.get('label') != best['label']
+                or fitted.get('train_rows_score_from_search') != best['score']
+                or not isinstance(fitted.get('features_by_rep'), dict)
+                or (winner != 'none' and fitted.get('augmentation_widths') != donors['widths'])):
+            raise ValueError(f'{model} fitted features differ from the selected hybrid')
+        selected_features.check_counts(fitted, widths, winner, best['budget'],
+                                       fitted.get('n_features'), where=f'{task} {model}')
+
+
 def verify_base_pair(searches, pair, lower):
     """Check the best base view over every model, including models outside the five."""
     if not searches or type(lower) is not bool:
@@ -58,6 +124,9 @@ def _same_fold(meta, data, fold):
             if meta.get(expected) is None or source.get(key) != meta[expected]:
                 raise ValueError(f'Inconsistent c11 {key} on fold {fold}')
     left, right = meta.get('input_fingerprint') or {}, data.get('input_fingerprint') or {}
+    from experiments.papers.selected_features import FIELD
+    if left.get(FIELD) != right.get(FIELD):
+        raise ValueError(f'Different augmentation conditions for c11 on fold {fold}')
     for key in ('labels_hash', 'groups_hash', 'n_samples', 'n_splits'):
         if left.get(key) is None or left[key] != right.get(key):
             raise ValueError(f'Inconsistent c11 {key} on fold {fold}')
@@ -156,6 +225,8 @@ def table(run_root):
             'meta_learner': counts.get('name'),
             'meta_learner_score': counts.get('heldout_score'),
             'best_model_hybrid': c['best_model_hybrid']['heldout_score'],
+            **{f'augmentation_{m}': v['aug_condition'] for m, v in d.get('models', {}).items()
+               if 'aug_condition' in v},
             'plain_average_of_5': (c['plain_average_of_5'] or {}).get('heldout_score'),
             'best_model_base_pair': pair.get('heldout_score'),
             'base_model': pair.get('model'), 'base_view': pair.get('representation'),
@@ -166,6 +237,25 @@ def table(run_root):
             **ensemble,
         })
     return rows
+
+
+def _search_hours(settings, task, units):
+    """Sum recorded job hours for each condition across the required folds."""
+    from experiments.papers import main_augmentation as aug
+    methods = ('none',)
+    if settings.get('experiments_search') == 'pruned' and 'searches' in settings:
+        methods = aug.methods(settings, task)
+    times = {}
+    for method in methods:
+        keys = [aug.key(i, method) for i in range(settings['n_outer_folds'])]
+        if 'searches' not in settings:  # Earlier summaries used f0, f1, ...
+            keys = [k.removeprefix('search_') if k not in units else k for k in keys]
+        done = [units[k].get('seconds') for k in keys if units.get(k, {}).get('status') == 'ok']
+        times['search_hours_' + method] = (sum(done) / 3600 if len(done) == len(keys)
+                                           and all(_finite(v) and v >= 0 for v in done)
+                                           else 'not measured')
+    return dict(search_hours=sum(times.values()) if all(map(_finite, times.values())) else 'not measured',
+                **times)
 
 
 def c02_table(root):
@@ -190,16 +280,15 @@ def c02_table(root):
         paper2.validate(data, ds, 'c02', settings)
         chosen = settings.get('experiments_search')
         searches = steps.get(f'search_{chosen}', {})
-        seconds = [u.get('seconds') for u in searches.values() if u['status'] == 'ok']
-        complete = (len(seconds) == settings['n_outer_folds']
-                    and all(v is not None for v in seconds))
+        times = _search_hours(settings, ds, searches)
         for model in data['models']:
             per_fold = [r['standard_selection'][model] for r in data['per_fold']]
             out.append(dict(dataset=ds, model=model, metric=data['metric_name'],
                             single_view=[r['base'][0]['heldout_score'] for r in per_fold],
                             hybrid=[r['hybrids'][0]['heldout_score'] for r in per_fold],
+                            augmentation=[r['hybrids'][0].get('aug_condition', 'none') for r in per_fold],
                             search=chosen,
-                            search_hours=sum(seconds) / 3600 if complete else 'not measured',
+                            **times,
                             c02_hours=unit['seconds'] / 3600 if unit.get('seconds') is not None
                             else 'not measured', status='ok'))
     return out

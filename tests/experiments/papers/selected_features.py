@@ -17,7 +17,9 @@ _CHECK = ContextVar('paper_validation', default=None)
 
 
 def _selected(settings, task, step, key):
-    if not ((step == 'paper2' and key in PAPER2) or (step == 'paper3' and key in PAPER3)):
+    from experiments.papers import plan
+    if not ((step == 'paper2' and (key in PAPER2 or plan.META_UNIT_RE.fullmatch(key)))
+            or (step == 'paper3' and key in PAPER3)):
         return ()
     if 'searches' not in settings:
         # A comparison checking its own earlier result has the worker request.

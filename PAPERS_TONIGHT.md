@@ -65,10 +65,13 @@ The December run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`. Th
 | Paper 2 · C04, feature importance and neighbours · 26 regression tasks | The views for that task |
 | Paper 3 · S01, distances in each representation · 30 tasks | The representations for that task |
 | Paper 3 · MoleculeACE cliff check · one comparison | Its 30 source files |
-| Main full and reduced comparisons | All approved pruned searches for the model’s fold |
+| Full comparison for a model and fold | All approved pruned searches on that fold |
+| Reduced comparison | All approved pruned searches on all five folds of the task |
 | Experiments that use a main hybrid | All approved pruned searches for their own task. Check the settings for the experiment too. |
 | Experiments that change the training samples or labels | Run the required new search in that experiment. An original hybrid for comparison still needs the original search. |
 | Pretraining | Its own matched searches, molecule lists, model files and training checks |
+
+24 December, 17:54 · `94ddd47a` added the three Paper 2 comparisons with local checks. They still need the choices below, the corresponding ARC files, plan changes and verification. C08 can use its task’s main results without waiting for C02. C09 needs C02 and C06. C21 with the original winner needs the original five searches only. A fixed starting point needs no main search.
 
 [Check the first four experiments on ARC](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc). One command checks hERG Ki and the separate MoleculeACE calculation. It leaves the December run alone.
 

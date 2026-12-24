@@ -274,7 +274,7 @@ def _score(obj, field='heldout_score'):
 
 
 def _check_meta(data, settings, count, lower):
-    from experiments.papers.meta_learner_summary import verify_base_pair
+    from experiments.papers.meta_learner_summary import verify_augmentation, verify_base_pair
     why = meta_settings_hold(settings)
     if why:
         raise ValueError(why)
@@ -289,6 +289,7 @@ def _check_meta(data, settings, count, lower):
             or data.get('candidates_unavailable') or data.get('n_rows', 0) < cfg['min_rows']
             or data.get('n_outer_folds') != count):
         raise ValueError('Incomplete meta-learner settings or searches')
+    verify_augmentation(data, lower)
 
     # Match the search's alphabetical tie break, in the task's metric direction.
     sign = 1 if lower else -1

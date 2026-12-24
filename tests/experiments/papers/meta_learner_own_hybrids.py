@@ -6,17 +6,17 @@
         --min-rows N --output <run>/meta_learner
 
 Adelaide's design, 2026-11-05. Stacking (Wolpert 1992), with one search per
-model, so each model has its own recipe and its own feature set.
+model, so each model has its own blueprint and its own feature set.
 
 On one outer fold:
 
-1.  Search every candidate model on the fold's training rows. A candidate that
+1.  Search every candidate model on the fold's training samples. A candidate that
     is one of the dataset's two recorded models reads the ledger's own search.
     Any other candidate has a search of its own, filed under its own name, so it
     cannot overwrite the two-model search the other experiments read.
-2.  Take the top 5 by the score each search gives its best recipe, on those same
-    training rows.
-3.  Run each model's best recipe once, on all the training folds. That gives one
+2.  Take the top 5 by the score each search gives its best blueprint on those same
+    training samples.
+3.  Run each model's best blueprint once, on all the training folds. That gives one
     fixed feature set per model (Adelaide, 2026-11-05), used by every fit below.
 4.  Split the training folds into inner folds. On each, fit the model on the fixed
     features of the inner training folds and predict the inner held-out fold.
@@ -26,7 +26,7 @@ On one outer fold:
 6.  Fit every meta-learner on the predictions from step 4 and score it on the
     predictions from step 5.
 
-WHAT THIS MEANS, and the Methods section has to say so: the recipe, the fixed
+The Methods section needs to explain that the blueprint, the fixed
 features and the top-5 pick all saw the labels of the inner held-out folds whose
 predictions the meta-learner trains on. The outer held-out fold is seen by nothing
 until the final score.
@@ -42,18 +42,19 @@ Compared with, on the same outer fold (Adelaide, 2026-11-06):
                         candidate, by the search score, fitted at full width
   c11's ensembles       written by c11, joined by meta_learner_summary.py
 
-The candidate list, the inner fold count and the minimum row count are required
-arguments; the ledger fills them from RUN_SETTINGS.json.
+The ledger fills in the required list of candidates, inner fold count and
+minimum sample count from RUN_SETTINGS.json.
 
-The search space and pruning come from the unit's environment, the same as the
-ledger's search steps (KIRBY_SEARCH_SPACE, KIRBY_SEARCH_PRUNING). The ledger runs
-this in the cache of the search the experiments read.
+Read the recorded models from the main search. Each additional model runs
+its own reduced search inside this experiment. Each model compares the same
+augmentation conditions on training samples before the top five are chosen.
 
 Each model's predictions are saved after each fit, in
 <output>/<dataset>__meta_f<k>.predictions/, so a job killed at its time limit
 resumes, and adding a meta-learner later fits no downstream model again.
 """
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -343,16 +344,62 @@ def candidate_grid(model):
 
 
 def candidate_suffix(model, base_suffix=None):
-    """Its own search file and its own rows, under its own name."""
+    """Use separate saved searches for each additional model."""
     return f'{base_suffix}__meta_{model}' if base_suffix else f'meta_{model}'
 
 
+def _candidate_inputs(data, labels, tr, dataset, methods):
+    """Separate saved additional searches when the training samples or views change."""
+    from experiments.papers import main_augmentation, training_views
+    from experiments.papers.search_inputs import digest
+    reps = data['reps']
+    source = dict(train=digest(tr), labels=digest(np.asarray(labels)[tr]),
+                  groups=digest(np.asarray(data['groups'])[tr]),
+                  views=[(name, digest(x)) for name, x in reps.items()],
+                  **training_views.fold_details(reps))
+    if len(methods) > 1:
+        donors = main_augmentation.inputs(dataset, methods[1], data.get('augmentations'),
+                                           len(labels))['augmentation']
+        source['augmentation_inputs'] = {k: v for k, v in donors.items() if k != 'method'}
+    return source
+
+
+def _additional_candidate(data, labels, common, model, suffix, methods, source):
+    """Each additional model and condition has its own resumable reduced search."""
+    from experiments._shared import search_on_fold
+    from experiments.papers.additional_search import reduced
+    from kirby.find_best_hybrid import nested_cv_cache_namespace
+    args = data['reps'], labels, data.get('groups')
+    with reduced():
+        grid = candidate_grid(model)
+        request = dict(fixed_grid=grid, run_pruning=True, condition_suffix=suffix, **common)
+        if source is None:
+            return search_on_fold(*args, **request)
+        outer = nested_cv_cache_namespace(common['fold_i'], common['n_outer_folds'], SEED)
+        identity = hashlib.sha256(json.dumps([source, suffix, grid], sort_keys=True).encode()).hexdigest()
+        searches = {}
+        for method in methods:
+            result = search_on_fold(*args, **request, only_augmentation=method,
+                                    cache_namespace=f'{outer}__meta_{method}_{identity}')
+            if set(result) != {method} or getattr(result, 'failures', None):
+                raise ValueError(f'Incomplete {method} search for {model}')
+            searches[method] = result[method]
+    return searches
+
+
 def search_candidates(data, labels, tr, fold, n_outer, dataset, candidates,
-                      recorded_models, base_suffix=None, log=print, *, require_complete_search=False):
-    """{model: {'entry': best recipe or None, 'score', 'seconds', 'why_none'}}."""
+                      recorded_models, base_suffix=None, log=print, *, require_complete_search=False,
+                      source=None):
+    """Compare each available augmentation condition before ranking the models."""
     from experiments._shared import (_attach_evaluator_rep_scores, search_on_fold,
                                      top_base_reps, top_hybrids)
-    from experiments.papers.additional_search import reduced
+    from experiments.papers import selected_features
+    from experiments.papers.meta_learner_summary import best_condition
+    methods = selected_features.conditions(dataset)
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    require_complete_search = require_complete_search or papers
+    if papers and source is None:
+        source = _candidate_inputs(data, labels, tr, dataset, methods)
     out = {}
     common = dict(train_idx=np.asarray(tr), fold_i=fold, n_outer_folds=n_outer,
                   dataset_name=dataset, augmentations=data.get('augmentations'),
@@ -360,7 +407,9 @@ def search_candidates(data, labels, tr, fold, n_outer, dataset, candidates,
     if require_complete_search:
         common['require_complete_search'] = True
     recorded_search = None
-    for model in candidates:
+    # Verify the main inputs before starting any additional model searches.
+    order = sorted(candidates, key=lambda m: m not in recorded_models) if papers else candidates
+    for model in order:
         t0 = time.time()
         rec = {'entry': None, 'score': None, 'seconds': None, 'why_none': None,
                'searched': 'own', 'base_rep': None, 'base_score': None}
@@ -373,23 +422,42 @@ def search_candidates(data, labels, tr, fold, n_outer, dataset, candidates,
                         condition_suffix=base_suffix, **common)
                 srch = recorded_search
             else:
-                with reduced():
-                    srch = search_on_fold(
-                        data['reps'], labels, data.get('groups'),
-                        fixed_grid=candidate_grid(model), run_pruning=True,
-                        condition_suffix=candidate_suffix(model, base_suffix), **common)
+                srch = _additional_candidate(data, labels, common, model, candidate_suffix(model, base_suffix),
+                                             methods, source)
+            if papers and (set(srch) != set(methods) or getattr(srch, 'failures', None)):
+                raise ValueError(f'Incomplete candidate searches for {dataset} {model}')
             s = srch.get('none')
             if s is None:
                 fails = getattr(srch, 'failures', None) or []
                 rec['why_none'] = '; '.join(str(f.get('error')) for f in fails) or 'search returned nothing'
             else:
-                _attach_evaluator_rep_scores(s)
-                got = top_hybrids(s, model, n=1, require_full=False,
-                                  context=f'{dataset} fold {fold} model {model}')
-                if got['selected']:
-                    rec['entry'] = got['selected'][0]
-                    rec['score'] = float(rec['entry']['score_mean'])
-                    rec['lower_is_better'] = bool(s.lower_is_better)
+                choices, scores = {}, {}
+                for method in methods:
+                    search = srch[method]
+                    if (search is None or getattr(search, 'config_failures', None)
+                            or search.lower_is_better != s.lower_is_better):
+                        raise ValueError(f'Incomplete or inconsistent {method} search for {model}')
+                    _attach_evaluator_rep_scores(search)
+                    got = top_hybrids(search, model, n=1, require_full=False,
+                                      context=f'{dataset} fold {fold} model {model} {method}')
+                    if not got['selected']:
+                        raise ValueError(f'No {method} training score for {model}')
+                    entry = dict(got['selected'][0])
+                    if papers:
+                        bp = entry['blueprint']
+                        if (bp.augmentation_strategy != method or bp.budget != entry['budget']
+                                or getattr(bp, 'forced_augmentations', None)):
+                            raise ValueError(f'Different {method} blueprint for {model}')
+                        entry['label'] = selected_features.label(entry['label'], method)
+                        scores[method] = dict(score=float(entry['score_mean']), label=entry['label'],
+                                              budget=int(entry['budget']))
+                    choices[method] = entry
+                winner = best_condition(scores, methods, s.lower_is_better) if papers else 'none'
+                if papers:
+                    rec.update(conditions=scores, aug_condition=winner)
+                rec['entry'] = choices[winner]
+                rec['score'] = float(rec['entry']['score_mean'])
+                rec['lower_is_better'] = bool(s.lower_is_better)
                 base = top_base_reps(s, model, n=1, require_full=False,
                                      context=f'{dataset} fold {fold} model {model}')
                 if base['selected']:
@@ -401,6 +469,8 @@ def search_candidates(data, labels, tr, fold, n_outer, dataset, candidates,
             if require_complete_search or type(exc).__name__ == 'StaleResultDB':
                 raise
             rec['why_none'] = f'{type(exc).__name__}: {exc}'
+        if papers and (rec['why_none'] or rec['entry'] is None):
+            raise ValueError(f'Incomplete candidate search for {model}: {rec["why_none"]}')
         rec['seconds'] = round(time.time() - t0, 1)
         log(f'  {dataset} fold {fold} {model}: score {rec["score"]} in {rec["seconds"]} s'
             f'{" (" + rec["why_none"] + ")" if rec["why_none"] else ""}', flush=True)
@@ -457,16 +527,32 @@ def as_matrix(raw, hard, classes, seen):
 
 
 def fixed_feature_set(reps, labels, groups, tr, te, blueprint, factory, *,
-                      metric_fn, lower_is_better):
-    """Run the recipe once on the training folds. Returns the fixed features as
-    (training folds matrix, outer held-out fold matrix), same features in both."""
+                      metric_fn, lower_is_better, aug_condition='none',
+                      augmentations=None, details=None):
+    """Select the features once on training samples and apply them to held-out samples."""
     from experiments._shared import build_fold_hybrid, fold_hybrid_scoring_kwargs
+    from experiments.papers import selected_features
+    extra = {}
+    if aug_condition != 'none':
+        if not augmentations or blueprint.augmentation_strategy != aug_condition:
+            raise ValueError(f'Missing or different {aug_condition} features')
+        extra.update(augmentations_train={k: v[tr] for k, v in augmentations.items()},
+                     augmentations_val={k: v[te] for k, v in augmentations.items()})
     X_tr, X_te, _info = build_fold_hybrid(
         {k: v[tr] for k, v in reps.items()}, {k: v[te] for k, v in reps.items()},
         labels[tr], blueprint, groups=(groups[tr] if groups is not None else None),
         precomputed_alloc_scores=getattr(blueprint, 'rep_scores', None),
+        **extra,
         **fold_hybrid_scoring_kwargs(blueprint, model=factory(), metric_fn=metric_fn,
                                      lower_is_better=lower_is_better))
+    if details is not None:
+        if (blueprint.augmentation_strategy != aug_condition or X_tr.ndim != 2
+                or X_te.shape != (len(te), X_tr.shape[1]) or len(X_tr) != len(tr)):
+            raise ValueError('Different training and held-out hybrid features')
+        details.update(aug_condition=aug_condition, features_by_rep=selected_features.feature_counts(_info))
+        selected_features.add_widths(details, aug_condition, augmentations)
+        selected_features.check_counts(details, {k: int(v.shape[1]) for k, v in reps.items()},
+                                       aug_condition, int(blueprint.budget), int(X_tr.shape[1]))
     return np.asarray(X_tr), np.asarray(X_te)
 
 
@@ -499,13 +585,11 @@ def fit_predict_fixed(X_fit, y_fit, X_pred, factory, classes, *, needs_proba=Fal
 def recipe_tag(model, label):
     """A saved prediction's name, carrying the recipe it came from, so a reset unit
     whose search now picks another recipe fits again instead of reading the old one."""
-    import hashlib
     return f"{model}__{hashlib.sha1(str(label).encode()).hexdigest()[:10]}"
 
 
 def base_pair_tag(model, representation, values):
     """Bind the saved prediction to the view in sample order, including held-out rows."""
-    import hashlib
     values = np.asarray(values)
     digest = hashlib.sha256(str((values.shape, values.dtype.str)).encode())
     # The surrounding checkpoint already identifies the train and test indices.
@@ -514,20 +598,24 @@ def base_pair_tag(model, representation, values):
     return f'base_pair__{recipe_tag(model, representation)}__{digest.hexdigest()}'
 
 
-def cached_predict(path, compute, *, auroc_rows=None):
+def cached_predict(path, compute, *, auroc_rows=None, expected_shape=None):
     """A saved prediction, or compute and save it. np.savez through a temporary
     name, so a job killed mid-write leaves nothing half-read."""
+    def check(pred):
+        if expected_shape is not None and (pred.shape != expected_shape or not np.isfinite(pred).all()):
+            raise ValueError(f'Missing or invalid predictions for {path}')
+        if auroc_rows is not None:
+            _check_auroc_matrix(pred, auroc_rows)
+
     path = Path(path)
     if path.exists():
         with np.load(path) as z:
             pred = z['pred']
-            if auroc_rows is not None:
-                _check_auroc_matrix(pred, auroc_rows)
+            check(pred)
             return pred, float(z['seconds'])
     t0 = time.time()
     pred = compute()
-    if auroc_rows is not None:
-        _check_auroc_matrix(pred, auroc_rows)
+    check(pred)
     secs = time.time() - t0
     tmp = path.with_name(path.name + f'.{os.getpid()}.tmp.npz')
     np.savez(tmp, pred=pred, seconds=secs)
@@ -556,6 +644,7 @@ def run(a):
                                                  load_noise_data, molecule_mean_data)
     from experiments.orchestrate.plan import MOLECULE_MEAN_SEARCH_DATASETS
     from experiments.papers.additional_search import record_id
+    from experiments.papers import selected_features, training_views
 
     ds, fold = a.dataset, a.fold
     n_outer = int(a.n_folds or DEFAULT_N_FOLDS)
@@ -611,6 +700,7 @@ def run(a):
 
     folds = nested_cv_outer_folds(reps, labels, groups, n_outer, SEED, task_type)
     tr, te = (np.asarray(x) for x in folds[fold])
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
     print(f'{ds} fold {fold}: {len(tr)} training rows, {len(te)} held out, metric '
           f'{metric_name}, candidates {a.candidates}', flush=True)
 
@@ -630,8 +720,19 @@ def run(a):
                                     candidates_unavailable=unavailable,
                                     reason=f'Cannot search all candidates: {unavailable}'))
         return
+    source = None
+    if papers:
+        reps = training_views.for_fold(training_views.prepare(data, reps), tr)
+        data = dict(data, reps=reps)
+        source = _candidate_inputs(data, labels, tr, ds, selected_features.conditions(ds))
+        base.update(**training_views.fold_details(reps),
+                    input_fingerprint=input_fingerprint(data, {'n_splits': n_outer}))
+        if 'augmentation_inputs' in source:
+            base['augmentation_inputs'] = source['augmentation_inputs']
     searches = search_candidates(data, labels, tr, fold, n_outer, ds, list(factories),
-                                 recorded, base_suffix=suffix, require_complete_search=auroc)
+                                 recorded, base_suffix=suffix, require_complete_search=papers, source=source)
+    if papers and any(r.get('lower_is_better') != lower for r in searches.values()):
+        raise ValueError(f'Inconsistent candidate metric direction for {ds} fold {fold}')
     missing = {m: r.get('why_none') for m, r in searches.items()
                if r['entry'] is None or not np.isfinite(r['score'])
                or r.get('base_rep') is None or not np.isfinite(r['base_score'])}
@@ -644,6 +745,7 @@ def run(a):
         m: {k: r.get(k) for k in ('score', 'seconds', 'why_none', 'searched',
                                   'base_rep', 'base_score')}
         | {'recipe': (r['entry'] or {}).get('label')}
+        | ({k: r[k] for k in ('conditions', 'aug_condition')} if papers else {})
         for m, r in searches.items()}
     base.update(metric=metric_name, lower_is_better=bool(lower), n_rows=len(labels),
                 n_train=len(tr), n_heldout=len(te), candidates_unavailable=unavailable,
@@ -662,8 +764,10 @@ def run(a):
     inner = [(np.asarray(i), np.asarray(j)) for i, j in
              cv_split(inner_groups, a.inner_folds, sample_X, labels[tr], mode='full',
                       task_type=task_type)]
-    import hashlib
-    stable = {k: v for k, v in base.items() if k != 'candidate_searches'}
+    # Neither timings nor the list of downstream meta-learners changes a
+    # candidate's predictions. The feature values and blueprint are bound below.
+    stable = {k: v for k, v in base.items()
+              if k != 'candidate_searches' and (not papers or k != 'learners_requested')}
     identity = hashlib.sha256(json.dumps(stable, sort_keys=True, default=float).encode())
     for values in (labels, tr, te, *(part for split in inner for part in split)):
         identity.update(np.asarray(values).tobytes())
@@ -671,9 +775,10 @@ def run(a):
     ck.mkdir(parents=True, exist_ok=True)
 
     def predict(path, x, y, test, factory):
+        shape = (len(test),) if classes is None else (len(test), len(classes))
         return cached_predict(
             path, lambda: fit_predict_fixed(x, y, test, factory, classes, needs_proba=needs_proba),
-            auroc_rows=len(test) if auroc else None)
+            auroc_rows=len(test) if auroc else None, expected_shape=shape if papers else None)
 
     train_pred, test_pred, per_model = {}, {}, {}
     for m in chosen:
@@ -683,10 +788,16 @@ def run(a):
         shape = (len(tr),) if classes is None else (len(tr), len(classes))
         oof = np.full(shape, np.nan)
         t_build = time.time()
+        details = {'label': entry['label']} if papers else {}
         X_fixed_tr, X_fixed_te = fixed_feature_set(
-            reps, labels, groups, tr, te, bp, fac, metric_fn=metric_fn, lower_is_better=lower)
-        features = hashlib.sha256(np.ascontiguousarray(X_fixed_tr).view(np.uint8))
-        features.update(np.ascontiguousarray(X_fixed_te).view(np.uint8))
+            reps, labels, groups, tr, te, bp, fac, metric_fn=metric_fn, lower_is_better=lower,
+            aug_condition=searches[m].get('aug_condition', 'none'),
+            augmentations=data.get('augmentations'), details=details if papers else None)
+        features = hashlib.sha256()
+        for matrix in (X_fixed_tr, X_fixed_te):
+            if papers:
+                features.update(str((matrix.shape, matrix.dtype.str)).encode())
+            features.update(np.ascontiguousarray(matrix).view(np.uint8))
         tag += '__' + features.hexdigest()
         build_s = time.time() - t_build
         y_tr = labels[tr]
@@ -701,6 +812,7 @@ def run(a):
         pred, s = predict(ck / f'{tag}__heldout.npz', X_fixed_tr, y_tr, X_fixed_te, fac)
         train_pred[m], test_pred[m] = oof, pred
         per_model[m] = {
+            **details,
             'heldout_score': float(metric_fn(labels[te], to_metric_space(pred, classes, needs_proba))),
             'train_rows_score_from_search': searches[m]['score'],
             'n_features': int(X_fixed_tr.shape[1]),
@@ -739,15 +851,19 @@ def run(a):
         'plain_average_of_5': meta.get('equal_weights'),
         'best_model_base_pair': pair,
     }
-    write_result(out_file, dict(
+    result = dict(
         base, result_status='ok', models=per_model, meta_learners=meta, comparison=comparison,
-        input_fingerprint=input_fingerprint(data, {'n_splits': n_outer}),
+        input_fingerprint=base['input_fingerprint'] if papers else input_fingerprint(data, {'n_splits': n_outer}),
         cache_namespace=nested_cv_cache_namespace(fold, n_outer, SEED),
-        leak_note=('The recipe, the fixed features and the top-5 pick saw the labels of '
+        leak_note=('The blueprint, the fixed features and the top-5 pick saw the labels of '
                    'the inner held-out folds the meta-learner trains on. The outer '
                    'held-out fold was seen only for the final score.'),
         seconds=round(time.time() - t_start, 1),
-        timestamp=time.strftime('%Y-%m-%dT%H:%M:%S')))
+        timestamp=time.strftime('%Y-%m-%dT%H:%M:%S'))
+    if papers:
+        from experiments.papers.meta_learner_summary import verify_augmentation
+        verify_augmentation(result, lower)
+    write_result(out_file, result)
     print(f'{ds} fold {fold}: wrote {out_file} in {time.time() - t_start:.0f} s', flush=True)
 
 
