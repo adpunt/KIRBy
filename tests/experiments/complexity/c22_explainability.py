@@ -424,7 +424,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     from experiments._checkpoint import (
         Checkpoint, experiment_sidecar, run_identity)
 
-    reps = data['reps']
+    from experiments.papers import paper2_views
+    inputs = reps = paper2_views.prepare(data)
     labels = np.asarray(data['labels'])
     groups = data.get('groups')
     task_type = data['task_type']
@@ -465,7 +466,6 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     if papers:
         from experiments.papers.search_inputs import expected_grid
         grid, _ = expected_grid(dataset_name, 'full')
-        widths = {r: int(X.shape[1]) for r, X in reps.items()}
         if (models_without_factory or models != [m for m in grid['models'] if m != 'knn']
                 or not general_names or extra or general_names != list(DATASET_REPS[dataset_name]['general'])
                 or n_outer != n_requested):
@@ -482,12 +482,15 @@ def run(data, config, output_dir, dataset_name, **kwargs):
 
     per_fold = []
     for k, (tr, va) in enumerate(folds):
+        reps = paper2_views.fit(inputs, tr)
         rec = None
         if papers:
+            widths = {r: int(X.shape[1]) for r, X in reps.items()}
             checks = (k, grid, widths, metric_name, bool(lower_is_better), len(tr), len(va))
             if ck.done(fold=k):
                 try:
                     saved = ck.get(fold=k)
+                    paper2_views.check_saved(saved, reps)
                     permutation_results.validate_fold(saved, *checks)
                     rec = saved
                 except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError) as exc:
@@ -507,6 +510,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                 metric_name=metric_name, metric_fn=metric_fn,
                 lower_is_better=lower_is_better))
             if papers:
+                rec.update(paper2_views.details(reps))
                 permutation_results.validate_fold(rec, *checks)
             # A fold whose search failed for a model is in the result file but
             # not stored, so the next attempt searches it again.

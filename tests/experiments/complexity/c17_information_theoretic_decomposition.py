@@ -576,7 +576,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     from experiments.decided_grid import decided_models, decided_search
     from experiments.complexity.complexity_helpers import DATASET_REPS
 
-    reps = data['reps']
+    from experiments.papers import paper2_views
+    inputs = reps = paper2_views.prepare(data)
     labels = np.asarray(data['labels'])
     groups = data['groups']
     augmentations = data.get('augmentations')
@@ -608,8 +609,10 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     # Concatenate all reps. Kept in the dtype the loader gives (float32,
     # handoff 2.3 item 18); nothing here converts to float64.
     rep_order = list(reps.keys())
-    X_concat = np.hstack([reps[r] for r in rep_order])
-    total_dim = X_concat.shape[1]
+    fold_views = [paper2_views.fit(inputs, tr) for tr, _ in folds]
+    varies = any(current is not inputs for current in fold_views)
+    X_concat = None if varies else np.hstack([reps[r] for r in rep_order])
+    total_dim = sum(x.shape[1] for x in inputs.values())
 
     # 2026-10-05 (handoff 2.4 steps 2-3, rule R1 and R3): the downstream
     # models are the dataset's two decided models, and the budgets are its
@@ -746,7 +749,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     # its validation rows. Nothing is scaled over every row any more: the mean
     # and spread of the validation rows would otherwise reach the training
     # side through the scaler. 2026-10-05: FeatureScaler, 0/1 features unscaled.
-    fold_scalers = [FeatureScaler().fit(X_concat[tr]) for tr, _va in folds]
+    fold_scalers = []
 
     # COST-2: greedy mRMR is prefix-monotone — the budget-k selection is the
     # first k features of the full greedy ranking (the per-step argmax depends
@@ -760,7 +763,6 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     # once over every row, it picked the features by how well they track labels
     # the validation rows then carry, which is the same defect the fold split
     # exists to prevent. That costs one greedy pass per fold instead of one.
-    _mf = mrmr_prefilter if total_dim > mrmr_prefilter else None
     # COST-1 (signed off 2026-06-05): cap the rows used for the MI/mRMR
     # ranking at MRMR_MAX_ROWS. The KSG mutual-information estimator
     # converges well before ~2000 samples, so ranking on a fixed seeded
@@ -778,21 +780,30 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             data, config, output_dir, dataset_name, folds=folds, factories=factories,
             grid=grid, metric=metric_name, lower=lower_is_better, budgets=budgets,
             widths=widths, limits=(MRMR_MAX_BUDGET, mrmr_prefilter, MRMR_MAX_ROWS),
-            version=RESULT_IDENTITY, seed=SEED)
+            version=RESULT_IDENTITY, seed=SEED,
+            fold_views=fold_views if varies else None)
     fold_mrmr_ranking = []
     _t_mrmr0 = time.time()
     for _fi, (_tr, _va) in enumerate(folds):
+        current = fold_views[_fi]
+        training = (np.hstack([current[r][_tr] for r in rep_order]) if varies
+                    else X_concat[_tr])
+        width = training.shape[1]
+        if papers and budgets != [b for b in _asked if b < width]:
+            raise ValueError(f'C17 available feature budgets differ on fold {_fi}')
+        _mf = mrmr_prefilter if width > mrmr_prefilter else None
+        fold_scalers.append(FeatureScaler().fit(training))
         _t_fold0 = time.time()
         _rank = [] if papers else None
         if checkpoint is not None:
             saved = checkpoint.read(kind='ranking', fold=_fi)
             if saved is not None:
-                coverage.validate_ranking(saved, total_dim, max(_mrmr_cells, default=0))
+                coverage.validate_ranking(saved, width, max(_mrmr_cells, default=0))
                 fold_mrmr_ranking.append(saved)
                 print(f'  c17 fold {_fi} resumed mRMR ranking', flush=True)
                 continue
         if budgets and (not papers or _mrmr_cells):
-            _Xtr_s = fold_scalers[_fi].transform(X_concat[_tr])
+            _Xtr_s = fold_scalers[_fi].transform(training)
             _ytr = labels[_tr]
             if _Xtr_s.shape[0] > MRMR_MAX_ROWS:
                 _ridx = np.random.RandomState(42).choice(
@@ -834,7 +845,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                     raise
                 print(f"  mRMR ranking failed on fold {_fi}: {_e}")
         if papers:
-            coverage.validate_ranking(_rank, total_dim, max(_mrmr_cells, default=0))
+            coverage.validate_ranking(_rank, width, max(_mrmr_cells, default=0))
             checkpoint.save(_rank, kind='ranking', fold=_fi)
         print(f"    [timing] mRMR ranking fold {_fi}: "
               f"{time.time() - _t_fold0:.1f}s")
@@ -853,7 +864,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         sc = fold_scalers[fi]
         Xtr_s = sc.transform(X_concat[train_idx])
         Xva_s = sc.transform(X_concat[val_idx])
-        n_comp = min(budget, total_dim, len(train_idx) - 1)
+        n_comp = min(budget, X_concat.shape[1], len(train_idx) - 1)
         pca = PCA(n_components=n_comp, random_state=42).fit(Xtr_s)
         return pca.transform(Xtr_s), pca.transform(Xva_s)
 
@@ -887,7 +898,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     def _sel_random(fi, train_idx, val_idx, budget):
         sc = fold_scalers[fi]
         rng = np.random.RandomState(42)
-        idxs = rng.choice(total_dim, min(budget, total_dim), replace=False)
+        idxs = rng.choice(X_concat.shape[1], min(budget, X_concat.shape[1]), replace=False)
         return (sc.transform(X_concat[train_idx])[:, idxs],
                 sc.transform(X_concat[val_idx])[:, idxs])
 
@@ -900,6 +911,9 @@ def run(data, config, output_dir, dataset_name, **kwargs):
              for b in budgets}
 
     for k, (tr, va) in enumerate(folds):
+        reps = fold_views[k]
+        if varies:
+            X_concat = np.hstack([reps[r] for r in rep_order])
         _t_fold0 = time.time()
         fold_importance = {}
         y_tr, y_va = labels[tr], labels[va]
@@ -916,6 +930,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             'search_failures': [],
         }
         if papers:
+            fold_rec.update(paper2_views.details(reps))
             fold_rec['mrmr_ranking'] = fold_mrmr_ranking[k]
             fold_rec['mrmr_n_samples'] = min(len(tr), MRMR_MAX_ROWS) if _mrmr_cells else 0
         print(f"\n  Fold {k} of {n_outer}: {len(tr)} training rows, "

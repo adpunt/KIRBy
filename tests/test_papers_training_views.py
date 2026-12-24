@@ -85,3 +85,69 @@ def test_first_view_can_be_deferred_before_the_outer_split():
     assert len(folds) == 5
     with pytest.raises(ValueError, match='training indices'):
         np.asarray(x)
+
+
+def test_paper2_resume_checks_sources_and_both_excluded_folds(monkeypatch):
+    from itertools import combinations
+    from experiments.papers import paper2_views
+
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', 'synthetic')
+    table = ReactionComponentTable(_reactions())
+    x = training_views.TrainingView('onehot_components', table, table.components, (6, 4))
+    views = {'onehot_components': x}
+    data = dict(reps=views, labels=np.arange(6.), groups=np.arange(6), task_type='regression')
+    folds = nested_cv_outer_folds(views, data['labels'], data['groups'], 3, 42, 'regression')
+    rows = [dict(fold=i, **paper2_views.details(paper2_views.fit(views, tr)))
+            for i, (tr, _) in enumerate(folds)]
+    records = {}
+    for a, b in combinations(range(3), 2):
+        tr = np.intersect1d(folds[a][0], folds[b][0])
+        records[f'{a}->{b}'] = records[f'{b}->{a}'] = paper2_views.details(paper2_views.fit(views, tr))
+    result = dict(per_fold=rows, by_model={'dnn': dict(cell_recipe_provenance=records)})
+    paper2_views.check_loaded(result, 'c24', data, 3)
+    records['1->0'] = dict(records['1->0'], training_view_sources={})
+    with pytest.raises(ValueError, match='Different features'):
+        paper2_views.check_loaded(result, 'c24', data, 3)
+    # Identical widths and outer matrices do not guarantee identical inner inputs.
+    rows[1]['training_view_sources'] = {'onehot_components': '0' * 64}
+    with pytest.raises(ValueError, match='fold 1'):
+        paper2_views.check_loaded(result, 'c22', data, 3)
+
+
+def test_c16_compares_at_the_same_budget_only_where_it_selects_a_subset():
+    from experiments._shared import FULL_BUDGETS
+    from experiments.papers import paper2, paper2_views
+
+    budgets = sorted(FULL_BUDGETS)
+    limit = budgets[-1]
+    table = ReactionComponentTable(_reactions())
+    name = 'onehot_components'
+    x = training_views.TrainingView(name, table, table.components, (6, 4))
+    widths = {'a': limit - 3, name: 4}
+    scores = {'1': {'val': 0.5}}
+    data = dict(searched_budgets=budgets, budgets=budgets, width_per_rep=widths,
+                total_dim=limit + 1, per_fold=[], families_run={'RF': 'rf'}, paper2_sweeps={})
+    for k, train in enumerate(([1, 2, 3, 4, 5], [0, 2, 3, 4, 5])):
+        available = limit + k
+        selection = {str(b): {'rf': dict(base=['a'], hybrids=[dict(budget=b)])} for b in budgets}
+        row = dict(fold=k, selection=selection, base_cells={'RF': {'base1': dict(rep='a', settings=scores)}},
+                   excluded_budgets=paper2_views.c16_exclusions(budgets, available),
+                   cells={'RF': {str(b): scores for b in budgets if b < available}},
+                   **training_views.fold_details({name: x.fit_split(train)}))
+        data['per_fold'].append(row)
+    paper2._check_c16(data, ['rf'], {})
+    assert str(limit) in data['per_fold'][0]['excluded_budgets']
+    data['per_fold'][1]['cells']['RF'].pop(str(limit))
+    with pytest.raises(ValueError, match='Incomplete c16 sweep'):
+        paper2._check_c16(data, ['rf'], {})
+
+
+def test_nested_evaluator_fits_both_outer_and_inner_feature_lists():
+    table = ReactionComponentTable(_reactions())
+    x = training_views.TrainingView('onehot_components', table, table.components, (6, 4))
+    train = np.array([1, 2, 3, 4, 5])
+    training, test = _training_split(x, train, [0])
+    assert training.shape == (5, 3) and test.shape == (1, 3)
+    nested, validation = _training_split(training, [0, 2, 4], [1, 3])
+    assert nested.shape == (3, 2)
+    np.testing.assert_array_equal(validation, [[0, 1], [0, 1]])

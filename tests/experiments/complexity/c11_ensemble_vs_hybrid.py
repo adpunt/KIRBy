@@ -490,7 +490,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     from kirby.find_best_hybrid import BUILTIN_METRICS
     metric_needs_proba = (metric_fn is BUILTIN_METRICS.get('auc', (None,))[0])
 
-    reps = data['reps']
+    from experiments.papers import paper2_views
+    inputs = reps = paper2_views.prepare(data)
     labels = data['labels']
     groups = data['groups']
 
@@ -556,7 +557,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         return checked_auc(score) if auroc else score
 
     n_out = len(folds)
-    sample_X = next(iter(reps.values()))
+    fold_views = [paper2_views.fit(inputs, tr) for tr, _ in folds]
 
     print(f"\n  {n_reps} representations, {total_dim} features in the hybrid "
           f"pool, decided models {list(models)}, {n_out} outer fold(s)")
@@ -570,7 +571,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     # ensemble_s1_auto, ensemble_s2_auto and the head-to-head's ensemble side
     # were NaN.
     inner_folds = []
-    for tr_idx, _ in folds:
+    for f, (tr_idx, _) in enumerate(folds):
+        sample_X = next(iter(fold_views[f].values()))
         try:
             inner = list(cv_split(groups[tr_idx], INNER_FOLDS, sample_X[tr_idx],
                                   labels[tr_idx], mode='full',
@@ -621,6 +623,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     fold_search_errors = []
     search_fits_per_fold = []
     for f, (tr_idx, _va) in enumerate(folds):
+        reps = fold_views[f]
         common = dict(train_idx=tr_idx, fold_i=f, n_outer_folds=n_out,
                       dataset_name=dataset_name, augmentations=augmentations,
                       task_type=task_type, metric=metric_name, seed=SEED)
@@ -689,6 +692,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     def _fold_slices(f):
         if f not in _slices:
             tr, va = folds[f]
+            reps = fold_views[f]
             augs = augmentations or {}
             _slices[f] = (
                 {k: v[tr] for k, v in reps.items()},
@@ -780,6 +784,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     results = []
     cost_rows = []
     per_fold = [{'fold': int(f), 'n_train': int(len(tr)), 'n_val': int(len(va)),
+                 **paper2_views.details(fold_views[f]),
                  'cache_namespace': nested_cv_cache_namespace(f, n_out, SEED),
                  'selection_scope': 'fold_train_rows',
                  'metric': metric_name,
@@ -822,7 +827,6 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         single_results = {}
 
         for rep_name in single_reps:
-            X = reps[rep_name]
             o_scores, o_agg, o_hard = [], [], []
             i_agg_f, i_hard_f, i_score_f = [], [], []
             ft = pt = 0.0
@@ -831,6 +835,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             for f, (tr_idx, va_idx) in enumerate(folds):
                 # ---- OUTER: fit on TRAIN, predict HELD-OUT --------------
                 try:
+                    X = fold_views[f][rep_name]
                     X_tr, X_va = _prep(X, tr_idx, va_idx)
                     model, agg, hard, a, b = _fit_predict(
                         model_factory, X_tr, labels[tr_idx], X_va, task_type,
@@ -857,7 +862,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                 for itr, iva in inner_folds[f]:
                     a_idx, b_idx = tr_idx[itr], tr_idx[iva]
                     try:
-                        Xi_tr, Xi_va = _prep(X, a_idx, b_idx)
+                        inner_view = paper2_views.fit({rep_name: inputs[rep_name]}, a_idx)
+                        Xi_tr, Xi_va = _prep(inner_view[rep_name], a_idx, b_idx)
                         _m, agg_i, hard_i, _, _ = _fit_predict(
                             model_factory, Xi_tr, labels[a_idx], Xi_va, task_type,
                             **prediction_options)
@@ -993,7 +999,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             # row copies the one below. The number of components actually
             # used is stored per scored fold, beside the budget.
             n_comp_folds = []
-            for tr_idx, va_idx in folds:
+            for f, (tr_idx, va_idx) in enumerate(folds):
+                reps = fold_views[f]
                 y_tr = labels[tr_idx]
                 X_tr_c = np.hstack([reps[r][tr_idx] for r in single_reps])
                 X_va_c = np.hstack([reps[r][va_idx] for r in single_reps])

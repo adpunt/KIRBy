@@ -13343,8 +13343,9 @@ def nested_cv_evaluate(
                 for _why in _lost:
                     print(f"    not built — {_why}")
 
-        train_reps = {k: v[tr] for k, v in fold_reps.items()}
-        test_reps = {k: v[te] for k, v in fold_reps.items()}
+        train_reps, test_reps = {}, {}
+        for name, view in fold_reps.items():
+            train_reps[name], test_reps[name] = _training_split(view, tr, te)
         # A per-series or per-time-step view is scaled and filled on this OUTER
         # fold's training samples, before the inner search splits it again and
         # before the blueprint's features are gathered. The inner search then

@@ -762,7 +762,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     from experiments._checkpoint import (
         Checkpoint, experiment_sidecar, run_identity)
 
-    reps = data['reps']
+    from experiments.papers import paper2_views
+    inputs = reps = paper2_views.prepare(data)
     labels = np.asarray(data['labels'])
     groups = data['groups']
     task_type = data['task_type']
@@ -805,7 +806,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         kept = [b for b in budgets if b in set(asked)]
         if kept:
             budgets = kept
-    widths = {r: int(np.asarray(X).shape[1]) for r, X in reps.items()}
+    widths = {r: int(X.shape[1]) for r, X in reps.items()}
     total_dim = sum(widths[r] for r in general_names)
     budgets, too_wide = diversity_results.budgets_at_width(budgets, total_dim)
     papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
@@ -834,12 +835,18 @@ def run(data, config, output_dir, dataset_name, **kwargs):
 
     per_fold = []
     for k, (tr, va) in enumerate(folds):
+        reps = paper2_views.fit(inputs, tr)
+        widths = {r: int(X.shape[1]) for r, X in reps.items()}
+        if papers and diversity_results.budgets_at_width(
+                FULL_BUDGETS, sum(widths[r] for r in general_names)) != (budgets, too_wide):
+            raise ValueError(f'C18 available feature budgets differ on fold {k}')
         checks = (k, models, budgets, general_names, widths, metric_name, bool(lower_is_better))
         rec = None
         if ck.done(fold=k):
             if papers:
                 try:
                     saved = ck.get(fold=k)
+                    paper2_views.check_saved(saved, reps)
                     diversity_results.validate_fold(saved, *checks)
                     if saved['n_train'] != len(tr) or saved['n_val'] != len(va):
                         raise ValueError('different training or held-out sample count')
@@ -862,6 +869,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                 task_type=task_type, decided_imp_methods=decided_imp_methods,
                 augmentations=data.get('augmentations') if papers else None)
             if papers:
+                rec.update(paper2_views.details(reps))
                 diversity_results.validate_fold(rec, *checks)
             # A fold whose search failed for a model is in the result file but
             # not stored, so the next attempt searches it again.

@@ -409,6 +409,7 @@ def _check_c11(data, models, count):
 
 def _check_c16(data, models, settings):
     from experiments._shared import FULL_BUDGETS
+    from experiments.papers import paper2_views
     budgets = sorted(set(data.get('searched_budgets') or []))
     if not budgets or budgets != data.get('budgets') or budgets != sorted(FULL_BUDGETS):
         raise ValueError('Expected the searched budgets for c16')
@@ -416,12 +417,26 @@ def _check_c16(data, models, settings):
     if set(families.values()) != set(models) or 'paper2_sweeps' not in data:
         raise ValueError('Incomplete c16 families')
     sweeps = (settings.get('paper2') or {}).get('c16_sweeps') or {}
+    widths = data.get('width_per_rep')
+    if widths is not None and (not isinstance(widths, dict) or not widths
+                               or any(type(w) is not int or w <= 0 for w in widths.values())
+                               or sum(widths.values()) != data['total_dim']):
+        raise ValueError('Different c16 view widths')
     for family, model in families.items():
         variants = sweeps.get(model)
         if model not in ('rf', 'svm'):
             if not variants or variants != data['paper2_sweeps'].get(model):
                 raise ValueError(f'Wrong c16 sweep for {model}')
         for fold in data['per_fold']:
+            available = data['total_dim']
+            if widths is not None:
+                available = sum(paper2_views.widths(fold, widths).values())
+            elif fold.get('training_views'):
+                raise ValueError('Missing c16 widths for training features')
+            excluded = paper2_views.c16_exclusions(budgets, available)
+            if (fold.get('excluded_budgets', {}) != excluded
+                    or any(cells.get(b) for b in excluded for cells in fold.get('cells', {}).values())):
+                raise ValueError('Different c16 all-features exclusion')
             bases = (fold.get('base_cells') or {}).get(family) or {}
             if fold.get('errors') or not bases:
                 raise ValueError(f'Missing c16 single views for {model}')
@@ -440,7 +455,7 @@ def _check_c16(data, models, settings):
                 check_sweep(base.get('settings') or {})
             for budget in budgets:
                 # The experiment leaves the all-features comparison empty.
-                if budget >= data['total_dim']:
+                if budget >= available:
                     continue
                 sel = ((fold.get('selection') or {}).get(str(budget)) or {}).get(model) or {}
                 if not sel.get('hybrids') or not sel.get('base') or sel.get('recipe_budget_relaxed'):
@@ -597,6 +612,8 @@ def _validate(data, ds, key, settings, *, complexity_dir=None):
         evidence = data if key in SCRIPTS else data.get('input_fingerprint')
         additional_search.require_importance(
             evidence, ds, features=additional_search.uses_importance('paper2', key))
+        from experiments.papers import paper2_views
+        paper2_views.validate(data, ds, key, count, complexity_dir)
     if key in SCRIPTS and (data.get('prediction_task') != ds or data.get('result_status') != 'ok'):
         raise ValueError(f'Expected a complete {key} comparison for {ds}')
     if key == CGR:

@@ -4,7 +4,7 @@ from collections import Counter
 
 import numpy as np
 
-from experiments.papers import selected_features
+from experiments.papers import paper2_views, selected_features, training_views
 
 
 def _require(ok, where):
@@ -45,7 +45,7 @@ def _features(row, widths, donors, bp, built, where):
 
 
 def _diagonal(table, records, model, grid, widths, donors):
-    from experiments.complexity.c24_blueprint_transfer import nogueira_stability
+    from experiments.complexity import c24_blueprint_transfer as c24
 
     stability = table['stability']
     folds = list(range(len(records)))
@@ -53,12 +53,18 @@ def _diagonal(table, records, model, grid, widths, donors):
     _require(stability['folds'] == folds and stability['n_feature_sets'] == len(folds)
              and set(stability['feature_sets_per_fold']) == set(table['fold_blueprints']) == keys,
              f'{model} fold selections')
-    available = {**widths, **{selected_features.PREFIX + k: v for k, v in donors.items()}}
     selections = []
     for i, fold in enumerate(records):
         where = f'{model} fold {i}'
+        current = paper2_views.widths(fold, widths)
+        available = {**current, **{selected_features.PREFIX + k: v for k, v in donors.items()}}
+        for name in ('graph_kernel', 'onehot_components'):
+            if name in widths:
+                vocabulary = fold['training_feature_names'][name]
+                _require(len(vocabulary) == current[name] and training_views._hash(vocabulary)
+                         == fold['training_views'][name]['features_sha256'], f'{where} {name} names')
         row = fold['models'][model]
-        _recipe(row, grid, model, widths, donors, where)
+        _recipe(row, grid, model, current, donors, where)
         _require(table['fold_blueprints'][str(i)] == dict(row['hybrid'], width_built=row['width_built'])
                  and table['transfer_matrix'][f'{i},{i}'] == row['heldout_score']
                  and table['training_molecules_per_cell'][f'{i},{i}'] == row['n_train_molecules']
@@ -71,12 +77,17 @@ def _diagonal(table, records, model, grid, widths, donors):
                  f'{where} feature indices')
         selections.append(selected)
     sizes = list(map(len, selections))
-    # Selecting the entire pool on every fold makes the denominator zero.
-    expected = nogueira_stability(selections, sum(available.values()))
-    phi = stability['nogueira_phi']
     _require(stability['n_features_selected_per_fold'] == sizes
-             and stability['mean_features_selected'] == float(np.mean(sizes))
-             and type(phi) in (float, int)
+             and stability['mean_features_selected'] == float(np.mean(sizes)), f'{model} selection sizes')
+    denominator = c24.stability_width(records, widths, donors)
+    phi = stability['nogueira_phi']
+    if denominator is None:
+        _require(phi is None and stability.get('undefined_reason') == c24.DIFFERENT_FEATURES,
+                 f'{model} different training features')
+        return
+    # Selecting the entire pool on every fold makes the denominator zero.
+    expected = c24.nogueira_stability(selections, denominator)
+    _require(type(phi) in (float, int) and 'undefined_reason' not in stability
              and (phi == expected or math.isnan(phi) and math.isnan(expected)), f'{model} stability')
 
 
@@ -88,7 +99,10 @@ def _pair(table, records, model, grid, widths, donors, prefix, c24, source, targ
     fit = records[target]['n_train']
     outside = fit - records[source]['n_val']
     a, b = sorted((source, target))
-    _recipe(pair, grid, model, widths, donors, where)
+    training_views.check(pair, widths, where)
+    _require(pair.get('training_view_sources') == records[source].get('training_view_sources')
+             == records[target].get('training_view_sources'), f'{where} training inputs')
+    _recipe(pair, grid, model, paper2_views.widths(pair, widths), donors, where)
     _require(outside > 0 and pair['folds_excluded_from_selection'] == [a, b]
              and pair['selection_scope'] == 'fold_train_rows'
              and pair['cache_namespace'] == f'{prefix}c24_ocv{len(records)}drop{a}_{b}s{c24.SEED}'
@@ -98,6 +112,8 @@ def _pair(table, records, model, grid, widths, donors, prefix, c24, source, targ
     if source < target:
         # Both directions score the same fit on different held-out rows.
         reverse = table['cell_recipe_provenance'][f'{target}->{source}']
+        _require(all(pair.get(k) == reverse.get(k) for k in ('training_views', 'training_view_widths')),
+                 f'{where} shared pair features')
         _require(all(pair[k] == reverse[k] for k in ('hybrid', 'training_rows_score', 'features_by_rep',
                                                      'width_built')), f'{where} shared pair recipe')
     cells = table['cells_by_kind'][key]
@@ -108,7 +124,8 @@ def _pair(table, records, model, grid, widths, donors, prefix, c24, source, targ
         recipe = own if saw_target else pair
         bp = recipe['hybrid']
         if kind.endswith('_repicked') and bp['aug_condition'] != 'none':
-            _features(cell, widths, donors, bp, cell['width'], f'{where} {kind}')
+            _features(cell, paper2_views.widths(records[target], widths), donors, bp,
+                      cell['width'], f'{where} {kind}')
         _require('error' not in cell and _score(cell['score']) and _positive(cell['width'])
                  and (bp['aug_condition'] == 'uncapped' or cell['width'] <= bp['budget'])
                  and cell['selection_saw_target'] is saw_target

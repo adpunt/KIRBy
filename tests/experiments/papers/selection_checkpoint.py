@@ -20,7 +20,8 @@ def _checksum(value):
 
 class SelectionCheckpoint:
     def __init__(self, data, config, directory, task, *, folds, factories, grid, metric, lower,
-                 budgets, widths, limits, version, seed):
+                 budgets, widths, limits, version, seed, fold_views=None):
+        from experiments.papers import paper2_views, training_views
         from kirby import _ranking
         from kirby.find_best_hybrid import _model_fingerprint
 
@@ -39,8 +40,11 @@ class SelectionCheckpoint:
             groups=digest(data['groups']) if data['groups'] is not None else None,
             folds=[(digest(tr), digest(va)) for tr, va in folds],
             models=models,
-            views=[(key, digest(view)) for key, view in data['reps'].items()],
+            views=[(key, digest(view)) for key, view in data['reps'].items()
+                   if not fold_views or key not in training_views.RULES],
             augmentations=[(key, digest(view)) for key, view in (data.get('augmentations') or {}).items()])
+        if fold_views:
+            identity['training_views'] = [paper2_views.details(views) for views in fold_views]
         self.source = _checksum(identity)
         self.file = Checkpoint(experiment_sidecar(directory, name, task), identity)
 
@@ -95,6 +99,9 @@ class SelectionCheckpoint:
         if saved is None:
             return False
         try:
+            if any(saved.get(key) != fold.get(key)
+                   for key in ('training_views', 'training_view_widths', 'training_view_sources')):
+                return False
             if any(saved[key] != fold[key] for key in (
                     'n_train', 'n_val', 'cache_namespace', 'mrmr_ranking', 'mrmr_n_samples')):
                 return False

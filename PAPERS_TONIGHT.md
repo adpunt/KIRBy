@@ -87,6 +87,8 @@ The December run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`. Th
 
 ### Paper 2
 
+Local checks now cover training the features separately on each split in 12 more experiments. This affects the graph kernel for molecules, the ESM-2 entropy features for antibodies and the one-hot reaction features. Verify one task of each kind against the first completed searches on ARC. For hERG IC50, check the experiments that use individual measurements separately from the main search, which uses molecule means.
+
 The December plan lacks these six comparisons from the outline. The two marked tentative need Adelaide’s decision before they become scheduled work.
 
 | Comparison | Next step |

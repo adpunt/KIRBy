@@ -568,7 +568,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     print("EXPERIMENT C16: FEATURE SELECTION AS REGULARIZATION")
     print("=" * 70)
 
-    reps = data['reps']
+    from experiments.papers import paper2_views
+    inputs = reps = paper2_views.prepare(data)
     labels = np.asarray(data['labels'])
     groups = (np.asarray(data['groups']) if data.get('groups') is not None
               else None)
@@ -675,19 +676,29 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                                   task_type)
     per_fold = []
     for k, (train_idx, val_idx) in enumerate(folds):
+        reps = paper2_views.fit(inputs, train_idx)
         if ck.done(fold=int(k)):
-            per_fold.append(ck.get(fold=int(k)))
-            print(f"  fold {k}: finished in an earlier attempt, read back")
-            continue
+            saved = ck.get(fold=int(k))
+            try:
+                paper2_views.check_saved(saved, reps)
+                if paper2 and _fold_failed(saved):
+                    raise ValueError('incomplete saved fits')
+            except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+                print(f'  c16 fold {k}: repeating incomplete fits ({exc})')
+            else:
+                per_fold.append(saved)
+                print(f"  fold {k}: finished in an earlier attempt, read back")
+                continue
         print(f"\n  --- fold {k + 1}/{len(folds)} "
               f"({len(train_idx)} training rows, {len(val_idx)} held out) ---")
         rec = _run_fold(
             k, train_idx, val_idx, reps=reps, labels=labels, groups=groups,
             augmentations=augmentations, n_folds=n_folds,
             dataset_name=dataset_name, families=families, budgets=budgets,
-            searched_budgets=searched_budgets, total_dim=total_dim,
+            searched_budgets=searched_budgets, total_dim=sum(x.shape[1] for x in reps.values()),
             metric_name=metric_name, metric_fn=metric_fn,
             lower_is_better=lower_is_better, task_type=task_type)
+        rec.update(paper2_views.details(reps))
         per_fold.append(rec)
         # A fold with any failed unit (selection, search, base fit or hybrid
         # cell) is not stored, so the next attempt computes it again.
@@ -701,6 +712,10 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         results.pop('capped_full')
         results.pop('capped_full_recipe_budget_relaxed')
         results['paper2_sweeps'] = sweeps
+        results['width_per_rep'] = {r: int(x.shape[1]) for r, x in inputs.items()}
+        for row in results['per_fold']:
+            widths = paper2_views.widths(row, results['width_per_rep'])
+            row['excluded_budgets'] = paper2_views.c16_exclusions(budgets, sum(widths.values()))
         if any(_fold_failed(rec) for rec in per_fold):
             results['result_status'] = 'partial'
         return results

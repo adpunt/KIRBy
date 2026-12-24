@@ -193,6 +193,8 @@ def _writer(monkeypatch, tmp_path, task):
     rows = np.arange(25)
     folds = [(np.setdiff1d(rows, va), va) for va in np.array_split(rows, 5)]
     reps = {name: np.tile(rows[:, None], (1, 16)) for name in views}
+    from _papers_training_fixture import defer
+    defer(reps)
     data = dict(dataset_name=task, reps=reps, labels=rows, groups=rows, task_type=info.task_type)
     calls, failing = [], set()
 
@@ -255,6 +257,20 @@ def _writer(monkeypatch, tmp_path, task):
         return json.loads(json.dumps(result, allow_nan=False))
 
     return run, calls, failing
+
+
+def test_c22_rechecks_training_features_when_resuming(monkeypatch, tmp_path):
+    run, calls, _ = _writer(monkeypatch, tmp_path, TASK)
+    report = run()
+    assert report['per_fold'][0]['training_view_widths']['graph_kernel'] == 15
+    assert report['per_fold'][1]['training_view_widths']['graph_kernel'] == 16
+    path = Path(_checkpoint.experiment_sidecar(str(tmp_path), c22.EXPERIMENT_DIR, TASK))
+    saved = _checkpoint.Checkpoint(path, json.loads(path.read_text().splitlines()[0])['identity'])
+    fold = saved.get(fold=2)
+    fold['training_views']['graph_kernel']['features_sha256'] = '0' * 64
+    assert saved.put(fold, fold=2)
+    assert run() == report
+    assert calls == [2]
 
 
 @pytest.mark.parametrize('task', plan.PAPER2_DATASETS)

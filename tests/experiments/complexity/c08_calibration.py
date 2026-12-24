@@ -481,7 +481,8 @@ def run(data, config, output_dir, dataset_name, conditions=None,
     is_classification = (task_type == 'classification')
     papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
 
-    reps = data['reps']
+    from experiments.papers import paper2_views
+    inputs = reps = paper2_views.prepare(data)
     labels = np.asarray(data['labels'])
     groups = data['groups']
     groups_arr = np.asarray(groups) if groups is not None else None
@@ -565,11 +566,13 @@ def run(data, config, output_dir, dataset_name, conditions=None,
 
     per_fold = []
     for k, (tr, va) in enumerate(folds):
+        reps = paper2_views.fit(inputs, tr)
         tr = np.asarray(tr)
         va = np.asarray(va)
         fold_rec = {'fold': int(k), 'n_train': int(len(tr)),
                     'n_val': int(len(va)),
                     'selection_scope': 'fold_train_rows', 'models': {}}
+        fold_rec.update(paper2_views.details(reps))
         per_fold.append(fold_rec)
         try:
             sel = fold_standard_selection(

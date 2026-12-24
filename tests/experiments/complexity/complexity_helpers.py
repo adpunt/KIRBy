@@ -1193,10 +1193,11 @@ def run_all(dataset_name: str, output_dir: str,
                     from experiments.papers.paper2 import validate
                     from experiments.papers.additional_search import record_id
                     from experiments.papers.feature_selection_results import from_environment
-                    from experiments.papers import augmentation
+                    from experiments.papers import augmentation, paper2_views
                     try:
                         if _prev.get('reduced_search_id') != record_id(dataset_name):
                             raise ValueError('Different reduced search settings')
+                        paper2_views.check_loaded(_prev, exp_id, data, config['n_splits'])
                         validate(_prev, dataset_name, exp_id, {
                             'n_outer_folds': config['n_splits'],
                             'paper2': {'c16_sweeps': json.loads(os.environ.get('KIRBY_C16_SWEEPS', '{}')),

@@ -229,9 +229,11 @@ def validate(data, ds, count, *, settings=None):
                      and fold['selection_scope'] == 'fold_train_rows' and set(fold['models']) == set(models)
                      and _positive(fold['n_train']) and fold['n_train'] + fold['n_val'] == total,
                      f'{where} training samples or models')
+            from experiments.papers import paper2_views
+            current = paper2_views.widths(fold, widths)
             splits = set()
             for model in models:
-                splits.update(_slots(data, fold, model, grid, info, widths, f'{where} {model}'))
+                splits.update(_slots(data, fold, model, grid, info, current, f'{where} {model}'))
             _require(len(splits) == 1, f'{where} calibration split or held-out scale')
         expected = c08._summarise(folds)
         _require(json.dumps(data['summary'], sort_keys=True) == json.dumps(expected, sort_keys=True),

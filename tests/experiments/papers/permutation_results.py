@@ -136,6 +136,7 @@ def validate_fold(record, index, grid, widths, metric, lower, n_train, n_val):
 
 def validate(data, ds, count):
     """Check all reported folds and reproduce the summary from their scores."""
+    from experiments.papers import paper2_views
     from experiments import dataset_policy  # noqa: F401  register prediction tasks
     from experiments.complexity import c22_explainability as c22
     from experiments.complexity.complexity_helpers import DATASET_REPS
@@ -171,7 +172,8 @@ def validate(data, ds, count):
                  and (count == 1 or sum(f['n_val'] for f in folds) == total), f'{ds} settings or folds')
         for index, record in enumerate(folds):
             size = record['n_val']
-            validate_fold(record, index, grid, widths, info.metric, info.lower_is_better, total - size, size)
+            validate_fold(record, index, grid, paper2_views.widths(record, widths),
+                          info.metric, info.lower_is_better, total - size, size)
         _require(data['summary_by_model'] == c22._summarise(folds, models), f'{ds} summary')
     except (KeyError, TypeError, AttributeError, IndexError, OverflowError) as exc:
         raise ValueError(f'Incomplete c22 result for {ds} ({exc})') from exc

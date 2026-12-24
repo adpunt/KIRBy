@@ -91,9 +91,11 @@ def validate_fold(record, index, models, budgets, widths, metric, lower,
                   mrmr_max_budget, mrmr_max_samples, *, ranking_budgets=None):
     """Return the original C17 scores by integer budget, model and method."""
     from experiments.complexity import c17_information_theoretic_decomposition as c17
+    from experiments.papers import paper2_views
 
     where = f'fold {index}'
     try:
+        widths = paper2_views.widths(record, widths)
         train = record['n_train']
         _require(type(record['fold']) is int and record['fold'] == index
                  and not record.get('error') and record['search_failures'] == []

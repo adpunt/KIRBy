@@ -856,7 +856,8 @@ def run(data, config, output_dir, dataset_name):
     print("EXPERIMENT 33: BUDGET vs MOLECULE COUNT — DOES THE SEARCH OVERFIT?")
     print("=" * 70)
 
-    reps = data['reps']
+    from experiments.papers import paper2_views
+    reps = paper2_views.prepare(data)
     labels = data['labels']
     groups = data['groups']
     task_type = data['task_type']
@@ -1064,14 +1065,16 @@ def run(data, config, output_dir, dataset_name):
                 raise ValueError(f'c33 {dataset_name}: failed configuration on fold {i}: '
                                  f'{search.config_failures[0]}')
     per_fold = []
+    fold_views = [paper2_views.fit(reps, tr) for tr, _ in outer_folds]
     for i, (tr, te) in enumerate(outer_folds):
         isearch = _inner[i] if i < len(_inner) else None
         rec = _standard_selection_fold(
-            isearch, i, tr, te, reps, labels, groups, models=models,
+            isearch, i, tr, te, fold_views[i], labels, groups, models=models,
             dataset_name=dataset_name, task_type=task_type,
             metric_name=metric_name, metric_fn=metric_fn,
             lower_is_better=lower, seed=seed,
             baselines_by_model=getattr(result, 'baselines_by_model', None))
+        rec.update(paper2_views.details(fold_views[i]))
         rec['cache_namespace'] = nested_cv_cache_namespace(i, n_outer_folds,
                                                            seed)
         if reduction:
@@ -1212,7 +1215,7 @@ def run(data, config, output_dir, dataset_name):
                         g_tr = (None if groups is None
                                 else np.asarray(groups)[np.asarray(tr)])
                         _rand_cache[key] = _random_same_width(
-                            reps, rep_order, np.asarray(tr), np.asarray(te),
+                            fold_views[i], rep_order, np.asarray(tr), np.asarray(te),
                             y_all, int(w), m, task_type, metric_fn, seed,
                             g_tr) + (None,)
                     except Exception as ex:
@@ -1261,19 +1264,20 @@ def run(data, config, output_dir, dataset_name):
     # width (total_width base features). The width can include augmentation
     # extras, so at or above the pool width is the test, not equality.
     saturated_by_width = {}
+    fitted_widths = [sum(view.shape[1] for view in fold.values()) for fold in fold_views]
     for _m, _rows in by_model_budget.items():
         for _b_str, _r in _rows.items():
-            _w = [w for w in (_r.get('n_features_per_fold') or [])
-                  if w is not None]
-            if _w and all(int(w) >= total_width for w in _w):
+            _w = _r.get('n_features_per_fold') or []
+            if (_w and len(_w) == len(fitted_widths)
+                    and all(w is not None and int(w) >= width for w, width in zip(_w, fitted_widths))):
                 saturated_by_width.setdefault(_m, []).append(int(_b_str))
     for _m in saturated_by_width:
         saturated_by_width[_m] = sorted(saturated_by_width[_m])
     if saturated_by_width:
-        print(f"\n  ⛔ SATURATED (width built >= pool width {total_width} on "
+        print(f"\n  ⛔ SATURATED (width built >= training pool width on "
               f"every fold): {saturated_by_width}")
     else:
-        print(f"\n  No budget built the whole pool ({total_width} features) "
+        print(f"\n  No budget built the whole training pool "
               f"on every fold.")
     _same_any = {m: s['budgets_building_same_width'] for m, s in summary.items()
                  if s['budgets_building_same_width']}

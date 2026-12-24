@@ -115,7 +115,7 @@ def test_c04_learns_features_on_training_rows_without_a_search(tmp_path, monkeyp
 
 
 def test_measurement_folds_compare_to_each_other(tmp_path, monkeypatch):
-    from experiments.papers import view_results
+    from experiments.papers import paper2_views, view_results
     from test_paper2_vector import c02 as grid, training_details
     from test_papers_view_results import single_views
 
@@ -140,7 +140,12 @@ def test_measurement_folds_compare_to_each_other(tmp_path, monkeypatch):
     scores = grid(task, widths=single['_rep_dims']['per_rep'])
     scores['input_fingerprint'] = fingerprint
     paper2.validate(scores, task, 'c02', settings, complexity_dir=folder)
+    partial = dict(scores, per_fold=[dict(row, training_view_sources={name: 'b' * 64})
+                                     for row in scores['per_fold'][:3]])
+    paper2_views.validate(partial, task, 'c06', 5, folder)
     scores['per_fold'][1]['training_views'][name]['values_sha256'] = 'f' * 64
+    with pytest.raises(ValueError, match='Different measurement features'):
+        paper2_views.validate(partial, task, 'c06', 5, folder)
     with pytest.raises(ValueError, match='Different measurement inputs'):
         paper2.validate(scores, task, 'c02', settings, complexity_dir=folder)
     neighbour = dict(dataset=task, input_fingerprint=fingerprint, per_fold=[

@@ -342,7 +342,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     print("EXPERIMENT C19: IMPORTANCE-WEIGHTED TRAINING")
     print("=" * 70)
 
-    reps = data['reps']
+    from experiments.papers import paper2_views
+    inputs = reps = paper2_views.prepare(data)
     labels = np.asarray(data['labels'])
     groups = data['groups']
     groups_arr = np.asarray(groups) if groups is not None else None
@@ -417,11 +418,13 @@ def run(data, config, output_dir, dataset_name, **kwargs):
 
     per_fold = []
     for k, (tr, va) in enumerate(folds):
+        reps = paper2_views.fit(inputs, tr)
         tr = np.asarray(tr)
         va = np.asarray(va)
         fold_rec = {'fold': int(k), 'n_train': int(len(tr)),
                     'n_val': int(len(va)),
                     'selection_scope': 'fold_train_rows', 'models': {}}
+        fold_rec.update(paper2_views.details(reps))
         per_fold.append(fold_rec)
         print(f"\n  === fold {k} ({len(tr)} training rows, {len(va)} "
               f"held out) ===")

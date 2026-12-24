@@ -114,6 +114,7 @@ def check_grid(source, ds, count, fingerprint, *, report=None):
 
 def validate(data, ds, count, complexity_dir=None):
     """Read the worker's full budget list independently of the login shell."""
+    from experiments.papers import paper2_views
     from experiments import _shared, dataset_policy  # noqa: F401  register tasks
     from experiments.complexity import c09_formal_analysis as c09
     from experiments.complexity.complexity_helpers import DATASET_REPS
@@ -142,7 +143,7 @@ def validate(data, ds, count, complexity_dir=None):
                  and dimensions['total_dim'] == sum(widths.values()), f'{ds} view widths')
         for i, record in enumerate(records):
             validate_fold(record, ds, models, budgets, info.metric, info.lower_is_better,
-                          widths, i, record['n_train'], record['n_val'])
+                          paper2_views.widths(record, widths), i, record['n_train'], record['n_val'])
         _require(len({f['n_train'] + f['n_val'] for f in records}) == 1
                  and data['shortfall'] == [s for f in records for s in f['shortfall']],
                  f'{ds} sample counts or selection shortfalls')

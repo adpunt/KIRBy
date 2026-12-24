@@ -1,6 +1,8 @@
 """Verify the saved c33 comparisons before a Papers worker accepts or reuses them."""
 import math
 
+from experiments.papers import paper2_views
+
 
 def _require(ok, context):
     if not ok:
@@ -30,6 +32,7 @@ def _selection(c33, data, folds, models, budgets):
     _require([record['fold'] for record in records] == folds, 'selection folds')
     for i, record in enumerate(records):
         context = f'fold {folds[i]}'
+        available = sum(paper2_views.widths(record, data['pool']['width_per_rep']).values())
         _require(record['search_failed'] is None and set(record['models']) == set(models)
                  and record['selection_scope'] == 'fold_train_rows'
                  and record['metric'] == data['metric_name']
@@ -52,6 +55,7 @@ def _selection(c33, data, folds, models, budgets):
                              and _score(row['training_rows_score']) and _score(row['heldout']),
                              f'{where} {label}{rank}')
             _require(all(r['budget'] in budgets and _count(r['n_features_built'])
+                         and r['n_features_built'] <= available
                          and r['aug_condition'] == 'none' for r in hybrids), where)
 
             # The search may return only one distinct set of features. Count
@@ -95,6 +99,8 @@ def _curve(c33, data, model, folds, budgets):
              f'{model} nested scores')
 
     rows = data['by_model_budget'][model]
+    available = [sum(paper2_views.widths(record, data['pool']['width_per_rep']).values())
+                 for record in data['per_fold']]
     _require(set(rows) == set(map(str, budgets)), f'{model} budgets')
     random = {}
     for budget in budgets:
@@ -103,8 +109,8 @@ def _curve(c33, data, model, folds, budgets):
         inner = _scores(row, 'search_scores', n, context)
         scores = _scores(row, 'fold_scores', n, context)
         widths = row['n_features_per_fold']
-        _require(len(widths) == n and all(_count(w) and w <= data['pool']['total_width']
-                                          for w in widths), f'{context} widths')
+        _require(len(widths) == n and all(_count(w) and w <= maximum
+                                          for w, maximum in zip(widths, available)), f'{context} widths')
         delta, paired, _ = c33._paired_delta(scores, base, lower)
         bias = float(np.mean(scores)) - float(np.mean(inner))
         _require(row['search_mean'] == np.mean(inner)

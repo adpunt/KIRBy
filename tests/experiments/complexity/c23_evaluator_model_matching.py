@@ -454,7 +454,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     from experiments._checkpoint import (
         Checkpoint, experiment_sidecar, run_identity)
 
-    reps = data['reps']
+    from experiments.papers import paper2_views, training_views
+    reps = paper2_views.prepare(data)
     labels = np.asarray(data['labels'])
     groups = data.get('groups')
     task_type = data['task_type']
@@ -525,9 +526,15 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     from experiments.papers import reduced_nested
     reduction = reduced_nested.apply(grid, dataset_name, 'c23')
     papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    fold_details = {}
     if papers:
         from experiments.papers import evaluator_results
         folds = first_outer_folds(range(n_outer_folds), 'c23', dataset_name)
+        if training_views.RULES.keys() & reps.keys():
+            from kirby.find_best_hybrid import nested_cv_outer_folds
+            splits = nested_cv_outer_folds(reps, labels, groups, n_outer_folds, SEED, task_type)
+            fold_details = {i: paper2_views.details(paper2_views.fit(reps, splits[i][0]))
+                            for i in folds}
         if (not reduction or not run_models or models_not_run
                 or budgets != decided_budgets or conditions != set('ABCDE')):
             raise ValueError(f'c23 {dataset_name} requires the prepared search and all assigned conditions')
@@ -544,6 +551,9 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             try:
                 r = ck.get(**key)
                 if papers:
+                    for row in r['per_fold']:
+                        if any(row.get(k) != v for k, v in fold_details.get(row['fold'], {}).items()):
+                            raise ValueError('Different c23 training features')
                     evaluator_results.validate_arm(
                         r, model_name, cond_name, evaluators, folds, grid, lower_is_better)
             except (ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
@@ -563,6 +573,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                 n_outer_folds=n_outer_folds, condition_suffix=suffix,
                 condition=cond_name)
             if papers:
+                for row in r.get('per_fold', []):
+                    row.update(fold_details.get(row['fold'], {}))
                 evaluator_results.validate_arm(
                     r, model_name, cond_name, evaluators, folds, grid, lower_is_better)
             if not ck.put(r, **key) and papers:

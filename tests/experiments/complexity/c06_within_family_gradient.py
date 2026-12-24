@@ -784,7 +784,8 @@ def run(data, config, output_dir, dataset_name, families=None):
     # Metric name and direction from the dataset's registry, never assumed.
     metric_name, metric_fn, lower_is_better = get_domain_metric(data)
 
-    reps = data['reps']
+    from experiments.papers import paper2_views
+    inputs = reps = paper2_views.prepare(data)
     if task_type == 'classification':
         # Class codes as given; integer codes stored as floats become ints so
         # every classifier sees the same classes the search does.
@@ -963,14 +964,21 @@ def run(data, config, output_dir, dataset_name, families=None):
 
     per_fold = []
     for k, (tr, va) in enumerate(folds):
+        reps = paper2_views.fit(inputs, tr)
         if k in done:
-            per_fold.append(done[k])
-            continue
+            try:
+                paper2_views.check_saved(done[k], reps)
+            except ValueError as exc:
+                print(f'  c06 fold {k}: repeating fits ({exc})')
+            else:
+                per_fold.append(done[k])
+                continue
         print(f"\n  Outer fold {k + 1}/{n_outer}: {len(tr)} training rows, "
               f"{len(va)} held-out rows")
         fold_rec = {'fold': k, 'n_train': int(len(tr)), 'n_val': int(len(va)),
                     'cache_namespace': _namespace(grid, k, n_outer),
                     'selection_scope': 'fold_train_rows', 'families': {}}
+        fold_rec.update(paper2_views.details(reps))
         for fam_name, variants in run_families.items():
             print(f"\n    Family: {fam_name} ({len(variants)} settings, "
                   f"internal evaluators={fam_evaluators[fam_name]})")

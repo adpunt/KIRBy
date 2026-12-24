@@ -379,6 +379,26 @@ def _selected_features(fi):
     return {(name, index) for name, indices in hybrid_feature_signature(fi) for index in indices}
 
 
+def stability_width(records, widths, donor_widths):
+    """A column number must denote the same feature in every selection."""
+    available = dict(widths)
+    for name in ('onehot_components', 'graph_kernel'):
+        if name not in widths:
+            continue
+        names = [row.get('training_feature_names', {}).get(name) for row in records]
+        if not names or names[0] is None:
+            continue
+        if any(labels != names[0] for labels in names[1:]):
+            return None
+        available[name] = len(names[0])
+    # Entropy pooling changes which residues contribute. The resulting
+    # ESM-2 dimensions still have the same names on every fold.
+    return sum(available.values()) + sum(donor_widths.values())
+
+
+DIFFERENT_FEATURES = 'The available features differ across training folds.'
+
+
 def _alloc_scores_from_fold_search(searches, aug_cond, bp, n_pool):
     """precomputed_alloc_scores from the target fold's own search, when the
     recipe keeps fewer representations than the pool (2026-10-31).
@@ -440,7 +460,8 @@ def run(data, config, output_dir, dataset_name):
 
     metric_name, metric_fn, lower_is_better = get_domain_metric(data)
 
-    reps = data['reps']
+    from experiments.papers import paper2_views
+    inputs = reps = paper2_views.prepare(data)
     labels = data['labels']
     groups = data['groups']
     # Use None (not {}) so downstream `if augs:` checks correctly skip the
@@ -487,6 +508,7 @@ def run(data, config, output_dir, dataset_name):
     folds = nested_cv_outer_folds(reps, labels, groups, n_outer, SEED,
                                   task_type)
     n_outer = len(folds)
+    fold_views = [paper2_views.fit(inputs, tr) for tr, _ in folds]
 
     # --- Step 1: per fold, per model: own-fold recipe and held-out score ---
     print(f"\n  Step 1: Discover blueprints on each of {n_outer} folds")
@@ -525,7 +547,7 @@ def run(data, config, output_dir, dataset_name):
         _fit_model(model, X_fit, y_fit, groups=g_fit)
         return _predict_for_metric(model, X_app, metric_fn)
 
-    def _fixed_features_score(fit_idx, apply_idx, fi, aug_cond, model_name):
+    def _fixed_features_score(fit_idx, apply_idx, fi, aug_cond, model_name, reps):
         """fi's exact selected features taken from fit_idx and apply_idx rows,
         the model fitted on fit_idx, scored on apply_idx (2026-10-31). No
         selection runs. Returns (score, width)."""
@@ -545,7 +567,7 @@ def run(data, config, output_dir, dataset_name):
                 int(X_fit.shape[1]))
 
     def _build_and_score(fit_idx, apply_idx, bp, aug_cond, model_name,
-                         imp_key, alloc_scores=None):
+                         imp_key, reps, alloc_scores=None):
         """Build bp's hybrid on fit_idx rows, fit model_name there, and
         predict apply_idx rows. Returns (predictions, width, fi).
 
@@ -586,6 +608,7 @@ def run(data, config, output_dir, dataset_name):
         return preds, int(X_fit.shape[1]), fi
 
     for fold_i, (train_idx, val_idx) in enumerate(folds):
+        reps = fold_views[fold_i]
         ns = nested_cv_cache_namespace(fold_i, n_outer, SEED)
         fold_rec = {
             'fold': int(fold_i),
@@ -600,6 +623,11 @@ def run(data, config, output_dir, dataset_name):
             'base_representations': None,
             'models': {},
         }
+        fold_rec.update(paper2_views.details(reps))
+        if 'training_views' in fold_rec:
+            fold_rec['training_feature_names'] = {
+                r: list(reps[r].inputs.table.vocabulary(train_idx))
+                for r in ('graph_kernel', 'onehot_components') if r in reps}
         _ts = _time.time()
         with reduced() if measurement_search else nullcontext():
             searches = fold_searches(
@@ -632,7 +660,7 @@ def run(data, config, output_dir, dataset_name):
                    'training_rows_score': float(entry['score_mean'])}
             try:
                 preds, width, fi = _build_and_score(
-                    train_idx, val_idx, bp, aug_cond, m, ('own', fold_i))
+                    train_idx, val_idx, bp, aug_cond, m, ('own', fold_i), reps)
                 score = float(metric_fn(labels[val_idx], preds))
                 if os.environ.get('KIRBY_PAPERS_RUN') and not np.isfinite(score):
                     raise ValueError(f'Nonfinite {metric_name} on fold {fold_i} for {m}')
@@ -714,10 +742,11 @@ def run(data, config, output_dir, dataset_name):
                 # Its own namespace: these rows are not an outer fold's
                 # training rows, so the search must not be filed under one.
                 pair_ns = f'c24_ocv{n_outer}drop{a}_{b}s{SEED}'
+                pair_views = paper2_views.fit(inputs, pair_idx)
                 _tp = _time.time()
                 with reduced():
                     pair_searches = fold_searches(
-                        reps, labels, groups, train_idx=pair_idx, fold_i=a,
+                        pair_views, labels, groups, train_idx=pair_idx, fold_i=a,
                         n_outer_folds=n_outer, dataset_name=dataset_name,
                         augmentations=augs, task_type=task_type,
                         metric=metric_name, seed=SEED, cache_namespace=pair_ns)
@@ -743,7 +772,7 @@ def run(data, config, output_dir, dataset_name):
                     try:
                         preds, width, fi = _build_and_score(
                             pair_idx, apply_idx, bp, aug_cond, m,
-                            ('pair', (a, b)))
+                            ('pair', (a, b)), pair_views)
                     except Exception as exc:
                         print(f"    pair {a},{b} {m}: build failed: "
                               f"{type(exc).__name__}: {exc}")
@@ -763,6 +792,7 @@ def run(data, config, output_dir, dataset_name):
                         transfer[m][(src, t)] = score
                         transfer_n_train[m][(src, t)] = int(len(pair_idx))
                         provenance[m][f'{src}->{t}'] = {
+                            **paper2_views.details(pair_views),
                             'rows_selection_saw': int(len(pair_idx)),
                             'rows_model_fitted_on': int(len(pair_idx)),
                             'folds_excluded_from_selection': [int(a), int(b)],
@@ -816,7 +846,7 @@ def run(data, config, output_dir, dataset_name):
                                 if c_fi is None:
                                     c_preds, c_width, rebuilt = _build_and_score(
                                         t_train, t_val, c_bp, c_aug, m,
-                                        ('own', t),
+                                        ('own', t), fold_views[t],
                                         alloc_scores=(
                                             _alloc_scores_from_fold_search(
                                                 t_searches, c_aug, c_bp,
@@ -825,8 +855,11 @@ def run(data, config, output_dir, dataset_name):
                                     c_score = float(metric_fn(labels[t_val],
                                                               c_preds))
                                 else:
+                                    # Fixed column indices refer to the training
+                                    # features that supplied the original selection.
+                                    selected_on = pair_views if kind == 'pair_features_fixed' else fold_views[src]
                                     c_score, c_width = _fixed_features_score(
-                                        t_train, t_val, c_fi, c_aug, m)
+                                        t_train, t_val, c_fi, c_aug, m, selected_on)
                                 cells[m].setdefault((src, t), {})[kind] = {
                                     'score': c_score, 'width': c_width,
                                     **({'features_by_rep': _features_by_rep(rebuilt)}
@@ -969,14 +1002,17 @@ def run(data, config, output_dir, dataset_name):
         # --- Step 4: Nogueira stability index, per model ---
         folds_with_sets = sorted(own[m])
         feature_set_list = [own[m][k]['features'] for k in folds_with_sets]
-        phi = nogueira_stability(feature_set_list, total_features)
-        if len(feature_set_list) < 2:
+        available = stability_width(per_fold, {r: x.shape[1] for r, x in inputs.items()}, donor_widths)
+        phi = None if available is None else nogueira_stability(feature_set_list, available)
+        if available is None:
+            print(f"    {m}: Nogueira stability undefined. {DIFFERENT_FEATURES}")
+        elif len(feature_set_list) < 2:
             print(f"    {m}: Nogueira phi needs 2 folds' selections; "
                   f"{len(feature_set_list)} available")
         else:
             print(f"    {m}: Nogueira phi {phi:.4f}; features selected per "
                   f"fold {[len(fs) for fs in feature_set_list]} (of "
-                  f"{total_features} features in the pool)")
+                  f"{available} features in the pool)")
 
         by_model[m] = {
             'transfer_matrix': {f"{s},{t}": v for (s, t), v in tm.items()},
@@ -1004,6 +1040,7 @@ def run(data, config, output_dir, dataset_name):
             },
             'stability': {
                 'nogueira_phi': phi,
+                **({'undefined_reason': DIFFERENT_FEATURES} if available is None else {}),
                 'n_feature_sets': len(feature_set_list),
                 # phi's inputs, one per fold: the folds in order, the number
                 # of features each fold's hybrid selected, and the selected

@@ -18,7 +18,7 @@ from experiments.papers.search_inputs import expected_grid
 from kirby.registry import require
 
 
-def _written(monkeypatch, ds, *, whole_pool=False, fail_on=None, augmented=False):
+def _written(monkeypatch, ds, *, whole_pool=False, fail_on=None, augmented=False, varying=False):
     monkeypatch.setenv('KIRBY_PAPERS_RUN', 'synthetic')
     monkeypatch.setattr(additional_search, 'record_id', lambda task: 'verified')
     monkeypatch.setattr(additional_search, 'reduced', nullcontext)
@@ -33,6 +33,11 @@ def _written(monkeypatch, ds, *, whole_pool=False, fail_on=None, augmented=False
     width = 1 if whole_pool else 2
     reps = {name: index[:, None] + np.arange(width) for name in ('left', 'right')}
     data = dict(labels=index % 2 if classification else index, groups=index, reps=reps, task_type=task_type)
+    if varying:
+        from kirby.representations.reaction import create_onehot_components
+        data['components'] = [{'base': str(i % 5)} for i in index]
+        reps['onehot_components'] = create_onehot_components(data['components'])
+        monkeypatch.setitem(complexity_helpers.DATASET_REPS[ds], 'general', list(reps))
     if augmented:
         from experiments.papers import selected_features
         monkeypatch.setenv(selected_features.VARIABLE, json.dumps([ds, ['uncapped']]))
@@ -59,6 +64,8 @@ def _written(monkeypatch, ds, *, whole_pool=False, fail_on=None, augmented=False
     monkeypatch.setattr(c24, 'fold_hybrid_scoring_kwargs', lambda *a, **kw: {})
 
     def search(*args, **kwargs):
+        if varying:
+            assert args[0]['onehot_components'].shape[1] == (3 if 'cache_namespace' in kwargs else 4)
         if fail_on and 'cache_namespace' in kwargs:
             pytest.fail('a missing source fit must stop the pair searches')
         best = {}
@@ -97,12 +104,25 @@ def _written(monkeypatch, ds, *, whole_pool=False, fail_on=None, augmented=False
     result.update(dataset=ds, prediction_task=ds, result_status='ok', has_computed_results=True,
                   _rep_dims=complexity_helpers.rep_dim_summary(reps),
                   input_fingerprint=dict(n_splits=5, n_samples=len(index), n_groups=len(index),
-                                         reps=[[name, width] for name in reps],
+                                         reps=sorted([name, x.shape[1]] for name, x in reps.items()),
                                          reduced_search_ids={ds: 'verified'},
                                          **additional_search.importance_identity(ds)))
     if augmented:
         result['input_fingerprint'].update(selected_features.identity())
     return json.loads(json.dumps(result))
+
+
+def test_transfer_keeps_scores_when_same_column_means_different_features(monkeypatch):
+    ds = 'buchwald_hartwig'
+    data = _written(monkeypatch, ds, varying=True)
+    transfer_results.validate(data, ds, 5)
+    row = data['by_model'][data['models'][0]]
+    assert len(row['transfer_matrix']) == 25
+    assert row['stability']['nogueira_phi'] is None
+    assert row['stability']['undefined_reason'] == c24.DIFFERENT_FEATURES
+    row['stability']['nogueira_phi'] = 1.
+    with pytest.raises(ValueError, match='different training features'):
+        transfer_results.validate(data, ds, 5)
 
 
 @pytest.mark.parametrize('ds', ['chembl_qsar_fxa', 'herg_ic50', 'herg', 'tz_her2_multiclass'])

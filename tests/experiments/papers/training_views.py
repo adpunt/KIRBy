@@ -41,6 +41,11 @@ class TrainingView:
     def __getitem__(self, index):
         raise ValueError(f'{self.name} needs training indices before use')
 
+    def kirby_training_split(self, train_idx, val_idx=None):
+        """Keep the inner-fold fitting rule when nested CV makes its outer split."""
+        fitted = self.fit_split(train_idx)
+        return fitted.training(train_idx), None if val_idx is None else fitted[val_idx]
+
     def fit_split(self, train):
         from experiments.papers.search_inputs import digest
         train = np.asarray(train)

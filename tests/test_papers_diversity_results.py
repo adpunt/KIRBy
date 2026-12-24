@@ -142,6 +142,8 @@ def _writer(monkeypatch, tmp_path, task):
     info = require(task)
     rows = np.arange(25)
     reps = {name: np.ones((len(rows), 4)) for name in views}
+    from _papers_training_fixture import defer
+    defer(reps)
     data = dict(dataset_name=task, reps=reps, labels=rows, groups=rows, task_type=info.task_type)
     folds = [(np.setdiff1d(rows, va), va) for va in np.array_split(rows, 5)]
     calls = []

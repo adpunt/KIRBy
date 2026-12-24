@@ -149,9 +149,14 @@ def validate(data, ds, count):
                  and models and data['models'] == models
                  and not data['models_without_factory'] and not data['search_failed'],
                  f'{ds} settings or coverage')
-        records = [validate_fold(row, i, models, budgets, views, widths,
-                                 info.metric, info.lower_is_better, serialized=True)
-                   for i, row in enumerate(data['per_fold'])]
+        from experiments.papers import paper2_views
+        records = []
+        for i, row in enumerate(data['per_fold']):
+            current = paper2_views.widths(row, widths)
+            _require(budgets_at_width(FULL_BUDGETS, sum(current[r] for r in views))
+                     == (budgets, omitted), f'{ds} fold {i} available budgets')
+            records.append(validate_fold(row, i, models, budgets, views, current,
+                                         info.metric, info.lower_is_better, serialized=True))
         expected = c18._summarise(records, models, budgets)
         _require(convert_numpy(data['per_model']) == convert_numpy(expected), f'{ds} summary')
     except (KeyError, TypeError, IndexError, AttributeError, OverflowError) as exc:

@@ -42,17 +42,22 @@ def _fold_widths(record, widths, description):
     return {**widths, **actual}
 
 
-def _measurement_views(data, dataset, key, count, names):
-    """Comparable records for experiments that keep every measurement."""
+def _measurement_source(data, dataset, key, count):
     source = data.get('input_fingerprint') or {}
     if (data.get('dataset') != dataset or source.get('n_splits') != count
             or not _positive(source.get('n_samples'))
             or any(type(source.get(field)) is not int for field in ('labels_hash', 'groups_hash'))):
         raise ValueError(f'Unverified measurement inputs for {dataset} {key}')
+    return source['labels_hash'], source['groups_hash'], source['n_samples']
+
+
+def _measurement_views(data, dataset, key, count, names):
+    """Comparable records for experiments that keep every measurement."""
+    source = _measurement_source(data, dataset, key, count)
     if key == 'c01':
         sizes = data['_meta']['outer_split']['held_out_rows_per_fold']
     else:
-        sizes = [f['n_val' if key == 'c02' else 'n_held_out_rows'] for f in data['per_fold']]
+        sizes = [f['n_held_out_rows' if key == 'c04' else 'n_val'] for f in data['per_fold']]
     if len(sizes) != count:
         raise ValueError(f'Incomplete measurement folds for {dataset} {key}')
     _check_folds(data, sizes)
@@ -63,16 +68,20 @@ def _measurement_views(data, dataset, key, count, names):
         for k, fold in enumerate(folds):
             _fold_widths(fold, dict.fromkeys([name] if key == 'c01' else names), f'{dataset} fold {k}')
             records[name, k] = (fold['training_views'][name], fold['training_view_widths'][name])
-    return source['labels_hash'], source['groups_hash'], source['n_samples'], sizes, records
+    return (*source, sizes, records)
 
 
 def _check_measurements(current, data, dataset, key, count, names):
-    # The main search has one row per molecule. C01, C02 and C04 all use
-    # the original measurements, so only those three have comparable folds.
+    # Compare with the same original measurements in C01, C02 and C04.
+    # The main search has one row per molecule and different training folds.
     import json
     from experiments.papers import full_check, plan
 
-    expected = _measurement_views(data, dataset, key, count, names)
+    # C06 and C33 can run only the first folds. C23 records each fold
+    # separately for every model and evaluator.
+    partial = key in ('c06', 'c23', 'c33')
+    expected = (_measurement_source(data, dataset, key, count) if partial
+                else _measurement_views(data, dataset, key, count, names))
     stage = current.stage_of(current.row(dataset), 'paper2')
     if stage is None:
         raise ValueError(f'Missing Paper 2 plan for {dataset}')
@@ -82,9 +91,16 @@ def _check_measurements(current, data, dataset, key, count, names):
         path = plan.result_file(current.root, 'paper2', dataset, other)
         full_check._plain(current.root, path)
         saved = json.loads(path.read_text())
-        if (saved.get('result_status') != 'ok'
-                or _measurement_views(saved, dataset, other, count, names) != expected):
+        actual = _measurement_views(saved, dataset, other, count, names)
+        if saved.get('result_status') != 'ok' or (actual[:3] if partial else actual) != expected:
             raise ValueError(f'Different measurement inputs in {dataset} {key} and {other}')
+        if partial:
+            for row in data['per_fold']:
+                k = row['fold']
+                if (key != 'c23' and row['n_test' if key == 'c33' else 'n_val'] != actual[3][k]
+                        or any((row['training_views'][name], row['training_view_widths'][name])
+                               != actual[4][name, k] for name in names)):
+                    raise ValueError(f'Different measurement features in {dataset} {key} and {other} fold {k}')
 
 
 def check_sources(data, dataset, key, count, directory):

@@ -130,7 +130,7 @@ def validate(data, ds, count, *, settings=None):
     """Require every applicable condition on every outer fold."""
     from experiments import dataset_policy
     from experiments.complexity import c19_importance_weighted_training as c19
-    from experiments.papers import additional_search, view_results
+    from experiments.papers import additional_search, paper2_views, view_results
     from experiments.papers.search_inputs import expected_grid
     from kirby.registry import require
 
@@ -177,8 +177,9 @@ def validate(data, ds, count, *, settings=None):
                      and fold['selection_scope'] == 'fold_train_rows' and set(fold['models']) == set(models)
                      and _positive(fold['n_train']) and fold['n_train'] + fold['n_val'] == total,
                      f'{where} training samples or models')
+            current = paper2_views.widths(fold, widths)
             for model in models:
-                _slots(fold, model, grid, widths, conditions, budget, f'{where} {model}')
+                _slots(fold, model, grid, current, conditions, budget, f'{where} {model}')
 
         # The writer uses NaN for missing second hybrids, unsupported GP fits and empty selections.
         expected = c19._summarise(folds, models, conditions, info.lower_is_better, count)

@@ -1142,7 +1142,8 @@ def run(data, config, output_dir, dataset_name, sub_analyses=None,
     metric = get_domain_metric(data)
     metric_name, metric_fn, lower_is_better = metric
     task_type = data['task_type']
-    reps = data['reps']
+    from experiments.papers import paper2_views
+    inputs = reps = paper2_views.prepare(data)
     labels = np.asarray(data['labels'])
     groups = data.get('groups')
     augs = data.get('augmentations') or None
@@ -1260,7 +1261,6 @@ def run(data, config, output_dir, dataset_name, sub_analyses=None,
     if papers:
         if models_dropped or 'bias_variance' not in fold_subs:
             raise ValueError('c09 needs its own training and held-out fits for every model')
-        widths = {name: int(reps[name].shape[1]) for name in full_names}
 
     n_outer = len(folds)
     print(f"  models {models}; budgets {budgets} features; {len(reps)} "
@@ -1277,12 +1277,15 @@ def run(data, config, output_dir, dataset_name, sub_analyses=None,
 
     per_fold = []
     for k, (tr, va) in enumerate(folds):
+        reps = paper2_views.fit(inputs, tr)
         rec = fit_coverage.saved_fold(ck, 'c09', k, len(tr), fit_fields, budgets)
         if papers:
+            widths = {name: int(reps[name].shape[1]) for name in full_names}
             checks = (dataset_name, models, budgets, metric_name, bool(lower_is_better),
                       widths, k, len(tr), len(va))
             if rec is not None:
                 try:
+                    paper2_views.check_saved(rec, reps)
                     formal_results.validate_fold(rec, *checks)
                 except ValueError as exc:
                     print(f'  c09 fold {k}: repeating incomplete measurements ({exc})')
@@ -1300,6 +1303,7 @@ def run(data, config, output_dir, dataset_name, sub_analyses=None,
             if fit_fields:
                 fit_coverage.validate_fold('c09', rec, models, budgets)
             if papers:
+                rec.update(paper2_views.details(reps))
                 formal_results.validate_fold(convert_numpy(rec), *checks)
             if 'error_search' not in rec:
                 ck.put(convert_numpy(rec), fold=k)
