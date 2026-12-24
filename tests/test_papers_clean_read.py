@@ -380,3 +380,28 @@ def test_full_winners_use_matching_models_and_preserve_other_budgets(fold, tmp_p
         other = _shared.fold_searches(**args, tier=tier, objective=objective)
         assert all('full_search' not in r for result in other.values() for r in result.all_results)
     assert set(_shared.fold_searches(**args, original_only=True)) == {'none'}
+
+
+@pytest.mark.parametrize('fold', [('capped', 'uncapped')], indirect=True)
+def test_partial_and_complete_pruned_scores_are_read_only(fold, tmp_path, capsys):
+    from experiments.papers import search_report
+
+    path, args = fold
+    task = args['dataset_name']
+    units = {'search_f0': dict(status='ok', seconds=74.7),
+             'search_f0__capped': dict(status='pending'),
+             'search_f0__uncapped': dict(status='ok', seconds=87.1)}
+    current = ledger.PapersLedger(tmp_path)
+    current.state = {'rows': {task: dict(kind='dataset', dataset=task,
+                                        stages=[dict(name='search_pruned', units=units)])}}
+    current.settings()
+    before = audit._stamp(path)
+    assert not search_report.completed_pruned(current)
+    report = capsys.readouterr().out
+    assert 'original | rmse, lower is better' in report and 'dnn 0.25 at' in report
+    assert 'uncapped | rmse, lower is better' in report and 'dnn 0.125 at' in report
+    assert 'Verified 2 of 2' in report and '0 outer folds' in report
+    units['search_f0__capped']['status'] = 'ok'
+    assert not search_report.completed_pruned(current)
+    assert 'Verified 3 of 3 recorded pruned searches | 1 outer fold with' in capsys.readouterr().out
+    assert audit._stamp(path) == before

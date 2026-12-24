@@ -56,12 +56,15 @@ def _name(title, key):
 
 def _counts(current, checked, ready):
     progress = {}
-    for row in current.state['rows'].values():
+    failed = {}
+    for task, row in current.state['rows'].items():
         for step in row['stages']:
             for key, unit in step['units'].items():
                 totals = progress.setdefault(_name(step['name'], key), Counter())
                 totals[unit['status']] += 1
                 totals['planned'] += 1
+                if unit['status'] == 'failed':
+                    failed.setdefault((task, step['name']), []).append(key)
     for _, step, _, key, _, status, *_ in checked:
         if status == 'active':
             progress[_name(step, key)]['active'] += 1
@@ -70,6 +73,8 @@ def _counts(current, checked, ready):
     print('Work | recorded complete | confirmed active | failed | ready for ARC')
     for name, c in progress.items():
         print(f"{name} | {c['ok']}/{c['planned']} | {c['active']} | {c['failed']} | {c['ready']}")
+    for (task, step), keys in failed.items():
+        print(f'Failed | {task} | {step} | {", ".join(keys)}')
 
 
 def _warnings(live, checked, jobs):
@@ -191,7 +196,7 @@ def _worker_code(worker_repo):
     return True
 
 
-def report(root, check=None, worker_repo=None, *, fast_uncapped=False):
+def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=False):
     current = queue.papers_available(root, view_snapshot=True)
     cfg = current.settings()
     jobs = queue.my_jobs(strict=True)
@@ -208,7 +213,8 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False):
         prefix = 'Estimate after updating the code | '
     print(main_augmentation.progress(live.state, cfg))
     _counts(live, checked, ready)
-    from experiments.papers import paper_results
+    from experiments.papers import paper_results, search_report
+    invalid = scores and search_report.completed_pruned(live)
     for line in paper_results.gaps(current.state):
         print(line)
     _coverage(live, ready, waiting, prefix + 'Now')
@@ -242,6 +248,8 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False):
     if current.load() != live.state:
         print('Work changed during this report. The counts describe the initial snapshot.')
     print('Preview only. No settings, results or jobs changed.')
+    if invalid:
+        raise ValueError('Check the invalid search results above before changing the plan.')
     if token and worker_repo is not None and not prefix:
         print('After reviewing the ARC checks and this preview, add the searches with')
         print(_apply_line(worker_repo, current.root, settings, token))
@@ -254,9 +262,11 @@ def main(argv=None):
     args.add_argument('--worker-repo', type=Path, help='checkout used when the queued ARC jobs start')
     args.add_argument('--fast-uncapped', action='store_true',
                       help='include fast with uncapped augmentation in each preview')
+    args.add_argument('--scores', action='store_true',
+                      help='verify each completed pruned search and show inner scores by model')
     a = args.parse_args(argv)
     try:
-        report(a.run, a.check, a.worker_repo, fast_uncapped=a.fast_uncapped)
+        report(a.run, a.check, a.worker_repo, fast_uncapped=a.fast_uncapped, scores=a.scores)
     except (ValueError, OSError, TypeError, KeyError, ImportError, AttributeError) as exc:
         args.error(str(exc))
 

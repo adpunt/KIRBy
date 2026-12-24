@@ -749,6 +749,8 @@ export REV="$(git rev-parse FETCH_HEAD)" && (
 )
 ```
 
+Add `--scores` to the `papers_tonight.py` command to verify the completed pruned searches against the saved inputs, pruning records and score databases. A completed original search can appear while capped and uncapped are pending. An outer fold counts as verified only once the requested methods all pass and use matching samples. Scores are from inner validation. The budgets are requested feature counts. Uncapped hybrids can use more features. Each time covers the recorded attempt across all models, excluding earlier attempts. The report always names the failed calculations.
+
 The isolated check reports how many of the four scores were saved and how many have a matching record of the rebuilt features. An empty score database contributes zero. An interrupted check with a matching input record can continue on the indicated revision.
 
 The preview ID covers the exact settings in the report, including `--fast-uncapped`. If the report shows an earlier fast search has run, preserve the earlier scores and review the separate comparison before making any change.

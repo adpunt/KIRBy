@@ -101,6 +101,8 @@ The [ARC queue preview](tests/slurm_scripts/runbook/PAPERS.md#top-up-general-arc
 
 ## One ARC report
 
+Add `--scores` to [the ARC report](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight) to verify each completed pruned search separately. The report lists failed tasks and folds, the best inner validation scores for each model, all tied budgets and the time recorded for that attempt. Local examples with saved search databases showed two verified searches while the third was pending, then one complete fold once all three passed. The three production searches recorded complete at 22:20 still need checking on ARC.
+
 On the login node use the [read-only report](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight). Compare **Now**, **With both searches**, and **Including those experiments**. These are alternative totals. Use the last figure only after both changes have actually been made. Check the code used by [waiting jobs](tests/slurm_scripts/runbook/PAPERS.md#use-the-checked-revision-for-the-waiting-jobs). Changing the preview copy leaves those jobs on the original checkout. The number beyond waiting jobs estimates how many extra jobs could start distinct calculations today. Check again when more work opens.
 
 **Paper 2 prediction intervals · [Question 18](PAPERS_LEDGER_QUESTIONS.md#18-prediction-intervals-on-factor-xa-and-mpro) closed.** Keep the same model for the hybrid and the best single view. Factor Xa and Mpro no longer need an extra choice. In the local December preview, 528 of 877 calculations need no further Paper 2 settings and 349 still need a choice or an earlier experiment. The ARC queue count is separate.
@@ -163,7 +165,7 @@ The December run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`. Th
 
 #### Which searches do the experiments need?
 
-**Check before combining changes from other chats.** A proposed schedule would make C01, C04 and S01 wait for every full comparison for the prediction task. These experiments do not use the winners. Keep the checks for starting them from the views alone when testing a change to the order of work.
+24 December, 22:45 · The combined local code passed the LogD checks for starting C01, C04 and S01 with only the views complete. The ledger and the job both kept C02 and S02 waiting for verified scores. The code checks dependencies for each experiment. Recheck these cases after any change to the order of work.
 
 **96 calculations can run without a main search** once their own inputs pass and the experiments are opened. That covers C01, C04, S01 and the independent MoleculeACE check across all planned tasks. The live report counts how many are ready on ARC.
 

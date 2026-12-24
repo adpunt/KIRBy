@@ -12,6 +12,64 @@ def _time(seconds):
     return 'time unavailable' if seconds is None else f'{seconds:g} seconds'
 
 
+def completed_pruned(current):
+    """Check each recorded search independently, even while the other methods are running."""
+    from experiments.papers import main_augmentation as aug
+
+    settings = current.settings(False)
+    recorded = verified = folds = errors = 0
+    print('General pruned searches | inner validation scores | requested feature budgets')
+    print('Time covers all models in the recorded attempt. Earlier attempts are excluded.')
+    for name, row in current.state['rows'].items():
+        if row['kind'] != 'dataset':
+            continue
+        step = current.stage_of(row, 'search_pruned') or {}
+        required = aug.methods(settings, name)
+        checked = {}
+        for key, unit in step.get('units', {}).items():
+            if unit['status'] != 'ok':
+                continue
+            recorded += 1
+            try:
+                fold, method = aug.parse(settings, name, 'search_pruned', key)
+                audit.verify_search_scores(settings, name, 'search_pruned', key)
+                pruned_winners.bound_inputs(current.root, settings, name, fold, method=method)
+                source = pruned_winners.load(current.root, settings, name, fold,
+                                             method=method, verify=True)
+                checked.setdefault(fold, {})[method] = (source, unit)
+            except ERRORS as exc:
+                print(f'Invalid pruned search | {name} {key} | {exc}')
+                errors += 1
+        for fold, checks in sorted(checked.items()):
+            if set(checks) == set(required):
+                try:
+                    aug.combine({m: checks[m][0] for m in required})
+                except ERRORS as exc:
+                    print(f'Incompatible pruned searches | {name} fold {fold} | {exc}')
+                    errors += 1
+                    continue
+                folds += 1
+            for method in required:
+                if method not in checks:
+                    continue
+                source, unit = checks[method]
+                verified += 1
+                direction = 'lower' if source['lower_is_better'] else 'higher'
+                metric = 'AUROC' if source['metric'] == 'auc' else source['metric']
+                label = 'original' if method == 'none' else method
+                scores = []
+                for model, result in source['models'].items():
+                    budgets = ', '.join(map(str, result['top_budgets']))
+                    scores.append(f"{model} {result['score']:.8g} at {budgets} features")
+                print(f'{name} | fold {fold} | {label} | {metric}, {direction} is better | '
+                      + ' | '.join(scores) + f" | {_time(unit.get('seconds'))}")
+    noun = 'search' if recorded == 1 else 'searches'
+    fold_noun = 'fold' if folds == 1 else 'folds'
+    print(f'Verified {verified} of {recorded} recorded pruned {noun} | '
+          f'{folds} outer {fold_noun} with every requested method verified')
+    return errors
+
+
 def _scores(model, selected, metric):
     budgets = selected['budgets']
     print(f'  {model} | pruned {metric} by feature budget')

@@ -117,3 +117,50 @@ def test_pending_and_historical_work_never_read(tmp_path, sample):
     assert search_report.run(tmp_path) == 0
     assert search_report.run(tmp_path, 'unknown') == 1
     assert not calls
+
+
+def test_scores_before_all_methods_finish(tmp_path, sample, monkeypatch, capsys):
+    from experiments.papers import main_augmentation as aug
+    from slurm_scripts import papers_tonight
+
+    run = ledger.PapersLedger(tmp_path)
+    run.load()
+    run.settings()
+    # Original LogD has finished. One other condition is still running and one failed.
+    units = run.stage_of(run.row('logd'), 'search_pruned')['units']
+    units['search_f2__capped'] = {'status': 'failed'}
+    units['search_f2__uncapped'] = {'status': 'running'}
+    # Leave the two artificial tasks with different lists of requested methods.
+    monkeypatch.setattr(aug, 'methods', lambda cfg, task:
+                        ('none', 'capped', 'uncapped') if task == 'logd' else ('none',))
+    saved = search_report.pruned_winners.load
+    verified = []
+
+    def load(root, cfg, task, fold, *, method, verify):
+        assert method == 'none' and verify
+        return saved(root, cfg, task, fold, verify=True)
+
+    def verify(cfg, name, step, key):
+        assert step == 'search_pruned' and key == 'search_f2'
+        verified.append(name)
+
+    monkeypatch.setattr(search_report.audit, 'verify_search_scores', verify)
+    monkeypatch.setattr(search_report.pruned_winners, 'bound_inputs', lambda *a, **kw: None)
+    monkeypatch.setattr(search_report.pruned_winners, 'load', load)
+    papers_tonight._counts(run, [], [])
+    assert search_report.completed_pruned(run) == 0
+    out = capsys.readouterr().out
+    assert 'Failed | logd | search_pruned | search_f2__capped' in out
+    assert 'logd | fold 2 | original | rmse, lower is better | dnn 0.5 at 25, 500 features' in out
+    assert 'tz_her2_binary | fold 2 | original | AUROC, higher is better' in out
+    assert '1024.5 seconds' in out and 'Verified 2 of 2' in out and '1 outer fold with' in out
+    assert sorted(verified) == ['logd', 'tz_her2_binary']
+    units['search_f2']['status'] = 'running'
+
+    def missing(*args):
+        raise ValueError('missing kNN score')
+
+    monkeypatch.setattr(search_report.audit, 'verify_search_scores', missing)
+    assert search_report.completed_pruned(run) == 1
+    out = capsys.readouterr().out
+    assert 'missing kNN score' in out and 'features' not in out and 'Verified 0 of 1' in out
