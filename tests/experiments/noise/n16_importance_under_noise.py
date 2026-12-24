@@ -168,6 +168,7 @@ from kirby.hybrid import compute_feature_importance
 # something with neighbours or distances; checked in this file 2026-10-05).
 from experiments.noise import noise_cache as nc
 from experiments.noise import _sim_axis_n15_n22 as sx
+from experiments.noise import noise_views
 from experiments.noise.importance_results import PAPERS_RESULT_SCHEMA
 from experiments.noise.noise_identity import archive_sha256, save_arrays
 
@@ -851,7 +852,11 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
           f"{ {r: int(reps[r].shape[1]) for r in rep_order} }")
     # Drop any scoring method that cannot run in this environment, before the sweep
     # rather than once per cell. See _usable_methods.
+    prepared = noise_views.prepare(data)
     _probe_X = reps[rep_order[0]]
+    if papers and hasattr(prepared['reps'][rep_order[0]], 'fit_split'):
+        probe = np.arange(min(60, n))
+        _probe_X = noise_views.fit(prepared, probe)['reps'][rep_order[0]][probe]
     requested_methods = imp_methods
     imp_methods, imp_unavailable = _usable_methods(imp_methods, _probe_X, labels)
     if papers and (not imp_methods or imp_unavailable or imp_methods != requested_methods):
@@ -997,11 +1002,11 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
 
     selections = {}
 
-    def _selection(fold_i, train_idx):
+    def _selection(fold_i, train_idx, fold_data):
         if fold_i not in selections:
             print(f"    [f{fold_i}] per-fold selection: {1 if papers else 2} base + 2 hybrids per "
                   f"model {models}", flush=True)
-            selections[fold_i] = _select_fold(data, dataset_name, fold_i,
+            selections[fold_i] = _select_fold(fold_data, dataset_name, fold_i,
                                               train_idx, n_folds)
             if papers:
                 from experiments.noise.noise_identity import unavailable_input
@@ -1053,7 +1058,14 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                 print(f"    [d{replicate} f{fold_i}] already in the "
                       f"checkpoint, skipped")
                 continue
-            sel = _selection(fold_i, train_idx)
+            fold_data = noise_views.fit(prepared, train_idx)
+            fold_reps = fold_data['reps']
+            names = noise_views.feature_lists(fold_reps)
+            if names:
+                saved = results.setdefault('training_feature_names', {}).setdefault(str(fold_i), names)
+                if saved != names:
+                    raise ValueError(f'n16 fold {fold_i}: training features changed')
+            sel = _selection(fold_i, train_idx, fold_data)
 
             # Each draw uses the same clean training selection.
             previous = results['fold_configurations'].get(str(fold_i))
@@ -1081,8 +1093,8 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                 results['fold_base_reps'][str(fold_i)] = base_by
             base_names = sorted(results['fold_base_reps'][str(fold_i)])
 
-            train_reps = {r: reps[r][train_idx] for r in rep_order}
-            val_reps = {r: reps[r][val_idx] for r in rep_order}
+            train_reps = {r: fold_reps[r][train_idx] for r in rep_order}
+            val_reps = {r: fold_reps[r][val_idx] for r in rep_order}
             g_train = None if groups is None else np.asarray(groups)[train_idx]
 
             # ---- BASE ARM: each selected representation, scored whole ----------
@@ -1239,7 +1251,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
 
         results['per_replicate'][str(replicate)] = _summarise_replicate(
             rep_block, rep_order, imp_methods, levels, fold_ids, reps, top_k,
-            arm, _hybrid_configs(models))
+            arm, _hybrid_configs(models), results.get('training_feature_names'))
 
         # Per-feature vectors go beside the JSON, not into it.
         _save_vectors(rep_block, output_dir, dataset_name, condition, replicate,
@@ -1332,7 +1344,7 @@ def _spread(rows, key):
     return fold_spread([r.get(key) for r in rows])
 
 
-def _base_cells(rep_block, method, rname, levels, fold_ids, width, top_k):
+def _base_cells(rep_block, method, rname, levels, fold_ids, width, top_k, by_fold=None):
     """The per-level cells of one (method, representation) in the base arm."""
     cells = {}
     for lv in levels:
@@ -1355,8 +1367,7 @@ def _base_cells(rep_block, method, rname, levels, fold_ids, width, top_k):
             continue
         cells[f'{lv:g}'] = _cell_from_rows(per_fold)
         cells[f'{lv:g}']['nogueira_topk_stability_across_folds'] = (
-            nogueira_stability(sets, width) if len(sets) > 1 else
-            'one fold, no spread')
+            _stability(sets, per_fold, rname, width, by_fold))
     # THE FLOOR: level 0.0 against itself under another scorer seed.
     floor_rows = []
     for f in fold_ids:
@@ -1393,8 +1404,17 @@ def _cell_from_rows(per_fold):
     }
 
 
+def _stability(sets, per_fold, name, width, by_fold):
+    if len(sets) < 2:
+        return 'one fold, no spread'
+    available = noise_views.width(name, width, by_fold, [r['fold'] for r in per_fold])
+    if available is None:
+        return noise_views.DIFFERENT_FEATURES
+    return nogueira_stability(sets, available)
+
+
 def _summarise_replicate(rep_block, rep_order, imp_methods, levels, fold_ids,
-                         reps, top_k, arm, hybrid_configs):
+                         reps, top_k, arm, hybrid_configs, by_fold=None):
     """Per (method, representation or hybrid configuration, level): the three
     rows against level 0.0, plus the floor. Every figure over folds is a
     noise_helpers.fold_spread (mean, sd, per fold; 'one fold, no spread' on
@@ -1405,7 +1425,7 @@ def _summarise_replicate(rep_block, rep_order, imp_methods, levels, fold_ids,
         for method in imp_methods:
             for rname in rep_order:
                 cells = _base_cells(rep_block, method, rname, levels, fold_ids,
-                                    int(reps[rname].shape[1]), top_k)
+                                    int(reps[rname].shape[1]), top_k, by_fold)
                 if cells:
                     out['base'].setdefault(method, {})[rname] = cells
 
@@ -1526,8 +1546,7 @@ def _summarise_replicate(rep_block, rep_order, imp_methods, levels, fold_ids,
                         'retained_fraction_of_level_zero': _spread(
                             per_fold, 'retained_fraction_of_level_zero'),
                         'nogueira_selection_stability_across_folds': (
-                            nogueira_stability(sets, width) if len(sets) > 1
-                            else 'one fold, no spread'),
+                            _stability(sets, per_fold, rname, width, by_fold)),
                     }
                 if cells:
                     out['hybrid'].setdefault(cfg, {})[rname] = cells

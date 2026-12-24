@@ -109,6 +109,7 @@ from experiments._shared import (
 )
 from experiments.decided_grid import decided_models
 from experiments.dataset_policy import noise_groups_for
+from experiments.noise import noise_views
 from experiments.noise.noise_helpers import pass_configurations, paper3_layout
 from experiments.noise.similarity_space import RESTRICTED_INPUTS
 from experiments.noise.noise_helpers import (
@@ -220,7 +221,7 @@ def n14_labels_and_repeats(data, dataset_name, config, output_dir):
     stage-0 noise diagnostics. n14's own scope guards are kept as they were.
     The cliff parts are in cliffs/cliff_sets.py (CLIFF_PARTS_MOVED)."""
     from experiments.noise import n14_activity_cliff_landscape as n14
-    from experiments._shared import cv_split, LARGE_N_SKIP_THRESHOLD, REP_DTYPE
+    from experiments._shared import cv_split, LARGE_N_SKIP_THRESHOLD
     from experiments.noise.noise_helpers import noise_n_folds
     from kirby.utils.noisy_labels import from_linear, stage0_diagnostics
 
@@ -261,16 +262,18 @@ def n14_labels_and_repeats(data, dataset_name, config, output_dir):
     stage0, stage0_error = None, None
     if reps and groups is not None:
         try:
-            X_concat = np.nan_to_num(np.hstack([
-                np.asarray(reps[k]).astype(REP_DTYPE, copy=False)
-                for k in sorted(reps)]), nan=0.0)
+            X_concat = noise_views.diagnostic_inputs(data)
+            split_features = isinstance(X_concat, noise_views.DiagnosticInputs)
             y_pos, params = from_linear(labels)
             n_splits = max(2, noise_n_folds(config))
 
             def _compute():
-                return n14._rescale_stage0(stage0_diagnostics(
+                result = n14._rescale_stage0(stage0_diagnostics(
                     X_concat, y_pos, groups, n_splits=n_splits,
                     splitter=cv_split), params)
+                if split_features:
+                    result['n_features_by_fold'] = X_concat.widths
+                return result
             if output_dir is None:
                 stage0 = _compute()
             else:
@@ -280,10 +283,13 @@ def n14_labels_and_repeats(data, dataset_name, config, output_dir):
                         'layout': n14.RESULT_LAYOUT,
                         'input': input_fingerprint(data, config),
                         'n_splits': int(n_splits),
-                        'width': int(X_concat.shape[1])})
+                        'width': 'training' if split_features else int(X_concat.shape[1])})
                 stage0 = ck.cached(['stage0'], _compute)
-            stage0['n_features'] = int(X_concat.shape[1])
+            if not split_features:
+                stage0['n_features'] = int(X_concat.shape[1])
         except Exception as exc:
+            if os.environ.get('KIRBY_PAPERS_RUN'):
+                raise
             stage0_error = f'{type(exc).__name__}: {exc}'
     else:
         stage0_error = 'no reps or no groups available'
@@ -930,7 +936,7 @@ def selected_features(data, dataset_name, model, factory, recipe, tr, va,
             for name, idx in hybrid_feature_signature(built[2])]
 
 
-def feature_stability_summary(stab_rows, widths, condition):
+def feature_stability_summary(stab_rows, widths, condition, names_by_fold=None):
     """c10's Part 2 summary, copied from the nested _assemble in c10.run:
     per model and hybrid slot, the across-fold Jaccard and Nogueira
     stability at level 0, the Jaccard of each damaged level against level 0
@@ -946,7 +952,7 @@ def feature_stability_summary(stab_rows, widths, condition):
             if not ss_:
                 continue
             sets = {(s['fold'], s['level'], s['draw']):
-                    {(name, int(i)) for name, idx in s['features'] for i in idx}
+                    noise_views.selection(s['features'], (names_by_fold or {}).get(str(s['fold']), {}))
                     for s in ss_}
             lvl0 = {f: v for (f, lv, _d), v in sets.items() if lv == 0.0}
             blk = {'condition': condition,
@@ -962,7 +968,18 @@ def feature_stability_summary(stab_rows, widths, condition):
                         jac.append(len(fs_[i] & fs_[j]) / u if u else 0.0)
                 blk['fold_jaccard_level0'] = fold_spread(jac)
                 blk['fold_jaccard_level0_unit'] = 'one value per pair of folds'
-                blk['nogueira_phi_level0'] = _nogueira_stability(fs_, widths)[0]
+                total = widths
+                if isinstance(widths, dict):
+                    counts = [noise_views.width(k, v, names_by_fold, lvl0) for k, v in widths.items()]
+                    total = None if None in counts else sum(counts)
+                if total is None:
+                    blk['nogueira_phi_level0'] = None
+                    blk['nogueira_absent'] = noise_views.DIFFERENT_FEATURES
+                elif isinstance(widths, dict):
+                    from experiments.complexity.c24_blueprint_transfer import nogueira_stability
+                    blk['nogueira_phi_level0'] = nogueira_stability(fs_, total)
+                else:
+                    blk['nogueira_phi_level0'] = _nogueira_stability(fs_, total)[0]
             else:
                 blk['fold_jaccard_level0'] = None
                 blk['fold_jaccard_level0_absent'] = 'fewer than 2 folds'
@@ -1061,6 +1078,8 @@ def run_labels_as_delivered(data, config, output_dir, dataset_name, **kwargs):
             out['n14'] = n14_labels_and_repeats(data, dataset_name, config,
                                                 parts_dir)
     except Exception as exc:
+        if os.environ.get('KIRBY_PAPERS_RUN'):
+            raise
         out['n14'] = {'error': f'{type(exc).__name__}: {exc}'}
 
     if task_type != 'regression':
@@ -1109,7 +1128,7 @@ def run_labels_as_delivered(data, config, output_dir, dataset_name, **kwargs):
 
     per_fold_37, oof_37, errors = [], {}, {}
     ref27, removal27, relabelled27, frec27 = {}, {}, {}, {}
-    for fold_i, train_idx, val_idx in folds:
+    for fold_i, train_idx, val_idx, fold_data in noise_views.fitted_folds(data, folds):
         train_idx, val_idx = np.asarray(train_idx), np.asarray(val_idx)
         fkey = f'f{fold_i}'
         got37 = units.get(['n37', int(fold_i)])
@@ -1127,18 +1146,18 @@ def run_labels_as_delivered(data, config, output_dir, dataset_name, **kwargs):
             if len(train_idx) <= n37.MAX_PAIR_ROWS or got27 is None:
                 try:
                     entries, pass_reps = pass_configurations(
-                        data, dataset_name, fold_i, train_idx, n_folds, labels[train_idx])
+                        fold_data, dataset_name, fold_i, train_idx, n_folds, labels[train_idx])
                 except Exception as exc:
                     why = f'per-fold searches failed: {type(exc).__name__}: {exc}'
                     errors[f'{fkey}|fold_configurations'] = why
                     print(f"      {why}")
             else:
                 # Recover the recorded refusal even when n27 was already saved.
-                entries, pass_reps = {}, data['reps']
+                entries, pass_reps = {}, fold_data['reps']
             if entries is not None and got37 is None:
                 sink.begin_unit()
                 frec, oof, errs = noise_budget_fold(
-                    dict(data, reps=pass_reps), dataset_name, sink, fold_i=fold_i,
+                    dict(fold_data, reps=pass_reps), dataset_name, sink, fold_i=fold_i,
                     train_idx=train_idx, val_idx=val_idx, entries=entries,
                     models=models, factories=factories, metric=metric,
                     task_type=task_type, est_reps=est_reps,
@@ -1154,7 +1173,7 @@ def run_labels_as_delivered(data, config, output_dir, dataset_name, **kwargs):
                 units.put(['n37', int(fold_i)], got37)
             if entries is not None and got27 is None:
                 sink.begin_unit()
-                got27 = _n27_fold(dict(data, reps=pass_reps), dataset_name, sink, fold_i=fold_i,
+                got27 = _n27_fold(dict(fold_data, reps=pass_reps), dataset_name, sink, fold_i=fold_i,
                                   train_idx=train_idx, val_idx=val_idx,
                                   entries=entries, models=models,
                                   factories=factories, metric=metric,
@@ -1354,15 +1373,18 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
     records, stab_rows, recipe_rows = [], [], []
     recipe_skipped, fold_records, unavailable, errors = {}, {}, {}, {}
     entries_by_fold = {}
-    widths = (sum(int(np.asarray(v).shape[1]) for v in data['reps'].values())
-              + sum(int(np.asarray(v).shape[1])
-                    for v in (data.get('augmentations') or {}).values()))
+    widths = {k: int(v.shape[1]) for k, v in data['reps'].items()}
+    widths.update({'augmentation_info/' + k: int(v.shape[1])
+                   for k, v in (data.get('augmentations') or {}).items()})
+    if not papers:
+        widths = sum(widths.values())
+    names_by_fold = {}
 
-    for fold_i, tr, va in folds:
+    for fold_i, tr, va, fold_data in noise_views.fitted_folds(data, folds):
         tr, va = np.asarray(tr), np.asarray(va)
         print(f"\n  fold {fold_i}: {len(tr)} training, {len(va)} held out")
         try:
-            entries = fold_configurations(data, dataset_name, fold_i=fold_i,
+            entries = fold_configurations(fold_data, dataset_name, fold_i=fold_i,
                                           train_idx=tr, n_folds=n_folds)
         except Exception as exc:
             why = f'per-fold searches failed: {type(exc).__name__}: {exc}'
@@ -1370,7 +1392,11 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
             print(f"    {why}")
             continue
         entries_by_fold[fold_i] = entries
+        names = noise_views.feature_lists(fold_data['reps'])
+        if names:
+            names_by_fold[str(fold_i)] = names
         fold_records[str(fold_i)] = {
+            **({'training_feature_names': names} if names else {}),
             'n_train': int(len(tr)), 'n_held_out': int(len(va)),
             'configurations': {m: configuration_record(entries.get(m))
                                for m in models}}
@@ -1379,13 +1405,13 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
         for cond, lv, d in cells:
             try:
                 y_tr, mask, _prov = inject_condition(
-                    data, dataset_name, cond, lv, d, train_idx=tr,
+                    fold_data, dataset_name, cond, lv, d, train_idx=tr,
                     groups=noise_groups, base_seed=NOISE_SEED)
             except Exception as exc:
                 errors[f'f{fold_i}|inject|{lv:g}|d{d}'] = f'{type(exc).__name__}: {exc}'
                 continue
             entries, pass_reps = pass_configurations(
-                data, dataset_name, fold_i, tr, n_folds, y_tr)
+                fold_data, dataset_name, fold_i, tr, n_folds, y_tr)
             y_tr = np.asarray(y_tr, dtype=float)
             for m in models:
                 key = ['score', int(fold_i), m, float(lv), int(d)]
@@ -1397,7 +1423,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                         continue
                     try:
                         ins, unav, names = fold_model_inputs(
-                            dict(data, reps=pass_reps), dataset_name, m, entry, train_idx=tr,
+                            dict(fold_data, reps=pass_reps), dataset_name, m, entry, train_idx=tr,
                             val_idx=va, y_train=y_tr, factory=factories[m],
                             metric=metric, spaces=CONFIGURATION_SPACES)
                         noise_timing.set_context(fold=int(fold_i), level=float(lv),
@@ -1442,7 +1468,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                     if sel is None:
                         try:
                             feats = selected_features(
-                                data, dataset_name, m, factories[m], recipe,
+                                fold_data, dataset_name, m, factories[m], recipe,
                                 tr, va, y_tr, metric)
                         except Exception as exc:
                             errors[f'f{fold_i}|{m}|{slot}|{lv:g}|d{d}|features'] = (
@@ -1461,12 +1487,12 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
     # (non-zero level, draw) and fold (c10.recipe_movement_fold).
     print(f"\n  c10 recipe movement: {len(cells) - 1} searches per fold on "
           f"damaged training labels")
-    for fold_i, tr, _va in folds:
+    for fold_i, tr, _va, fold_data in noise_views.fitted_folds(data, folds):
         if fold_i not in entries_by_fold:
             continue
         try:
             rows_, skipped_ = c10.recipe_movement_fold(
-                data, dataset_name, fold_i=fold_i, tr=np.asarray(tr),
+                fold_data, dataset_name, fold_i=fold_i, tr=np.asarray(tr),
                 n_folds=n_folds, entries=entries_by_fold[fold_i], cells=cells,
                 noise_groups=noise_groups, noise_seed=NOISE_SEED, ckpt=units)
             recipe_rows.extend(rows_)
@@ -1498,11 +1524,12 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
             'robustness': robustness_summary(records, condition, levels, draws,
                                              lower_is_better),
             'feature_stability': (
-                feature_stability_summary(stab_rows, widths, condition)
+                feature_stability_summary(stab_rows, widths, condition, names_by_fold)
                 if stability_here else
                 {'not_here': f'c10 Part 2 runs under the first kind swept '
                              f'({kinds[0] if kinds else None})'}),
             'feature_stability_rows': stab_rows,
+            **({'feature_widths': widths} if papers and stability_here else {}),
             'recipe_movement': c10.recipe_movement_summary(recipe_rows),
             'recipe_movement_rows': recipe_rows,
             'recipe_movement_skipped': recipe_skipped,

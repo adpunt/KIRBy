@@ -87,6 +87,12 @@ def worker_inputs():
         return {}
     from experiments.papers.additional_search import worker_importance
     inputs = worker_importance()
+    ids = dispatched_ids()
+    if ids:
+        from experiments.noise.noise_views import identity
+        if len(ids) != 1:
+            raise ValueError('Each noise experiment needs one prediction task')
+        inputs.update(identity(next(iter(ids))))
     if request_id:
         inputs['n44_request_id'] = request_id
     if roles:

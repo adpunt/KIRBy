@@ -145,6 +145,7 @@ from experiments._shared import (
 from experiments.cliffs.required import n44_needs_definitions, n44_request_id
 from experiments.decided_grid import decided_models
 from experiments.dataset_policy import noise_groups_for
+from experiments.noise import noise_views
 from experiments.noise.noise_helpers import pass_configurations, paper3_layout
 from experiments.noise.noise_identity import expected_ids, unavailable_input
 from experiments.noise.saved_fits import cleanup_search_problem, finished_cleanup_fit
@@ -1333,7 +1334,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
           f"passes; {n_folds} outer folds; models {models}; inputs "
           f"{list(model_inputs)}; {len(CLEANUPS)} cleanups; rows -> {sink.path}")
 
-    for fold_i, train_idx, val_idx in folds:
+    for fold_i, train_idx, val_idx, fold_data in noise_views.fitted_folds(data, folds):
         train_idx = np.asarray(train_idx)
         val_idx = np.asarray(val_idx)
         all_keys = [[int(fold_i), float(lv), int(dr), m, sp]
@@ -1363,7 +1364,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
             try:
                 with noise_timing.timed('cliff_context'):
                     fold_ctx, cliff_stored, crec = fold_cliff_context(
-                        data, dataset_name, train_idx=train_idx,
+                        fold_data, dataset_name, train_idx=train_idx,
                         fold_i=fold_i, n_folds=n_folds, stored=stored)
                 if cliff_records[str(fold_i)]['context'] is None:
                     definition_ckpt.put(['context', int(fold_i)], crec)
@@ -1390,7 +1391,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                                      model=None, model_input=None)
             try:
                 y0, cmask, prov = inject_condition(
-                    data, dataset_name, condition, level, draw,
+                    fold_data, dataset_name, condition, level, draw,
                     train_idx=train_idx, groups=noise_groups)
                 provenance.setdefault(f'level={level:g}|draw={draw}',
                                       convert_numpy(prov))
@@ -1398,7 +1399,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                 errors.add(f'inject|level={level:g}', exc)
                 continue
             entries, reps = pass_configurations(
-                data, dataset_name, fold_i, train_idx, n_folds, y0)
+                fold_data, dataset_name, fold_i, train_idx, n_folds, y0)
             selection = {m: configuration_record(entries.get(m)) for m in models}
             if papers:
                 problem = cleanup_search_problem(selection, models)
@@ -1445,7 +1446,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                 try:
                     cliff_train, rand_train, n_random_drawn = \
                         n42._cliff_masks(
-                            data, dataset_name, y0, train_idx, is_clf, fold_i,
+                            fold_data, dataset_name, y0, train_idx, is_clf, fold_i,
                             int(draw), cliff_structure,
                             structure_info=cliff_structure_info)
                     if n_random_drawn < int(cliff_train.sum()):
@@ -1476,7 +1477,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                 noise_timing.set_context(model=m, model_input=None)
                 try:
                     ins, ins_unavail, _names = fold_model_inputs(
-                        dict(data, reps=reps), dataset_name, m, entry, train_idx=train_idx,
+                        dict(fold_data, reps=reps), dataset_name, m, entry, train_idx=train_idx,
                         val_idx=val_idx, y_train=y0, factory=factories[m],
                         metric=metric, spaces=model_inputs)
                     with noise_timing.timed('neighbour_spaces'):

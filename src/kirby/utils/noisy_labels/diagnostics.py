@@ -39,7 +39,6 @@ def stage0_diagnostics(
     `make_model` deliberately does not choose (see `core._lgb_threads`: one
     thread is 346x faster on 4 features and 139.6s slower on 200).
     """
-    X = np.asarray(X, dtype=float)
     y = np.asarray(y, dtype=float).ravel()
     ly = np.log(y)
     oof = oof_log_predict(X, y, groups, n_splits=n_splits, seed=seed,

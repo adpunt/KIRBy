@@ -401,7 +401,9 @@ def validate_result(path, dataset, unit_key, expected_folds, summary, *, options
         if request_id is not None:
             inputs['n44_request_id'] = request_id
         from experiments.papers.additional_search import importance_identity
+        from experiments.noise.noise_views import identity
         inputs.update(importance_identity(dataset))
+        inputs.update(identity(dataset))
         for name, value in inputs.items():
             require(fp.get(name) == value, f'missing or changed {name}')
     require(fp.get('labels_hash') is not None and fp.get('n_splits') == 5,

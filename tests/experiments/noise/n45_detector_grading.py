@@ -146,6 +146,7 @@ from experiments._shared import (
 )
 from experiments.decided_grid import decided_models
 from experiments.dataset_policy import noise_groups_for
+from experiments.noise import noise_views
 from experiments.noise.noise_helpers import pass_configurations, paper3_layout
 from experiments.noise.similarity_space import RESTRICTED_INPUTS
 from experiments.noise.noise_helpers import (
@@ -762,7 +763,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
           f"passes; {n_folds} outer folds; models {models}; inputs "
           f"{list(MODEL_INPUTS)}; rows -> {sink.path}")
 
-    for fold_i, train_idx, val_idx in folds:
+    for fold_i, train_idx, val_idx, fold_data in noise_views.fitted_folds(data, folds):
         train_idx = np.asarray(train_idx)
         val_idx = np.asarray(val_idx)
         all_keys = [[int(fold_i), float(lv), int(dr), m, mi]
@@ -797,7 +798,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                 continue
             try:
                 y0, cmask, prov = inject_condition(
-                    data, dataset_name, condition, level, draw,
+                    fold_data, dataset_name, condition, level, draw,
                     train_idx=train_idx, groups=noise_groups)
                 provenance.setdefault(f'level={level:g}|draw={draw}',
                                       convert_numpy(prov))
@@ -805,7 +806,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                 errors.add(f'inject|level={level:g}', exc)
                 continue
             entries, reps = pass_configurations(
-                data, dataset_name, fold_i, train_idx, n_folds, y0)
+                fold_data, dataset_name, fold_i, train_idx, n_folds, y0)
             selection = {m: configuration_record(entries.get(m)) for m in models}
             frec['passes'][f'{level:g}|{draw}'] = selection
             fold_ckpt.put([int(fold_i), float(level), int(draw)], selection)
@@ -824,7 +825,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                     continue
                 try:
                     ins, ins_unavail, _names = fold_model_inputs(
-                        dict(data, reps=reps), dataset_name, m, entry, train_idx=train_idx,
+                        dict(fold_data, reps=reps), dataset_name, m, entry, train_idx=train_idx,
                         val_idx=val_idx, y_train=y0, factory=factories[m],
                         metric=metric, spaces=MODEL_INPUTS)
                     sp_tr, sp_va, sp_unavail = n07.fold_similarity_spaces(
@@ -1298,7 +1299,7 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
         scores.setdefault(space, {}).setdefault(
             key, np.full(n, np.nan))[vi] = v
 
-    for fold_i, train_idx, val_idx in folds:
+    for fold_i, train_idx, val_idx, fold_data in noise_views.fitted_folds(data, folds):
         train_idx, val_idx = np.asarray(train_idx), np.asarray(val_idx)
         done = None if force_rerun else ckpt.get(['fold', int(fold_i)])
         npz = (None if output_dir is None else os.path.join(
@@ -1327,7 +1328,7 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
                 'configurations': {}, 'unavailable': {}, 'not_scored': {}}
         try:
             entries, pass_reps = pass_configurations(
-                data, dataset_name, fold_i, train_idx, n_folds, labels[train_idx])
+                fold_data, dataset_name, fold_i, train_idx, n_folds, labels[train_idx])
         except Exception as exc:
             if ids:
                 raise
@@ -1340,7 +1341,7 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
         y_rows = labels[rows]
         excl_rows = exclusion[rows]
         g_rows = fold_groups_all[rows]
-        smi_rows = sx.smiles_for(data, rows)
+        smi_rows = sx.smiles_for(fold_data, rows)
         fold_scores = {}
         for m in models_:
             entry = entries.get(m)
@@ -1348,7 +1349,7 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
                 raise ValueError(f'n45 real-label search failed on fold {fold_i} for {m}')
             try:
                 ins, unav, names = fold_model_inputs(
-                    dict(data, reps=pass_reps), dataset_name, m, entry, train_idx=train_idx,
+                    dict(fold_data, reps=pass_reps), dataset_name, m, entry, train_idx=train_idx,
                     val_idx=val_idx, y_train=labels[train_idx],
                     factory=factories[m], metric=metric, spaces=MODEL_INPUTS)
             except Exception as exc:
@@ -1371,7 +1372,7 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
                                       else np.asarray(sg)[train_idx]),
                         base_reps=entry.get('base') or [],
                         recipes=entry.get('recipes') or {},
-                        augmentations=data.get('augmentations'), model_name=m,
+                        augmentations=fold_data.get('augmentations'), model_name=m,
                         model_factory=factories.get(m), metric=metric,
                         task_type=task_type)
                     spaces_rows = {k: np.vstack([sp_tr[k], sp_va[k]])

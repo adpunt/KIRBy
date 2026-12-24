@@ -28,6 +28,8 @@ def _selections(result, summary, folds):
     for f in folds:
         original = summary['folds'][str(f)]
         configs = result['fold_configurations'][str(f)]
+        if original.get('training_feature_names', {}) != result.get('training_feature_names', {}).get(str(f), {}):
+            raise ValueError(f'n16 fold {f}: training features differ from n47')
         if (original['n_train'] + original['n_held_out'] != result['n_samples']
                 or set(configs) != set(models)):
             raise ValueError(f'n16 incomplete model inputs for fold {f}')
@@ -133,6 +135,10 @@ def validate_importance(summary, dataset, condition, folds, paths):
                 or set(record['vector_sha256']) != reps
                 or [Path(p).name for p in record['vector_files']] != [p.name for p in paths]):
             raise ValueError(f'{dataset}: missing, failed or mismatched n16 comparison for {condition}')
+        stability = summary.get('c10', {}).get('feature_stability', {})
+        if (stability and 'not_here' not in stability and len(folds) > 1
+                and not summary['c10'].get('feature_widths')):
+            raise ValueError(f'{dataset}: missing candidate widths for feature stability')
         bases, hybrids = _selections(record, summary, folds)
         for rep, path in enumerate(paths):
             block = record['per_replicate'][str(rep)]

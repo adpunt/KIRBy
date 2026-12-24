@@ -167,8 +167,9 @@ def oof_predict(
     production parity. It must yield (train_idx, val_idx) and cover every row as
     a validation row exactly once (GroupKFold and cv_split both do).
     """
-    X = np.asarray(X, dtype=float)
+    training_split = getattr(X, 'kirby_training_split', None)
     y = np.asarray(y, dtype=float).ravel()
+    X = np.asarray(X, dtype=float) if training_split is None else np.arange(len(y))
     k = _safe_n_splits(groups, n_splits)
     split = splitter or group_kfold_splitter
 
@@ -176,8 +177,12 @@ def oof_predict(
     for tr, te in split(groups, k, X, y, seed=seed):
         m = make_model(params)
         w = sample_weight[tr] if sample_weight is not None else None
-        m.fit(X[tr], y[tr], sample_weight=w)
-        oof[te] = m.predict(X[te])
+        if training_split is None:
+            fit, test = X[tr], X[te]
+        else:
+            fit, test = (np.asarray(part, dtype=float) for part in training_split(tr, te))
+        m.fit(fit, y[tr], sample_weight=w)
+        oof[te] = m.predict(test)
     if np.any(np.isnan(oof)):
         raise RuntimeError(
             "OOF prediction left NaNs; the splitter did not cover all rows as "

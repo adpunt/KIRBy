@@ -462,6 +462,8 @@ C24 asks how consistently the hybrid chooses the same features. Two folds can of
 
 Matching names identifies the difference. Counting the three features offered across both folds gives a Nogueira stability score of −0.5 in this example. Another choice is to report this score only where all folds offered exactly the same features. This choice affects the stability summary. The prediction scores and selected features can be saved either way. No new rule has been selected.
 
+Paper 3 asks the same question when measuring what happens to feature selection after noise is added. If every fold offers the same features, the Paper 2 and Paper 3 calculations now agree. If the graph features available on the folds differ, Paper 3 saves the feature names, the overlap and the predictions. Only the Nogueira score for those different lists still needs your choice. The comparisons of damaged and original labels within one fold use exactly the same available features.
+
 ### 25. Which reaction features should be added to the comparison?
 
 On Buchwald–Hartwig and the Doyle plates the question is whether a hybrid gains from information on which chemical bonds changed. B10 measures RMSE for each individual view and tests the effect of adding 30 counts of bond changes. On each task it has 16 views alone and 15 with the counts added, each tested with two models. That gives 62 results per task. The B10 files and the held-out predictions need checking before choosing the views.

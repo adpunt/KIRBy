@@ -10640,7 +10640,7 @@ def fingerprint_mismatch(stored, current):
     if stored.get('reduced_search_ids') != current.get('reduced_search_ids'):
         return 'the reduced search settings changed'
     if current.get('reduced_search_ids'):
-        for key in ('only_folds', 'noise_hybrid_roles', 'n44_request_id'):
+        for key in ('only_folds', 'noise_hybrid_roles', 'n44_request_id', 'noise_training_views'):
             if stored.get(key) != current.get(key):
                 return f'{key} changed: {stored.get(key)!r} -> {current.get(key)!r}'
     for key in ('n_samples', 'labels_hash', 'groups_hash', 'n_groups',

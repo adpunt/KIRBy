@@ -147,6 +147,7 @@ from experiments._shared import (
 )
 from experiments.decided_grid import decided_models
 from experiments.dataset_policy import noise_groups_for
+from experiments.noise import noise_views
 from experiments.noise.noise_helpers import pass_configurations, paper3_layout
 from experiments.noise.similarity_space import RESTRICTED_INPUTS
 from experiments.noise.noise_helpers import (
@@ -962,7 +963,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
           f"{LNL_MODEL}; n33 models {n33_models}; n40 models {n40_models} "
           f"(host {host}); rows -> {sink.path}")
 
-    for fold_i, train_idx, val_idx in folds:
+    for fold_i, train_idx, val_idx, fold_data in noise_views.fitted_folds(data, folds):
         train_idx = np.asarray(train_idx)
         val_idx = np.asarray(val_idx)
         y_clean = labels[train_idx]
@@ -989,7 +990,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                                      draw=int(draw), model_input=None)
             try:
                 y0, cmask, prov = inject_condition(
-                    data, dataset_name, condition, level, draw,
+                    fold_data, dataset_name, condition, level, draw,
                     train_idx=train_idx, groups=noise_groups)
                 provenance.setdefault(pass_name, convert_numpy(prov))
             except Exception as exc:
@@ -1001,7 +1002,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
             try:
                 with noise_timing.timed('search'):
                     entry = n09._dnn_fold_entry(
-                        data, dataset_name, fold_i=fold_i, train_idx=train_idx,
+                        fold_data, dataset_name, fold_i=fold_i, train_idx=train_idx,
                         val_idx=val_idx, n_folds=n_folds, y_search_train=y0,
                         is_clf=is_clf, classes_=classes_, task_type=task_type,
                         metric=metric)
@@ -1022,7 +1023,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                 return n09._BaselineDNN(random_state=42 + int(fold_i),
                                         is_clf=is_clf, classes_=classes_)
             selections, pass_reps = pass_configurations(
-                data, dataset_name, fold_i, train_idx, n_folds, y0,
+                fold_data, dataset_name, fold_i, train_idx, n_folds, y0,
                 search=bool(n40_models and sim_settings))
             if papers and n40_models and sim_settings:
                 for model in n33_models:  # general selections exclude kNN
@@ -1034,7 +1035,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                                 'search failed' in why or 'search raised' in why):
                             raise ValueError(f'n43 fold {fold_i}: {why}')
             spaces, unav, names = fold_model_inputs(
-                dict(data, reps=pass_reps), dataset_name, LNL_MODEL, entry, train_idx=train_idx,
+                dict(fold_data, reps=pass_reps), dataset_name, LNL_MODEL, entry, train_idx=train_idx,
                 val_idx=val_idx, y_train=y0, factory=_factory, metric=metric,
                 spaces=FIT_SPACES)
             unav = dict(unav)
@@ -1047,7 +1048,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
             if 'hybrid' in spaces:
                 try:
                     Xw_tr, Xw_va, why = n09._weighted_copy(
-                        data, dataset_name, entry, train_idx=train_idx,
+                        fold_data, dataset_name, entry, train_idx=train_idx,
                         val_idx=val_idx, y_train=y0, factory=_factory,
                         metric=metric, X_hyb_tr=spaces['hybrid'][0],
                         X_hyb_va=spaces['hybrid'][1])
@@ -1084,7 +1085,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                                 recipes[name] = selected[name]
                                 break
                     fsim = n32.fold_similarity(
-                        dataset_name, data, reps=pass_reps,
+                        dataset_name, fold_data, reps=pass_reps,
                         train_idx=train_idx, val_idx=val_idx, y_train=y0,
                         groups_train=(g_tr if g_tr is not None
                                       else np.arange(len(train_idx))),
