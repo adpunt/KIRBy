@@ -97,6 +97,7 @@ def _checked_scores(row, metric, values, has_blueprint):
             or row['score_mean'] != float(np.mean(values))
             or row['score_std'] != float(np.std(values))):
         raise ValueError('inconsistent metric, inner scores, mean, spread or missing blueprint')
+    result_cache.feature_counts(row, len(values))
     return len(values)
 
 
@@ -112,7 +113,7 @@ def _read(db, name, searches, issues, *, method='none'):
     if set(result_cache.ALL_COLS) - fields - {'input_kind'}:
         raise ValueError('missing saved search fields')
     query = ('SELECT ' + ','.join(keys) + ',score_mean,score_std,ranking_metric,'
-             'fold_scores_json,length(blueprint)>0 AS has_blueprint FROM results')
+             'fold_scores_json,n_features,metrics_json,length(blueprint)>0 AS has_blueprint FROM results')
     identity = None
     expected, seen, best, inner = {}, {}, {}, set()
     observed = {key: set() for key in searches}

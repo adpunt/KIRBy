@@ -29,7 +29,8 @@ def pruned_counts(path, inputs, method):
         db.execute('PRAGMA trusted_schema=OFF')
         db.execute('PRAGMA query_only=ON')
         for item in db.execute("""SELECT tier,objective,model,aug_strategy,labels_hash,groups_hash,
-                metric,ranking_metric,score_mean,score_std,fold_scores_json,length(blueprint) AS has_blueprint
+                metric,ranking_metric,score_mean,score_std,fold_scores_json,budget,n_features,metrics_json,
+                length(blueprint) AS has_blueprint
                 FROM results WHERE rep_subset='all'"""):
             if (item['aug_strategy'] != method
                     or any(item[k] != inputs[k] for k in ('labels_hash', 'groups_hash'))):

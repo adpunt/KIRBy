@@ -74,6 +74,7 @@ def test_actual_search_and_rebuild_agree_on_views(tmp_path, monkeypatch, signal)
             score()
         return
     result = score()
+    assert result['features_by_fold'] == [result['n_features']]
     assert set(result['blueprint'].allocation_per_fold[0]) == {'c', 'd'}
     chosen, _ = engine.restrict_to_rep_count(views, result['blueprint'], scores)
     assert set(chosen) == {'c', 'd'}

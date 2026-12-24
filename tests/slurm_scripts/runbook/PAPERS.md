@@ -268,7 +268,7 @@ python3 -Bu tests/experiments/papers/ledger.py --run "${NEW_RUN:?}" search-repor
 
 Read one comparison at a time. The prediction task, outer fold, model, feature budget and augmentation are the same. At present full tries every setting at the budget selected by pruned. For an error such as RMSE, loss is the shorter search’s error minus full’s error. For a score such as AUROC it is full’s score minus the shorter search’s score. Positive means worse in either case. If a shared configuration gave different scores, check why before attributing any loss to the shorter list.
 
-The feature count is the mean across inner folds stored for the winner. A range covers tied winners. Scoring seconds sum the times for the saved configurations at this budget. Setup, earlier pruning work and interruptions can cost more. Measure the whole search on the same work before quoting an end-to-end speedup. Comparing an entire pruned fold with one full model at one budget would be misleading.
+For new results the range covers every inner fold of the winner and any ties. If any winner has only an older rounded mean, the report gives the means rounded down for all winners and labels them. These older results cannot establish whether every fold stayed within the cap. Scoring seconds sum the times for the saved configurations at this budget. Setup, earlier pruning work and interruptions can cost more. Measure the whole search on the same work before quoting an end-to-end speedup. Comparing an entire pruned fold with one full model at one budget would be misleading.
 
 ### How to use a reduced search
 

@@ -194,6 +194,41 @@ class StaleResultDB(RuntimeError):
     """
 
 
+# Keep counts alongside the metrics so earlier databases stay readable.
+# The reserved entry is removed before returning a model's prediction metrics.
+_FOLD_WIDTHS = '_kirby_features_by_fold'
+
+
+def feature_counts(record, n_folds):
+    """Verify the counts for an individual fit, if recorded, without loading its blueprint."""
+    keys = record.keys()
+    if 'metrics_json' in keys:
+        text = record['metrics_json']
+        if text is not None and not isinstance(text, str):
+            raise ValueError('Invalid saved feature counts')
+        if not text or _FOLD_WIDTHS not in text:
+            return None
+        metadata = json.loads(text)
+        if not isinstance(metadata, dict) or _FOLD_WIDTHS not in metadata:
+            raise ValueError('Invalid saved feature counts')
+        values = metadata[_FOLD_WIDTHS]
+    elif 'features_by_fold' in keys:
+        values = record['features_by_fold']
+    else:
+        return None
+    if (not isinstance(values, list) or not values or len(values) != n_folds
+            or any(type(n) is not int or n < 1 for n in values)
+            or 'n_features' not in keys or type(record['n_features']) is not int
+            or record['n_features'] != sum(values) // n_folds):
+        raise ValueError('Inconsistent feature counts across the inner folds')
+    if 'aug_strategy' in keys and record['aug_strategy'] == 'capped':
+        if 'budget' not in keys or not str(record['budget']).isdecimal():
+            raise ValueError('Missing or invalid budget for capped augmentation')
+        if max(values) > int(record['budget']):
+            raise ValueError('Capped augmentation exceeded the feature budget in an inner fold')
+    return values
+
+
 def canon(v: Any) -> str:
     """Canonical TEXT form of a key value (None -> '' so it matches with `=`)."""
     if v is None:
@@ -333,6 +368,9 @@ class ResultCache:
                 d['blueprint'] = pickle.loads(d['blueprint'])
             d['fold_scores'] = json.loads(d.pop('fold_scores_json') or 'null')
             d['metrics'] = json.loads(d.pop('metrics_json') or 'null')
+            if isinstance(d['metrics'], dict) and _FOLD_WIDTHS in d['metrics']:
+                d['features_by_fold'] = d['metrics'].pop(_FOLD_WIDTHS)
+                feature_counts(d, len(d['fold_scores'] or ()))
             d['_cfg_key'] = self.row_cfg_key(d)
             out.append(d)
         return out
@@ -369,8 +407,11 @@ class ResultCache:
             vals.append(r.get('ranking_metric'))
             vals.append(json.dumps(r.get('fold_scores'))
                         if r.get('fold_scores') is not None else None)
-            vals.append(json.dumps(r.get('metrics'))
-                        if r.get('metrics') is not None else None)
+            metrics = r.get('metrics')
+            if 'features_by_fold' in r:
+                counts = feature_counts(r, len(r.get('fold_scores') or ()))
+                metrics = {**(metrics or {}), _FOLD_WIDTHS: counts}
+            vals.append(json.dumps(metrics) if metrics is not None else None)
             vals.append(r.get('n_features'))
             vals.append(r.get('time_seconds'))
             vals.append(int(r['had_imputation'])

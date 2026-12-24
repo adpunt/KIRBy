@@ -109,7 +109,7 @@ def _read(path, revision, info_json, grid_json, constants_json, names):
     # fmean, which can differ in the last bit. Never unpickle a blueprint.
     query = f"""SELECT {','.join(constants)}, model, budget, metric, ranking_metric,
                        allocation_method, importance_method, internal_evaluator, rep_count,
-                       score_mean, score_std, fold_scores_json, length(blueprint) AS has_blueprint
+                       score_mean, score_std, fold_scores_json, n_features, metrics_json, length(blueprint) AS has_blueprint
                 FROM results WHERE tier=? AND objective='predictive'
                     AND aug_strategy=? AND rep_subset='all' AND tune=''
                 ORDER BY model, budget, allocation_method, importance_method, internal_evaluator, rep_count"""

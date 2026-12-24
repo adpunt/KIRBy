@@ -119,7 +119,7 @@ def _read(path, task, model, source, grid, *, partial=False, general_model_only=
         if set(result_cache.ALL_COLS) - fields or set(result_cache.KEY_COLS) != set(identity) | set(axes):
             raise ValueError(f'{path}: unexpected search schema')
         query = ('SELECT ' + ','.join(result_cache.KEY_COLS) + ',score_mean,score_std,'
-                 'ranking_metric,fold_scores_json,length(blueprint)>0 AS has_blueprint FROM results')
+                 'ranking_metric,fold_scores_json,n_features,metrics_json,length(blueprint)>0 AS has_blueprint FROM results')
         params = ()
         if general_model_only:
             query += " WHERE tier=? AND objective='predictive' AND model=?"

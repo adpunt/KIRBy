@@ -6841,6 +6841,12 @@ def _evaluate_hybrid_config(
             f"rows are one group, are too few to fit, or carry one class only. "
             f"That is the dataset's grouping, not the recipe.")
 
+    # Forced views use their own features outside the budget. Papers compares
+    # the original, capped and uncapped searches without any forced views.
+    record_widths = bool(os.environ.get('KIRBY_PAPERS_RUN')) and not forced_augmentations
+    if record_widths and augmentation_strategy == 'capped' and max(fold_n_features) > budget:
+        raise ValueError(f'Capped augmentation exceeded the budget of {budget} features')
+
     elapsed = time.time() - start_time
     # Seconds per step, summed over the inner folds; printed to the log only,
     # never stored. "other" is the rest of the configuration's seconds.
@@ -6932,6 +6938,8 @@ def _evaluate_hybrid_config(
         # Ranking still uses score_mean; this is stored alongside.
         'metrics': _aggregate_fold_metrics(fold_metric_dicts),
         'n_features': int(np.mean(fold_n_features)),
+        **({'features_by_fold': [int(n) for n in fold_n_features]}
+           if record_widths else {}),
         'time_seconds': elapsed,
         'allocation_method': allocation_method,
         'importance_method': importance_method,
@@ -7700,6 +7708,8 @@ def _result_to_db_row(identity: Dict[str, Any], result: dict,
     # recorded when nothing was. It is an identity column since 2026-09-10 and
     # arrives through `identity` above; overwriting it here would undo that.
     row['n_features'] = result.get('n_features')
+    if 'features_by_fold' in result:
+        row['features_by_fold'] = result['features_by_fold']
     row['time_seconds'] = result.get('time_seconds')
     row['had_imputation'] = result.get('had_imputation')
     row['blueprint'] = result.get('blueprint')
@@ -7750,6 +7760,8 @@ def _db_row_to_result(row: Dict[str, Any]) -> dict:
     # The engine attaches 'rep_subset' only for non-'all' rep sets.
     if row.get('rep_subset') not in ('all', '', None):
         r['rep_subset'] = row['rep_subset']
+    if 'features_by_fold' in row:
+        r['features_by_fold'] = list(row['features_by_fold'])
     return r
 
 
