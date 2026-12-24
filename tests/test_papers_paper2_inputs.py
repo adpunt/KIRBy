@@ -112,3 +112,40 @@ def test_c04_learns_features_on_training_rows_without_a_search(tmp_path, monkeyp
         validate()
     with pytest.raises(ValueError, match='Missing c04'):
         paper2.validate(dict(dataset=task, result_status='skipped'), task, 'c04', settings)
+
+
+def test_measurement_folds_compare_to_each_other(tmp_path, monkeypatch):
+    from experiments.papers import view_results
+    from test_paper2_vector import c02 as grid, training_details
+    from test_papers_view_results import single_views
+
+    task, name = 'herg_ic50', 'graph_kernel'
+    settings, current, _ = early_run(tmp_path, task)
+    del settings['searches']['pruned']['augmentation']
+    (tmp_path / ledger.SETTINGS_NAME).write_text(json.dumps(settings))
+    stage = dict(name='paper2', units={k: dict(status='pending') for k in ('c01', 'c02', 'c04')})
+    current.row(task)['stages'].append(stage)
+    current.path.write_text(json.dumps(current.state))
+    monkeypatch.setattr(pruned_winners, 'load', lambda *a, **kw: pytest.fail('molecule means'))
+    folder = tmp_path / 'complexity'
+    single = single_views(task, [10] * 5)
+    fingerprint = dict(n_samples=50, n_splits=5, labels_hash=123, groups_hash=456)
+    single['input_fingerprint'] = fingerprint
+    paper2.validate(single, task, 'c01', settings, complexity_dir=folder)
+    path = folder / 'c01_rep_characterization' / f'{task}.json'
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(single))
+    stage['units']['c01']['status'] = 'ok'
+    current.path.write_text(json.dumps(current.state))
+    scores = grid(task, widths=single['_rep_dims']['per_rep'])
+    scores['input_fingerprint'] = fingerprint
+    paper2.validate(scores, task, 'c02', settings, complexity_dir=folder)
+    scores['per_fold'][1]['training_views'][name]['values_sha256'] = 'f' * 64
+    with pytest.raises(ValueError, match='Different measurement inputs'):
+        paper2.validate(scores, task, 'c02', settings, complexity_dir=folder)
+    neighbour = dict(dataset=task, input_fingerprint=fingerprint, per_fold=[
+        dict(fold=i, n_held_out_rows=10, **training_details({name: 64}, i)) for i in range(5)])
+    view_results.check_sources(neighbour, task, 'c04', 5, folder)
+    neighbour['input_fingerprint'] = dict(fingerprint, groups_hash=567)
+    with pytest.raises(ValueError, match='Different measurement inputs'):
+        view_results.check_sources(neighbour, task, 'c04', 5, folder)

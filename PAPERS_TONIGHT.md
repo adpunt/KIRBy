@@ -8,7 +8,7 @@
 | Main searches | 0 of 195 original folds | 10 confirmed running. Add 155 capped and 155 uncapped searches on the same folds. |
 | Full comparisons | 0 of 400 | Check the full search at the selected budget for each model and fold. |
 | Reduced comparisons | Absent from this run | Add 400 after checking compatibility with existing jobs. |
-| Paper 2 | 0 of 877 | Open the experiments that have their inputs and settings. Check the outline for anything missing from these 877. |
+| Paper 2 | 0 of 877 | Open the experiments with checked inputs and settings. Six further comparisons from the outline are listed below. |
 | Paper 3 | 0 of 1,040, plus 800 later noise calculations | Start the independent MoleculeACE check. Verify the other experiments and review the first noise results before the later folds. |
 | Pretraining | 36 of 55 search comparisons recorded, 0 of 220 training calculations | Verify the two newest comparisons, the molecule lists and the training checks. |
 | New datasets and sequence comparisons | No initial model sweeps registered in this run | Add the new work after the input and model checks. Keep the current 39 vector tasks. |
@@ -57,11 +57,35 @@ Use this file across chats. Record the time, what actually ran, the result and t
 
 The December run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`. The separate hERG Ki run is for checking the code. Its scores stay out of both papers.
 
+24 December, 17:40 · In `052f75bd`, three experiments can start after a task’s views are checked. The separate MoleculeACE check can run as soon as its own data are available. These routes still need checking on ARC. In `97433b79`, the ChEMBL comparison reads all the methods in the main search. No experiment has been opened on ARC by either change.
+
+| What can run | What must finish first |
+|---|---|
+| Paper 2 · C01, how well each view predicts on its own · 39 tasks | The views for that task |
+| Paper 2 · C04, feature importance and neighbours · 26 regression tasks | The views for that task |
+| Paper 3 · S01, distances in each representation · 30 tasks | The representations for that task |
+| Paper 3 · MoleculeACE cliff check · one comparison | Its 30 source files |
+| Main full and reduced comparisons | All approved pruned searches for the model’s fold |
+| Experiments that use a main hybrid | All approved pruned searches for their own task. Check the settings for the experiment too. |
+| Experiments that change the training samples or labels | Run the required new search in that experiment. An original hybrid for comparison still needs the original search. |
+| Pretraining | Its own matched searches, molecule lists, model files and training checks |
+
 ### ARC progress
 
 24 December, 17:14 · Revision `b0ea8b23` could read the December queue. Slurm confirmed 10 main searches, 11 pretraining comparisons and one FLAb build. The earlier verification read 34 completed search comparisons and checked all 31 completed builds.
 
 ### Paper 2
+
+The December plan lacks these six comparisons from the outline. The two marked tentative need Adelaide’s decision before they become scheduled work.
+
+| Comparison | Next step |
+|---|---|
+| C03, how the number of features varies between groups of datasets | Read C02 results for the chosen groups and check the group definitions. |
+| Transfer a hybrid from one prediction task to another | Confirm the source and target pairs. Run the searches for transfer inside the experiment. |
+| Reaction fingerprints | Check the reaction screen and compare the single fingerprint with the hybrid. |
+| MODNet | Register the Matbench data and its published folds. Confirm the starting model and feature choices. |
+| Tentative · features used by a molecule generator | Check whether all four feature sets are distinct before deciding on a run. |
+| Tentative · trastuzumab–HER2 | Confirm the zero-shot comparison. The existing script also runs other comparisons. |
 
 ### Paper 3 similarity and noise
 

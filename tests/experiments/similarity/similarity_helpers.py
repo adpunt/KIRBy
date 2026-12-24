@@ -1745,9 +1745,16 @@ def _screen_rep_pool(reps: dict, pool_label: str):
         reasons 'all_nan', 'all_zero_after_nan_fill', 'all_zero',
         'empty_matrix'.
     """
+    from experiments.papers.training_views import TrainingView
+
     kept = {}
     audit = {'pool': pool_label, 'kept': {}, 'dropped': {}}
     for rname, X in reps.items():
+        if isinstance(X, TrainingView):
+            # There is no feature matrix until the training samples are known.
+            kept[rname] = X
+            audit.setdefault('training_views', []).append(rname)
+            continue
         X = np.asarray(X)
         if X.size == 0:
             audit['dropped'][rname] = {'reason': 'empty_matrix',
@@ -1858,6 +1865,11 @@ def run_all(dataset_name: str, output_dir: str,
     data, aug_views = load_experiment_views(
         load_data, dataset_name, rep_names, aug_rep_names, registered=use_registered)
     print(f"  Loaded in {time.time() - t0:.1f}s")
+
+    if (os.getenv('KIRBY_PAPERS_RUN') and os.getenv('KIRBY_PAPER3') == '1'
+            and experiments in (['s01'], ('s01',))):
+        from experiments.papers import training_views
+        data = dict(data, reps=training_views.prepare(data, data['reps']))
 
     # NaN guard: some reps produce NaN for certain sequences. Partial NaN is
     # still replaced with 0 and warned about; a rep that is entirely NaN, or
@@ -1995,6 +2007,10 @@ def run_all(dataset_name: str, output_dir: str,
                 if _prev.get('reduced_search_id') != reduction.get('reduced_search_id'):
                     _prev_empty = True
                     _why = 'Reduced search settings changed'
+                if exp_id == 's01' and paper3_settings is not None and os.getenv('KIRBY_PAPERS_RUN'):
+                    from experiments.papers.paper3_results import check_s01
+                    splits = experiment_folds(sim_outer_folds(data, config))
+                    check_s01(dataset_name, _prev, data=data, splits=splits)
                 if os.getenv('KIRBY_PAPERS_RUN') and dataset_name == 'herg_ic50':
                     from experiments.papers.model_limits import validate_model_sizes
                     first_only = exp_id != 's03' and os.getenv('KIRBY_PAPER3_SMOKE') == '1'

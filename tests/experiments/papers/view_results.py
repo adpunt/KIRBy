@@ -42,9 +42,55 @@ def _fold_widths(record, widths, description):
     return {**widths, **actual}
 
 
+def _measurement_views(data, dataset, key, count, names):
+    """Comparable records for experiments that keep every measurement."""
+    source = data.get('input_fingerprint') or {}
+    if (data.get('dataset') != dataset or source.get('n_splits') != count
+            or not _positive(source.get('n_samples'))
+            or any(type(source.get(field)) is not int for field in ('labels_hash', 'groups_hash'))):
+        raise ValueError(f'Unverified measurement inputs for {dataset} {key}')
+    if key == 'c01':
+        sizes = data['_meta']['outer_split']['held_out_rows_per_fold']
+    else:
+        sizes = [f['n_val' if key == 'c02' else 'n_held_out_rows'] for f in data['per_fold']]
+    if len(sizes) != count:
+        raise ValueError(f'Incomplete measurement folds for {dataset} {key}')
+    _check_folds(data, sizes)
+    records = {}
+    for name in names:
+        folds = data[name]['profiles_by_fold'] if key == 'c01' else data['per_fold']
+        paper2.check_folds(folds, count)
+        for k, fold in enumerate(folds):
+            _fold_widths(fold, dict.fromkeys([name] if key == 'c01' else names), f'{dataset} fold {k}')
+            records[name, k] = (fold['training_views'][name], fold['training_view_widths'][name])
+    return source['labels_hash'], source['groups_hash'], source['n_samples'], sizes, records
+
+
+def _check_measurements(current, data, dataset, key, count, names):
+    # The main search has one row per molecule. C01, C02 and C04 all use
+    # the original measurements, so only those three have comparable folds.
+    import json
+    from experiments.papers import full_check, plan
+
+    expected = _measurement_views(data, dataset, key, count, names)
+    stage = current.stage_of(current.row(dataset), 'paper2')
+    if stage is None:
+        raise ValueError(f'Missing Paper 2 plan for {dataset}')
+    for other in ('c01', 'c02', 'c04'):
+        if other == key or stage['units'].get(other, {}).get('status') != 'ok':
+            continue
+        path = plan.result_file(current.root, 'paper2', dataset, other)
+        full_check._plain(current.root, path)
+        saved = json.loads(path.read_text())
+        if (saved.get('result_status') != 'ok'
+                or _measurement_views(saved, dataset, other, count, names) != expected):
+            raise ValueError(f'Different measurement inputs in {dataset} {key} and {other}')
+
+
 def check_sources(data, dataset, key, count, directory):
     """Compare training features with the main search once that fold is complete."""
     from pathlib import Path
+    from experiments.orchestrate.plan import MOLECULE_MEAN_SEARCH_DATASETS
     from experiments.papers import ledger, main_augmentation, pruned_winners
 
     names = training_views.RULES.keys() & set(_views(dataset))
@@ -53,6 +99,9 @@ def check_sources(data, dataset, key, count, directory):
     root = Path(directory).parent
     settings = ledger.read_settings(root)
     current = ledger.PapersLedger(root)
+    if dataset in MOLECULE_MEAN_SEARCH_DATASETS:
+        current.load()
+        return _check_measurements(current, data, dataset, key, count, names)
     independent = key in ('c01', 'c04') and current.path.is_file()
     if independent:
         current.load()

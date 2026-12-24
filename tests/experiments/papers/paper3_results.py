@@ -562,6 +562,34 @@ def similarity_inputs(directory, task, settings, reduced_id):
                         **additional_search.importance_identity(task))
 
 
+def check_s01(task, result, *, data=None, splits=None):
+    """Check the training features recorded for every fold. On restart also compare their values."""
+    from experiments.papers import augmentation, plan, training_views
+
+    if task not in plan.PAPER3_DATASETS:
+        return
+    names = set(augmentation.views_for(task)['general'])
+    fitted = names & training_views.RULES.keys()
+    records = result.get('folds')
+    _require(isinstance(records, list) and records, f'Missing S01 folds for {task}')
+    if data is not None:
+        _require(len(records) == len(splits), f'Incomplete S01 folds for {task}')
+        prepared = training_views.prepare(data, data['reps'])
+    for i, record in enumerate(records):
+        why = f'{task} S01 fold {i}'
+        _require(isinstance(record, dict) and record.get('fold') == i
+                 and set(record.get('reps', {})) == names, f'Missing representations for {why}')
+        training_views.check(record, names, why)
+        widths = record.get('training_view_widths', {})
+        _require(isinstance(widths, dict) and set(widths) == fitted
+                 and all(type(w) is int and w > 0 and record['reps'][k].get('dim') == w
+                         for k, w in widths.items()), f'Different feature counts for {why}')
+        if data is not None and fitted:
+            current = training_views.for_fold(prepared, splits[i][0])
+            _require(all(record.get(k) == v for k, v in training_views.fold_details(current).items()),
+                     f'Different training features for {why}')
+
+
 def _similarity(name, key, data, folds):
     if key == 's09':
         # s09 also reports held-out scores that have no entry in the table.
@@ -581,6 +609,8 @@ def _similarity(name, key, data, folds):
     measurements = {'s01': 'reps', 's02': 'comparisons', 's05': 'arms',
                     's08': 'prediction', 's10': 'arms'}
     _require(all(r.get(measurements[key]) for r in records), f'No measurements for {key}')
+    if key == 's01':
+        check_s01(name, scores)
 
 
 def validate_result(path, name, key, data, settings, *, reduced_search_ids=None):

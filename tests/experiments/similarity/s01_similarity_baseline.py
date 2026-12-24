@@ -130,9 +130,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     if paper3:
         del results['other_scores_direction']
     results['result_version'] = S01_RESULT_VERSION + ('_correlation' if paper3 else '')
-    # s01 fits no model and picks nothing (handoff 2.3, group A): every
-    # representation is scored. The only thing fitted is the feature scaler,
-    # and it is fitted on each fold's training rows.
+    # Score every representation. Fit both the feature list, where needed,
+    # and the scaler on the training samples of each fold.
     results['selection_scope'] = 'none: every representation scored'
     results['scaler_fit_scope'] = 'fold_train_rows'
 
@@ -142,6 +141,10 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     # not changed.
     reps, rep_audit = _scored_reps(data, dataset_name)
     results['representations'] = rep_audit
+    registered = paper3 and bool(os.getenv('KIRBY_PAPERS_RUN'))
+    if registered:
+        from experiments.papers import training_views
+        reps = training_views.prepare(data, reps)
 
     # The kNN record (KNN_SEARCH_SPACE_RECORD.md axes 2, 4, 5, 6): which
     # distances, neighbour counts and counting schemes every number below is
@@ -219,15 +222,21 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         if not paper3:
             fold_rec['violation_threshold_median_delta_y'] = viol_ref
 
-        for rep_name, X in reps.items():
-            if _ck.done(fold=fold_i, rep=rep_name):
-                fold_rec['reps'][rep_name] = _ck.get(fold=fold_i, rep=rep_name)
+        current = training_views.for_fold(reps, tr) if registered else reps
+        if registered:
+            fold_rec.update(training_views.fold_details(current))
+        for rep_name, X in current.items():
+            key = dict(fold=fold_i, rep=rep_name)
+            if rep_name in fold_rec.get('training_views', {}):
+                key.update(fold_rec['training_views'][rep_name])
+            if _ck.done(**key):
+                fold_rec['reps'][rep_name] = _ck.get(**key)
                 continue
             rec = _score_rep_fold(
                 rep_name, np.asarray(X), tr, va, y_tr, y_va, axes,
                 pairs=pairs, perm_ranks=perm_ranks, viol_ref=viol_ref,
                 is_classification=is_classification)
-            _ck.put(rec, fold=fold_i, rep=rep_name)
+            _ck.put(rec, **key)
             fold_rec['reps'][rep_name] = rec
         print(f"    fold {fold_i + 1} done in {time.time() - _t_fold:.1f}s")
         fold_records.append(fold_rec)
@@ -588,6 +597,10 @@ def _summarise(fold_records, reps, axes):
                 'sac_rho_mean': _mean(sac),
                 'sac_rho_fold_sd': _sd(sac),
             }
+            if any(rep_name in fr.get('training_views', {}) for fr in fold_records):
+                widths = [fr.get('training_view_widths', {}).get(rep_name) for fr in fold_records]
+                by_metric[metric].update(dim=widths[0] if len(set(widths)) == 1 else None,
+                                         per_fold_n_features=widths)
             if os.getenv('KIRBY_PAPER3') == '1':
                 continue
             by_metric[metric].update({
