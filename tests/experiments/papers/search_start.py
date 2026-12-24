@@ -62,14 +62,19 @@ def hold(settings, task, step):
     return None
 
 
+def predates_reduced_comparisons(current, settings):
+    """Both the switch and every comparison must be absent from an earlier plan."""
+    return (isinstance(settings.get('open'), dict) and plan.REDUCED_STEP not in settings['open']
+            and not any(current.stage_of(row, plan.REDUCED_STEP)
+                        for row in current.state['rows'].values()))
+
+
 def missing_settings(current, settings, steps):
     """Keep an existing plan usable before it adds reduced comparisons."""
     from experiments.papers import ledger
 
     missing = set(ledger.fill_missing_settings(deepcopy(settings)))
-    if (plan.REDUCED_STEP not in steps
-            and not any(current.stage_of(row, plan.REDUCED_STEP)
-                        for row in current.state['rows'].values())):
+    if plan.REDUCED_STEP not in steps and predates_reduced_comparisons(current, settings):
         missing.discard(f'open.{plan.REDUCED_STEP}')
     return missing
 

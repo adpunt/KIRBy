@@ -40,6 +40,51 @@ def snapshot(root):
             for p in root.rglob('*') if p.is_file()}
 
 
+def test_audit_distinguishes_old_plan_from_missing_reduced_work(tmp_path, capsys):
+    rows = make(tmp_path, ('logd', 'herg_ki'))
+    path = tmp_path / ledger.SETTINGS_NAME
+    settings = ledger.read_settings(tmp_path)
+    del settings['open'][P.REDUCED_STEP]
+    path.write_text(json.dumps(settings))
+    for row in rows.values():
+        reduced = ledger.PapersLedger.stage_of(row, P.REDUCED_STEP)
+        row['stages'].remove(reduced)
+    save(tmp_path, rows)
+    before = snapshot(tmp_path)
+    assert audit.run(tmp_path, verify=True) == 0
+    assert 'absent from this earlier plan' in capsys.readouterr().out
+    assert snapshot(tmp_path) == before
+    rows['herg_ki']['stages'].append(reduced)
+    save(tmp_path, rows)
+    assert audit.run(tmp_path, verify=True) == 1
+    out = capsys.readouterr().out
+    assert 'open.reduced_check' in out and 'logd missing step reduced_check' in out
+    settings['open'][P.REDUCED_STEP] = False
+    path.write_text(json.dumps(settings))
+    assert audit.run(tmp_path, verify=True) == 1
+    assert 'logd missing step reduced_check' in capsys.readouterr().out
+
+
+def test_verification_counts_exclude_incomplete_saved_files(tmp_path, capsys, monkeypatch):
+    rows = make(tmp_path, ('logd',))
+    for step in (P.PRETRAINING_COMPARISON, 'search_pruned'):
+        units(rows, 'logd', step)['search_f0']['status'] = 'ok'
+    units(rows, 'logd', 'search_pruned')['search_f1']['status'] = 'ok'
+    save(tmp_path, rows)
+
+    def read(current, name, step, key):
+        if key == 'search_f1':
+            raise ValueError('missing scores')
+        return True
+
+    monkeypatch.setattr(audit, '_verify_unit', read)
+    assert audit.run(tmp_path, verify=True) == 1
+    out = capsys.readouterr().out
+    assert 'Verified | pretraining_searches | 1 of 1' in out
+    assert 'Verified | search_pruned | 1 of 2' in out
+    assert 'Check logd search_pruned search_f1 missing scores' in out
+
+
 def test_audit_holds_failures_and_running_jobs_are_read_only(tmp_path, monkeypatch, capsys):
     rows = make(tmp_path, ('qm9', 'qm9_mu', 'qm9_alpha'))
     step = units(rows, 'qm9', 'search_fast')

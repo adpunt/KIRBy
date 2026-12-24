@@ -541,6 +541,13 @@ def _coverage(tasks, settings, errors):
 
 
 def _verify_plan(current, tasks, settings, errors):
+    from experiments.papers.search_start import predates_reduced_comparisons
+    earlier = predates_reduced_comparisons(current, settings)
+    if earlier and tasks and not settings.get('paper3_smoke'):
+        print('Reduced comparisons are absent from this earlier plan. Preview with extend --all --dry-run.')
+    elif (not settings.get('paper3_smoke') and tasks and not earlier
+          and type(settings.get('open', {}).get(P.REDUCED_STEP)) is not bool):
+        errors.append('Expected open.reduced_check to be true or false for the planned comparisons')
     expected = dict(P.comparison_rows(tasks))
     expected.update(P.sweep_rows(settings))
     if settings.get('paper3_smoke') and 'opig:opig_moleculeace_cliff_check' in expected:
@@ -557,6 +564,8 @@ def _verify_plan(current, tasks, settings, errors):
             errors.append(f'Missing comparison {name}')
             continue
         for step, keys in _expected(plan, settings):
+            if earlier and step == P.REDUCED_STEP:
+                continue
             actual = current.stage_of(row, step)
             if not actual and keys:
                 errors.append(f'{name} missing step {step}')
@@ -648,7 +657,7 @@ def _report(current, verify, errors):
         _verify_plan(current, tasks, settings, errors)
     totals, holds = defaultdict(Counter), defaultdict(Counter)
     failed, invalid = [], set()
-    checked = checked_builds = 0
+    verified = set()
     for name, row in rows.items():
         first_data = None
         for step in row['stages']:
@@ -693,11 +702,9 @@ def _report(current, verify, errors):
                                 review = P.model_sweep.decision_hold(current, row, title, settings) or ''
                             if review:
                                 raise ValueError(review)
-                            if _verify_unit(current, name, title, key):
-                                if title == 'reps':
-                                    checked_builds += 1
-                                else:
-                                    checked += 1
+                            if not _verify_unit(current, name, title, key):
+                                raise ValueError('No verification available for this step')
+                            verified.add((name, title, key))
                         except Exception as exc:
                             errors.append(f'{label} {exc}')
                             invalid.add((name, title, key))
@@ -730,6 +737,13 @@ def _report(current, verify, errors):
                        and (name, 'paper3', k) not in invalid for k in keys)
             print(f'  {name} fold 0 has {done} of {len(keys)} verified units.')
     if verify:
+        # A later fold can reveal inconsistent inputs in a previously read file.
+        passed = Counter(title for _, title, _ in verified - invalid)
+        checked_builds = passed['reps']
+        checked = sum(passed.values()) - checked_builds
+        for title, tally in totals.items():
+            if title != 'reps' and tally['ok']:
+                print(f"Verified | {title} | {passed[title]} of {tally['ok']} recorded complete")
         print(f"{_count(checked, 'completed result or search file')} passed validation.")
         builds = totals['reps']['ok']
         if builds:
