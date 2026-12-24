@@ -163,12 +163,15 @@ def search_settings_hold(settings, search):
     """A hand-cut grid must never be filed under the full search name."""
     if search == P.REPS_EXCLUDED_SEARCH:
         return excluded_search_hold(settings)
-    if search == 'pruned':
+    if search in ('pruned', 'fast'):
         from experiments.papers import main_augmentation
         try:
-            main_augmentation.choices(settings)
-        except (ValueError, KeyError, TypeError):
-            return 'Check searches.pruned.augmentation in RUN_SETTINGS.json'
+            if search == 'fast':
+                main_augmentation.fast_uncapped(settings)
+            else:
+                main_augmentation.choices(settings)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return f'Check searches.{search}.augmentation in RUN_SETTINGS.json'
     searches = settings.get('searches')
     cfg = searches.get(search) if isinstance(searches, dict) else None
     expected = {'pruned': ('full', 'calibrated'), 'fast': ('fast', None), 'full': ('full', None)}
@@ -2054,6 +2057,8 @@ def main(argv=None):
     sub.add_parser('sections', help='show recorded progress in sections 0 to 4')
     p = sub.add_parser('search-report', help='check pruned budgets and unpruned comparisons')
     p.add_argument('task', nargs='?', help='one prediction task, with scores for every budget')
+    p.add_argument('--matched', action='store_true',
+                   help='compare scores, feature counts and scoring times at the same budget')
     p = sub.add_parser('pretraining-report', help='show verified held-out scores at both learning rates')
     p.add_argument('task', choices=P.PRETRAINING_DATASETS, help='one pretraining prediction task')
     p = sub.add_parser('sweep-report', help='show the initial model comparison for a prediction task')
@@ -2171,7 +2176,7 @@ def main(argv=None):
         return
     if a.cmd == 'search-report':
         from experiments.papers import search_report
-        raise SystemExit(search_report.run(root, a.task))
+        raise SystemExit(search_report.run(root, a.task, matched=a.matched))
     if a.cmd == 'pretraining-report':
         from experiments.papers import pretraining_ready
         try:

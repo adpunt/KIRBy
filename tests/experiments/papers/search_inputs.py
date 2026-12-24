@@ -107,6 +107,8 @@ def _paths(settings, task, search, fold, method='none'):
             or type(fold) is not int or not 0 <= fold < 5 or settings.get('n_outer_folds') != 5
             or settings.get('aug_conditions') != ['none']):
         raise ValueError('Expected a main search on one of 5 outer folds with separate augmentation settings')
+    if search == 'fast' and method != aug.fast_method(settings, task):
+        raise ValueError(f'Unexpected fast search condition for {task}')
     if method != 'none' and method not in aug.methods(settings, task):
         raise ValueError(f'Unexpected {method} search for {task}')
     cache = aug.cache(settings, search, method).absolute()
@@ -224,64 +226,60 @@ def resume_hold(settings, task, search, fold, *, method='none'):
 
 def _compare_task_inputs(settings, search, actual):
     """Reject changed task data before another fold or search spends hours fitting."""
-    from experiments.papers import ledger, plan
+    from experiments.papers import plan
 
     task = actual['task']
-    if search == 'pruned':
-        # Concurrent jobs publish the original and donor records under the
-        # same ledger lock. Check both orders, including a donor finishing first.
-        method = actual.get('augmentation', {}).get('method', 'none')
-        for other_method in aug.methods(settings, task):
-            if not aug.cache(settings, search, other_method).is_dir():
-                continue
-            for i in range(settings['n_outer_folds']):
-                if other_method == method and i == actual['fold']:
-                    continue
-                _, path = _paths(settings, task, search, i, other_method)
-                if not path.is_file():
-                    continue
-                prior, _ = _saved(settings, task, search, i, other_method)
-                if i == actual['fold'] and aug.original_inputs(actual) != aug.original_inputs(prior):
-                    raise ValueError(f'{task} fold {i} differs across augmentation conditions')
-                if other_method != 'none' and method != 'none':
-                    if dict(prior['augmentation'], method=method) != actual['augmentation']:
-                        raise ValueError(f'{task} has different augmentation donors across searches')
+    method = actual.get('augmentation', {}).get('method', 'none')
     for step in plan.ACTIVE_SEARCH_STEPS:
         other = step[len('search_'):]
         if other == plan.REPS_EXCLUDED_SEARCH and task not in plan.PRETRAINING_DATASETS:
             continue
-        if not (Path(ledger.search_cache(settings, other)) / 'papers_inputs').is_dir():
+        methods = (aug.methods(settings, task) if other == 'pruned' else
+                   (aug.fast_method(settings, task),) if other == 'fast' else ('none',))
+        for other_method in methods:
+            if not (aug.cache(settings, other, other_method) / 'papers_inputs').is_dir():
+                continue
+            _compare_folds(settings, search, actual, method, other, other_method)
+
+
+def _compare_folds(settings, search, actual, method, other, other_method):
+    task = actual['task']
+    for fold in range(settings['n_outer_folds']):
+        if other == search and method == other_method and fold == actual['fold']:
             continue
-        for fold in range(settings['n_outer_folds']):
-            if other == search and fold == actual['fold']:
-                continue
-            _, path = _paths(settings, task, other, fold)
-            if not path.is_file():
-                continue
-            prior, _ = _saved(settings, task, other, fold)
-            if prior is None:
-                raise ValueError(f'Search inputs disappeared at {path}')
-            keys = ['labels_sha256', 'groups_sha256']
-            if fold == actual['fold']:
-                keys.extend(('train_sha256', 'heldout_sha256', 'inner_folds', 'inner_splits_sha256'))
-            wrong = [key for key in keys if actual[key] != prior[key]]
-            shared = actual['views_sha256'].keys() & prior['views_sha256'].keys()
-            # The pretraining search leaves out three views. Compare only
-            # the relative order of the views common to both searches.
-            if ([name for name in actual['view_order'] if name in shared] !=
-                    [name for name in prior['view_order'] if name in shared]):
-                wrong.append('view_order')
-            for name in sorted(shared):
-                fitted = actual.get('training_views', {}).get(name)
-                other_fit = prior.get('training_views', {}).get(name)
-                if (actual['views_sha256'][name] != prior['views_sha256'][name]
-                        or ((not fitted or fold == actual['fold'])
-                            and actual['widths'][name] != prior['widths'][name])
-                        or (fold == actual['fold'] and fitted != other_fit)):
-                    wrong.append(name)
-            if wrong:
-                raise ValueError(f'{task} {search} fold {actual["fold"]} differs from {other} '
-                                 f'fold {fold} in {", ".join(wrong)}. Check the original inputs.')
+        _, path = _paths(settings, task, other, fold, other_method)
+        if not path.is_file():
+            continue
+        prior, _ = _saved(settings, task, other, fold, other_method)
+        if prior is None:
+            raise ValueError(f'Search inputs disappeared at {path}')
+        if (search == other and fold == actual['fold']
+                and aug.original_inputs(actual) != aug.original_inputs(prior)):
+            raise ValueError(f'{task} fold {fold} differs across augmentation conditions')
+        if (other_method != 'none' and method != 'none'
+                and dict(prior['augmentation'], method=method) != actual['augmentation']):
+            raise ValueError(f'{task} has different augmentation donors across searches')
+        keys = ['labels_sha256', 'groups_sha256']
+        if fold == actual['fold']:
+            keys.extend(('train_sha256', 'heldout_sha256', 'inner_folds', 'inner_splits_sha256'))
+        wrong = [key for key in keys if actual[key] != prior[key]]
+        shared = actual['views_sha256'].keys() & prior['views_sha256'].keys()
+        # The pretraining search leaves out three views. Compare only
+        # the relative order of the views common to both searches.
+        if ([name for name in actual['view_order'] if name in shared] !=
+                [name for name in prior['view_order'] if name in shared]):
+            wrong.append('view_order')
+        for name in sorted(shared):
+            fitted = actual.get('training_views', {}).get(name)
+            other_fit = prior.get('training_views', {}).get(name)
+            if (actual['views_sha256'][name] != prior['views_sha256'][name]
+                    or ((not fitted or fold == actual['fold'])
+                        and actual['widths'][name] != prior['widths'][name])
+                    or (fold == actual['fold'] and fitted != other_fit)):
+                wrong.append(name)
+        if wrong:
+            raise ValueError(f'{task} {search} fold {actual["fold"]} differs from {other} '
+                             f'fold {fold} in {", ".join(wrong)}. Check the original inputs.')
 
 
 def begin(root, details):

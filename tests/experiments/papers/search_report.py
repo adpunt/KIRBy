@@ -1,5 +1,6 @@
 """Read verified pruned scores and same-fold comparisons without claiming work."""
 from collections import Counter
+from pathlib import Path
 import sqlite3
 
 from experiments.papers import audit, ledger, plan as P, pruned_winners
@@ -43,22 +44,71 @@ def _comparison(data):
 
 
 def _fast(settings, name, key, source):
-    from experiments.papers import full_budget, search_inputs
+    from experiments.papers import full_budget, main_augmentation as aug, search_inputs
     fold = source['fold']
+    method = aug.fast_method(settings, name)
     audit.verify_search_scores(settings, name, 'search_fast', key)
-    saved, _ = search_inputs._saved(settings, name, 'fast', fold)
+    saved, _ = search_inputs._saved(settings, name, 'fast', fold, method)
     general, distance = search_inputs.expected_grid(name, 'fast')
-    expected = dict(source['input_record'], space='fast', pruning=None,
-                    general=general, distance=distance)
+    reference = source['input_record'] if method == 'none' else source['conditions'][method]
+    expected = dict(reference, space='fast', pruning=None,
+                    general=aug.grid_for(general, method), distance=aug.grid_for(distance, method))
     if saved != expected:
         raise ValueError('Fast and pruned searches used different inputs')
     cache = ledger.search_cache(settings, 'fast')
     path = full_budget._database(cache, name, settings['n_outer_folds'], fold)
-    return {model: full_budget._read(path, name, model, source, general, general_model_only=True)
+    return {model: full_budget._read(path, name, model, source, general, general_model_only=True,
+                                     fast_method=method, by_condition=True)
             for model in general['models']}
 
 
-def _task(current, name, detailed):
+def _conditions(data, source):
+    """Recover the condition scores without changing the saved comparison or its identity."""
+    from experiments.papers import full_budget
+    if 'conditions' not in source:
+        if 'full_score' in data:
+            return {str(data['budget']): {'none': data['full_score']}}
+        return {b: {'none': entry['score']} for b, entry in data['budgets'].items()}
+    task, model = data['prediction_task'], data['model']
+    grid = data.get('grid')
+    if grid is None:
+        grid = full_budget._check(task, data['fold'], model, data['budget'], source, 5)
+    path = full_budget._database(Path(data['db']).parent.parent, task, 5, data['fold'])
+    verified = full_budget._read(path, task, model, source, grid, by_condition=True)
+    if verified['scores_sha256'] != data['scores_sha256'] or str(path) != data['db']:
+        raise ValueError('Comparison scores changed during the report')
+    return verified['by_condition']
+
+
+def _matched(selected, full, fast, reduced):
+    """Compare the same model, fold, metric, budget and method in every search."""
+    b = str(full['budget'])
+    scores = selected['budgets'][b]
+    pruned = scores.get('by_condition', {'none': scores['score']})
+    methods = full['by_condition'][b]
+    if set(pruned) != set(methods):
+        raise ValueError('Pruned and full need matching augmentation conditions')
+    sign = 1 if full['lower_is_better'] else -1
+    for method, best in methods.items():
+        for mode, values in (('pruned', pruned),
+                             ('fast', fast['by_condition'][b] if fast else {}),
+                             ('reduced', reduced['by_condition'][b] if reduced else {})):
+            if method not in values:
+                continue
+            score = values[method]
+            yield dict(mode=mode, condition=method, budget=full['budget'], metric=full['metric'],
+                       score=score, full=best, loss=sign * (score - best))
+
+
+def _print_matched(selected, full, fast, reduced):
+    for match in _matched(selected, full, fast, reduced):
+        condition = 'original' if match['condition'] == 'none' else match['condition']
+        print(f"    Budget {match['budget']} | {condition} | inner {match['metric']} "
+              f"| full {match['full']} | {match['mode']} {match['score']} "
+              f"| loss against full at this budget {match['loss']:+} {match['metric']}")
+
+
+def _task(current, name, detailed, *, matched=False):
     row = current.row(name)
     if row['kind'] != 'dataset' or row['dataset'] != name:
         raise ValueError(f'Invalid prediction task {name}')
@@ -111,6 +161,8 @@ def _task(current, name, detailed):
             data = current.read_result(path, name, P.FULL_CHECK_STEP, key)
             if stamp != audit._stamp(path) or data['source'] != sources[fold]:
                 raise ValueError('Comparison or pruned scores changed during verification')
+            if detailed:
+                data = dict(data, by_condition=_conditions(data, sources[fold]))
             comparisons[fold, model] = data
             if data['full_gain'] < 0:
                 warnings.append(f"fold {fold} | {model} | full score worse by "
@@ -140,6 +192,8 @@ def _task(current, name, detailed):
             if (stamp != audit._stamp(path) or len(sources) != 5
                     or data['source_sha256'] != sources[fold]['source_sha256']):
                 raise ValueError('Reduced comparison or pruned scores changed during verification')
+            if detailed:
+                data = dict(data, by_condition=_conditions(data, sources[fold]))
             reduced[fold, model] = data
             if data['loss_against_pruned'] > 0:
                 warnings.append(f"fold {fold} | {model} | reduced score worse by "
@@ -164,7 +218,21 @@ def _task(current, name, detailed):
         print(f'  Invalid evidence | {message}')
     for message in warnings:
         print(f'  Warning | {message}')
-    if detailed:
+    if matched:
+        from experiments.papers import matched_searches
+        if not comparisons:
+            print(f'{name} | waiting for the first verified full comparison')
+        for (fold, model), full in sorted(comparisons.items()):
+            try:
+                first = fast.get(fold, {}).get(model)
+                smaller = reduced.get((fold, model))
+                pairs = list(_matched(sources[fold]['models'][model], full, first, smaller))
+                for line in matched_searches.report(settings, full, first, smaller, pairs):
+                    print(line)
+            except ERRORS as exc:
+                print(f'  Invalid comparison | {name} fold {fold} {model} | {exc}')
+                errors.append(str(exc))
+    elif detailed:
         for fold, source in sorted(sources.items()):
             work = pruned[P.SEARCH_UNIT.format(fold=fold)]
             if len(methods) > 1:
@@ -179,15 +247,12 @@ def _task(current, name, detailed):
                 _scores(model, selected, source['metric'])
                 if fold in fast:
                     result = fast[fold][model]
-                    loss = (result['score'] - selected['score']) * (1 if source['lower_is_better'] else -1)
-                    print(f"    Fast best {result['score']} {source['metric']} "
-                          f"| loss against pruned {loss:+} | {result['configurations']} configurations")
-                    if (fold, model) in comparisons:
-                        full = comparisons[fold, model]
-                        score = result['budgets'][str(full['budget'])]['score']
-                        loss = (score - full['full_score']) * (1 if source['lower_is_better'] else -1)
-                        print(f"    {full['budget']} features | fast {score} "
-                              f"| loss against full at this budget {loss:+} {source['metric']}")
+                    method = aug.fast_method(settings, name)
+                    label = 'original' if method == 'none' else method
+                    timing = fast_units[P.SEARCH_UNIT.format(fold=fold)].get('seconds')
+                    print(f"    Fast best {result['score']} {source['metric']} | {label} "
+                          f"| {result['configurations']} configurations "
+                          f"| entire fast fold {_time(timing)}")
                 if (fold, model) in reduced:
                     result = reduced[fold, model]
                     timing = 'resumed' if result['resumed'] else 'elapsed'
@@ -195,14 +260,11 @@ def _task(current, name, detailed):
                           f"| loss against pruned {result['loss_against_pruned']:+} "
                           f"| {result['configurations']} configurations "
                           f"| {timing} {_time(result['seconds'])}")
-                    if (fold, model) in comparisons:
-                        full = comparisons[fold, model]
-                        score = result['budgets'][str(full['budget'])]['score']
-                        loss = (score - full['full_score']) * (1 if source['lower_is_better'] else -1)
-                        print(f"    {full['budget']} features | reduced {score} "
-                              f"| loss against full at this budget {loss:+} {source['metric']}")
                 if (fold, model) in comparisons:
-                    _comparison(comparisons[fold, model])
+                    full = comparisons[fold, model]
+                    _comparison(full)
+                    _print_matched(selected, full, fast.get(fold, {}).get(model),
+                                   reduced.get((fold, model)))
                 else:
                     key = P.FULL_CHECK_UNIT.format(model=model, fold=fold)
                     status = checks.get(key, {}).get('status', 'not planned')
@@ -210,7 +272,7 @@ def _task(current, name, detailed):
     return bool(errors)
 
 
-def run(root, task=None):
+def run(root, task=None, *, matched=False):
     try:
         current = ledger.PapersLedger(root)
         state = current.load()
@@ -221,9 +283,18 @@ def run(root, task=None):
         if not names or task is not None and task not in names:
             raise ValueError('Expected a registered prediction task in this run')
         print('Only verified scores are shown. Positive full gain means lower error or higher score.')
+        if matched:
+            print('Positive loss favours full. The budget was chosen by pruning.')
+            print('Scoring seconds cover saved configurations only. They omit preparation, '
+                  'pruning decisions and interrupted work.')
+            print('Features are the mean across inner folds rounded down. A range indicates ties.')
+        elif task is not None:
+            print('Compare inner scores at the budget chosen by pruning. Positive loss favours full.')
+            print('Fold times include all models and searches. Comparison times cover one model. '
+                  'Do not divide these times to measure speed.')
         invalid = False
         for name in (names if task is None else [task]):
-            invalid |= _task(current, name, task is not None)
+            invalid |= _task(current, name, task is not None or matched, matched=matched)
         return int(invalid)
     except ERRORS as exc:
         print(f'Cannot read search results. {exc}')

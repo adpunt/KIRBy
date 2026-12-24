@@ -100,9 +100,11 @@ def _checked_scores(row, metric, values, has_blueprint):
     return len(values)
 
 
-def _read(db, name, searches, issues):
+def _read(db, name, searches, issues, *, method='none'):
+    from experiments.papers import main_augmentation as aug
+
     fields = {r[1] for r in db.execute('PRAGMA table_info(results)')}
-    constants = _constants(name)
+    constants = aug.constants(name, method)
     if 'input_kind' not in fields:
         issues.add('older format missing input_kind')
         del constants['input_kind']

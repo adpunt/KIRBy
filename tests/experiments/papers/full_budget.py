@@ -93,11 +93,16 @@ def _methods(source, task):
     return tuple(records)
 
 
-def _read(path, task, model, source, grid, *, partial=False, general_model_only=False):
+def _read(path, task, model, source, grid, *, partial=False, general_model_only=False,
+          fast_method='none', by_condition=False):
     """Verify even resumed scores before allowing KIRBy to read this database."""
     before = audit._stamp(path)
     widths = source['widths']
-    methods = ('none',) if general_model_only else _methods(source, task)
+    methods = _methods(source, task)
+    if general_model_only:
+        if fast_method not in methods or fast_method not in ('none', 'uncapped'):
+            raise ValueError('Fast needs a matching original or uncapped full comparison')
+        methods = (fast_method,)
     identity = dict(audit._constants(task), tier=clean_tier(task), objective='predictive',
                     model=model, labels_hash=source['labels_hash'], groups_hash=source['groups_hash'],
                     metric=source['metric'], rep_pool=_rep_pool_key([(k, (w,)) for k, w in widths.items()]))
@@ -150,8 +155,13 @@ def _read(path, task, model, source, grid, *, partial=False, general_model_only=
     digest = hashlib.sha256(json.dumps(trials, separators=(',', ':')).encode()).hexdigest()
     result = dict(score=best, winners=winners, configurations=len(scores), db=str(path),
                   scores_sha256=digest)
+    choose = min if source['lower_is_better'] else max
+    if by_condition:
+        result['by_condition'] = {
+            str(b): {m: choose(scores[k] for k, cfg in expected.items()
+                               if cfg[1] == b and (len(methods) == 1 or k[0] == m))
+                     for m in methods} for b in grid['budgets']}
     if len(grid['budgets']) > 1:
-        choose = min if source['lower_is_better'] else max
         by_budget = {}
         for budget in grid['budgets']:
             keys = [k for k, cfg in expected.items() if cfg[1] == budget]

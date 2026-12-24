@@ -32,7 +32,7 @@ Three experiments can start from the current views alone, C01, C04 and S01. They
 
 ## Four ways of finding a hybrid
 
-Paper 2 asks what happens to prediction accuracy and compute when the search considers fewer settings. Both papers can use the winning hybrid from the main pruned search. The other three searches test the search procedure. They do not have to finish before the papers can use that winner.
+Paper 2 asks how much time each search saves and how much prediction accuracy it gives up compared with full. A separate decision determines which hybrid supplies each paper’s prediction results.
 
 At a budget of 500 features, **original** uses ordinary views, **capped** makes room for augmentation features within 500, and **uncapped** can exceed 500. Record the requested budget and the feature count actually used. [Earlier matched results and costs](AUGMENTATION.md#capped-and-uncapped-on-the-same-search-settings) are search scores. The December comparison still needs results.
 
@@ -40,10 +40,10 @@ At a budget of 500 features, **original** uses ordinary views, **capped** makes 
 |---|---|---|
 | Pruned | Tries eight budgets. Uses early inner folds to remove poorly performing settings. | Each approved method starts from the complete list and can win. The three methods have separate saved scores and pruning records. |
 | Full | Tries all settings without pruning at the best pruned budget for that model on that fold. | All methods from that fold compete again inside the same comparison. This measures the effect of pruning at that budget. It cannot establish the best full result over all eight budgets. |
-| Fast | Uses a fixed shorter list of settings at all eight budgets. | The December setting is original only. Adelaide wants the standard uncapped comparison with full where augmentation is available. No separate capped fast search. |
+| Fast | Uses a fixed shorter list of settings at all eight budgets. | The December setting is original only. The new `--fast-uncapped` preview uses uncapped where available and original otherwise. It keeps 195 fast searches. No separate capped fast search. |
 | Reduced | Learns shorter lists of importance methods, allocation methods, internal evaluators and representation counts from the task’s five pruned folds. Compares all eight budgets. | All approved methods contribute to those lists and compete in the comparison. This measures how much of the earlier result the lists retain on the same data. |
 
-Use full as the reference for time and changes in score at the same budget and augmentation setting. Keep this separate from the final held-out prediction. The existing paper experiments currently read pruned winners. A full comparison finding a better blueprint does not yet substitute it in those experiments.
+Use [`search-report logd --matched`](tests/slurm_scripts/runbook/PAPERS.md#compare-each-search-with-full) for differences in inner scores and time spent scoring saved configurations at the same budget and augmentation setting. Whole search time still needs a comparison with the same amount of work. Keep this separate from the final held-out prediction. The existing paper experiments currently read pruned winners. A full comparison finding a better blueprint does not yet substitute it in those experiments.
 
 The pruned and fast searches also include the kNN search and the similarity search where defined. The full and reduced comparisons concern the general search only. The pretraining comparisons have their own search. [Which searches run inside experiments](#which-searches-do-the-experiments-need) is a separate question.
 

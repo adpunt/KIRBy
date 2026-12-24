@@ -221,12 +221,14 @@ Run this preview from the KIRBy checkout with the project environment active. Th
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy &&
 export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7 &&
-python3 -Bu tests/experiments/papers/enable_augmentation.py --run "$NEW_RUN" --methods capped uncapped
+python3 -Bu tests/experiments/papers/enable_augmentation.py --run "$NEW_RUN" --methods capped uncapped --fast-uncapped
 ```
 
 Check the isolated run on ARC before applying the change to the December run. Review the preview for those exact methods. Only the same command with `--apply` followed by its preview ID adds searches. A different run, setting or method list needs another preview. The operation refuses to change the search for a task whose dependent comparisons have started. Leave those results in place and review them.
 
-The program sets `searches.pruned.augmentation` and adds the corresponding searches under the ledger lock. Keep the top-level `aug_conditions` at its original value. The fast and pretraining searches stay separate. No extension or resubmission of existing searches is needed to add these comparisons.
+The program sets `searches.pruned.augmentation` and adds the corresponding searches under the ledger lock. Keep the top-level `aug_conditions` at its original value. No extension or resubmission of existing searches is needed to add these comparisons.
+
+With `--fast-uncapped`, fast tries uncapped augmentation on 155 folds and the original views on the other 40. That still gives 195 fast searches. It leaves the fast switch closed. The preview refuses a change if an affected fast search has started or has saved work. Without the option, the existing fast settings stay in place. Pretraining has its own searches.
 
 - Fold 0 keeps `search_f0`. The two possible additions are `search_f0__capped` and `search_f0__uncapped`. Each starts before pruning and uses the original training samples, models and budgets.
 - The extra searches have separate `cache_pruned_capped` and `cache_pruned_uncapped` directories. They use the same verified views. The saved names in `pruned_winners` carry the same suffix as the search.
@@ -242,11 +244,26 @@ python3 -Bu tests/experiments/papers/ledger.py --run "${NEW_RUN:?}" search-repor
 
 A full comparison needs every requested method on its own fold. A reduced comparison needs them on all five folds. The earlier November plan remains separate.
 
-### Searches after the initial comparison
+#### Compare each search with full
 
-Read `experiments_search` in the current settings before opening either paper.
-The reduced search requires `experiments_search` set to `pruned`.
-The reduced search requires the standard pruned search for every expected fold.
+```bash
+python3 -Bu tests/experiments/papers/ledger.py --run "${NEW_RUN:?}" search-report logd --matched
+```
+
+Read one comparison at a time. The prediction task, outer fold, model, feature budget and augmentation are the same. At present full tries every setting at the budget selected by pruned. For an error such as RMSE, loss is the shorter search’s error minus full’s error. For a score such as AUROC it is full’s score minus the shorter search’s score. Positive means worse in either case. If a shared configuration gave different scores, check why before attributing any loss to the shorter list.
+
+The feature count is the mean across inner folds stored for the winner. A range covers tied winners. Scoring seconds sum the times for the saved configurations at this budget. Setup, earlier pruning work and interruptions can cost more. Measure the whole search on the same work before quoting an end-to-end speedup. Comparing an entire pruned fold with one full model at one budget would be misleading.
+
+### How to use a reduced search
+
+Use reduced when an experiment needs many more searches on the same prediction task. LogD is an example.
+
+1. Set `experiments_search` to `pruned` through the main search preview. Finish and verify all five pruned folds for LogD, with every requested augmentation condition. Keep all eight budgets.
+2. Let [the reduction code](../../experiments/reduced_space.py) build four lists for LogD. It ranks combinations of importance method, allocation method, internal evaluator and number of views by their best inner score across budgets. It finds the smallest set of lists that can recover a winner for each model, fold and condition.
+3. If some settings were never scored, the code tries restoring them and covering the best three distinct combinations, then two, then one. At depths three and two it keeps ties at the cutoff. It accepts an expansion only if every model would score fewer configurations than in the pruned searches. Otherwise it keeps the smallest lists.
+4. Run `reduced_check` for LogD. It tries the resulting combinations without pruning at all eight budgets. Compare with full using the command above. Report the score difference at the same budget and the work saved. The lists were derived from those pruned searches, so this checks recovery on the same task.
+5. Use the verified lists for further searches within the LogD experiments. Save their scores separately. Repeat the procedure for each new prediction task. Keep outer test scores out of the choice.
+
 The [reduced search settings](../../../PAPER3_IMPLEMENTATION/clean_cutoffs.md) apply separately from the noise review.
 
 ### Verify the reduced search on ARC

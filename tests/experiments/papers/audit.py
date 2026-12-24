@@ -313,10 +313,10 @@ def verify_search_scores(settings, name, step, key):
             records = db.execute(
                 "SELECT model, budget, score_mean, fold_scores_json, n_folds, rep_pool, "
                 "labels_hash, groups_hash, cv_splitter_id, rep_factories_id FROM results "
-                "WHERE tier=? AND objective=? AND aug_strategy='none' "
+                "WHERE tier=? AND objective=? AND aug_strategy=? "
                 "AND rep_subset='all' AND seed='42' AND task_type=? AND metric=? "
                 "AND input_kind='V' AND tune=''",
-                (tier, objective, task, metric_name))
+                (tier, objective, method, task, metric_name))
             for model, budget, score, scores, *signature in records:
                 if filters and signature[1] != filters['rep_pool']:
                     other_views = signature[1]
@@ -363,7 +363,7 @@ def verify_search_scores(settings, name, step, key):
             grids = full_search_audit._searches(name, grids=(saved['general'], saved['distance']))
             db.row_factory = sqlite3.Row
             issues = set()
-            _, _, _, observed = full_search_audit._read(db, name, grids, issues)
+            _, _, _, observed = full_search_audit._read(db, name, grids, issues, method=method)
             if any(observed[k] != saved[k] for k in observed):
                 issues.add('scores disagree with the saved search inputs')
             if issues:

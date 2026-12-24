@@ -26,6 +26,20 @@ def choices(settings):
     return tuple(values)
 
 
+def fast_uncapped(settings):
+    """An older run stays original unless the comparison was explicitly requested."""
+    fast = settings.get('searches', {}).get('fast', {})
+    if FIELD not in fast:
+        return False
+    if fast[FIELD] != ['uncapped'] or 'uncapped' not in choices(settings):
+        raise ValueError('Use only uncapped for fast and include uncapped in the pruned search')
+    return True
+
+
+def fast_method(settings, task):
+    return 'uncapped' if fast_uncapped(settings) and donors(task) else 'none'
+
+
 def donors(task):
     from experiments.papers.augmentation import views_for
 
@@ -58,12 +72,17 @@ def parse(settings, task, step, unit):
     if (fold >= settings['n_outer_folds'] or unit != key(fold, method)
             or method != 'none' and (step != 'search_pruned' or method not in methods(settings, task))):
         raise ValueError(f'Invalid search fold or augmentation condition {unit} for {task} {step}')
+    if step == 'search_fast':
+        method = fast_method(settings, task)
     return fold, method
 
 
 def cache(settings, search, method):
     from experiments.papers import ledger
 
+    if search == 'fast' and method == 'uncapped' and fast_uncapped(settings):
+        # One fast search per fold. Input records prevent mixing earlier results.
+        return Path(ledger.search_cache(settings, search))
     if method != 'none' and (search != 'pruned' or method not in choices(settings)):
         raise ValueError('Unexpected augmentation in this search')
     return Path(ledger.search_cache(settings, search + ('' if method == 'none' else '_' + method)))
@@ -199,7 +218,13 @@ def run(root, settings, inputs_record, data, train, started):
 
     task = inputs_record['task']
     method = inputs_record['augmentation']['method']
-    if (method not in methods(settings, task) or method == 'none'
+    fast = inputs_record['space'] == 'fast'
+    if fast:
+        if (method != 'uncapped' or method != fast_method(settings, task)
+                or inputs_record['pruning'] is not None or inputs_record['excluded']
+                or os.environ.get('KIRBY_STANDARD_PRUNED')):
+            raise ValueError('Expected the unpruned fast search with uncapped augmentation')
+    elif (method not in methods(settings, task) or method == 'none'
             or inputs_record['space'] != 'full' or inputs_record['pruning'] != 'calibrated'
             or inputs_record['excluded'] or not os.environ.get('KIRBY_STANDARD_PRUNED')):
         raise ValueError('Augmentation requires the matching main pruned search')
@@ -219,7 +244,8 @@ def run(root, settings, inputs_record, data, train, started):
             input_kind='vector', label_horizon=0, require_complete_search=True)
         if set(results) != {method} or results[method] is None or getattr(results, 'failures', ()):
             raise ValueError(f'{task} fold {fold} has an incomplete {method} {title} search')
-    pruned_winners.save(root, settings, task, fold, inputs_record, method=method)
+    if not fast:
+        pruned_winners.save(root, settings, task, fold, inputs_record, method=method)
     models = sorted(inputs_record['general']['models'])
     print(f'{task} fold {fold}: searches stored in {time.time() - started:.0f}s; '
           f'{method}; models {models}; failed []')

@@ -100,7 +100,8 @@ def _scores(details, model, budget):
     for a, b, i, e, c in full_budget.saved_search._order(grid, details['widths'], model):
         score = .125 if len(entries) < 2 else .5
         entries.append(dict(common, allocation_method=a, budget=b, importance_method=i,
-                            internal_evaluator=e, rep_count=c, score_mean=score,
+                            internal_evaluator=e, rep_count=c, score_mean=score, n_features=b,
+                            time_seconds=1.25,
                             fold_scores=[score] * details['inner_folds']))
     with full_budget.result_cache.ResultCache(path.stem, cache_dir=cache) as db:
         db.upsert_rows(entries)
@@ -187,6 +188,11 @@ def test_one_pruned_fold_releases_its_models_then_audits_both_stores(run, monkey
         assert finished['status'] == 'ok', finished.get('error')
     assert audit.run(run.root, verify=True) == 0
     capsys.readouterr()
+    from experiments.papers import search_report
+    assert search_report.run(run.root, TASK, matched=True) == 0
+    matched = capsys.readouterr().out
+    assert f'full | 0.125 | +0 | {budget} | {calls[0]} | {1.25 * calls[0]:.2f}' in matched
+    assert 'pruned | 0.2 | +0.075' in matched
     path.write_text(json.dumps(dict(report, full_score=.875)))
     assert audit.run(run.root, verify=True) == 1
     assert f'Check {TASK} {CHECK} {unit}' in capsys.readouterr().out

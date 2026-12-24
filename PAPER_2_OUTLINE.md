@@ -99,9 +99,9 @@ drawing features from several views or not.
     requested budget. If the model must fit within that budget, capped makes
     room for them. Compare their scores and actual feature counts at the same
     requested budget. A cap can help prediction too.
-  - **Reduced** uses the settings that held up in the task’s pruned searches
-    when an experiment needs many more searches. Give this one sentence in the
-    paper and put the procedure for repeating it in the GitHub documentation.
+  - **[Reduced](tests/slurm_scripts/runbook/PAPERS.md#how-to-use-a-reduced-search)**
+    uses the settings that recovered the best pruned scores on this task so
+    repeated experiments can try fewer configurations.
 - **Which hybrid supplies the prediction result?** Where augmentation is available,
   let the original, capped and uncapped hybrids compete on training samples.
   Choose the blueprint on the inner folds and report its score on the held-out

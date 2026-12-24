@@ -29,7 +29,26 @@ def _paths(current):
     return root
 
 
-def _proposal(current, methods):
+def _fast(current, proposed, tasks):
+    """Change only unstarted fast comparisons, keeping every existing fold."""
+    from experiments.papers import search_inputs
+    if proposed['open'].get('search_fast') is not False:
+        raise ValueError('Keep fast searches closed during this change')
+    for task in tasks:
+        stage = current.stage_of(current.row(task), 'search_fast')
+        if (not stage or set(stage['units']) != {aug.key(i, 'none') for i in range(5)}
+                or any(u['status'] != 'pending' or u['attempts'] for u in stage['units'].values())):
+            raise ValueError(f'{task} has missing or previously started fast searches')
+        for i in range(5):
+            db, marker = search_inputs._paths(proposed, task, 'fast', i)
+            if marker.exists() or search_inputs._unrecorded_work(db):
+                raise ValueError(f'Keep earlier fast work for {task} fold {i} separate')
+    proposed['searches']['fast'][aug.FIELD] = ['uncapped']
+    if not aug.fast_uncapped(proposed) or ledger.search_settings_hold(proposed, 'fast'):
+        raise ValueError('Check the fast search settings')
+
+
+def _proposal(current, methods, *, fast_uncapped=False):
     root = _paths(current)
     cfg = current.settings()
     rows = current.state['rows']
@@ -79,6 +98,8 @@ def _proposal(current, methods):
             additions[name] = missing
     if not tasks:
         raise ValueError('None of the selected tasks has augmentation features')
+    if fast_uncapped and not aug.fast_uncapped(cfg):
+        _fast(current, proposed, tasks)
     if additions:
         for name, row in rows.items():
             if name not in additions and not set(row.get('datasets') or ()).intersection(additions):
@@ -139,24 +160,28 @@ def _update(current, proposed, additions):
         raise
 
 
-def change(root, methods, apply=None):
+def change(root, methods, apply=None, *, fast_uncapped=False):
     current = ledger.PapersLedger(Path(root))
     _paths(current)
     if apply is None:
         current.load()
-        proposed, tasks, additions, token = _proposal(current, methods)
+        proposed, tasks, additions, token = _proposal(current, methods, fast_uncapped=fast_uncapped)
+        changed = proposed != current.settings(False)
     else:
         with current.locked(write=False):
-            proposed, tasks, additions, token = _proposal(current, methods)
+            proposed, tasks, additions, token = _proposal(current, methods, fast_uncapped=fast_uncapped)
+            changed = proposed != current.settings(False)
             if apply != token:
                 raise ValueError('Different run, settings or methods. Repeat the preview.')
-            if additions:
+            if additions or changed:
                 _update(current, proposed, additions)
     count = sum(map(len, additions.values()))
     print(f'Main pruned search | {len(tasks)} tasks with augmentation features | '
           f'original plus {" and ".join(aug.choices(proposed))}')
     print(f'Additional searches | {count} | original scores and attempts retained')
-    if not additions:
+    if aug.fast_uncapped(proposed):
+        print('Fast | uncapped where donors are available | original elsewhere | one search per fold')
+    if not additions and not changed:
         print('Already planned. No changes or submissions.')
     elif apply is None:
         print(f'Preview only | {token} | no changes or submissions')
@@ -169,10 +194,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run', required=True, type=Path)
     parser.add_argument('--methods', nargs='+', choices=aug.METHODS, required=True)
+    parser.add_argument('--fast-uncapped', action='store_true',
+                        help='compare fast with uncapped full where donors are available')
     parser.add_argument('--apply', metavar='REVIEWED_PREVIEW')
     args = parser.parse_args(argv)
     try:
-        change(args.run, args.methods, args.apply)
+        change(args.run, args.methods, args.apply, fast_uncapped=args.fast_uncapped)
     except (OSError, ValueError, KeyError, TypeError, TimeoutError) as exc:
         parser.error(str(exc))
 

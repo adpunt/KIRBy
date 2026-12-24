@@ -278,8 +278,9 @@ def test_reduced_comparison_uses_each_condition_and_rejects_changes(tmp_path):
         reduction_record.reduced_record(task, request, verify_only=True)
 
 
-@pytest.mark.parametrize('method', aug.METHODS)
-def test_condition_reaches_every_search_with_training_data_only(tmp_path, monkeypatch, method):
+@pytest.mark.parametrize('search,method', [('pruned', 'capped'), ('pruned', 'uncapped'),
+                                           ('fast', 'uncapped')])
+def test_condition_reaches_every_search_with_training_data_only(tmp_path, monkeypatch, search, method):
     from importlib import import_module
     from types import SimpleNamespace
     from time import time
@@ -289,15 +290,19 @@ def test_condition_reaches_every_search_with_training_data_only(tmp_path, monkey
     engine = import_module('kirby.find_best_hybrid')
     from experiments.papers import enable_augmentation as enable
     current = original_run(tmp_path)
-    enable.change(tmp_path, [method], enable.change(tmp_path, [method]))
+    token = enable.change(tmp_path, [method], fast_uncapped=search == 'fast')
+    enable.change(tmp_path, [method], token, fast_uncapped=search == 'fast')
     cfg = current.settings()
     task = 'logd'
     spec = full.require(task)
-    for k, v in ledger.settings_env(cfg, 'pruned').items():
+    for k, v in ledger.settings_env(cfg, search).items():
         monkeypatch.setenv(k, v)
     monkeypatch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
-    monkeypatch.setenv('KIRBY_STANDARD_PRUNED', '1')
-    monkeypatch.setenv('KIRBY_CACHE_DIR', str(aug.cache(cfg, 'pruned', method)))
+    if search == 'pruned':
+        monkeypatch.setenv('KIRBY_STANDARD_PRUNED', '1')
+    else:
+        monkeypatch.delenv('KIRBY_STANDARD_PRUNED', raising=False)
+    monkeypatch.setenv('KIRBY_CACHE_DIR', str(aug.cache(cfg, search, method)))
     monkeypatch.setenv(aug.VARIABLE, method)
     for k in ('KIRBY_PAPERS_CLEAN_READ', 'KIRBY_SEARCH_BUDGETS', 'KIRBY_REDUCED_SEARCH'):
         monkeypatch.delenv(k, raising=False)
@@ -318,7 +323,8 @@ def test_condition_reaches_every_search_with_training_data_only(tmp_path, monkey
         np.testing.assert_array_equal(kw['groups'], data['groups'][train])
         for k, v in data['augmentations'].items():
             np.testing.assert_array_equal(kw['augmentations'][k], v[train])
-        assert kw['augmentation_strategy'] == method and kw['adaptive_pruning_schedule']
+        assert kw['augmentation_strategy'] == method
+        assert bool(kw['adaptive_pruning_schedule']) == (search == 'pruned')
         grid = record['distance' if kw['tier'] == 'general_distance' else 'general']
         assert kw['match_unaugmented_models']
         assert kw['models'] == grid['models'] and kw['budgets'] == grid['budgets']
@@ -331,7 +337,7 @@ def test_condition_reaches_every_search_with_training_data_only(tmp_path, monkey
     aug.run(tmp_path, actual, record, data, train, time())
     assert calls == [('general', 'predictive'), ('general_distance', 'predictive'),
                      ('general', 'similarity')]
-    assert saved == [method]
+    assert saved == ([method] if search == 'pruned' else [])
 
 
 def test_search_only_check_keeps_its_unset_paper_source(tmp_path):
@@ -464,3 +470,120 @@ def test_missing_score_cannot_be_a_successful_matched_search(monkeypatch):
     with pytest.raises(ValueError, match='logd capped.*svm'):
         engine.find_best_hybrid({}, [], models=['dnn', 'svm'], dataset_name='logd',
                                 augmentation_strategy='capped', match_unaugmented_models=True)
+
+
+def test_fast_uses_one_condition_and_respects_existing_fits(tmp_path):
+    from experiments.papers import enable_augmentation as enable
+
+    original_run(tmp_path)
+    ordinary = enable.change(tmp_path, aug.METHODS)
+    proposed = enable.change(tmp_path, aug.METHODS, fast_uncapped=True)
+    assert ordinary != proposed
+    with pytest.raises(ValueError, match='Repeat the preview'):
+        enable.change(tmp_path, aug.METHODS, ordinary, fast_uncapped=True)
+    enable.change(tmp_path, aug.METHODS, ordinary)
+    # Changing only the unstarted comparison still needs to update the settings.
+    enable.change(tmp_path, aug.METHODS, proposed, fast_uncapped=True)
+    cfg = ledger.read_settings(tmp_path)
+    counts = {'none': 0, 'uncapped': 0}
+    for name in plan.PAPER2_DATASETS:
+        row = plan.build_row(name, settings=cfg)
+        units = next(s['units'] for s in row['stages'] if s['name'] == 'search_fast')
+        assert len(units) == 5
+        for k in units:
+            counts[aug.parse(cfg, name, 'search_fast', k)[1]] += 1
+    assert counts == {'none': 40, 'uncapped': 155}
+    for name, method in [('logd', 'uncapped'), ('humanness_therapeutic', 'none')]:
+        row = plan.build_row(name, settings=cfg)
+        _, env, _ = worker.command_for(name, row, 'search_fast', 'search_f0', tmp_path)
+        assert env.get(aug.VARIABLE, 'none') == method
+        assert env['KIRBY_CACHE_DIR'] == str(tmp_path / 'cache_fast')
+        assert env['KIRBY_SEARCH_SPACE'] == 'fast' and env['KIRBY_SEARCH_PRUNING'] == 'none'
+        assert 'KIRBY_STANDARD_PRUNED' not in env
+    cfg['searches']['fast'][aug.FIELD] = ['capped']
+    assert 'augmentation' in ledger.search_settings_hold(cfg, 'fast')
+
+
+@pytest.mark.parametrize('prior', ['attempt', 'scores'])
+def test_fast_keeps_any_previous_work(tmp_path, prior):
+    from experiments.papers import enable_augmentation as enable
+
+    current = original_run(tmp_path)
+    if prior == 'attempt':
+        with current.locked():
+            current.stage_of(current.row('logd'), 'search_fast')['units']['search_f1']['attempts'] = 1
+    else:
+        db, _ = search_inputs._paths(current.settings(), 'logd', 'fast', 2)
+        db.parent.mkdir(parents=True)
+        db.touch()
+    before = current.path.read_bytes()
+    with pytest.raises(ValueError, match='fast'):
+        enable.change(tmp_path, aug.METHODS, fast_uncapped=True)
+    assert before == current.path.read_bytes()
+
+
+def test_fast_with_donors_matches_only_uncapped_full(tmp_path):
+    from experiments.papers import search_report
+
+    settings = settings_for(tmp_path)
+    settings['searches']['fast'][aug.FIELD] = ['uncapped']
+    (tmp_path / ledger.SETTINGS_NAME).write_text(json.dumps(settings))
+    for method, value in [('none', .50), ('capped', .25), ('uncapped', .375)]:
+        scores(tmp_path, method, value)
+    source = pruned_winners.load(tmp_path, settings, 'logd', 0, verify=True)
+    db = write_scores(tmp_path, 'logd', 'fast', 0, method='uncapped')
+    result = search_report._fast(settings, 'logd', 'search_f0', source)
+    first = result['dnn']
+    assert first['by_condition']['500'] == {'uncapped': .2}
+    full = dict(budget=500, by_condition={'500': {'none': .45, 'capped': .125, 'uncapped': .1875}},
+                metric='rmse', lower_is_better=True)
+    pairs = list(search_report._matched(source['models']['dnn'], full, first, None))
+    fast, = [p for p in pairs if p['mode'] == 'fast']
+    assert fast['condition'] == 'uncapped' and fast['loss'] == pytest.approx(.0125)
+    assert len(pairs) == 4
+    marker = db.parent.parent / 'papers_inputs' / (db.stem + '.json')
+    saved = json.loads(marker.read_text())
+    saved['augmentation']['order'].reverse()
+    marker.write_text(json.dumps(saved))
+    with pytest.raises(ValueError, match='different inputs'):
+        search_report._fast(settings, 'logd', 'search_f0', source)
+
+
+def test_compare_three_conditions_and_keep_scoring_times_separate(tmp_path):
+    from experiments.papers import full_budget, matched_searches, search_report
+
+    cfg = settings_for(tmp_path)
+    for method, value in [('none', .5), ('uncapped', .375), ('capped', .25)]:
+        scores(tmp_path, method, value)
+    source = pruned_winners.load(tmp_path, cfg, 'logd', 0, verify=True)
+    model, b = 'dnn', 10
+    task = source['task']
+    grid = full_budget._check(task, 0, model, b, source, 5)
+    cache = tmp_path / 'full'
+    path = full_budget._database(cache, task, 5, 0)
+    entries = []
+    for method, value, width in [('none', .5, 10), ('uncapped', .3125, 13), ('capped', .25, 10)]:
+        for a, _, i, e, c in full_budget.saved_search._order(grid, source['widths'], model):
+            entries.append(dict(aug.constants(task, method), tier=full_budget.clean_tier(task),
+                                objective='predictive', model=model, metric='rmse', ranking_metric='rmse',
+                                labels_hash=source['labels_hash'], groups_hash=source['groups_hash'],
+                                rep_pool=repr(tuple(sorted(source['widths'].items()))),
+                                blueprint={'synthetic': True}, allocation_method=a, budget=b,
+                                importance_method=i, internal_evaluator=e, rep_count=c,
+                                fold_scores=[value] * 5, score_mean=value, score_std=0.,
+                                time_seconds=.5, n_features=width))
+    with full_budget.result_cache.ResultCache(path.stem, cache_dir=cache) as db:
+        db.upsert_rows(entries)
+    full = full_budget.inspect_store(task, 0, model, b, source, cache)
+    full.update(prediction_task=task, fold=0, model=model, budget=b, metric='rmse', lower_is_better=True)
+    full['by_condition'] = search_report._conditions(full, source)
+    assert full['by_condition'] == {'10': {'none': .5, 'uncapped': .3125, 'capped': .25}}
+    selected = source['models'][model]
+    pairs = list(search_report._matched(selected, full, None, None))
+    assert {p['condition']: p['loss'] for p in pairs} == {'none': 0, 'uncapped': .0625, 'capped': 0}
+    lines = matched_searches.report(cfg, full, None, None, pairs)
+    assert any('full | 0.3125 | +0 | 13 |' in line for line in lines)
+    assert any('full | 0.25 | +0 | 10 |' in line for line in lines)
+    full['scores_sha256'] = ''
+    with pytest.raises(ValueError, match='changed'):
+        search_report._conditions(full, source)

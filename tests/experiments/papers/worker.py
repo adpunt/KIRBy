@@ -220,7 +220,7 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
         fold, method = main_augmentation.parse(st, ds, stage_name, unit_key)
         n = st.get('n_outer_folds') or 5
         if method != 'none':
-            cache = main_augmentation.cache(st, 'pruned', method)
+            cache = main_augmentation.cache(st, stage_name[len('search_'):], method)
             env.update(KIRBY_CACHE_DIR=str(cache), KIRBY_DATA_DIR=str(cache))
             env[main_augmentation.VARIABLE] = method
         return ([py, '-u', str(TESTS / 'experiments' / 'orchestrate' / 'search_unit.py'),
