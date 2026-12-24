@@ -136,6 +136,24 @@ def attach(data):
         reps[name] = TrainingView(name, graph_kernel_table(smiles), smiles, reps[name].shape)
 
 
+def prepare(data, reps):
+    """Give one experiment its own view mapping without changing the next experiment's inputs."""
+    inputs = dict(data, reps=dict(reps))
+    attach(inputs)
+    return inputs['reps']
+
+
+def fold_details(reps):
+    """Record which features were used when the view depends on the training split."""
+    names = sorted(RULES.keys() & reps.keys())
+    if not names:
+        return {}
+    if any(not isinstance(reps[name], _FittedView) for name in names):
+        raise ValueError('Fit training views before recording their features')
+    return dict(training_views={name: reps[name].record for name in names},
+                training_view_widths={name: int(reps[name].shape[1]) for name in names})
+
+
 def for_fold(reps, train):
     """Fit once per outer split and share the fitted views between both searches."""
     result = dict(reps)

@@ -2,7 +2,7 @@
 
 import math
 
-from experiments.papers import fit_coverage, paper2
+from experiments.papers import fit_coverage, paper2, training_views
 
 
 def _views(dataset):
@@ -31,6 +31,34 @@ def _check_folds(data, sizes):
 def _metric(record, expected):
     return (record['metric'] == expected.metric
             and record['lower_is_better'] is expected.lower_is_better)
+
+
+def _fold_widths(record, widths, description):
+    training_views.check(record, widths, description)
+    actual = record.get('training_view_widths', {})
+    if (not isinstance(actual, dict) or set(actual) != training_views.RULES.keys() & widths.keys()
+            or any(not _positive(n) for n in actual.values())):
+        raise ValueError(f'Wrong training view widths for {description}')
+    return {**widths, **actual}
+
+
+def check_sources(data, dataset, key, count, directory):
+    """Compare feature identities as well as feature counts with the verified pruned inputs."""
+    from pathlib import Path
+    from experiments.papers import ledger, pruned_winners
+
+    names = training_views.RULES.keys() & set(_views(dataset))
+    if directory is None or not names:
+        return
+    root = Path(directory).parent
+    settings = ledger.read_settings(root)
+    for k in range(count):
+        original = pruned_winners.load(root, settings, dataset, k)['input_record']
+        for name in names:
+            result = (data[name]['profiles_by_fold'][k] if key == 'c01' else data['per_fold'][k])
+            if (original.get('training_views', {}).get(name) != result['training_views'][name]
+                    or original['widths'].get(name) != result['training_view_widths'][name]):
+                raise ValueError(f'Different {name} features in {key} for {dataset} fold {k}')
 
 
 def validate_c01(data, dataset, count):
@@ -64,20 +92,30 @@ def validate_c01(data, dataset, count):
             fitted = data[view]['baselines']
             if not _positive(width) or sorted(fitted) != models or data[view].get('error'):
                 raise ValueError(f'Incomplete c01 baselines for {dataset} {view}')
+            expected = [width] * count
+            if view in training_views.RULES:
+                profiles = data[view]['profiles_by_fold']
+                paper2.check_folds(profiles, count)
+                for k, record in enumerate(profiles):
+                    expected[k] = _fold_widths(record, {view: width}, f'{dataset} fold {k}')[view]
+                    if record['profile']['intrinsic_dim']['nominal_dim'] != expected[k]:
+                        raise ValueError(f'Wrong c01 training view for {dataset} {view} fold {k}')
             for model, result in fitted.items():
                 rows = result['per_fold']
                 paper2.check_folds(rows, count)
                 scores = [paper2._score(row, 'held_out_score') for row in rows]
-                if (not _metric(result, info) or result['n_features_offered'] != width
-                        or result['n_features_fitted_per_fold'] != [width] * count
+                offered = (result['n_features_offered_per_fold'] if view in training_views.RULES
+                           else [result['n_features_offered']] * count)
+                if (not _metric(result, info) or offered != expected
+                        or result['n_features_fitted_per_fold'] != expected
                         or result['fold_scores'] != scores
                         or paper2._score(result, 'score_mean') != float(np.mean(scores))
                         or (count > 1 and paper2._score(result, 'score_std') != float(np.std(scores)))
                         or (count == 1 and result['score_std'] is not None)
-                        or any(row['n_features_fitted'] != width or row['n_held_out'] != size
+                        or any(row['n_features_fitted'] != n or row['n_held_out'] != size
                                or not _positive(row['n_train'])
                                or (total is not None and row['n_train'] + size != total)
-                               for row, size in zip(rows, sizes))):
+                               for row, size, n in zip(rows, sizes, expected))):
                     raise ValueError(f'Inconsistent c01 scores for {dataset} {view} {model}')
     except (KeyError, IndexError, AttributeError, TypeError) as exc:
         raise ValueError(f'Incomplete c01 result for {dataset} ({exc})') from exc
@@ -135,6 +173,7 @@ def validate_c02_fold(record, dataset, index, count, n_train, n_val, models, wid
                 or record['cache_namespace'] != nested_cv_cache_namespace(index, count, SEED)
                 or not widths or any(not _positive(w) for w in widths.values())):
             raise ValueError(f'Different c02 fold or views for {dataset} fold {index}')
+        widths = _fold_widths(record, widths, f'{dataset} fold {index}')
         width = sum(widths.values())
         best = _training_scores(record, dataset, models, budgets)
         for budget in budgets:

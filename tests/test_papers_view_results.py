@@ -13,9 +13,9 @@ from experiments.complexity import c01_rep_characterization as c01
 from experiments.complexity import c02_complexity_grid as grid
 from experiments.complexity.complexity_helpers import DATASET_REPS
 from experiments.decided_grid import decided_models
-from experiments.papers import paper2, plan
+from experiments.papers import paper2, plan, training_views
 from kirby.registry import require
-from test_paper2_vector import c02
+from test_paper2_vector import c02, training_details
 
 
 def single_views(ds, sizes):
@@ -42,6 +42,12 @@ def single_views(ds, sizes):
             per_fold=[dict(fold=k, n_train=sum(sizes) - size, n_held_out=size,
                            held_out_score=scores[k], n_features_fitted=64)
                       for k, size in enumerate(sizes)]) for m in models})
+        if v in training_views.RULES:
+            result[v]['profiles_by_fold'] = [
+                dict(fold=k, profile=dict(intrinsic_dim=dict(nominal_dim=64)),
+                     **training_details({v: 64}, k)) for k in range(len(sizes))]
+            for baseline in result[v]['baselines'].values():
+                baseline['n_features_offered_per_fold'] = [baseline.pop('n_features_offered')] * len(sizes)
     return result
 
 
@@ -54,6 +60,81 @@ def grid_record(ds, sizes, widths, index):
     record['baselines'] = {m: dict(ranked_reps=list(widths), ranked_scores=[1.] * len(widths))
                            for m in record['heatmap']}
     return record
+
+
+def test_training_features_in_single_views_and_pca(tmp_path, monkeypatch):
+    from experiments.complexity.complexity_helpers import rep_dim_summary
+    from experiments.papers import ledger, pruned_winners
+    from kirby.representations.reaction import create_onehot_components
+
+    ds, view = 'buchwald_hartwig', 'onehot_components'
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
+    monkeypatch.setenv('KIRBY_PAPER2_TASK', ds)
+    monkeypatch.setenv('KIRBY_SEARCH_SPACE', 'full')
+    monkeypatch.delenv('KIRBY_FORCE_RERUN', raising=False)
+    ids = np.arange(50)
+    folds = [(np.setdiff1d(ids, val), val) for val in np.array_split(ids, 5)]
+    components = [dict(base='R' if i == 0 else 'AB'[i % 2]) for i in ids]
+    names = DATASET_REPS[ds]['general']
+    reps = {v: ids.reshape(-1, 1) for v in names}
+    reps[view] = create_onehot_components(components)
+    data = dict(dataset_name=ds, task_type='regression', domain='reaction',
+                labels=ids.astype(float), groups=ids, reps=reps, components=components)
+    config = dict(n_splits=5, budgets=_shared.FULL_BUDGETS, models=decided_models(ds))
+    for module in (grid, c01):
+        monkeypatch.setattr(module, 'nested_cv_outer_folds', lambda *args: folds)
+
+    class Model:
+        def get_params(self, deep=True):
+            return {}
+
+        def fit(self, X, y):
+            return self
+
+        def predict(self, X):
+            return np.arange(len(X), dtype=float)
+
+    monkeypatch.setattr(c01, 'get_model_factories', lambda models, **kw: {m: Model for m in models})
+    monkeypatch.setattr(c01, '_view_profile',
+                        lambda x, y: dict(intrinsic_dim=dict(nominal_dim=x.shape[1]), samples=len(y),
+                                          mutual_info=None, effective_rank=1.0))
+    single = c01.run(data, config, str(tmp_path), ds)
+    single.update(dataset=ds, _rep_dims=rep_dim_summary(reps))
+    assert [p['profile']['samples'] for p in single[view]['profiles_by_fold']] == [40] * 5
+    for m in config['models']:
+        assert single[view]['baselines'][m]['n_features_fitted_per_fold'] == [2, 3, 3, 3, 3]
+
+    calls, sources = [], {}
+
+    def fake_fold(k, tr, va, *, reps, X_concat, **kwargs):
+        calls.append(k)
+        widths = {v: x.shape[1] for v, x in reps.items()}
+        assert X_concat.shape[1] == sum(widths.values())
+        if k == 0:
+            assert widths[view] == 2
+            np.testing.assert_array_equal(reps[view][0], [0, 0])
+        sources[k] = dict(widths=widths, **training_views.fold_details(reps))
+        return grid_record(ds, [10] * 5, widths, k)
+
+    monkeypatch.setattr(grid, '_run_fold', fake_fold)
+    result = grid.run(data, config, str(tmp_path), ds)
+    result = json.loads(json.dumps(dict(result, dataset=ds)))
+    assert calls == list(range(5)) and data['reps'][view].shape == (50, 3)
+    monkeypatch.setattr(ledger, 'read_settings', lambda root: {})
+    monkeypatch.setattr(pruned_winners, 'load', lambda *args: dict(input_record=sources[args[-1]]))
+    for key, scores in [('c01', single), ('c02', result)]:
+        paper2.validate(scores, ds, key, {}, complexity_dir=tmp_path)
+        old = sources[1]['training_views'][view]
+        sources[1]['training_views'][view] = dict(old, features_sha256='f' * 64)
+        with pytest.raises(ValueError, match='Different onehot_components'):
+            paper2.validate(scores, ds, key, {}, complexity_dir=tmp_path)
+        sources[1]['training_views'][view] = old
+    calls.clear()
+    grid.run(data, config, str(tmp_path), ds)
+    assert calls == []
+    components[0]['base'] = 'Z'
+    grid.run(data, config, str(tmp_path), ds)
+    assert calls == [1, 2, 3, 4]
 
 
 @pytest.mark.parametrize('ds', plan.PAPER2_DATASETS)

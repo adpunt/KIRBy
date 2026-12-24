@@ -579,8 +579,9 @@ def validate(data, ds, key, settings, *, complexity_dir=None):
                 or data.get('has_computed_results') is False):
             raise ValueError(f'Expected a complete {key} comparison for {ds}')
         if key == 'c01':
-            from experiments.papers.view_results import validate_c01
-            return validate_c01(data, ds, count)
+            from experiments.papers.view_results import check_sources, validate_c01
+            validate_c01(data, ds, count)
+            return check_sources(data, ds, key, count, complexity_dir)
         if key == 'c08':
             from experiments.papers.conformal_results import validate as calibration
             return calibration(data, ds, count)
@@ -612,5 +613,9 @@ def validate(data, ds, key, settings, *, complexity_dir=None):
         from experiments.papers.augmentation import check_sources
         _validate_vector(data, ds, key, settings, count)
         return check_sources(data, ds, complexity_dir)
-    if key in ('c02', 'c04', 'c11', 'c16', 's03') or key.startswith('meta_f'):
+    if key == 'c02':
+        from experiments.papers.view_results import check_sources
+        _validate_vector(data, ds, key, settings, count)
+        return check_sources(data, ds, key, count, complexity_dir)
+    if key in ('c04', 'c11', 'c16', 's03') or key.startswith('meta_f'):
         return _validate_vector(data, ds, key, settings, count)

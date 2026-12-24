@@ -12,6 +12,16 @@ sys.path.insert(0, str(HERE.parent / 'src'))
 from experiments.papers import paper2 as P2, plan, meta_learner_summary
 
 
+def training_details(widths, fold):
+    from experiments.papers.training_views import RULES
+    names = RULES.keys() & widths.keys()
+    if not names:
+        return {}
+    return dict(training_views={v: dict(rule=RULES[v], features_sha256=f'{fold:064x}',
+                                        values_sha256=f'{fold + 1:064x}') for v in names},
+                training_view_widths={v: widths[v] for v in names})
+
+
 def c02(ds, sizes=None, widths=None):
     from experiments import dataset_policy  # noqa: F401
     from experiments._shared import FULL_BUDGETS
@@ -46,6 +56,7 @@ def c02(ds, sizes=None, widths=None):
     for k, size in enumerate(sizes):
         n = sum(sizes) - size
         folds.append(dict(
+            **training_details(widths, k),
             fold=k, n_val=size, n_train=n, selection_scope='fold_train_rows',
             cache_namespace=nested_cv_cache_namespace(k, 5, 42), search_failed_models=[],
             configs=[dict(model=m, budget=b, score_mean=.8, n_features=min(b, sum(widths.values())),

@@ -46,7 +46,7 @@ def rep_dim_summary(reps):
     dims = {}
     for name, X in reps.items():
         try:
-            dims[name] = int(np.asarray(X).shape[1])
+            dims[name] = int(np.shape(X)[1])
         except (IndexError, AttributeError, TypeError, ValueError):
             continue
     return {

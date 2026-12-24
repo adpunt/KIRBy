@@ -116,9 +116,8 @@ def prepare(data, views, folds, task, models, metric, comparison):
     from experiments._shared import fold_standard_selection
     from experiments.papers import training_views
 
-    inputs = dict(data, reps=dict(views))
-    training_views.attach(inputs)
-    fitted = [training_views.for_fold(inputs['reps'], train) for train, _ in folds]
+    inputs = training_views.prepare(data, views)
+    fitted = [training_views.for_fold(inputs, train) for train, _ in folds]
     if comparison['hybrid'] == 'fixed':
         return fitted, None
     if os.environ.get('KIRBY_PAPERS_CLEAN_READ') != '1':

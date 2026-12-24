@@ -75,7 +75,8 @@ def _valid_fit(record, expected):
 
 
 def _single_rep_cv_folds(X, labels, folds, model_factory, metric_fn, *,
-                         checkpoint=None, view=None, model_name=None, view_hash=None):
+                         checkpoint=None, view=None, model_name=None, view_hash=None,
+                         fitted_views=None):
     """One representation, every feature, scored per outer fold.
 
     Added 2026-10-05 in place of evaluate_single_rep_cv(..., cap=False), which
@@ -106,10 +107,15 @@ def _single_rep_cv_folds(X, labels, folds, model_factory, metric_fn, *,
     from kirby.find_best_hybrid import _model_fingerprint, _predict_for_metric
     from experiments.papers.search_inputs import digest
 
-    if checkpoint is not None and not (view and model_name and view_hash):
+    if checkpoint is not None and not (view and model_name and (view_hash or fitted_views)):
         raise ValueError('A saved c01 fit needs the model, view and view content')
     out = []
     for fold_i, (train_idx, val_idx) in enumerate(folds):
+        if fitted_views is not None:
+            X = fitted_views[fold_i]
+            if not np.array_equal(X.train, train_idx):
+                raise ValueError(f'Wrong training samples for {view} fold {fold_i}')
+            view_hash = X.record
         dimensions = dict(fold=fold_i, n_train=len(train_idx), n_held_out=len(val_idx),
                           n_features_fitted=int(X.shape[1]))
         model = model_factory()
@@ -339,13 +345,28 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     }
 
     checkpoint = _fit_checkpoint(data, config, output_dir, dataset_name, metric_name, lower_is_better)
+    from experiments.papers import training_views
+    from experiments.papers.search_inputs import digest
+    if os.environ.get('KIRBY_PAPERS_RUN'):
+        reps = training_views.prepare(data, reps)
     for rep_name, X in reps.items():
         print(f"\n  {rep_name} (dim={X.shape[1]}):")
-        view_hash = None
-        if checkpoint is not None:
-            from experiments.papers.search_inputs import digest
-            view_hash = digest(X)
-        rep_result = _profile_for_view(X, labels, rep_name, checkpoint, view_hash)
+        view_hash = fitted_views = None
+        if os.environ.get('KIRBY_PAPERS_RUN') and rep_name in training_views.RULES:
+            fitted_views, profiles = [], []
+            for k, (tr, _) in enumerate(folds):
+                current = training_views.for_fold({rep_name: X}, tr)
+                values = current[rep_name]
+                fitted_views.append(values)
+                profile = _profile_for_view(
+                    values[tr], labels[tr], rep_name, checkpoint,
+                    dict(training=digest(tr), view=values.record))
+                profiles.append(dict(fold=k, profile=profile, **training_views.fold_details(current)))
+            rep_result = dict(profiles_by_fold=profiles)
+        else:
+            if checkpoint is not None:
+                view_hash = digest(X)
+            rep_result = _profile_for_view(X, labels, rep_name, checkpoint, view_hash)
         rep_result['baselines'] = {}
         scores_str = []
         for model_name, model_factory in models.items():
@@ -363,15 +384,15 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             # on the same representation. c11 took the same rotation off its
             # baselines (c11_ensemble_vs_hybrid.py _prep).
             #
-            # The width fitted is still recorded per fold, which now equals
-            # n_features_offered on every fold.
+            # The feature list can differ between training splits.
             #
             # Per-fold scores saved from 2026-10-05; see _single_rep_cv_folds.
             # score_mean / score_std are np.mean / np.std of them, as before.
             # With one fold there is no spread: score_std is None.
             per_fold = _single_rep_cv_folds(
                 X, labels, folds, model_factory, metric_fn, checkpoint=checkpoint,
-                view=rep_name, model_name=model_name, view_hash=view_hash)
+                view=rep_name, model_name=model_name, view_hash=view_hash,
+                fitted_views=fitted_views)
             fold_scores = [f['held_out_score'] for f in per_fold]
             mean_score = float(np.mean(fold_scores))
             std_score = (float(np.std(fold_scores)) if len(fold_scores) > 1
@@ -383,7 +404,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                                 else 'one fold, no spread'),
                 'fold_scores': fold_scores,
                 'per_fold': per_fold,
-                'n_features_offered': int(X.shape[1]),
+                **({'n_features_offered_per_fold': [int(v.shape[1]) for v in fitted_views]}
+                   if fitted_views is not None else {'n_features_offered': int(X.shape[1])}),
                 'n_features_fitted_per_fold': [f['n_features_fitted']
                                                for f in per_fold],
                 'metric': metric_name,
@@ -409,6 +431,10 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     print("  " + "-" * (len(header) - 2))
     for rep_name, r in results.items():
         if rep_name == '_meta':
+            continue
+        if 'profiles_by_fold' in r:
+            widths = [f['training_view_widths'][rep_name] for f in r['profiles_by_fold']]
+            print(f"  {rep_name} features per training split {widths}")
             continue
         dim_info = r['intrinsic_dim']
         mi_str = f"{r['mutual_info']:.4f}" if r['mutual_info'] is not None else "N/A"

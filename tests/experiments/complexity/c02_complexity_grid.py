@@ -458,6 +458,11 @@ def _configuration_means(ok):
     return configs
 
 
+def _pca_inputs(reps, names):
+    values = np.hstack([np.asarray(reps[r], dtype=np.float32) for r in names])
+    return np.nan_to_num(np.clip(values, -1e10, 1e10), nan=0.0)
+
+
 def run(data, config, output_dir, dataset_name, **kwargs):
     """Model x budget complexity grid, per outer fold."""
     print("\n" + "=" * 70)
@@ -510,17 +515,20 @@ def run(data, config, output_dir, dataset_name, **kwargs):
               f"['general'] left out of the base ranking and PCA: {extra}")
     pca_names = sorted(r for r in reps if r in general_names)
     papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    varies = False
     if papers:
         from experiments._shared import FULL_BUDGETS
+        from experiments.papers import training_views
         from experiments.papers.view_results import validate_c02_fold
 
         if (models_dropped or not models or budgets != FULL_BUDGETS
                 or not pca_names or pca_names != sorted(general_names)):
             raise ValueError(f'c02 needs all models, general views and budgets for {dataset_name}')
-        widths = {r: int(np.asarray(reps[r]).shape[1]) for r in pca_names}
-    X_concat = np.hstack([np.asarray(reps[r], dtype=np.float32)
-                          for r in pca_names])
-    X_concat = np.nan_to_num(np.clip(X_concat, -1e10, 1e10), nan=0.0)
+        varies = bool(training_views.RULES.keys() & reps.keys())
+        if varies:
+            reps = training_views.prepare(data, reps)
+        widths = {r: int(np.shape(reps[r])[1]) for r in pca_names}
+    X_concat = None if varies else _pca_inputs(reps, pca_names)
 
     # Augmentation comparison (2.3 item 4): only in a search where Step 8
     # keeps a condition besides 'none' -- the distance search of
@@ -560,9 +568,13 @@ def run(data, config, output_dir, dataset_name, **kwargs):
 
     per_fold = []
     for k, (tr, va) in enumerate(folds):
+        fold_reps = training_views.for_fold(reps, tr) if varies else reps
+        details = training_views.fold_details(fold_reps) if varies else {}
         rec = fit_coverage.saved_fold(ck, 'c02', k, len(tr), fit_fields, budgets)
         if papers and rec is not None:
             try:
+                if any(rec.get(name) != value for name, value in details.items()):
+                    raise ValueError('Different training views')
                 validate_c02_fold(rec, dataset_name, k, n_outer, len(tr), len(va), models, widths)
             except ValueError as exc:
                 print(f'  c02 fold {k}: repeating incomplete scores ({exc})')
@@ -573,15 +585,17 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             print(f"\n  --- outer fold {k + 1}/{n_outer}: {len(tr)} training "
                   f"rows, {len(va)} held out ---")
             rec = _run_fold(
-                k, tr, va, reps=reps, labels=labels, groups=groups, augs=augs,
+                k, tr, va, reps=fold_reps, labels=labels, groups=groups, augs=augs,
                 dataset_name=dataset_name, n_outer=n_outer, models=models,
                 factories=factories, budgets=budgets,
                 general_names=general_names, metric_name=metric_name,
                 metric_fn=metric_fn, lower_is_better=lower_is_better,
-                task_type=task_type, X_concat=X_concat, aug_tiers=aug_tiers,
+                task_type=task_type, aug_tiers=aug_tiers,
+                X_concat=_pca_inputs(fold_reps, pca_names) if varies else X_concat,
                 dist_factories=dist_factories,
                 mutations=mutations[va] if mutations is not None else None)
             if papers:
+                rec.update(details)
                 validate_c02_fold(rec, dataset_name, k, n_outer, len(tr), len(va), models, widths)
             if ('error_search' not in rec and not rec['search_failed_models']
                     and all(block and block['base'] and block['hybrids']
@@ -732,7 +746,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         'heatmap_by_fold': heatmap_by_fold,
         'importance_wins': importance_wins,
         'importance_wins_counts': 'one per (model, outer fold)',
-        'rep_dims': {n: int(np.asarray(v).shape[1]) for n, v in reps.items()},
+        'rep_dims': {n: int(np.shape(v)[1]) for n, v in reps.items()},
         'pca_representations': pca_names,
         'pca_baselines': pca_baselines,
         'pca_baseline_widths': pca_widths,
