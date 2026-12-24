@@ -103,3 +103,54 @@ def test_paper2_preserves_an_edit_during_preview(december, monkeypatch):
     with pytest.raises(ValueError, match='changed'):
         paper_start.start(run.root, paper='paper2', apply=True)
     assert run.settings() == changed
+
+
+def test_open_individual_experiments_while_older_jobs_finish(december, capsys):
+    from experiments.papers import early_experiments
+    from slurm_scripts import queue_ledgers
+
+    run = december
+    initial = run.settings()
+    source = run.path.read_bytes()
+    args = ['--run', str(run.root), 'paper2-start', '--only', 'c01']
+    ledger.main(args)
+    assert initial == run.settings()
+    ledger.main(args + ['--apply'])
+    ledger.main(['--run', str(run.root), 'paper3-start', '--only', 'opig_moleculeace_cliff_check',
+                 's01', '--apply'])
+    settings = run.settings()
+    assert run.path.read_bytes() == source
+    assert settings['open'] == initial['open']
+    assert not settings['open']['paper2'] and not settings['open']['paper3']
+    assert settings['experiments_search'] == 'pruned'
+    assert early_experiments.chosen(settings, 'paper2') == ('c01',)
+    assert set(early_experiments.chosen(settings, 'paper3')) == {'opig_moleculeace_cliff_check', 's01'}
+    capsys.readouterr()
+    queue_ledgers.print_closed(run.root)
+    summary = capsys.readouterr().out
+    assert 'only these experiments are open | c01' in summary
+    assert 'opig_moleculeace_cliff_check' in summary and 's01' in summary
+    assert 'paper2,' not in summary and 'paper3,' not in summary
+    ds = 'herg_ki'
+    write_views(settings, ds)
+    with run.locked():
+        row = run.row(ds)
+        reps = run.stage_of(row, 'reps')
+        reps['units']['reps']['status'] = 'ok'
+        run.close_stage_if_done(ds, reps)
+        assert run.runnable_units(row, run.stage_of(row, 'paper2')) == ['c01']
+        assert run.runnable_units(row, run.stage_of(row, 'paper3')) == ['s01']
+        comparison = run.row('opig:opig_moleculeace_cliff_check')
+        assert run.runnable_units(comparison, run.stage_of(comparison, 'paper3')) == [comparison['dataset']]
+    with pytest.raises(ValueError, match='outside'):
+        worker.prepared_command(ds, row, 'paper2', 'c04', run.root)
+    ledger.main(args[:-1] + ['c04', '--apply'])
+    assert early_experiments.chosen(run.settings(), 'paper2') == ('c01', 'c04')
+    ledger.main(args[:-2] + ['--apply'])
+    complete = run.settings()
+    assert complete['open']['paper2'] and not complete['open']['paper3']
+    assert not early_experiments.chosen(complete, 'paper2')
+    assert early_experiments.chosen(complete, 'paper3') == early_experiments.chosen(settings, 'paper3')
+    with pytest.raises(ValueError, match='already open'):
+        paper_start.start(run.root, paper='paper2', apply=True, only=['c01'])
+    assert complete == run.settings()

@@ -301,7 +301,17 @@ def print_closed(root=None):
     if closed is None:
         print('Papers steps open or closed: could not read RUN_SETTINGS.json')
     elif closed:
-        print(f"Papers steps still closed, so no job runs them: {', '.join(closed)}")
+        settings = paper_settings(root) or {}
+        if settings.get('early_experiments'):
+            sys.path.insert(0, str(REPO / 'tests'))
+            from experiments.papers import early_experiments
+            for paper in early_experiments.AVAILABLE:
+                permitted = early_experiments.chosen(settings, paper)
+                if permitted and paper in closed:
+                    closed.remove(paper)
+                    print(f'Paper {paper[-1]} | only these experiments are open | {", ".join(permitted)}')
+        if closed:
+            print(f"Papers steps still closed, so no job runs them: {', '.join(closed)}")
 
 
 def cmd_check(a):

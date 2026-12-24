@@ -101,3 +101,9 @@ The December plan lacks these six comparisons from the outline. The two marked t
 ### New datasets
 
 ### Pretraining
+
+[Small ARC training check](PRETRAINING_CHECKS_2026-12-23.md) · All four objectives completed in a separate check with 512 molecules per list. The large builds still need their storage, interruption and 8,192-molecule GROVER checks. Keep training closed until the actual lists, exclusions and files pass.
+
+### Opening experiments as they become ready
+
+[Preview just the first experiments](tests/slurm_scripts/runbook/PAPERS.md#open-just-the-checked-experiments) after the ARC checks. The two papers can stay closed to older jobs that used only the original search. Jobs started on updated code can take the named experiments. Tests using the December plan confirmed that the other experiments remained closed. No production setting changed here.

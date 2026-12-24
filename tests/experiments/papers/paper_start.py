@@ -1,6 +1,5 @@
 """Preview or open one paper, preserving the other paper and the saved searches."""
 from collections import Counter
-from copy import deepcopy
 import json
 import os
 from pathlib import Path
@@ -24,7 +23,7 @@ def _tasks(current, paper):
     return tasks
 
 
-def proposal(current, paper='paper3'):
+def proposal(current, paper='paper3', *, only=None):
     tasks = _tasks(current, paper)
     settings = current.settings(False)
     state = current.state
@@ -73,9 +72,9 @@ def proposal(current, paper='paper3'):
             if (not actual or set(actual['units']) != set(step['units'])
                     or actual.get('after') != step.get('after')):
                 raise ValueError(f"Check {name} {step['name']} with extend --all --dry-run")
-    updated = deepcopy(settings)
+    from experiments.papers import early_experiments
+    updated = early_experiments.update(settings, paper, only, expected)
     updated['experiments_search'] = 'pruned'
-    updated['open'][paper] = True
     return updated
 
 
@@ -122,10 +121,38 @@ def _paper2_choices(current, settings):
     print('See eligibility below for the searches and other requirements of each task.')
 
 
+def _first(current, paper, selected):
+    """Only the selected work, with the same holds the queue checks."""
+    print(f'Paper {paper[-1]} | only these experiments will be open | {", ".join(selected)}')
+    print('Experiment | planned | complete | running | failed | skipped | pending | eligible before memory and time checks')
+    for key in selected:
+        totals, ready, waits = Counter(), 0, Counter()
+        for row in current.state['rows'].values():
+            step = current.stage_of(row, paper)
+            if not step or key not in step['units']:
+                continue
+            status = step['units'][key]['status']
+            totals[status] += 1
+            if status in ('ok', 'running', 'skipped'):
+                continue
+            why = current.step_hold(row, step)
+            if not why and current.runnable_units(row, step, only_unit=key):
+                ready += 1
+            else:
+                waits[why or current.unit_hold_reason(row, step, key) or 'waiting for inputs'] += 1
+        print(f"{key} | {sum(totals.values())} | {totals['ok']} | {totals['running']} | "
+              f"{totals['failed']} | {totals['skipped']} | {totals['pending']} | {ready}")
+        for reason, count in waits.most_common(3):
+            print(f'  {count} | {reason}')
+
+
 def describe(current, proposed, paper='paper3'):
     """Separate missing original inputs from unfinished work and later settings."""
     current = search_start.preview_reader(current, proposed)
-    from experiments.papers import main_augmentation as aug
+    from experiments.papers import early_experiments, main_augmentation as aug
+    selected = early_experiments.chosen(proposed, paper)
+    if selected:
+        return _first(current, paper, selected)
     counts = Counter()
     comparisons = Counter()
     ready = []
@@ -200,7 +227,7 @@ def describe(current, proposed, paper='paper3'):
     print(f'Select pruned and open Paper {paper[-1]}. All other steps and experiment settings stay unchanged.')
 
 
-def start(root, *, apply=False, paper='paper3'):
+def start(root, *, apply=False, paper='paper3', only=None):
     current = audit.Snapshot(root)
     path = current.root / ledger.SETTINGS_NAME
     if path.is_symlink() or path.stat().st_nlink != 1:
@@ -213,17 +240,18 @@ def start(root, *, apply=False, paper='paper3'):
             print('Showing the plan after extend --all. Review extend --all --dry-run before opening.')
             current.state = future.state
             current._settings = future.settings(False)
-    proposed = proposal(current, paper)
+    proposed = proposal(current, paper, only=only)
     describe(current, proposed, paper)
     if not apply:
         print('Preview only. No changes or submissions.')
         return
     with current.locked(write=False):
         if (path.is_symlink() or path.stat().st_nlink != 1 or path.read_bytes() != before
-                or proposal(current, paper) != proposed):
+                or proposal(current, paper, only=only) != proposed):
             raise ValueError('Plan or settings changed. Review the preview again.')
         if json.loads(before) == proposed:
-            print(f'Paper {paper[-1]} already open with pruned searches.')
+            print(f'Paper {paper[-1]} already open with pruned searches.' if not only
+                  else 'The selected experiments were already open. No changes.')
             return
         with NamedTemporaryFile('w', dir=current.root, delete=False) as tmp:
             try:
@@ -236,4 +264,7 @@ def start(root, *, apply=False, paper='paper3'):
                 os.replace(tmp.name, path)
             finally:
                 Path(tmp.name).unlink(missing_ok=True)
-    print(f'Paper {paper[-1]} open. Jobs can take eligible work. No jobs submitted.')
+    if only:
+        print(f'Paper {paper[-1]} | opened the selected experiments only. No jobs submitted.')
+    else:
+        print(f'Paper {paper[-1]} open. Jobs can take eligible work. No jobs submitted.')

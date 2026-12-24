@@ -585,7 +585,10 @@ class PapersLedger(L_mod.Ledger):
             return 'its representation files failed to build (see Failed units)'
         if name in P.GATED_STEPS and (not isinstance(st.get('open'), dict)
                                       or st['open'].get(name) is not True):
-            return f'step {name} is not open in RUN_SETTINGS.json'
+            from experiments.papers import early_experiments
+            allowed = early_experiments.chosen(st, name)
+            if not allowed or not set(allowed).intersection(stage['units']):
+                return f'step {name} is not open in RUN_SETTINGS.json'
         if model_sweep.SMOKE in st:
             try:
                 expected, key = model_sweep.check_smoke(self, st)
@@ -1037,6 +1040,11 @@ class PapersLedger(L_mod.Ledger):
         releases a dataset.
         """
         options = self.settings(reload=False).get('paper3', {})
+        if stage['name'] in ('paper2', 'paper3'):
+            from experiments.papers import early_experiments
+            allowed = early_experiments.chosen(self._settings, stage['name'])
+            if allowed and unit_key not in allowed:
+                return 'only these experiments are open in this paper: ' + ', '.join(allowed)
         if stage['name'] in P.ACTIVE_SEARCH_STEPS:
             from experiments.papers import main_augmentation, search_inputs
             try:
@@ -1627,6 +1635,7 @@ def _smoke_settings(source, root):
                  *(search_cache(st, name) for name in P.SEARCHES)):
         if path and root.resolve().is_relative_to(Path(path).resolve()):
             raise ValueError('The smoke run needs a folder outside the original run and caches')
+    st.pop('early_experiments', None)
     st.update(cache_dir=str(root / 'cache'))
     return st
 
@@ -1973,6 +1982,9 @@ def main(argv=None):
     for paper in ('paper2', 'paper3'):
         p = sub.add_parser(f'{paper}-start', help=f'preview the independent Paper {paper[-1]} start')
         p.add_argument('--apply', action='store_true', help=f'select pruned and open Paper {paper[-1]}')
+        from experiments.papers import early_experiments
+        p.add_argument('--only', nargs='+', choices=early_experiments.AVAILABLE[paper],
+                       help='add just these experiments while the rest of this paper stays closed')
     p = sub.add_parser('worker-smoke', help='copy settings to a separate run with all 5 folds')
     p.add_argument('--source', required=True)
     p.add_argument('--datasets', nargs='+', default=None)
@@ -2108,7 +2120,7 @@ def main(argv=None):
         from experiments.papers.paper_start import start
         paper = a.cmd.removesuffix('-start')
         try:
-            start(root, paper=paper, apply=a.apply)
+            start(root, paper=paper, apply=a.apply, only=a.only)
         except (OSError, ValueError, TypeError, KeyError, TimeoutError) as exc:
             sys.exit(f'Cannot start Paper {paper[-1]}. {exc}')
         return

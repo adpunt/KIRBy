@@ -1,0 +1,51 @@
+"""Open verified experiments individually while the rest of the paper is closed.
+
+Jobs launched with older code continue to see the closed paper. In particular,
+they cannot use a winner chosen before all approved searches have finished.
+"""
+from copy import deepcopy
+
+AVAILABLE = {'paper2': ('c01', 'c04'), 'paper3': ('s01', 'opig_moleculeace_cliff_check')}
+FIELD = 'early_experiments'
+
+
+def chosen(settings, paper):
+    if paper not in AVAILABLE:
+        return ()
+    choices = settings.get(FIELD, {})
+    if not isinstance(choices, dict) or set(choices).difference(AVAILABLE):
+        raise ValueError('Check the list of experiments opened separately')
+    if paper not in choices:
+        return ()
+    selected = choices[paper]
+    if (not isinstance(selected, list) or not selected
+            or any(key not in AVAILABLE[paper] for key in selected)
+            or len(selected) != len(set(selected))
+            or settings.get('worker_smoke') or settings.get('paper3_smoke')
+            or settings.get('open', {}).get(paper) is not False):
+        raise ValueError(f'Check which experiments can start separately in {paper}')
+    return tuple(selected)
+
+
+def update(settings, paper, only, expected):
+    """Add checked names without closing any already available experiment."""
+    previous = chosen(settings, paper)
+    proposed = deepcopy(settings)
+    if only is None:
+        proposed['open'][paper] = True
+        if previous:
+            proposed[FIELD].pop(paper)
+            if not proposed[FIELD]:
+                proposed.pop(FIELD)
+        return proposed
+    if settings['open'].get(paper) is not False:
+        raise ValueError(f'{paper} is already open. No work was closed.')
+    if not only or len(set(only)) != len(only) or set(only).difference(AVAILABLE[paper]):
+        raise ValueError(f'Choose one or more of {", ".join(AVAILABLE[paper])}')
+    planned = {key for row in expected.values() for step in row['stages']
+               if step['name'] == paper for key in step['units']}
+    if set(only).difference(planned):
+        raise ValueError(f'Unplanned experiment for {paper}')
+    proposed.setdefault(FIELD, {})[paper] = list(dict.fromkeys([*previous, *only]))
+    chosen(proposed, paper)
+    return proposed

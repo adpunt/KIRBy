@@ -95,6 +95,11 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
     env.pop('KIRBY_RUN', None)          # never the old experiments' ledger
     env['KIRBY_PAPERS_RUN'] = str(run_root)
     st = read_settings(run_root)
+    if stage_name in ('paper2', 'paper3') and not verify_only:
+        from experiments.papers import early_experiments
+        allowed = early_experiments.chosen(st, stage_name)
+        if allowed and unit_key not in allowed:
+            raise ValueError(f'{unit_key} is outside the experiments open in {stage_name}')
     if P.model_sweep.SMOKE in st:
         current = PapersLedger(run_root)
         current.load()

@@ -627,3 +627,17 @@ python3 -Bu tests/slurm_scripts/queue_ledgers.py submit ready --papers-only --ru
 ```
 
 The preview counts each waiting ARC job once and reports work needing longer. It includes confirmed retries. Work marked running without confirmed accounting stays out. It does not predict when later experiments will become eligible. For the reviewed wall time, remove `--dry-run` to make a fresh count and submit the difference. The ledger assigns the next available work when each job starts. A job can take more work when it finishes. Check the count again after opening further work. Explicit numeric requests for future work still behave as before. GPU requests are separate.
+
+## Open just the checked experiments
+
+Use these previews in the production checkout after checking the private runs above. Leave off any name that still needs checking. C01 and C04 use the views for a prediction task. S01 uses its representations. MoleculeACE uses separate source files. These experiments do not need a main search.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy
+export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
+L=tests/experiments/papers/ledger.py
+python3 -Bu "$L" --run "$NEW_RUN" paper2-start --only c01 c04
+python3 -Bu "$L" --run "$NEW_RUN" paper3-start --only s01 opig_moleculeace_cliff_check
+```
+
+Check names and counts. Adding `--apply` to the reviewed command opens those calculations for general jobs on the updated code. Later uses of `--only` add to that list. Both full paper switches stay closed. Jobs already running older code still see closed papers. Opening an entire paper later removes its separate list. First check that no job using the old choice of winner can start that paper and that each planned output is ready to check.
