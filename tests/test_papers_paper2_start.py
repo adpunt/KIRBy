@@ -208,7 +208,11 @@ def test_tonight_keeps_the_december_run_and_isolated_check_separate(december, mo
     assert 'Paper 2 | absent from this plan | Feature budgets across groups of datasets' in report
     assert 'Paper 3 | absent from this plan | Overlap between coefficients' in report
     assert 'Pruned, original | 0/195 | 1 | 0 | 4' in report
-    assert 'Check arc 7 | herg_ki search_pruned search_f1 | TIMEOUT' in report
+    assert 'Check arc 7 | herg_ki search_pruned search_f1 | TIMEOUT | retry included in ready work' in report
+    builds = next(int(line.split(' | ')[-1]) for line in report.splitlines()
+                  if line.startswith('Build views | '))
+    assert f'Now | {builds + 4} ready' in report
+    assert f'first attempts {builds + 3} | returned to pending 0 | retries after timeout 1' in report
     assert 'Isolated check | prediction tasks 1 | 10 more' in report
     assert 'Production | prediction tasks 31 | 310 more' in report and token in report
     assert 'prediction tasks 0/39 | outer folds 0/195 | searches 0/195' in report

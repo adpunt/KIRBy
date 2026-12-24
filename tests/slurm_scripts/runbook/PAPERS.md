@@ -697,6 +697,8 @@ The first command checks saved work after timeouts, then the independent experim
 
 The December search uses the first two inner folds to decide which configurations to keep. New databases save both scores for a discarded configuration. An older database may contain only their mean. When an interrupted search resumes, it first checks the saved pruning file and model settings. It repeats any missing fits. Early scores never count as a completed search.
 
+The line `Included in ready work` in both queue reports explains the ready total. It separates first attempts, work returned to pending and retries after a failure or a time limit. These are already counted. The gap after matching the waiting jobs shows the extra jobs needed for work that is ready now.
+
 The timeout check reads work saved by jobs that Slurm confirms timed out and the ledger still lists as running. A later attempt takes precedence. If a search timed out during pruning, the report counts early scores in the saved pruning file separately from configurations with scores on all inner folds. A configuration can appear in both counts. The next job checks which work it can reuse. Fast counts refer to saved configurations. Full and reduced counts use the model and settings for that fold and show how many scores are left. A missing or invalid file cannot establish completion. The FLAb counts use verified predictions for distinct sequences in that task. Different tasks can share sequences. Do not add their counts. No job is restarted by this report.
 
 The hERG Ki check can keep zero augmentation features. That is a valid outcome only when the recorded validation scores show that the original features did at least as well as the alternatives. The check never requires an improvement.

@@ -218,10 +218,17 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=Fa
     for line in paper_results.gaps(current.state):
         print(line)
     _coverage(live, ready, waiting, prefix + 'Now')
+    print(worker_queue.ready_breakdown(ready))
+    ready_ids = {id(step['units'][key]) for _, step, key in ready}
     for cluster, step, task, key, unit, status, reason, _, _ in checked:
         if status != 'active':
             job = (unit.get('job') or '?').split(':')[:2]
-            note = 'timeout within attempt limit' if (task, step, key) in retries else 'check saved work'
+            note = 'check saved work'
+            if (task, step, key) in retries:
+                note = ('retry included in ready work' if id(unit) in ready_ids
+                        else 'attempts left, waiting for other requirements')
+            elif status == 'timeout':
+                note = 'check attempts before retrying'
             print(f'Check {" ".join(job)} | {task} {step} {key} | {reason} | {note}')
     _warnings(live, checked, jobs)
     for job in jobs:

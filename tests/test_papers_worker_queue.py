@@ -109,6 +109,7 @@ def test_status_separates_retries_from_running_jobs(tmp_path, monkeypatch, capsy
     queue.main(['status', '--run', str(root)])
     out = capsys.readouterr().out
     assert 'Claims | 5 recorded running | 1 active in Slurm | 1 eligible retry | 3 other or unconfirmed' in out
+    assert 'retries after timeout 1 | retries after failure 0' in out
     assert 'arc job 2 | TIMEOUT | eligible retry' in out
     assert 'arc job 4 | TIMEOUT | excluded from ready work' in out
     assert 'search_pruned | 0 | 5 | 0 | 0 | 0 | 1' in out
@@ -478,3 +479,13 @@ def test_ready_checks_memory_on_both_probes_and_submission(batch, monkeypatch):
     assert any('--test-only' in cmd for cmd in calls)
     with pytest.raises(SystemExit, match='at least 100G'):
         run('ready', '--mem', '96G', '--time', '11:59:00')
+
+
+def test_ready_work_counts_each_previous_attempt_once():
+    work = dict(first=dict(status='pending', attempts=0), repair=dict(status='pending', attempts=1),
+                failed=dict(status='failed', attempts=1), timeout=dict(status='running', attempts=1),
+                active=dict(status='running', attempts=1))
+    available = [({}, {'units': work}, key) for key in work if key != 'active']
+    assert worker_queue.ready_breakdown(available) == (
+        'Included in ready work | first attempts 1 | returned to pending 1 | '
+        'retries after timeout 1 | retries after failure 1')

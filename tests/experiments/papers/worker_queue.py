@@ -78,6 +78,22 @@ def unmatched(requirements, workers):
     return remaining
 
 
+def ready_breakdown(candidates):
+    """Explain which attempts count toward demand without adding retries twice."""
+    totals = Counter()
+    for _, step, key in candidates:
+        unit = step['units'][key]
+        reason = unit['status']
+        if reason == 'pending' and unit.get('attempts'):
+            reason = 'returned'
+        totals[reason] += 1
+    # Both callers use the Slurm-confirmed timeout list. Other running
+    # calculations cannot enter candidates.
+    return (f"Included in ready work | first attempts {totals['pending']} | "
+            f"returned to pending {totals['returned']} | retries after timeout {totals['running']} | "
+            f"retries after failure {totals['failed']}")
+
+
 def report(current, jobs, candidates):
     """Count distinct units and jobs for this run, without assigning work."""
     from experiments.papers.resources import view_job_name
@@ -140,6 +156,7 @@ def report(current, jobs, candidates):
         return f'{n} {noun}' + ('' if n == 1 else 's')
 
     print(f"{count(len(times), 'eligible unit')} now | {times.count(0)} without matching times")
+    print(ready_breakdown(candidates))
     print(f"{count(len(waiting), 'waiting ARC job')} | {covered} with distinct eligible work by wall time"
           f" | {len(waiting) - covered} without current work | {count(len(remaining), 'unit')} beyond waiting jobs")
     if heavy or bigger:
