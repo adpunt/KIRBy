@@ -64,6 +64,9 @@ def _scores(cache, namespace, reps, y, groups, tr, i, evaluator, importance):
             or any(np.shape(imp[k]) != (x.shape[-1],) or not np.isfinite(imp[k]).all()
                    for k, x in train.items())):
         raise ValueError('Check saved view names and importance scores')
+    if any(v is None or not np.isscalar(v) or not isinstance(v, (int, float, np.number))
+           for v in scores.values()):
+        raise ValueError('Expected one numeric DNN validation score per view')
     missing = [k for k, v in scores.items() if not np.isfinite(v)]
     print(f'  {evaluator} | {len(np.unique(y[tr[iv]]))} distinct validation labels | '
           f'{len(missing)} of {len(scores)} views without Spearman'
@@ -74,7 +77,7 @@ def _scores(cache, namespace, reps, y, groups, tr, i, evaluator, importance):
 def replay(cache, namespace, reps, labels, groups, saved, logged):
     """Only the outer training samples reach the original fit function."""
     from experiments._shared import resolve_pruning_mode
-    from kirby._view_order import changed_selections
+    from kirby import _view_order
     from kirby.find_best_hybrid import (BUILTIN_METRICS, DEFAULT_N_FOLDS,
                                         _evaluate_hybrid_config, _make_cv_splitter,
                                         _normalize_pruning_schedule, get_model)
@@ -92,10 +95,9 @@ def replay(cache, namespace, reps, labels, groups, saved, logged):
         print(f'  Inner fold {i} | {len(tr)} training samples | {len(va)} validation samples | '
               f'{np.unique(labels[va]).size} distinct validation labels', flush=True)
         ranks, scores = _scores(cache, namespace, reps, labels, groups, tr, i, ev, imp)
-        for n, (before, after) in changed_selections(reps, scores, counts).items():
-            print(f'  {n} views | previous selection {", ".join(before)} | '
-                  f'highest scoring views {", ".join(after)}', flush=True)
-        for count in counts:
+        changes = _view_order.changed_selections(reps, scores, counts)
+
+        def fit(count, selection):
             try:
                 result = _evaluate_hybrid_config(
                     reps, labels, alloc, budget, imp, get_model(model, 'regression'), model,
@@ -105,10 +107,31 @@ def replay(cache, namespace, reps, labels, groups, saved, logged):
                     importance_cache={(i, imp): ranks}, alloc_cache={(i, ev, 'spearman'): scores},
                     fold_indices=[i], rep_count=count, task_type='regression', dataset_name=namespace,
                     require_complete_search=True, use_hybrid_eval_cache=False)
-                print(f'  Representation count {count or "all"} | Spearman {result["score_mean"]:.8g}')
+                print(f'  Representation count {count or "all"} | {selection} | '
+                      f'Spearman {result["score_mean"]:.8g}', flush=True)
+                return True
             except ValueError as exc:
-                print(f'  Check | {exc}', flush=True)
-                findings += 1
+                print(f'  Check | {selection} | {exc}', flush=True)
+                return False
+
+        for count in counts:
+            if count not in changes:
+                findings += not fit(count, 'same views')
+                continue
+            before, after = changes[count]
+            print(f'  {count} views | previous selection {", ".join(before)} | '
+                  f'highest scoring views {", ".join(after)}', flush=True)
+            # Only the selection changes. The diagnostic runs in its own process
+            # and uses the same saved importance, scores and training split twice.
+            with patch.object(_view_order, 'ranked', return_value=before) as choose:
+                previous_ok = fit(count, 'previous selection')
+            if choose.call_count != 1:
+                raise ValueError('Could not reproduce the previous selection of views')
+            current_ok = fit(count, 'highest scoring views')
+            findings += int(not previous_ok) + int(not current_ok)
+            if not previous_ok and current_ok:
+                print(f'  Representation count {count} | only the earlier selection failed '
+                      f'on inner fold {i}. Check the other folds before retrying.', flush=True)
     if not findings:
         print('  The error did not recur on these saved inputs. Keep the failed record for review.')
 

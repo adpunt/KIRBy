@@ -114,3 +114,31 @@ def test_diagnosis_matches_saved_fold_and_leaves_pending_folds_alone(tmp_path, m
         labels[0] += 1
         assert check.check(root) == 1
         assert len(seen) == 3
+
+
+def test_changed_selection_checks_old_failure_and_new_score_with_same_fold(tmp_path, monkeypatch, capsys):
+    from kirby import _view_order
+
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
+    original = _view_order.ranked
+    groups = np.repeat(np.arange(4), 12)
+    rng = np.random.default_rng(42)
+    labels = rng.normal(size=len(groups))
+    views = {k: rng.normal(size=(len(groups), 6)) for k in 'abcd'}
+    for k in 'cd':
+        views[k][:, 5] = labels + 0.1 * rng.normal(size=len(labels))
+    scores = dict(a=np.nan, b=np.nan, c=0.8, d=0.5)
+    ranks = {k: np.arange(6.) for k in views}
+    monkeypatch.setattr(check, '_scores', lambda *args: (ranks, scores))
+    saved = dict(pruning='calibrated', seed=42, metric='spearman', inner_folds=4)
+    logged = ('gp', ('performance_weighted', 10, 'deeplift', 'dnn'), [2, None])
+    check.replay(tmp_path, 'test_ginkgo', views, labels, groups, saved, logged)
+    output = capsys.readouterr().out
+    assert 'previous selection a, b | highest scoring views c, d' in output
+    assert 'Check | previous selection' in output
+    assert 'only the earlier selection failed on inner fold 0' in output, output
+    assert 'Representation count 2 | highest scoring views | Spearman' in output
+    assert 'Representation count all | same views | Spearman' in output
+    assert 'error did not recur' not in output
+    assert _view_order.ranked is original
+    assert not list(tmp_path.rglob('*.db'))

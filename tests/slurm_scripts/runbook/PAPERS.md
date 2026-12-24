@@ -663,7 +663,7 @@ PYTHONPATH="$PWD/src:$PWD/tests" python3 -Bu tests/slurm_scripts/papers_early_ch
   --only ginkgo s01 c04 c01 moleculeace augmentation --use-remaining
 ```
 
-The Ginkgo report compares the earlier choice of views with the highest finite scores. A diagnostic fit can still return an undefined Spearman correlation. The report records the predictions and labels as counts. The diagnostic leaves production unchanged. To stop an automatic retry while checking a failure, [pause the affected task](#pause-searches-for-one-prediction-task).
+The Ginkgo report compares the earlier choice of views with the highest finite scores. When the choices differ, it tries each on the same training samples and prints the Spearman correlation or the reason the fit failed. If both fail, the change in selection alone cannot explain the error. A diagnostic fit can still return an undefined Spearman correlation. The report records the predictions and labels as counts. The diagnostic leaves production unchanged. To stop an automatic retry while checking a failure, [pause the affected task](#pause-searches-for-one-prediction-task).
 
 The next checks cover distances in each representation, feature importance and distances, the properties of each view, and the independent MoleculeACE comparison. A failure on Ginkgo leaves them free to run. Each check before augmentation has up to 600 seconds. Augmentation uses the remaining time apart from the final five minutes. If time runs out, use only the unfinished checks. Keep the revision and the printed `--resume-augmentation` argument when continuing a compatible check. Use `--use-remaining` only when the list includes augmentation. All example scores stay out of production.
 
