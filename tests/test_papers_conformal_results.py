@@ -110,13 +110,11 @@ def test_writer_accepts_clamp_constant_ranks_and_shortfall(monkeypatch, ds):
         assert first['optimal']['n_folds_in_avg']['sharpness_ratio'] == 4
 
 
-def test_single_model_mismatch_is_explicit(monkeypatch):
+def test_single_model_keeps_same_conditions(monkeypatch):
     data = _result(monkeypatch, single=True)
     checks.validate(data, 'herg_ic50', 5)
     row = data['per_fold'][0]['models']['rf']['hybrids'][0]
-    row['conditions']['mismatched']['skipped_reason'] = 'failed'
-    with pytest.raises(ValueError, match='mismatched'):
-        checks.validate(data, 'herg_ic50', 5)
+    assert set(row['conditions']) == set(c08.PAPER2_CONDITIONS)
 
 
 def test_incomplete_fits_fail_even_with_rebuilt_summary(monkeypatch):
@@ -127,14 +125,14 @@ def test_incomplete_fits_fail_even_with_rebuilt_summary(monkeypatch):
         lambda d, b, c, h: d['budget_list'].pop(),
         lambda d, b, c, h: d['per_fold'][0].update(fold=1),
         lambda d, b, c, h: d['per_fold'][0].update(model_errors={'rf': 'failed'}),
-        lambda d, b, c, h: d['mismatched_fitted_model'].clear(),
+        lambda d, b, c, h: d.update(result_identity=c08.C08_RESULT_IDENTITY),
         lambda d, b, c, h: b['base'].pop(),
         lambda d, b, c, h: b['hybrids'].pop(),
         lambda d, b, c, h: c.pop('underfit'),
         lambda d, b, c, h: c['underfit'].update(budget_asked=100),
         lambda d, b, c, h: c['overfit'].update(train_row_score_note='ValueError'),
-        lambda d, b, c, h: c['mismatched'].update(fitted_model=d['models'][0]),
-        lambda d, b, c, h: c['mismatched'].update(features_by_rep={'right': 10, 'left': 2}),
+        lambda d, b, c, h: c['optimal'].update(fitted_model=d['models'][1]),
+        lambda d, b, c, h: c.update(mismatched=c['overfit']),
         lambda d, b, c, h: c['optimal'].update(error='fit failed'),
         lambda d, b, c, h: h.update(val_score=float('nan')),
         lambda d, b, c, h: h.update(picp=float('nan')),
@@ -211,52 +209,33 @@ def test_legacy_score_only_without_probabilities(monkeypatch):
 
 
 @pytest.mark.parametrize('task', ['chembl_qsar_fxa', 'chembl_qsar_mpro'])
-@pytest.mark.parametrize('n_other', [1, 2])
-def test_three_models_keep_every_requested_comparison(task, n_other, tmp_path, monkeypatch):
+def test_same_model_for_each_budget_without_alternatives(task, tmp_path, monkeypatch):
     from experiments.papers import paper2
 
+    # The old setting and environment must never switch the fitted model.
     models = plan._registered_models(task)
-    pairs = {m: [o for o in models if o != m][:n_other] for m in models}
-    settings = {'paper2': {'c08_mismatched_models': {task: pairs}}}
-    assert paper2.hold(settings, dict(dataset=task), {}, 'c08') is None
-    env = {}
-    paper2.command('python', tmp_path, task, 'c08', settings, env)
-    monkeypatch.setenv(checks.VARIABLE, env[checks.VARIABLE])
+    pairs = {m: [o for o in models if o != m] for m in models}
+    previous = {'paper2': {'c08_mismatched_models': {task: pairs}}}
+    assert paper2.hold({}, dict(dataset=task), {}, 'c08') is None
+    env = {'KIRBY_C08_MISMATCHED_MODELS': json.dumps({task: pairs})}
+    monkeypatch.setenv('KIRBY_C08_MISMATCHED_MODELS', env['KIRBY_C08_MISMATCHED_MODELS'])
+    paper2.command('python', tmp_path, task, 'c08', previous, env)
+    assert 'KIRBY_C08_MISMATCHED_MODELS' not in env
+
     data = _result(monkeypatch, task)
-    assert data['mismatched_fitted_model'] == pairs
-    paper2.validate(data, task, 'c08', settings)
+    paper2.validate(data, task, 'c08', {})
+    assert data['conditions_requested'] == ['optimal', 'underfit', 'overfit']
+    assert not any(key.startswith('mismatched') for key in data)
+    assert len(models) == 3
     for fold in data['per_fold']:
-        for model, targets in pairs.items():
+        for model in models:
             for hybrid in fold['models'][model]['hybrids']:
                 conditions = hybrid['conditions']
-                assert set(conditions) == {'optimal', 'underfit', 'overfit'} | {
-                    f'mismatched__{other}' for other in targets}
-                for other in targets:
-                    fitted = conditions[f'mismatched__{other}']
-                    assert fitted['fitted_model'] == other
-                    assert fitted['features_by_rep'] == conditions['overfit']['features_by_rep']
-    changed = copy.deepcopy(settings)
-    changed['paper2']['c08_mismatched_models'][task][models[0]] = [models[-1]]
-    with pytest.raises(ValueError, match='mismatch'):
-        paper2.validate(data, task, 'c08', changed)
+                assert set(conditions) == set(c08.PAPER2_CONDITIONS)
+                assert all(fit['fitted_model'] == model for fit in conditions.values()
+                           if fit['heldout'] is not None)
     first = data['per_fold'][0]['models'][models[0]]['hybrids'][0]
-    del first['conditions'][f'mismatched__{pairs[models[0]][-1]}']
+    first['conditions']['optimal']['fitted_model'] = models[1]
     data['summary'] = c08._summarise(data['per_fold'])
-    with pytest.raises(ValueError, match='conditions'):
-        paper2.validate(data, task, 'c08', settings)
-
-
-def test_three_models_reject_missing_self_duplicate_and_unknown_alternatives(tmp_path):
-    from experiments.papers import paper2
-
-    ds = 'chembl_qsar_fxa'
-    a, b, c = plan._registered_models(ds)
-    invalid = ({a: bad, b: [a], c: [a]} for bad in (c, [a], [b, b], ['invalid'], []))
-    for supplied in (None, {}, {a: [b]}, *invalid):
-        settings = {'paper2': {'c08_mismatched_models': {ds: supplied}}}
-        assert 'mismatched models' in paper2.hold(settings, dict(dataset=ds), {}, 'c08')
-        with pytest.raises(ValueError, match='mismatched models'):
-            paper2.command('python', tmp_path, ds, 'c08', settings, {})
-    env = {checks.VARIABLE: 'stale'}
-    paper2.command('python', tmp_path, 'logd', 'c08', {}, env)
-    assert checks.VARIABLE not in env
+    with pytest.raises(ValueError, match='model'):
+        paper2.validate(data, task, 'c08', {})

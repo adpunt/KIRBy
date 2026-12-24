@@ -20,11 +20,13 @@ condition fitted Ridge or LogisticRegression. The whole-dataset recipe is gone:
 it leaked the held-out fold into the recipe. c08 no longer reads c02. Ridge and
 LogisticRegression are gone too: neither is one of the dataset's two models.
 
-DECIDED 2026-10-06 (Adelaide delegated): the 'mismatched' condition fits the
+Paper 2, 24 December 2026. Each model uses the features chosen for it.
+The older comparison that changes the model is available outside Papers only.
+
+Outside Papers the 'mismatched' condition fits the
 dataset's other decided model on each hybrid as built at the overfit width
 (the summed width of the representations). On a dataset with one decided model
-it is not run, and the reason is stored. Papers tasks with three models
-require the alternatives for each model to be specified in the run settings.
+it is not run, and the reason is stored.
 """
 import sys
 import os
@@ -55,7 +57,9 @@ C08_RESULT_IDENTITY = 'c08_per_fold_mismatched_other_model_2026-10-06'
 
 ONE_FOLD_NOTE = 'one fold, no spread'
 
-ALL_CONDITIONS = ('optimal', 'underfit', 'overfit', 'mismatched')
+PAPER2_RESULT_IDENTITY = 'c08_same_model_per_fold_2026-12-24'
+PAPER2_CONDITIONS = ('optimal', 'underfit', 'overfit')
+ALL_CONDITIONS = (*PAPER2_CONDITIONS, 'mismatched')
 NO_TREES = 'model has no per-tree predictions'
 TOO_FEW = 'fewer than three held-out samples'
 CONSTANT_RANKS = 'constant ranks'
@@ -63,8 +67,6 @@ ONE_CLASS = 'only one held-out class'
 
 # DECIDED 2026-10-06 (Adelaide delegated): what 'mismatched' fits. Stored in
 # the result file.
-EXPLICIT_MISMATCHED_RULE = ("each requested alternative model fitted on the same hybrid "
-                            "as the original model at the sum of the view widths")
 MISMATCHED_RULE = ("the dataset's other decided model, fitted on the hybrid "
                    "chosen for this model as built at the overfit width (the "
                    "summed width of the representations)")
@@ -493,7 +495,9 @@ def run(data, config, output_dir, dataset_name, conditions=None,
     n_folds = int(config['n_splits'])
     total_dim = sum(v.shape[1] for v in reps.values())
 
-    all_conditions = list(conditions or ALL_CONDITIONS)
+    if papers and conditions is not None and tuple(conditions) != PAPER2_CONDITIONS:
+        raise ValueError('Paper 2 C08 keeps the same model for each budget')
+    all_conditions = list(PAPER2_CONDITIONS if papers else conditions or ALL_CONDITIONS)
 
     # 2026-10-05: c02's result file is not read. Its recipe was chosen by a
     # search over every row (rule R2), and the per-fold search below chooses
@@ -526,16 +530,9 @@ def run(data, config, output_dir, dataset_name, conditions=None,
         config.get('budgets')
         or decided_search(dataset_name, 'general')['budgets']))
 
-    # The model each model's 'mismatched' condition fits, or why it is not
-    # run.
-    from experiments.papers import conformal_results
-    chosen = conformal_results.requested_by_job(dataset_name, models) if papers else None
-    mismatch_rule = EXPLICIT_MISMATCHED_RULE if chosen is not None else MISMATCHED_RULE
+    # Keep the original comparison available for standalone thesis runs.
     other_model, other_model_missing = {}, {}
-    for m in models:
-        if chosen is not None:
-            other_model[m] = chosen[m]
-            continue
+    for m in (models if 'mismatched' in all_conditions else ()):
         _others = [o for o in models if o != m]
         if not _others:
             other_model_missing[m] = (
@@ -548,7 +545,7 @@ def run(data, config, output_dir, dataset_name, conditions=None,
         else:
             other_model[m] = _others[0]
     if 'mismatched' in all_conditions:
-        print(f"  mismatched: {mismatch_rule}")
+        print(f"  mismatched: {MISMATCHED_RULE}")
         for m, why in other_model_missing.items():
             print(f"    {m}: {why}")
 
@@ -567,6 +564,7 @@ def run(data, config, output_dir, dataset_name, conditions=None,
     per_fold = []
     for k, (tr, va) in enumerate(folds):
         reps = paper2_views.fit(inputs, tr)
+        fold_width = sum(v.shape[1] for v in reps.values())
         tr = np.asarray(tr)
         va = np.asarray(va)
         fold_rec = {'fold': int(k), 'n_train': int(len(tr)),
@@ -658,17 +656,15 @@ def run(data, config, output_dir, dataset_name, conditions=None,
                 if aug_cond != 'none' and augs:
                     tr_augs = {a: X[tr] for a, X in augs.items()}
                     va_augs = {a: X[va] for a, X in augs.items()}
-                uf_budget, uf_reason = _underfit_for(bp.budget, total_dim,
+                uf_budget, uf_reason = _underfit_for(bp.budget, fold_width,
                                                      budget_list)
                 cond_budget = {'optimal': bp.budget, 'underfit': uf_budget,
-                               'overfit': total_dim, 'mismatched': total_dim}
+                               'overfit': fold_width, 'mismatched': fold_width}
                 # The overfit-width build, kept so 'mismatched' fits the other
                 # model on the same features.
                 overfit_built = None
-                targets = conformal_results.mismatches(other_model.get(m))
-                fits = [name for base in all_conditions
-                        for name in (targets if base == 'mismatched' else [base])]
-                for cond in fits:
+                targets = {'mismatched': other_model.get(m)}
+                for cond in all_conditions:
                     if cond in targets and m not in other_model:
                         row['conditions'][cond] = {
                             'heldout': None,
@@ -774,7 +770,7 @@ def run(data, config, output_dir, dataset_name, conditions=None,
     summary = _summarise(per_fold)
 
     results = {
-        'result_identity': C08_RESULT_IDENTITY,
+        'result_identity': PAPER2_RESULT_IDENTITY if papers else C08_RESULT_IDENTITY,
         'selection_scope': 'fold_train_rows',
         'selection_rule': ('per outer fold, per decided model: 2 best single '
                            'representations + 2 best hybrids, ranked on the '
@@ -794,18 +790,18 @@ def run(data, config, output_dir, dataset_name, conditions=None,
             'single': "the representation's own width",
             'optimal': "the hybrid's searched budget",
             'underfit': UNDERFIT_BUDGET_RULE,
-            'overfit': f'the summed width of the representations, {total_dim} '
-                       f'features',
-            'mismatched': (f'{mismatch_rule}. Requests {total_dim} '
-                           f'features'),
+            'overfit': 'the sum of the view widths fitted on this training fold',
         },
-        'mismatched_rule': mismatch_rule,
-        'mismatched_fitted_model': other_model,
-        'mismatched_not_run_reason': other_model_missing,
         'c02_not_read_reason': c02_note,
         'per_fold': per_fold,
         'summary': summary,
     }
+
+    if not papers:
+        results['condition_budget_rules']['mismatched'] = (
+            f'{MISMATCHED_RULE}. Requests {total_dim} features')
+        results.update(mismatched_rule=MISMATCHED_RULE, mismatched_fitted_model=other_model,
+                       mismatched_not_run_reason=other_model_missing)
 
     # Summary table: mean over folds of the held-out numbers.
     print("\n  CALIBRATION SUMMARY (mean over held-out folds):")

@@ -70,7 +70,6 @@ Ask one at a time. A proposed setting is still open until Adelaide gives a value
 | 11 · Transfer | The list contains 105 candidate pairs and 131 shared-model comparisons. The 12 QM9 to LogD entries have 4,992 versus 5,028 molecules with the corrected QM9 selection. Confirm direction and remove no samples without a decision. Across all pairs, 54 involve nine QM9 properties still outside the main plan. Check for shared samples before fitting. |
 | 14 · Combining predictions | Choose tasks and models after checking the five-fold scores and times for each model with its own hybrid. |
 | 15 · Regularization | Specify the values to compare for LightGBM, XGBoost, GP and DNN where used. Report the earlier settings with the corresponding errors before asking. |
-| 18 · Prediction intervals | On Factor Xa and Mpro each model has two alternatives. Using both gives six ordered comparisons per task. Choosing one gives three. The effect on coverage and width is unmeasured. |
 | 19 · Multiclass HER2 | Two of five training methods use agreement with ten neighbours. The classes are unordered. Agree how to measure agreement before assigning sample weights. |
 | 23 · Comparing budgets | Decide which tasks to group and the minimum number for a correlation. No extra models are fitted. |
 | 24 · Feature stability | Match feature names across folds. When folds offer different features, the denominator remains open. Predictions can still run. |
@@ -78,7 +77,7 @@ Ask one at a time. A proposed setting is still open until Adelaide gives a value
 | 26 · Conditional results | Check the generator, zero-shot ranking, MODNet and uncertainty intervals against the outline. |
 | 20 · Other feature selection methods | Check the earlier mRMR settings for maximum budget, number of candidate features and number of training samples. The comparison covers 39 tasks. |
 
-For [18](PAPERS_LEDGER_QUESTIONS.md#18-prediction-intervals-on-factor-xa-and-mpro) the ledger can now read, run and verify either choice. No models were selected for the December run.
+[Question 18](PAPERS_LEDGER_QUESTIONS.md#18-prediction-intervals-on-factor-xa-and-mpro) closed on 24 December. Paper 2 keeps the same model for the single view and the hybrid. This removes the settings hold on Factor Xa and Mpro.
 For [10](PAPERS_LEDGER_QUESTIONS.md#10-adams-sequence-positions) the ledger checks the explicit position count before fitting. The current files support all 229 positions. Using 228 would require resolving which position differs first.
 For [19](PAPERS_LEDGER_QUESTIONS.md#19-training-weights-for-multiclass-her2) the proposed rule counts matching labels among the ten nearest training samples. The rule and the minimum weight both need an answer. The code checks all five comparisons when they are supplied.
 For 7 the ledger now accepts either choice per prediction task. It records held-out RMSE with the original view alone and with the added features, plus counts of molecules with identical features. The choice remains open. It does not affect the main search.

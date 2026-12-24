@@ -1531,12 +1531,13 @@ C19 fits a single qualifying feature and records an undefined comparison when no
 The earlier code kept half the features in both cases.
 The isolated checkout passed 256 checks in 59.49 seconds.
 
+On 24 December Adelaide declined the extra C08 comparison that switched models. The hybrid and the best single view use the same model. The December plan preview now finds 528 of 877 calculations with no further Paper 2 setting required. Each still needs its own inputs and an open experiment.
+
 The following choices affect individual Paper 2 experiments.
 The main searches and the other experiments keep their existing requirements.
 
 | Experiment | Outline | Earlier code | What remains open |
 |---|---|---|---|
-| C08 on FXa and Mpro | Fit a different model | Take the first of 2 alternatives | Which other models to fit for each of the 3 models |
 | C19 on multiclass HER2 | Compare 5 training conditions | Omit sample weighting and the combined condition | How to weight training samples with unordered labels |
 
 ### C17 feature selection
@@ -1771,7 +1772,6 @@ Question 22 puts augmentation in the main pruned searches. Questions 7 to 21 con
 
 | Choice | Evidence | Work waiting |
 |---|---|---|
-| 22. Which augmentation methods should compete | [Same 20,542 settings](AUGMENTATION.md#how-much-time-did-the-searches-take). Without augmentation 11.00 hours, capped 107.46 hours, uncapped 100.86 hours. December elapsed time is unmeasured. | Choice of winner in the main pruned search for both papers |
 | 7. Features from two other views | [Does telling more molecules apart lower held-out RMSE?](PAPERS_LEDGER_QUESTIONS.md#7-paper-2-comparison-for-molecules-with-identical-feature-values) The earlier hybrids could drop original features. Keeping them all has no measured RMSE yet. | Only the separate comparison on LogD, Caco-2 and hERG Ki |
 | 8. Classifier activity values | [Pair labels](#classifier-checks-on-21-december) differ across the three conversions. The inclusive gap is unchanged. | Separate classifier sweep |
 | 9. SVM limit for the separate classifier sweep | The 10,000-example limit blocks 6,093 fits. Running the same SVM above the limit would leave 0 blocked by the registry. Runtime is unmeasured. | The classifier sweep only |
@@ -1783,7 +1783,6 @@ Question 22 puts augmentation in the main pruned searches. Questions 7 to 21 con
 | 15. Regularization settings for `c16` | The [ledger](tests/experiments/papers/paper2.py) waits for the settings for LightGBM, XGBoost, GP and DNN where applicable. | Each affected prediction task |
 | 16. Augmentation in `c21` | [Paper 2 comparison](AUGMENTATION.md#paper-2-augmentation-comparison). The comparison now has independent settings. Prediction tasks, the single view, hybrid and feature selection settings remain open. | `c21` only |
 | 17. Noise grid cuts | Review fold 0 on hERG Ki, Caco-2, QM9 HLG and LogD. | Selection after the representative results arrive |
-| 18. Other model for prediction intervals | [Three models](PAPERS_LEDGER_QUESTIONS.md#18-prediction-intervals-on-factor-xa-and-mpro) leave two alternatives per hybrid. | C08 on Factor Xa and Mpro |
 | 19. Multiclass training weights | [Training weights](PAPERS_LEDGER_QUESTIONS.md#19-training-weights-for-multiclass-her2) affect two of five comparisons. | C19 on multiclass HER2 |
 | 20. Feature selection limits | [The mRMR calculation](#c17-feature-selection) needs the maximum budget, candidate features and training samples. | C17 on 39 prediction tasks |
 | 21. Identical feature values | Check earlier files for [the census](#paper-2-comparisons-on-21-december) before choosing which tasks to resume. | The census on up to 31 prediction tasks |

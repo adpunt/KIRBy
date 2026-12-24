@@ -120,8 +120,6 @@ def _validate(data, key):
 
 
 @pytest.mark.parametrize('key,task,reason', [
-    ('c08', 'chembl_qsar_fxa', 'mismatched models'),
-    ('c08', 'chembl_qsar_mpro', 'mismatched models'),
     ('c19', 'tz_her2_multiclass', 'sample weights'),
 ])
 def test_undecided_comparisons_cannot_be_claimed_executed_or_reused(tmp_path, key, task, reason):
@@ -241,10 +239,10 @@ def test_paper2_checks_actual_heldout_scores_and_mismatched_model():
         _validate(data, 'c01')
     data = _summary('c08')
     conditions = data['per_fold'][2]['models']['svm']['hybrids'][0]['conditions']
-    conditions['mismatched']['fitted_model'] = 'svm'
+    conditions['optimal']['fitted_model'] = 'dnn'
     with pytest.raises(ValueError):
         _validate(data, 'c08')
-    conditions['mismatched']['fitted_model'] = 'dnn'
+    conditions['optimal']['fitted_model'] = 'svm'
     conditions['underfit']['skipped_reason'] = 'fit failed'
     with pytest.raises(ValueError):
         _validate(data, 'c08')

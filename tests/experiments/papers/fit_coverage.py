@@ -137,28 +137,31 @@ def validate_fold(key, fold, models, budgets=None):
         raise ValueError(f'Incomplete {key} fold for {models} ({exc})') from exc
 
 
-def _c08(fits, model, models, data):
-    """The mismatch uses the other model. Underfit can lack a smaller budget."""
+def _c08(fits, model, fold, data):
+    """Each model keeps its own features. A smaller budget may be unavailable."""
+    from experiments.complexity.c08_calibration import PAPER2_CONDITIONS, _underfit_for
+    from experiments.papers import paper2_views
+
+    width = sum(paper2_views.widths(fold, data['_rep_dims']['per_rep']).values())
     if not fits['base'] or not fits['hybrids']:
         return False
     for field, conditions in (('base', ('single',)),
-                              ('hybrids', ('optimal', 'underfit', 'overfit', 'mismatched'))):
+                              ('hybrids', PAPER2_CONDITIONS)):
         for row in fits[field]:
+            if set(row['conditions']) != set(conditions):
+                return False
             for condition in conditions:
                 fit = row['conditions'][condition]
                 if condition == 'underfit' and fit.get('skipped_reason'):
-                    from experiments.complexity.c08_calibration import _underfit_for
-                    budget, reason = _underfit_for(row['budget'], data['total_dim'], data['budget_list'])
+                    budget, reason = _underfit_for(row['budget'], width, data['budget_list'])
                     if budget is not None or fit != dict(heldout=None, skipped_reason=reason):
                         return False
                     continue
                 if (fit.get('error') or fit.get('skipped_reason')
                         or not _finite((fit.get('heldout') or {}).get('val_score'))):
                     return False
-                if field == 'hybrids':
-                    target = set(models) - {model} if condition == 'mismatched' else {model}
-                    if fit.get('fitted_model') not in target:
-                        return False
+                if field == 'hybrids' and fit.get('fitted_model') != model:
+                    return False
     return True
 
 
@@ -256,7 +259,7 @@ def validate_summary(data, key):
                 or record.get('error') or record.get('search_failures')):
             raise ValueError(f'Incomplete {key} fits for hERG IC50')
         for model, fits in record['models'].items():
-            if (not fits or (key == 'c08' and not _c08(fits, model, models, data))
+            if (not fits or (key == 'c08' and not _c08(fits, model, record, data))
                     or (key == 'c17' and not _c17(fits, model, data['budgets']))
                     or (key == 'c19' and not _c19(fits))):
                 raise ValueError(f'Incomplete {key} fit for {model}')

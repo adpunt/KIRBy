@@ -32,9 +32,9 @@ def test_paper2_choices_and_ready_work_are_separate(december, capsys):
     ledger.main(args)
     out = capsys.readouterr().out
     assert '39 prediction tasks | 195 pruned folds' in out
-    assert '526 pending' in out and '351 waiting' in out
+    assert '528 pending' in out and '349 waiting' in out
     assert 'paper2 | 877 planned' in out and '0 eligible before memory' in out
-    assert 'c08 | 2 pending' in out and 'c19 | 1 pending' in out
+    assert 'c08 |' not in out and 'c19 | 1 pending' in out
     assert 'c17 | 39 pending' in out and 'opig_shared_vectors_census | 31 pending' in out
     assert all(p.read_bytes() == b for p, b in before.items())
     ledger.main(args + ['--apply'])

@@ -21,7 +21,7 @@ Give the prediction task, the calculation affected, the options, the measured di
 - Questions 7 and 10 to 16 concern Paper 2 and new prediction tasks.
 - Questions 8 and 9 concern the separate cliff classifier sweep.
 - Question 17 follows the representative noise results on fold 0.
-- Topics 18 to 21 record the additional Paper 2 requirements found in the December preview. They leave the main searches unchanged.
+- Question 18 is closed. Questions 19 to 21 concern Paper 2 only.
 
 ## QM9 SELFIES conversion
 
@@ -406,23 +406,15 @@ It also checks the ordered sequences, the reference and all retained positions o
 
 ### 18. Prediction intervals on Factor Xa and Mpro
 
-[C08](tests/experiments/complexity/c08_calibration.py) checks how often the prediction interval includes the true value and how wide the interval is.
-For this comparison, it rebuilds the hybrid at the largest width, asking for as many features as all the original views combined.
-It gives those same features to a different model. Only the model changes.
+**Closed on 24 December.** Adelaide declined the extra comparison that switches models.
+The [Paper 2 outline](PAPER_2_OUTLINE.md#L488) asks whether the same model can give a narrower 90% prediction interval when it uses the hybrid instead of its best single view.
+For each model, [C08](tests/experiments/complexity/c08_calibration.py) uses the feature budget chosen on the training samples.
+It records interval width as a fraction of the held-out label range, and how often the interval contains the true value.
+The target is 90%. Check the observed coverage, especially for the antibody binding scans.
 
-For example, if the DNN chose the features for Factor Xa, LightGBM and SVM can each use them.
-For Mpro, the alternatives to the DNN are LightGBM and random forest.
-With two models only one alternative exists. These are the two tasks with three models.
-
-| Alternatives for each original model | Ordered model pairs per task | Change in coverage and interval width |
-|---|---:|---|
-| One named alternative | 3 | Unmeasured |
-| Both alternatives | 6 | Unmeasured |
-
-I recommend both so that the ordering of the models cannot determine the comparison.
-This choice is open. It only affects C08 for these two tasks.
-The ledger accepts explicit lists in `paper2.c08_mismatched_models` by task and original model.
-It checks each fitted model and each fold against the lists. No lists have been set.
+Factor Xa and Mpro each keep their three models and five folds. For example, the Factor Xa DNN uses the features selected for the DNN.
+The older experiment also gave those features at a larger budget to other models. Paper 2 omits that comparison for every task.
+The existing checks at different budgets keep the same model. No main search or Paper 3 result changes.
 
 ### 19. Training weights for multiclass HER2
 

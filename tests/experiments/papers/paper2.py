@@ -128,12 +128,6 @@ def _pending_choice(ds, key, settings):
             scaffold_results.positions(ds, settings)
         except ValueError as exc:
             return str(exc)
-    if key == 'c08':
-        from experiments.papers import conformal_results
-        try:
-            conformal_results.request(settings, ds)
-        except ValueError as exc:
-            return str(exc)
     if key == 'c19':
         from experiments.papers import training_weights_results
         try:
@@ -211,11 +205,8 @@ def command(py, root, ds, key, settings, env, *, verify_only=False):
         if ds in scaffold_results.ADAMS and not choice:
             env[scaffold_results.VARIABLE] = str(scaffold_results.positions(ds, settings))
     if key == 'c08':
-        from experiments.papers import conformal_results
-        env.pop(conformal_results.VARIABLE, None)
-        requested = conformal_results.request(settings, ds)
-        if requested is not None:
-            env[conformal_results.VARIABLE] = json.dumps({ds: requested})
+        # Older checkouts read this when selecting a different model.
+        env.pop('KIRBY_C08_MISMATCHED_MODELS', None)
     if key.startswith('meta_f'):
         env['KIRBY_PAPER2_META_LEARNERS'] = json.dumps(options.get('meta_learners'))
     if key == 'c16':
