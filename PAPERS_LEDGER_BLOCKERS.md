@@ -35,14 +35,14 @@ Keep separate pretraining searches independent. No changes to November or shared
 
 ## Last report from ARC
 
-Use the [shared counts and job numbers](PAPERS_TONIGHT.md#arc-progress). On 24 December, ARC confirmed twelve timeouts. Nine are eligible to resume now. The other three are pretraining comparisons. The report at 20:32 counted 150 waiting ARC jobs against 154 calculations, including the nine retries. The waiting jobs use older code. Check the revision before adding augmentation or submitting more jobs.
+Read [where to resume](PAPERS_TONIGHT.md#where-to-resume) for the current actions and [ARC progress](PAPERS_TONIGHT.md#arc-progress) for the scores and job numbers. At 23:24 UK time on 24 December, eight original pruned folds had saved scores awaiting verification. All five Ginkgo AC-SINS folds had failed. The earlier queue count excluded timeout retries. Check the live report before adding jobs.
 The December plan does not yet include `reduced_check`. The preview would add 400 closed comparisons. It was never applied.
 All 31 completed builds passed the file and header checks. The loader checks the sample order and values before fitting.
 The older ARC preview showed no eligible Paper 2 experiment. With Question 18 closed the local preview counts 528 calculations with no further Paper 2 settings required and 349 awaiting a choice or an earlier experiment. Each still needs its inputs checked. The earlier preview counted the independent MoleculeACE check without its inputs. The corrected preview checks the 30 private files first. Neither preview opened a paper.
 The 02:09 timeout of ARC interactive job 14381669 is separate. The binary HER2 search later timed out at 2,999 of 3,360 configurations with 2,975 scores saved.
 The isolated hERG Ki search verified SVM at 500 features (inner RMSE 0.56546) and DNN at 2,000 (0.56455). Only the unpruned comparison was previewed.
 Do not repeat the two submissions based on these numbers. General jobs take more work from the ledger when time permits.
-Check hERG IC50 and the four FLAb builds first for time remaining. Compare successive counts. A quiet log alone cannot prove a stall.
+Check whether the four interrupted FLAb builds resumed and how much work remains for hERG IC50. Compare successive counts. A quiet log alone cannot prove a stall.
 QM9 and hERG blocking have already been returned to the ledger. Do not apply either retry a second time.
 QM9 uses stereochemistry, 4,992 distinct molecules from 5,000 conversions and scaffold groups kept together. All three properties are in Paper 3.
 The hERG blocking MolCLR view uses explicit hydrogens.
