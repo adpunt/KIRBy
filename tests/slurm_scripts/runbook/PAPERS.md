@@ -611,13 +611,15 @@ test "$(git rev-parse HEAD)" = "$REV" &&
 export KIRBY_SKIP_INSTALLS=1 &&
 source ./setup.sh &&
 PYTHONPATH="$PWD/src:$PWD/tests" python3 -Bu tests/slurm_scripts/papers_early_checks.py \
-  --run "$P/run_2026_12_18_72fe9ec7" --check "$P/check_pruned_herg_ki_14327266" \
+  --run "$P/run_2026_12_18_72fe9ec7" --check "$P/check_pruned_herg_ki_14327266" --saved-work \
   --moleculeace-dir /data/stat-ecr/scat9264/moleculeace_benchmark
 ```
 
 The first check reuses the training molecules from hERG Ki fold 0. For the DNN and SVM, it takes the best recorded settings from the original search and tries each once with capped features and once with uncapped features. Look for four `Read back` lines reporting inner RMSE, feature counts and seconds. Each run writes to a fresh directory under the separate check’s logs. These four examples cannot select a winner. The production search tests the full set of settings for each method. Omit `--check` on a repeat if the four fits have already passed for this revision.
 
 Look for FINISHED for the hERG Ki views, S01, C04, C01 and the separate MoleculeACE comparison. Each has up to 600 seconds. The command allows 300 seconds for the end of the allocation. WAIT means there was too little time to start that calculation. TIMEOUT means the calculation started and needs its log reviewed. Repeating with unchanged source settings checks earlier saved results and leaves failed attempts in place. Check each log before opening the corresponding production work. Main searches stay closed in both private runs.
+
+The last check reads work saved by jobs that Slurm confirms timed out and the ledger still lists as running. A later attempt takes precedence. Pruned counts exclude preliminary scores used for pruning. Full and reduced counts use the model and settings from that fold. A missing or invalid file cannot establish completion. The FLAb counts use verified predictions for distinct sequences in that task. Different tasks can share sequences. Do not add their counts. No job is restarted by this report.
 
 ## Top up general ARC jobs
 

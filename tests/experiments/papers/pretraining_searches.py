@@ -77,7 +77,8 @@ def _grids(source, reduction):
         yield model, 'reduced', dict(grid, **reduction['lists'])
 
 
-def _report(settings, base, task, fold, *, fit):
+def _comparison_source(settings, base, task, fold):
+    """Check the pruned score inputs before a new fit or an interrupted comparison report."""
     cache = base / 'pruned'
     path = base / 'inputs.json'
     full_check._plain(base, path)
@@ -90,6 +91,11 @@ def _report(settings, base, task, fold, *, fit):
         raise ValueError('Pruned scores disagree with the training molecules')
     source['input_record'] = inputs
     reduction = reduction_record.pretraining_fold_record(cache, task, fold)
+    return source, reduction
+
+
+def _report(settings, base, task, fold, *, fit):
+    source, reduction = _comparison_source(settings, base, task, fold)
     report = dict(prediction_task=task, fold=fold, result_status='ok', pruned=source,
                   reduction=reduction, full={}, reduced={})
     for model, kind, grid in _grids(source, reduction):

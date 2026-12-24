@@ -134,7 +134,8 @@ def _read(path, task, model, source, grid, *, partial=False, general_model_only=
     if audit._stamp(path) != before:
         raise ValueError(f'{path}: scores changed during verification')
     if partial:
-        return
+        # Count only scores which passed the same checks as the final report.
+        return len(scores), len(expected)
     if not scores or len(scores) != len(expected):
         raise ValueError(f'{path}: found {len(scores)} of {len(expected)} configurations')
     best = (min if source['lower_is_better'] else max)(scores.values())
@@ -187,8 +188,10 @@ def run_grid(task, fold, model, source, grid, *, n=5):
     """Run one verified general search on exactly the original training samples."""
     path = _database(os.environ['KIRBY_CACHE_DIR'], task, n, fold)
     resumed = path.exists()
-    if path.exists():
-        _read(path, task, model, source, grid, partial=True)
+    if resumed:
+        count, total = _read(path, task, model, source, grid, partial=True)
+        print(f'{task} fold {fold} {model} | checked {count} of {total} saved settings | '
+              f'{total - count} settings still need scores', flush=True)
 
     data, train, actual = fold_inputs(task, fold, n)
     labels, groups = np.asarray(data['labels']), data['groups']

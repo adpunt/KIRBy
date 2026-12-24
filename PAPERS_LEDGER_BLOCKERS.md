@@ -35,19 +35,10 @@ Keep separate pretraining searches independent. No changes to November or shared
 
 ## Last report from ARC
 
-The ARC report at 17:14 UK time on 24 December used `b0ea8b23`. The queue report worked. Its 150 waiting jobs covered 146 ready calculations before augmentation, all without matching timings. Check again after changing the plan.
-
-| Work | Complete | Confirmed running | What remains |
-|---|---:|---:|---|
-| Build the views | 31 of 39 | 1 | Verify the other three FLAb jobs. The three QM9 properties share one build. The other pending task is hERG blocking. |
-| Main pruned search | 0 of 195 | 10 | The isolated hERG Ki fold took 7.27 hours and passed. It supplies no production result. |
-| Search comparisons for pretraining | 36 of 55 recorded | 11 | 34 verified in the earlier check. Verify the two most recent completions. Actual pretraining is separate. |
-| Fast searches, full comparisons, Paper 2 and Paper 3 | Closed at the preceding report | 0 reported | Verify the main comparison before accepting dependent results. Check which comparisons have independent inputs. |
-
-Slurm confirmed 22 of 29 jobs marked running. FXa pretraining search fold 1 (ARC 14323472) reached its time limit after 106,108 seconds on that fold. It had used 1 of 4 attempts. Check the saved progress before retrying and reconcile the other six jobs.
+Use the [shared counts and job numbers](PAPERS_TONIGHT.md#arc-progress). At 18:13:51 UK time on 24 December, 22 jobs were active. All seven missing jobs had timed out. All seven were on their first attempt. The report counted 150 waiting jobs for 145 ready calculations before the extra searches were added. There were no measured times for those 145.
 The December plan does not yet include `reduced_check`. The preview would add 400 closed comparisons. It was never applied.
 All 31 completed builds passed the file and header checks. The loader checks the sample order and values before fitting.
-Paper 2 reported 526 calculations with no further Paper 2 settings needed and 351 awaiting a choice or an earlier experiment. None was eligible in that preview. Paper 3 reported one independent MoleculeACE check eligible in its preview. Neither preview opened a paper.
+The older ARC preview showed no eligible Paper 2 experiment. With Question 18 closed the local preview counts 528 calculations with no further Paper 2 settings required and 349 awaiting a choice or an earlier experiment. Each still needs its inputs checked. Paper 3 reported one independent MoleculeACE check eligible in its preview. Neither preview opened a paper.
 The 02:09 timeout of ARC interactive job 14381669 is separate. The binary HER2 search moved on to 1,400 of 3,360 settings.
 The isolated hERG Ki search verified SVM at 500 features (inner RMSE 0.56546) and DNN at 2,000 (0.56455). Only the unpruned comparison was previewed.
 Do not repeat the two submissions based on these numbers. General jobs take more work from the ledger when time permits.

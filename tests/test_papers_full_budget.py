@@ -257,3 +257,30 @@ def test_full_comparison_uses_every_verified_condition_and_its_donors(tmp_path, 
     with pytest.raises(ValueError, match='features differ'):
         fb.run_one(*args)
     assert len(calls) == 3
+
+
+def test_timeout_checks_the_matching_scores_and_preserves_the_database(tmp_path):
+    from experiments.papers import timeout_progress
+
+    _, (task, fold, model, budget, source) = _inputs('logd')
+    source['models'] = {model: source['models'][model]}
+    source['input_record']['general'] = fb.standard_grid(task)
+    record = dict(id='0123456789abcdef', lists={})
+    root = tmp_path / 'full' / model / record['id']
+    path, entries = _store(root, task, fold, model, budget, source)
+    with closing(sqlite3.connect(path)) as db:
+        db.execute('DELETE FROM results WHERE rowid > 3')
+        db.commit()
+    before = path.read_bytes(), path.stat().st_mtime_ns
+    assert timeout_progress.pruned_counts(path, source['input_record'], 'none').startswith('3 recorded')
+    with pytest.raises(ValueError, match='Changed method'):
+        timeout_progress.pruned_counts(path, source['input_record'], 'uncapped')
+    full, reduced = timeout_progress.comparison_counts(tmp_path, task, fold, source, record)
+    assert full == f'{model} full 3/{len(entries)} checked, {len(entries)-3} left'
+    assert reduced.startswith(f'{model} reduced 0/') and not (tmp_path / 'reduced').exists()
+    assert before == (path.read_bytes(), path.stat().st_mtime_ns)
+    with closing(sqlite3.connect(path)) as db:
+        db.execute('UPDATE results SET score_mean=9.')
+        db.commit()
+    with pytest.raises(ValueError):
+        list(timeout_progress.comparison_counts(tmp_path, task, fold, source, record))

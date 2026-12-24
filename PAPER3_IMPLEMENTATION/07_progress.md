@@ -12,8 +12,9 @@ brief, not only written.
 In progress. [Tonight’s shared list](../PAPERS_TONIGHT.md) records the outstanding steps for all chats.
 Adelaide chose both capped and uncapped alongside no augmentation in the main pruned search.
 The main search settings on ARC still need updating after the isolated check. The two papers share the results.
-The 17:14 report confirmed 10 main searches running, 36 pretraining comparisons recorded complete and 31 completed builds.
-Seven of 29 jobs marked running need reconciliation with Slurm. One is the known Factor Xa timeout.
+The 18:13:51 ARC report confirmed 11 main searches running, 37 of 55 pretraining comparisons recorded complete and 31 completed builds. Seven earlier jobs reached their time limit on the first attempt. The [recovery check](../tests/experiments/papers/timeout_progress.py) counts saved scores and verifies the sequence predictions needed for FLAb. A saved score does not certify the whole search.
+
+The independent S01 and MoleculeACE checks can start before the main searches finish. The [ARC command](../tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc) checks both and keeps their output separate. The local checks of capped and uncapped scoring passed. ARC checks are outstanding. The waiting job estimate and slow warning now use completed folds of the same method.
 
 ## 24 December 2026 · Papers ledger checks
 

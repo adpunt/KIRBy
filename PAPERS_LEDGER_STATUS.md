@@ -2,7 +2,7 @@
 
 [Tonight’s shared list](PAPERS_TONIGHT.md) · [Questions and evidence](PAPERS_LEDGER_BLOCKERS.md) · [Numbered questions and decisions](PAPERS_LEDGER_QUESTIONS.md) · [Local checks](PAPERS_LEDGER_CHECKS.md)
 
-**ARC at 17:14 UK time on 24 December** · The queue report worked at `b0ea8b23`. Slurm confirmed 10 main searches, 11 pretraining comparisons and one build out of 29 recorded as running. Reconcile the other seven. Of the 55 pretraining comparisons, 36 were recorded complete. The 150 waiting jobs covered 146 ready calculations. Check again after adding augmentation.
+**ARC at 18:13:51 UK time on 24 December** · Slurm confirmed 11 main searches, 10 pretraining comparisons and one view build active. Seven more calculations had hit their first time limit. Factor Xa fold 1 for pretraining had 75 of 180 LightGBM scores saved. Read the [job numbers and saved work](PAPERS_TONIGHT.md#arc-progress) before counting retries. The 150 waiting jobs covered 145 ready calculations by count before augmentation. Their running times were unknown. No new jobs have been submitted from this chat.
 At `7cf3aa83` all 34 saved pretraining searches and the files and headers of all 31 view builds passed verification.
 ARC 14323472 reached its time limit on the first attempt at ChEMBL FXa fold 1 for pretraining. Fifteen other pretraining searches were active at that earlier check.
 The queue report now recognises the earlier plan when both the reduced comparisons and their switch are absent. No extension is required to read it.
@@ -31,7 +31,7 @@ Use `--run "$NEW_RUN"` for this run because `CURRENT_PAPERS` still points to the
 
 ### ARC on 24 December
 
-#### Latest production counts reported at `13e0e10a`
+#### Earlier production counts reported at `13e0e10a`
 
 ARC reported 29 running jobs. Of 151 calculations ready for another job, 150 fit distinct waiting jobs.
 Each line describes one calculation across the December run. The ready count is included in pending.

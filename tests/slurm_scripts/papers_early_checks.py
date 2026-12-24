@@ -132,7 +132,30 @@ def run_augmentation(root, limit):
     return True
 
 
-def run(source, data, limit, check=None):
+def timed_out(source, limit):
+    left = remaining_wall_s()
+    if left is None or left <= limit + RESERVE:
+        print(f'WAIT | saved work | need more than {limit + RESERVE} seconds on this allocation')
+        return False
+    logs = source / 'logs'
+    if logs.is_symlink() or not logs.is_dir():
+        raise ValueError('Expected the private Papers log directory')
+    folder = Path(tempfile.mkdtemp(prefix='timeout_progress_', dir=logs))
+    log = folder / 'check.log'
+    print(f'Checking saved work after time limits | {log}', flush=True)
+    code = papers_first_checks._run('timeout_progress', limit, ['--run', str(source)], log,
+                                    dict(os.environ, CUDA_VISIBLE_DEVICES=''))
+    with log.open(errors='replace') as stream:
+        for line in stream:
+            if line.startswith(('Saved |', 'Check |', 'Changed |')) or 'confirmed timeouts in' in line:
+                print(line.strip())
+    if code != 0:
+        print('TIMEOUT | saved work' if code is None else f'Check saved work | exit {code}')
+        papers_first_checks._summary('timeout_progress', log, True, crashed=code is not None and code < 0)
+    return code == 0
+
+
+def run(source, data, limit, check=None, saved_work=False):
     session()
     ok = True
     if check is not None:
@@ -162,6 +185,12 @@ def run(source, data, limit, check=None):
         except (OSError, ValueError, KeyError, TypeError) as exc:
             print(f'Check MoleculeACE | {exc}')
             ok = False
+    if saved_work:
+        try:
+            ok &= timed_out(source, limit)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f'Check saved work | {exc}')
+            ok = False
     print('No production settings or claims changed. No jobs submitted.')
     return int(not ok)
 
@@ -171,12 +200,14 @@ def main(argv=None):
     parser.add_argument('--run', required=True, type=Path)
     parser.add_argument('--moleculeace-dir', type=Path)
     parser.add_argument('--check', type=Path, help='separate hERG Ki run with finished pruned fold 0')
+    parser.add_argument('--saved-work', action='store_true', help='check saved work after time limits')
     parser.add_argument('--unit-timeout', type=int, default=600, help='seconds per check')
     args = parser.parse_args(argv)
     if args.unit_timeout <= 0:
         parser.error('Use a positive number of seconds')
     try:
-        return run(args.run.resolve(strict=True), args.moleculeace_dir, args.unit_timeout, args.check)
+        return run(args.run.resolve(strict=True), args.moleculeace_dir, args.unit_timeout, args.check,
+                   args.saved_work)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         parser.error(str(exc))
 

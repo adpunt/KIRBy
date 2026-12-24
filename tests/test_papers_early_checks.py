@@ -103,3 +103,57 @@ def test_only_the_isolated_search_can_be_used_for_augmentation(tmp_path, monkeyp
     assert len(list((root / 'logs').glob('check_augmentation_*'))) == 2
     assert all(path.read_bytes() == val for path, val in before.items())
     assert not (root / 'cache').exists()
+
+
+def test_timeout_counts_only_verified_sequence_predictions(tmp_path, monkeypatch):
+    from experiments.papers import check_antibody_views, timeout_progress
+    from kirby.representations import protein
+
+    folder = tmp_path / 'cache' / 'prostt5_3di'
+    folder.mkdir(parents=True)
+    monkeypatch.setattr(check_antibody_views, '_sequences',
+                        lambda task, cache: (['AC', ' ac ', 'DE'], ['FG', 'DE', '']))
+    seq = 'AC'
+    path = folder / f'checked_v2_{protein._seq_hash(seq)}.3di'
+    path.write_bytes(b'ac')
+    marker = path.with_suffix('.3di.sha256')
+    marker.write_bytes(protein._prediction_digest(path, ('ProstT5', seq), b'ac'))
+    message = timeout_progress.sequences(tmp_path, 'flab_binding_adams')
+    assert '2 left' in message and '1/3' in message
+    path.write_bytes(b'xx')
+    with pytest.raises(ValueError, match='ProstT5'):
+        timeout_progress.sequences(tmp_path, 'flab_binding_adams')
+
+
+def test_timeout_report_skips_active_and_changed_attempts(tmp_path, monkeypatch, capsys):
+    from experiments.papers import timeout_progress as saved
+
+    root = tmp_path / 'production'
+    current = ledger.PapersLedger(root)
+    settings = ledger.default_settings(root / 'cache', None)
+    current.init(plan.build_rows([early.TASK]), settings, pointer=False)
+    step = current.stage_of(current.row(early.TASK), 'search_pruned')
+    claims = []
+    for i, status in enumerate(('timeout', 'active', 'unconfirmed', 'timeout')):
+        key = f'search_f{i}'
+        unit = step['units'][key]
+        unit.update(status='running', job=f'arc:{i}:node:1', attempts=1)
+        claims.append(('arc', 'search_pruned', early.TASK, key, unit.copy(), status))
+    current.save()
+    monkeypatch.setattr(saved.job_status, '_checked_claims', lambda state: claims)
+    calls = []
+
+    def check(root, settings, task, name, key):
+        calls.append(key)
+        if key == 'search_f3':
+            step['units'][key].update(job='arc:999:node:1', attempts=2)
+            current.save()
+            raise ValueError('obsolete failure')
+        return '3 recorded scores'
+
+    monkeypatch.setattr(saved, 'saved_work', check)
+    assert saved.report(root) == 1
+    assert calls == ['search_f0', 'search_f3']
+    output = capsys.readouterr().out
+    assert '3 recorded scores' in output and 'Slurm did not confirm' in output
+    assert 'Changed | 3' in output and 'obsolete failure' not in output
