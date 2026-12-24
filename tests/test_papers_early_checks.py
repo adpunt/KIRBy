@@ -27,7 +27,7 @@ def test_five_folds_without_any_search(tmp_path, monkeypatch):
 
 
 def test_wait_for_time_and_keep_the_independent_check(tmp_path, monkeypatch):
-    monkeypatch.setattr(early, 'session', lambda: None)
+    monkeypatch.setattr(early, 'session', lambda source: None)
     monkeypatch.setattr(early, 'prepare', lambda *args: tmp_path)
     monkeypatch.setenv('SLURM_JOB_ID', '123')
     calls = []
@@ -46,7 +46,12 @@ def test_wait_for_time_and_keep_the_independent_check(tmp_path, monkeypatch):
 
 
 def test_no_job_on_login_or_in_batch(tmp_path, monkeypatch):
-    monkeypatch.setattr(early.papers_first_checks, '_check_session', lambda: None)
+    monkeypatch.setattr(early.papers_first_checks.socket, 'gethostname', lambda: 'arc-login02')
+    with pytest.raises(ValueError, match='No check started') as error:
+        early.run(tmp_path, None, 600)
+    assert f'--mem 64G --time 00:59:00 --run {tmp_path}' in str(error.value)
+    assert not list(tmp_path.iterdir())
+    monkeypatch.setattr(early.papers_first_checks, '_check_session', lambda **kwargs: None)
     monkeypatch.setenv('SLURM_JOB_ID', '123')
     monkeypatch.setenv('SLURM_CLUSTER_NAME', 'arc')
     monkeypatch.setenv('SLURM_JOB_PARTITION', 'short')
@@ -56,7 +61,7 @@ def test_no_job_on_login_or_in_batch(tmp_path, monkeypatch):
 
 def test_choose_remaining_checks_on_short_session(tmp_path, monkeypatch):
     calls = []
-    monkeypatch.setattr(early, 'session', lambda: None)
+    monkeypatch.setattr(early, 'session', lambda source: None)
     monkeypatch.setattr(early, 'prepare', lambda source, data=None: tmp_path)
     monkeypatch.setattr(early, 'run_one', lambda root, job, seconds: not calls.append(job[2]))
     monkeypatch.setattr(early, 'run_augmentation', lambda *a: not calls.append('augmentation'))

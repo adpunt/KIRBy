@@ -182,7 +182,7 @@ def progress(root):
 def fit(task, model, grid, data, train, held, saved, method, cache):
     from experiments import _shared
     from experiments.papers import clean_read
-    from kirby.find_best_hybrid import _cache_root_override
+    from kirby.find_best_hybrid import BUILTIN_METRICS, _cache_root_override
     from kirby.registry import require
 
     spec = require(task)
@@ -232,9 +232,16 @@ def fit(task, model, grid, data, train, held, saved, method, cache):
         if output.exists():
             return _finished(output, request, file, model, method, spec.metric, score)
         print(f'Rebuild features | {model} {method} | {time.monotonic()-start:.1f} s elapsed', flush=True)
+        # Reproduce the predictive rebuild used in C02. Admission of extra
+        # features depends on this model's validation RMSE on training data.
+        bp = best['blueprint']
+        metric_fn, lower = BUILTIN_METRICS[spec.metric]
+        factory = _shared.get_model_factories(
+            [model], task_type=spec.task_type, n_samples=len(train))[model]
         tr, va, info = _shared.build_fold_hybrid(
             views, {k: v[held] for k, v in data['reps'].items()}, labels[train],
-            best['blueprint'], groups=groups[train],
+            bp, groups=groups[train], precomputed_alloc_scores=bp.rep_scores,
+            model=factory(), metric_fn=metric_fn, lower_is_better=lower,
             augmentations_train={k: v[train] for k, v in extra.items()},
             augmentations_val={k: v[held] for k, v in extra.items()})
     if (len(tr) != len(train) or va.shape != (len(held), tr.shape[1])

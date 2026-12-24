@@ -32,8 +32,8 @@ HERG = tuple(job[2] for job in CASES)
 CHECKS = ('augmentation', 'saved-work', *HERG, 'moleculeace')
 
 
-def session():
-    papers_first_checks._check_session()
+def session(source=None):
+    papers_first_checks._check_session(run=source, memory='64G')
     if (not os.environ.get('SLURM_JOB_ID') or os.environ.get('SLURM_CLUSTER_NAME') != 'arc'
             or os.environ.get('SLURM_JOB_PARTITION') != 'interactive'
             or os.environ.get('KW_RUNNER_CMD')):
@@ -184,7 +184,7 @@ def timed_out(source, limit):
 
 
 def run(source, data, limit, check=None, saved_work=False, only=None, resume=None):
-    session()
+    session(source)
     selected = set(only) if only else set(HERG)
     if not only:
         if check is not None:

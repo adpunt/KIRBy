@@ -25,6 +25,18 @@ def test_check_reads_both_methods_and_validates_training_inputs(tmp_path, monkey
                    internal_evaluator='lightgbm', rep_count=None)
     original = dict(models=dict(svm=dict(top_budgets=[10], budgets={'10': dict(winners=[example])})))
     (model, grid), = check.requests(original)
+    from experiments import _shared
+    from kirby.find_best_hybrid import BUILTIN_METRICS, get_model
+
+    rebuild = _shared.build_fold_hybrid
+    def check_rebuild(views, held, labels, bp, **kwargs):
+        assert type(kwargs['model']) is type(get_model(model, 'regression'))
+        assert (kwargs['metric_fn'], kwargs['lower_is_better']) == BUILTIN_METRICS['rmse']
+        assert kwargs['precomputed_alloc_scores'] is bp.rep_scores
+        np.testing.assert_array_equal(labels, data['labels'][train])
+        np.testing.assert_array_equal(kwargs['groups'], data['groups'][train])
+        return rebuild(views, held, labels, bp, **kwargs)
+    monkeypatch.setattr(_shared, 'build_fold_hybrid', check_rebuild)
     for method in aug.METHODS:
         root = tmp_path / method
         root.mkdir()
@@ -34,7 +46,6 @@ def test_check_reads_both_methods_and_validates_training_inputs(tmp_path, monkey
         assert result['metric'] == 'rmse' and np.isfinite(result['score'])
         assert 0 < result['added'] <= result['features']
         assert Path(result['db']).is_relative_to(root)
-    from experiments import _shared
     monkeypatch.setattr(_shared, 'search_on_fold', lambda *a, **k: pytest.fail('repeated fit'))
     (root / 'check.json').rename(root / 'interrupted.json')
     resumed = check.fit('logd', model, grid, data, train, test, saved, method, root)

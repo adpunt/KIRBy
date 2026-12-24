@@ -4,9 +4,11 @@
 
 ## Where to resume
 
-**24 December, 22:07 UK time.** ARC loaded the separate copy at `f51810ef` on `arc-login02`. No fit started there. Production jobs and settings are unchanged by that command. The next check needs an [interactive ARC CPU](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc). There is no reason to repeat the original pruned hERG Ki search.
+**24 December, 22:13 UK time.** ARC loaded the separate copy at `f51810ef` on `arc-login02`. No fit started there. Production jobs and settings are unchanged by that command. The next check needs an [interactive ARC CPU](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc). There is no reason to repeat the original pruned hERG Ki search.
 
 The check uses the same 1,129 training molecules and keeps 283 out of selection. It tries the capped and uncapped versions of one DNN and one SVM hybrid. For each it records validation scores for the different amounts of augmentation, the inner RMSE and the final feature count. If none improves on the original features, zero added features is a valid result. An absent or invalid score cannot establish that.
+
+Use the updated check. It now rebuilds the features using the same DNN or SVM, RMSE and training groups as the search. The earlier check could use a different model to decide how many extra features to keep. C02 already supplied these settings. Two local checks with synthetic data passed for the SVM and interruption recovery. Neither check supplies a paper result. ARC still needs to run the four examples.
 
 ## What still needs doing
 
