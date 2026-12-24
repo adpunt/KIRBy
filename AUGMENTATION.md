@@ -1557,6 +1557,9 @@ actually separate, and they can still overturn this.
 
 ## 12. Should augmentation change the main searches?
 
+**24 December decision.** Adelaide chose to let augmented hybrids compete during the main pruned search for Papers 2 and 3.
+See [her answers](PAPERS_LEDGER_QUESTIONS.md#22-can-augmentation-change-which-hybrid-wins). The description below records the previous search and the evidence for the change.
+
 Evidence checked on 24 December 2026. No December search results are used here.
 
 The [thesis](thesis.tex#L1599) reports an earlier comparison on 16 datasets.

@@ -10,7 +10,7 @@ Use `--run "$NEW_RUN"` for this run because `CURRENT_PAPERS` still points to the
 
 ### Which decisions could require more searches?
 
-1. **Both papers.** Adelaide said an augmented hybrid can win. [Question 22](PAPERS_LEDGER_QUESTIONS.md#22-can-augmentation-change-which-hybrid-wins) asks where those searches belong.
+1. **Both papers.** Adelaide chose to let augmentation compete **during the main pruned search**. [Question 22](PAPERS_LEDGER_QUESTIONS.md#22-can-augmentation-change-which-hybrid-wins) records her words.
    The current searches exclude augmentation. The [77 earlier comparisons](AUGMENTATION.md#12-should-augmentation-change-the-main-searches) do not measure the effect on held-out samples.
    Preserve the original searches. A change in the candidates requires additional scores before selecting budgets for the unpruned comparison and passing winners to either paper.
 2. **Each completed pruned fold.** The unpruned comparison checks the winning budget for each model, including exact ties.
@@ -1761,11 +1761,11 @@ Use absolute paths from the login prompt and direct file checks with time limits
 ## Questions waiting for Adelaide
 
 Adelaide answered [questions 1 to 6](PAPERS_LEDGER_QUESTIONS.md).
-Question 22 could change the choice of hybrid in the main searches. Questions 7 to 21 concern separate comparisons or future prediction tasks.
+Question 22 puts augmentation in the main pruned searches. Questions 7 to 21 concern separate comparisons or future prediction tasks.
 
 | Choice | Evidence | Work waiting |
 |---|---|---|
-| 22. Where to run augmentation | [Same 20,542 settings](AUGMENTATION.md#how-much-time-did-the-searches-take). Without augmentation 11.00 hours, capped 107.46 hours, uncapped 100.86 hours. December elapsed time is unmeasured. | Choice of winner for both papers |
+| 22. Which augmentation methods should compete | [Same 20,542 settings](AUGMENTATION.md#how-much-time-did-the-searches-take). Without augmentation 11.00 hours, capped 107.46 hours, uncapped 100.86 hours. December elapsed time is unmeasured. | Choice of winner in the main pruned search for both papers |
 | 7. Features from two other views | [Does telling more molecules apart lower held-out RMSE?](PAPERS_LEDGER_QUESTIONS.md#7-paper-2-comparison-for-molecules-with-identical-feature-values) The earlier hybrids could drop original features. Keeping them all has no measured RMSE yet. | Only the separate comparison on LogD, Caco-2 and hERG Ki |
 | 8. Classifier activity values | [Pair labels](#classifier-checks-on-21-december) differ across the three conversions. The inclusive gap is unchanged. | Separate classifier sweep |
 | 9. SVM limit for the separate classifier sweep | The 10,000-example limit blocks 6,093 fits. Running the same SVM above the limit would leave 0 blocked by the registry. Runtime is unmeasured. | The classifier sweep only |

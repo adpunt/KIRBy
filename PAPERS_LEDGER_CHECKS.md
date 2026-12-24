@@ -28,3 +28,4 @@ These checks use a shared checkout. The records list local edits that were prese
 | Paper 2 coverage, second group | 204 passed. One test expected hERG Ki to start after five pruned folds. Local changes outside `953b3440` require the full comparisons too. | 22.93 s |
 | Paper 2 outline check repeated with a complete LogD example | 49 passed, including refusal of the incomplete example and acceptance of an empty augmentation score for the unaugmented view. These tests overlap the first group. | 2.87 s |
 | Paper 2 opening checks using the published copies of `sections.py`, `ledger.py` and `audit.py` at `953b3440` | All 3 passed. The working copy has a separate change to the order in which calculations can start. | 4.65 s |
+| Noise comparisons and checks on saved results | 220 passed. The checkout changed during this check. | 54.05 s |

@@ -8,8 +8,8 @@ The 3 QM9 prediction tasks use the same scaffold groups.
 Adelaide also wants per-series models and vector models on transformed nucleotide sequences.
 Adelaide chose QM9 structures with stereochemistry.
 Adelaide approved explicit hydrogens for the hERG blocking MolCLR view.
-On 24 December Adelaide answered **yes** to letting an augmented hybrid win in both papers.
-[Question 22](#22-can-augmentation-change-which-hybrid-wins) still concerns where the searches run.
+On 24 December Adelaide chose the **main pruned search** for augmentation in Papers 2 and 3.
+[Question 22](#22-can-augmentation-change-which-hybrid-wins) records both answers and the remaining choice of methods.
 Question 7 concerns why two views might help on LogD, Caco-2 and hERG Ki.
 Question 16 concerns augmentation features. Neither changes the main searches.
 
@@ -323,8 +323,13 @@ Question 16 remains open. No comparison with the winning hybrid from the current
 ### 22. Can augmentation change which hybrid wins?
 
 **Yes.** On 24 December Adelaide answered “yes” to “Should a hybrid with augmentation be allowed to win the main search for Papers 2 and 3?”
-She then asked whether the augmented candidates should run in the main pruned searches and how much computation they took.
-The December run currently searches without augmentation. No change to the running searches has been made.
+**Where it runs is also settled.** Adelaide wrote “Yes, I recommend letting augmentation compete during the main pruned search - then this needs to be fixed asap”.
+Include augmented candidates before pruning and before choosing a budget. This applies to the main search used by both papers.
+Do not restrict augmentation to the original winner or to the candidates that survived an earlier search without augmentation.
+The table below records the alternatives considered. Adelaide chose the first.
+
+The last ARC report covers searches without augmentation. Preserve those results. They alone cannot establish the winner of the expanded search.
+The method or methods to try alongside no augmentation still need Adelaide's choice. No change to the separate pretraining searches was requested.
 
 **Where would the search run?** One ARC job takes a prediction task and an outer fold from the ledger.
 The job ranks candidate hybrids using the training samples. The outer test samples stay out of that choice.
