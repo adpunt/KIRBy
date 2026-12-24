@@ -20,14 +20,31 @@ def prefix(root):
     return f'kpw_{token}_'
 
 
-def pending(root, jobs):
-    """Only the waiting CPU jobs associated with this run have an unused wall."""
+def large_gb():
+    from experiments.papers import plan
+    return plan.OP.MEM_GB['big']
+
+
+def large_unit(row):
+    return row.get('mem') == 'big'
+
+
+def pending(root, jobs, *, large=False):
+    """Reserve the large allocations for calculations that need them."""
     expected = prefix(root)
+    threshold = large_gb() * 1024
     workers = {}
+    memory = {}
     for job in jobs:
         if (not job['name'].startswith(expected) or job['cluster'] != 'arc'
                 or job['state'] not in ('PD', 'CF')
                 or job.get('reason', '').startswith('JobHeld')):
+            continue
+        # Older general jobs all requested 64G. Current squeue returns %m.
+        mb = job.get('mem_mb', 64 * 1024)
+        if not mb or memory.setdefault(job['id'], mb) != mb:
+            raise ValueError(f'Cannot confirm memory for Papers job {job["id"]}')
+        if (mb >= threshold) != large:
             continue
         seconds = job['name'][len(expected):]
         if not seconds.isdigit() or int(seconds) <= 0:
@@ -69,6 +86,7 @@ def report(current, jobs, candidates):
         if active.setdefault(key, description) != description:
             raise ValueError(f'Conflicting listings for {key[0]} job {key[1]}')
     waiting = pending(root, jobs)
+    bigger = pending(root, jobs, large=True)
     counts = defaultdict(Counter)
     failures = []
     for name, row in rows.items():
@@ -78,9 +96,10 @@ def report(current, jobs, candidates):
                 if unit['status'] == 'failed':
                     failures.append(f"{name} {step['name']} {key} | {unit.get('error') or 'unknown cause'}"
                                     f" | log {unit.get('log') or 'unknown'}")
-    times = []
+    times, heavy = [], []
     for row, step, key in candidates:
-        times.append(current.required_wall(row, step['name'], key))
+        target = heavy if large_unit(row) else times
+        target.append(current.required_wall(row, step['name'], key))
         counts[step['name']]['eligible'] += 1
 
     print(f'Papers run {root}')
@@ -95,7 +114,10 @@ def report(current, jobs, candidates):
         print(*group, total, sep=' | ')
     if not active:
         print('No matching general or named view jobs in the queues.')
-    remaining = unmatched(times, waiting)
+    large_left = unmatched(heavy, bigger)
+    remaining = unmatched(times, waiting) + large_left
+    times += heavy
+    waiting.update(bigger)
     covered = len(times) - len(remaining)
 
     def count(n, noun):
@@ -104,6 +126,9 @@ def report(current, jobs, candidates):
     print(f"{count(len(times), 'eligible unit')} now | {times.count(0)} without matching times")
     print(f"{count(len(waiting), 'waiting ARC job')} | {covered} with distinct eligible work by wall time"
           f" | {len(waiting) - covered} without current work | {count(len(remaining), 'unit')} beyond waiting jobs")
+    if heavy or bigger:
+        print(f'Memory | at least {large_gb()}G needed for {count(len(heavy), "calculation")} | '
+              f'{len(bigger)} waiting ARC jobs with that memory | {len(large_left)} uncovered')
     print('Running jobs can take further units. Use ledger.py audit --jobs to check running claims.')
 
 
@@ -123,8 +148,9 @@ def claims_report(checked, candidates):
         print(f'CHECK | {name} {step} {key} | {cluster} job {number} | {reason} | '
               f'{"eligible retry" if retry else "excluded from ready work"} | attempt {unit.get("attempts")}')
     if checked:
+        noun = 'retry' if retries == 1 else 'retries'
         print(f'Claims | {len(checked)} recorded running | {len(active)} active in Slurm | '
-              f'{retries} eligible retries | {len(checked) - len(active) - retries} other or unconfirmed')
+              f'{retries} eligible {noun} | {len(checked) - len(active) - retries} other or unconfirmed')
     return active
 
 

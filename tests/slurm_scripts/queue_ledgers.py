@@ -375,7 +375,7 @@ def cmd_check(a):
         print(' '.join(['srun', *args, '--pty', '/bin/bash']))
 
 
-def papers_available(root, *, view_snapshot=False):
+def papers_available(root, *, view_snapshot=False, large=False):
     """Check the plan and holds without claiming work. Confirm timeouts through Slurm."""
     tests = REPO / 'tests'
     if not (tests / 'experiments/papers/audit.py').is_file():
@@ -443,8 +443,11 @@ def papers_available(root, *, view_snapshot=False):
         return current
     if running:
         current.confirm_timeouts()
+    from experiments.papers import worker_queue
     ready, retries = [], 0
     for row, step, key in papers_candidates(current, settings):
+        if worker_queue.large_unit(row) != large:
+            continue
         ready.append(current.required_wall(row, step['name'], key))
         work = step['units'][key]
         if id(work) in timeouts:
@@ -469,7 +472,7 @@ def papers_candidates(current, settings, jobs=None):
         for step in row['stages']:
             if step['name'] == plan.LEGACY_FULL_STEP or current.step_hold(row, step):
                 continue
-            for key in current.runnable_units(row, step, mem_gb=MEM_MB // 1024):
+            for key in current.runnable_units(row, step, mem_gb=None):
                 eligible.append((row, step, key))
     builds = [row['dataset'] for row, step, _ in eligible if step['name'] == 'reps']
     if builds:
@@ -532,11 +535,11 @@ def _papers_root(selected):
     return (REPO / pointer).resolve()
 
 
-def papers_run(n, selected=None):
+def papers_run(n, selected=None, *, mem=MEM):
     """Check eligibility before probing partitions. Workers recheck at claim time."""
     try:
         root = _papers_root(selected)
-        requirements, running = papers_available(root)
+        requirements, running = papers_available(root, large=mem != MEM)
     except (ImportError, OSError, ValueError, AttributeError, TypeError, KeyError) as exc:
         sys.exit(f'Cannot check {selected or "CURRENT_PAPERS"}. {exc}. Nothing submitted.')
     if n is not None and running:
@@ -544,13 +547,13 @@ def papers_run(n, selected=None):
               'distinguish active jobs from stale claims.')
     count = len(requirements)
     if not count and n == 'ready':
-        print(f'No eligible Papers work for {MEM} jobs. Nothing submitted.')
+        print(f'No eligible Papers work for {mem} jobs. Nothing submitted.')
         return root, []
     if not count:
-        sys.exit(f'No eligible Papers work for {MEM} jobs. Nothing submitted.')
+        sys.exit(f'No eligible Papers work for {mem} jobs. Nothing submitted.')
     if n is None:
         return root, requirements
-    print(f'Papers run {root} has {count} eligible units for {MEM} jobs before wall checks.')
+    print(f'Papers run {root} has {count} eligible units for {mem} jobs before wall checks.')
     if n != 'ready' and n > count:
         print(f'Warning: {n} jobs requested for {count} eligible units. Request unchanged.', file=sys.stderr)
     return root, requirements
@@ -694,15 +697,20 @@ def cmd_submit(a):
         else:
             papers = _papers_root(a.run)
         from experiments.papers import resources, worker_queue
+        mem = getattr(a, 'mem', MEM)
+        large = mem != MEM
+        if large and mem_mb(mem) < worker_queue.large_gb() * 1024:
+            sys.exit(f'Use {MEM} for regular work or at least {worker_queue.large_gb()}G for larger jobs.')
         lock = nullcontext(True) if a.dry_run else resources.worker_submissions(papers)
         with lock as acquired:
             if not acquired:
                 sys.exit('Another batch is being submitted for this run. Nothing submitted.')
             if not smoke:
-                papers, requirements = papers_run(a.n, papers)
+                papers, requirements = (papers_run(a.n, papers, mem=mem) if large
+                                        else papers_run(a.n, papers))
             if a.n == 'ready' and not requirements:
                 return
-            workers = worker_queue.pending(papers, my_jobs(strict=True))
+            workers = worker_queue.pending(papers, my_jobs(strict=True), large=large)
             if a.n == 'ready':
                 # Estimate capacity only. General jobs still take whatever the
                 # ledger assigns at their start, including newly ready work.
@@ -732,12 +740,14 @@ def cmd_submit(a):
 
 def _submit_batch(a, papers, requirements, *, workers=None, longest=0):
     smoke = getattr(a, 'paper3_smoke', None)
+    mem = getattr(a, 'mem', MEM)
+    resources = {'mem': mem} if mem != MEM else {}
     if a.long:
-        options = probe(wall=FULL_WALL, partitions=('medium', 'long'), clusters=('arc',))
+        options = probe(wall=FULL_WALL, partitions=('medium', 'long'), clusters=('arc',), **resources)
     elif getattr(a, 'time', None):
-        options = probe(wall=a.time, clusters=('arc',))
+        options = probe(wall=a.time, clusters=('arc',), **resources)
     else:
-        options = probe(clusters=('arc',))
+        options = probe(clusters=('arc',), **resources)
     if papers:
         from experiments.papers import worker_queue
 
@@ -765,15 +775,15 @@ def _submit_batch(a, papers, requirements, *, workers=None, longest=0):
             last += n
             if n and last > 0:
                 cluster = o['cluster']
-                probe_cmd = ['sbatch', '--test-only'] + shape(cluster, o['partition'], o['wall'])
+                probe_cmd = ['sbatch', '--test-only'] + shape(cluster, o['partition'], o['wall'], **resources)
                 rc, said = run(probe_cmd + [f'--begin=now+{last * 10}seconds', '--wrap=hostname'])
                 if rc or not START_RE.search(said):
                     sys.exit(f'Cannot verify delayed starts on {cluster}. Nothing submitted. {said}')
         # A worker can take the last fold while Slurm estimates the starts,
         # even when the waiting list stays unchanged. Recheck the same run.
         latest = (_smoke_requirements(papers, a.timeout) if smoke
-                  else papers_run(None, papers)[1])
-        if worker_queue.pending(papers, my_jobs(strict=True)) != workers:
+                  else papers_run(None, papers, **resources)[1])
+        if worker_queue.pending(papers, my_jobs(strict=True), large=mem != MEM) != workers:
             sys.exit('Waiting workers changed during the start checks. Check the queue again. Nothing submitted.')
         walls = [wall_seconds(o['wall']) for o, n in batches for _ in range(n)]
         requirements = worker_queue.recheck(requirements, latest, workers, walls)
@@ -793,18 +803,18 @@ def _submit_batch(a, papers, requirements, *, workers=None, longest=0):
             print(f"{cluster} wall {o['wall']} fits {fits} eligible units, "
                   f"including {requirements.count(0)} without matching timings. "
                   f"Allow {worker_queue.SETUP_SECONDS} seconds for setup and verification.")
-        print(f"{n} jobs on {cluster} {o['partition']}, {o['wall']}, {CPUS} CPUs, {MEM}, "
+        print(f"{n} jobs on {cluster} {o['partition']}, {o['wall']}, {CPUS} CPUs, {mem}, "
               f"estimated start {o['start']}")
         if a.dry_run and getattr(a, 'ready', False):
             print('Preview only. Each job asks the ledger for work when it starts.')
             continue
         for _ in range(n):
-            cmd = (['sbatch', '--parsable'] + shape(cluster, o['partition'], o['wall'])
+            cmd = (['sbatch', '--parsable'] + shape(cluster, o['partition'], o['wall'], **resources)
                    + ['--job-name=kl', f'--output={log_dir}/kl_%j.out',
                       f'--export=ALL,KW_SLEEP={stagger}',
                       str(REPO / 'tests/slurm_scripts/ledgers_worker.sh')])
             if papers:
-                cmd = ['sbatch', '--parsable'] + shape(cluster, o['partition'], o['wall'])
+                cmd = ['sbatch', '--parsable'] + shape(cluster, o['partition'], o['wall'], **resources)
                 if stagger:
                     cmd.append(f'--begin=now+{stagger}seconds')
                 name = worker_queue.prefix(papers) + str(limit)
@@ -1085,6 +1095,7 @@ def main(argv=None):
     p.add_argument('--preview-id', help='submit only the first builds and job requests in this preview')
     p.add_argument('--gpu', action='store_true', help='request 1 HTC GPU per eligible first view build')
     p.add_argument('--cluster', choices=CLUSTERS, help='measured cluster for the first view builds')
+    p.add_argument('--mem', default=MEM, help='64G for regular work. Supply a larger size for work needing more memory.')
     p.add_argument('--time', help='measured wall for general Papers jobs or first view builds in [days-]HH:MM:SS')
     p.add_argument('--timeout', type=int, help='seconds per Paper 3 smoke check')
     p.set_defaults(fn=cmd_submit)
@@ -1115,6 +1126,9 @@ def main(argv=None):
                 raise ValueError
         except ValueError:
             ap.error('Give a positive wall with --time [days-]HH:MM:SS')
+    if a.cmd == 'submit' and a.mem != MEM:
+        if a.n != 'ready' or not re.fullmatch(r'[1-9]\d*G', a.mem):
+            ap.error('Use --mem with submit ready and a whole number of gigabytes ending in G')
     if a.cmd == 'submit' and a.n == 'ready':
         if (not a.papers_only or not a.run or a.step or a.gpu or a.paper3_smoke
                 or not (a.time or a.long)):

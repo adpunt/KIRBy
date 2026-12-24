@@ -108,11 +108,11 @@ def test_status_separates_retries_from_running_jobs(tmp_path, monkeypatch, capsy
     monkeypatch.setattr(job_status, '_read', query)
     queue.main(['status', '--run', str(root)])
     out = capsys.readouterr().out
-    assert 'Claims | 5 recorded running | 1 active in Slurm | 1 eligible retries | 3 other or unconfirmed' in out
+    assert 'Claims | 5 recorded running | 1 active in Slurm | 1 eligible retry | 3 other or unconfirmed' in out
     assert 'arc job 2 | TIMEOUT | eligible retry' in out
     assert 'arc job 4 | TIMEOUT | excluded from ready work' in out
     assert 'search_pruned | 0 | 5 | 0 | 0 | 0 | 1' in out
-    assert 'Progress | 1 running units' in out
+    assert 'Progress | 1 running unit |' in out
     assert queue.papers_available(root) == ([0], 4)
     assert before == path.read_bytes()
 
@@ -419,3 +419,62 @@ def test_ready_requires_a_named_run_and_wall_and_rechecks_the_queue(batch, monke
     with pytest.raises(SystemExit, match='Fewer eligible'):
         run('ready', '--long')
     assert not sent
+
+
+def test_memory_reservations_and_allocation_priority(tmp_path, monkeypatch, capsys):
+    from experiments.papers import plan
+    root = tmp_path / 'run'
+    current = ledger.PapersLedger(root)
+    cfg = ledger.default_settings(root / 'cache', None)
+    rows = plan.build_rows(datasets=['herg_ki', 'logd'])
+    rows['logd'].update(mem='big', priority=600)
+    rows['herg_ki'].update(mem='small', priority=1)
+    current.init(rows, cfg, pointer=False)
+    with current.locked():
+        assert current.claim('arc:12', 'host', mem_gb=128) == 'logd'
+        assert current.claim('arc:13', 'host', mem_gb=64) == 'herg_ki'
+    jobs = [waiting(root, 12, partition='medium', mem_mb=64 * 1024)]
+    ready = [(row, current.stage_of(row, 'reps'), 'reps') for row in rows.values()]
+    worker_queue.report(current, jobs, ready)
+    first = capsys.readouterr().out
+    assert 'at least 100G needed for 1 calculation' in first and '1 uncovered' in first
+    jobs.append(waiting(root, 13, partition='medium', mem_mb=128 * 1024))
+    assert worker_queue.pending(root, jobs) == {'12': 43140}
+    assert worker_queue.pending(root, jobs, large=True) == {'13': 43140}
+    worker_queue.report(current, jobs, ready)
+    output = capsys.readouterr().out
+    assert '0 uncovered' in output and '0 units beyond waiting jobs' in output
+
+
+def test_ready_checks_memory_on_both_probes_and_submission(batch, monkeypatch):
+    root, run, jobs, sent = batch
+    jobs.append(waiting(root, 1, seconds=172740, mem_mb=64 * 1024))
+    options = queue.probe()
+    calls = []
+    send = queue.run
+
+    def request(n, path, *, mem):
+        assert mem == '128G'
+        return path, [120, 200]
+
+    def submit(cmd, **kwargs):
+        assert '--mem=128G' in cmd
+        calls.append(cmd)
+        result = send(cmd, **kwargs)
+        if '--parsable' in cmd:
+            jobs[-1]['mem_mb'] = 128 * 1024
+        return result
+
+    def probe(*, mem, wall, clusters):
+        assert mem == '128G' and clusters == ('arc',)
+        return [o for o in options if o['wall'] == wall]
+
+    monkeypatch.setattr(queue, 'run', submit)
+    monkeypatch.setattr(queue, 'probe', probe)
+    monkeypatch.setattr(queue, 'papers_run', request)
+    for _ in range(2):
+        run('ready', '--mem', '128G', '--time', '11:59:00')
+    assert sent == ['11:59:00'] * 2
+    assert any('--test-only' in cmd for cmd in calls)
+    with pytest.raises(SystemExit, match='at least 100G'):
+        run('ready', '--mem', '96G', '--time', '11:59:00')

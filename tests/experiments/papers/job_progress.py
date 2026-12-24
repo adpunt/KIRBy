@@ -256,7 +256,9 @@ def report(root, state, jobs=None, *, record=False, details=False, now=None, act
                 print(f'Change in completed units over {_duration(elapsed)} | {summary or "none"}')
     if not issues and not other:
         return
-    print(f'Progress | {len(issues) + len(other)} running units | {len(issues)} needing attention')
+    total = len(issues) + len(other)
+    noun = 'unit' if total == 1 else 'units'
+    print(f'Progress | {total} running {noun} | {len(issues)} needing attention')
     if issues:
         print(' | '.join(f'{label} {n}' for label, n in counts.items()))
         if sum(counts.values()) > len(issues):

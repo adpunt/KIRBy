@@ -628,6 +628,14 @@ python3 -Bu tests/slurm_scripts/queue_ledgers.py submit ready --papers-only --ru
 
 The preview counts each waiting ARC job once and reports work needing longer. It includes confirmed retries. Work marked running without confirmed accounting stays out. It does not predict when later experiments will become eligible. For the reviewed wall time, remove `--dry-run` to make a fresh count and submit the difference. The ledger assigns the next available work when each job starts. A job can take more work when it finishes. Check the count again after opening further work. Explicit numeric requests for future work still behave as before. GPU requests are separate.
 
+The regular queue covers 64G work. If the report shows uncovered work needing at least 100G, preview it separately on ARC. C03 belongs to this group. This example uses the current ledger minimum. A larger allocation gives this work priority and can then take other calculations. A waiting job counts towards just one group. Check the wall time against the actual job before submission.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy
+export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
+python3 -Bu tests/slurm_scripts/queue_ledgers.py submit ready --papers-only --run "$NEW_RUN" --time 2-00:00:00 --mem 100G --dry-run
+```
+
 ## Open just the checked experiments
 
 Use these previews in the production checkout after checking the private runs above. Leave off any name that still needs checking. C01 and C04 use the views for a prediction task. S01 uses its representations. MoleculeACE uses separate source files. These experiments do not need a main search.

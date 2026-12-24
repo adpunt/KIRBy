@@ -86,11 +86,15 @@ def _warnings(live, checked, jobs):
 
 
 def _coverage(current, ready, waiting, title):
-    times = [current.required_wall(row, step['name'], key) for row, step, key in ready]
-    left = worker_queue.unmatched(times, waiting)
-    print(f'{title} | {len(times)} ready | waiting ARC jobs {len(waiting)} | '
-          f'{len(left)} beyond waiting jobs | {times.count(0)} without measured times')
-    return len(left)
+    times = [[], []]
+    for row, step, key in ready:
+        times[worker_queue.large_unit(row)].append(current.required_wall(row, step['name'], key))
+    left = [len(worker_queue.unmatched(required, jobs)) for required, jobs in zip(times, waiting)]
+    print(f'{title} | {len(ready)} ready | waiting ARC jobs {sum(map(len, waiting))} | '
+          f'{sum(left)} beyond waiting jobs | {sum(t.count(0) for t in times)} without measured times')
+    if times[1] or waiting[1]:
+        print(f'  Uncovered | {left[0]} at 64G | {left[1]} needing at least {worker_queue.large_gb()}G')
+    return sum(left)
 
 
 def _first(current, jobs, retries, waiting):
@@ -128,7 +132,7 @@ def report(root, check=None):
     checked = list(job_status._checked_claims(current.state))
     retries = set(job_status.timeout_retries(current.state, checked=checked))
     live = _preview(current, cfg, retries)
-    waiting = worker_queue.pending(root, jobs)
+    waiting = worker_queue.pending(root, jobs), worker_queue.pending(root, jobs, large=True)
     ready = list(queue.papers_candidates(live, cfg, jobs))
     print(f'Papers run {current.root}')
     _counts(live, checked, ready)

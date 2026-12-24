@@ -884,6 +884,14 @@ class PapersLedger(L_mod.Ledger):
             if not self.work_stage(self.row(dataset), mem_gb, stage_name, only_unit)[1]:
                 return None
             return super().claim(job, host, dataset, mem_gb)
+        # A general job with enough memory gets first choice of work the
+        # regular ARC jobs cannot run. Fall back to the normal order after it.
+        if mem_gb is not None and mem_gb >= P.OP.MEM_GB['big']:
+            large = sorted((r['priority'], name) for name, r in self.state['rows'].items()
+                           if r['mem'] == 'big')
+            for _, name in large:
+                if self.work_stage(self.row(name), mem_gb, stage_name, only_unit)[1]:
+                    return super().claim(job, host, name, mem_gb)
         paper3 = st['open'].get('paper3') and st.get('experiments_search')
         if not paper3 and not stage_name and not only_unit:
             return super().claim(job, host, dataset, mem_gb)
