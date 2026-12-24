@@ -7,7 +7,7 @@ from experiments.papers import training_views
 
 
 EXPERIMENTS = frozenset(('c06', 'c08', 'c09', 'c11', 'c16', 'c17', 'c18',
-                         'c19', 'c22', 'c23', 'c24', 'c33'))
+                         'c19', 'c22', 'c23', 'c24', 'c33', 's03'))
 
 
 def prepare(data):
@@ -61,7 +61,7 @@ def check_loaded(result, key, data, n):
     inputs = prepare(data)
     folds = nested_cv_outer_folds(inputs, data['labels'], data['groups'], n, 42, data['task_type'])
     expected = {}
-    for record in result['per_fold']:
+    for record in result['folds' if key == 's03' else 'per_fold']:
         k = record['fold']
         if k not in expected:
             expected[k] = details(fit(inputs, folds[k][0]))
@@ -104,6 +104,8 @@ def _validate(data, task, key, count, directory):
     measurements = task in MOLECULE_MEAN_SEARCH_DATASETS
     if not measurements:
         settings = ledger.read_settings(root)
+    if key == 's03':
+        data = dict(data, per_fold=[dict(f, n_val=f['n_held_out_rows']) for f in data['folds']])
     for row in data['per_fold']:
         k = row['fold']
         view_results._fold_widths(row, dict.fromkeys(names), f'{task} {key} fold {k}')

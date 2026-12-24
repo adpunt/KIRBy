@@ -4,6 +4,7 @@ from itertools import product
 import json
 import math
 from pathlib import Path
+import re
 
 from experiments.cliffs import search_identity
 
@@ -547,7 +548,8 @@ def similarity_inputs(directory, task, settings, reduced_id):
             raise ValueError(f'{path} is incomplete or used a different search')
         validate_result(path, task, key, data, settings)
         fp = data.get('input_fingerprint') or {}
-        training = (fp.get('labels_hash'), fp.get('groups_hash'), fp.get('n_splits'))
+        details = _similarity_details(key, data)
+        training = (fp.get('labels_hash'), fp.get('groups_hash'), fp.get('n_splits'), details)
         if (training[0] is None or training[2] != settings['n_outer_folds']
                 or original is not None and original != training):
             raise ValueError(f'{path} has missing or inconsistent training data')
@@ -557,6 +559,8 @@ def similarity_inputs(directory, task, settings, reduced_id):
         raise ValueError(f'{task} similarity scores changed during the summary')
     from experiments.papers import selected_features
     extra = selected_features.expected(settings, task, 'paper3', 's09')
+    if any(details):
+        extra['similarity_training_views'] = details
     return inputs, dict(reduced_search_id=reduced_id, similarity_files=files, **extra,
                         s05_settings=inputs['s05_knn_prediction']['paper3_settings'],
                         **additional_search.importance_identity(task))
@@ -590,7 +594,68 @@ def check_s01(task, result, *, data=None, splits=None):
                      f'Different training features for {why}')
 
 
-def _similarity(name, key, data, folds):
+def _similarity_records(key, data):
+    scores = data['results'] if key == 's10' else data
+    if key in ('s05', 's10'):
+        return sorted(scores['per_fold'].values(), key=lambda record: record['fold'])
+    return scores['folds']
+
+
+def _similarity_details(key, data):
+    return [{field: record[field] for field in
+             ('training_views', 'training_view_widths', 'training_inputs') if field in record}
+            for record in _similarity_records(key, data)]
+
+
+def check_similarity_training(task, key, result, *, settings=None, data=None, splits=None):
+    """Match each fold to its training features on resume, during audit and before S09."""
+    from experiments.orchestrate.plan import MOLECULE_MEAN_SEARCH_DATASETS
+    from experiments.papers import augmentation, plan, training_views
+
+    if task not in plan.PAPER3_DATASETS:
+        return
+    names = set(augmentation.views_for(task)['general'])
+    fitted = names & training_views.RULES.keys()
+    if not fitted:
+        return
+    try:
+        records = _similarity_records(key, result)
+        if data is not None:
+            from experiments.similarity.similarity_helpers import fold_training_inputs
+            prepared = dict(data, reps=training_views.prepare(data, data['reps']))
+            _require(len(records) == len(splits), f'Incomplete {key} folds for {task}')
+        for k, record in enumerate(records):
+            why = f'{task} {key} fold {k}'
+            _require(record['fold'] == k, f'Different fold for {why}')
+            training_views.check(record, names, why)
+            widths = record['training_view_widths']
+            inputs = record['training_inputs']
+            sources = inputs['sources']
+            hashes = [inputs['train_sha256'], inputs['heldout_sha256'], *sources.values()]
+            _require(set(widths) == set(sources) == fitted
+                     and all(type(w) is int and w > 0 for w in widths.values())
+                     and all(re.fullmatch('[a-f0-9]{64}', value) for value in hashes),
+                     f'Invalid training inputs for {why}')
+            if data is not None:
+                _, expected = fold_training_inputs(prepared, *splits[k])
+                _require(expected and all(record.get(field) == value for field, value in expected.items()),
+                         f'Different training features for {why}')
+            # hERG IC50 has a separate search over individual measurements.
+            # Its main search uses one mean label per molecule.
+            if (settings and 'searches' in settings and settings.get('experiments_search') == 'pruned'
+                    and task not in MOLECULE_MEAN_SEARCH_DATASETS):
+                from experiments.papers import search_inputs
+                saved, _ = search_inputs._saved(settings, task, 'pruned', k)
+                _require(saved and saved.get('training_views') == record['training_views']
+                         and all(saved['widths'][v] == widths[v] and saved['views_sha256'][v] == sources[v]
+                                 for v in fitted)
+                         and all(saved[field] == inputs[field] for field in ('train_sha256', 'heldout_sha256')),
+                         f'Different training inputs from the pruned search for {why}')
+    except (KeyError, TypeError, AttributeError, IndexError) as exc:
+        raise ValueError(f'Incomplete training inputs for {task} {key}') from exc
+
+
+def _similarity(name, key, data, folds, settings):
     if key == 's09':
         # s09 also reports held-out scores that have no entry in the table.
         _require(data['per_dataset'].get(name) and not data.get('error')
@@ -598,10 +663,7 @@ def _similarity(name, key, data, folds):
                  f'Missing similarity summary for {name}')
         return
     scores = data['results'] if key == 's10' else data
-    if key in ('s05', 's10'):
-        records = list(scores['per_fold'].values())
-    else:
-        records = scores['folds']
+    records = _similarity_records(key, data)
     _require(sorted(r['fold'] for r in records) == folds, f'Incomplete folds for {key}')
     _require(not scores.get('fold_errors') and not any(
         r.get('error') or r.get('failed') or r.get('selection_error') for r in records),
@@ -611,6 +673,11 @@ def _similarity(name, key, data, folds):
     _require(all(r.get(measurements[key]) for r in records), f'No measurements for {key}')
     if key == 's01':
         check_s01(name, scores)
+    else:
+        check_similarity_training(name, key, data, settings=settings)
+    if key in ('s08', 's10'):
+        from experiments.papers import similarity_scores
+        similarity_scores.check_result(name, key, data, folds)
 
 
 def validate_result(path, name, key, data, settings, *, reduced_search_ids=None):
@@ -663,9 +730,16 @@ def validate_result(path, name, key, data, settings, *, reduced_search_ids=None)
                          and data.get('similarity_files') == _similarity_files(path.parent.parent, name),
                          f'{name} s09 no longer matches its saved scores')
                 similarity_settings.verify(settings, name, 's05', data.get('s05_settings'))
+                from experiments.papers import augmentation, training_views
+                if (name in plan.PAPER3_DATASETS and
+                        training_views.RULES.keys() & set(augmentation.views_for(name)['general'])):
+                    _, evidence = similarity_inputs(path.parent.parent, name, settings,
+                                                    reduced_search_ids[name])
+                    _require(data.get('similarity_training_views') == evidence['similarity_training_views'],
+                             f'{name} s09 used different training features')
             if key in ('s05', 's10'):
                 similarity_settings.verify(settings, name, key, data.get('paper3_settings'))
-            _similarity(name, key, data, folds)
+            _similarity(name, key, data, folds, settings)
         else:
             raise ValueError(f'Unknown Paper 3 experiment {key}')
     except (KeyError, TypeError, AttributeError, OSError) as exc:

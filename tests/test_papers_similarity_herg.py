@@ -14,6 +14,7 @@ from experiments.similarity import s03_feature_concentration as s03
 from experiments.similarity import s05_knn_prediction as s05
 from experiments.similarity import s08_optimal_dimension as s08
 from experiments.similarity import s10_importance_downstream as s10
+import _papers_similarity_fixture as example
 
 
 TASK = 'herg_ic50'
@@ -35,7 +36,7 @@ def synthetic(monkeypatch, tmp_path):
     monkeypatch.setenv(additional_search.REDUCED, json.dumps(
         dict(datasets=[TASK], records={TASK: 'a' * 64})))
     labels = np.linspace(-3., 3., N)
-    data = dict(labels=labels, groups=np.arange(N), reps={'view': labels[:, None]},
+    data = dict(labels=labels, groups=np.arange(N), reps={'view': labels[:, None], 'other': -labels[:, None]},
                 dataset_name=TASK, task_type='regression')
     state = SimpleNamespace(args=(data, dict(n_splits=5), tmp_path, TASK),
                             sizes=[], builds=[], svr=[], qrasar=[], missing=None)
@@ -50,7 +51,8 @@ def synthetic(monkeypatch, tmp_path):
         return {'models': {m: {'base': ['view'], 'hybrids': [{'label': m}]} for m in MODELS}}
 
     def build(data, entry, *, train_idx, val_idx, model_factory, **kw):
-        state.builds.append((entry['label'], len(train_idx), callable(model_factory)))
+        if entry['label'] in MODELS:
+            state.builds.append((entry['label'], len(train_idx), callable(model_factory)))
         return labels[train_idx, None], labels[val_idx, None], {}
 
     for module in UNITS:
@@ -68,14 +70,9 @@ def synthetic(monkeypatch, tmp_path):
         monkeypatch.setattr(module, 'flatten_fold_weights', lambda *a: np.ones(1))
 
     def dimensions(data, dataset, **kw):
-        predictions = {}
         for m in kw['models']:
             state.builds.append((m, len(kw['train_idx']), callable(kw['factories'][m])))
-            predictions[m] = {str(b): {'hybrids': [dict(rank=1, held_out_score=.5)]}
-                              for b in kw['gen_budgets']}
-        distance = {str(b): {'neighbour': {'synthetic': True}} for b in kw['dist_budgets']}
-        return dict(fold=kw['fold_i'], n_train=len(kw['train_idx']),
-                    prediction=predictions, distance_family=distance)
+        return example.dimensions(**kw)
 
     def optima(result, folds, **kw):
         result['optimal'] = dict(prediction={m: {'budget': None} for m in kw['models']},
@@ -90,9 +87,12 @@ def synthetic(monkeypatch, tmp_path):
 
     def qrasar(*a, factories, **kw):
         state.qrasar.append(set(factories))
-        return {}
+        return example.qrasar(*a, factories=factories, **kw)
 
-    monkeypatch.setattr(s10, '_task_knn', lambda *a, **kw: {})
+    monkeypatch.setattr(s10, 'fold_similarity_selection',
+                        lambda *a, **kw: example.selection(MODELS, ('view', 'other')))
+    monkeypatch.setattr(s10, 'compute_feature_importance', lambda reps, *a, **kw: {k: np.ones(1) for k in reps})
+    monkeypatch.setattr(s10, '_task_knn', example.knn)
     monkeypatch.setattr(s10, '_task_gp', lambda *a, **kw: pytest.fail('GP exceeds 5,000 training rows'))
     monkeypatch.setattr(s10, '_task_svr', svr)
     monkeypatch.setattr(s10, '_task_qrasar', qrasar)
@@ -162,6 +162,61 @@ def test_s08_retries_fold_with_missing_prediction(synthetic, tmp_path):
     s08.run(*synthetic.args)
     assert len(synthetic.builds) == 2
     assert set(synthetic.builds) == {(m, 9606, True) for m in MODELS}
+
+
+@pytest.mark.parametrize('module', (s08, s10))
+def test_missing_fits_block_saving_and_require_only_the_affected_work_again(
+        module, synthetic, tmp_path, monkeypatch):
+    from experiments.papers import similarity_scores
+
+    monkeypatch.setenv('KIRBY_PAPER3_SMOKE', '1')
+    monkeypatch.setattr(_shared, 'FULL_BUDGETS', [10, 25])
+    monkeypatch.setattr(_shared, 'DISTANCE_BUDGETS', [10])
+    exp = module.__name__.split('.')[-1]
+    key = exp.split('_')[0]
+    path = Path(_checkpoint.experiment_sidecar(tmp_path, exp, TASK))
+    unit = {'fold': 0}
+    if module is s10:
+        unit['arm'] = 'general_svm_1'
+
+    def damage(record):
+        if module is s08:
+            record['neighbour_base'][0]['neighbour']['knn_rows'].pop()
+        else:
+            record['widths']['10']['tasks']['qrasar']['rows'][0]['scores'].pop('svm')
+
+    with monkeypatch.context() as broken:
+        if module is s08:
+            run_fold = s08._run_fold
+
+            def failed(*args, **kwargs):
+                rec = run_fold(*args, **kwargs)
+                damage(rec)
+                return rec
+
+            broken.setattr(s08, '_run_fold', failed)
+        else:
+            broken.setattr(s10, '_task_svr', lambda *a, **kw: dict(
+                unweighted=.5, importance_weighted=None, importance_weighted_error='failed to fit'))
+        with pytest.raises(ValueError, match='kNN setting|failed to fit'):
+            module.run(*synthetic.args)
+    header = json.loads(path.read_text().splitlines()[0])['identity']
+    assert not _checkpoint.Checkpoint(path, header).done(**unit)
+    result = module.run(*synthetic.args)
+    similarity_scores.check_result(TASK, key, result, [0])
+    checkpoint = _checkpoint.Checkpoint(path, header)
+    saved = checkpoint.get(**unit)
+    damage(saved)
+    checkpoint.put(saved, **unit)
+    complete = (result['folds'][0] if module is s08
+                else next(iter(result['results']['per_fold'].values()))['arms'][unit['arm']])
+    damage(complete)
+    with pytest.raises(ValueError):
+        similarity_scores.check_result(TASK, key, result, [0])
+    synthetic.builds.clear()
+    repaired = module.run(*synthetic.args)
+    similarity_scores.check_result(TASK, key, repaired, [0])
+    assert {m for m, _, _ in synthetic.builds} == (MODELS if module is s08 else {'svm'})
 
 
 @pytest.mark.parametrize('module', UNITS)

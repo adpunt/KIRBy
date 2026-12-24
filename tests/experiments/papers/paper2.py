@@ -237,7 +237,7 @@ def command(py, root, ds, key, settings, env, *, verify_only=False):
     if key == 's03':
         folder = Path(root) / 'similarity'
         return ([py, '-u', str(HERE.parent / 'run_dataset.py'), 'similarity', ds,
-                 '--experiments', key, '--output', str(folder), '--force-rerun'], env, folder)
+                 '--experiments', key, '--output', str(folder)], env, folder)
     if key not in SCRIPTS:
         return None
     folder = result_file(root, ds, key).parent
@@ -537,6 +537,11 @@ def _check_c21(data, ds, settings, count, models):
 
 
 def _check_s03(data, models):
+    from experiments.papers import s03_features, view_results
+
+    original = view_results._views(data['dataset'])
+    if set(data.get('s03_inputs', {}).get('reps', {})) != set(original):
+        raise ValueError('Different original S03 views')
     if data.get('format') != 's03_held_out_2026_12_16':
         raise ValueError('Expected held-out s03')
     for fold in data['folds']:
@@ -545,17 +550,8 @@ def _check_s03(data, models):
             if not block.get('hybrids'):
                 raise ValueError(f'Missing s03 hybrid for {model}')
             for hybrid in block['hybrids']:
-                kept = {k: v for k, v in (hybrid.get('per_rep') or {}).items()
-                        if v.get('n_selected', 0) > 0}
-                if not kept or hybrid.get('error'):
-                    raise ValueError(f'Incomplete s03 hybrid for {model}')
-                for name, record in kept.items():
-                    full = (fold.get('rep_full') or {}).get(name) or {}
-                    _score(full.get('summed_component_mi_full'), 'held_out')
-                    for kind in ('selected', 'random', 'pca'):
-                        _score(record.get(f'summed_component_mi_{kind}'), 'held_out')
-                    for kind in ('random', 'pca'):
-                        _score(record, f'summed_component_mi_selected_minus_{kind}_held_out')
+                s03_features.validate(hybrid, fold['rep_full'], original)
+
 
 
 def _validate_vector(data, ds, key, settings, count):
@@ -589,7 +585,9 @@ def _validate_vector(data, ds, key, settings, count):
     elif key == 'c21':
         _check_c21(data, ds, settings, count, models)
     elif key == 's03':
+        from experiments.papers import s03_features
         _check_s03(data, models)
+        s03_features.check_sources(data, settings)
 
 
 def validate(data, ds, key, settings, *, complexity_dir=None):

@@ -79,6 +79,7 @@ from experiments._shared import (
 from experiments.decided_grid import decided_models, decided_search, is_decided
 from experiments.papers.model_limits import training_size
 from experiments.similarity.similarity_helpers import (
+    fold_training_inputs, saved_training_fold,
     experiment_folds, sim_outer_folds, fold_spread_note, knn_axes, scale_fold, knn_sweep,
     best_knn_setting, fold_similarity_selection, build_fold_entry,
     entry_record,
@@ -231,18 +232,21 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                      single_importance=imp_method, **size_stamp))
 
     for fold_i, (train_idx, val_idx) in enumerate(experiment_folds(folds)):
-        if _ck.done(fold=fold_i):
-            results['per_fold'][fold_i] = _ck.get(fold=fold_i)
+        current, details = fold_training_inputs(data, train_idx, val_idx)
+        saved = saved_training_fold(_ck, fold_i, details)
+        if saved is not None:
+            results['per_fold'][fold_i] = saved
             print(f"\n  Fold {fold_i}: read back from the partial file")
             continue
         print(f"\n  Fold {fold_i} ({len(train_idx)} training rows, "
               f"{len(val_idx)} held-out rows)")
         rec, threw = _run_fold(
-            data, dataset_name, fold_i, n_folds, train_idx, val_idx,
+            current, dataset_name, fold_i, n_folds, train_idx, val_idx,
             models=models, axes=axes, factories=factories,
             imp_method=imp_method, metric_name=metric_name,
             metric_fn=metric_fn, lower_is_better=lower_is_better,
             is_clf=is_clf, selection=selection)
+        rec.update(details)
         results['per_fold'][fold_i] = rec
         if not threw:
             _ck.put(rec, fold=fold_i)

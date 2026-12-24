@@ -136,6 +136,39 @@ def experiment_folds(folds):
     return folds
 
 
+TRAINING_EXPERIMENTS = frozenset(('s01', 's02', 's05', 's08', 's10'))
+
+
+def fold_training_inputs(data, train, held):
+    """Use the same training features to select, rebuild and score each hybrid."""
+    if not (os.getenv('KIRBY_PAPERS_RUN') and os.getenv('KIRBY_PAPER3') == '1'):
+        return data, {}
+    from experiments.papers import training_views
+    from experiments.papers.search_inputs import digest
+
+    if not training_views.RULES.keys() & data['reps'].keys():
+        return data, {}
+    prepared = training_views.prepare(data, data['reps'])
+    current = training_views.for_fold(prepared, train)
+    details = training_views.fold_details(current)
+    details['training_inputs'] = dict(
+        train_sha256=digest(train), heldout_sha256=digest(held),
+        sources={k: current[k].inputs.source for k in details['training_views']})
+    return dict(data, reps=current), details
+
+
+def saved_training_fold(checkpoint, fold, details):
+    """Ignore a saved score made with different samples, features or values."""
+    if not checkpoint.done(fold=fold):
+        return None
+    saved = checkpoint.get(fold=fold)
+    if details and (not isinstance(saved, dict) or saved.get('fold') != fold
+                    or any(saved.get(k) != v for k, v in details.items())
+                    or saved.get('error') or saved.get('failed') or saved.get('selection_error')):
+        return None
+    return saved
+
+
 def sim_outer_folds(data, config, seed=SIM_FOLD_SEED):
     """The outer (train_idx, test_idx) splits every similarity experiment uses.
 
@@ -274,6 +307,7 @@ def knn_sweep(X_train, y_train, X_val, y_val, *, axes, metric_name, metric_fn,
     are scaled with scale_fold first unless scale=False (pass False for a
     matrix that is already scaled, or for raw 0/1 bits on purpose).
     """
+    from experiments.papers import similarity_scores
     if scale:
         X_train, X_val = scale_fold(X_train, X_val)
     rows = []
@@ -290,10 +324,11 @@ def knn_sweep(X_train, y_train, X_val, y_val, *, axes, metric_name, metric_fn,
             for scheme in axes['schemes']:
                 pred, proba, classes = knn_from_lists(
                     y_train, idx, dist, k=k, scheme=scheme, is_clf=is_clf)
-                rows.append({'distance': metric, 'k': int(k), 'scheme': scheme,
-                             'score': score_prediction(y_val, pred, proba,
-                                                       classes, metric_name,
-                                                       metric_fn)})
+                row = {'distance': metric, 'k': int(k), 'scheme': scheme}
+                score = score_prediction(y_val, pred, proba, classes, metric_name, metric_fn)
+                row['score'] = similarity_scores.measured(
+                    row, 'score', score, y_val, proba if metric_name == 'auc' else pred, metric_name)
+                rows.append(row)
     return rows
 
 
@@ -1867,7 +1902,7 @@ def run_all(dataset_name: str, output_dir: str,
     print(f"  Loaded in {time.time() - t0:.1f}s")
 
     if (os.getenv('KIRBY_PAPERS_RUN') and os.getenv('KIRBY_PAPER3') == '1'
-            and experiments in (['s01'], ('s01',))):
+            and set(experiments) <= TRAINING_EXPERIMENTS):
         from experiments.papers import training_views
         data = dict(data, reps=training_views.prepare(data, data['reps']))
 
@@ -2007,10 +2042,22 @@ def run_all(dataset_name: str, output_dir: str,
                 if _prev.get('reduced_search_id') != reduction.get('reduced_search_id'):
                     _prev_empty = True
                     _why = 'Reduced search settings changed'
-                if exp_id == 's01' and paper3_settings is not None and os.getenv('KIRBY_PAPERS_RUN'):
-                    from experiments.papers.paper3_results import check_s01
+                if (exp_id in TRAINING_EXPERIMENTS and paper3_settings is not None
+                        and os.getenv('KIRBY_PAPERS_RUN') and not _prev_empty):
+                    from experiments.papers import paper3_results
                     splits = experiment_folds(sim_outer_folds(data, config))
-                    check_s01(dataset_name, _prev, data=data, splits=splits)
+                    if exp_id == 's01':
+                        paper3_results.check_s01(dataset_name, _prev, data=data, splits=splits)
+                    else:
+                        paper3_results.check_similarity_training(
+                            dataset_name, exp_id, _prev, data=data, splits=splits)
+                    if exp_id in ('s08', 's10'):
+                        from experiments.papers import similarity_scores
+                        similarity_scores.check_result(dataset_name, exp_id, _prev, range(len(splits)))
+                if (exp_id == 's03' and os.getenv('KIRBY_PAPER2_TASK')
+                        and os.getenv('KIRBY_PAPERS_RUN') and not _prev_empty):
+                    from experiments.papers import s03_features
+                    s03_features.check_loaded(_prev, dataset_name, data, config, os.environ['KIRBY_PAPERS_RUN'])
                 if os.getenv('KIRBY_PAPERS_RUN') and dataset_name == 'herg_ic50':
                     from experiments.papers.model_limits import validate_model_sizes
                     first_only = exp_id != 's03' and os.getenv('KIRBY_PAPER3_SMOKE') == '1'

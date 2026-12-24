@@ -343,7 +343,10 @@ def run(data, config, output_dir, dataset_name, **kwargs):
 
     task_type = data['task_type']
     is_clf = task_type == 'classification'
-    reps = data['reps']
+    from experiments.papers import paper2_views, s03_features, training_views
+    checking = PAPER2 and bool(os.getenv('KIRBY_PAPER2_TASK'))
+    inputs = paper2_views.prepare(data) if PAPER2 else data['reps']
+    reps = inputs
     labels = np.asarray(data['labels'])
     metric_name, metric_fn, lower_is_better = get_domain_metric(data)
 
@@ -410,12 +413,16 @@ def run(data, config, output_dir, dataset_name, **kwargs):
 
     from experiments._checkpoint import (
         Checkpoint, experiment_sidecar, run_identity)
+    extra = {}
+    if checking:
+        results['s03_inputs'] = s03_features.inputs(dict(data, reps=inputs))
+        extra['s03_inputs'] = results['s03_inputs']
     _ck = Checkpoint(
         experiment_sidecar(output_dir, 's03_feature_concentration', dataset_name),
         run_identity('s03_feature_concentration', dataset_name, data, config,
                      format=S03_FORMAT, models=models,
                      gini_methods=gini_methods, rep_names=rep_names,
-                     n_outer_folds=n_folds, mi_max_rows=MI_MAX_ROWS, **size_stamp))
+                     n_outer_folds=n_folds, mi_max_rows=MI_MAX_ROWS, **size_stamp, **extra))
 
     for fold_i, (tr, va) in enumerate(folds):
         tr, va = np.asarray(tr), np.asarray(va)
@@ -425,6 +432,13 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                     'n_held_out_rows': int(len(va)),
                     'selection_scope': 'fold_train_rows',
                     'models': {}, 'unavailable': {}}
+        reps = paper2_views.fit(inputs, tr) if PAPER2 else inputs
+        current = dict(data, reps=reps)
+        if PAPER2:
+            fold_out.update(paper2_views.details(reps))
+        if checking:
+            from experiments.papers.search_inputs import digest
+            fold_out.update(train_sha256=digest(tr), heldout_sha256=digest(va))
         if is_clf:
             if not PAPER2:
                 fold_out['label_entropy_nats_train'] = _label_entropy_nats(labels[tr])
@@ -434,12 +448,31 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         # representations and the 2 best hybrids, from the search on this
         # fold's training rows.
         sel = fold_similarity_selection(
-            data, dataset_name, train_idx=tr, fold_i=fold_i,
+            current, dataset_name, train_idx=tr, fold_i=fold_i,
             n_outer_folds=n_folds, neighbour_spaces=False)
         fold_out['unavailable'].update(sel.get('unavailable') or {})
 
-        # Whole-representation numbers, once per fold.
-        if _ck.done(fold=fold_i, unit='rep_full'):
+        # An added view needs a comparison only when a hybrid kept some of its features.
+        def full_stat(name, values):
+            key = dict(fold=fold_i, unit='rep_full', name=name,
+                       split=training_views._hash([tr.tolist(), va.tolist(),
+                                                   fold_out.get('training_views')]))
+            if _ck.done(**key):
+                saved = _ck.get(**key)
+                try:
+                    s03_features.score(saved['summed_component_mi_full'])
+                    if saved['n_features'] == values.shape[1]:
+                        return saved
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    pass
+            result = _rep_full_stats(np.asarray(values), tr, va, labels, is_clf=is_clf)
+            s03_features.score(result['summed_component_mi_full'])
+            _ck.put(result, **key)
+            return result
+
+        if checking:
+            full_stats = {r: full_stat(r, reps[r]) for r in rep_names}
+        elif _ck.done(fold=fold_i, unit='rep_full'):
             full_stats = _ck.get(fold=fold_i, unit='rep_full')
         else:
             full_stats = {r: _rep_full_stats(np.asarray(reps[r]), tr, va,
@@ -476,15 +509,30 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                            metric=metric_name,
                            lower_is_better=bool(lower_is_better),
                            selection_scope='fold_train_rows')
+                if checking:
+                    ckey['selection'] = training_views._hash([
+                        rec, entry.get('feature_signature'), fold_out.get('training_views'),
+                        tr.tolist(), va.tolist()])
                 if _ck.done(**ckey):
                     saved = _ck.get(**ckey)
-                    rec.update(saved)
-                    m_out['hybrids'].append(rec)
-                    continue
+                    try:
+                        prior = {**rec, **saved}
+                        if checking:
+                            from experiments.papers.selected_features import PREFIX
+                            for name in prior['features_by_rep']:
+                                if name.startswith(PREFIX) and name not in full_stats:
+                                    full_stats[name] = full_stat(
+                                        name, data['augmentations'][name[len(PREFIX):]])
+                            s03_features.validate(prior, full_stats, rep_names)
+                    except (ValueError, KeyError, TypeError, AttributeError):
+                        print(f'  Repeating an incomplete S03 comparison for {m}')
+                    else:
+                        m_out['hybrids'].append(prior)
+                        continue
                 print(f"\n  -- fold {fold_i} {m} {c['slots']}: {label} --")
                 try:
                     _Xtr, _Xva, fi = build_fold_entry(
-                        data, entry, train_idx=tr, val_idx=va,
+                        current, entry, train_idx=tr, val_idx=va,
                         model_factory=factories.get(m), metric_fn=metric_fn,
                         lower_is_better=lower_is_better)
                 except Exception as e:
@@ -493,12 +541,23 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                     m_out['hybrids'].append(rec)
                     continue
                 rec['n_features_built'] = int(_Xtr.shape[1])
+                measured, names = reps, rep_names
+                if checking:
+                    measured, fi = s03_features.measured(
+                        {r: reps[r] for r in rep_names}, data.get('augmentations'), fi, rec)
+                    names = list(measured)
+                    for name in names:
+                        if name not in full_stats:
+                            full_stats[name] = full_stat(name, measured[name])
                 rec['per_rep'] = _analyse_hybrid(
-                    reps, rep_names, labels, tr, va, fi, full_stats,
+                    measured, names, labels, tr, va, fi, full_stats,
                     is_clf=is_clf,
                     unit_seed=_seed_for(dataset_name, fold_i, m, aug, label))
-                _ck.put({'n_features_built': rec['n_features_built'],
-                         'per_rep': rec['per_rep']}, **ckey)
+                if checking:
+                    s03_features.validate(rec, full_stats, rep_names)
+                _ck.put({key: rec[key] for key in ('n_features_built', 'per_rep',
+                                                    'features_by_rep', 'augmentation_widths')
+                         if key in rec}, **ckey)
                 m_out['hybrids'].append(rec)
             fold_out['models'][m] = m_out
 
@@ -529,6 +588,9 @@ def run(data, config, output_dir, dataset_name, **kwargs):
 
         results['folds'].append(fold_out)
 
+    if checking:
+        rep_names = list(dict.fromkeys(name for fold in results['folds'] for name in fold['rep_full']))
+        results['representations_measured'] = rep_names
     results['summary'] = _summarise(results, models, rep_names)
     return results
 

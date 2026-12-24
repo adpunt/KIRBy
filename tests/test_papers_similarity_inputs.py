@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from experiments.papers import additional_search as additional
 from experiments.papers import paper3_results as check
+import _papers_similarity_fixture as example
 
 
 TASK = 'logd'
@@ -29,8 +30,15 @@ def results(tmp_path):
             result['paper3_settings'] = dict(KIRBY_S05_SELECTION='training', KIRBY_PAPER3_SMOKE='1')
             result['per_fold'] = {'0': dict(fold=0, arms={'example': {}})}
         else:
-            result.update(folds=[dict(fold=0, prediction={'example': {}})],
-                          reduced_search_id=IDENTITY)
+            from experiments._shared import FULL_BUDGETS, DISTANCE_BUDGETS
+            from experiments.papers import plan
+            from experiments.similarity.similarity_helpers import knn_axes
+            budgets = sorted(set(FULL_BUDGETS) | set(DISTANCE_BUDGETS))
+            models, axes = plan._registered_models(TASK), knn_axes(TASK, 40)
+            fold = example.dimensions(fold_i=0, train_idx=range(32), val_idx=range(32, 40),
+                                      models=models, gen_budgets=budgets, axes=axes)
+            result.update(folds=[fold], reduced_search_id=IDENTITY, models=models,
+                          knn_axes=axes, general_budgets=budgets, distance_budgets=budgets)
         (directory / f'{TASK}.json').write_text(json.dumps(result))
     return tmp_path
 

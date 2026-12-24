@@ -1,11 +1,11 @@
 # Papers 2 and 3 · what still needs doing
 
-**24 December · last ARC report at 17:14 UK time.** The ledger is running searches. Neither paper is collecting its experiment results yet. The first priority is to add the two approved searches while keeping the work already done. The next priority is to start each experiment as soon as its own inputs are ready.
+**24 December · ARC audit received at 18:12 UK time.** The ledger is running searches. Neither paper is collecting its experiment results yet. The first priority is to add the two approved searches while keeping the work already done. The next priority is to start each experiment as soon as its own inputs are ready.
 
 | Work in the December run | Finished | What still needs to happen |
 |---|---:|---|
 | Build and check the views | 31 of 39 | Finish four FLAb builds and the private rebuilds for three QM9 properties and hERG blocking. |
-| Main searches | 0 of 195 original folds | 10 confirmed running. Add 155 capped and 155 uncapped searches on the same folds. |
+| Main searches | 0 of 195 original folds | 11 confirmed running. Add 155 capped and 155 uncapped searches on the same folds. |
 | Full comparisons | 0 of 400 | Check the full search at the selected budget for each model and fold. |
 | Reduced comparisons | Absent from this run | Add 400 after checking compatibility with existing jobs. |
 | Paper 2 | 0 of 877 | Open the experiments with checked inputs and settings. Six further comparisons from the outline are listed below. |
@@ -13,7 +13,7 @@
 | Pretraining | 36 of 55 search comparisons recorded, 0 of 220 training calculations | Verify the two newest comparisons, the molecule lists and the training checks. |
 | New datasets and sequence comparisons | No initial model sweeps registered in this run | Add the new work after the input and model checks. Keep the current 39 vector tasks. |
 
-The two papers share 30 prediction tasks. Count their searches once. One ARC job can finish several calculations. The last report found **150 waiting jobs for 146 ready calculations**, before adding augmentation. Seven jobs recorded as running had no matching live job. Those seven need checking. The [ARC queue preview](tests/slurm_scripts/runbook/PAPERS.md#top-up-general-arc-jobs) now subtracts existing waiting jobs. Check it again after adding the two searches. A full waiting list today does not cover experiments that are still closed.
+The two papers share 30 prediction tasks. Count their searches once. One ARC job can finish several calculations. The last report found **150 waiting jobs for 146 ready calculations**, before adding augmentation. Slurm confirmed all seven missing jobs timed out on attempt one of four. None has exhausted its attempts. The latest audit confirmed 22 active calculations. A new queue count is needed. The [ARC queue preview](tests/slurm_scripts/runbook/PAPERS.md#top-up-general-arc-jobs) now subtracts existing waiting jobs. Check it again after adding the two searches. A full waiting list today does not cover experiments that are still closed.
 
 ## One ARC report
 
@@ -21,7 +21,7 @@ On the login node use the [read-only report](tests/slurm_scripts/runbook/PAPERS.
 
 ## What to do first
 
-- [ ] **ARC progress chat** · Check the seven missing jobs against Slurm and the saved results. Job 14323472 timed out during the Factor Xa pretraining comparison on fold 1. Identify what can resume. Check FLAb, hERG IC50 and the two private rebuilds. Report the new queue count here.
+- [ ] **ARC progress chat** · Check how much work each of the seven timed-out jobs saved. They are listed under ARC progress. Check FLAb, hERG IC50 and the two private rebuilds. Report the new queue count here.
 - [ ] **Main ledger chat** · Run the [two previews](tests/slurm_scripts/runbook/PAPERS.md#augmentation-in-the-main-pruned-search) on the separate hERG Ki check and on the December run. Check the new searches and score reading on ARC. Add both to the December run, then confirm 505 searches across 195 outer folds. Preserve the original scores and attempts.
 - [ ] **Main ledger chat** · Check which searches each experiment reads and which it runs itself. Keep the full and reduced comparisons in the plan. Show exactly which results need to exist before each experiment can start.
 - [ ] **Main ledger chat** · Check that the existing jobs can still take work after each change. Preview the extra calculations. Compare each job's remaining time and memory with the work available. Use ARC for CPU work and HTC for GPU work. Submit general jobs to the ledger for any uncovered work.
@@ -83,9 +83,20 @@ The December run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`. Th
 
 ### ARC progress
 
+24 December, 18:12 · Slurm confirmed 11 main searches, 10 pretraining search comparisons and one build running. All seven missing jobs hit their time limit. The next check is the saved work for each. Keep finished files and attempt counts.
+
+| What timed out | Job numbers | Evidence so far |
+|---|---|---|
+| Main search, Factor Xa fold 2 | 14323481 | Saved counts needed |
+| Pretraining comparisons, hERG IC50 fold 0 and LogD fold 2 | 14323480 and 14323479 | Saved counts needed |
+| Pretraining comparison, Factor Xa fold 1 | 14323472 | Log reached 78 of 180 LightGBM configurations. Files exist for the pruned search, both DNN comparisons and the full LightGBM search. Saved score counts still need checking. |
+| FLAb binding for Koenig, expression and binding for Adams | 14323474, 14323483 and 14323484 | Check finished views and saved ProstT5 predictions before estimating the remaining time. |
+
 24 December, 17:14 · Revision `b0ea8b23` could read the December queue. Slurm confirmed 10 main searches, 11 pretraining comparisons and one FLAb build. The earlier verification read 34 completed search comparisons and checked all 31 completed builds.
 
 ### Paper 2
+
+S03 compares the label information in the features a hybrid took from each view with random features and principal components of the same size. The calculation now includes features added by augmentation. A small check passed for both methods and rejected a missing added view.
 
 Local checks now cover training the features separately on each split in 12 more experiments. This affects the graph kernel for molecules, the ESM-2 entropy features for antibodies and the one-hot reaction features. Verify one task of each kind against the first completed searches on ARC. For hERG IC50, check the experiments that use individual measurements separately from the main search, which uses molecule means.
 
@@ -101,6 +112,8 @@ The December plan lacks these six comparisons from the outline. The two marked t
 | Tentative · trastuzumab–HER2 | Confirm the zero-shot comparison. The existing script also runs other comparisons. |
 
 ### Paper 3 similarity and noise
+
+Local examples for S02, S05, S08 and S10 now fit the features on the training samples and use the same features for prediction. S08 and S10 reject missing fits before completion or reuse. An undefined Spearman correlation due to constant predictions is recorded separately. Check the saved scores on ARC. Review S02 and S05 for failures inside a comparison and check training features in the noise experiments.
 
 ### Activity cliffs
 

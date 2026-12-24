@@ -98,8 +98,10 @@ from experiments._shared import (
 )
 from experiments.decided_grid import decided_search, decided_models, is_decided, s08_budgets
 from experiments.papers.additional_search import record_id, reduced
+from experiments.papers import similarity_scores
 from experiments.papers.model_limits import s08_fold_complete, training_size
 from experiments.similarity.similarity_helpers import (
+    fold_training_inputs, saved_training_fold,
     experiment_folds, sim_outer_folds, fold_spread_note, knn_axes, scale_fold, knn_lists,
     knn_from_lists, score_prediction, fold_similarity_selection,
     build_fold_entry, entry_record, sac_pair_sample, SIM_FOLD_SEED,
@@ -286,20 +288,23 @@ def _neighbour_block(A, B, y_tr, y_va, *, axes, pairs, D_full, median_delta,
                 for scheme in axes['schemes']:
                     pred, proba, classes = knn_from_lists(
                         y_tr, idx, dist, k=k, scheme=scheme, is_clf=is_clf)
-                    out['knn_rows'].append({
-                        'distance': metric, 'k': int(k), 'scheme': scheme,
-                        'score': score_prediction(y_va, pred, proba, classes,
-                                                  metric_name, metric_fn)})
+                    fit = {'distance': metric, 'k': int(k), 'scheme': scheme}
+                    score = score_prediction(y_va, pred, proba, classes, metric_name, metric_fn)
+                    fit['score'] = similarity_scores.measured(
+                        fit, 'score', score, y_va, proba if metric_name == 'auc' else pred, metric_name)
+                    out['knn_rows'].append(fit)
         except Exception as e:
             row['knn_error'] = f'{type(e).__name__}: {e}'
         out['by_distance'][metric] = row
     return out
 
 
-def _fit_score(factory, A, B, y_tr, y_va, metric_fn):
+def _fit_score(factory, A, B, y_tr, y_va, metric_fn, metric_name, row):
     m = factory()
     m.fit(A, y_tr)
-    return float(metric_fn(y_va, _predict_for_metric(m, B, metric_fn)))
+    pred = _predict_for_metric(m, B, metric_fn)
+    return similarity_scores.measured(row, 'held_out_score', float(metric_fn(y_va, pred)), y_va,
+                                      pred, metric_name)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -452,7 +457,7 @@ def _run_fold(data, dataset_name, *, fold_i, n_folds, train_idx, val_idx,
                                                budget=b)
                     cell['rank'] = rank
                     cell['held_out_score'] = _fit_score(
-                        factories[m], A, B, y_tr, y_va, metric_fn)
+                        factories[m], A, B, y_tr, y_va, metric_fn, metric_name, cell)
                 except Exception as e:
                     cell = {'rank': rank, 'hybrid': entry_record(entry),
                             'budget_asked': int(b),
@@ -475,10 +480,10 @@ def _run_fold(data, dataset_name, *, fold_i, n_folds, train_idx, val_idx,
             try:
                 X = np.asarray(reps[rep])
                 A, B = scale_fold(X[tr], X[va])
-                rows.append({'rank': rank, 'representation': rep,
-                             'width_built': int(A.shape[1]),
-                             'held_out_score': _fit_score(
-                                 factories[m], A, B, y_tr, y_va, metric_fn)})
+                row = {'rank': rank, 'representation': rep, 'width_built': int(A.shape[1])}
+                row['held_out_score'] = _fit_score(
+                    factories[m], A, B, y_tr, y_va, metric_fn, metric_name, row)
+                rows.append(row)
             except Exception as e:
                 rows.append({'rank': rank, 'representation': rep,
                              'failed': f'{type(e).__name__}: {e}'})
@@ -897,7 +902,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     # The dataset's two decided models; knn only through the distance search.
     models = [m for m in decided_models(dataset_name, 'general') if m != 'knn']
     factories = get_model_factories(models, task_type=task_type, n_samples=size)
-    if size_stamp:
+    papers = similarity_scores.papers()
+    if size_stamp or papers:
         for m in models:
             if not callable(factories.get(m)):
                 raise ValueError(f's08 requires {m} for {size} training measurements')
@@ -924,7 +930,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     # way the search scored it; no kNN number in the result comes from it.
     knn_factory = get_model_factories(['knn'], task_type=task_type,
                                       n_samples=size).get('knn')
-    if size_stamp and not callable(knn_factory):
+    if (size_stamp or papers) and not callable(knn_factory):
         raise ValueError(f's08 requires knn for {size} training measurements')
     axes = knn_axes(dataset_name, n_mol)
     full_reps = [r for r in (DATASET_REPS.get(dataset_name, {}).get('general')
@@ -959,11 +965,18 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     for fold_i, (tr, va) in enumerate(experiment_folds(folds)):
         print(f"\n  Fold {fold_i + 1}/{n_folds}: {len(tr)} training, "
               f"{len(va)} held-out")
-        rec = _ck.get(fold=fold_i) if _ck.done(fold=fold_i) else None
+        current, details = fold_training_inputs(data, tr, va)
+        rec = saved_training_fold(_ck, fold_i, details)
+        if papers and rec is not None:
+            try:
+                similarity_scores.s08_fold(dataset_name, rec, fold_i, models, gen_budgets, axes)
+            except ValueError as exc:
+                print(f'    Repeating fold {fold_i}. {exc}')
+                rec = None
         if rec is None or (size_stamp and not s08_fold_complete(
                 rec, models, gen_budgets, dist_budgets)):
             rec = convert_numpy(_run_fold(
-                data, dataset_name, fold_i=fold_i, n_folds=n_folds,
+                current, dataset_name, fold_i=fold_i, n_folds=n_folds,
                 train_idx=tr, val_idx=va, models=models, factories=factories,
                 knn_factory=knn_factory, gen_budgets=gen_budgets,
                 dist_budgets=dist_budgets, axes=axes, metric_name=metric_name,
@@ -979,6 +992,9 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             if size_stamp and not s08_fold_complete(rec, models, gen_budgets, dist_budgets):
                 raise ValueError(f's08 fold {fold_i} requires held-out scores for {models} '
                                  f'at budgets {gen_budgets} and kNN at {dist_budgets}')
+            rec.update(details)
+            if papers:
+                similarity_scores.s08_fold(dataset_name, rec, fold_i, models, gen_budgets, axes)
             _ck.put(rec, fold=fold_i)
         results['folds'].append(rec)
         for m in models:

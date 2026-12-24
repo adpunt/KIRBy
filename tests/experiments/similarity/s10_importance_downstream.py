@@ -113,8 +113,10 @@ from experiments._shared import (
     get_domain_metric, get_model_factories, flatten_fold_weights,
 )
 from experiments.decided_grid import decided_models, decided_search, is_decided
+from experiments.papers import similarity_scores
 from experiments.papers.model_limits import training_size
 from experiments.similarity.similarity_helpers import (
+    fold_training_inputs,
     experiment_folds, sim_outer_folds, fold_spread_note, knn_axes, scale_fold, knn_lists,
     knn_sweep, fold_similarity_selection, build_fold_entry, entry_record,
 )
@@ -539,14 +541,16 @@ def _make_svr():
     return SVRScaledTarget(kernel='rbf', C=1.0, gamma='scale')
 
 
-def _task_svr(A, B, w, y_tr, y_va, *, metric_fn):
+def _task_svr(A, B, w, y_tr, y_va, *, metric_fn, metric_name=None):
     out = {}
     for cond, (Xt, Xv) in (('unweighted', (A, B)),
                            ('importance_weighted', (A * w, B * w))):
         try:
             m = _make_svr()
             m.fit(Xt, y_tr)
-            out[cond] = float(metric_fn(y_va, m.predict(Xv)))
+            pred = m.predict(Xv)
+            out[cond] = similarity_scores.measured(out, cond, float(metric_fn(y_va, pred)),
+                                                   y_va, pred, metric_name)
         except Exception as e:
             out[cond] = None
             out[f'{cond}_error'] = f'{type(e).__name__}: {e}'
@@ -626,6 +630,19 @@ def _qrasar_screen(Xt, Xv, y_tr, *, i_lists, axes, dataset_name, groups_tr,
         else:
             nbrs[s.name] = {'available': False, 'setting_name': s.name,
                             'reason': 'neighbour lists raised'}
+    # The screen scores each candidate in table order. Keep evidence when
+    # a constant prediction makes a correlation undefined.
+    evidence = []
+    if similarity_scores.papers():
+        metric_name, metric_fn, lower = metric
+
+        def score(labels, predictions):
+            row = {}
+            value = float(metric_fn(labels, predictions))
+            evidence.append(row)
+            return similarity_scores.measured(row, 'score', value, labels, predictions, metric_name)
+
+        metric = metric_name, score, lower
     kept, table = n07.screen_settings(
         settings, nbrs, y_tr, metric=metric, is_clf=is_clf,
         ks=axes['ks'], schemes=axes['schemes'], top=n07.screen_top(),
@@ -633,7 +650,9 @@ def _qrasar_screen(Xt, Xv, y_tr, *, i_lists, axes, dataset_name, groups_tr,
                'spaces_train': {_QRASAR_SLOT: Xt},
                'y_train': y_tr, 'groups_train': groups_tr,
                'smiles_train': None, 'is_clf': is_clf})
-    for r in table:
+    for i, r in enumerate(table):
+        if len(evidence) == len(table):
+            r.update(evidence[i])
         r['distance'] = by_name.get(r.pop('setting', None))
     scored_on = table[0]['scored_on'] if table else None
     return ([(by_name[s.name], int(k), sch) for s, k, sch in kept], table,
@@ -664,8 +683,9 @@ def _task_qrasar(A, B, w, y_tr, y_va, *, axes, factories, metric_fn,
         try:
             mdl = fac()
             mdl.fit(A, y_tr)
-            out['base_only'][m] = float(metric_fn(
-                y_va, _predict_for_metric(mdl, B, metric_fn)))
+            pred = _predict_for_metric(mdl, B, metric_fn)
+            out['base_only'][m] = similarity_scores.measured(
+                out, m, float(metric_fn(y_va, pred)), y_va, pred, metric_name)
         except Exception as e:
             out['base_only'][m] = None
             out.setdefault('errors', []).append(
@@ -725,8 +745,9 @@ def _task_qrasar(A, B, w, y_tr, y_va, *, axes, factories, metric_fn,
                 try:
                     mdl = fac()
                     mdl.fit(X_aug_tr, y_tr)
-                    row['scores'][m] = float(metric_fn(
-                        y_va, _predict_for_metric(mdl, X_aug_va, metric_fn)))
+                    pred = _predict_for_metric(mdl, X_aug_va, metric_fn)
+                    row['scores'][m] = similarity_scores.measured(
+                        row, m, float(metric_fn(y_va, pred)), y_va, pred, metric_name)
                 except Exception as e:
                     row['scores'][m] = None
                     row.setdefault('errors', {})[m] = (
@@ -766,7 +787,7 @@ def _score_space(A, B, w, y_tr, y_va, *, axes, metric_name, metric_fn,
                 'reason': f'{n_samples} molecules > {_SVR_MAX_SAMPLES}'}
         else:
             out['tasks']['weighted_svr'] = _task_svr(A, B, w, y_tr, y_va,
-                                                     metric_fn=metric_fn)
+                                                     metric_fn=metric_fn, metric_name=metric_name)
     out['tasks']['qrasar'] = _task_qrasar(
         A, B, w, y_tr, y_va, axes=axes, factories=qrasar_factories,
         metric_fn=metric_fn, metric_name=metric_name,
@@ -813,15 +834,16 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     n_folds = len(folds)
     size = training_size(dataset_name, experiment_folds(folds), n_samples)
     size_stamp = {'model_training_size': size} if size != n_samples else {}
+    papers = similarity_scores.papers()
     factories = {}
     for m in list(models) + ['knn']:
         try:
             f = get_model_factories([m], task_type=task_type, n_samples=size).get(m)
         except Exception:
-            if size_stamp:
+            if size_stamp or papers:
                 raise
             f = None
-        if size_stamp and not callable(f):
+        if (size_stamp or papers) and not callable(f):
             raise ValueError(f's10 requires {m} for {size} training measurements')
         factories[m] = f
     qrasar_factories = {m: factories[m] for m in models if factories.get(m)}
@@ -898,6 +920,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             metric_name=metric_name, metric_fn=metric_fn,
             lower_is_better=lower_is_better, is_clf=is_clf,
             n_samples=len(train_idx) if size_stamp else n_samples, ck=_ck)
+        if papers:
+            similarity_scores.s10_fold(dataset_name, results['per_fold'][fold_i], models, axes)
 
     results['summary'] = _summarise(results['per_fold'], n_folds,
                                     lower_is_better)
@@ -1020,6 +1044,7 @@ def _run_fold(data, dataset_name, fold_i, n_folds, train_idx, val_idx, *,
               metric_name, metric_fn, lower_is_better, is_clf, n_samples, ck):
     """One outer fold: select on the training rows, then score every arm at
     every budget on the held-out rows. One checkpoint unit per (fold, arm)."""
+    data, details = fold_training_inputs(data, train_idx, val_idx)
     reps = data['reps']
     labels = np.asarray(data['labels'])
     y_tr, y_va = labels[train_idx], labels[val_idx]
@@ -1027,6 +1052,7 @@ def _run_fold(data, dataset_name, fold_i, n_folds, train_idx, val_idx, *,
     groups_tr = None if _g is None else np.asarray(_g)[train_idx]
 
     rec = {
+        **details,
         'fold': int(fold_i),
         'n_train': int(len(train_idx)),
         'n_val': int(len(val_idx)),
@@ -1078,12 +1104,22 @@ def _run_fold(data, dataset_name, fold_i, n_folds, train_idx, val_idx, *,
     rec['distance_hybrid'] = entry_record(sel.get('distance_hybrid'))
     rec['similarity_hybrid'] = entry_record(sel.get('similarity_hybrid'))
 
+    papers = similarity_scores.papers()
     for name, kind, payload, model, source in _fold_arms(sel, rec, models,
                                                          dataset_name):
-        if ck.done(fold=fold_i, arm=name):
-            rec['arms'][name] = ck.get(fold=fold_i, arm=name)
-            print(f"    {name}: read back from the partial file")
-            continue
+        key_inputs = dict(fold=fold_i, arm=name, **details)
+        selected = payload if kind == 'single' else entry_record(payload)
+        if ck.done(**key_inputs):
+            saved = ck.get(**key_inputs)
+            try:
+                if papers:
+                    similarity_scores.s10_arm(dataset_name, rec, name, saved, models, axes, source, selected)
+            except ValueError as exc:
+                print(f'    Repeating {name}. {exc}')
+            else:
+                rec['arms'][name] = saved
+                print(f"    {name}: read back from the partial file")
+                continue
         arm = {'kind': kind, 'widths': {}}
         threw = False
         try:
@@ -1107,7 +1143,7 @@ def _run_fold(data, dataset_name, fold_i, n_folds, train_idx, val_idx, *,
                     dataset_name=dataset_name, groups_tr=groups_tr)
                 arm['recipe_width_key'] = 'all'
             else:
-                arm['hybrid'] = entry_record(payload)
+                arm['hybrid'] = selected
                 arm['selected_for_model'] = model
                 arm['source_search'] = source
                 arm['importance_method'] = arm['hybrid'].get('importance')
@@ -1160,10 +1196,12 @@ def _run_fold(data, dataset_name, fold_i, n_folds, train_idx, val_idx, *,
             threw = True
             arm['error'] = f'{type(exc).__name__}: {exc}'
             print(f"    [warn] {name} failed: {arm['error'][:120]}")
+        if papers:
+            similarity_scores.s10_arm(dataset_name, rec, name, arm, models, axes, source, selected)
         _print_arm(name, arm, metric_name)
         rec['arms'][name] = arm
         if not threw:
-            ck.put(arm, fold=fold_i, arm=name)
+            ck.put(arm, **key_inputs)
 
     for name, why in rec['arms_missing'].items():
         print(f"    {name}: not available ({why})")

@@ -87,6 +87,7 @@ from experiments._shared import (
     get_domain_metric, get_model_factories,
 )
 from experiments.similarity.similarity_helpers import (
+    fold_training_inputs, saved_training_fold,
     similarity_activity_correlation, compute_sali,
     run_antibody_cliff_analysis,
     experiment_folds, sim_outer_folds, fold_spread_note, knn_axes, scale_fold,
@@ -768,12 +769,14 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     for f_i, (train_idx, test_idx) in enumerate(experiment_folds(folds)):
         print(f"\n  -- fold {f_i + 1} of {len(folds)}: {len(train_idx)} "
               f"training, {len(test_idx)} held-out molecules --")
-        if _ck.done(fold=f_i):
-            payloads[f_i] = _ck.get(fold=f_i)
+        current, details = fold_training_inputs(data, train_idx, test_idx)
+        saved = saved_training_fold(_ck, f_i, details)
+        if saved is not None:
+            payloads[f_i] = saved
             continue
         try:
             p = _fold_unit(
-                data, dataset_name, fold_i=f_i, n_folds=len(folds),
+                current, dataset_name, fold_i=f_i, n_folds=len(folds),
                 train_idx=train_idx, test_idx=test_idx, axes=axes,
                 n_sample=n_sample, weight_methods=weight_methods,
                 is_clf=is_clf, metric_fn=metric_fn,
@@ -787,6 +790,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             print(f"  fold {f_i} FAILED: {type(e).__name__}: {e}")
             traceback.print_exc()
             continue
+        p.update(details)
         payloads[f_i] = p
         _ck.put(p, fold=f_i)
         for name, c in p['comparisons'].items():
