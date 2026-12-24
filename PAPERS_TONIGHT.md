@@ -25,7 +25,7 @@ On the login node use the [read-only report](tests/slurm_scripts/runbook/PAPERS.
 
 - [ ] **ARC progress chat** · Check how much work each of the seven timed-out jobs saved. They are listed under ARC progress. Check FLAb, hERG IC50 and the two private rebuilds. Report the new queue count here.
 - [ ] **Main ledger chat** · Run the [two previews](tests/slurm_scripts/runbook/PAPERS.md#augmentation-in-the-main-pruned-search) on the separate hERG Ki check and on the December run. Check the new searches and score reading on ARC. Add both to the December run, then confirm 505 searches across 195 outer folds. Preserve the original scores and attempts.
-- [ ] **Main ledger chat** · Check which searches each experiment reads and which it runs itself. Keep the full and reduced comparisons in the plan. Show exactly which results need to exist before each experiment can start.
+- [x] **Main ledger chat** · [Matched the experiments to the searches they need](#which-searches-do-the-experiments-need). The full and reduced comparisons stay in the plan. ARC verification is separate.
 - [ ] **Main ledger chat** · Check that the existing jobs can still take work after each change. Preview the extra calculations. Compare each job's remaining time and memory with the work available. Use ARC for CPU work and HTC for GPU work. Submit general jobs to the ledger for any uncovered work.
 - [ ] **Main ledger chat** · Check one saved result for each type of experiment on ARC, including recovery after a time limit. Open each verified route as soon as its requirements are met. Confirm that the ledger can read the saved results.
 
@@ -65,6 +65,10 @@ The December run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`. Th
 
 24 December, 17:40 · In `052f75bd`, three experiments can start after a task’s views are checked. The separate MoleculeACE check can run as soon as its own data are available. These routes still need checking on ARC. In `97433b79`, the ChEMBL comparison reads all the methods in the main search. No experiment has been opened on ARC by either change.
 
+#### Which searches do the experiments need?
+
+**96 calculations can run without a main search** once their own inputs pass and the experiments are opened. That covers C01, C04, S01 and the independent MoleculeACE check across all planned tasks. The live report counts how many are ready on ARC.
+
 | What can run | What must finish first |
 |---|---|
 | Paper 2 · C01, the complexity and prediction score of each view · 39 tasks | The views for that task |
@@ -73,15 +77,19 @@ The December run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`. Th
 | Paper 3 · MoleculeACE cliff check · one comparison | Its 30 source files |
 | Full comparison for a model and fold | All approved pruned searches on that fold |
 | Reduced comparison | All approved pruned searches on all five folds of the task |
-| Experiments that use a main hybrid | All approved pruned searches for their own task. Check the settings for the experiment too. |
-| Experiments that change the training samples or labels | Run the required new search in that experiment. An original hybrid for comparison still needs the original search. |
+| Paper 2 · C02, C08, C11, C16 to C19, C22, S03 and the census of identical vectors | The main winners for that task. C08 compares the same model on the hybrid and its best single view. |
+| Paper 2 · C03 and C09 | C03 reads C02 for the chosen groups. C09 needs C02 and C06. |
+| Paper 2 · C21, the separate augmentation experiment | A fixed starting point needs no main search. Using the original winner needs the five original folds only. The choice is still open. |
+| Paper 2 · C06, C23, C24, C33, combining predictions, scaffold comparisons, transfer, reaction fingerprints and separating identical vectors | The task’s main searches. Each experiment runs the additional searches it needs for the changed inputs or comparison. |
+| Paper 3 · S02, S05 and S10 | The task’s main winners and each experiment’s own settings. |
+| Paper 3 · S08 and S09 | S08 runs its additional searches at matched budgets. S09 reads the results of S02, S05 and S08. |
+| Paper 3 · noise, activity cliffs and the two comparisons of similarity measures | The relevant tasks’ main folds and the settings for that calculation. Run any searches needed for changed training samples, labels or features inside the experiment. |
+| Paper 3 · 800 later noise calculations | Review the 124 first results across hERG Ki, Caco-2, LogD and QM9 before opening later folds. |
 | Pretraining | Its own matched searches, molecule lists, model files and training checks |
 
-24 December, 17:54 · `94ddd47a` added the three Paper 2 comparisons with local checks. They still need the choices below, the corresponding ARC files, plan changes and verification. C08 can use its task’s main results without waiting for C02. C09 needs C02 and C06. C21 with the original winner needs the original five searches only. A fixed starting point needs no main search.
+A task’s main winners come from its five folds, including both augmentation methods where available. Experiments that need a shorter list of settings can get it from those main searches. They can proceed while the full and reduced comparisons are still running. For hERG IC50, a result based on individual measurements needs its own search when the main search used molecule means.
 
 [Check augmentation and the first four experiments on ARC](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc). One command checks that the hERG Ki DNN and SVM use the extra features, then reads the four saved scores and rebuilds the hybrids. The same command checks S01, C04 and C01 separately, plus the independent MoleculeACE calculation. It leaves the December run alone. The local check used synthetic data. The ARC check is outstanding.
-
-**Which searches belong inside Paper 2?** C06 changes model capacity, C23 changes how a model is assessed and C33 compares feature budgets. The scaffold and identical-vector experiments change the inputs. Each runs its own searches using the shorter list learned from the main searches. They can proceed before the separate comparison of full and reduced searches finishes. C24 also searches again after leaving out pairs of folds. The separate augmentation experiment, C21, can start from a fixed view or hybrid, or read the original winner for each fold. It needs its own choices first.
 
 ### ARC progress
 
@@ -129,11 +137,23 @@ S05 compares predictions from nearest neighbours in a hybrid and in a single rep
 
 ### Activity cliffs
 
+The December plan lists four calculations for each of 14 small-molecule prediction tasks. Check the selected definitions and settings on ARC before opening each one. The [Paper 3 outline](PAPER_3_OUTLINE.md) is being revised. Keep the following results distinct.
+
+- **Definitions and error.** Identify flagged molecules, compare agreement with each of four reference sets using Matthews correlation, and compare overlap between definitions. Report the number and RMSE of flagged and unflagged test molecules using the same predictions.
+- **Noise mitigation.** Compare Cliff put-back, ordinary cleanup, Random put-back and untreated labels. Confirm the detection and label handling methods separately from the choice of similarity measures.
+- **Feasibility still to check.** Count the substitutions shared by training and test pairs before comparing errors in predicted changes in potency. Separately check whether activity cliffs among training neighbours improve prediction interval coverage at comparable widths on the same test molecules. This proposal needs its own calibration data. Neither proposal is a prerequisite for the main searches. Paper 2 Question 18 is closed.
+
+The independent MoleculeACE check reads 30 source files. The pair classifier is separate. The comparison across ChEMBL tasks needs D2, Factor Xa and Mpro. The two comparisons of similarity measures need hERG Ki, Caco-2, QM9 and LogD. Confirm the folds and repetitions. Recovery also needs its own number of inner folds.
+
 ### New datasets
+
+Keep the six current nucleotide vector tasks. Compare direct sequences with vectors made by transforming the sequences on the same samples, labels, groups and folds. The subset, sample counts and models for the new comparisons are open. Check the sequence dependencies on ARC before fitting.
+
+The 24 December LSST review matched 622 earlier configurations to the model and view list. It accepted 465 direct sequence scores and six transformed vector scores. For 142 Transformer configurations the review could not establish that scaling used training samples alone. Nine Inception configurations timed out. The separate two-tree random forest check only tested whether the code ran. No production model sweep for LSST is in the December run.
 
 ### Pretraining
 
-[Small ARC training check](PRETRAINING_CHECKS_2026-12-23.md) · All four objectives completed in a separate check with 512 molecules per list. The large builds still need their storage, interruption and 8,192-molecule GROVER checks. Keep training closed until the actual lists, exclusions and files pass.
+Small ARC training check (`PRETRAINING_CHECKS_2026-12-23.md`) · All four objectives completed in a separate check with 512 molecules per list. The large builds still need their storage, interruption and 8,192-molecule GROVER checks. Keep training closed until the actual lists, exclusions and files pass.
 
 ### Opening experiments as they become ready
 
