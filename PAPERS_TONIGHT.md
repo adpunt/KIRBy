@@ -79,7 +79,7 @@ The December run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`. Th
 
 24 December, 17:54 · `94ddd47a` added the three Paper 2 comparisons with local checks. They still need the choices below, the corresponding ARC files, plan changes and verification. C08 can use its task’s main results without waiting for C02. C09 needs C02 and C06. C21 with the original winner needs the original five searches only. A fixed starting point needs no main search.
 
-[Check the first four experiments on ARC](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc). One command checks hERG Ki and the separate MoleculeACE calculation. It leaves the December run alone.
+[Check augmentation and the first four experiments on ARC](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc). One command checks that the hERG Ki DNN and SVM use the extra features, then reads the four saved scores and rebuilds the hybrids. The same command checks S01, C04 and C01 separately, plus the independent MoleculeACE calculation. It leaves the December run alone. The local check used synthetic data. The ARC check is outstanding.
 
 **Which searches belong inside Paper 2?** C06 changes model capacity, C23 changes how a model is assessed and C33 compares feature budgets. The scaffold and identical-vector experiments change the inputs. Each runs its own searches using the shorter list learned from the main searches. They can proceed before the separate comparison of full and reduced searches finishes. C24 also searches again after leaving out pairs of folds. The separate augmentation experiment, C21, can start from a fixed view or hybrid, or read the original winner for each fold. It needs its own choices first.
 

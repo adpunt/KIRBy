@@ -52,3 +52,54 @@ def test_no_job_on_login_or_in_batch(tmp_path, monkeypatch):
     monkeypatch.setenv('SLURM_JOB_PARTITION', 'short')
     with pytest.raises(ValueError, match='interactive'):
         early.run(tmp_path, None, 600)
+
+
+def test_only_the_isolated_search_can_be_used_for_augmentation(tmp_path, monkeypatch):
+    import json
+    from experiments.papers import check_augmentation as check
+
+    root = tmp_path / 'separate'
+    current = ledger.PapersLedger(root)
+    settings = ledger.default_settings(root / 'cache', None)
+    settings['open']['search_pruned'] = True
+    current.init(plan.build_rows([early.TASK]), settings, pointer=False)
+    monkeypatch.setattr(early, 'remaining_wall_s', lambda: 3600)
+    with pytest.raises(ValueError, match='separate hERG Ki'):
+        early.run_augmentation(root, 600)
+    settings['worker_smoke'] = True
+    (root / ledger.SETTINGS_NAME).write_text(json.dumps(settings))
+    with pytest.raises(ValueError, match='Finish the isolated'):
+        early.run_augmentation(root, 600)
+    original = current.stage_of(current.row(early.TASK), 'search_pruned')
+    original['units']['search_f0']['status'] = 'ok'
+    current.save()
+    before = {p: p.read_bytes() for p in (current.path, root / ledger.SETTINGS_NAME)}
+
+    def examples(name, seconds, args, log, env):
+        assert name == 'check_augmentation' and seconds == 600
+        assert env['KIRBY_PAPERS_RUN'] == str(root)
+        assert env['KIRBY_STANDARD_PRUNED'] == '1' and env['CUDA_VISIBLE_DEVICES'] == ''
+        assert args == ['--run', str(root), '--directory', str(log.parent)]
+        assert log.parent.parent == root / 'logs'
+        log.write_text('completed\n')
+        for model in ('svm', 'dnn'):
+            for method in check.aug.METHODS:
+                folder = log.parent / f'{model}_{method}'
+                folder.mkdir()
+                database = folder / 'results.db'
+                database.touch()
+                (folder / 'check.json').write_text(json.dumps(dict(
+                    model=model, method=method, db=str(database), added=3, metric='rmse')))
+        return 0
+
+    def timeout(name, seconds, args, log, env):
+        log.write_text('fit\n')
+        return None
+
+    monkeypatch.setattr(early.papers_first_checks, '_run', examples)
+    assert early.run_augmentation(root, 600)
+    monkeypatch.setattr(early.papers_first_checks, '_run', timeout)
+    assert not early.run_augmentation(root, 600)
+    assert len(list((root / 'logs').glob('check_augmentation_*'))) == 2
+    assert all(path.read_bytes() == val for path, val in before.items())
+    assert not (root / 'cache').exists()

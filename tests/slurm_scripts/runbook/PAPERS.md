@@ -585,13 +585,13 @@ Every command, and what to do when a unit fails, is in `RUN_BOTH_LEDGERS.md`.
 
 ## First experiments on ARC
 
-Use the checkout containing `papers_early_checks.py`. Check current interactive allocations and the queue on the ARC login node first.
+Use [the separate checkout below](#one-report-for-tonight). Check current interactive allocations and the queue on the ARC login node first.
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy
-export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
-export KIRBY_SKIP_INSTALLS=1
-source ./setup.sh
+P=/data/stat-ecr/scat9264/papers
+cd "$P/preview_${REV:?Use the revision printed by the report}" &&
+export NEW_RUN="$P/run_2026_12_18_72fe9ec7" KIRBY_SKIP_INSTALLS=1 &&
+source ./setup.sh && export PYTHONPATH="$PWD/src:$PWD/tests"
 squeue -M arc -h -u "$USER" -o '%i %a %P %T %L %C %m %R' | awk '$3=="interactive"'
 python3 -Bu tests/slurm_scripts/queue_ledgers.py check --summary --interactive --cpus 8 --mem 64G --time 00:59:00 --run "$NEW_RUN"
 ```
@@ -602,15 +602,20 @@ Reuse an existing ARC interactive session with enough time and memory. If one is
 srun --clusters=arc -p interactive --time=00:59:00 --cpus-per-task=8 --mem=64G --pty /bin/bash
 ```
 
-Inside the ARC allocation, use the checked revision. These are separate five-fold checks. They cannot open experiments in the live run. There is no batch submission.
+Inside the ARC allocation, use the same revision printed by the report. If reconnecting, set `REV` to the printed value first. These checks cannot open experiments in the live run. There is no batch submission.
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy
-export KIRBY_SKIP_INSTALLS=1
-source ./setup.sh
-export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
-python3 -Bu tests/slurm_scripts/papers_early_checks.py --run "$NEW_RUN" --moleculeace-dir /data/stat-ecr/scat9264/moleculeace_benchmark
+P=/data/stat-ecr/scat9264/papers
+cd "$P/preview_${REV:?Use the revision printed by the report}" &&
+test "$(git rev-parse HEAD)" = "$REV" &&
+export KIRBY_SKIP_INSTALLS=1 &&
+source ./setup.sh &&
+PYTHONPATH="$PWD/src:$PWD/tests" python3 -Bu tests/slurm_scripts/papers_early_checks.py \
+  --run "$P/run_2026_12_18_72fe9ec7" --check "$P/check_pruned_herg_ki_14327266" \
+  --moleculeace-dir /data/stat-ecr/scat9264/moleculeace_benchmark
 ```
+
+The first check reuses the training molecules from hERG Ki fold 0. For the DNN and SVM, it takes the best recorded settings from the original search and tries each once with capped features and once with uncapped features. Look for four `Read back` lines reporting inner RMSE, feature counts and seconds. Each run writes to a fresh directory under the separate check’s logs. These four examples cannot select a winner. The production search tests the full set of settings for each method. Omit `--check` on a repeat if the four fits have already passed for this revision.
 
 Look for FINISHED for the hERG Ki views, S01, C04, C01 and the separate MoleculeACE comparison. Each has up to 600 seconds. The command allows 300 seconds for the end of the allocation. WAIT means there was too little time to start that calculation. TIMEOUT means the calculation started and needs its log reviewed. Repeating with unchanged source settings checks earlier saved results and leaves failed attempts in place. Check each log before opening the corresponding production work. Main searches stay closed in both private runs.
 
@@ -655,11 +660,19 @@ Check names and counts. Adding `--apply` to the reviewed command opens those cal
 This checks the December run and previews both approved searches on it and the separate hERG Ki check. It reads Slurm and reports the effect of opening C01, C04, S01 and the independent MoleculeACE experiment. It makes no changes to the run, results or jobs.
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy
-export KIRBY_SKIP_INSTALLS=1
-source ./setup.sh
-P=/data/stat-ecr/scat9264/papers
-python3 -Bu tests/slurm_scripts/papers_tonight.py --run "$P/run_2026_12_18_72fe9ec7" --check "$P/check_pruned_herg_ki_14327266"
+cd /data/stat-ecr/scat9264/KIRBy &&
+git fetch origin similarity-metrics-study &&
+export REV="$(git rev-parse FETCH_HEAD)" && (
+  P=/data/stat-ecr/scat9264/papers
+  D="$P/preview_$REV"
+  if ! test -d "$D"; then git worktree add --detach "$D" "$REV" || exit 1; fi
+  cd "$D" && test "$(git rev-parse HEAD)" = "$REV" && git diff --quiet HEAD || exit 1
+  echo "REV=$REV"
+  export KIRBY_SKIP_INSTALLS=1
+  source ./setup.sh &&
+  PYTHONPATH="$PWD/src:$PWD/tests" python3 -Bu tests/slurm_scripts/papers_tonight.py \
+    --run "$P/run_2026_12_18_72fe9ec7" --check "$P/check_pruned_herg_ki_14327266"
+)
 ```
 
 Use the updated code, including when the production checkout is still on an earlier revision and you use a separate checkout for the preview. Only confirmed active work counts as running. The report checks known time limits and the 64G request. Jobs can end before a long calculation finishes, especially when there are no previous timings. Use `status --track --details` to follow the counts in each log. Recheck the files in `audit --verify` before treating a result as verified.

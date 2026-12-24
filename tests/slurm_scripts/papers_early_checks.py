@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 import time
 
 if __package__:
@@ -85,9 +86,61 @@ def run_one(root, job, limit):
     return word == 'FINISHED'
 
 
-def run(source, data, limit):
+def run_augmentation(root, limit):
+    """Check the read and rebuild of four example fits, away from both search caches."""
+    from experiments.papers import check_augmentation, worker
+
+    left = remaining_wall_s()
+    if left is None or left <= limit + RESERVE:
+        print(f'WAIT | augmentation | need more than {limit + RESERVE} seconds on this allocation')
+        return False
+    current = check_augmentation.source_run(root)
+    logs = root / 'logs'
+    if logs.is_symlink() or not logs.is_dir():
+        raise ValueError('Expected a private logs directory in the hERG Ki check')
+    _, env, _ = worker.command_for(TASK, current.row(TASK), 'search_pruned', 'search_f0',
+                                   root, verify_only=True)
+    tests = papers_first_checks.TESTS
+    env.update(CUDA_VISIBLE_DEVICES='', KIRBY_PAPERS_GPU='0',
+               PYTHONPATH=os.pathsep.join(filter(None, (str(tests.parent / 'src'), str(tests),
+                                                        env.get('PYTHONPATH')))))
+    directory = Path(tempfile.mkdtemp(prefix='check_augmentation_', dir=logs))
+    log = directory / 'check.log'
+    print(f'Checking capped and uncapped features | {log}', flush=True)
+    start = time.monotonic()
+    code = papers_first_checks._run('check_augmentation', limit,
+                                    ['--run', str(root), '--directory', str(directory)], log, env)
+    elapsed = time.monotonic() - start
+    with log.open(errors='replace') as stream:
+        for line in stream:
+            if line.startswith((TASK + ' |', 'Read back |', 'Checked ')):
+                print(line.strip())
+    if code != 0:
+        reason = 'TIMEOUT' if code is None else f'Exit code {code}'
+        print(f'{reason} | augmentation | {elapsed:.1f} seconds')
+        papers_first_checks._summary('check_augmentation', log, True, crashed=code is not None and code < 0)
+        return False
+    for model in ('svm', 'dnn'):
+        for method in check_augmentation.aug.METHODS:
+            folder = directory / f'{model}_{method}'
+            result = json.loads((folder / 'check.json').read_text())
+            db = Path(result['db']).resolve(strict=True)
+            if (result['model'] != model or result['method'] != method or result['added'] <= 0
+                    or result['metric'] != 'rmse' or not db.is_relative_to(folder) or not db.is_file()):
+                raise ValueError(f'Check the saved {model} {method} features in {folder}')
+    print(f'FINISHED | augmentation | {elapsed:.1f} seconds | example fits only', flush=True)
+    return True
+
+
+def run(source, data, limit, check=None):
     session()
     ok = True
+    if check is not None:
+        try:
+            ok &= run_augmentation(check.resolve(strict=True), limit)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f'Check augmentation | {exc}')
+            ok = False
     try:
         root = prepare(source)
         print(f'Isolated hERG Ki check | {root}', flush=True)
@@ -117,12 +170,13 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run', required=True, type=Path)
     parser.add_argument('--moleculeace-dir', type=Path)
+    parser.add_argument('--check', type=Path, help='separate hERG Ki run with finished pruned fold 0')
     parser.add_argument('--unit-timeout', type=int, default=600, help='seconds per check')
     args = parser.parse_args(argv)
     if args.unit_timeout <= 0:
         parser.error('Use a positive number of seconds')
     try:
-        return run(args.run.resolve(strict=True), args.moleculeace_dir, args.unit_timeout)
+        return run(args.run.resolve(strict=True), args.moleculeace_dir, args.unit_timeout, args.check)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         parser.error(str(exc))
 
