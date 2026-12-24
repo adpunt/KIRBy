@@ -156,17 +156,38 @@ def _read_search(ds, fold, n_outer, reps, labels, groups, models):
     return read_search(ds, fold, n_outer, reps, labels, groups, models)
 
 
-def _select(search, ds, reps, labels, groups, train_idx, model):
+def _read_pruned(ds, fold, n_outer, reps, labels, groups, train, augmentations, settings):
+    """Read every condition of the registered fold without starting a search."""
+    from experiments.decided_grid import apply_decided_grid
+    from experiments.papers import clean_read, main_augmentation, pruned_winners
+
+    root = Path(os.environ['KIRBY_PAPERS_RUN'])
+    source = pruned_winners.load(root, settings, ds, fold)
+    searches = clean_read.read(
+        ds, reps, labels, groups, train, fold, n_outer, SEED, None, None,
+        'general', 'predictive', 'rmse', 'regression', 'vector', 0,
+        apply_decided_grid(dict(tier='general'), ds), augmentations=augmentations)
+    if (tuple(searches) != main_augmentation.methods(settings, ds)
+            or source != pruned_winners.load(root, settings, ds, fold)):
+        raise ValueError(f'{ds} fold {fold} has missing or changed pruned searches')
+    return searches, source['source_sha256']
+
+
+def _select(searches, ds, reps, labels, groups, train_idx, model, augmentations):
     """Use fold_standard_selection's ranking and feature comparison on stored scores."""
     from experiments._shared import top_base_reps, top_hybrids, _distinct_feature_hybrids
+    from experiments.papers.selected_features import label
 
-    base = top_base_reps(search, model, n=2)
-    ranked = top_hybrids(search, model, n=len(search.all_results), require_full=False)['selected']
-    candidates = [dict(e, aug_condition='none') for e in ranked]
+    base = top_base_reps(searches['none'], model, n=2)
+    candidates = []
+    for method, search in searches.items():
+        ranked = top_hybrids(search, model, n=len(SLOTS), require_full=False, include_remaining=True)
+        for e in (*ranked['selected'], *ranked.get('remaining', ())):
+            candidates.append(dict(e, aug_condition=method, label=label(e['label'], method)))
     candidates.sort(key=lambda e: (e['score_mean'], e['label']))
     hybrids, skipped = _distinct_feature_hybrids(
         candidates, len(SLOTS), reps=reps, labels=labels, groups=groups, train_idx=train_idx,
-        augmentations=None, model=model, dataset_name=ds, task_type='regression',
+        augmentations=augmentations, model=model, dataset_name=ds, task_type='regression',
         metric='rmse', domain='molecular', lower_is_better=True)
     if len(hybrids) != len(SLOTS) or any(not h.get('feature_signature') for h in hybrids):
         raise ValueError(f'{ds}: missing distinct general hybrids for {model}')
@@ -485,7 +506,7 @@ def _missing(target, fold_i, model_name, arm, error):
 
 
 def evaluate_fold(target, fold_i, train_idx, val_idx, *, reps, labels, groups,
-                  search, models, metric):
+                  searches, augmentations, models, metric):
     """Evaluate the registered search's models on held-out molecules."""
     from experiments._shared import build_fold_hybrid, fold_hybrid_scoring_kwargs, hybrid_feature_signature
 
@@ -494,7 +515,8 @@ def evaluate_fold(target, fold_i, train_idx, val_idx, *, reps, labels, groups,
     g_tr = groups[train_idx] if groups is not None else None
     tr = {k: v[train_idx] for k, v in reps.items()}
     va = {k: v[val_idx] for k, v in reps.items()}
-    sel = {model: _select(search, search.dataset_name, reps, labels, groups, train_idx, model)
+    ds = searches['none'].dataset_name
+    sel = {model: _select(searches, ds, reps, labels, groups, train_idx, model, augmentations)
            for model in models}
     payload = {'fold': int(fold_i), 'n_train': int(len(train_idx)),
                'n_held_out': int(len(val_idx)),
@@ -561,9 +583,12 @@ def evaluate_fold(target, fold_i, train_idx, val_idx, *, reps, labels, groups,
                 # representation count is resolved with this fold's
                 # allocation scores (blueprint.rep_scores), never the whole
                 # dataset's (dirty-run bug 1).
+                donors = augmentations if entry['aug_condition'] != 'none' else None
                 X_tr_h, X_va_h, _fi = build_fold_hybrid(
                     tr, va, y_tr, bp,
                     groups=g_tr,
+                    augmentations_train={k: x[train_idx] for k, x in donors.items()} if donors else None,
+                    augmentations_val={k: x[val_idx] for k, x in donors.items()} if donors else None,
                     precomputed_alloc_scores=getattr(bp, 'rep_scores', None),
                     **fold_hybrid_scoring_kwargs(
                         bp, model=factory(), metric_fn=metric_fn,
@@ -617,11 +642,12 @@ def _pool_predictions(fold_payloads, splits, n, arm_of):
     return preds, held_out, per_fold
 
 
-def _search_id(search, data, train_idx, val_idx):
+def _search_id(searches, data, train_idx, val_idx, source):
     """Invalidate a saved fold if any inputs, allocation scores or rankings changed."""
     from kirby.find_best_hybrid import _fold_input_hash
     from experiments._shared import _rep_identity
 
+    search = searches['none']
     ordered = sorted((r['model'], r['budget'], r['allocation_method'], r['importance_method'],
                       r['internal_evaluator'], str(r['blueprint'].rep_count), r['step_size'],
                       r['score_mean'], tuple(r['fold_scores'])) for r in search.all_results)
@@ -630,6 +656,12 @@ def _search_id(search, data, train_idx, val_idx):
                                           data['groups'], train_idx, val_idx),
                matched_pairs=data['mmp_pairs'], baselines=search.baselines,
                allocation=sorted(search.alloc_cache.items()), rankings=ordered)
+    if source is not None:
+        # The combined report records the rankings and ordered inputs for all
+        # conditions. The allocation scores are held in separate files.
+        key['pruned_source'] = source
+        key['augmentation_scores'] = {
+            m: (s.baselines, sorted(s.alloc_cache.items())) for m, s in searches.items() if m != 'none'}
     return hashlib.sha256(json.dumps(key, sort_keys=True, default=convert_numpy).encode()).hexdigest()
 
 
@@ -652,12 +684,18 @@ def _check_fold(payload, models, reps, n_train, n_held_out, fold):
 def evaluate_target(target, n_folds, checkpoint, search_name):
     """Each saved fold belongs to one prediction task and one verified search."""
     from kirby.find_best_hybrid import nested_cv_outer_folds
+    from experiments.papers import ledger, main_augmentation, training_views
 
     loaded, data, model_names, metric = _registered_data(target)
     ds = loaded['dataset_name']
     labels, groups = np.asarray(loaded['labels']), np.asarray(loaded['groups'])
     n, n_groups = len(labels), len(np.unique(groups))
     reps, mmp_pairs = loaded['reps'], loaded['mmp_pairs']
+    settings = None
+    if search_name == 'pruned' and os.environ.get('KIRBY_PAPERS_RUN'):
+        run = ledger.read_settings(os.environ['KIRBY_PAPERS_RUN'])
+        if os.environ.get('KIRBY_PAPERS_CLEAN_READ') == '1' or main_augmentation.choices(run):
+            settings = run
     metric_name, _metric_fn, lower_is_better = metric
     splits = nested_cv_outer_folds(reps, labels, groups, n_folds, SEED,
                                    'regression', input_kind='vector', label_horizon=0)
@@ -670,27 +708,39 @@ def evaluate_target(target, n_folds, checkpoint, search_name):
     if list(models) != model_names:
         raise ValueError(f'{ds}: expected {model_names}, received {list(models)}')
 
+    if settings is not None:
+        reps = training_views.prepare(loaded, reps)
     fold_payloads = []
     for fold_i, (train_idx, val_idx) in enumerate(splits):
         # Smoke evaluates fold 0 of the original partition. Never change its namespace.
-        search = _read_search(ds, fold_i, n_folds, {k: v[train_idx] for k, v in reps.items()},
-                              labels[train_idx], groups[train_idx], model_names)
-        key = dict(dataset=ds, fold=fold_i, search_id=_search_id(search, loaded, train_idx, val_idx))
+        if settings is not None:
+            fold_reps = training_views.for_fold(reps, train_idx)
+            searches, source = _read_pruned(ds, fold_i, n_folds, fold_reps, labels, groups,
+                                            train_idx, loaded['augmentations'], settings)
+            details = dict(pruned_source=source, **training_views.fold_details(fold_reps))
+        else:
+            fold_reps, source, details = reps, None, {}
+            searches = {'none': _read_search(ds, fold_i, n_folds, {k: v[train_idx] for k, v in reps.items()},
+                                             labels[train_idx], groups[train_idx], model_names)}
+        search_id = _search_id(searches, dict(loaded, reps=fold_reps), train_idx, val_idx, source)
+        key = dict(dataset=ds, fold=fold_i, search_id=search_id)
         resume = checkpoint.done(**key)
         if resume:
             payload = checkpoint.get(**key)
         else:
-            payload = evaluate_fold(target, fold_i, train_idx, val_idx, reps=reps,
-                                    labels=labels, groups=groups, search=search,
+            payload = evaluate_fold(target, fold_i, train_idx, val_idx, reps=fold_reps,
+                                    labels=labels, groups=groups, searches=searches,
+                                    augmentations=loaded.get('augmentations'),
                                     models=models, metric=metric)
+            payload.update(details)
             payload['search_id'] = key['search_id']
         _check_fold(payload, models, reps, len(train_idx), len(val_idx), fold_i)
-        if payload.get('search_id') != key['search_id']:
+        if payload.get('search_id') != search_id or any(payload.get(k) != v for k, v in details.items()):
             raise ValueError(f'{ds}: wrong search for fold {fold_i}')
         if not resume and not checkpoint.put(payload, **key):
             raise OSError(f'{ds}: could not save fold {fold_i}')
         fold_payloads.append(payload)
-        del search
+        del searches
 
     # ---- representations: pooled out-of-fold predictions -> AC metrics --
     results = {}
@@ -719,6 +769,10 @@ def evaluate_target(target, n_folds, checkpoint, search_name):
         if rep_results:
             results[rep_name] = {'dim': int(reps[rep_name].shape[1]),
                                  'models': rep_results}
+            if settings is not None and rep_name in training_views.RULES:
+                widths = [p['training_view_widths'][rep_name] for p in fold_payloads]
+                results[rep_name].update(dim=widths[0] if len(set(widths)) == 1 else None,
+                                         per_fold_n_features=widths)
 
     # ---- hybrids: one row per slot -------------------------------------
     # general1 keeps the 'kirby_hybrid' name readers already use. The
@@ -816,11 +870,14 @@ def evaluate_target(target, n_folds, checkpoint, search_name):
             {'fold': p['fold'], 'n_train': p['n_train'], 'search_id': p['search_id'],
              'n_held_out': p['n_held_out'],
              'selection_scope': p['selection_scope'],
+             **{k: p[k] for k in ('pruned_source', 'training_views', 'training_view_widths') if k in p},
              'models': p['selection']} for p in fold_payloads],
         # Every arm a fold could not fill, and why. Never silently dropped.
         'rule_missing': rule_missing,
         'n_folds_with_failed_search': 0,
     }
+    if settings is not None:
+        target_out['main_search_augmentation'] = list(main_augmentation.methods(settings, ds)[1:])
     return target_out
 
 

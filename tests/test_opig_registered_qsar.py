@@ -237,6 +237,93 @@ def test_worker_arguments_and_json(tmp_path, monkeypatch, tasks):
     assert json.loads(target.read_text()) == results
 
 
+def test_pruned_augmentation_and_training_graphs(tmp_path, monkeypatch, tasks):
+    from experiments.papers import clean_read, ledger, pruned_winners, training_views
+    from kirby.representations import molecular as representations
+
+    ds, models = 'chembl_qsar_d2', MODELS['d2']
+    data = tasks[ds]
+    train, held = outer(data)[0]
+    save_search(ds, models, data, 0, train)
+    original = opig._read_search(ds, 0, 5, {k: v[train] for k, v in data['reps'].items()},
+                                 data['labels'][train], data['groups'][train], models)
+    conditions = {'none': original}
+    for method, score in [('capped', .4), ('uncapped', .3)]:
+        conditions[method] = copy.deepcopy(original)
+        for r in conditions[method].all_results:
+            r['blueprint'].augmentation_strategy = method
+            if r['budget'] == 10:
+                r.update(score_mean=score, fold_scores=[score]*5)
+    settings = dict(n_outer_folds=5, experiments_search='pruned', cache_dir=str(tmp_path / 'cache'),
+                    searches={'pruned': {'augmentation': ['capped', 'uncapped']}})
+    (tmp_path / ledger.SETTINGS_NAME).write_text(json.dumps(settings))
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
+    monkeypatch.setenv('KIRBY_PAPERS_CLEAN_READ', '1')
+    monkeypatch.setattr(opig, '_read_search', lambda *a: pytest.fail('used only the original scores'))
+
+    class Table:
+        def view(self, indices):
+            np.testing.assert_array_equal(indices, train)
+            return data['labels'][:, None]
+
+        def vocabulary(self, indices):
+            return indices.tolist()
+
+    monkeypatch.setattr(representations, 'graph_kernel_table', lambda smiles: Table())
+    folded = training_views.for_fold(training_views.prepare(data, data['reps']), train)
+    winner = conditions['uncapped'].all_results[0]
+    config = {k: winner[k] for k in ('allocation_method', 'importance_method', 'internal_evaluator')}
+    config.update(aug_condition='uncapped', rep_count=winner['blueprint'].rep_count)
+    source = dict(source_sha256='a'*64,
+                  input_record=dict(widths={'graph_kernel': 1},
+                                    training_views=training_views.fold_details(folded)['training_views']),
+                  models=dict.fromkeys(models, dict(score=.3, top_budgets=[10],
+                                                     budgets={'10': {'winners': [config]}})))
+    monkeypatch.setattr(pruned_winners, 'load', lambda *args: source)
+
+    def read(task, reps, labels, groups, tr, fold, *args, augmentations):
+        assert task == ds and fold == 0 and augmentations is data['augmentations']
+        np.testing.assert_array_equal(tr, train)
+        assert reps['graph_kernel'].shape[1] == 1
+        return conditions
+
+    monkeypatch.setattr(clean_read, 'read', read)
+    used = []
+    donors = dict(zip(('capped', 'uncapped'), data['augmentations']))
+
+    def build(tr, va, labels, bp, **kw):
+        method = bp.augmentation_strategy
+        name = donors[method]
+        x = data['augmentations'][name]
+        np.testing.assert_array_equal(kw['augmentations_train'][name], x[train])
+        if len(next(iter(va.values()))) == len(held):
+            np.testing.assert_array_equal(kw['augmentations_val'][name], x[held])
+            used.append(method)
+        return tr['graph_kernel'], va['graph_kernel'], {'augmentation_info': {name: {'selected_indices': [0]}}}
+
+    monkeypatch.setattr(_shared, 'build_fold_hybrid', build)
+    ck = Checkpoint(tmp_path / 'saved.jsonl', {'version': checks.CHEMBL_SEARCH_VERSION})
+    result = opig.evaluate_target('d2', 5, ck, 'pruned')
+    assert used == ['uncapped', 'capped'] * len(models)
+    assert result['results']['graph_kernel']['dim'] == 1
+    checks._chembl('d2', result, [0], settings)
+    used.clear()
+    opig.evaluate_target('d2', 5, ck, 'pruned')
+    assert not used
+    prior = copy.deepcopy(result)
+    del prior['main_search_augmentation']
+    with pytest.raises(ValueError, match='conditions'):
+        checks._chembl('d2', prior, [0], settings)
+    source['source_sha256'] = 'b'*64
+    with pytest.raises(ValueError, match='Different pruned'):
+        checks._chembl('d2', result, [0], settings)
+    opig.evaluate_target('d2', 5, ck, 'pruned')
+    assert used == ['uncapped', 'capped'] * len(models)
+    del conditions['capped']
+    with pytest.raises(ValueError, match='missing or changed'):
+        opig.evaluate_target('d2', 5, ck, 'pruned')
+
+
 def test_changed_blueprint_refused(tasks, monkeypatch):
     ds = 'chembl_qsar_d2'
     data = tasks[ds]

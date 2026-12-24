@@ -37,6 +37,8 @@ def chembl_spec(target):
 
 
 def _chembl(target, result, folds, settings):
+    from experiments.papers import main_augmentation, pruned_winners, training_views
+
     _require((result['n_mmps'], result['n_acs']) == CHEMBL_PAIRS[target],
              f'{target} counts differ from the inclusive cliff counts')
     ds, reps, models = chembl_spec(target)
@@ -55,21 +57,49 @@ def _chembl(target, result, folds, settings):
              f'Missing representations, models or rules for {ds}')
     selections = result['per_fold_selection']
     _require([v['fold'] for v in selections] == folds, f'Incomplete folds for {ds}')
+    pruned = settings.get('experiments_search') == 'pruned' and 'searches' in settings
+    methods = main_augmentation.methods(settings, ds) if pruned else ('none',)
+    recorded = result.get('main_search_augmentation')
+    _require(recorded == list(methods[1:]) or recorded is None and len(methods) == 1,
+             f'Different main search conditions for {ds}')
     for v in selections:
         _require(v['selection_scope'] == 'fold_train_rows' and set(v['models']) == set(models)
                  and v['n_train'] + v['n_held_out'] == result['n_compounds']
                  and v['n_held_out'] > 0 and v['n_train'] > 0 and v['search_id'],
                  f'Wrong search for {ds} fold {v["fold"]}')
-        for m in v['models'].values():
+        source = None
+        if recorded is not None:
+            _require(pruned, f'Expected a pruned search for {ds}')
+            source = pruned_winners.load(Path(settings['cache_dir']).parent, settings, ds, v['fold'])
+            inputs = source['input_record']
+            training_views.check(v, reps, ds)
+            widths = {k: inputs['widths'][k] for k in inputs.get('training_views', {})}
+            _require(v.get('pruned_source') == source['source_sha256']
+                     and v.get('training_views', {}) == inputs.get('training_views', {})
+                     and v.get('training_view_widths', {}) == widths,
+                     f'Different pruned scores or training features for {ds} fold {v["fold"]}')
+        for model, m in v['models'].items():
             bases = m['top2_base_reps']
             _require(len(bases) == len(set(bases)) == 2 and set(bases) <= set(reps)
                      and set(m['hybrids']) == {'general1', 'general2'}
                      and m['hybrids']['general1']['features'] != m['hybrids']['general2']['features']
                      and all(h['features'] and _finite(h['inner_score_mean'])
-                             and h['aug_condition'] == 'none' and h['inner_fold_scores']
+                             and h['aug_condition'] in methods and h['inner_fold_scores']
                              and all(_finite(score) for score in h['inner_fold_scores'])
                              for h in m['hybrids'].values()),
                      f'Missing selections for {ds}')
+            if source is not None:
+                first, second = (m['hybrids'][k] for k in ('general1', 'general2'))
+                scores = source['models'][model]
+                winners = scores['budgets'][str(first['budget'])]['winners']
+                _require(first['inner_score_mean'] == scores['score'] <= second['inner_score_mean']
+                         and first['budget'] in scores['top_budgets']
+                         and any(w.get('aug_condition', 'none') == first['aug_condition']
+                                 and w['allocation_method'] == first['allocation']
+                                 and w['importance_method'] == first['importance']
+                                 and w['internal_evaluator'] == first['evaluator']
+                                 and w['rep_count'] == first['rep_count'] for w in winners),
+                         f'Wrong pruned winner for {ds} {model} fold {v["fold"]}')
     if len(folds) == n:
         _require(sum(v['n_held_out'] for v in selections) == result['n_compounds'],
                  f'Incomplete held-out predictions for {ds}')
