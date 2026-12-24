@@ -18,12 +18,12 @@ from experiments.papers.search_inputs import expected_grid
 from kirby.registry import require
 
 
-def _written(monkeypatch, ds, *, whole_pool=False, fail_on=None):
+def _written(monkeypatch, ds, *, whole_pool=False, fail_on=None, augmented=False):
     monkeypatch.setenv('KIRBY_PAPERS_RUN', 'synthetic')
     monkeypatch.setattr(additional_search, 'record_id', lambda task: 'verified')
     monkeypatch.setattr(additional_search, 'reduced', nullcontext)
     monkeypatch.setitem(complexity_helpers.DATASET_REPS, 'herg_ki' if ds == 'herg_ic50' else ds,
-                        {'general': ['left', 'right']})
+                        {'general': ['left', 'right'], 'augmentation': ['extra'] if augmented else []})
     grid, _ = expected_grid(ds, 'full')
     models = grid['models']
     info = require(ds)
@@ -33,6 +33,10 @@ def _written(monkeypatch, ds, *, whole_pool=False, fail_on=None):
     width = 1 if whole_pool else 2
     reps = {name: index[:, None] + np.arange(width) for name in ('left', 'right')}
     data = dict(labels=index % 2 if classification else index, groups=index, reps=reps, task_type=task_type)
+    if augmented:
+        from experiments.papers import selected_features
+        monkeypatch.setenv(selected_features.VARIABLE, json.dumps([ds, ['uncapped']]))
+        data['augmentations'] = {'extra': index[:, None] + np.arange(9)}
     folds = [(index[index % 5 != k], index[index % 5 == k]) for k in range(5)]
     monkeypatch.setattr(c24, 'nested_cv_outer_folds', lambda *a: folds)
     monkeypatch.setattr(c24, 'decided_models', lambda *a: models)
@@ -65,10 +69,15 @@ def _written(monkeypatch, ds, *, whole_pool=False, fail_on=None):
                 importance_method=grid['importance_methods'][0], internal_evaluator='rf',
                 rep_count=None, task_type=task_type)
             best[model] = dict(blueprint=bp, score_mean=len(kwargs['train_idx']) / 100)
-        return {'none': SimpleNamespace(best_by_model=best)}
+        result = {'none': SimpleNamespace(best_by_model=best)}
+        if augmented and 'cache_namespace' not in kwargs:
+            result['uncapped'] = SimpleNamespace(best_by_model={
+                m: dict(item, score_mean=0.0) for m, item in best.items()})
+        return result
 
     def features(views, *a, **kw):
-        return np.column_stack([x[:, 0] for x in views.values()])
+        base = np.column_stack([x[:, 0] for x in views.values()])
+        return np.column_stack([base, kw['augmentations']['extra']]) if kw.get('augmentations') else base
 
     if fail_on:
         def failure(*args, **kwargs):
@@ -76,8 +85,14 @@ def _written(monkeypatch, ds, *, whole_pool=False, fail_on=None):
         monkeypatch.setattr(c24, '_fit_model', failure)
     monkeypatch.setattr(c24, 'fold_searches', search)
     monkeypatch.setattr(c24, 'apply_feature_selection', features)
-    monkeypatch.setattr(c24, 'build_fold_hybrid', lambda tr, te, *a, **kw: (
-        features(tr), features(te), {name: {'selected_indices': [0]} for name in reps}))
+    def build(tr, te, *a, **kw):
+        info = {name: {'selected_indices': [0]} for name in reps}
+        if kw.get('augmentations_train'):
+            info['augmentation_info'] = {'extra': {'selected_indices': list(range(9))}}
+        return (features(tr, augmentations=kw.get('augmentations_train')),
+                features(te, augmentations=kw.get('augmentations_val')), info)
+
+    monkeypatch.setattr(c24, 'build_fold_hybrid', build)
     result = c24.run(data, dict(n_splits=5), None, ds)
     result.update(dataset=ds, prediction_task=ds, result_status='ok', has_computed_results=True,
                   _rep_dims=complexity_helpers.rep_dim_summary(reps),
@@ -85,6 +100,8 @@ def _written(monkeypatch, ds, *, whole_pool=False, fail_on=None):
                                          reps=[[name, width] for name in reps],
                                          reduced_search_ids={ds: 'verified'},
                                          **additional_search.importance_identity(ds)))
+    if augmented:
+        result['input_fingerprint'].update(selected_features.identity())
     return json.loads(json.dumps(result))
 
 
@@ -161,3 +178,25 @@ def test_rejects_earlier_classification_recipe(monkeypatch):
     data['input_fingerprint'].pop(additional_search.IMPORTANCE_FIELD)
     with pytest.raises(ValueError, match='classification'):
         transfer_results.validate(data, 'herg', 5)
+
+
+def test_transfer_preserves_the_features_that_won_the_main_fold(monkeypatch):
+    from experiments.papers import paper2
+    from experiments.papers import main_augmentation as aug
+
+    # The second search excludes two folds. Its original hybrid has two
+    # features. Only the main search picks the nine extra features here.
+    monkeypatch.setattr(aug, 'donors', lambda ds: ('extra',))
+    data = _written(monkeypatch, 'logd', augmented=True)
+    settings = dict(experiments_search='pruned',
+                    searches={'pruned': {'augmentation': ['uncapped']}})
+    assert data['total_features'] == 13
+    paper2.validate(data, 'logd', 'c24', settings)
+    for table in data['by_model'].values():
+        assert table['stability']['n_features_selected_per_fold'] == [11] * 5
+        for group in table['cells_by_kind'].values():
+            assert {v['width'] for v in group.values()} == {2, 11}
+    rebuilt = next(v for k, v in group.items() if k.endswith('_repicked') and v['width'] == 11)
+    rebuilt['features_by_rep']['augmentation_info/extra'] = 0
+    with pytest.raises(ValueError, match='c24'):
+        paper2.validate(data, 'logd', 'c24', settings)

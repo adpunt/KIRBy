@@ -375,12 +375,8 @@ def _search_failures(searches, where):
 
 def _selected_features(fi):
     """{(representation, feature index)} a build selected, for phi."""
-    selected = set()
-    for rep_name, rep_info in (fi or {}).items():
-        if isinstance(rep_info, dict) and 'selected_indices' in rep_info:
-            for idx in rep_info['selected_indices']:
-                selected.add((rep_name, int(idx)))
-    return selected
+    from experiments._shared import hybrid_feature_signature
+    return {(name, index) for name, indices in hybrid_feature_signature(fi) for index in indices}
 
 
 def _alloc_scores_from_fold_search(searches, aug_cond, bp, n_pool):
@@ -417,9 +413,8 @@ def _alloc_scores_from_fold_search(searches, aug_cond, bp, n_pool):
 
 def _features_by_rep(fi):
     """Features the build took from each representation."""
-    return {r: int(len(info['selected_indices']))
-            for r, info in (fi or {}).items()
-            if isinstance(info, dict) and 'selected_indices' in info}
+    from experiments.papers.selected_features import feature_counts
+    return feature_counts(fi)
 
 
 def run(data, config, output_dir, dataset_name):
@@ -458,7 +453,13 @@ def run(data, config, output_dir, dataset_name):
     models = list(decided_models(dataset_name, 'general'))
     print(f"  models: {models} (decided for {dataset_name})")
 
-    total_features = sum(v.shape[1] for v in reps.values())
+    from experiments.papers import main_augmentation, selected_features
+    donor_widths = {}
+    if len(selected_features.conditions(dataset_name)) > 1:
+        if set(augs or {}) != set(main_augmentation.donors(dataset_name)):
+            raise ValueError(f'Incomplete c24 augmentation views for {dataset_name}')
+        donor_widths = {name: int(x.shape[1]) for name, x in augs.items()}
+    total_features = sum(v.shape[1] for v in reps.values()) + sum(donor_widths.values())
 
     # cv_split RAISES (no random-split fallback, feedback_no_random_splits) when
     # the dataset has fewer distinct groups than the requested fold count. If
@@ -813,7 +814,7 @@ def run(data, config, output_dir, dataset_name):
                             _tc = _time.time()
                             try:
                                 if c_fi is None:
-                                    c_preds, c_width, _ = _build_and_score(
+                                    c_preds, c_width, rebuilt = _build_and_score(
                                         t_train, t_val, c_bp, c_aug, m,
                                         ('own', t),
                                         alloc_scores=(
@@ -828,6 +829,8 @@ def run(data, config, output_dir, dataset_name):
                                         t_train, t_val, c_fi, c_aug, m)
                                 cells[m].setdefault((src, t), {})[kind] = {
                                     'score': c_score, 'width': c_width,
+                                    **({'features_by_rep': _features_by_rep(rebuilt)}
+                                       if c_fi is None and c_aug != 'none' else {}),
                                     'n_fit_molecules': int(len(t_train)),
                                     'n_selection_molecules': n_sel,
                                     'selection_saw_target':
@@ -1038,6 +1041,7 @@ def run(data, config, output_dir, dataset_name):
         'n_folds_requested': n_folds_requested,
         'models': models,
         'total_features': total_features,
+        **({'augmentation_widths': donor_widths} if donor_widths else {}),
         'metric': metric_name,
         'lower_is_better': bool(lower_is_better),
         'selection_scope': 'fold_train_rows',

@@ -4,6 +4,8 @@ from collections import Counter
 
 import numpy as np
 
+from experiments.papers import selected_features
+
 
 def _require(ok, where):
     if not ok:
@@ -18,7 +20,7 @@ def _score(value):
     return type(value) in (float, int) and math.isfinite(value)
 
 
-def _recipe(row, grid, model, widths, where):
+def _recipe(row, grid, model, widths, donors, where):
     """The same search record is written for a diagonal and a two-fold exclusion."""
     from kirby.find_best_hybrid import _matched_evaluator_name
 
@@ -30,16 +32,19 @@ def _recipe(row, grid, model, widths, where):
              and bp['budget'] in grid['budgets'] and bp['rep_count'] in counts
              and bp['importance_method'] in grid['importance_methods']
              and bp['allocation_method'] in grid['allocation_methods']
-             and bp['internal_evaluator'] in evaluators and bp['aug_condition'] == 'none',
+             and bp['internal_evaluator'] in evaluators and bp['aug_condition'] in selected_features.conditions(),
              f'{where} recipe or score')
-    # A budget is an upper bound. A view can supply fewer features or none.
-    parts = row['features_by_rep']
-    _require(_positive(row['width_built']) and row['width_built'] <= bp['budget']
-             and all(type(n) is int and 0 <= n <= widths[rep] for rep, n in parts.items())
-             and sum(parts.values()) == row['width_built'], f'{where} selected features')
+    _features(row, widths, donors, bp, row['width_built'], where)
 
 
-def _diagonal(table, records, model, grid, widths):
+def _features(row, widths, donors, bp, built, where):
+    if bp['aug_condition'] != 'none':
+        row = dict(row, augmentation_widths=donors)
+    selected_features.check_counts(row, widths, bp['aug_condition'], bp['budget'], built,
+                                   where=f'c24 {where}')
+
+
+def _diagonal(table, records, model, grid, widths, donors):
     from experiments.complexity.c24_blueprint_transfer import nogueira_stability
 
     stability = table['stability']
@@ -48,11 +53,12 @@ def _diagonal(table, records, model, grid, widths):
     _require(stability['folds'] == folds and stability['n_feature_sets'] == len(folds)
              and set(stability['feature_sets_per_fold']) == set(table['fold_blueprints']) == keys,
              f'{model} fold selections')
+    available = {**widths, **{selected_features.PREFIX + k: v for k, v in donors.items()}}
     selections = []
     for i, fold in enumerate(records):
         where = f'{model} fold {i}'
         row = fold['models'][model]
-        _recipe(row, grid, model, widths, where)
+        _recipe(row, grid, model, widths, donors, where)
         _require(table['fold_blueprints'][str(i)] == dict(row['hybrid'], width_built=row['width_built'])
                  and table['transfer_matrix'][f'{i},{i}'] == row['heldout_score']
                  and table['training_molecules_per_cell'][f'{i},{i}'] == row['n_train_molecules']
@@ -60,13 +66,13 @@ def _diagonal(table, records, model, grid, widths):
         features = stability['feature_sets_per_fold'][str(i)]
         selected = {(rep, idx) for rep, idx in features}
         _require(len(features) == len(selected) == row['width_built']
-                 and all(type(idx) is int and 0 <= idx < widths[rep] for rep, idx in selected)
+                 and all(type(idx) is int and 0 <= idx < available[rep] for rep, idx in selected)
                  and Counter(rep for rep, _ in selected) == Counter(row['features_by_rep']),
                  f'{where} feature indices')
         selections.append(selected)
     sizes = list(map(len, selections))
     # Selecting the entire pool on every fold makes the denominator zero.
-    expected = nogueira_stability(selections, sum(widths.values()))
+    expected = nogueira_stability(selections, sum(available.values()))
     phi = stability['nogueira_phi']
     _require(stability['n_features_selected_per_fold'] == sizes
              and stability['mean_features_selected'] == float(np.mean(sizes))
@@ -74,7 +80,7 @@ def _diagonal(table, records, model, grid, widths):
              and (phi == expected or math.isnan(phi) and math.isnan(expected)), f'{model} stability')
 
 
-def _pair(table, records, model, grid, widths, prefix, c24, source, target):
+def _pair(table, records, model, grid, widths, donors, prefix, c24, source, target):
     key = f'{source},{target}'
     where = f'{model} {source}->{target}'
     pair = table['cell_recipe_provenance'][f'{source}->{target}']
@@ -82,7 +88,7 @@ def _pair(table, records, model, grid, widths, prefix, c24, source, target):
     fit = records[target]['n_train']
     outside = fit - records[source]['n_val']
     a, b = sorted((source, target))
-    _recipe(pair, grid, model, widths, where)
+    _recipe(pair, grid, model, widths, donors, where)
     _require(outside > 0 and pair['folds_excluded_from_selection'] == [a, b]
              and pair['selection_scope'] == 'fold_train_rows'
              and pair['cache_namespace'] == f'{prefix}c24_ocv{len(records)}drop{a}_{b}s{c24.SEED}'
@@ -100,8 +106,11 @@ def _pair(table, records, model, grid, widths, prefix, c24, source, target):
         cell = cells[kind]
         fresh = kind == 'fresh_search_3folds'
         recipe = own if saw_target else pair
+        bp = recipe['hybrid']
+        if kind.endswith('_repicked') and bp['aug_condition'] != 'none':
+            _features(cell, widths, donors, bp, cell['width'], f'{where} {kind}')
         _require('error' not in cell and _score(cell['score']) and _positive(cell['width'])
-                 and cell['width'] <= recipe['hybrid']['budget']
+                 and (bp['aug_condition'] == 'uncapped' or cell['width'] <= bp['budget'])
                  and cell['selection_saw_target'] is saw_target
                  and cell['n_fit_molecules'] == (outside if fresh else fit)
                  and cell['n_selection_molecules'] == (records[source]['n_train'] if saw_target else outside)
@@ -190,10 +199,15 @@ def validate(data, ds, count):
                  and sum(row['n_val'] for row in records) == fp['n_samples'], f'{ds} outer folds')
         dims = data['_rep_dims']
         widths = dims['per_rep']
+        donors = data.get('augmentation_widths', {})
+        methods = selected_features.conditions(ds)
+        selected_features.known_widths(data, widths, methods[-1])
         views = DATASET_REPS['herg_ki' if ds == 'herg_ic50' else ds]['general']
         _require(views and set(widths) == set(views) and all(map(_positive, widths.values()))
                  and dims['n_reps'] == len(widths) and sorted([k, v] for k, v in widths.items()) == fp['reps']
-                 and sum(widths.values()) == data['total_features'] == dims['total_dim'], f'{ds} view widths')
+                 and sum(widths.values()) == dims['total_dim']
+                 and sum(widths.values()) + sum(donors.values()) == data['total_features'],
+                 f'{ds} view widths')
         for i, row in enumerate(records):
             namespace = nested_cv_cache_namespace(i, count, c24.SEED)
             if ds in MOLECULE_MEAN_SEARCH_DATASETS:
@@ -213,9 +227,9 @@ def validate(data, ds, count):
                      and set(table['cell_recipe_provenance']) == {f'{s}->{t}' for s, t in pairs}
                      and set(table['transfer_matrix']) == set(table['training_molecules_per_cell'])
                      == keys | {f'{i},{i}' for i in range(count)}, f'{ds} {model} fold pairs')
-            _diagonal(table, records, model, grid, widths)
+            _diagonal(table, records, model, grid, widths, donors)
             for source, target in pairs:
-                _pair(table, records, model, grid, widths, prefix, c24, source, target)
+                _pair(table, records, model, grid, widths, donors, prefix, c24, source, target)
             _summaries(table, model, count, info.lower_is_better, c24)
     except (KeyError, TypeError, IndexError, AttributeError, OverflowError) as exc:
         raise ValueError(f'Incomplete c24 result for {ds} ({exc})') from exc
