@@ -85,10 +85,12 @@ drawing features from several views or not.
   each allocation method reached are read from them. Per dataset and downstream model, in
   the dataset's own metric, per fold with the spread across folds. This is what justifies searching
   the five allocation methods rather than fixing one. Source: the per-fold searches.
-- **Why run a shorter search?** Full tries every configuration at the budget being
-  compared. Use it as the reference. Compare the same prediction task, model, folds
-  and budget. Give the change in score in the task’s metric and the time saved
-  for the same work. Keep the standard uncapped setting the same on both sides
+- **Why run a shorter search?** Full tries every configuration at the budget
+  chosen by pruning for that model and fold. It tells us what pruning missed
+  at that budget. A different budget might have worked better. Use the
+  [four searches on the same folds](tests/slurm_scripts/runbook/PAPERS.md#compare-each-search-with-full)
+  to report how often a shorter search lost, by how much in the task’s metric
+  and how much time it saved for the same work. Keep the standard uncapped setting the same on both sides
   when augmentation is available.
   - **Fast** tries a short, fixed list. Use it for a first look when time matters.
     How much time does it save and how far is its best score from full?

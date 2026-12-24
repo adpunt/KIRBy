@@ -2103,8 +2103,11 @@ def main(argv=None):
     p.add_argument('--verify', action='store_true', help='check completed results against the current inputs')
     p = sub.add_parser('search-report', help='check pruned budgets and unpruned comparisons')
     p.add_argument('task', nargs='?', help='one prediction task, with scores for every budget')
-    p.add_argument('--matched', action='store_true',
-                   help='compare scores, feature counts and scoring times at the same budget')
+    comparison = p.add_mutually_exclusive_group()
+    comparison.add_argument('--matched', action='store_true',
+                            help='compare scores, feature counts and scoring times at the same budget')
+    comparison.add_argument('--summary', action='store_true',
+                            help='summarize verified differences from full and compare capped with uncapped')
     p = sub.add_parser('pretraining-report', help='show verified held-out scores at both learning rates')
     p.add_argument('task', choices=P.PRETRAINING_DATASETS, help='one pretraining prediction task')
     p = sub.add_parser('sweep-report', help='show the initial model comparison for a prediction task')
@@ -2225,7 +2228,7 @@ def main(argv=None):
         raise SystemExit(paper_results.run(root, a.paper, a.verify))
     if a.cmd == 'search-report':
         from experiments.papers import search_report
-        raise SystemExit(search_report.run(root, a.task, matched=a.matched))
+        raise SystemExit(search_report.run(root, a.task, matched=a.matched, summary=a.summary))
     if a.cmd == 'pretraining-report':
         from experiments.papers import pretraining_ready
         try:

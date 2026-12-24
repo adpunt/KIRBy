@@ -594,7 +594,16 @@ def test_compare_three_conditions_and_keep_scoring_times_separate(tmp_path):
     selected = source['models'][model]
     pairs = list(search_report._matched(selected, full, None, None))
     assert {p['condition']: p['loss'] for p in pairs} == {'none': 0, 'uncapped': .0625, 'capped': 0}
-    lines = matched_searches.report(cfg, full, None, None, pairs)
+    matched = []
+    lines = matched_searches.report(cfg, full, None, None, pairs, comparisons=matched)
+    # The uncapped reference was intentionally given different scores for
+    # shared configurations. Only the full vs full cap comparison can use it.
+    assert any('uncapped' in line and 'excluded from the summary' in line for line in lines)
+    assert {(d['mode'], d['condition']) for d in matched} == {
+        ('pruned', 'original'), ('pruned', 'capped'), ('cap', 'full')}
+    result = matched_searches.summary(matched, 5)
+    assert any('Full capped vs full uncapped | 1/5 folds | better 1 | tied 0 | worse 0'
+               ' | mean loss -0.0625 rmse' in line for line in result)
     assert any('full | 0.3125 | +0 | 13 |' in line for line in lines)
     assert any('full | 0.25 | +0 | 10 |' in line for line in lines)
     full['scores_sha256'] = ''

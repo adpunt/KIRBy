@@ -166,7 +166,7 @@ def _print_matched(selected, full, fast, reduced):
               f"| loss against full at this budget {match['loss']:+} {match['metric']}")
 
 
-def _task(current, name, detailed, *, matched=False):
+def _task(current, name, detailed, *, matched=False, summary=False):
     row = current.row(name)
     if row['kind'] != 'dataset' or row['dataset'] != name:
         raise ValueError(f'Invalid prediction task {name}')
@@ -278,6 +278,7 @@ def _task(current, name, detailed, *, matched=False):
         print(f'  Warning | {message}')
     if matched:
         from experiments.papers import matched_searches
+        measured = []
         if not comparisons:
             print(f'{name} | waiting for the first verified full comparison')
         for (fold, model), full in sorted(comparisons.items()):
@@ -285,11 +286,16 @@ def _task(current, name, detailed, *, matched=False):
                 first = fast.get(fold, {}).get(model)
                 smaller = reduced.get((fold, model))
                 pairs = list(_matched(sources[fold]['models'][model], full, first, smaller))
-                for line in matched_searches.report(settings, full, first, smaller, pairs):
-                    print(line)
+                for line in matched_searches.report(settings, full, first, smaller, pairs,
+                                                    comparisons=measured if summary else None):
+                    if not summary or line.startswith('Check |'):
+                        print(line)
             except ERRORS as exc:
                 print(f'  Invalid comparison | {name} fold {fold} {model} | {exc}')
                 errors.append(str(exc))
+        if summary and comparisons:
+            for line in matched_searches.summary(measured, n_folds):
+                print(line)
     elif detailed:
         for fold, source in sorted(sources.items()):
             work = pruned[P.SEARCH_UNIT.format(fold=fold)]
@@ -330,7 +336,8 @@ def _task(current, name, detailed, *, matched=False):
     return bool(errors)
 
 
-def run(root, task=None, *, matched=False):
+def run(root, task=None, *, matched=False, summary=False):
+    matched = matched or summary
     try:
         current = ledger.PapersLedger(root)
         state = current.load()
@@ -342,17 +349,21 @@ def run(root, task=None, *, matched=False):
             raise ValueError('Expected a registered prediction task in this run')
         print('Only verified scores are shown. Positive full gain means lower error or higher score.')
         if matched:
-            print('Positive loss favours full. The budget was chosen by pruning.')
+            print('Full checks the budget chosen by pruning for that model and fold. '
+                  'It cannot show what full would find at another budget.')
+            print('Positive loss favours the reference. Scores are from inner validation.')
             print('Scoring seconds cover saved configurations only. They omit preparation, '
                   'pruning decisions and interrupted work.')
-            print('Features are the mean across inner folds rounded down. A range indicates ties.')
+            if not summary:
+                print('Feature counts cover the winning inner folds and ties. Older means are labelled.')
         elif task is not None:
             print('Compare inner scores at the budget chosen by pruning. Positive loss favours full.')
             print('Fold times include all models and searches. Comparison times cover one model. '
                   'Do not divide these times to measure speed.')
         invalid = False
         for name in (names if task is None else [task]):
-            invalid |= _task(current, name, task is not None or matched, matched=matched)
+            invalid |= _task(current, name, task is not None or matched, matched=matched,
+                             summary=summary)
         return int(invalid)
     except ERRORS as exc:
         print(f'Cannot read search results. {exc}')

@@ -196,6 +196,10 @@ def test_one_pruned_fold_releases_its_models_then_audits_both_stores(run, monkey
     matched = capsys.readouterr().out
     assert f'full | 0.125 | +0 | {budget} | {calls[0]} | {1.25 * calls[0]:.2f}' in matched
     assert 'pruned | 0.2 | +0.075' in matched
+    assert search_report.run(run.root, TASK, summary=True) == 0
+    simple = capsys.readouterr().out
+    assert 'excluded from the summary' in simple and 'No verified pairs available' in simple
+    assert 'pruned | 0.2 | +0.075' not in simple
     path.write_text(json.dumps(dict(report, full_score=.875)))
     assert audit.run(run.root, verify=True) == 1
     assert f'Check {TASK} {CHECK} {unit}' in capsys.readouterr().out

@@ -1,4 +1,5 @@
 """Compare verified general searches on the same training fold and feature budget."""
+from collections import defaultdict
 from contextlib import closing
 import json
 import math
@@ -62,14 +63,15 @@ def _line(mode, score, loss, data):
     return f"{mode} | {score:.8g} | {loss:+.8g} | {width} | {len(data['scores'])} | {timing} | {source}"
 
 
-def report(settings, full, fast, reduced, pairs):
+def report(settings, full, fast, reduced, pairs, *, comparisons=None):
     """Keep capped, uncapped and original comparisons distinct, including exact ties."""
     task, model, fold = full['prediction_task'], full['model'], full['fold']
     budget, lower = full['budget'], full['lower_is_better']
-    outputs = []
+    outputs, measured, by_method = [], [], {}
     for method, best in full['by_condition'][str(budget)].items():
         label = 'original' if method == 'none' else method
         reference = _measurements(full['db'], task, model, method, budget, best, lower)
+        by_method[method] = (best, reference['seconds'])
         outputs.append(f"{task} | fold {fold} | {model} | {label} | budget {budget} | inner {full['metric']}")
         outputs.append('Search | score | loss vs full | features | configurations | scoring seconds | feature count source')
         outputs.append(_line('full', best, 0., reference))
@@ -85,7 +87,59 @@ def report(settings, full, fast, reduced, pairs):
             outputs.append(_line(mode, pair['score'], pair['loss'], data))
             changed = sum(score != reference['scores'][key] for key, score in data['scores'].items())
             if changed:
-                outputs.append(f"Check | {mode} and full gave different scores for "
-                               f"{changed} shared configurations. Check before attributing a difference "
-                               f"to the shorter search.")
+                outputs.append(f"Check | {task} fold {fold} {model} {label} | {mode} and full gave "
+                               f"different scores for {changed} shared configurations. "
+                               f"This pair is excluded from the summary.")
+                continue
+            measured.append((label, mode, pair['score'], best, data['seconds'], reference['seconds']))
+    if comparisons is not None:
+        # Publish only after checking every condition for this model and fold.
+        if 'uncapped' in by_method and 'capped' in by_method:
+            capped, seconds = by_method['capped']
+            uncapped, reference_time = by_method['uncapped']
+            measured.append(('full', 'cap', capped, uncapped, seconds, reference_time))
+        for label, mode, score, reference, secs, ref_secs in measured:
+            comparisons.append(dict(task=task, fold=fold, metric=full['metric'], model=model,
+                                    condition=label, mode=mode, score=score, reference=reference,
+                                    loss=(1 if lower else -1) * (score - reference),
+                                    seconds=secs, reference_seconds=ref_secs))
     return outputs
+
+
+def summary(measured, n_folds):
+    """Describe each model separately. Every difference uses the same fold on both sides."""
+    groups = defaultdict(dict)
+    for item in measured:
+        key = tuple(item[k] for k in ('task', 'model', 'metric', 'condition', 'mode'))
+        fold = item['fold']
+        if type(fold) is not int or not 0 <= fold < n_folds or fold in groups[key]:
+            raise ValueError(f'Unexpected or repeated fold {fold} in the search comparison')
+        groups[key][fold] = item
+    if not groups:
+        return ['No verified pairs available for a summary.']
+
+    lines = []
+    previous = None
+    for key in sorted(groups, key=lambda k: (k[:3], k[4] == 'cap', k[3:])):
+        task, model, metric, label, mode = key
+        if previous != key[:3]:
+            lines.append(f'{task} | {model} | inner {metric} | reference is full with the same augmentation')
+            previous = key[:3]
+        values = list(groups[key].values())
+        count = len(values)
+        losses = [entry['loss'] for entry in values]
+        worse = sum(x > 0 for x in losses)
+        mean = math.fsum(losses) / count
+        if mode == 'cap':
+            better = sum(x < 0 for x in losses)
+            title = f'Full capped vs full uncapped | {count}/{n_folds} folds | better {better} | tied {count - better - worse}'
+        else:
+            title = f'{mode} {label} | {count}/{n_folds} folds'
+        totals = 'scoring time unavailable'
+        if all(v['seconds'] is not None and v['reference_seconds'] is not None for v in values):
+            used = math.fsum(v['seconds'] for v in values)
+            ref = math.fsum(v['reference_seconds'] for v in values)
+            totals = f'scoring {used:.2f} s vs {ref:.2f} s'
+        lines.append(f'{title} | worse {worse} | mean loss {mean:+.6g} {metric} '
+                     f'| largest loss {max(0., max(losses)):.6g} {metric} | {totals}')
+    return lines

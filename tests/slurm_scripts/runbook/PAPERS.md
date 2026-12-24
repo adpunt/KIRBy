@@ -262,6 +262,18 @@ The ledger checks only the relevant tasks. C01, C04, S01 and the independent Mol
 
 #### Compare each search with full
 
+For each model, how often did a shorter search miss the best result? How much did it lose? Did a cap help? Use the summary first. Replace `logd` with the prediction task you want.
+
+```bash
+python3 -Bu tests/experiments/papers/ledger.py --run "${NEW_RUN:?}" search-report logd --summary
+```
+
+The report gives the number of verified fold pairs, the number with a worse score, and the mean and largest loss in the task’s metric. Each fold counts once. A positive loss favours full. The separate cap comparison uses full on both sides. There, a positive loss favours uncapped and a negative loss favours capped. Full covers only the budget chosen by pruning for that fold and model. Another budget could have worked better.
+
+If the same settings give different scores, the report flags the fold and omits that pair from the summary. Incomplete coverage is shown as a fraction of the planned folds. Each time is the sum for the same folds and budgets on both sides.
+
+For raw scores, feature counts and timings on each fold, run
+
 ```bash
 python3 -Bu tests/experiments/papers/ledger.py --run "${NEW_RUN:?}" search-report logd --matched
 ```
