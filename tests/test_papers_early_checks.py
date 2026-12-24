@@ -250,3 +250,43 @@ def test_no_donor_chosen_needs_real_validation_scores():
     assert check.checked_choice(dict(added=5, admission_scores={'0': -.6, '5': -.5}))
     for scores in (None, {}, {'0': -.6}, {'0': -.6, '5': float('nan')}, {'0': -.6, '5': -.5}):
         assert not check.checked_choice(dict(added=0, admission_scores=scores))
+
+
+@pytest.mark.parametrize('exit_code', [0, 1, None])
+def test_augmentation_gets_remaining_time_after_independent_checks(
+        tmp_path, monkeypatch, capsys, exit_code):
+    root = tmp_path / 'production'
+    check = tmp_path / 'isolated'
+    (root / 'logs').mkdir(parents=True)
+    check.mkdir()
+    calls = []
+    monkeypatch.setattr(early, 'remaining_wall_s', lambda: 3300)
+    monkeypatch.setattr(early, 'session', lambda source: None)
+    monkeypatch.setattr(early, 'prepare', lambda source, data=None: check)
+    monkeypatch.setattr(early, 'run_one', lambda root, job, t: not calls.append((job[-1], t)))
+    monkeypatch.setattr(early, 'run_augmentation',
+                        lambda root, limit, resume: not calls.append(('augmentation', limit)))
+
+    def diagnostic(name, seconds, args, log, env):
+        assert name == 'check_ginkgo' and args == ['--run', str(root.resolve())]
+        assert env['CUDA_VISIBLE_DEVICES'] == '' and env['KIRBY_PAPERS_GPU'] == '0'
+        assert log.parent.parent == root.resolve() / 'logs'
+        log.write_text('Outer fold 3 | gp\n  2 views | previous selection a, b\n'
+                       '  Check | undefined Spearman\n')
+        calls.append(('ginkgo', seconds))
+        return exit_code
+
+    monkeypatch.setattr(early.papers_first_checks, '_run', diagnostic)
+    args = ['--run', str(root), '--check', str(check), '--moleculeace-dir', str(tmp_path),
+            '--only', 'augmentation', 's01', 'c01', 'c04', 'moleculeace', 'ginkgo', '--use-remaining']
+    assert early.main(args) == int(exit_code != 0)
+    assert calls == [('ginkgo', 600), ('reps', 600), ('s01', 600), ('c04', 600),
+                     ('c01', 600), (early.BENCHMARK[2], 600), ('augmentation', None)]
+    report = capsys.readouterr().out
+    assert 'previous selection a, b' in report and 'undefined Spearman' in report
+    assert ('report saved' in report) == (exit_code == 0)
+    assert list(root.iterdir()) == [root / 'logs']
+    calls.clear()
+    with pytest.raises(SystemExit):
+        early.main(['--run', str(root), '--only', 'ginkgo', '--use-remaining'])
+    assert calls == []

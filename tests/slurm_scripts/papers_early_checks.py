@@ -29,7 +29,8 @@ CASES = ((TASK, 'reps', 'reps'), (TASK, 'paper3', 's01'),
 BENCHMARK = (moleculeace_check.NAME, 'paper3', moleculeace_check.UNIT)
 RESERVE = 300
 HERG = tuple(job[2] for job in CASES)
-CHECKS = ('augmentation', 'saved-work', *HERG, 'moleculeace')
+CHECKS = ('augmentation', 'saved-work', 'ginkgo', *HERG, 'moleculeace')
+DEFAULT_LIMIT = 600
 
 
 def session(source=None):
@@ -183,6 +184,37 @@ def timed_out(source, limit):
     return code == 0
 
 
+def ginkgo(source, limit):
+    """Read only the failed searches and keep the diagnostic fits out of the ledger."""
+    left = remaining_wall_s()
+    if left is None or left <= limit + RESERVE:
+        print(f'WAIT | Ginkgo AC-SINS | need more than {limit + RESERVE} seconds on this allocation')
+        return False
+    logs = source / 'logs'
+    if logs.is_symlink() or not logs.is_dir():
+        raise ValueError('Expected the private Papers log directory')
+    folder = Path(tempfile.mkdtemp(prefix='check_ginkgo_', dir=logs))
+    log = folder / 'check.log'
+    print(f'Checking failed Ginkgo AC-SINS searches | {log}', flush=True)
+    tests = papers_first_checks.TESTS
+    env = dict(os.environ, CUDA_VISIBLE_DEVICES='', KIRBY_PAPERS_GPU='0')
+    env['PYTHONPATH'] = os.pathsep.join(filter(None, (str(tests.parent / 'src'), str(tests),
+                                                     env.get('PYTHONPATH'))))
+    code = papers_first_checks._run('check_ginkgo', limit, ['--run', str(source)], log, env)
+    with log.open(errors='replace') as stream:
+        for line in stream:
+            if line.startswith(('Outer fold ', 'Cannot check ', 'No failed ', '  Inner fold ',
+                                '  Check |', '  Representation count ', '  The error ')) or (
+                    'views without Spearman' in line or 'previous selection' in line):
+                print(line.rstrip(), flush=True)
+    if code != 0:
+        print('TIMEOUT | Ginkgo AC-SINS' if code is None else f'Check Ginkgo AC-SINS | exit {code}')
+        papers_first_checks._summary('check_ginkgo', log, True, crashed=code is not None and code < 0)
+        return False
+    print('Ginkgo AC-SINS report saved. No failed search was retried or marked complete.')
+    return True
+
+
 def run(source, data, limit, check=None, saved_work=False, only=None, resume=None):
     session(source)
     selected = set(only) if only else set(HERG)
@@ -199,13 +231,25 @@ def run(source, data, limit, check=None, saved_work=False, only=None, resume=Non
         raise ValueError('Use --check with the separate hERG Ki run for augmentation')
     if 'moleculeace' in selected and data is None:
         raise ValueError('Use --moleculeace-dir with the 30 checked CSV files')
-    ok = True
-    if 'augmentation' in selected:
+    def augmentation(seconds):
         try:
-            ok &= run_augmentation(check.resolve(strict=True), limit, resume)
+            return run_augmentation(check.resolve(strict=True), seconds, resume)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             print(f'Check augmentation | {exc}')
+            return False
+
+    ok = True
+    augmentation_last = limit is None and 'augmentation' in selected
+    if limit is None:
+        limit = DEFAULT_LIMIT
+    if 'ginkgo' in selected:
+        try:
+            ok &= ginkgo(source, limit)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f'Check Ginkgo AC-SINS | {exc}')
             ok = False
+    if 'augmentation' in selected and not augmentation_last:
+        ok &= augmentation(limit)
     if 'saved-work' in selected:
         try:
             ok &= timed_out(source, limit)
@@ -239,6 +283,8 @@ def run(source, data, limit, check=None, saved_work=False, only=None, resume=Non
         except (OSError, ValueError, KeyError, TypeError) as exc:
             print(f'Check MoleculeACE | {exc}')
             ok = False
+    if augmentation_last:
+        ok &= augmentation(None)
     print('No production settings or claims changed. No jobs submitted.')
     return int(not ok)
 
@@ -254,12 +300,12 @@ def main(argv=None):
     parser.add_argument('--only', choices=CHECKS, nargs='+',
                         help='run just the selected checks, including the views each experiment needs')
     times = parser.add_mutually_exclusive_group()
-    times.add_argument('--unit-timeout', type=int, default=600, help='seconds per check')
+    times.add_argument('--unit-timeout', type=int, default=DEFAULT_LIMIT, help='seconds per check')
     times.add_argument('--use-remaining', action='store_true',
-                       help='for --only augmentation use the allocation time left, reserving five minutes')
+                       help='Run augmentation last with the time left, reserving five minutes')
     args = parser.parse_args(argv)
-    if args.use_remaining and args.only != ['augmentation']:
-        parser.error('Use --use-remaining with --only augmentation')
+    if args.use_remaining and 'augmentation' not in (args.only or []):
+        parser.error('Include augmentation in --only when using --use-remaining')
     if args.unit_timeout <= 0:
         parser.error('Use a positive number of seconds')
     try:

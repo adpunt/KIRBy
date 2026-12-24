@@ -4,6 +4,8 @@
 
 ## Where to resume
 
+**24 December, 23:03 UK time.** Use [one ARC session](tests/slurm_scripts/runbook/PAPERS.md#check-ginkgo-and-the-first-experiments-in-one-arc-session) to check Ginkgo, C01, C04, S01, MoleculeACE and the four augmentation fits. The Ginkgo report and independent experiments go first. Augmentation can resume if interrupted. Keep each completed result. The 12 local checks covered the command, including a failure and a timeout. The combined command still needs an ARC run. No submission or change to the production ledger.
+
 **24 December, 22:20 UK time.** ARC at `b0ea8b23` recorded its first three completed main folds. Their scores still need verification. Ginkgo AC-SINS folds 0, 1 and 2 stopped at ten features with the Gaussian process, DeepLIFT and the DNN internal evaluator. Fold 3 stopped because neither representation could be scored. Fold 4 was running. Check the predictions and labels on the training splits and the specific error before any retry. Do not replace an undefined correlation with zero. LogD reached two more time limits. [Latest job report](#arc-progress).
 
 **24 December, 22:13 UK time.** ARC loaded the separate copy at `f51810ef` on `arc-login02`. No fit started there. Production jobs and settings are unchanged by that command. The next check needs an [interactive ARC CPU](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc). There is no reason to repeat the original pruned hERG Ki search.

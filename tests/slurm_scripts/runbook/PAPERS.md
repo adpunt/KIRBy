@@ -616,6 +616,26 @@ Slurm chooses the node within the selected partition on each cluster.
 
 Every command, and what to do when a unit fails, is in `RUN_BOTH_LEDGERS.md`.
 
+## Check Ginkgo and the first experiments in one ARC session
+
+Use the [separate checkout](#one-report-for-tonight) and its printed `REV`. The [allocation command below](#first-experiments-on-arc) runs separately. Wait for the compute node prompt. The login node cannot run the checks.
+
+```bash
+P=/data/stat-ecr/scat9264/papers
+cd "$P/preview_${REV:?Use the checked revision}" &&
+test "$(git rev-parse HEAD)" = "$REV" && git diff --quiet HEAD &&
+export KIRBY_SKIP_INSTALLS=1 &&
+source ./setup.sh &&
+PYTHONPATH="$PWD/src:$PWD/tests" python3 -Bu tests/slurm_scripts/papers_early_checks.py \
+  --run "$P/run_2026_12_18_72fe9ec7" --check "$P/check_pruned_herg_ki_14327266" \
+  --moleculeace-dir /data/stat-ecr/scat9264/moleculeace_benchmark \
+  --only ginkgo s01 c04 c01 moleculeace augmentation --use-remaining
+```
+
+The Ginkgo report compares the earlier choice of views with the highest finite scores. A diagnostic fit can still return an undefined Spearman correlation. The report records the predictions and labels as counts. Each failed production search stays failed until reviewed.
+
+The next checks cover distances in each representation, feature importance and distances, the properties of each view, and the independent MoleculeACE comparison. A failure on Ginkgo leaves them free to run. Each check before augmentation has up to 600 seconds. Augmentation uses the remaining time apart from the final five minutes. If time runs out, use only the unfinished checks. Keep the revision and the printed `--resume-augmentation` argument when continuing a compatible check. Use `--use-remaining` only when the list includes augmentation. All example scores stay out of production.
+
 ## First experiments on ARC
 
 Use [the separate checkout below](#one-report-for-tonight). Check current interactive allocations and the queue on the ARC login node first.
