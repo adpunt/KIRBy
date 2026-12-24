@@ -13,7 +13,7 @@
 | Pretraining | 36 of 55 search comparisons recorded, 0 of 220 training calculations | Verify the two newest comparisons, the molecule lists and the training checks. |
 | New datasets and sequence comparisons | No initial model sweeps registered in this run | Add the new work after the input and model checks. Keep the current 39 vector tasks. |
 
-The two papers share 30 prediction tasks. Count their searches once. One ARC job can finish several calculations. The last report found **150 waiting jobs for 146 ready calculations**, before adding augmentation. Seven jobs recorded as running had no matching live job. Those seven need checking.
+The two papers share 30 prediction tasks. Count their searches once. One ARC job can finish several calculations. The last report found **150 waiting jobs for 146 ready calculations**, before adding augmentation. Seven jobs recorded as running had no matching live job. Those seven need checking. The [ARC queue preview](tests/slurm_scripts/runbook/PAPERS.md#top-up-general-arc-jobs) now subtracts existing waiting jobs. Check it again after adding the two searches. A full waiting list today does not cover experiments that are still closed.
 
 ## What to do first
 

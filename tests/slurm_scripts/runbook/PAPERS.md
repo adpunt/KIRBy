@@ -613,3 +613,17 @@ python3 -Bu tests/slurm_scripts/papers_early_checks.py --run "$NEW_RUN" --molecu
 ```
 
 Look for FINISHED for the hERG Ki views, S01, C04, C01 and the separate MoleculeACE comparison. Each has up to 600 seconds. The command allows 300 seconds for the end of the allocation. WAIT means there was too little time to start that calculation. TIMEOUT means the calculation started and needs its log reviewed. Repeating with unchanged source settings checks earlier saved results and leaves failed attempts in place. Check each log before opening the corresponding production work. Main searches stay closed in both private runs.
+
+## Top up general ARC jobs
+
+Use this after checking the progress report, saved work from timeouts and the time each job needs. On the ARC login node, use the production checkout. The following example uses the 48-hour request already used for the December run. A calculation with no recorded duration is counted separately because the time needed is unknown.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy
+export KIRBY_SKIP_INSTALLS=1
+source ./setup.sh
+export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
+python3 -Bu tests/slurm_scripts/queue_ledgers.py submit ready --papers-only --run "$NEW_RUN" --time 2-00:00:00 --dry-run
+```
+
+The preview counts each waiting ARC job once and reports work needing longer. It includes confirmed retries. Work marked running without confirmed accounting stays out. It does not predict when later experiments will become eligible. For the reviewed wall time, remove `--dry-run` to make a fresh count and submit the difference. The ledger assigns the next available work when each job starts. A job can take more work when it finishes. Check the count again after opening further work. Explicit numeric requests for future work still behave as before. GPU requests are separate.

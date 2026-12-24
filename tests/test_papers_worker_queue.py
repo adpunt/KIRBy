@@ -350,3 +350,37 @@ def test_general_batch_reads_named_reservations_after_locking(batch, monkeypatch
     monkeypatch.setattr(queue, 'papers_run', check)
     run(1)
     assert sent == ['11:59:00']
+
+
+def test_ready_adds_only_uncovered_calculations_that_fit(batch, capsys, monkeypatch):
+    root, run, jobs, sent = batch
+    options = queue.probe()
+    monkeypatch.setattr(queue, 'probe', lambda wall, **kw: [o for o in options if o['wall'] == wall])
+    run('ready', '--time', '11:59:00', '--dry-run')
+    preview = capsys.readouterr().out
+    assert '1 more fit' in preview and '2 need a longer job' in preview
+    assert not jobs and not sent and not (root / 'worker_submissions.lock').exists()
+    run('ready', '--time', '11:59:00')
+    run('ready', '--time', '11:59:00')
+    assert sent == ['11:59:00']
+    run('ready', '--long')
+    run('ready', '--long')
+    assert sent == ['11:59:00', '47:59:00', '47:59:00']
+    assert '3 waiting ARC jobs cover 3 of 3' in capsys.readouterr().out
+
+
+def test_ready_requires_a_named_run_and_wall_and_rechecks_the_queue(batch, monkeypatch):
+    root, run, jobs, sent = batch
+    for extras in ([], ['--papers-only', '--time', '12:00:00'],
+                   ['--papers-only', '--run', str(root)],
+                   ['--papers-only', '--run', str(root), '--step', 'reps', '--time', '12:00:00']):
+        with pytest.raises(SystemExit) as exc:
+            queue.main(['submit', 'ready', *extras])
+        assert exc.value.code == 2
+    monkeypatch.setattr(queue, 'papers_run', lambda n, path: (path, []))
+    run('ready', '--long')
+    monkeypatch.setattr(queue, 'papers_run',
+                        lambda n, path: (path, [1234, 5000] if n == 'ready' else [1234]))
+    with pytest.raises(SystemExit, match='Fewer eligible'):
+        run('ready', '--long')
+    assert not sent

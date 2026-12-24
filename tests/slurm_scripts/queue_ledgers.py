@@ -5,6 +5,7 @@
     python3 tests/slurm_scripts/queue_ledgers.py status --run FOLDER    Papers units and jobs for this run
     python3 tests/slurm_scripts/queue_ledgers.py submit 20     20 jobs
     python3 tests/slurm_scripts/queue_ledgers.py submit 20 --papers-only --dry-run
+    python3 tests/slurm_scripts/queue_ledgers.py submit ready --papers-only --run FOLDER --time 2-00:00:00 --dry-run
     python3 tests/slurm_scripts/queue_ledgers.py smoke --run FOLDER --dataset caco2 --step reps --unit reps --timeout 600
     python3 tests/slurm_scripts/queue_ledgers.py check --interactive --cpus 8 --mem 64G --time 04:00:00
     python3 tests/slurm_scripts/queue_ledgers.py submit 60 --long   check long walls first
@@ -522,12 +523,15 @@ def papers_run(n, selected=None):
         print(f'Excluded {running} units marked running. Use ledger.py audit --jobs to '
               'distinguish active jobs from stale claims.')
     count = len(requirements)
+    if not count and n == 'ready':
+        print(f'No eligible Papers work for {MEM} jobs. Nothing submitted.')
+        return root, []
     if not count:
         sys.exit(f'No eligible Papers work for {MEM} jobs. Nothing submitted.')
     if n is None:
         return root, requirements
     print(f'Papers run {root} has {count} eligible units for {MEM} jobs before wall checks.')
-    if n > count:
+    if n != 'ready' and n > count:
         print(f'Warning: {n} jobs requested for {count} eligible units. Request unchanged.', file=sys.stderr)
     return root, requirements
 
@@ -676,9 +680,28 @@ def cmd_submit(a):
                 sys.exit('Another batch is being submitted for this run. Nothing submitted.')
             if not smoke:
                 papers, requirements = papers_run(a.n, papers)
+            if a.n == 'ready' and not requirements:
+                return
             workers = worker_queue.pending(papers, my_jobs(strict=True))
-            available = (worker_queue.unmatched(requirements, workers) if smoke
-                         else worker_queue.remaining(requirements, workers, a.n))
+            if a.n == 'ready':
+                # Estimate capacity only. General jobs still take whatever the
+                # ledger assigns at their start, including newly ready work.
+                available = worker_queue.unmatched(requirements, workers)
+                wall = wall_seconds(a.time if a.time else FULL_WALL)
+                fits = sum(t < worker_queue.usable_seconds(wall) for t in available)
+                print(f'{len(workers)} waiting ARC jobs cover {len(requirements) - len(available)} '
+                      f'of {len(requirements)} ready calculations. {fits} more fit the requested time. '
+                      f'{len(available) - fits} need a longer job.')
+                if not fits:
+                    print('No additional jobs requested. Nothing submitted.')
+                    return
+                from copy import copy
+                a = copy(a)
+                a.n = fits
+                a.ready = True
+            else:
+                available = (worker_queue.unmatched(requirements, workers) if smoke
+                             else worker_queue.remaining(requirements, workers, a.n))
             if smoke and a.n > len(available):
                 sys.exit(f'{len(available)} eligible Paper 3 checks after waiting workers. '
                          f'{a.n} jobs requested. Nothing submitted.')
@@ -752,6 +775,9 @@ def _submit_batch(a, papers, requirements, *, workers=None, longest=0):
                   f"Allow {worker_queue.SETUP_SECONDS} seconds for setup and verification.")
         print(f"{n} jobs on {cluster} {o['partition']}, {o['wall']}, {CPUS} CPUs, {MEM}, "
               f"estimated start {o['start']}")
+        if a.dry_run and getattr(a, 'ready', False):
+            print('Preview only. Each job asks the ledger for work when it starts.')
+            continue
         for _ in range(n):
             cmd = (['sbatch', '--parsable'] + shape(cluster, o['partition'], o['wall'])
                    + ['--job-name=kl', f'--output={log_dir}/kl_%j.out',
@@ -1026,7 +1052,8 @@ def main(argv=None):
     estimate.add_argument('--run', type=named_run, help='estimate only this Papers run from its own timings')
     estimate.set_defaults(fn=cmd_estimate)
     p = sub.add_parser('submit')
-    p.add_argument('n', type=int)
+    p.add_argument('n', type=lambda value: value if value == 'ready' else int(value),
+                   help='number of jobs, or ready for the work beyond waiting ARC jobs')
     p.add_argument('--long', action='store_true', help='compare starts at 47:59:00 on medium and long')
     p.add_argument('--dry-run', action='store_true')
     scope = p.add_mutually_exclusive_group()
@@ -1068,7 +1095,11 @@ def main(argv=None):
                 raise ValueError
         except ValueError:
             ap.error('Give a positive wall with --time [days-]HH:MM:SS')
-    if a.cmd == 'submit' and a.n < 1:
+    if a.cmd == 'submit' and a.n == 'ready':
+        if (not a.papers_only or not a.run or a.step or a.gpu or a.paper3_smoke
+                or not (a.time or a.long)):
+            ap.error('Use submit ready --papers-only --run PATH with --time WALL or --long')
+    elif a.cmd == 'submit' and a.n < 1:
         ap.error('Request a positive number of jobs')
     if a.cmd == 'submit' and a.timeout is not None and not a.paper3_smoke:
         ap.error('--timeout requires --paper3-smoke')
