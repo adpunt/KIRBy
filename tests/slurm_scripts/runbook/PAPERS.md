@@ -684,8 +684,39 @@ export REV="$(git rev-parse FETCH_HEAD)" && (
   export KIRBY_SKIP_INSTALLS=1
   source ./setup.sh &&
   PYTHONPATH="$PWD/src:$PWD/tests" python3 -Bu tests/slurm_scripts/papers_tonight.py \
-    --run "$P/run_2026_12_18_72fe9ec7" --check "$P/check_pruned_herg_ki_14327266"
+    --run "$P/run_2026_12_18_72fe9ec7" --check "$P/check_pruned_herg_ki_14327266" \
+    --worker-repo /data/stat-ecr/scat9264/KIRBy
 )
 ```
 
-Use the updated code, including when the production checkout is still on an earlier revision and you use a separate checkout for the preview. Only confirmed active work counts as running. The report checks known time limits and the 64G request. Jobs can end before a long calculation finishes, especially when there are no previous timings. Use `status --track --details` to follow the counts in each log. Recheck the files in `audit --verify` before treating a result as verified.
+Waiting jobs from the December submission run the code in `/data/stat-ecr/scat9264/KIRBy` when Slurm starts them. The report compares tracked files there with the copy under `preview_$REV`. If these differ or either copy cannot be checked, the report labels the queue counts as estimates after updating the code. Jobs already running can still use earlier code.
+
+Only confirmed active work counts as running. The report checks known time limits and the 64G request. Jobs can end before a long calculation finishes, especially when there are no previous timings. Use `status --track --details` to follow the counts in each log. Recheck the files in `audit --verify` before treating a result as verified.
+
+## Use the checked revision for the waiting jobs
+
+After the [interactive checks](#first-experiments-on-arc), return to the login node. Use the `REV=...` line printed for the checkout that passed. This fast-forwards the production checkout to that revision and previews the two searches again. It leaves the settings and jobs alone. If Git reports local edits or the checkout has advanced, inspect the difference before proceeding.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy &&
+test "$(git branch --show-current)" = similarity-metrics-study &&
+git merge-base --is-ancestor HEAD "${REV:?Use the checked revision}" &&
+git merge --ff-only "$REV" &&
+test "$(git rev-parse HEAD)" = "$REV" &&
+export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7 KIRBY_SKIP_INSTALLS=1 &&
+source ./setup.sh &&
+python3 -Bu tests/slurm_scripts/papers_tonight.py --run "$NEW_RUN" --worker-repo "$PWD"
+```
+
+Use the **Production** preview for the December run. It should add 310 searches on 31 tasks if neither method has been added yet. Keep the 195 original searches. The separate hERG Ki preview applies only to its own folder. Check that the report shows matching code. Paste its `PRODUCTION_PREVIEW=...` line and run the following to add the approved searches.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy &&
+test "$(git rev-parse HEAD)" = "${REV:?Use the checked revision}" &&
+export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7 &&
+python3 -Bu tests/experiments/papers/enable_augmentation.py --run "$NEW_RUN" \
+  --methods capped uncapped --apply "${PRODUCTION_PREVIEW:?Use the reviewed December preview}" &&
+python3 -Bu tests/slurm_scripts/papers_tonight.py --run "$NEW_RUN" --worker-repo "$PWD"
+```
+
+Once both methods are in the December run, [preview additional general jobs](#top-up-general-arc-jobs). Recount after opening each group of experiments.

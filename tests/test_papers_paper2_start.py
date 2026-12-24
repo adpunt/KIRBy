@@ -198,8 +198,11 @@ def test_tonight_keeps_the_december_run_and_isolated_check_separate(december, mo
     sources = [path, run.path, check.path, check.root / ledger.SETTINGS_NAME]
     before = [p.read_bytes() for p in sources]
     capsys.readouterr()
-    tonight.report(run.root, check.root)
+    monkeypatch.setattr(tonight, '_worker_code', lambda repo: False)
+    tonight.report(run.root, check.root, run.root.parent)
     report = capsys.readouterr().out
+    assert 'Estimate after updating the code | With both searches' in report
+    assert 'Check the production checkout before adding jobs' in report
     assert 'Pruned, original | 0/195 | 1 | 0 | 4' in report
     assert 'Check arc 7 | herg_ki search_pruned search_f1 | TIMEOUT' in report
     assert 'Isolated check | prediction tasks 1 | 10 more' in report
@@ -216,3 +219,28 @@ def test_tonight_keeps_the_december_run_and_isolated_check_separate(december, mo
     assert 'both already planned' in repeat and 'With both searches' not in repeat
     assert 'Pruned, capped | 0/155 | 0 | 0 | 5' in repeat
     assert 'Pruned, uncapped | 0/155 | 0 | 0 | 5' in repeat
+
+
+def test_worker_code_compares_both_checkouts_without_running_them(tmp_path, monkeypatch, capsys):
+    from types import SimpleNamespace
+    from slurm_scripts import papers_tonight as tonight
+
+    here = tonight.TESTS.parent
+    changes = {tmp_path: '', here: ''}
+
+    def git(args, **kwargs):
+        assert args[:2] == ['git', '-C']
+        directory = type(tmp_path)(args[2])
+        if args[4] == 'rev-parse':
+            return SimpleNamespace(stdout=('1' if directory == here else '2') * 40)
+        assert args[4] == 'diff' and '--name-only' in args
+        assert args[7] == ('HEAD' if directory == here else '1' * 40)
+        return SimpleNamespace(stdout=changes[directory])
+
+    monkeypatch.setattr(tonight.subprocess, 'run', git)
+    assert tonight._worker_code(tmp_path)
+    changes[tmp_path] = 'tests/experiments/papers/ledger.py'
+    assert not tonight._worker_code(tmp_path)
+    changes[tmp_path], changes[here] = '', 'tests/experiments/papers/worker.py'
+    assert not tonight._worker_code(tmp_path)
+    assert 'waiting jobs from' in capsys.readouterr().out

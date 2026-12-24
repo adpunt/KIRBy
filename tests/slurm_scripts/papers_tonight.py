@@ -7,6 +7,7 @@ import argparse
 from collections import Counter
 from copy import deepcopy
 from pathlib import Path
+import subprocess
 import sys
 import time
 
@@ -97,7 +98,7 @@ def _coverage(current, ready, waiting, title):
     return sum(left)
 
 
-def _first(current, jobs, retries, waiting):
+def _first(current, jobs, retries, waiting, prefix=''):
     cfg = current.settings(False)
     for paper, keys in early_experiments.AVAILABLE.items():
         if cfg['open'].get(paper):
@@ -121,7 +122,7 @@ def _first(current, jobs, retries, waiting):
             moleculeace_check.private_files(directory)
         except (ValueError, OSError) as exc:
             print(f'MoleculeACE | {exc}')
-    _coverage(current, eligible, waiting, 'Including those experiments')
+    _coverage(current, eligible, waiting, prefix + 'Including those experiments')
 
 
 def _augment(current, label):
@@ -129,10 +130,43 @@ def _augment(current, label):
     n = sum(map(len, additions.values()))
     print(f'{label} | prediction tasks {len(tasks)} | {n} more capped and uncapped searches in total'
           + (f' | preview {token}' if n else ' | both already planned'))
+    if n and label == 'Production':
+        print(f'PRODUCTION_PREVIEW={token}')
     return proposed, additions
 
 
-def report(root, check=None):
+def _worker_code(worker_repo):
+    """Waiting general jobs read their original checkout only when they start."""
+    paths = ('setup.sh', 'tests/slurm_scripts/papers_worker.sh',
+             'tests/experiments/papers/*.py', 'tests/experiments/_shared.py',
+             'tests/experiments/orchestrate/search_unit.py', 'tests/experiments/decided_grid.py',
+             'tests/experiments/opig_moleculeace_cliff_check.py', 'src/kirby/find_best_hybrid.py',
+             'src/kirby/representations/*.py')
+
+    def git(directory, *args):
+        return subprocess.run(['git', '-C', str(directory), '--no-pager', *args],
+                              capture_output=True, text=True, timeout=10, check=True).stdout.strip()
+
+    try:
+        here = TESTS.parent
+        preview = git(here, 'rev-parse', '--verify', 'HEAD')
+        actual = git(worker_repo, 'rev-parse', '--verify', 'HEAD')
+        print(f'Code | report {preview[:8]} | waiting jobs from {worker_repo} at {actual[:8]}')
+        changes = git(worker_repo, 'diff', '--no-ext-diff', '--name-only', preview, '--', *paths)
+        local = git(here, 'diff', '--no-ext-diff', '--name-only', 'HEAD', '--', *paths)
+    except (OSError, subprocess.SubprocessError):
+        print('Check | Could not compare the report with the checkout used by waiting jobs.')
+        return False
+    different = set(changes.splitlines() + local.splitlines())
+    if different:
+        print(f'Check | {len(different)} files differ from the reviewed code. '
+              f'Check {", ".join(sorted(different)[:3])}.')
+        return False
+    print('The tracked Papers job files checked match. Jobs already running can use earlier code.')
+    return True
+
+
+def report(root, check=None, worker_repo=None):
     current = queue.papers_available(root, view_snapshot=True)
     cfg = current.settings()
     jobs = queue.my_jobs(strict=True)
@@ -142,8 +176,13 @@ def report(root, check=None):
     waiting = worker_queue.pending(root, jobs), worker_queue.pending(root, jobs, large=True)
     ready = list(queue.papers_candidates(live, cfg, jobs))
     print(f'Papers run {current.root}')
+    prefix = ''
+    if worker_repo is not None and not _worker_code(worker_repo):
+        print('Queue estimates assume the checked code is installed before waiting jobs start. '
+              'Check the production checkout before adding jobs.')
+        prefix = 'Estimate after updating the code | '
     _counts(live, checked, ready)
-    _coverage(live, ready, waiting, 'Now')
+    _coverage(live, ready, waiting, prefix + 'Now')
     for cluster, step, task, key, unit, status, reason, _, _ in checked:
         if status != 'active':
             job = (unit.get('job') or '?').split(':')[:2]
@@ -164,8 +203,8 @@ def report(root, check=None):
     future = _preview(current, settings, retries, additions)
     if additions:
         after = list(queue.papers_candidates(future, settings, jobs))
-        _coverage(future, after, waiting, 'With both searches')
-    _first(future, jobs, retries, waiting)
+        _coverage(future, after, waiting, prefix + 'With both searches')
+    _first(future, jobs, retries, waiting, prefix)
     if current.settings() != cfg:
         raise ValueError('Settings changed. Repeat the report.')
     if current.load() != live.state:
@@ -177,9 +216,10 @@ def main(argv=None):
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument('--run', required=True, type=Path)
     args.add_argument('--check', type=Path)
+    args.add_argument('--worker-repo', type=Path, help='checkout used when the queued ARC jobs start')
     a = args.parse_args(argv)
     try:
-        report(a.run, a.check)
+        report(a.run, a.check, a.worker_repo)
     except (ValueError, OSError, TypeError, KeyError, ImportError, AttributeError) as exc:
         args.error(str(exc))
 
