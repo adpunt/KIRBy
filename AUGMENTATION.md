@@ -1607,6 +1607,38 @@ The counts use any improvement at six decimal places. The October rule used a mi
 The two methods cover different sets of tasks and settings. Several comparisons use the same samples.
 The absolute change in score and the time for each comparison appear below.
 
+### How large were the changes?
+
+The [earlier rule](scratchpad/precompute_cuts/scripts/aug.py) compared changes with 1% of the absolute original score, or 3% on smaller datasets.
+In the matched results, the smaller datasets were binding free energy and the four Ginkgo tasks.
+Applying those margins to each model's best score gives the following counts. The earlier analysis applied the margins to the mean of the ten best scores.
+
+| When augmentation enters | Improved beyond the margin | Within the margin | Worsened beyond the margin |
+|---|---:|---:|---:|
+| After selecting the hybrid | 1 | 49 | 27 |
+| During hybrid selection | 11 | 60 | 6 |
+
+Eleven comparisons across seven tasks improved beyond the margin when the search selected among augmented candidates.
+Only the ADME RLM SVM also passed the margin when augmentation was applied to the original winning settings.
+Positive percentages mean lower RMSE or a higher correlation or MCC.
+
+| Prediction task | Model | Method | Relative improvement in the best score |
+|---|---|---|---:|
+| LogD | DNN | Capped | 1.48% |
+| LogD | DNN | Uncapped | 1.08% |
+| ADME RLM | SVM | Uncapped | 1.02% |
+| Binding free energy | DNN | Capped | 6.63% |
+| Binding free energy | DNN | Uncapped | 6.63% |
+| Ginkgo colloidal stability | DNN | Capped | 8.55% |
+| Ginkgo colloidal stability | DNN | Uncapped | 4.54% |
+| Ginkgo HIC | GP | Capped | 4.60% |
+| Ginkgo HIC | GP | Uncapped | 3.24% |
+| H3K9ac | DNN | Uncapped | 1.25% |
+| H3K9me3 | LightGBM | Uncapped | 1.39% |
+
+For QM9 HLG, the DNN improvement with capped augmentation was 0.52%.
+These historical margins describe the size of the changes. No cutoff for the current Papers run follows from these counts.
+
 <details>
 <summary>All 77 matched comparisons on 24 prediction tasks</summary>
 
@@ -1739,3 +1771,32 @@ The [Paper 2 comparison](PAPER_2_OUTLINE.md#L167) adds features to a single view
 That comparison alone cannot measure the effect of letting augmented hybrids win the main search.
 For a comparison of search methods, the original and augmented searches would need the same outer training samples and the same held-out samples.
 Each search would choose its own winner using training samples only. No choice between the two search methods has been recorded.
+
+### Paper 2 augmentation comparison
+
+The [Paper 2 settings](tests/experiments/papers/augmentation.py) apply to C21 only.
+The main searches have a separate setting. Selecting a method for C21 leaves the candidates in those searches unchanged.
+The [preview](tests/experiments/papers/paper_start.py) counts pending tasks with and without registered engineered features.
+Of the 39 registered vector tasks, 31 have engineered features and eight lack them.
+The eight are the two AbAgym tasks, both CDR flexibility tasks, anti-coronavirus binding, both HER2 tasks and antibody humanness.
+The comparison with features from other views remains defined. C21 cannot report a complete comparison with the missing engineered features.
+
+For each prediction task the ledger reads `paper2.c21_admission` and `paper2.c21_comparison` by task name.
+Both remain unset until chosen. The comparison names one single view and the hybrid to use.
+
+| Input | Meaning |
+|---|---|
+| `c21_admission` | List of methods for deciding which features to keep. The code accepts `capped`, `uncapped` and `all`. |
+| `view` | Name of the single view from the task's general search. |
+| `hybrid` | `pruned_winner` uses the verified winner for each model and outer fold. `fixed` uses the fixed C21 comparison. |
+| `hybrid_budgets` | Feature budgets for the fixed comparison only. |
+| `top_n` | Maximum features offered by each other view. |
+| `n_seeds` | Fits averaged for each model on each fold. |
+| `candidate_ranking` and `max_candidates` | Ranking by residual correlation or random forest importance and the number of candidates considered for capped or uncapped augmentation. |
+| `augmentation_budget` | Number of features per donor for `all`. |
+
+The same selected hybrid supplies the original and augmented comparisons on each fold.
+The held-out samples cannot choose the winner or set the noise scale for the decoy that copies existing features.
+The saved results record both decoy counts. A nonzero count is a result and stays visible.
+The ledger rejects missing conditions, changed settings and a changed original search for the pruned winner.
+No current C21 held-out results have been verified on ARC.

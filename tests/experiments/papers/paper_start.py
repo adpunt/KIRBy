@@ -78,7 +78,11 @@ def proposal(current, paper='paper3'):
 
 def _paper2_choices(current, settings):
     """Count the first Paper 2 requirement independently of unfinished searches."""
+    from experiments.papers.augmentation import views_for
+
     counts = Counter()
+    missing_donors = []
+    augmented = 0
     without = 0
     for task in _tasks(current, 'paper2'):
         row = current.row(task)
@@ -86,6 +90,11 @@ def _paper2_choices(current, settings):
         for key, work in step['units'].items():
             if work['status'] != 'pending':
                 continue
+            if key == 'c21':
+                if views_for(task).get('augmentation'):
+                    augmented += 1
+                else:
+                    missing_donors.append(task)
             why = paper2.hold(settings, row, step, key)
             if plan.META_UNIT_RE.fullmatch(key):
                 why = why or ledger.meta_learner_hold(settings, task)
@@ -94,6 +103,7 @@ def _paper2_choices(current, settings):
                 without += 1
                 continue
             reason = why.replace(f'paper2.c21_admission.{task}', 'paper2.c21_admission')
+            reason = reason.replace(f'paper2.c21_comparison.{task}', 'paper2.c21_comparison')
             counts[key, reason.removesuffix(' on ' + task).removesuffix(' for ' + task)] += 1
     print(f'Paper 2 | {without} pending with no further Paper 2 settings required | '
           f'{sum(counts.values())} waiting for a choice or earlier experiment')
@@ -101,7 +111,12 @@ def _paper2_choices(current, settings):
         print('First unmet Paper 2 requirement for each pending calculation')
     for (key, why), count in sorted(counts.items()):
         print(f'  {key} | {count} pending | {why}')
-    print('Each task still needs its own five pruned folds. See eligibility below.')
+    if augmented or missing_donors:
+        print(f'C21 pending | {augmented} tasks with engineered augmentation features | '
+              f'{len(missing_donors)} without')
+        if missing_donors:
+            print('  No engineered augmentation features registered | ' + ', '.join(sorted(missing_donors)))
+    print('See eligibility below for the searches and other requirements of each task.')
 
 
 def describe(current, proposed, paper='paper3'):

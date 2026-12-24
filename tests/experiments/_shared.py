@@ -6529,7 +6529,7 @@ def make_noise_donor(n_samples, n_features, rng):
     return rng.standard_normal((n_samples, n_features))
 
 
-def make_echo_donor(base_X, n_cols, jitter, rng):
+def make_echo_donor(base_X, n_cols, jitter, rng, *, train_idx=None):
     """Features copied out of the base representation and roughed up slightly.
 
     Each copied feature gets Gaussian noise added at `jitter` times that
@@ -6543,7 +6543,9 @@ def make_echo_donor(base_X, n_cols, jitter, rng):
 
     Returns None when the base has no varying feature at all.
     """
-    sd = base_X.std(axis=0)
+    # In an outer fold, select features and fit the noise scale on training
+    # samples only. Apply the same transform to all samples.
+    sd = (base_X if train_idx is None else base_X[train_idx]).std(axis=0)
     live = np.flatnonzero(sd > 0)
     if live.size == 0:
         return None
@@ -6553,7 +6555,7 @@ def make_echo_donor(base_X, n_cols, jitter, rng):
     return echo
 
 
-def plant_decoys(donors, base_X, rng, echo_cols=64, echo_jitter=0.05):
+def plant_decoys(donors, base_X, rng, echo_cols=64, echo_jitter=0.05, *, train_idx=None):
     """Add both decoy donors to a {name: features} pool. Returns a new dict.
 
     The noise donor is matched in width to the real donors combined. Build the
@@ -6566,7 +6568,7 @@ def plant_decoys(donors, base_X, rng, echo_cols=64, echo_jitter=0.05):
     n_samples = base_X.shape[0]
     if n_real > 0:
         out[NOISE_DONOR] = make_noise_donor(n_samples, n_real, rng)
-    echo = make_echo_donor(base_X, echo_cols, echo_jitter, rng)
+    echo = make_echo_donor(base_X, echo_cols, echo_jitter, rng, train_idx=train_idx)
     if echo is not None:
         out[ECHO_DONOR] = echo
     return out

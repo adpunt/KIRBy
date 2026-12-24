@@ -314,9 +314,9 @@ Of 1,412 molecules, 253 and 233 shared feature vectors on folds 0 and 1 respecti
 With augmentation, the counts were 224 and 199. Mean held-out RMSE fell from 0.708 to 0.702 pKi.
 The full graph kernel alone gave 0.641 pKi. This check did not test adding MACCS to the full view.
 
-The [current augmentation code](tests/experiments/complexity/c21_single_rep_augmentation.py) uses fixed hybrid settings and skips the augmented hybrid when the general search excludes augmentation.
-The [ledger check](tests/experiments/papers/paper2.py) requires the augmented hybrid.
-Question 16 remains open. No comparison with the winning hybrid from the current searches has been verified.
+The earlier experiment used fixed hybrid settings and skipped the augmented hybrid when the general search excluded augmentation.
+The [Paper 2 comparison](AUGMENTATION.md#paper-2-augmentation-comparison) now reads its own settings, including the named single view and the choice of hybrid.
+Question 16 remains open. No comparison with the winning hybrid from the current searches has been verified on ARC.
 
 ### 22. Can augmentation change which hybrid wins?
 
@@ -327,6 +327,10 @@ The counts refer to earlier search scores. The difference in held-out scores is 
 |---|---:|---|
 | After choosing the hybrid | 15 of 77 | A separate experiment can use the current winners. |
 | While choosing the hybrid | 50 of 77 | Each affected fold needs augmented candidates evaluated separately. The existing searches supply unaugmented results. |
+
+The [size of the change](AUGMENTATION.md#how-large-were-the-changes) matters.
+With the earlier 1% and 3% margins, 1 of 77 comparisons improved beyond the margin after selection and 11 of 77 during selection.
+The median relative improvements across the 77 comparisons were −0.51% and +0.12% respectively.
 
 Question 22 affects the choice of hybrid for both papers. Question 16 concerns adding features to an existing hybrid and a strong single view in Paper 2.
 Question 7 concerns whether two specific views distinguish molecules with identical feature values.

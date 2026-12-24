@@ -1070,6 +1070,11 @@ def run_all(dataset_name: str, output_dir: str,
     # NaN guard: some reps produce NaN for certain sequences. Replace with 0 and warn.
     reps = data.get('reps', {})
     for rname, X in list(reps.items()):
+        if os.environ.get('KIRBY_PAPERS_RUN'):
+            from experiments.papers.training_views import TrainingView
+            if isinstance(X, TrainingView):
+                # The fitted values are checked on each training split.
+                continue
         nan_count = int(np.isnan(X).sum())
         if nan_count > 0:
             pct = 100 * nan_count / X.size
@@ -1188,6 +1193,7 @@ def run_all(dataset_name: str, output_dir: str,
                     from experiments.papers.paper2 import validate
                     from experiments.papers.additional_search import record_id
                     from experiments.papers.feature_selection_results import from_environment
+                    from experiments.papers import augmentation
                     try:
                         if _prev.get('reduced_search_id') != record_id(dataset_name):
                             raise ValueError('Different reduced search settings')
@@ -1195,8 +1201,8 @@ def run_all(dataset_name: str, output_dir: str,
                             'n_outer_folds': config['n_splits'],
                             'paper2': {'c16_sweeps': json.loads(os.environ.get('KIRBY_C16_SWEEPS', '{}')),
                                        'c17_mrmr': from_environment() if exp_id == 'c17' else None,
-                                       'c21_admission': {dataset_name: os.environ.get(
-                                           'KIRBY_C21_STRATEGIES', '').split(',')}}},
+                                       **(augmentation.from_environment(dataset_name)
+                                          if exp_id == 'c21' else {})}},
                                  complexity_dir=output_dir)
                     except (ValueError, TypeError, KeyError, IndexError) as exc:
                         _stale = f'Paper 2 result incomplete ({exc})'
@@ -1266,6 +1272,9 @@ def run_all(dataset_name: str, output_dir: str,
             kwargs['c06_results_dir'] = output_dir
         elif exp_id == 'c11':
             kwargs['recipe_search'] = c11_recipe_search
+        elif exp_id == 'c21' and os.environ.get('KIRBY_PAPER2_TASK'):
+            from experiments.papers import augmentation
+            kwargs.update(augmentation.arguments(dataset_name))
 
         try:
             exp_result = mod.run(data, config, output_dir, dataset_name, **kwargs)

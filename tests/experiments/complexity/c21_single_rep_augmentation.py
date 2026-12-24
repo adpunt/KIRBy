@@ -100,6 +100,8 @@ import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
+from dataclasses import replace
+
 import numpy as np
 
 from experiments.papers.model_limits import training_size
@@ -599,7 +601,7 @@ def _fit_score_seeds(Xtr, ytr, Xva, yva, factory, metric_fn, n_seeds):
 
 
 def _baseline_fold_scores(X_base, labels, folds,
-                          model_factory, metric_fn, n_seeds):
+                          model_factory, metric_fn, n_seeds, *, fold_bases=None):
     """Fold scores for the base representation ALONE, no donors anywhere.
 
     Split out of the arm loop so it is computed once per (base
@@ -613,7 +615,9 @@ def _baseline_fold_scores(X_base, labels, folds,
     out = []
     # folds: the outer splits drawn once in run() (2026-10-05), shared by
     # every arm. FeatureScaler leaves 0/1 features unscaled (2.3 item 17).
-    for train_idx, val_idx in folds:
+    for fold_idx, (train_idx, val_idx) in enumerate(folds):
+        if fold_bases is not None:
+            X_base = fold_bases[fold_idx]
         scaler = FeatureScaler()
         Xtr = scaler.fit_transform(X_base[train_idx])
         Xva = scaler.transform(X_base[val_idx])
@@ -637,7 +641,7 @@ def _effective_donor_width(donors, per_source_budget):
 
 def _plant_capped_decoys(donors, base_X, rng, per_source_budget,
                          echo_cols=DECOY_ECHO_COLS,
-                         echo_jitter=DECOY_ECHO_JITTER):
+                         echo_jitter=DECOY_ECHO_JITTER, *, train_idx=None):
     """Plant both decoy donors, the noise block sized to what the real donors
     actually offer under this condition's per-donor cap.
 
@@ -662,7 +666,7 @@ def _plant_capped_decoys(donors, base_X, rng, per_source_budget,
     if n_real > 0:
         out[NOISE_DONOR] = as_rep_dtype(
             make_noise_donor(base_X.shape[0], n_real, rng))
-    echo = make_echo_donor(base_X, echo_cols, echo_jitter, rng)
+    echo = make_echo_donor(base_X, echo_cols, echo_jitter, rng, train_idx=train_idx)
     if echo is not None:
         out[ECHO_DONOR] = as_rep_dtype(echo)
     return out
@@ -747,10 +751,11 @@ def _score_hybrid_condition(cond_name, top_tier_reps, aug_dict, aug_condition,
                             n_seeds=DEFAULT_N_SEEDS,
                             candidate_ranking='residual_correlation',
                             augmentation_budget=20, max_candidates=50,
-                            with_decoys=True):
+                            with_decoys=True, *, fitted=None, winners=None):
     """Score a MULTI-rep hybrid on the same folds as the single-rep arms.
 
-    FIXED CONFIGURATION, NO SEARCH. The blueprint is constructed, not fetched.
+    For a fixed comparison, the blueprint is constructed here. Paper 2 can
+    also supply the blueprint selected inside each outer training fold.
 
     The previous implementation pulled a blueprint from get_precomputed_search
     and took `search.best_by_model` — an argmax over the same folds the arm was
@@ -773,15 +778,15 @@ def _score_hybrid_condition(cond_name, top_tier_reps, aug_dict, aug_condition,
     """
     rows = []
     rep_count = recipe.get('rep_count')
-    evaluator = recipe['internal_evaluators']
+    evaluator = recipe.get('internal_evaluators')
     needs_rank = rep_count is not None and int(rep_count) < len(top_tier_reps)
     # {(fold, model or None): scores}. The scores do not depend on the budget,
     # so they are computed once per fold (per model when the evaluator is the
     # downstream model itself) and reused by every budget.
     rank_cache = {}
 
-    for budget in recipe['budgets']:
-        bp = Blueprint(
+    for budget in (recipe['budgets'] if winners is None else [None]):
+        bp = None if winners is not None else Blueprint(
             reps=sorted(top_tier_reps),
             allocation_method=recipe['allocation_methods'],
             importance_method=recipe['importance_methods'],
@@ -800,7 +805,7 @@ def _score_hybrid_condition(cond_name, top_tier_reps, aug_dict, aug_condition,
             task_type=task_type,
             lower_is_better=lower_is_better,
             rep_count=rep_count)
-        arm = f'{cond_name}_b{budget}'
+        arm = f'{cond_name}_b{budget}' if winners is None else f'{cond_name}_pruned_winner'
 
         for model_name, model_factory in models.items():
             scores, dims, kept = [], [], set()
@@ -810,8 +815,9 @@ def _score_hybrid_condition(cond_name, top_tier_reps, aug_dict, aug_condition,
             for fold_idx, (train_idx, val_idx) in enumerate(folds):
                 y_train, y_val = labels[train_idx], labels[val_idx]
                 width_per_fold.append(None)
-                tr = {k: v[train_idx] for k, v in top_tier_reps.items()}
-                va = {k: v[val_idx] for k, v in top_tier_reps.items()}
+                views = fitted[fold_idx] if fitted is not None else top_tier_reps
+                tr = {k: v[train_idx] for k, v in views.items()}
+                va = {k: v[val_idx] for k, v in views.items()}
                 g_tr = groups[train_idx] if groups is not None else None
                 fold_rec = {'fold': int(fold_idx),
                             'n_train_rows': int(len(train_idx)),
@@ -821,7 +827,19 @@ def _score_hybrid_condition(cond_name, top_tier_reps, aug_dict, aug_condition,
                             'width_built': None}
 
                 rank_scores = None
-                if needs_rank:
+                if winners is not None:
+                    entry = winners[fold_idx][model_name]
+                    original = entry['blueprint']
+                    bp = replace(original, augmentation_strategy=aug_condition,
+                                 candidate_ranking=candidate_ranking,
+                                 augmentation_budget=augmentation_budget,
+                                 aug_max_candidates=max_candidates)
+                    rank_scores = original.rep_scores
+                    fold_rec.update(training_rows_score=entry['score_mean'],
+                                    winner=entry['label'], budget=original.budget,
+                                    source_sha256=entry['source_sha256'],
+                                    original_blueprint=original.to_dict())
+                elif needs_rank:
                     _rk = (fold_idx, model_name if evaluator == 'match' else None)
                     if _rk not in rank_cache:
                         rank_cache[_rk] = _fold_rank_scores(
@@ -850,14 +868,17 @@ def _score_hybrid_condition(cond_name, top_tier_reps, aug_dict, aug_condition,
                     _slices = []
                     _per = max(1, int(np.ceil(DECOY_ECHO_COLS
                                               / max(1, len(top_tier_reps)))))
-                    for _v in top_tier_reps.values():
+                    for _v in views.values():
                         _take = _r.choice(_v.shape[1],
                                           size=min(_per, _v.shape[1]),
                                           replace=False)
                         _slices.append(_v[:, np.sort(_take)])
                     pool = plant_decoys(aug_dict, np.hstack(_slices), _r,
                                         echo_cols=DECOY_ECHO_COLS,
-                                        echo_jitter=DECOY_ECHO_JITTER)
+                                        echo_jitter=DECOY_ECHO_JITTER,
+                                        train_idx=train_idx if fitted is not None else None)
+                    if fitted is not None and not {NOISE_DONOR, ECHO_DONOR}.issubset(pool):
+                        raise ValueError(f'Missing C21 hybrid decoy in fold {fold_idx}')
                     # float32 like every representation (2026-10-05, 2.3
                     # item 18); plant_decoys returns float64 decoys.
                     pool = {k: as_rep_dtype(v) for k, v in pool.items()}
@@ -898,7 +919,7 @@ def _score_hybrid_condition(cond_name, top_tier_reps, aug_dict, aug_condition,
                                     kept_augmentations=sorted(_ai.keys()),
                                     decoys=_d)
                 except Exception as e:
-                    if metric_name == 'auc' and os.environ.get('KIRBY_PAPERS_RUN'):
+                    if fitted is not None or (metric_name == 'auc' and os.environ.get('KIRBY_PAPERS_RUN')):
                         raise
                     print(f"    {arm}/{model_name}: fold failed - {e}")
                     scores.append(float('nan'))
@@ -914,7 +935,7 @@ def _score_hybrid_condition(cond_name, top_tier_reps, aug_dict, aug_condition,
                 'headline': headline is not None and budget == headline,
                 'model': model_name,
                 'base_rep': f'HYBRID({len(top_tier_reps)} reps)',
-                'base_tier': 'multi_rep_hybrid_fixed',
+                'base_tier': 'multi_rep_hybrid_fixed' if winners is None else 'pruned_winner',
                 'hybrid_mean': float(np.nanmean(scores)) if ok else float('nan'),
                 # None with one scored fold: no spread (2026-10-05).
                 'hybrid_std': _spread(scores) if ok else None,
@@ -938,7 +959,7 @@ def _score_hybrid_condition(cond_name, top_tier_reps, aug_dict, aug_condition,
                 'decoys_planted': bool(with_decoys and aug_dict),
                 # The recipe in plain fields (2026-10-05, handoff 2.4 step
                 # 11), and which parts the decided grid replaced.
-                'hybrid_recipe': {
+                'hybrid_recipe': None if winners is not None else {
                     'allocation_method': recipe['allocation_methods'],
                     'importance_method': recipe['importance_methods'],
                     'internal_evaluator': evaluator,
@@ -948,10 +969,10 @@ def _score_hybrid_condition(cond_name, top_tier_reps, aug_dict, aug_condition,
                     'aug_condition': aug_condition,
                     'replaced_from_file': recipe.get('replaced_from_file', {}),
                 },
-                'selection': 'none: fixed recipe, nothing ranked',
+                'selection': 'none: fixed recipe, nothing ranked' if winners is None else 'pruned_winner',
                 'selection_scope': 'fold_train_rows',
                 'per_fold': per_fold,
-                'blueprint': bp.to_dict(),
+                'blueprint': bp.to_dict() if winners is None else None,
             })
             if ok:
                 star = (' *headline' if headline is not None
@@ -969,7 +990,7 @@ def run(data, config, output_dir, dataset_name, top_n=DEFAULT_TOP_N,
         skip_single_rep=False, strategies=DEFAULT_STRATEGIES,
         candidate_ranking='residual_correlation',
         augmentation_budget=20, max_candidates=50,
-        with_decoys=True, **kwargs):
+        with_decoys=True, paper_comparison=None, **kwargs):
     """C21: Single-Rep Augmentation Test.
 
     base_reps: restrict the base-rep loop to these names. Default (None) is
@@ -1166,18 +1187,32 @@ def run(data, config, output_dir, dataset_name, top_n=DEFAULT_TOP_N,
           + ('; one held-out split, so no spread over folds'
              if n_folds_run == 1 else ''))
 
-    # The fixed recipes, every part from the decided general grid.
-    href = _hybrid_ref_recipe(dataset_name, hybrid_budgets)
-    href['headline_budget'] = (HYBRID_REF_HEADLINE_BUDGET
-                               if HYBRID_REF_HEADLINE_BUDGET in href['budgets']
-                               else None)
+    fitted = winners = None
+    if paper_comparison is not None:
+        from experiments.papers import augmentation
+        if (not with_controls or not with_decoys or skip_single_rep
+                or base_reps != [paper_comparison['view']]
+                or list(strategies) != paper_comparison['methods']
+                or set(models) != set(_decided_m) or n_folds_run != n_folds
+                or set(aug_reps) != set(aug_rep_names) or not aug_reps
+                or set(top_tier_reps) != set(ds_config['general'])):
+            raise ValueError(f'Incomplete Paper 2 augmentation inputs for {dataset_name}')
+        fitted, winners = augmentation.prepare(
+            data, top_tier_reps, folds, dataset_name, models, metric_name, paper_comparison)
+
+    href = {}
+    if winners is None:
+        href = _hybrid_ref_recipe(dataset_name, hybrid_budgets)
+        if paper_comparison is not None and list(href['budgets']) != list(hybrid_budgets):
+            raise ValueError(f'Check the fixed C21 budgets for {dataset_name}')
+        href['headline_budget'] = (HYBRID_REF_HEADLINE_BUDGET
+                                   if HYBRID_REF_HEADLINE_BUDGET in href['budgets']
+                                   else None)
+        print(f"  Fixed hybrid budgets {href['budgets']} features")
+    else:
+        print("  Using the pruned winner for each model and outer fold")
     srec = _single_rep_recipe(dataset_name)
-    print(f"  Hybrid reference recipe: allocation {href['allocation_methods']}, "
-          f"importance {href['importance_methods']}, evaluator "
-          f"{href['internal_evaluators']}, representations "
-          f"{href['rep_count'] or 'whole pool'}, budgets {href['budgets']} "
-          f"features (headline {href['headline_budget']})")
-    for _ax, _r in href['replaced_from_file'].items():
+    for _ax, _r in href.get('replaced_from_file', {}).items():
         print(f"    [decided grid] {_ax}: file value {_r['file_value']} -> "
               f"{_r['used']}")
     print(f"  Single-representation recipe: importance "
@@ -1232,9 +1267,22 @@ def run(data, config, output_dir, dataset_name, top_n=DEFAULT_TOP_N,
         base_dim = X_base.shape[1]
         print(f"\n  {base_name} ({base_dim}D)")
 
-        conditions = _build_conditions(base_name, top_tier_reps, aug_reps, top_n,
-                                       rng=rng, with_controls=with_controls,
-                                       condition_keys=CONDITION_KEYS)
+        fold_bases = fold_conditions = None
+        if fitted is None:
+            conditions = _build_conditions(base_name, top_tier_reps, aug_reps, top_n,
+                                           rng=rng, with_controls=with_controls,
+                                           condition_keys=CONDITION_KEYS)
+        else:
+            fold_bases = [views[base_name] for views in fitted]
+            fold_conditions = [
+                _build_conditions(base_name, views, aug_reps, top_n,
+                                  rng=np.random.RandomState(0), with_controls=True,
+                                  condition_keys=ALL_CONDITION_KEYS)
+                for views in fitted]
+            conditions = fold_conditions[0]
+            expected = {'A_baseline', *augmentation.single_conditions(top_n)}
+            if any(set(c) != expected for c in fold_conditions):
+                raise ValueError(f'Incomplete C21 donors for {dataset_name}')
         if len(conditions) == 1:
             print(f"    only baseline available (no aug reps, no other top reps)")
 
@@ -1302,13 +1350,20 @@ def run(data, config, output_dir, dataset_name, top_n=DEFAULT_TOP_N,
                 if _bkey not in base_score_cache:
                     base_score_cache[_bkey] = _baseline_fold_scores(
                         X_base, labels, folds,
-                        model_factory, metric_fn, n_seeds)
+                        model_factory, metric_fn, n_seeds,
+                        **({'fold_bases': fold_bases} if fold_bases is not None else {}))
                 scores_base = list(base_score_cache[_bkey])
                 scores_aug = []
                 fold_aug_info = []
 
                 for fold_idx, (train_idx, val_idx) in enumerate(folds):
                     y_train, y_val = labels[train_idx], labels[val_idx]
+                    if fold_bases is not None:
+                        X_base = fold_bases[fold_idx]
+                        base_dim = X_base.shape[1]
+                        aug_dict, per_source = fold_conditions[fold_idx][cond_name]
+                        if bp is not None:
+                            bp_model = replace(bp, budget=base_dim, aug_per_source_budget=per_source)
 
                     if is_baseline or bp is None:
                         scores_aug.append(float('nan'))
@@ -1338,7 +1393,9 @@ def run(data, config, output_dir, dataset_name, top_n=DEFAULT_TOP_N,
                         pool = _plant_capped_decoys(
                             aug_dict, X_base,
                             np.random.RandomState(1000 + fold_idx),
-                            per_source)
+                            per_source, train_idx=train_idx if fitted is not None else None)
+                        if fitted is not None and not {NOISE_DONOR, ECHO_DONOR}.issubset(pool):
+                            raise ValueError(f'Missing C21 single view decoy in fold {fold_idx}')
 
                     train_augs = {rn: pool[rn][train_idx] for rn in pool}
                     val_augs = {rn: pool[rn][val_idx] for rn in pool}
@@ -1424,7 +1481,7 @@ def run(data, config, output_dir, dataset_name, top_n=DEFAULT_TOP_N,
                             'decoys': decoy_counts(aug_info),
                         })
                     except Exception as e:
-                        if metric_name == 'auc' and os.environ.get('KIRBY_PAPERS_RUN'):
+                        if fitted is not None or (metric_name == 'auc' and os.environ.get('KIRBY_PAPERS_RUN')):
                             raise
                         print(f"    {model_name} fold {fold_idx}: augmentation failed - {e}")
                         scores_aug.append(float('nan'))
@@ -1560,6 +1617,15 @@ def run(data, config, output_dir, dataset_name, top_n=DEFAULT_TOP_N,
                         for _fi in range(len(folds))],
                     'blueprint': bp.to_dict() if bp else None,
                 }
+                if fitted is not None:
+                    widths = [int(view.shape[1]) for view in fold_bases]
+                    result['base_dim'] = widths[0] if len(set(widths)) == 1 else None
+                    result['selection'] = 'single view named for this prediction task'
+                    for record, width in zip(result['per_fold'], widths):
+                        record['base_dim'] = width
+                    if bp is not None and result['base_dim'] is None:
+                        result['recipe']['budget_features'] = None
+                        result['blueprint'] = None
                 rep_results.append(result)
 
                 sign = -1 if lower_is_better else 1
@@ -1609,7 +1675,8 @@ def run(data, config, output_dir, dataset_name, top_n=DEFAULT_TOP_N,
         hybrid_results += _score_hybrid_condition(
             'H0_hybrid', top_tier_reps, None, 'none',
             labels, groups, h_models, metric_fn, lower_is_better,
-            folds, href, task_type, metric_name, n_seeds=n_seeds)
+            folds, href, task_type, metric_name, n_seeds=n_seeds,
+            fitted=fitted, winners=winners)
     # H1 adds extra features to H0, whose recipe comes from the decided
     # GENERAL grid. Step 8 keeps augmentation on the distance search only
     # (ginkgo_colloidal, ginkgo_hic); the general grid's aug_conditions are
@@ -1618,7 +1685,7 @@ def run(data, config, output_dir, dataset_name, top_n=DEFAULT_TOP_N,
     h1_skip_reason = None
     _gen_aug = [c for c in decided_aug_conditions(dataset_name, 'general')
                 if c != 'none']
-    if strategies and not _gen_aug:
+    if strategies and not _gen_aug and paper_comparison is None:
         h1_skip_reason = (
             f'H1 would add extra features to the general-grid hybrid H0, but '
             f'the decided general grid of {dataset_name} keeps no '
@@ -1642,7 +1709,7 @@ def run(data, config, output_dir, dataset_name, top_n=DEFAULT_TOP_N,
                     candidate_ranking=candidate_ranking,
                     augmentation_budget=augmentation_budget,
                     max_candidates=max_candidates,
-                    with_decoys=with_decoys)
+                    with_decoys=with_decoys, fitted=fitted, winners=winners)
         elif not strategies:
             print(f"    H1_hybrid_aug: skipped ({aug_skip_reason})")
         else:
@@ -1749,7 +1816,8 @@ def run(data, config, output_dir, dataset_name, top_n=DEFAULT_TOP_N,
               f"(all {len(aug_results_all)} non-baseline tests were skipped).")
 
     return convert_numpy({
-        'result_version': RESULT_VERSION,
+        'result_version': RESULT_VERSION if paper_comparison is None else augmentation.VERSION,
+        **({'paper2_comparison': paper_comparison} if paper_comparison is not None else {}),
         'metric': metric_name,
         'metric_name': metric_name,
         # From get_domain_metric, never assumed.
@@ -1761,21 +1829,21 @@ def run(data, config, output_dir, dataset_name, top_n=DEFAULT_TOP_N,
         # 2026-10-05 (handoff 2.4 step 11): the dataset's decided models, and
         # the scope every feature set and fit was confined to.
         'models': list(models),
-        'selection': ('none: every representation and every kept '
-                      'condition is run; hybrids are fixed recipes'),
+        'selection': (paper_comparison['hybrid'] if paper_comparison is not None else
+                      'none: every representation and every kept condition is run; hybrids are fixed recipes'),
         'selection_scope': 'fold_train_rows',
         'admission_methods_asked': list(strategies_requested),
         'admission_methods_run': list(strategies),
         'augmentation_skipped_reason': aug_skip_reason,
         'h1_skipped_reason': h1_skip_reason,
-        'hybrid_reference_recipe': {
+        'hybrid_reference_recipe': None if winners is not None else {
             k: href[k] for k in ('allocation_methods', 'importance_methods',
                                  'internal_evaluators', 'rep_count',
                                  'budgets', 'headline_budget',
                                  'replaced_from_file', 'grid')},
         'single_rep_recipe': srec,
         'top_n': top_n,
-        'base_reps': sorted(top_tier_reps),
+        'base_reps': sorted(base_loop) if fitted is not None else sorted(top_tier_reps),
         'base_dims': {k: int(v.shape[1]) for k, v in top_tier_reps.items()},
         # The c02 top-tier hybrid and that hybrid + augmentation features,
         # scored on the same folds/models as the single-rep arms.

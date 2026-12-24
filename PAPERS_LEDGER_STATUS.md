@@ -1765,7 +1765,7 @@ Question 22 could change the choice of hybrid in the main searches. Questions 7 
 
 | Choice | Evidence | Work waiting |
 |---|---|---|
-| 22. Augmentation during selection | [Earlier comparisons](AUGMENTATION.md#12-should-augmentation-change-the-main-searches). Adding features to the original winner improved 15 of 77 scores. Selecting again improved 50. | Choice of winner for both papers |
+| 22. Augmentation during selection | [Earlier comparisons](AUGMENTATION.md#how-large-were-the-changes). Adding features to the original winner improved 15 of 77 scores. Selecting again improved 50. Of these, 1 and 11 exceeded the earlier margins. | Choice of winner for both papers |
 | 7. Features from two other views | [Does telling more molecules apart lower held-out RMSE?](PAPERS_LEDGER_QUESTIONS.md#7-paper-2-comparison-for-molecules-with-identical-feature-values) The earlier hybrids could drop original features. Keeping them all has no measured RMSE yet. | Only the separate comparison on LogD, Caco-2 and hERG Ki |
 | 8. Classifier activity values | [Pair labels](#classifier-checks-on-21-december) differ across the three conversions. The inclusive gap is unchanged. | Separate classifier sweep |
 | 9. SVM limit for the separate classifier sweep | The 10,000-example limit blocks 6,093 fits. Running the same SVM above the limit would leave 0 blocked by the registry. Runtime is unmeasured. | The classifier sweep only |
@@ -1775,7 +1775,7 @@ Question 22 could change the choice of hybrid in the main searches. Questions 7 
 | 13. Default models and importance methods for sequence classification and sequence labelling | The default model tests and the [importance method tests](tests/experiments/framework/F44.md) are separate framework experiments. | Future per-series and per-time-step searches |
 | 14. Tasks and learners for the meta-learner with separate hybrids | Selection uses verified `c02` results and runtime. | Corresponding Paper 2 units |
 | 15. Regularization settings for `c16` | The [ledger](tests/experiments/papers/paper2.py) waits for the settings for LightGBM, XGBoost, GP and DNN where applicable. | Each affected prediction task |
-| 16. Augmentation in `c21` | [Earlier hERG Ki check and current code](PAPERS_LEDGER_QUESTIONS.md#where-augmentation-fits). The code skips the augmented hybrid when the general search excludes augmentation. Prediction tasks, the view and which augmentation features to keep remain open. | `c21` only |
+| 16. Augmentation in `c21` | [Paper 2 comparison](AUGMENTATION.md#paper-2-augmentation-comparison). The comparison now has independent settings. Prediction tasks, the single view, hybrid and feature selection settings remain open. | `c21` only |
 | 17. Noise grid cuts | Review fold 0 on hERG Ki, Caco-2, QM9 HLG and LogD. | Selection after the representative results arrive |
 | 18. Other model for prediction intervals | [Three models](PAPERS_LEDGER_QUESTIONS.md#18-prediction-intervals-on-factor-xa-and-mpro) leave two alternatives per hybrid. | C08 on Factor Xa and Mpro |
 | 19. Multiclass training weights | [Training weights](PAPERS_LEDGER_QUESTIONS.md#19-training-weights-for-multiclass-her2) affect two of five comparisons. | C19 on multiclass HER2 |
@@ -2239,11 +2239,10 @@ The [hERG IC50 checks](tests/experiments/papers/fit_coverage.py) require SVM and
 The maximum training size is 9,607 measurements across all 5 folds.
 The SVM limit remains 10,000 training measurements.
 
-The [augmentation experiment](tests/experiments/complexity/c21_single_rep_augmentation.py) tests every base view unless the experiment receives a specific view.
-The general search excludes augmentation, so the earlier experiment skips the augmented hybrid even with an admission method.
-The [result check](tests/experiments/papers/paper2.py) requires both comparisons.
-The `c21` worker still needs the selected view and a separate check of the augmented hybrid before opening `c21`.
-The cost of each choice remains unmeasured.
+The [augmentation experiment](tests/experiments/complexity/c21_single_rep_augmentation.py) used to skip the augmented hybrid whenever the general search excluded augmentation.
+The [comparison settings](tests/experiments/papers/augmentation.py) now require one named view and either a fixed hybrid or the winner on each outer training fold.
+The [result check](tests/experiments/papers/paper2.py) requires both comparisons and both decoy counts.
+The [synthetic checks](tests/test_papers_c21_ledger.py) cover the two choices and changed source scores. ARC time and held-out scores remain unmeasured.
 
 The [noise review](tests/experiments/papers/ledger.py) requires 124 verified fold 0 units across 4 representative prediction tasks.
 The earlier worker accepted a score file missing a complete line.

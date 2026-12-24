@@ -147,9 +147,11 @@ def hold(settings, row, stage, key):
             if model in ('lightgbm', 'xgboost', 'gp', 'dnn') and not sweeps.get(model):
                 return f'waiting for paper2.c16_sweeps.{model}'
     if key == 'c21':
-        methods = (options.get('c21_admission') or {}).get(ds)
-        if not methods or set(methods).difference({'capped', 'uncapped', 'all'}):
-            return f'waiting for paper2.c21_admission.{ds}'
+        from experiments.papers.augmentation import request
+        try:
+            request(settings, ds)
+        except ValueError as exc:
+            return str(exc)
     if key.startswith('meta_f') and ds in ((settings.get('meta_learner') or {}).get('datasets') or []):
         if ds in ('flab_binding_adams', 'flab_expression_adams'):
             return 'Adams has 4 training groups for 5 inner folds'
@@ -184,10 +186,10 @@ def command(py, root, ds, key, settings, env, *, verify_only=False):
             for name, value in zip(VARIABLES.values(), limits(settings)):
                 env[name] = str(value)
     if key == 'c21':
-        methods = (options.get('c21_admission') or {}).get(ds)
-        if not methods:
-            raise ValueError(f'No c21 admission methods for {ds}')
-        env['KIRBY_C21_STRATEGIES'] = ','.join(methods)
+        from experiments.papers.augmentation import VARIABLE, request
+        comparison = request(settings, ds)
+        env['KIRBY_C21_STRATEGIES'] = ','.join(comparison.pop('methods'))
+        env[VARIABLE] = json.dumps(comparison)
     if key == 's03':
         folder = Path(root) / 'similarity'
         return ([py, '-u', str(HERE.parent / 'run_dataset.py'), 'similarity', ds,
@@ -389,30 +391,68 @@ def _check_c16(data, models, settings):
 
 
 def _check_c21(data, ds, settings, count, models):
-    methods = ((settings.get('paper2') or {}).get('c21_admission') or {}).get(ds)
-    if (not methods or data.get('admission_methods_run') != methods
+    from experiments.papers import augmentation
+    comparison = augmentation.request(settings, ds)
+    methods = comparison['methods']
+    view = comparison['view']
+    conditions = augmentation.single_conditions(comparison['top_n'])
+    budgets = comparison.get('hybrid_budgets', [None])
+    summary = data.get('summary') or {}
+    if (data.get('result_version') != augmentation.VERSION
+            or data.get('paper2_comparison') != comparison
+            or data.get('admission_methods_run') != methods
+            or data.get('base_reps') != [view] or data.get('top_n') != comparison['top_n']
+            or data.get('selection') != comparison['hybrid']
+            or data.get('selection_scope') != 'fold_train_rows'
             or data.get('augmentation_skipped_reason') or data.get('h1_skipped_reason')
-            or not data.get('summary', {}).get('n_tests') or data.get('n_folds') != count):
+            or summary.get('n_tests') != len(models) * len(methods) * len(conditions)
+            or summary.get('n_skipped') != 0 or data.get('n_folds') != count):
         raise ValueError(f'Incomplete c21 augmentation for {ds}')
     for group in ('rep_results', 'hybrid_results'):
+        single = group == 'rep_results'
+        if single:
+            expected = {(m, 'none', 'A_baseline') for m in models}
+            expected.update((m, s, c) for m in models for s in methods for c in conditions)
+        else:
+            expected = {(m, s, b) for m in models for s in ['none', *methods] for b in budgets}
         seen = set()
+        originals = {}
         for item in data.get(group) or []:
             strategy = item.get('augmentation_strategy')
-            seen.add((item.get('model'), strategy))
-            single = group == 'rep_results'
-            if item.get('aug_status') != ('baseline' if single and strategy == 'none' else 'ok'):
+            key = (item.get('model'), strategy, item.get('condition' if single else 'budget'))
+            if key in seen or key not in expected or (single and item.get('base_rep') != view):
+                raise ValueError(f'Unexpected or repeated c21 comparison in {group}')
+            seen.add(key)
+            if (item.get('error') or item.get('aug_status') !=
+                    ('baseline' if single and strategy == 'none' else 'ok')):
                 raise ValueError(f'Failed c21 comparison for {ds}')
-            if strategy != 'none' and not item.get('decoys_planted'):
-                raise ValueError('Missing c21 decoys')
             check_folds(item.get('per_fold') or [], count)
             for fold in item['per_fold']:
+                if strategy != 'none':
+                    decoys = fold.get('decoys') or {}
+                    if (item.get('decoys_planted') is not True or any(
+                            type(decoys.get(name)) is not int or decoys[name] < 0 or
+                            len(item.get(f'decoy_{name}_per_fold') or []) != count or
+                            item[f'decoy_{name}_per_fold'][fold['fold']] != decoys[name]
+                            for name in ('noise', 'echo'))):
+                        raise ValueError('Missing c21 decoys')
+                reference = (key[0], fold['fold'], None if single else key[2])
                 if single:
-                    _score(fold, 'base_heldout_score')
+                    original = (_score(fold, 'base_heldout_score'), fold['base_dim'])
                     if strategy != 'none':
                         _score(fold, 'aug_heldout_score')
                 else:
                     _score(fold)
-        if seen != {(m, s) for m in models for s in ['none', *methods]}:
+                    if comparison['hybrid'] == 'fixed':
+                        continue
+                    blueprint = fold.get('original_blueprint') or {}
+                    if (not fold.get('winner') or blueprint.get('augmentation_strategy') != 'none'
+                            or blueprint.get('budget') != fold.get('budget') or not fold.get('budget')):
+                        raise ValueError(f'Missing c21 pruned winner for {ds}')
+                    original = (fold['winner'], blueprint, _score(fold, 'training_rows_score'))
+                if originals.setdefault(reference, original) != original:
+                    raise ValueError(f'Different original c21 inputs for {ds}')
+        if seen != expected:
             raise ValueError(f'Missing c21 comparisons in {group}')
 
 
@@ -563,8 +603,14 @@ def validate(data, ds, key, settings, *, complexity_dir=None):
             from experiments.papers.transfer_results import validate as transfers
             return transfers(data, ds, count)
     if data.get('skipped') or data.get('result_status') == 'skipped':
+        if key == 'c21':
+            raise ValueError(f'Missing c21 augmentation for {ds}')
         if data.get('result_status') == 'ok':
             raise ValueError(f'Contradictory status for {key}')
         return
-    if key in ('c02', 'c04', 'c11', 'c16', 'c21', 's03') or key.startswith('meta_f'):
+    if key == 'c21':
+        from experiments.papers.augmentation import check_sources
+        _validate_vector(data, ds, key, settings, count)
+        return check_sources(data, ds, complexity_dir)
+    if key in ('c02', 'c04', 'c11', 'c16', 's03') or key.startswith('meta_f'):
         return _validate_vector(data, ds, key, settings, count)
