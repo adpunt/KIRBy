@@ -1,0 +1,220 @@
+"""Compare the two outlines with the calculations actually present in a Papers run."""
+from collections import Counter, defaultdict
+import sys
+
+from experiments.papers import audit, ledger, paper2_comparisons, plan
+
+
+# Keep the outline independent of the saved run. A missing experiment must still
+# appear in the report even when none of its calculations have been scheduled.
+PAPER2 = {
+    'c01': 'Properties of each view',
+    'c02': 'Prediction at each feature budget',
+    'c03': 'Feature budgets across groups of datasets',
+    'c04': 'Using feature importance to measure distance',
+    'c06': 'Changing model capacity within each family',
+    'c08': 'Prediction intervals and sets',
+    'c09': 'Analysis of the C02 and C06 results',
+    'c11': 'Combining predictions or combining features',
+    'c16': 'Feature selection and model regularisation',
+    'c17': 'Comparing feature selection methods',
+    'c18': 'More views or more features per view',
+    'c19': 'Using feature importance during training',
+    'c21': 'Augmenting one view',
+    'c22': 'Which views contribute to a prediction',
+    'c23': 'Choice of internal evaluator',
+    'c24': 'Using a blueprint on another fold',
+    'c33': 'Overfitting at large feature budgets',
+    's03': 'Information in kept features on held-out samples',
+    'meta': 'Combining models with their own hybrids',
+    'opig_blueprint_transfer': 'Using a blueprint on another prediction task',
+    'opig_cgr_comparison': 'Reaction fingerprints',
+    'opig_modnet_feature_scores': 'MODNet on Matbench',
+    'opig_scaffold_hybrid': 'Antibody sequence positions',
+    'opig_shared_vectors_census': 'Samples with identical features',
+    'opig_shared_vectors_remedy': 'Can two other views distinguish them?',
+}
+
+NOISE = {
+    'n43': 'Training with noisy labels',
+    'n44': 'Detecting and cleaning noisy labels',
+    'n45': 'How well each detector finds noisy labels',
+    'n46': 'Methods specific to the source of noise',
+    'n47': 'Measurements of noise',
+}
+
+PAPER3 = {
+    's01': 'Distances in single representations',
+    's02': 'Distances in hybrids',
+    's05': 'Prediction from nearest neighbours',
+    's08': 'Best budget for prediction and for distance',
+    's10': 'Weighting features by importance',
+    's09': 'Comparison across prediction tasks',
+    **NOISE,
+    'cliff_sets': 'Molecules and pairs under each cliff definition',
+    'definition_agreement': 'Agreement with reference sets',
+    'coefficient_overlap': 'Overlap between coefficients',
+    'error_by_cliff_status': 'Prediction error by cliff status',
+    'cliff_aware_cleanup': 'Retaining cliffs during cleanup',
+    'substitution_effects': 'Changes in potency after a substitution',
+    'prediction_intervals': 'Prediction interval coverage and width',
+    'opig_activity_cliff_qsar': 'Activity cliffs on three ChEMBL tasks',
+    'opig_moleculeace_cliff_check': 'Independent MoleculeACE comparison',
+    'hybrid_metric_scores': 'Four-task similarity comparison',
+    'hybrid_metric_recovery': 'Recovery after introducing noise',
+}
+
+
+def _expected(settings, paper, tasks):
+    for task in tasks:
+        yield task, plan.build_row(task, settings=settings)
+    if paper == 2:
+        yield from paper2_comparisons.rows(tasks, settings)
+    else:
+        yield from plan.comparison_rows(tasks)
+        if settings.get('paper3_smoke') and set(plan.PAPER3_DATASETS) <= set(tasks):
+            for key in plan.MOLECULEACE_CHECKS:
+                yield 'cross:' + key, {'stages': [{'name': 'paper3', 'units': {key: {}}}]}
+
+
+def _entries(items, steps, settings=None):
+    for name, item in items:
+        if settings is None:
+            pairs = ((s['name'], s['units']) for s in item['stages'])
+        else:
+            pairs = audit._expected(item, settings)
+        for step, keys in pairs:
+            if step in steps:
+                for key in keys:
+                    yield name, step, key
+
+
+def _group(step, key):
+    if plan.META_UNIT_RE.fullmatch(key):
+        return step, 'meta'
+    return step, key.split('__', 1)[0]
+
+
+def gaps(state):
+    """List comparisons absent from the saved plan, even before other settings are made."""
+    entries = _entries(state['rows'].items(), {'paper2', 'paper3'})
+    present = {_group(step, key) for _, step, key in entries}
+    for step, titles in [('paper2', PAPER2), ('paper3', PAPER3)]:
+        missing = [title for key, title in titles.items() if (step, key) not in present]
+        if missing:
+            yield f"Paper {step[-1]} | absent from this plan | " + ' | '.join(missing)
+
+
+def _count(current, expected, recorded, verify, problems):
+    counts = defaultdict(Counter)
+    for name, step, key in sorted(expected | recorded):
+        group = counts[_group(step, key)]
+        entry = name, step, key
+        if entry not in expected:
+            problems.append(f'Outside the current plan | {name} {step} {key}')
+            continue
+        if entry not in recorded:
+            group['missing'] += 1
+            problems.append(f'Missing | {name} {step} {key}')
+            continue
+        unit = current.stage_of(current.state['rows'][name], step)['units'][key]
+        status = unit['status']
+        if status not in ('ok', 'pending', 'running', 'failed', 'skipped'):
+            raise ValueError(f'Unknown status for {name} {step} {key}')
+        if status == 'ok' and verify:
+            try:
+                audit.checked_result(current, name, step, key)
+            except Exception as exc:
+                status = 'invalid'
+                problems.append(f'Invalid | {name} {step} {key} | {exc}')
+        group[status] += 1
+    return counts
+
+
+def _table(step, descriptions, counts, *, verify):
+    total = Counter()
+    missing = []
+    print('Experiment | ' + ('verified' if verify else 'recorded complete') +
+          ' / planned | marked running | failed | skipped | pending')
+    keys = dict(descriptions)
+    optional = {'n44_cutoff_sweep': 'Choosing a cleanup cutoff',
+                'n44_variant_cleanups': 'Variant cleanups'}
+    for name, exp in sorted(counts):
+        if name == step:
+            keys.setdefault(exp, optional.get(exp, exp))
+    for exp, title in keys.items():
+        group = counts.get((step, exp))
+        if not group:
+            missing.append(f'{exp} {title}')
+            continue
+        total.update(group)
+        _line(f'{exp} {title}' if title != exp else exp, group)
+    _line('Total', total)
+    if missing:
+        print('Absent from this plan')
+        for title in missing:
+            print('  ' + title)
+
+
+def _line(name, group):
+    planned = sum(group.values()) - group['missing']
+    extra = ''.join(f' | {group[k]} {k}' for k in ('missing', 'invalid') if group[k])
+    print(f"{name} | {group['ok']}/{planned} | {group['running']} | "
+          f"{group['failed']} | {group['skipped']} | {group['pending']}{extra}")
+
+
+def report(current, paper, verify=False):
+    settings = current.settings(False)
+    items = current.state['rows']
+    registered = plan.PAPER2_DATASETS if paper == 2 else plan.PAPER3_DATASETS
+    present = {name for name, entry in items.items() if entry['kind'] == 'dataset'}
+    isolated = settings.get('worker_smoke') or settings.get('paper3_smoke')
+    if (settings.get('moleculeace_check') or plan.model_sweep.SMOKE in settings
+            or settings.get('paper3_smoke') and paper == 2):
+        raise ValueError('Use audit for this isolated check')
+    targets = set(registered)
+    print(f'Paper {paper} | {len(targets & present)} of {len(targets)} registered prediction tasks')
+    if isolated:
+        print('Isolated check. These results cannot be used in the paper.')
+        targets &= present
+    problems = []
+    if targets - present:
+        problems.append('Missing prediction tasks | ' + ', '.join(sorted(targets - present)))
+    steps = {f'paper{paper}'}
+    if paper == 3 and not settings.get('paper3_smoke'):
+        steps.add(plan.NOISE_REST_STEP)
+    wanted = set(_entries(_expected(settings, paper, sorted(targets)), steps, settings))
+    recorded = set(_entries(items.items(), steps))
+    counts = _count(current, wanted, recorded, verify, problems)
+    print('Counts are calculations. One calculation can contain several scores.')
+    _table(f'paper{paper}', PAPER2 if paper == 2 else PAPER3, counts, verify=verify)
+    if paper == 2:
+        print('Tentative in the outline | molecule generation and trastuzumab–HER2 ranking')
+        print('See search-report for the four searches and pretraining-report for pretraining.')
+    elif plan.NOISE_REST_STEP in steps:
+        print('Noise calculations for folds 1 to 4 after review of fold 0')
+        _table(plan.NOISE_REST_STEP, NOISE, counts, verify=verify)
+    print('Use audit --jobs to confirm running jobs.' +
+          ('' if verify else ' Add --verify to check the saved results.'))
+    for problem in problems:
+        print(problem)
+    return bool(problems)
+
+
+def run(root, paper, verify=False):
+    current = audit.Snapshot(root)
+    try:
+        path = current.root / ledger.SETTINGS_NAME
+        before = audit._stamp(current.path), audit._stamp(path)
+        if current.load().get('kind') != 'papers':
+            raise ValueError('Expected a Papers run')
+        current.settings()
+        problems = report(current, paper, verify)
+        if audit._stamp(path) != before[1]:
+            raise ValueError('Settings changed during the report')
+        if audit._stamp(current.path) != before[0]:
+            print('The ledger changed during the report. Counts describe the initial snapshot.')
+        return 1 if problems else 0
+    except (AttributeError, ValueError, OSError, KeyError, TypeError) as exc:
+        print(f'Cannot read Paper {paper} results. {exc}', file=sys.stderr)
+        return 2

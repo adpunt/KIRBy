@@ -202,6 +202,9 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False):
         prefix = 'Estimate after updating the code | '
     print(main_augmentation.progress(live.state, cfg))
     _counts(live, checked, ready)
+    from experiments.papers import paper_results
+    for line in paper_results.gaps(current.state):
+        print(line)
     _coverage(live, ready, waiting, prefix + 'Now')
     for cluster, step, task, key, unit, status, reason, _, _ in checked:
         if status != 'active':

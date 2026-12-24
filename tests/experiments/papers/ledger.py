@@ -2098,6 +2098,9 @@ def main(argv=None):
     progress.add_argument('--details', action='store_true', help='show all running units and their counts')
     progress.add_argument('--track', action='store_true', help='save current counts under logs/progress')
     sub.add_parser('sections', help='show recorded progress in sections 0 to 4')
+    p = sub.add_parser('paper-results', help='show each comparison in the outline against the saved plan')
+    p.add_argument('paper', type=int, choices=(2, 3))
+    p.add_argument('--verify', action='store_true', help='check completed results against the current inputs')
     p = sub.add_parser('search-report', help='check pruned budgets and unpruned comparisons')
     p.add_argument('task', nargs='?', help='one prediction task, with scores for every budget')
     p.add_argument('--matched', action='store_true',
@@ -2217,6 +2220,9 @@ def main(argv=None):
         except (OSError, ValueError, TypeError, KeyError, TimeoutError) as exc:
             sys.exit(f'Cannot start Paper {paper[-1]}. {exc}')
         return
+    if a.cmd == 'paper-results':
+        from experiments.papers import paper_results
+        raise SystemExit(paper_results.run(root, a.paper, a.verify))
     if a.cmd == 'search-report':
         from experiments.papers import search_report
         raise SystemExit(search_report.run(root, a.task, matched=a.matched))

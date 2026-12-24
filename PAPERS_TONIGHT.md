@@ -18,6 +18,17 @@
 
 **The hERG Ki check on ARC** reached the ten-minute limit during the capped DNN example. No example had passed the score and feature checks. Use the remaining interactive time for the four examples and resume after any interruption. The separate check of saved work after twelve timeouts has finished. The [runbook](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc) separates checks from production. No new dataset, cliff choice or pretraining build needs to hold up an independent experiment.
 
+## Which results are missing?
+
+The [report for each paper](tests/slurm_scripts/runbook/PAPERS.md#which-results-are-missing) compares the saved calculations with the outlines and the run settings. A check on a local copy of the December plan reproduced the counts in the last ARC report. It found the following omissions.
+
+| Paper | Absent from the December plan | What needs to happen |
+|---|---|---|
+| [2](#paper-2) | C03, transfer between prediction tasks, reaction fingerprints and MODNet | Supply the groups, transfer directions, reaction views and Matbench inputs for the respective comparisons. Two further ideas in the outline are tentative. |
+| [3](#activity-cliffs) | Overlap between coefficients, changes in potency after a substitution and prediction intervals | Compare the revised activity cliff plan with the active code and settings before adding these calculations. |
+
+An experiment can be present and still require a setting or an earlier result. For example, the December plan includes 195 calculations for the meta-learner. The list of tasks on which to use it is still open. Pretraining, new datasets and the four lists of sequence models have their own entries below.
+
 ## What the counts mean
 
 | Count | What it counts |

@@ -205,6 +205,8 @@ def test_tonight_keeps_the_december_run_and_isolated_check_separate(december, mo
     assert 'Estimate after updating the code | With both searches' in report
     assert 'Check the production checkout before adding jobs' in report
     assert '--apply' not in report
+    assert 'Paper 2 | absent from this plan | Feature budgets across groups of datasets' in report
+    assert 'Paper 3 | absent from this plan | Overlap between coefficients' in report
     assert 'Pruned, original | 0/195 | 1 | 0 | 4' in report
     assert 'Check arc 7 | herg_ki search_pruned search_f1 | TIMEOUT' in report
     assert 'Isolated check | prediction tasks 1 | 10 more' in report
@@ -282,3 +284,35 @@ def test_worker_code_compares_both_checkouts_without_running_them(tmp_path, monk
     changes[tmp_path], changes[here] = '', 'tests/experiments/papers/worker.py'
     assert not tonight._worker_code(tmp_path)
     assert 'waiting jobs from' in capsys.readouterr().out
+
+def test_paper_results_distinguish_planned_absent_and_invalid(december, capsys):
+    from experiments.papers import paper_results
+
+    run = december
+    before = {p: p.read_bytes() for p in (run.root / ledger.SETTINGS_NAME, run.path, run.events, run.md)}
+    with pytest.raises(SystemExit) as exc:
+        ledger.main(['--run', str(run.root), 'paper-results', '2'])
+    assert exc.value.code == 0
+    out = capsys.readouterr().out
+    assert 'Total | 0/877' in out and 'c08 Prediction intervals and sets | 0/39' in out
+    assert 'c03 Feature budgets' in out.split('Absent from this plan')[1]
+    assert 'meta Combining models with their own hybrids | 0/195' in out
+    assert paper_results.run(run.root, 3) == 0
+    out = capsys.readouterr().out
+    assert 'Total | 0/1040' in out and 'Total | 0/800' in out
+    assert 'coefficient_overlap' in out.split('Absent from this plan')[1]
+    assert 'opig_moleculeace_cliff_check Independent MoleculeACE comparison | 0/1' in out
+    assert before == {p: p.read_bytes() for p in before}
+
+    state = json.loads(run.path.read_text())
+    units = run.stage_of(state['rows']['logd'], 'paper2')['units']
+    units['c01']['status'] = 'ok'
+    units['c04']['status'] = 'running'
+    units.pop('c02')
+    run.path.write_text(json.dumps(state))
+    assert paper_results.run(run.root, 2, verify=True) == 1
+    out = capsys.readouterr().out
+    assert 'Invalid | logd paper2 c01' in out
+    assert 'Missing | logd paper2 c02' in out
+    assert 'Total | 0/876 | 1 | 0 | 0 | 874 | 1 missing | 1 invalid' in out
+    assert 'marked running' in out and 'Use audit --jobs' in out

@@ -712,6 +712,20 @@ Look for `30 files checked`. The count of eligible calculations can still be zer
 
 Check names and counts. Adding `--apply` to the reviewed command opens those calculations for general jobs on the updated code. Later uses of `--only` add to that list. Both full paper switches stay closed. Jobs already running older code still see closed papers. Opening an entire paper later removes its separate list. First check that no job using the old choice of winner can start that paper and that each planned output is ready to check.
 
+## Which results are missing?
+
+Use these reports in the checkout being checked, after setup. Each lists the comparisons in one outline, including the comparisons absent from the saved plan. A planned calculation can still be waiting for a decision or an earlier result. For the exact requirements use `paper2-start` or `paper3-start` without `--apply`.
+
+```bash
+export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
+python3 -Bu tests/experiments/papers/ledger.py --run "$NEW_RUN" paper-results 2
+python3 -Bu tests/experiments/papers/ledger.py --run "$NEW_RUN" paper-results 3
+```
+
+The counts come from the ledger. Use `audit --jobs` to check which jobs are still running. Add `--verify` to a `paper-results` command on an allocated CPU to read that paper’s completed result files. The verified count excludes files that fail the checks. A calculation missing from the saved plan despite being requested in the settings appears under `Missing`. The report changes no files and submits no jobs.
+
+Use `search-report` for the searches, `pretraining-report` for pretraining and `sweep-report` for initial model fits. Each has separate results.
+
 ## One report for tonight
 
 This checks the December run and previews both approved searches on it and the separate hERG Ki check. It reads Slurm and reports the effect of opening C01, C04, S01 and the independent MoleculeACE experiment. It makes no changes to the run, results or jobs.
