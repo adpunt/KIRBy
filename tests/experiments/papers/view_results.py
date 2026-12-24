@@ -43,17 +43,34 @@ def _fold_widths(record, widths, description):
 
 
 def check_sources(data, dataset, key, count, directory):
-    """Compare feature identities as well as feature counts with the verified pruned inputs."""
+    """Compare training features with the main search once that fold is complete."""
     from pathlib import Path
-    from experiments.papers import ledger, pruned_winners
+    from experiments.papers import ledger, main_augmentation, pruned_winners
 
     names = training_views.RULES.keys() & set(_views(dataset))
     if directory is None or not names:
         return
     root = Path(directory).parent
     settings = ledger.read_settings(root)
+    current = ledger.PapersLedger(root)
+    independent = key in ('c01', 'c04') and current.path.is_file()
+    if independent:
+        current.load()
+        stage = current.stage_of(current.row(dataset), 'search_pruned')
+        if stage is None:
+            raise ValueError(f'Missing pruned search plan for {dataset}')
     for k in range(count):
-        original = pruned_winners.load(root, settings, dataset, k)['input_record']
+        if key == 'c04':
+            _fold_widths(data['per_fold'][k], dict.fromkeys(names), f'{dataset} fold {k}')
+        if independent:
+            # C01 and C04 use the original views directly. Check against the
+            # corresponding search as soon as it finishes, even if the two
+            # augmentation conditions are still running.
+            if stage['units'][main_augmentation.key(k, 'none')]['status'] != 'ok':
+                continue
+            original = pruned_winners.load(root, settings, dataset, k, method='none')['input_record']
+        else:
+            original = pruned_winners.load(root, settings, dataset, k)['input_record']
         for name in names:
             result = (data[name]['profiles_by_fold'][k] if key == 'c01' else data['per_fold'][k])
             if (original.get('training_views', {}).get(name) != result['training_views'][name]
@@ -80,6 +97,7 @@ def validate_c01(data, dataset, count):
         if (not views or not models or meta['result_version'] != writer.RESULT_VERSION
                 or meta['task_type'] != info.task_type or not _metric(meta, info)
                 or meta['fit_scope'] != 'fold_train_rows' or meta['selection_scope'] != 'no_selection'
+                or meta.get('aug_condition', 'none') != 'none'
                 or split['splitter'] != 'nested_cv_outer_folds' or split['seed'] != writer.OUTER_SEED
                 or split['n_folds_requested'] != count or split['n_folds_used'] != count
                 or len(sizes) != count or sorted(meta['representations']) != views

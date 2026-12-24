@@ -261,6 +261,17 @@ def search_cache(settings, search):
     return f"{settings['cache_dir']}_{search}"
 
 
+def independent_of_search(settings, row, step, key):
+    """Only calculations that never read a main search can start without it."""
+    if step == 'paper2' and row['kind'] == 'dataset':
+        from experiments.papers import paper2_inputs as inputs
+    elif step == 'paper3':
+        from experiments.papers import paper3_inputs as inputs
+    else:
+        return False
+    return not inputs.needs_search(settings, row['dataset'], key)
+
+
 def uses_reduced_search(stage, key, dataset=None):
     from experiments.papers.additional_search import mode
     return mode(stage, key, dataset) is not None
@@ -667,6 +678,17 @@ class PapersLedger(L_mod.Ledger):
                 check_complete(st['cache_dir'], row['dataset'], search_cache(st, search))
             except (ValueError, OSError, KeyError, EOFError, OverflowError) as exc:
                 return f'Check representations for {row["dataset"]}. {exc}'
+        if name in ('paper2', 'paper3'):
+            # A single step mixes experiments using the winner with experiments
+            # that use the training views directly. Check each one below.
+            if reps and reps['status'] == 'done':
+                from experiments.papers.representation_cache import check_complete
+                try:
+                    check_complete(st['cache_dir'], row['dataset'],
+                                   search_cache(st, st['experiments_search']))
+                except (ValueError, OSError, KeyError, EOFError, OverflowError) as exc:
+                    return f'Check representations for {row["dataset"]}. {exc}'
+            return None
         if name in P.BACK_OF_QUEUE and self.front_of_queue_left():
             return ('back of the queue: other work is still queued '
                     '(noise grid folds 1-4, the search with representations '
@@ -688,7 +710,7 @@ class PapersLedger(L_mod.Ledger):
                     continue
                 if s['name'] != 'reps' and reps and reps['status'] not in CLOSED:
                     continue
-                if s['name'] in P.STEP_SEARCH and not self.searches_ready(row, s['name']):
+                if self.waiting_on_search(row, s):
                     continue
                 units = _Base.runnable_units(self, row, s)
                 if units and s['name'] == 'reps' and row['kind'] == 'dataset':
@@ -765,6 +787,15 @@ class PapersLedger(L_mod.Ledger):
                        for k in main_augmentation.keys(st, row['dataset'], folds))
         return all(s['units'].get(P.SEARCH_UNIT.format(fold=i), {}).get('status') == 'ok'
                    for i in folds)
+
+    def waiting_on_search(self, row, stage):
+        """A mixed step can offer work while its hybrid comparisons wait."""
+        name = stage['name']
+        if name not in P.STEP_SEARCH or self.searches_ready(row, name):
+            return False
+        return not any(independent_of_search(self._settings, row, name, key)
+                       for key, unit in stage['units'].items()
+                       if unit['status'] in ('pending', 'running', 'failed'))
 
     def checkpoint_ready(self):
         return self._verified_first_folds(P.PAPER3_FULL_GRID_NOISE)
@@ -858,10 +889,7 @@ class PapersLedger(L_mod.Ledger):
         return None
 
     def open_stages(self, row):
-        """Steps a job may work in: reps first; the searches once reps is
-        closed; paper2 and paper3 once the chosen search's folds are ok, and
-        pretraining once search_reps_excluded's folds are ok
-        (plan.STEP_SEARCH). A held step is left out (hold_reason)."""
+        """Return open steps. Each calculation checks its own search inputs."""
         self.settings()
         out = []
         reps = self.stage_of(row, 'reps')
@@ -872,7 +900,7 @@ class PapersLedger(L_mod.Ledger):
                 continue
             if s['name'] != 'reps' and reps and reps['status'] not in CLOSED:
                 continue
-            if s['name'] in P.STEP_SEARCH and not self.searches_ready(row, s['name']):
+            if self.waiting_on_search(row, s):
                 continue
             out.append(s)
         if row['dataset'] in P.CHECKPOINT:
@@ -904,7 +932,7 @@ class PapersLedger(L_mod.Ledger):
         if (row['kind'] == 'dataset' and stage['name'] != 'reps'
                 and (not reps or reps['status'] != 'done')):
             return []
-        if stage['name'] in P.STEP_SEARCH and not self.searches_ready(row, stage['name']):
+        if self.waiting_on_search(row, stage):
             return []
         units = super().runnable_units(row, stage, mem_gb)
         if self.worker_failures:
@@ -913,16 +941,22 @@ class PapersLedger(L_mod.Ledger):
             units = [key for key in units if key not in failed]
         if only_unit:
             units = [only_unit] if only_unit in units else []
-        # All units for a task use the same clean folds. Stat each source
-        # once while listing this step, even when the noise grid is large.
-        checked = self.needs_clean_folds(row, stage['name'])
-        if units and checked:
-            try:
-                if self.reduction_hold(reduction_request(
-                        self._settings, row, comparison=stage['name'] == P.REDUCED_STEP)):
-                    return []
-            except (KeyError, TypeError, ValueError):
-                return []
+        # Verify the shared search once. Missing scores hold only calculations
+        # that use them, including when one calculation is requested by name.
+        name = stage['name']
+        checked = self.needs_clean_folds(row, name)
+        if units and (checked or name in P.EXPERIMENT_STEPS):
+            early = [k for k in units if independent_of_search(self._settings, row, name, k)]
+            if len(early) < len(units):
+                if name in P.STEP_SEARCH and not self.searches_ready(row, name):
+                    units = early
+                elif checked:
+                    try:
+                        if self.reduction_hold(reduction_request(
+                                self._settings, row, comparison=name == P.REDUCED_STEP)):
+                            units = early
+                    except (KeyError, TypeError, ValueError):
+                        units = early
         later_id = None
         if units and stage['name'] == P.NOISE_REST_STEP:
             if not self.checkpoint_ready():
@@ -1065,8 +1099,13 @@ class PapersLedger(L_mod.Ledger):
                 why = meta_learner_hold(self._settings, row['dataset'])
                 if why:
                     return why
-        if not clean_checked and (self.needs_clean_folds(row, stage['name'])
-                                  or uses_reduced_search(stage['name'], unit_key, row['dataset'])):
+        independent = independent_of_search(self._settings, row, stage['name'], unit_key)
+        if (not clean_checked and not independent and stage['name'] in P.EXPERIMENT_STEPS
+                and not self.searches_ready(row, stage['name'])):
+            return 'waiting for required search folds'
+        if not clean_checked and not independent and (
+                self.needs_clean_folds(row, stage['name'])
+                or uses_reduced_search(stage['name'], unit_key, row['dataset'])):
             try:
                 request = reduction_request(self._settings, row, comparison=stage['name'] == P.REDUCED_STEP)
             except ValueError as exc:
@@ -1571,7 +1610,7 @@ def _smoke_caches(st, root, names, searches):
 SMOKE_SEARCH_STEPS = (*P.ACTIVE_SEARCH_STEPS, *P.COMPARISON_STEPS, P.PRETRAINING_COMPARISON)
 
 
-def make_worker_smoke(source, root, datasets=None, *, check_searches=None):
+def make_worker_smoke(source, root, datasets=None, *, check_searches=None, check_papers=None):
     """Use all folds and a separate cache. A caller can name the isolated search steps."""
     st = _smoke_settings(source, root)
     original = PapersLedger(source)
@@ -1605,6 +1644,19 @@ def make_worker_smoke(source, root, datasets=None, *, check_searches=None):
             if why:
                 raise ValueError(why)
         st['open'] = {step: step in requested for step in st['open']}
+    if check_papers is not None:
+        papers = set(check_papers)
+        if not papers or papers.difference(('paper2', 'paper3')) or check_searches is not None:
+            raise ValueError('Choose either paper checks or search checks for this isolated run')
+        fill_missing_settings(st)
+        if st.get('experiments_search') != 'pruned':
+            raise ValueError('Select pruned in the source run before checking the papers')
+        why = experiment_search_hold(st)
+        if why:
+            raise ValueError(why)
+        # With every search closed, this copy can start only calculations
+        # that genuinely use the views alone. No scores are copied in.
+        st['open'] = {step: step in papers for step in st['open']}
     st['worker_smoke'] = True
     rows = {ds: P.build_row(ds, settings=st) for ds in names}
     rows.update(P.comparison_rows(names))
@@ -1877,8 +1929,11 @@ def main(argv=None):
     p = sub.add_parser('worker-smoke', help='copy settings to a separate run with all 5 folds')
     p.add_argument('--source', required=True)
     p.add_argument('--datasets', nargs='+', default=None)
-    p.add_argument('--check-searches', nargs='+', choices=SMOKE_SEARCH_STEPS,
-                   help='open only the named search steps in this isolated run. both comparisons include search_pruned')
+    group = p.add_mutually_exclusive_group()
+    group.add_argument('--check-searches', nargs='+', choices=SMOKE_SEARCH_STEPS,
+                       help='open only the named search steps in this isolated run. both comparisons include search_pruned')
+    group.add_argument('--check-papers', nargs='+', choices=('paper2', 'paper3'),
+                       help='check experiments with the searches closed in the separate run')
     p = sub.add_parser('sweep-smoke', help='check one initial model fit in a separate run')
     p.add_argument('--source', required=True)
     p.add_argument('--task', required=True)
@@ -1956,7 +2011,7 @@ def main(argv=None):
             sys.exit(f'{a.cmd} requires a new --run directory')
         if a.cmd == 'worker-smoke':
             made = make_worker_smoke(resolve_run(a.source), resolve_run(a.run), a.datasets,
-                                     check_searches=a.check_searches)
+                                     check_searches=a.check_searches, check_papers=a.check_papers)
         else:
             made = make_smoke(resolve_run(a.source), resolve_run(a.run), search=a.search)
         print(f'Isolated Papers run {made.root}. CURRENT_PAPERS unchanged.')

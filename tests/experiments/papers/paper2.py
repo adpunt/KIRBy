@@ -659,6 +659,8 @@ def _validate(data, ds, key, settings, *, complexity_dir=None):
     if data.get('skipped') or data.get('result_status') == 'skipped':
         if key == 'c21':
             raise ValueError(f'Missing c21 augmentation for {ds}')
+        if key == 'c04':
+            raise ValueError(f'Missing c04 scores for {ds}')
         if data.get('result_status') == 'ok':
             raise ValueError(f'Contradictory status for {key}')
         return
@@ -666,9 +668,9 @@ def _validate(data, ds, key, settings, *, complexity_dir=None):
         from experiments.papers.augmentation import check_sources
         _validate_vector(data, ds, key, settings, count)
         return check_sources(data, ds, complexity_dir)
-    if key == 'c02':
+    if key in ('c02', 'c04'):
         from experiments.papers.view_results import check_sources
         _validate_vector(data, ds, key, settings, count)
         return check_sources(data, ds, key, count, complexity_dir)
-    if key in ('c04', 'c11', 'c16', 's03') or key.startswith('meta_f'):
+    if key in ('c11', 'c16', 's03') or key.startswith('meta_f'):
         return _validate_vector(data, ds, key, settings, count)

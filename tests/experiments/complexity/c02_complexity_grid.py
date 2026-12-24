@@ -79,8 +79,6 @@ ARMS_NOT_RUN = {
     'per_model_top_rep_dim': (
         "a search at the width of a model's best base representation uses a "
         'budget outside the decided budgets (rule R3, handoff 2.1); not run'),
-    'capped': ('augmentation condition capped is cut on every dataset '
-               '(DECISIONS.md Step 8); not run'),
     'rule_hybrids_distance1': (
         'c02 measures nothing with neighbours or distances, so it uses the 2 '
         'general hybrids only (handoff 2.3 item 1); no distance hybrid'),
@@ -546,9 +544,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         widths = {r: int(np.shape(reps[r])[1]) for r in pca_names}
     X_concat = None if varies else _pca_inputs(reps, pca_names)
 
-    # Augmentation comparison (2.3 item 4): only in a search where Step 8
-    # keeps a condition besides 'none' -- the distance search of
-    # ginkgo_colloidal and ginkgo_hic today. Skipped elsewhere, with the reason.
+    # A separate held-out comparison has its own settings. The main search
+    # compares all requested conditions when choosing the hybrid.
     aug_tiers, aug_skip_reason = [], None
     if not augs:
         aug_skip_reason = 'the dataset has no augmentation representations'
@@ -569,8 +566,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         print(f"  augmentation comparison skipped: {aug_skip_reason}")
     else:
         print(f"  augmentation comparison on: {aug_tiers}")
-    for arm, why in ARMS_NOT_RUN.items():
-        print(f"  {arm}: {why}")
+    for name, why in ARMS_NOT_RUN.items():
+        print(f"  {name}: {why}")
 
     n_outer = len(folds)
     print(f"  models {models}; budgets {budgets} features; {len(reps)} "

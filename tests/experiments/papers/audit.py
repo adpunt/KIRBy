@@ -102,7 +102,7 @@ class Snapshot(ledger.PapersLedger):
         if any(not self.stage_of(self.state['rows'].get(ds, {'stages': []}), dep)
                for ds, dep in step.get('after', ())) or not self.after_satisfied(step):
             return 'waiting for required steps'
-        if step['name'] in P.STEP_SEARCH and not self.searches_ready(row, step['name']):
+        if self.waiting_on_search(row, step):
             return 'waiting for required search folds'
 
     def unit_hold(self, row, step, key):

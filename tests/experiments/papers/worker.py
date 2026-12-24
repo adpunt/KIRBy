@@ -41,7 +41,7 @@ from experiments.papers import plan as P                      # noqa: E402
 from experiments.papers import additional_search, main_augmentation, paper2, pretraining_inputs  # noqa: E402
 from experiments.papers.ledger import (PapersLedger, resolve_run,   # noqa: E402
                                        read_settings, settings_env, reduction_request,
-                                       experiment_search_hold)
+                                       experiment_search_hold, independent_of_search, search_cache)
 
 
 def verify_search(run_root, name, step, unit, log):
@@ -391,9 +391,14 @@ def prepared_command(row_name, row, stage_name, unit_key, run_root, *, verify_on
             and not env.get(additional_search.EXTRA) and (row['kind'] == 'dataset' or row.get('datasets'))):
         current = PapersLedger(run_root)
         current.load()
-        why = current.reduction_hold(reduction_request(current.settings(), row))
-        if why:
-            raise ValueError(why)
+        settings = current.settings()
+        if independent_of_search(settings, row, stage_name, unit_key):
+            from experiments.papers.representation_cache import check_complete
+            check_complete(settings['cache_dir'], row['dataset'], search_cache(settings, 'pruned'))
+        else:
+            why = current.reduction_hold(reduction_request(settings, row))
+            if why:
+                raise ValueError(why)
     if unit_key == P.RECOVERY and not env.get(additional_search.REDUCED):
         raise ValueError('Cleanup recovery needs the reduced searches for the comparison')
     for mode in (additional_search.REDUCED, additional_search.EXTRA):

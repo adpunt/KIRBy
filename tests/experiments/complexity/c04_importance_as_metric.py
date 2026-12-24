@@ -263,7 +263,7 @@ def _shuffled_weights(weights, fold_i, shuffle_i):
     return rs.permutation(weights)
 
 
-def _compute_fold_importance(reps, labels, folds, methods):
+def _compute_fold_importance(reps, labels, folds, methods, *, fold_views=None):
     """Importance scores once per (fold, method), concatenated across reps.
 
     The kNN, retrieval, cross-test and low-dim arms all rank or weight the same
@@ -279,7 +279,8 @@ def _compute_fold_importance(reps, labels, folds, methods):
     rep_order = sorted(reps.keys())
     cache = {}
     for fold_i, (train_idx, _val_idx) in enumerate(folds):
-        train_reps = {k: reps[k][train_idx] for k in rep_order}
+        current = reps if fold_views is None else fold_views[fold_i]
+        train_reps = {k: current[k][train_idx] for k in rep_order}
         y_train = labels[train_idx]
         for method in methods:
             try:
@@ -304,7 +305,7 @@ def _fold_importance(imp_by_fold, fold_i, method):
 
 def _evaluate_knn_and_sim(X_concat, labels, folds, imp_by_fold, method,
                           k_values=None, k_neighbors_sim=10, ds_metric_fn=None,
-                          task_type='regression', classes=None):
+                          task_type='regression', classes=None, fold_views=None):
     """Per-fold importance + kNN / similarity evaluation.
 
     Returns (knn_results, sim_results) where knn_results is
@@ -338,10 +339,15 @@ def _evaluate_knn_and_sim(X_concat, labels, folds, imp_by_fold, method,
     for fold_i, (train_idx, val_idx) in enumerate(folds):
         # Importance was computed on TRAINING data only, once per (fold, method)
         imp_concat = _fold_importance(imp_by_fold, fold_i, method)
-        weights = _importance_to_weights(imp_concat, X_concat.dtype)
-
-        X_train = X_concat[train_idx]
-        X_val = X_concat[val_idx]
+        if fold_views is None:
+            X_train = X_concat[train_idx]
+            X_val = X_concat[val_idx]
+        else:
+            # Use exactly the views that supplied this fold's importance.
+            current = fold_views[fold_i]
+            X_train = np.hstack([current[k][train_idx] for k in sorted(current)])
+            X_val = np.hstack([current[k][val_idx] for k in sorted(current)])
+        weights = _importance_to_weights(imp_concat, X_train.dtype)
         y_train, y_val = labels[train_idx], labels[val_idx]
 
         X_train_s, X_val_s = _scale_fold(X_train, X_val)
@@ -759,8 +765,16 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     classes = np.unique(labels) if _is_clf(task_type) else None
     _task_kw = {'task_type': task_type, 'classes': classes}
 
-    X_concat = np.hstack([reps[k] for k in sorted(reps.keys())])
-    print(f"  Concatenated features: {X_concat.shape} ({X_concat.dtype})")
+    varies = False
+    if paper2:
+        from experiments.papers import training_views
+        varies = bool(training_views.RULES.keys() & reps.keys())
+        if varies:
+            reps = training_views.prepare(data, reps)
+    X_concat = None
+    if not varies:
+        X_concat = np.hstack([reps[k] for k in sorted(reps.keys())])
+        print(f"  Concatenated features: {X_concat.shape} ({X_concat.dtype})")
 
     # The dataset's own metric. DECIDED 2026-10-06 (Adelaide delegated): every
     # prediction is scored in it as well, per fold, beside R-squared and MAE
@@ -818,6 +832,9 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     # split at n_splits=1).
     folds = nested_cv_outer_folds(
         reps, labels, groups, n_folds, int(config.get('seed', 42)), task_type)
+    fold_views = None
+    if varies:
+        fold_views = [training_views.for_fold(reps, tr) for tr, _ in folds]
     # 2026-10-05: record the folds actually made. The splitter lowers the
     # count to the number of groups when a dataset has fewer groups than
     # n_splits, so config['n_splits'] alone can overstate it.
@@ -828,7 +845,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     print(f"\n  Computing importance once per (fold, method): "
           f"{len(folds)} folds x {len(importance_methods)} methods...")
     imp_by_fold = _compute_fold_importance(
-        reps, labels, folds, importance_methods)
+        reps, labels, folds, importance_methods, fold_views=fold_views)
 
     # Evaluate each method with per-fold importance computation
     print("\n  Evaluating methods (per-fold importance)...")
@@ -838,7 +855,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         try:
             knn_result, sim_result = _evaluate_knn_and_sim(
                 X_concat, labels, folds, imp_by_fold, method,
-                ds_metric_fn=_ds_fn, k_values=[] if paper2 else None, **_task_kw)
+                ds_metric_fn=_ds_fn, k_values=[] if paper2 else None,
+                fold_views=fold_views, **_task_kw)
 
             k10 = knn_result.get(10, knn_result.get(5, {}))
             results['methods'][method] = {
@@ -862,6 +880,9 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         if set(results['methods']) != set(importance_methods):
             raise ValueError('c04 did not score all importance methods')
         results['per_fold'] = _per_fold_records(results, folds)
+        if varies:
+            for record, current in zip(results['per_fold'], fold_views):
+                record.update(training_views.fold_details(current))
         results['paper2_joined_views'] = True
         return results
 

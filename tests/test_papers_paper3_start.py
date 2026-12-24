@@ -47,7 +47,7 @@ def test_ready_while_paper2_is_closed(production, capsys):
         main = run.stage_of(row, 'search_pruned')
         assert len(run.runnable_units(row, main)) == 5
         for i in range(5):
-            assert not run.runnable_units(row, run.stage_of(row, 'paper3'))
+            assert run.runnable_units(row, run.stage_of(row, 'paper3')) == ['s01']
             write_scores(run.root, ds, 'pruned', i, winners=True, labels_hash=i+1)
             main['units'][f'search_f{i}']['status'] = 'ok'
         run.close_stage_if_done(ds, main)

@@ -192,7 +192,9 @@ def test_experiments_wait_for_the_chosen_search_only(env):
     set_field(L, experiments_search='pruned')
     with L.locked():
         close_step(L, 'herg_ki', 'reps')
-        assert L.open_stages(L.row('herg_ki')) == []
+        row = L.row('herg_ki')
+        assert [s['name'] for s in L.open_stages(row)] == ['paper2']
+        assert set(L.runnable_units(row, stage(L, 'herg_ki', 'paper2'))) == {'c01', 'c04'}
         close_step(L, 'herg_ki', 'search_pruned')
         assert [s['name'] for s in L.open_stages(L.row('herg_ki'))] == ['paper2']
 

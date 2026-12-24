@@ -53,7 +53,7 @@ def test_paper2_choices_and_ready_work_are_separate(december, capsys):
         main = run.stage_of(row, 'search_pruned')
         paper = run.stage_of(row, 'paper2')
         for fold in range(5):
-            assert not run.runnable_units(row, paper)
+            assert set(run.runnable_units(row, paper)) == {'c01', 'c04'}
             write_scores(run.root, ds, 'pruned', fold, winners=True, labels_hash=fold + 1)
             main['units'][f'search_f{fold}']['status'] = 'ok'
         run.close_stage_if_done(ds, main)
