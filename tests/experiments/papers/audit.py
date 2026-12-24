@@ -148,14 +148,16 @@ def _read_pruning_record(report, revision):
     return json.loads(report.read_text())
 
 
-def _checked_pruning_record(report, title):
+def _checked_pruning_record(report, title, *, cached=False):
     from kirby.find_best_hybrid import DEFAULT_PRUNING_SCHEDULE
 
     if (report.parent.is_symlink() or report.is_symlink() or not report.is_file()
             or report.stat().st_nlink != 1):
         raise ValueError(f'Missing or linked {title} pruning record at {report}')
     before = _stamp(report)
-    info = _read_pruning_record(report, before)
+    # Files of the same size can change within one filesystem clock tick.
+    # Final verification and cost comparisons need the current contents.
+    info = _read_pruning_record(report, before) if cached else json.loads(report.read_text())
     # The saved mode stays "calibrated" even when a nested vote rule changes.
     # Compare the current schedule on every lookup, including cached winners.
     if (not isinstance(info, dict)
@@ -177,7 +179,7 @@ def pruning_revisions(path, name, method='none'):
     searches = full_search_audit._searches(name, grids=(None, None))
     for (tier, _), (title, _, _) in searches.items():
         report = _pruning_path(path, tier, condition, method)
-        revision, _ = _checked_pruning_record(report, title)
+        revision, _ = _checked_pruning_record(report, title, cached=True)
         revisions.append((report.name, *revision[1:]))
     return tuple(revisions)
 

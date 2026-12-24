@@ -53,6 +53,42 @@ def _measurements(path, task, model, method, budget, best, lower):
                 seconds=math.fsum(times) if len(times) == len(scores) else None)
 
 
+def _pruned_time(path, task, method, model, budget, data):
+    """Include the early evaluations at this budget even for settings that were dropped."""
+    tier = clean_tier(task)
+    condition = tier.partition('__cond-')[2] or None
+    report = audit._pruning_path(Path(path), tier, condition, method)
+    final = data['seconds']
+    data['seconds'] = None
+    if not report.exists():
+        return 'Early scoring unavailable | no pruning record'
+    _, record = audit._checked_pruning_record(report, 'general')
+    if 'early_scoring' not in record:
+        return 'Early scoring unavailable | older pruning record'
+    try:
+        entry = record['early_scoring'][model][str(budget)]
+        evaluated, timed, seconds = entry['evaluated'], entry['timed'], entry['seconds']
+        if (type(evaluated) is not int or type(timed) is not int
+                or not len(data['scores']) <= evaluated <= record['configs_before']
+                or not 0 <= timed <= evaluated):
+            raise ValueError
+        if timed < evaluated:
+            if seconds is not None:
+                raise ValueError
+            return f'Early scoring unavailable | times for {timed} of {evaluated} configurations'
+        if type(seconds) not in (float, int) or not math.isfinite(seconds) or seconds < 0:
+            raise ValueError
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f'Check early scoring time for {model} at {budget} features in {report}') from exc
+    if final is None:
+        return f'Early scoring {seconds:.2f} s | final scoring time unavailable'
+    data['seconds'] = math.fsum([seconds, final])
+    early = audit._count(evaluated, 'early evaluation')
+    final_count = audit._count(len(data['scores']), 'evaluation')
+    return (f'Pruned scoring includes {seconds:.2f} s for {early} '
+            f'and {final:.2f} s for {final_count} on all inner folds')
+
+
 def _line(mode, score, loss, data):
     timing = 'unavailable' if data['seconds'] is None else f"{data['seconds']:.2f}"
     widths = data['widths']
@@ -84,7 +120,10 @@ def report(settings, full, fast, reduced, pairs, *, comparisons=None):
             data = _measurements(path, task, model, method, budget, pair['score'], lower)
             if not data['scores'].keys() <= reference['scores'].keys():
                 raise ValueError(f'{mode} has settings absent from full at {path}')
+            detail = _pruned_time(path, task, method, model, budget, data) if mode == 'pruned' else None
             outputs.append(_line(mode, pair['score'], pair['loss'], data))
+            if detail:
+                outputs.append(detail)
             changed = sum(score != reference['scores'][key] for key, score in data['scores'].items())
             if changed:
                 outputs.append(f"Check | {task} fold {fold} {model} {label} | {mode} and full gave "
@@ -139,7 +178,8 @@ def summary(measured, n_folds):
         if all(v['seconds'] is not None and v['reference_seconds'] is not None for v in values):
             used = math.fsum(v['seconds'] for v in values)
             ref = math.fsum(v['reference_seconds'] for v in values)
-            totals = f'scoring {used:.2f} s vs {ref:.2f} s'
+            change = f'{ref - used:.2f} s saved' if used <= ref else f'{used - ref:.2f} s more'
+            totals = f'scoring {used:.2f} s vs {ref:.2f} s | {change}'
         lines.append(f'{title} | worse {worse} | mean loss {mean:+.6g} {metric} '
                      f'| largest loss {max(0., max(losses)):.6g} {metric} | {totals}')
     return lines

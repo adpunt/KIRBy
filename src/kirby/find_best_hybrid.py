@@ -7578,6 +7578,30 @@ def _pruned_keys_sha256(keys):
     return hashlib.sha256(json.dumps(ordered, separators=(',', ':')).encode()).hexdigest()
 
 
+def _pruning_times(results, model_names):
+    """Time the early fits, including settings evaluated again on all inner folds."""
+    import math
+
+    groups = {}
+    seen = set()
+    for key, result in results:
+        if key in seen:
+            raise ValueError(f'Repeated pruning score for {key}')
+        seen.add(key)
+        model, budget = model_names.get(key[4], key[4]), str(key[2])
+        times = groups.setdefault(model, {}).setdefault(budget, [])
+        seconds = result.get('time_seconds')
+        # A vote reconstructed from a final score has no separate timing.
+        # Its time on all folds must not be counted again.
+        if type(seconds) not in (float, int) or not math.isfinite(seconds) or seconds < 0:
+            seconds = None
+        times.append(seconds)
+    return {model: {budget: {'evaluated': len(times), 'timed': len(times) - times.count(None),
+                             'seconds': math.fsum(times) if None not in times else None}
+                    for budget, times in budgets.items()}
+            for model, budgets in groups.items()}
+
+
 def _write_pruning_record(path, text):
     """An interrupted Papers write must leave the previous complete record intact."""
     from tempfile import NamedTemporaryFile
@@ -9502,6 +9526,7 @@ def _run_search(
                     # Save the requested keys before reading completed results.
                     # A stale score can hide a missing score in the count.
                     _rec['survivors_sha256'] = _pruned_keys_sha256(_cfg_key(c) for c in configs)
+                    _rec['early_scoring'] = _pruning_times(fold0_results, _model_db_names)
                 _p = Path(checkpoint_path).with_name(
                     Path(checkpoint_path).name.replace('.ckpt.pkl', '.pruning.json'))
                 _p.parent.mkdir(parents=True, exist_ok=True)

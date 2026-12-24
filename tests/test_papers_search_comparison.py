@@ -38,3 +38,52 @@ def test_missing_time_keeps_scores_and_never_becomes_zero_seconds():
     lines = matched_searches.summary([result, dict(result, model='svm', loss=0, seconds=1)], 5)
     assert 'worse 1' in lines[1] and 'scoring time unavailable' in lines[1]
     assert 'worse 0' in lines[3] and 'scoring 1.00 s vs 3.00 s' in lines[3]
+
+
+def test_compare_pruned_with_full_includes_discarded_votes_once(tmp_path, monkeypatch):
+    import json
+    from kirby.find_best_hybrid import DEFAULT_PRUNING_SCHEDULE
+    from experiments.reduced_search import clean_tier
+
+    task = 'herg_ic50'
+    tier = clean_tier(task)
+    path = tmp_path / 'result_db' / 'example.db'
+    marker = matched_searches.audit._pruning_path(path, tier, tier.split('__cond-')[1], 'uncapped')
+    marker.parent.mkdir()
+    payload = dict(search=marker.name.removesuffix('.pruning.json'), schedule=DEFAULT_PRUNING_SCHEDULE,
+                   vote_folds=list(range(DEFAULT_PRUNING_SCHEDULE['vote_folds'])), configs_before=8)
+    monkeypatch.setattr(matched_searches.pruned_winners, '_database', lambda *args: path)
+
+    def measurements(database, *_):
+        return dict(scores={'a': .5, 'b': .75} if database == 'full' else {'a': .5},
+                    widths=[10], by_fold=True, seconds=3. if database == 'full' else 1.)
+
+    monkeypatch.setattr(matched_searches, '_measurements', measurements)
+    full = dict(prediction_task=task, model='dnn', fold=0, metric='rmse', db='full',
+                by_condition={'10': {'uncapped': .5}}, lower_is_better=True, budget=10)
+    pairs = [dict(condition='uncapped', mode='pruned', budget=10, metric='rmse', score=.5, loss=0.)]
+
+    def read():
+        marker.write_text(json.dumps(payload))
+        results = []
+        lines = matched_searches.report({}, full, None, None, pairs, comparisons=results)
+        assert results[0]['score'] == .5
+        return '\n'.join(lines + matched_searches.summary(results, 5))
+
+    old = read()
+    assert 'older pruning record' in old and 'scoring time unavailable' in old
+    # Reproduce a saved file changing within a single filesystem clock tick.
+    monkeypatch.setattr(matched_searches.audit, '_stamp', lambda p: (1, 2, p.stat().st_size, 3, 4))
+    entry = {'timed': 1, 'evaluated': 2, 'seconds': None}
+    payload['early_scoring'] = {'dnn': {'10': entry, '1000': dict(timed=4, evaluated=4, seconds=1000.)}}
+    missing = read()
+    assert 'times for 1 of 2' in missing and 'scoring time unavailable' in missing
+    entry.update(timed=2, seconds=2.5)
+    final = read()
+    assert '2.50 s for 2 early evaluations and 1.00 s for 1 evaluation on all inner folds' in final
+    assert 'scoring 3.50 s vs 3.00 s | 0.50 s more' in final
+    matched_searches.audit._checked_pruning_record(marker, 'general', cached=True)
+    for bad in (-1., float('nan'), True, None):
+        entry['seconds'] = bad
+        with pytest.raises(ValueError, match='early scoring time'):
+            read()

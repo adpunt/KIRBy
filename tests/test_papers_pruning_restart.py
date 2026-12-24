@@ -52,7 +52,7 @@ def _vote(tmp_path, monkeypatch, name, *, saved=(), partial=None, lower=True, in
         # At the first budget every count ties. The second count wins
         # outright elsewhere. Both counts survive a fresh vote.
         better = kw['budget'] != 10 and kw['rep_count'] == 3
-        return dict(score_mean=float(better != lower))
+        return dict(score_mean=float(better != lower), time_seconds=.25)
 
     def keep_keys(keys):
         survivors.extend(keys)
@@ -95,8 +95,12 @@ def test_slow_pruning_saves_between_normal_checkpoints(tmp_path, monkeypatch):
         _vote(tmp_path, monkeypatch, 'slow', interrupt=True, seconds_per_fit=30)
     partial = pickle.loads((tmp_path / 'slow.ckpt.pkl').read_bytes())['payload']
     assert not partial['fold0_done'] and len(partial['fold0_results']) == 120
-    original, survivors, calls, _ = _vote(tmp_path, monkeypatch, 'original')
-    resumed, kept, repeated, _ = _vote(tmp_path, monkeypatch, 'resumed', partial=partial)
+    original, survivors, calls, first = _vote(tmp_path, monkeypatch, 'original')
+    resumed, kept, repeated, report = _vote(tmp_path, monkeypatch, 'resumed', partial=partial)
+    assert first['early_scoring'] == report['early_scoring']
+    entries = [v for model in report['early_scoring'].values() for v in model.values()]
+    assert sum(e['seconds'] for e in entries) == len(calls) * .25
+    assert sum(e['evaluated'] for e in entries) == len(calls)
     assert len(repeated) == len(calls) - 120
     assert kept == survivors and resumed['fold0_results'] == original['fold0_results']
 
@@ -165,6 +169,12 @@ def test_resume_preserves_exact_vote_ties_and_uses_saved_scores(tmp_path, monkey
     resumed, kept, repeated, after = _vote(tmp_path, monkeypatch, 'resumed',
                                             saved=saved, partial=partial, lower=lower)
     assert after['survivors_sha256'] == report['survivors_sha256']
+    for budgets in after['early_scoring'].values():
+        for entry in budgets.values():
+            if entry['timed'] != entry['evaluated']:
+                assert entry['seconds'] is None
+            else:
+                assert entry['seconds'] == entry['evaluated'] * .25
     assert kept == survivors
 
     def votes(payload):
