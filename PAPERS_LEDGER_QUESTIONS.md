@@ -15,7 +15,7 @@ On 24 December Adelaide chose the **main pruned search** for augmentation in Pap
 Question 7 concerns why two views might help on LogD, Caco-2 and hERG Ki.
 Question 16 concerns augmentation features. Neither changes the main searches.
 
-After the [ledger checks](PAPERS_LEDGER_STATUS.md#work-available-to-the-100-general-jobs), return to each open topic.
+After the [ledger checks](PAPERS_LEDGER_CHECKS.md), return to each open topic.
 Give the prediction task, the calculation affected, the options, the measured differences and a recommendation before asking for a decision.
 
 - Questions 7 and 10 to 16 concern Paper 2 and new prediction tasks.
