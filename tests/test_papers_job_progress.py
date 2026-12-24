@@ -236,6 +236,25 @@ def test_restarts_new_pass_retry_and_rotation(live):
     assert '300 to 310' not in live.check(1600, score(310))
 
 
+def test_allowance_and_warning_use_the_same_augmentation_method(live):
+    from experiments.papers import ledger
+
+    units = live.step['units']
+    units['search_f0__capped'] = units.pop('search_f0')
+    units.update(search_f1=dict(status='ok', seconds=100, job='arc:101'),
+                 search_f2__capped=dict(status='ok', seconds=500, job='arc:102'),
+                 search_f3__uncapped=dict(status='ok', seconds=3000, job='arc:103'),
+                 search_f4__capped=dict(status='failed', seconds=7000, job='arc:104'))
+    current = ledger.PapersLedger(live.root)
+    for suffix, seconds in (('', 120), ('__capped', 600), ('__uncapped', 3600)):
+        assert current.required_wall(live.row, 'search_pruned', 'search_f0' + suffix) == seconds
+    current.set_remaining_wall(1000)
+    assert current.fits_wall('search_pruned', 'search_f0__capped', row=live.row)
+    assert not current.fits_wall('search_pruned', 'search_f0__uncapped', row=live.row)
+    output = live.check(700, score(22))
+    assert 'SLOW' in output and 'longest completed fold 8 min' in output
+
+
 def test_cohort_is_scoped_to_matching_model_and_cluster(live):
     live.step['units'].update(search_f1=dict(status='ok', seconds=500, job='arc:201'),
                               search_f2=dict(status='failed', seconds=2000, job='arc:202'),

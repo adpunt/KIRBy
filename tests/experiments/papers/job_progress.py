@@ -5,6 +5,7 @@ import time
 
 from experiments.orchestrate.runner import PROGRESS_EVERY_S
 from experiments.papers import progress_log as logs
+from experiments.papers.worker_queue import fold_group
 from experiments.worker import parse_slurm_time
 
 
@@ -28,14 +29,13 @@ def _duration(seconds):
 
 def _longest(step, key, cluster):
     """Compare successful folds of the same task, step, model and objective."""
-    stem, marker, fold = key.rpartition('_f')
-    if not marker or not fold.isdigit():
+    group = fold_group(key)
+    if group is None:
         return None
     times = []
     for other, work in step['units'].items():
-        prefix, _, suffix = other.rpartition('_f')
         seconds = work.get('seconds')
-        if (work['status'] == 'ok' and prefix == stem and suffix.isdigit()
+        if (work['status'] == 'ok' and fold_group(other) == group
                 and (work.get('job') or '').partition(':')[0] == cluster
                 and type(seconds) in (int, float) and math.isfinite(seconds) and seconds > 0):
             times.append(seconds)

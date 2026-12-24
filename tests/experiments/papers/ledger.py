@@ -506,11 +506,12 @@ class PapersLedger(L_mod.Ledger):
         """Seconds required by the existing worker rule for this task and unit."""
         import math
 
+        from experiments.papers.worker_queue import fold_group
+
         def measurement(key):
-            # The model or objective remains part of the key across folds.
-            stem, marker, number = key.rpartition('_f')
-            if marker and number.isdigit():
-                return stem
+            group = fold_group(key)
+            if group is not None:
+                return group
             return self.unit_exp(key) if step in ('paper3', P.NOISE_REST_STEP) else key
 
         # The first build has no sibling folds. Use this worker's measured

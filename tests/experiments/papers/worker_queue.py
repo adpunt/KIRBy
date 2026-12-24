@@ -11,6 +11,19 @@ import sys
 SETUP_SECONDS = 300
 
 
+def fold_group(key):
+    """Keep the search method, model or objective when comparing fold times."""
+    from experiments.papers import main_augmentation
+
+    search = main_augmentation.UNIT_RE.fullmatch(key)
+    if search:
+        return 'search', search[2]
+    stem, marker, number = key.rpartition('_f')
+    if marker and number.isdigit():
+        return stem, None
+    return None
+
+
 def usable_seconds(wall):
     return max(0, wall - SETUP_SECONDS)
 
