@@ -151,7 +151,7 @@ The elapsed hours per search unit cover all applicable searches for one predicti
 | Step | Work per prediction task | Prerequisites |
 |---|---|---|
 | `reps` | Build missing representations, including augmentation, and check existing files | Task on the run list |
-| `search_pruned` | Full search space with calibrated pruning, one unit per outer fold | Successful representations and registered models |
+| `search_pruned` | Full search space with calibrated pruning, one search per outer fold and requested augmentation condition | Successful representations and registered models |
 | `search_fast` | Fast tier, one unit per outer fold | Same |
 | `full_check` | General predictive search without pruning at the best budget for each model and outer fold | Verified pruned fold on the same prediction task |
 | `reduced_check` | Reduced predictive search across all 8 budgets for each model and outer fold | All 5 verified standard pruned folds on the same prediction task |
@@ -208,6 +208,40 @@ The 300-second limit applies only to the crash check.
 The isolated score is debug output.
 The production reader rejects the isolated key.
 
+### Augmentation in the main pruned search
+
+The original searches continue. They remain the comparison without added features. The [decision record](../../../PAPERS_LEDGER_QUESTIONS.md#22-can-augmentation-change-which-hybrid-wins) names the outstanding choice. At a budget of 500, capped augmentation replaces features within the 500. Uncapped augmentation can increase the total beyond 500.
+
+On the December plan, 31 of 39 prediction tasks have features available for augmentation. Each chosen method adds 155 searches. The other eight tasks keep their 40 original searches. There are still 195 outer folds. Both papers use the same verified results.
+
+#### Read the plan before changing anything
+
+Run this preview from the KIRBy checkout with the project environment active. The example shows what both methods together would add. It changes no settings and submits no jobs.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy &&
+export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7 &&
+python3 -Bu tests/experiments/papers/enable_augmentation.py --run "$NEW_RUN" --methods capped uncapped
+```
+
+Before applying a change, confirm Adelaide's chosen methods and check the isolated run on ARC. Review the preview for those exact methods. Only the same command with `--apply` followed by its preview ID adds searches. A different run, setting or method list needs another preview. The operation refuses to change the search for a task whose dependent comparisons have started. Leave those results in place and review them.
+
+The program sets `searches.pruned.augmentation` and adds the corresponding searches under the ledger lock. Keep the top-level `aug_conditions` at its original value. The fast and pretraining searches stay separate. No extension or resubmission of existing searches is needed to add these comparisons.
+
+- Fold 0 keeps `search_f0`. The two possible additions are `search_f0__capped` and `search_f0__uncapped`. Each starts before pruning and uses the original training samples, models and budgets.
+- The extra searches have separate `cache_pruned_capped` and `cache_pruned_uncapped` directories. They use the same verified views. The saved names in `pruned_winners` carry the same suffix as the search.
+- Check remaining queue coverage with `queue_ledgers.py status` after the change. The number of searches does not specify how many new jobs to submit.
+
+#### Read the results
+
+For a task such as QM9, the report gives the time for each method and the best score at every budget once the requested comparisons in a fold have passed verification. These are inner validation scores. The outer test molecules play no part in selecting the winner.
+
+```bash
+python3 -Bu tests/experiments/papers/ledger.py --run "${NEW_RUN:?}" search-report qm9
+```
+
+A full comparison needs every requested method on its own fold. A reduced comparison needs them on all five folds. The earlier November plan remains separate.
+
 ### Searches after the initial comparison
 
 Read `experiments_search` in the current settings before opening either paper.
@@ -224,12 +258,12 @@ The progress report at commit `e3a50327` showed 85 of 195 standard pruned folds 
 The verification command requires the newer ledger code.
 
 ```bash
-python3 tests/experiments/papers/ledger.py audit --verify-reduced
+python3 tests/experiments/papers/ledger.py --run "${NEW_RUN:?}" audit --verify-reduced
 ```
 
 The check reads the ledger first.
 If any standard pruned fold is unfinished, the check reports the count and stops before opening any search file.
-After all 195 folds finish, the check verifies each database, prediction task, model, metric, budget, input record and winning score.
+After all requested conditions on all 195 folds finish, the check verifies each database, prediction task, model, metric, budget, input record and winning score.
 The check rebuilds the approved conditional expansion up to 3 configurations in memory and compares any existing record.
 The check covers Paper 2 searches and both searches in the comparison with kNN.
 The check also covers fold 0, later folds, applicable cliff work and the comparison across the 4 representative tasks.

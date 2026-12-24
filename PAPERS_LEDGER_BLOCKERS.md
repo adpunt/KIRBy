@@ -1,7 +1,7 @@
 # Papers 2 and 3 · decisions, work and ARC handoff
 
 Updated on 24 December 2026. Start here after a chat change.
-[Copy the ARC handoff](#optional-handoff-for-a-second-chat) · [Decision record](PAPERS_LEDGER_QUESTIONS.md) · [Search scores and hours](AUGMENTATION.md#how-much-time-did-the-searches-take) · [Checks and failures](PAPERS_LEDGER_CHECKS.md) · [Run history](PAPERS_LEDGER_STATUS.md)
+[Copy the ARC handoff](#optional-handoff-for-a-second-chat) · [Preview augmentation](tests/slurm_scripts/runbook/PAPERS.md#augmentation-in-the-main-pruned-search) · [Decision record](PAPERS_LEDGER_QUESTIONS.md) · [Search scores and hours](AUGMENTATION.md#how-much-time-did-the-searches-take) · [Checks and failures](PAPERS_LEDGER_CHECKS.md) · [Run history](PAPERS_LEDGER_STATUS.md)
 
 ## The main search comes first
 
@@ -28,7 +28,7 @@ This is the only question to present first. Record Adelaide's reply before chang
 
 **Reading the results.** C02 keeps each condition separate when averaging training scores. At a given budget it records all tied conditions. The shared vector census counts the hybrid that actually won, including the added features. C08, C09, C17, C18, C19 and C22 keep the requested budget and check how many features were actually used. C11 records added features per fold. C24 counts added features when measuring how consistently the same features win across folds. It distinguishes the hybrid chosen by the main search from a separate search that leaves out two folds. C18 uses the actual views and feature count in its matched comparison. C22 still measures the effect of shuffling each original view while keeping added features fixed. S02 and S08 now compare conditions at each budget. Local examples for each change are in the [check record](PAPERS_LEDGER_CHECKS.md).
 
-**Work to check before release.** Keep existing searches, original attempts and completed work. Verify that each condition uses the same samples, groups and inner splits.
+**What remains on ARC.** The [local checks](PAPERS_LEDGER_CHECKS.md) cover the three conditions and the independent full comparison. No ARC output yet verifies the new methods. Keep existing searches, original attempts and completed work. Verify that each condition uses the same samples, groups and inner splits.
 Check donor names, order and values on reuse. Check all models, budgets and exact ties against stored scores in the original metric.
 Verify that the unpruned comparisons and both papers read the winning condition with its selected features.
 Keep separate pretraining searches independent. No changes to November or shared caches.
@@ -115,7 +115,7 @@ Read CLAUDE.md, VOCABULARY.md, AGENTS.md and PAPERS_LEDGER_BLOCKERS.md. Take ove
 
 Prefer ARC for CPU work and HTC for GPU work. Leave November untouched. Check for changes since the last report before recommending another general ledger submission.
 
-The following reports progress on the server. It saves the time and counts in the December run's progress logs. It submits no jobs.
+The following reports progress on the server. It saves the time and counts in the December run's progress logs. It submits no jobs. The December report needs the fix in `b0ea8b23` or a later revision containing it. If the checkout is still at `7cf3aa83`, report the revision first.
 
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy &&

@@ -159,6 +159,32 @@ def original_run(root):
     return saved
 
 
+def test_direct_full_comparison_waits_for_every_requested_condition_of_this_fold(tmp_path):
+    from experiments.papers import enable_augmentation as enable, full_check
+    current = original_run(tmp_path)
+    preview = enable.change(tmp_path, aug.METHODS)
+    enable.change(tmp_path, aug.METHODS, preview)
+    settings = current.settings()
+    settings['open']['full_check'] = True
+    (tmp_path / ledger.SETTINGS_NAME).write_text(json.dumps(settings))
+
+    def check():
+        full_check._ready(tmp_path, settings, 'logd', 'full__dnn__f0')
+
+    with pytest.raises(ValueError, match='pruned search'):
+        check()
+    for method in aug.METHODS:
+        with current.locked():
+            units = current.stage_of(current.row('logd'), 'search_pruned')['units']
+            units[aug.key(0, method)].update(status='ok', attempts=1)
+        if method == 'capped':
+            with pytest.raises(ValueError, match='pruned search'):
+                check()
+    check()
+    with pytest.raises(ValueError, match='pruned search'):
+        full_check._ready(tmp_path, settings, 'logd', 'full__dnn__f1')
+
+
 def test_preview_adds_only_conditions_while_other_jobs_progress(tmp_path):
     from experiments.papers import enable_augmentation as enable
     current = original_run(tmp_path)

@@ -175,9 +175,11 @@ def _ready(root, settings, task, unit):
             or settings['open'].get(P.FULL_CHECK_STEP) is not True
             or task in settings.get('future_work', [])):
         raise ValueError(f'Comparison closed for {task}')
-    step = current.stage_of(row, 'search_pruned')
-    if not step or step['units'].get(f'search_f{fold}', {}).get('status') != 'ok':
-        raise ValueError(f'{task} fold {fold} has no completed standard pruned search')
+    if current.settings(False) != settings:
+        raise ValueError(f'Settings changed before checking {task} fold {fold}')
+    reason = current.comparison_wait(row, unit)
+    if reason:
+        raise ValueError(f'{task} fold {fold} has no completed standard pruned search. {reason}')
     planned = current.stage_of(row, P.FULL_CHECK_STEP)
     if not planned or unit not in planned['units']:
         raise ValueError(f'Missing comparison unit {unit}')
