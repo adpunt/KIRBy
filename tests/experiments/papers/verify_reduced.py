@@ -39,11 +39,11 @@ def _progress(state, settings):
     return done, len(tasks) * len(keys)
 
 
-def _sources(root, settings):
+def _sources(root, settings, tasks=None):
     cache = ledger.search_cache(settings, 'pruned')
     stamps = {}
     identities = set()
-    for ds in P.PAPER2_DATASETS:
+    for ds in (P.PAPER2_DATASETS if tasks is None else tasks):
         for i in FOLDS:
             path = records.source_path(cache, ds, len(FOLDS), i)
             stamp = audit._search_stamp(path)
@@ -181,6 +181,58 @@ def _additional(root, rows, settings, checked):
         raise ValueError('Missing direct or mixed reduced search commands for Papers 2 and 3')
 
 
+def _check_scores(root, settings, ds, request):
+    winners = list(_winners(root, settings, ds))
+    record = _record(ds, request)
+    for fold, models in enumerate(winners):
+        for model, selected in models.items():
+            if not _winner_retained(model, selected, record['lists']):
+                raise ValueError(f'{ds} fold {fold} lost the stored best score for {model}')
+    return record
+
+
+def verify_task(root, ds):
+    """Verify one task's five folds and its direct and additional Paper 3 searches."""
+    current = audit.Snapshot(root)
+    try:
+        path = current.root / ledger.SETTINGS_NAME
+        before = audit._stamp(path)
+        settings = current.settings()
+        state = current.load()
+        row = state['rows'][ds]
+        if (state['kind'] != 'papers' or ds not in P.PAPER3_DATASETS
+                or row['kind'] != 'dataset' or row['dataset'] != ds or row.get('datasets')
+                or settings.get('worker_smoke') or settings.get('paper3_smoke')
+                or settings['n_outer_folds'] != 5 or settings['aug_conditions'] != ['none']):
+            raise ValueError('Expected a production Paper 3 prediction task')
+        request = ledger.reduction_request(settings, row)
+        units = _units(row, STEP)
+        if set(units) != {P.SEARCH_UNIT.format(fold=i) for i in FOLDS}:
+            raise ValueError('Expected five standard pruned folds')
+        done = sum(u['status'] == 'ok' for u in units.values())
+        if done != 5:
+            print(f'{ds} | {done} of 5 standard pruned folds complete. No scores opened.')
+            return 1
+        stamps = _sources(current.root, settings, [ds])
+        record = _check_scores(current.root, settings, ds, request)
+        checks = _units(row, 'paper3')
+        for key in (P.noise_rest_units(ds)[0], 's08'):
+            mode = additional_search.mode('paper3', key, ds)
+            if key not in checks or not mode:
+                raise ValueError(f'Missing Paper 3 reduced search for {key}')
+            _worker(current.root, state['rows'], settings, {ds: record}, ds, 'paper3', key, mode)
+        if (before != audit._stamp(path) or stamps != _sources(current.root, settings, [ds])
+                or _units(current.load()['rows'][ds], STEP) != units):
+            raise ValueError('Inputs or completed folds changed during verification')
+    except (ValueError, OSError, KeyError, TypeError, IndexError, AttributeError,
+            RuntimeError, sqlite3.Error) as exc:
+        print(f'Cannot verify {ds}. {exc}', file=sys.stderr)
+        return 1
+    print(f"{ds} | verified 5 pruned folds, {len(record['grid']['models'])} models, "
+          f"8 budgets. Reduced search {record['id']} retained every best model score.")
+    return 0
+
+
 def _verify(root, rows, settings):
     requests = {ds: ledger.reduction_request(settings, rows[ds]) for ds in P.PAPER2_DATASETS}
     ds = P.PAPER2_DATASETS[0]
@@ -196,12 +248,7 @@ def _verify(root, rows, settings):
     stamps = _sources(root, settings)
     checked = {}
     for ds, request in requests.items():
-        winners = list(_winners(root, settings, ds))
-        checked[ds] = _record(ds, request)
-        for fold, models in enumerate(winners):
-            for model, selected in models.items():
-                if not _winner_retained(model, selected, checked[ds]['lists']):
-                    raise ValueError(f'{ds} fold {fold} lost the stored best score for {model}')
+        checked[ds] = _check_scores(root, settings, ds, request)
         if ds not in P.PAPER3_DATASETS:
             _apply(ds, request, checked[ds])
 

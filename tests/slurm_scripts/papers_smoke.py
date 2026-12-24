@@ -20,7 +20,7 @@ def _command(step):
         return [step]
     if step in plan.ACTIVE_SEARCH_STEPS:
         return ['searches', '--search', step.removeprefix('search_')]
-    if step in ('reps', plan.FULL_CHECK_STEP):
+    if step in ('reps', *plan.COMPARISON_STEPS):
         return [step]
     raise ValueError(f'Unsupported worker check {step}')
 
@@ -80,8 +80,8 @@ def _check(root, dataset, step, unit, seconds, mem_gb, *, retry_timeout, gpu):
         raise ValueError(f'Unknown prediction task {dataset}')
     elif step == 'reps':
         expected = {'reps'}
-    elif step == plan.FULL_CHECK_STEP:
-        expected = set(plan.full_check_units(dataset, 5))
+    elif step in plan.COMPARISON_STEPS:
+        expected = set(plan.comparison_units(step, dataset, 5))
     else:
         expected = {plan.SEARCH_UNIT.format(fold=i) for i in range(5)}
     if unit not in expected:

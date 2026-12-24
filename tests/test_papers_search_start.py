@@ -305,6 +305,52 @@ def test_steps_are_explicit_and_full_check_needs_the_pruned_search(tmp_path):
     assert current.settings() == before
 
 
+def test_december_run_can_compare_a_pruned_fold_before_adding_reduced_work(tmp_path, capsys):
+    current = _make(tmp_path, ('herg_ki',))
+    search_start.start(current.root, ['search_pruned'], apply=True)
+    cfg = current.settings()
+    cfg['open'].pop(plan.REDUCED_STEP)
+    cfg['open'][plan.PRETRAINING_COMPARISON] = True
+    path = current.root / ledger.SETTINGS_NAME
+    path.write_text(json.dumps(cfg))
+    with current.locked():
+        row = current.row('herg_ki')
+        row['stages'].remove(current.stage_of(row, plan.REDUCED_STEP))
+        current.stage_of(row, 'search_pruned')['units']['search_f0'].update(
+            status='running', job='arc:test', attempts=1)
+        current.stage_of(row, plan.PRETRAINING_COMPARISON)['units']['search_f1'].update(
+            status='ok', attempts=2, seconds=99)
+    saved = current.path.read_bytes()
+    with pytest.raises(ValueError, match='extend --all --dry-run'):
+        search_start.start(current.root, [plan.REDUCED_STEP], apply=True)
+    assert current.settings() == cfg
+    ledger.main(['--run', str(current.root), 'sections'])
+    assert 'reduced_check | no units planned' in capsys.readouterr().out
+    search_start.start(current.root, ['full_check'], apply=True)
+    cfg['open']['full_check'] = True
+    assert current.settings() == cfg
+    assert current.path.read_bytes() == saved
+    ledger.main(['--run', str(current.root), 'extend', '--all', '--dry-run'])
+    out = capsys.readouterr().out
+    assert 'reduced_check | 0 | 10 | 0 | 10' in out
+    assert 'Before adding reduced_check' in out
+    assert 'Across all steps, preserved 1 completed unit and 1 running claim.' in out
+    assert current.path.read_bytes() == saved and current.settings() == cfg
+
+
+def test_reduced_and_fast_comparisons_stay_separate(tmp_path):
+    current = _make(tmp_path)
+    search_start.start(current.root, ['search_pruned'], apply=True, domains=['molecular'])
+    before = current.settings()
+    for name in (plan.REDUCED_STEP, 'search_fast'):
+        search_start.start(current.root, [name], apply=True)
+        before['open'][name] = True
+        assert current.settings() == before
+    assert before['open']['full_check'] is False
+    row = current.row('logd')
+    assert 'Unknown Papers step' in current.hold_reason(row, {'name': 'future_comparison'})
+
+
 def test_tata_extension_keeps_existing_work_and_changes_only_the_requested_model(tmp_path):
     from experiments.papers import search_inputs
     from kirby.registry import require

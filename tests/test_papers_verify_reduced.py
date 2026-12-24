@@ -32,6 +32,26 @@ def _snapshot(root):
             for p in root.rglob('*')}
 
 
+def test_one_paper3_task_does_not_wait_for_the_other_tasks(tmp_path, capsys):
+    task, pending = 'chembl_qsar_fxa', 'logd'
+    rows = {name: P.build_row(name, n_folds=5) for name in (task, pending)}
+    main = check._units(rows[task], 'search_pruned')
+    for unit in main.values():
+        unit['status'] = 'ok'
+    _save(tmp_path, rows)
+    for fold in range(5):
+        write_scores(tmp_path, task, 'pruned', fold, labels_hash=fold + 1, winners=True)
+    before = _snapshot(tmp_path)
+    for name, expected in ((task, 0), (pending, 1)):
+        with pytest.raises(SystemExit) as done:
+            ledger.main(['--run', str(tmp_path), 'audit', '--verify-paper3-task', name])
+        assert done.value.code == expected
+    out = capsys.readouterr().out
+    assert 'verified 5 pruned folds, 3 models' in out
+    assert '0 of 5 standard pruned folds complete' in out
+    assert _snapshot(tmp_path) == before
+
+
 def test_every_production_fold_required_before_any_database_access(tmp_path, monkeypatch, capsys):
     def forbidden(*args, **kwargs):
         pytest.fail('Premature access to a search or worker')

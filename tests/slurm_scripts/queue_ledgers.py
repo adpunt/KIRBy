@@ -53,7 +53,10 @@ PARTITIONS = ('short', 'medium', 'long', 'legacy')
 FULL_WALL = '47:59:00'
 PREFER_LONG_H = 6
 START_RE = re.compile(r'to start at (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})')
-FULL_CHECK_UNIT = re.compile(r'full__([a-zA-Z0-9_]+)__f(\d+)')
+COMPARISON_UNITS = {
+    step: re.compile(prefix + r'__([a-zA-Z0-9_]+)__f(\d+)')
+    for step, prefix in [('full_check', 'full'), ('reduced_check', 'reduced')]
+}
 
 
 def run(cmd, *, env=None, timeout=None):
@@ -840,8 +843,8 @@ def comparison_times(own):
     """Successful folds of each prediction task and model in the current run."""
     times = {}
     for (name, step, key), seconds in own.items():
-        if step == 'full_check' and (match := FULL_CHECK_UNIT.fullmatch(key)):
-            times.setdefault((name, match[1]), {})[int(match[2])] = seconds
+        if step in COMPARISON_UNITS and (match := COMPARISON_UNITS[step].fullmatch(key)):
+            times.setdefault((step, name, match[1]), {})[int(match[2])] = seconds
     return times
 
 
@@ -852,7 +855,7 @@ def estimate_steps(rows, old_rows):
     run; the same unit on the same dataset in the old run; the mean of this step on all
     datasets in this run; the mean of the same unit on the old run's datasets. A unit with
     none of these is counted as having no time. old_rows is read only for datasets in rows.
-    Papers searches use the same task and search from this run. full_check also
+    Papers searches use the same task and search from this run. Each comparison
     requires the same model. search_full is history.
     """
     own = done_seconds(rows)
@@ -865,7 +868,7 @@ def estimate_steps(rows, old_rows):
     step_means = {k: mean(v) for k, v in by_step.items()}
     old_by_key, old_same = {}, {}
     for (name, step, key), secs in old.items():
-        if step == 'full_check':
+        if step in COMPARISON_UNITS:
             continue
         old_same[(name, key)] = secs
         old_by_key.setdefault(key, []).append(secs)
@@ -881,9 +884,9 @@ def estimate_steps(rows, old_rows):
                 if u['status'] != 'pending':
                     continue
                 st['left'] += 1
-                if stage['name'] == 'full_check':
-                    match = FULL_CHECK_UNIT.fullmatch(key)
-                    folds = comparisons.get((name, match[1]), {}) if match else {}
+                if stage['name'] in COMPARISON_UNITS:
+                    match = COMPARISON_UNITS[stage['name']].fullmatch(key)
+                    folds = comparisons.get((stage['name'], name, match[1]), {}) if match else {}
                     secs = mean(folds.values())
                     longest = max(folds.values(), default=0)
                 elif stage['name'] in ('search_fast', 'search_pruned', 'search_reps_excluded'):
@@ -935,7 +938,7 @@ def cmd_estimate(a):
         old = {}
         sources = [('papers', None)]
         print(f'Estimated hours use only successful units from {a.run}')
-    print('full_check uses measured folds of the same prediction task and model in this run only.')
+    print('full_check and reduced_check each use measured folds of the same prediction task and model in this run only.')
     print('Only pending units contribute hours. Failed units may still have attempts left.')
     print('Open steps can still have holds on individual units. Folds 1 to 4 require the fold 0 check.')
     print('Job counts assume each unit fits the wall and omit units without times.\n')
@@ -955,7 +958,7 @@ def cmd_estimate(a):
                 tally.update(u['status'] for u in stage['units'].values())
         if label == 'papers':
             history = counts.get('search_full', Counter())
-            if 'full_check' in counts:
+            if counts.keys() & COMPARISON_UNITS.keys():
                 timings = comparison_times(done_seconds(rows))
         for name, st in estimate_steps(rows, old).items():
             count = counts[name]
@@ -973,9 +976,9 @@ def cmd_estimate(a):
     if history:
         print('Historical search_full units excluded from estimates. ' +
               ', '.join(f'{n} {status}' for status, n in sorted(history.items())))
-    for (name, model), folds in sorted(timings.items()):
+    for (step, name, model), folds in sorted(timings.items()):
         values = ', '.join(f'fold {i} took {seconds:g} seconds' for i, seconds in sorted(folds.items()))
-        print(f'full_check {name} {model}  {values}')
+        print(f'{step} {name} {model}  {values}')
     for group, hours in totals.items():
         print(f"{group} steps have {hours:.1f} estimated hours, equivalent to "
               f"{math.ceil(hours / 12)} jobs at 12 hours or {math.ceil(hours / 48)} jobs at 48 hours.")

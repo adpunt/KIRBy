@@ -288,7 +288,7 @@ def test_progress_table(env):
         stage(L, 'herg_ki', 'search_pruned')['units']['search_f0'].update(status='running')
         stage(L, 'herg_ki', 'search_fast')['units']['search_f1'].update(status='failed')
     lines = PL.render_progress(L.state).splitlines()
-    assert lines[0].split() == ['dataset', 'reps', 'search_pruned', 'search_fast', 'full_check',
+    assert lines[0].split() == ['dataset', 'reps', 'search_pruned', 'search_fast', 'full_check', 'reduced_check',
                                 'pretraining_searches', 'search_reps_excluded', 'paper2', 'pretraining',
                                 'paper3', 'paper3_noise_rest', 'running', 'failed', 'skipped',
                                 'hours']
@@ -298,7 +298,7 @@ def test_progress_table(env):
                                  P.NOISE_REST_STEP))
     # One pretraining unit per outer fold per objective, so the step plans 20.
     assert npt == len(P.PRETRAINING_OBJECTIVES) * 5 == 20
-    assert row == ['herg_ki', '1/1', '0/5', '0/5', '0/10', '0/5', '0/5', f'0/{n2}', f'0/{npt}',
+    assert row == ['herg_ki', '1/1', '0/5', '0/5', '0/10', '0/10', '0/5', '0/5', f'0/{n2}', f'0/{npt}',
                    f'0/{n3}', f'0/{nr}', '1', '1', '0', '2.0']
 
 
@@ -379,7 +379,7 @@ META_KEYS = [f'meta_f{i}' for i in range(5)]
 
 def test_meta_learner_is_in_the_paper2_step_and_no_step_of_its_own(env):
     L = make(env)
-    assert P.STEPS == ('reps', 'search_pruned', 'search_fast', 'full_check',
+    assert P.STEPS == ('reps', 'search_pruned', 'search_fast', 'full_check', 'reduced_check',
                        'pretraining_searches', 'search_reps_excluded', 'paper2', 'pretraining', 'paper3',
                        'paper3_noise_rest')
     units = list(stage(L, 'herg_ki', 'paper2')['units'])

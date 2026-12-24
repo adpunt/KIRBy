@@ -1,4 +1,4 @@
-"""Preview the initial Papers searches, or open the named steps after their checks."""
+"""Preview the Papers searches, or open the named steps after their checks."""
 import argparse
 from collections import Counter, defaultdict
 from copy import deepcopy
@@ -17,7 +17,7 @@ from experiments.papers import plan
 
 TASKS = 'open_search_tasks'
 INITIAL = ('search_pruned', plan.FULL_CHECK_STEP)
-STANDARD = (*INITIAL, 'search_fast', 'reduced_check')
+STANDARD = (*INITIAL, 'search_fast', plan.REDUCED_STEP)
 DOMAINS = ('molecular', 'antibody', 'nucleotide', 'reaction')
 
 # These views have a choice of training samples that affects scores.
@@ -71,14 +71,25 @@ def _proposal(current, settings, steps, domains=None):
             or Path(state['root']).resolve() != root
             or settings.get('worker_smoke') or settings.get('paper3_smoke')):
         raise ValueError('Use the new production Papers run')
-    if not steps or set(steps).difference(INITIAL):
-        raise ValueError('Select only the initial pruned search or the full comparison')
+    if not steps or set(steps).difference(STANDARD):
+        raise ValueError('Select a standard Papers search or comparison')
+    missing = set(ledger.fill_missing_settings(deepcopy(settings)))
+    # A running December plan can finish the original searches before it
+    # adds the separate reduced comparisons. Keep its settings unchanged.
+    if (plan.REDUCED_STEP not in steps
+            and not any(current.stage_of(row, plan.REDUCED_STEP)
+                        for row in state['rows'].values())):
+        missing.discard(f'open.{plan.REDUCED_STEP}')
     if (settings.get('n_outer_folds') != 5 or settings.get('aug_conditions') != ['none']
-            or ledger.fill_missing_settings(deepcopy(settings))):
+            or missing):
         raise ValueError('Review the plan with extend --all --dry-run')
     why = ledger.search_settings_hold(settings, 'pruned')
     if why:
         raise ValueError(why)
+    if 'search_fast' in steps:
+        why = ledger.search_settings_hold(settings, 'fast')
+        if why:
+            raise ValueError(why)
     ledger.check_extension_caches(settings)
     rows = state['rows']
     tasks = [k for k, r in rows.items() if r['kind'] == 'dataset']
@@ -89,7 +100,7 @@ def _proposal(current, settings, steps, domains=None):
         if task != row['dataset'] or current.stage_of(row, plan.LEGACY_FULL_STEP):
             raise ValueError(f'Check {task}. Earlier search records stay in their original run.')
         planned = plan.build_row(task, settings=settings)
-        for step in ('reps', *INITIAL):
+        for step in dict.fromkeys(('reps', *INITIAL, *steps)):
             expected = current.stage_of(planned, step)
             actual = current.stage_of(row, step)
             if (not actual or actual['units'].keys() != expected['units'].keys()
@@ -131,7 +142,7 @@ def _proposal(current, settings, steps, domains=None):
         proposal[TASKS] = sorted(selected)
     proposal['open'].update(dict.fromkeys(steps, True))
     if proposal['open']['search_pruned'] is not True:
-        raise ValueError('The full comparison needs the standard pruned search')
+        raise ValueError('Open the standard pruned search first')
     # Reduced-search verification reads this field before either paper opens.
     # A source change must never release a previously blocked paper.
     if settings.get('experiments_search') is None:
@@ -154,7 +165,8 @@ def _report(current, proposed):
     reader.state = current.state
     reader._settings = proposed
     waiting = defaultdict(list)
-    counts = {step: Counter() for step in INITIAL}
+    counts = {step: Counter() for step in STANDARD
+              if step in INITIAL or proposed['open'].get(step) is True}
     by_domain = defaultdict(Counter)
     ready = []
     for task, row in reader.state['rows'].items():
@@ -167,8 +179,10 @@ def _report(current, proposed):
             waiting[choice.removeprefix(f'{task} is waiting for ')].append(task)
         elif deferred:
             waiting['waiting for a separate search preview'].append(task)
-        for step in INITIAL:
+        for step in counts:
             group = reader.stage_of(row, step)
+            if group is None:
+                raise ValueError(f'Check {task} {step} with extend --all --dry-run')
             why = reader.step_hold(row, group)
             units = set() if why else set(reader.runnable_units(row, group))
             for key, unit in group['units'].items():
@@ -244,7 +258,7 @@ def start(root, steps, *, apply=False, domains=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run', required=True, type=Path)
-    parser.add_argument('--steps', nargs='+', choices=INITIAL)
+    parser.add_argument('--steps', nargs='+', choices=STANDARD)
     parser.add_argument('--domains', nargs='+', choices=DOMAINS,
                         help='Open pruned searches for these domains and keep already open tasks')
     parser.add_argument('--apply', action='store_true')

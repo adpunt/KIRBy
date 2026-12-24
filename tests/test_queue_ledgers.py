@@ -783,3 +783,16 @@ def test_default_where_to_submit_is_read_only(tmp_path):
     assert 'pending jobs across users by partition' in out
     assert calls and all('--test-only' in c for c in calls)
     assert '--account' not in out
+
+
+def test_reduced_times_require_same_search_task_and_model():
+    sys.path.insert(0, str(SCRIPT.parent))
+    import queue_ledgers as Q
+    rows = {
+        'a': ledger_row('reduced_check', reduced__svm__f0=('ok', 10),
+                        reduced__svm__f1=('pending', None), reduced__rf__f1=('pending', None)),
+        'b': ledger_row('reduced_check', reduced__svm__f0=('pending', None)),
+    }
+    rows['a']['stages'] += ledger_row('full_check', full__rf__f0=('ok', 300))['stages']
+    assert Q.estimate_steps(rows, rows)['reduced_check'] == {
+        'left': 3, 'seconds': 10, 'no_time': 2, 'longest': 10}

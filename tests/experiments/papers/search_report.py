@@ -36,6 +36,22 @@ def _comparison(data):
           f"| {data['configurations']} configurations | full search {_time(data['seconds'])}")
 
 
+def _fast(settings, name, key, source):
+    from experiments.papers import full_budget, search_inputs
+    fold = source['fold']
+    audit.verify_search_scores(settings, name, 'search_fast', key)
+    saved, _ = search_inputs._saved(settings, name, 'fast', fold)
+    general, distance = search_inputs.expected_grid(name, 'fast')
+    expected = dict(source['input_record'], space='fast', pruning=None,
+                    general=general, distance=distance)
+    if saved != expected:
+        raise ValueError('Fast and pruned searches used different inputs')
+    cache = ledger.search_cache(settings, 'fast')
+    path = full_budget._database(cache, name, settings['n_outer_folds'], fold)
+    return {model: full_budget._read(path, name, model, source, general, general_model_only=True)
+            for model in general['models']}
+
+
 def _task(current, name, detailed):
     row = current.row(name)
     if row['kind'] != 'dataset' or row['dataset'] != name:
@@ -46,6 +62,11 @@ def _task(current, name, detailed):
 
     def counts(work):
         return Counter(u['status'] for u in work.values())
+
+    def verified(label, results, work):
+        if not work:
+            return f'{label} not planned'
+        return f'verified {label} {len(results)}/{len(work)}'
 
     pruned, checks = units('search_pruned'), units(P.FULL_CHECK_STEP)
     old = counts(units(P.LEGACY_FULL_STEP))
@@ -88,9 +109,38 @@ def _task(current, name, detailed):
                 warnings.append(f'fold {fold} | {model} | shared winning blueprint has different scores')
         except ERRORS as exc:
             errors.append(f'{key} | {exc}')
-    active = counts(pruned) + counts(checks)
+    fast, fast_units = {}, units('search_fast')
+    for fold, source in sources.items():
+        key = P.SEARCH_UNIT.format(fold=fold)
+        if fast_units.get(key, {}).get('status') == 'ok':
+            try:
+                fast[fold] = _fast(current.settings(False), name, key, source)
+            except ERRORS as exc:
+                errors.append(f'fast {key} | {exc}')
+    reduced = {}
+    reduced_units = units(P.REDUCED_STEP)
+    for key, unit in reduced_units.items():
+        if unit['status'] != 'ok':
+            continue
+        try:
+            path = P.result_file(current.root, P.REDUCED_STEP, name, key)
+            stamp = audit._stamp(path)
+            data = current.read_result(path, name, P.REDUCED_STEP, key)
+            fold, model = data['fold'], data['model']
+            if (stamp != audit._stamp(path) or len(sources) != 5
+                    or data['source_sha256'] != sources[fold]['source_sha256']):
+                raise ValueError('Reduced comparison or pruned scores changed during verification')
+            reduced[fold, model] = data
+            if data['loss_against_pruned'] > 0:
+                warnings.append(f"fold {fold} | {model} | reduced score worse by "
+                                f"{data['loss_against_pruned']} {data['metric']}")
+        except ERRORS as exc:
+            errors.append(f'{key} | {exc}')
+    active = counts(pruned) + counts(checks) + counts(reduced_units) + counts(fast_units)
     print(f"{name} | verified pruned folds {len(sources)}/{len(pruned)} "
           f"| verified comparisons {len(comparisons)}/{len(checks)} "
+          f"| {verified('matching fast folds', fast, fast_units)} "
+          f"| {verified('reduced comparisons', reduced, reduced_units)} "
           f"| {active['pending']} pending, {active['running']} running, "
           f"{active['failed']} failed, {active['skipped']} skipped, {len(errors)} invalid "
           f"| historical search_full {old['ok']} ok of {sum(old.values())} units")
@@ -106,6 +156,30 @@ def _task(current, name, detailed):
                   f"| pruned unit across all models and budgets {_time(work.get('seconds'))}")
             for model, selected in sorted(source['models'].items()):
                 _scores(model, selected, source['metric'])
+                if fold in fast:
+                    result = fast[fold][model]
+                    loss = (result['score'] - selected['score']) * (1 if source['lower_is_better'] else -1)
+                    print(f"    Fast best {result['score']} {source['metric']} "
+                          f"| loss against pruned {loss:+} | {result['configurations']} configurations")
+                    if (fold, model) in comparisons:
+                        full = comparisons[fold, model]
+                        score = result['budgets'][str(full['budget'])]['score']
+                        loss = (score - full['full_score']) * (1 if source['lower_is_better'] else -1)
+                        print(f"    {full['budget']} features | fast {score} "
+                              f"| loss against full at this budget {loss:+} {source['metric']}")
+                if (fold, model) in reduced:
+                    result = reduced[fold, model]
+                    timing = 'resumed' if result['resumed'] else 'elapsed'
+                    print(f"    Reduced best {result['score']} {source['metric']} "
+                          f"| loss against pruned {result['loss_against_pruned']:+} "
+                          f"| {result['configurations']} configurations "
+                          f"| {timing} {_time(result['seconds'])}")
+                    if (fold, model) in comparisons:
+                        full = comparisons[fold, model]
+                        score = result['budgets'][str(full['budget'])]['score']
+                        loss = (score - full['full_score']) * (1 if source['lower_is_better'] else -1)
+                        print(f"    {full['budget']} features | reduced {score} "
+                              f"| loss against full at this budget {loss:+} {source['metric']}")
                 if (fold, model) in comparisons:
                     _comparison(comparisons[fold, model])
                 else:

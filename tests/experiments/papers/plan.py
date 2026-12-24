@@ -12,6 +12,8 @@ Each prediction task has a separate search and results.
                     (tests/precompute_reps.py DATASET)
     search_pruned   the full search space with calibrated pruning
     search_fast     the engine's fast tier
+    reduced_check   one general search per model and outer fold across all budgets
+                    after every standard pruned fold on the prediction task
     full_check      one unpruned general search per model and outer fold at
                     the best budget from the corresponding pruned search
     pretraining_searches  pruned, full and reduced searches with exclusions.
@@ -86,6 +88,9 @@ SEARCH_STEPS = tuple(f'search_{t}' for t in SEARCHES)
 LEGACY_FULL_STEP = 'search_full'
 ACTIVE_SEARCH_STEPS = tuple(step for step in SEARCH_STEPS if step != LEGACY_FULL_STEP)
 FULL_CHECK_STEP = 'full_check'
+REDUCED_STEP = 'reduced_check'
+COMPARISON_STEPS = (FULL_CHECK_STEP, REDUCED_STEP)
+REDUCED_UNIT_RE = re.compile(r'^reduced__([a-zA-Z0-9_]+)__f([0-4])$')
 FULL_CHECK_UNIT = 'full__{model}__f{fold}'
 FULL_CHECK_UNIT_RE = re.compile(r'^full__([a-zA-Z0-9_]+)__f(\d+)$')
 # The names left out of that search's candidate list (Adelaide, 2026-12-15),
@@ -168,13 +173,13 @@ NOISE_FIRST_FOLDS = (0,)
 # now, and keep it at the bottom so stuff chips away at this massive task").
 # The noise grid's folds 1-4 were already there (2026-12-14).
 BACK_OF_QUEUE = (NOISE_REST_STEP, PRETRAINING_COMPARISON, f'search_{REPS_EXCLUDED_SEARCH}', PRETRAINING_STEP)
-STEPS = ('reps', 'search_pruned', 'search_fast', FULL_CHECK_STEP,
+STEPS = ('reps', 'search_pruned', 'search_fast', *COMPARISON_STEPS,
          PRETRAINING_COMPARISON, f'search_{REPS_EXCLUDED_SEARCH}', 'paper2', PRETRAINING_STEP, 'paper3', NOISE_REST_STEP)
 # Steps the settings file can hold. reps is never held.
-GATED_STEPS = ACTIVE_SEARCH_STEPS + (PRETRAINING_COMPARISON, FULL_CHECK_STEP, 'paper2', PRETRAINING_STEP,
+GATED_STEPS = ACTIVE_SEARCH_STEPS + (PRETRAINING_COMPARISON, *COMPARISON_STEPS, 'paper2', PRETRAINING_STEP,
                                      'paper3', model_sweep.STEP)
 # Steps whose units each write one result file the ledger checks.
-RESULT_STEPS = (PRETRAINING_COMPARISON, FULL_CHECK_STEP, 'paper2', PRETRAINING_STEP, 'paper3',
+RESULT_STEPS = (PRETRAINING_COMPARISON, *COMPARISON_STEPS, 'paper2', PRETRAINING_STEP, 'paper3',
                 NOISE_REST_STEP, model_sweep.STEP)
 # Steps that read the search experiments_search names and wait for its folds.
 EXPERIMENT_STEPS = ('paper2', 'paper3', NOISE_REST_STEP)
@@ -585,8 +590,8 @@ def build_row(ds, n_folds=None, settings=None):
         papers.append(3)
     stages = [OP._stage('reps', ['reps'])]
     for st in STEPS[1:STEPS.index('paper2')]:
-        if st == FULL_CHECK_STEP:
-            stages.append(OP._stage(st, full_check_units(ds, n)))
+        if st in COMPARISON_STEPS:
+            stages.append(OP._stage(st, comparison_units(st, ds, n)))
             continue
         if st == PRETRAINING_COMPARISON:
             if ds in PRETRAINING_DATASETS:
@@ -694,6 +699,15 @@ def models_recorded(ds):
     return bool(_registered_models(ds))
 
 
+def comparison_units(step, ds, n):
+    keys = full_check_units(ds, n)
+    if step == REDUCED_STEP:
+        return [key.replace('full__', 'reduced__', 1) for key in keys]
+    if step != FULL_CHECK_STEP:
+        raise ValueError(f'Unknown comparison {step}')
+    return keys
+
+
 def full_check_units(ds, n):
     """A separate comparison for every registered model on every outer fold."""
     models = _registered_models(ds)
@@ -731,10 +745,11 @@ def result_file(run_root, stage_name, ds, unit_key):
         if ds not in PRETRAINING_DATASETS or unit_key not in {SEARCH_UNIT.format(fold=i) for i in range(5)}:
             raise ValueError(f'Invalid pretraining comparison for {ds} {unit_key}')
         return Path(run_root) / stage_name / ds / f'{unit_key}.json'
-    if stage_name == FULL_CHECK_STEP:
-        if ds not in PAPER2_DATASETS or not FULL_CHECK_UNIT_RE.fullmatch(unit_key):
+    if stage_name in COMPARISON_STEPS:
+        pattern = REDUCED_UNIT_RE if stage_name == REDUCED_STEP else FULL_CHECK_UNIT_RE
+        if ds not in PAPER2_DATASETS or not pattern.fullmatch(unit_key):
             raise ValueError(f'Invalid comparison for {ds} {unit_key}')
-        return Path(run_root) / FULL_CHECK_STEP / ds / f'{unit_key}.json'
+        return Path(run_root) / stage_name / ds / f'{unit_key}.json'
     if stage_name == model_sweep.STEP:
         if not ds.startswith(model_sweep.PREFIX):
             raise ValueError('A model sweep needs a separate prediction task entry')

@@ -9,7 +9,7 @@ each one, go on until nothing is left for this job or the job ends.
     python tests/experiments/papers/worker.py --dataset herg_ki --stage search_pruned --unit search_f2
     python tests/experiments/papers/worker.py --dry-run
 
-The steps are plan.py's: reps, search_pruned, search_fast, full_check,
+The steps are plan.py's: reps, search_pruned, search_fast, full_check, reduced_check,
 pretraining_searches, search_reps_excluded (the search with three representations left out of the
 candidate list), paper2, pretraining (one unit per objective per outer fold),
 paper3 and paper3_noise_rest.
@@ -170,6 +170,14 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
         env.update(pretraining_searches.environment(run_root, st, ds, unit_key))
         return ([py, '-u', str(HERE / 'pretraining_searches.py'), '--run', str(run_root),
                  '--dataset', ds, '--unit', unit_key], env, output.parent)
+    if stage_name == P.REDUCED_STEP:
+        from experiments.papers import reduced_check
+        current = PapersLedger(run_root)
+        current.load()
+        env.update(reduced_check.environment(current, ds, unit_key, verify_only=verify_only))
+        output = P.result_file(run_root, stage_name, ds, unit_key).parent
+        return ([py, '-u', str(HERE / 'reduced_check.py'), '--run', str(run_root),
+                 '--dataset', ds, '--unit', unit_key], env, output)
     if stage_name == P.FULL_CHECK_STEP:
         from experiments.papers import full_check
         if (row['kind'] != 'dataset' or st.get('paper3_smoke')
@@ -428,7 +436,7 @@ def main(argv=None):
     ap.add_argument('--run', default=None)
     ap.add_argument('--dataset', default=None)
     ap.add_argument('--stage', default=None, choices=P.STEPS + (P.model_sweep.STEP, P.LEGACY_FULL_STEP),
-                    help='reps, search_pruned, search_fast, full_check, '
+                    help='reps, search_pruned, search_fast, full_check, reduced_check, '
                          'pretraining_searches, search_reps_excluded, paper2, pretraining, '
                          'paper3 or paper3_noise_rest')
     ap.add_argument('--unit', default=None, help='only this unit, preserving earlier attempts')

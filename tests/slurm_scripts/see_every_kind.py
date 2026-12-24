@@ -371,7 +371,7 @@ def cmd_screen(args):
 def main(argv=None, *, expected_retry=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('what', choices=('screen', 'reps', 'model_sweep', 'searches', 'paper2', 'paper3',
-                                     'comparisons', 'pretraining', 'pretraining_searches', 'full_check'))
+                                     'comparisons', 'pretraining', 'pretraining_searches', 'full_check', 'reduced_check'))
     ap.add_argument('--run', type=Path, help='isolated Papers run folder')
     ap.add_argument('--dataset', help='one prediction task or comparison name in the ledger')
     ap.add_argument('--unit', help='one planned Papers unit')

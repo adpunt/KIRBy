@@ -51,7 +51,7 @@ for p in (REPO / 'src', TESTS, TESTS / 'experiments'):
 from experiments.orchestrate import ledger as L_mod   # noqa: E402
 from experiments.noise.noise_identity import hybrid_roles  # noqa: E402
 from experiments.papers import plan as P              # noqa: E402
-from experiments.papers import model_sweep, paper2, pretraining_inputs  # noqa: E402
+from experiments.papers import model_sweep, paper2, pretraining_inputs, sections  # noqa: E402
 
 CURRENT_PAPERS_FILE = TESTS / 'results' / 'CURRENT_PAPERS'
 SETTINGS_NAME = 'RUN_SETTINGS.json'
@@ -260,10 +260,10 @@ def uses_reduced_search(stage, key, dataset=None):
     return mode(stage, key, dataset) is not None
 
 
-def reduction_request(settings, row):
+def reduction_request(settings, row, *, comparison=False):
     """Use the agreed rule. No per-run numerical score gap is required."""
     from experiments.reduction_record import RULE
-    if settings.get('experiments_search') != 'pruned':
+    if not comparison and settings.get('experiments_search') != 'pruned':
         raise ValueError('reduced search requires experiments_search=pruned')
     cfg = settings['searches']['pruned']
     if (cfg.get('space') != 'full' or cfg.get('pruning') != 'calibrated'
@@ -532,6 +532,8 @@ class PapersLedger(L_mod.Ledger):
         """Why this step of this dataset may not start now, or None."""
         st = self.settings(reload=False)
         name = stage['name']
+        if name not in (*P.STEPS, P.LEGACY_FULL_STEP, model_sweep.STEP):
+            return f'Unknown Papers step {name}. Use the code that added this step.'
         if row['kind'] == 'dataset' and row['dataset'] not in P.PAPER2_DATASETS:
             return 'prediction task outside the Papers run list'
         if name == 'reps' and stage['status'] == 'pending' and row['kind'] == 'dataset':
@@ -571,8 +573,8 @@ class PapersLedger(L_mod.Ledger):
             try:
                 folder = folder_name(row['dataset'])
                 build_order(Path(st['cache_dir']) / 'rep_cache' / folder)
-                if name in P.ACTIVE_SEARCH_STEPS or name == P.FULL_CHECK_STEP:
-                    search = 'pruned' if name == P.FULL_CHECK_STEP else name[len('search_'):]
+                if name in P.ACTIVE_SEARCH_STEPS or name in P.COMPARISON_STEPS:
+                    search = 'pruned' if name in P.COMPARISON_STEPS else name[len('search_'):]
                     _search_reps(st, search, create=False)
             except (ValueError, OSError, KeyError, EOFError, OverflowError) as exc:
                 return str(exc)
@@ -610,7 +612,7 @@ class PapersLedger(L_mod.Ledger):
                 return why
         if name == P.LEGACY_FULL_STEP:
             return 'November full searches are for inspection only. Use full_check for the best budget.'
-        if name == P.FULL_CHECK_STEP:
+        if name in P.COMPARISON_STEPS:
             if row['kind'] != 'dataset' or st.get('paper3_smoke'):
                 return 'Comparison requires a main prediction task'
             if st.get('n_outer_folds') != 5 or st.get('aug_conditions') != ['none']:
@@ -619,7 +621,7 @@ class PapersLedger(L_mod.Ledger):
             if why:
                 return why
             try:
-                planned = P.full_check_units(row['dataset'], 5)
+                planned = P.comparison_units(name, row['dataset'], 5)
             except ValueError as exc:
                 return str(exc)
             if set(planned) != stage['units'].keys():
@@ -643,9 +645,9 @@ class PapersLedger(L_mod.Ledger):
             if why:
                 return why
         if reps and reps['status'] == 'done' and (
-                name in P.ACTIVE_SEARCH_STEPS or name == P.FULL_CHECK_STEP):
+                name in P.ACTIVE_SEARCH_STEPS or name in P.COMPARISON_STEPS):
             from experiments.papers.representation_cache import check_complete
-            search = 'pruned' if name == P.FULL_CHECK_STEP else name[len('search_'):]
+            search = 'pruned' if name in P.COMPARISON_STEPS else name[len('search_'):]
             try:
                 check_complete(st['cache_dir'], row['dataset'], search_cache(st, search))
             except (ValueError, OSError, KeyError, EOFError, OverflowError) as exc:
@@ -897,7 +899,8 @@ class PapersLedger(L_mod.Ledger):
         checked = self.needs_clean_folds(row, stage['name'])
         if units and checked:
             try:
-                if self.reduction_hold(reduction_request(self._settings, row)):
+                if self.reduction_hold(reduction_request(
+                        self._settings, row, comparison=stage['name'] == P.REDUCED_STEP)):
                     return []
             except (KeyError, TypeError, ValueError):
                 return []
@@ -918,7 +921,7 @@ class PapersLedger(L_mod.Ledger):
         return units
 
     def needs_clean_folds(self, row, step):
-        return (step in P.EXPERIMENT_STEPS and self.settings(False).get('experiments_search') == 'pruned'
+        return step == P.REDUCED_STEP or (step in P.EXPERIMENT_STEPS and self.settings(False).get('experiments_search') == 'pruned'
                 and (row['kind'] == 'dataset' or bool(row.get('datasets'))))
 
     def reduction_hold(self, request):
@@ -1044,12 +1047,15 @@ class PapersLedger(L_mod.Ledger):
         if not clean_checked and (self.needs_clean_folds(row, stage['name'])
                                   or uses_reduced_search(stage['name'], unit_key, row['dataset'])):
             try:
-                request = reduction_request(self._settings, row)
+                request = reduction_request(self._settings, row, comparison=stage['name'] == P.REDUCED_STEP)
             except ValueError as exc:
                 return str(exc)
             why = self.reduction_hold(request)
             if why:
                 return why
+        if stage['name'] == P.REDUCED_STEP:
+            from experiments.papers import reduced_check
+            return reduced_check.hold(self, row['dataset'], unit_key)
         if stage['name'] == 'paper2' and P.META_UNIT_RE.fullmatch(unit_key):
             task = row['dataset']
             if stage['units'].get('c02', {}).get('status') != 'ok':
@@ -1197,6 +1203,9 @@ class PapersLedger(L_mod.Ledger):
         if step == P.PRETRAINING_COMPARISON:
             from experiments.papers import pretraining_searches
             pretraining_searches.validate(self.root, settings, name, key, data)
+        elif step == P.REDUCED_STEP:
+            from experiments.papers import reduced_check
+            reduced_check.validate(self, name, key, data)
         elif step == P.FULL_CHECK_STEP:
             from experiments.papers import full_check
             why = self.comparison_wait(self.row(name), key)
@@ -1430,7 +1439,7 @@ class PapersLedger(L_mod.Ledger):
                             self._stage_position(row['stages'], fs['name']), fs)
                         n += len(fs['units'])
                         continue
-                    if fs['name'] == P.FULL_CHECK_STEP and s['units'] and not fs['units']:
+                    if fs['name'] in P.COMPARISON_STEPS and s['units'] and not fs['units']:
                         raise ValueError(f'Missing model list for {name}. Cannot retire every '
                                          f'comparison in {fs["name"]} without a model list.')
                     for k in list(s['units']):
@@ -1533,7 +1542,7 @@ def _smoke_caches(st, root, names, searches):
         prepare_cache(search_cache(st, name), shared)
 
 
-SMOKE_SEARCH_STEPS = (*P.ACTIVE_SEARCH_STEPS, P.FULL_CHECK_STEP, P.PRETRAINING_COMPARISON)
+SMOKE_SEARCH_STEPS = (*P.ACTIVE_SEARCH_STEPS, *P.COMPARISON_STEPS, P.PRETRAINING_COMPARISON)
 
 
 def make_worker_smoke(source, root, datasets=None, *, check_searches=None):
@@ -1553,14 +1562,14 @@ def make_worker_smoke(source, root, datasets=None, *, check_searches=None):
         requested = set(check_searches)
         if not requested or requested.difference(SMOKE_SEARCH_STEPS):
             raise ValueError('Name the search steps for this isolated check')
-        if P.FULL_CHECK_STEP in requested:
+        if requested.intersection(P.COMPARISON_STEPS):
             requested.add('search_pruned')
         # An older source can predate a search. Complete the schema only in
         # memory, preserving the actual scientific settings on the source.
         fill_missing_settings(st)
         if st.get('aug_conditions') != ['none']:
             raise ValueError('Check the source search settings before using the worker')
-        for step in sorted(requested - {P.FULL_CHECK_STEP}):
+        for step in sorted(requested.difference(P.COMPARISON_STEPS)):
             if step == P.PRETRAINING_COMPARISON:
                 if set(names).difference(P.PRETRAINING_DATASETS):
                     raise ValueError('Use --datasets with registered pretraining tasks')
@@ -1759,6 +1768,7 @@ def render_md(state, L=None):
                 f"- Open steps · {opened}",
                 f"- Search for the experiments · {st.get('experiments_search') or 'not chosen'}",
                 f"- Future work · {', '.join(st.get('future_work') or []) or 'none'}", '']
+    out += ['## Progress by section', '', '```', *sections.report(state), '```', '']
     out += ['## Progress by prediction task', '',
             'Each step shows successful units out of planned units and the recorded time. '
             'The counts for running, failed and skipped units appear separately.', '',
@@ -1832,7 +1842,7 @@ def main(argv=None):
     p.add_argument('--source', required=True)
     p.add_argument('--datasets', nargs='+', default=None)
     p.add_argument('--check-searches', nargs='+', choices=SMOKE_SEARCH_STEPS,
-                   help='open only the named search steps in this isolated run. full_check includes search_pruned')
+                   help='open only the named search steps in this isolated run. both comparisons include search_pruned')
     p = sub.add_parser('sweep-smoke', help='check one initial model fit in a separate run')
     p.add_argument('--source', required=True)
     p.add_argument('--task', required=True)
@@ -1847,6 +1857,7 @@ def main(argv=None):
     progress = sub.add_parser('progress')
     progress.add_argument('--details', action='store_true', help='show all running units and their counts')
     progress.add_argument('--track', action='store_true', help='save current counts under logs/progress')
+    sub.add_parser('sections', help='show recorded progress in sections 0 to 4')
     p = sub.add_parser('search-report', help='check pruned budgets and unpruned comparisons')
     p.add_argument('task', nargs='?', help='one prediction task, with scores for every budget')
     p = sub.add_parser('pretraining-report', help='show verified held-out scores at both learning rates')
@@ -1872,6 +1883,8 @@ def main(argv=None):
                    help='also check named databases in this archive separately from current files')
     checks.add_argument('--verify-reduced', action='store_true',
                         help='check the reduced search after all standard pruned folds finish')
+    checks.add_argument('--verify-paper3-task', choices=P.PAPER3_DATASETS,
+                        help='verify one prediction task after its five standard pruned folds')
     sub.add_parser('status')
     sub.add_parser('settings')
     p = sub.add_parser('show')
@@ -1948,6 +1961,11 @@ def main(argv=None):
     root = resolve_run(a.run)
     if root is None:
         sys.exit('no papers run: pass --run, set KIRBY_PAPERS_RUN, or run init')
+    if a.cmd == 'sections':
+        current = PapersLedger(root)
+        current.load()
+        print(*sections.report(current.state), sep='\n')
+        return
     if a.cmd == 'search-report':
         from experiments.papers import search_report
         raise SystemExit(search_report.run(root, a.task))
@@ -1976,6 +1994,9 @@ def main(argv=None):
         if a.full_searches:
             from experiments.papers.full_search_audit import run
             raise SystemExit(run(root, archive=a.full_search_archive))
+        if a.verify_paper3_task:
+            from experiments.papers.verify_reduced import verify_task
+            raise SystemExit(verify_task(root, a.verify_paper3_task))
         if a.verify_reduced:
             from experiments.papers.verify_reduced import run
             raise SystemExit(run(root))

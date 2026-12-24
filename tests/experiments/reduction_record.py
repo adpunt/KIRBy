@@ -84,7 +84,7 @@ def pretraining_fold_record(cache, dataset, fold):
                     verify_only=True)
 
 
-def reduced_record(dataset, request, *, verify_only=False):
+def _inputs(dataset, request):
     if request.get('rule') != RULE or dataset not in request['datasets']:
         raise ValueError(f'{dataset}: expected a standard {RULE} request')
     n = request['n']
@@ -94,8 +94,31 @@ def reduced_record(dataset, request, *, verify_only=False):
     paths = tuple(source_path(request['cache'], dataset, n, i) for i in folds)
     grid = standard_grid(dataset)
     relevant = {k: grid[k] for k in ('models', 'budgets', *(f + 's' for f in FIELDS))}
-    record = _prepare(dataset, paths, _revision(paths), json.dumps(relevant, sort_keys=True),
-                      verify_only=verify_only)
+    return paths, _revision(paths), json.dumps(relevant, sort_keys=True)
+
+
+def _source_key(paths, revision, grid_json):
+    return _digest([RULE, grid_json, [p.name for p in paths], revision])
+
+
+def _saved(target, key):
+    saved = json.loads(target.read_text())
+    digest = saved.pop('id')
+    if saved.get('source_key') != key or digest != _digest(saved)[:16]:
+        raise ValueError(f'{target}: invalid reduced search record')
+    return dict(saved, id=digest)
+
+
+def saved_record(dataset, request):
+    """Check the published lists against the current file revisions without reading scores."""
+    paths, revision, grid_json = _inputs(dataset, request)
+    key = _source_key(paths, revision, grid_json)
+    return _saved(_record_path(paths, dataset, key), key)
+
+
+def reduced_record(dataset, request, *, verify_only=False):
+    paths, revision, grid_json = _inputs(dataset, request)
+    record = _prepare(dataset, paths, revision, grid_json, verify_only=verify_only)
     if verify_only:
         # The saved lists can change independently of the standard search files.
         target = _record_path(paths, dataset, record['source_key'])
@@ -117,15 +140,11 @@ def _record_path(paths, dataset, key):
 @lru_cache(maxsize=128)
 def _prepare(dataset, paths, revision, grid_json, *, verify_only=False):
     grid = json.loads(grid_json)
-    key = _digest([RULE, grid_json, [p.name for p in paths], revision])
+    key = _source_key(paths, revision, grid_json)
     target = _record_path(paths, dataset, key)
     directory = target.parent
     if target.is_file() and not verify_only:
-        saved = json.loads(target.read_text())
-        digest = saved.pop('id')
-        if saved.get('source_key') != key or digest != _digest(saved)[:16]:
-            raise ValueError(f'{target}: invalid reduced search record')
-        return dict(saved, id=digest)
+        return _saved(target, key)
     sources = [standard_search(path, dataset, grid, verify_only=verify_only) for path in paths]
     identity = {
         k: v for k, v in sources[0].identity.items() if k not in ('labels_hash', 'groups_hash')

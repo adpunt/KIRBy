@@ -27,6 +27,7 @@ The [Paper 2 outline](../../../PAPER_2_OUTLINE.md) uses the existing c07 and c15
 | `cache/` | Representations and downloaded data |
 | `pruned_winners/<task>__f<fold>.json` | All 8 budget scores per model, tied settings and verified inputs for one outer fold |
 | `full_check/<task>/full__<model>__f<fold>.json` | The unpruned comparison for one model and outer fold |
+| `reduced_check/<task>/reduced__<model>__f<fold>.json` | The reduced comparison across all 8 budgets for one model and outer fold |
 | `complexity/`, `similarity/`, `noise/`, `noise_rest/`, `cliffs/`, `comparisons/`, `meta_learner/`, `pretraining/` | Experiment results |
 
 `tests/results/CURRENT_PAPERS` names the live run.
@@ -81,7 +82,7 @@ The extension preserves earlier settings, attempts and completed searches.
 An unreadable `tests/experiments/decided_grid.json` stops the preview and the extension.
 The extension also stops if a missing model list would retire every comparison on a prediction task.
 The earlier `search_full` step remains available for inspection only, even with an open setting.
-The new `full_check` step starts closed.
+The new `full_check` and `reduced_check` steps start closed.
 The preview reports every gate and the resulting pretraining settings.
 The preview also counts Paper 3 prediction tasks, main pruned folds and the standard noise units required for the review.
 The first missing setting per pending Paper 3 unit appears even while the gate is closed.
@@ -111,7 +112,7 @@ python3 tests/experiments/papers/ledger.py --run "$NEW_RUN" audit --pretraining
 python3 tests/slurm_scripts/queue_ledgers.py estimate --run "$NEW_RUN"
 ```
 
-Check for 400 closed unpruned comparisons.
+Check for 400 closed unpruned comparisons and 400 closed reduced comparisons.
 Check for 55 closed searches with exclusions and 220 closed pretraining units.
 Missing inputs produce a nonzero audit status while the steps stay closed.
 To read one step without a pipe, use `ledger.py --run "$RUN" show caco2 --step search_pruned`.
@@ -121,7 +122,8 @@ To read one step without a pipe, use `ledger.py --run "$RUN" show caco2 --step s
 Each search uses a separate cache with an initially empty score store.
 The main directories are `cache_pruned`, `cache_fast` and `cache_reps_excluded` inside the run.
 Keep the historical `cache_full` unchanged.
-Each comparison uses a separate folder in `cache_full_check` for the prediction task, fold, model, budget and source.
+Each unpruned comparison uses a separate folder in `cache_full_check` for the prediction task, fold, model, budget and source.
+The [reduced comparison](../../experiments/papers/reduced_check.py) uses a separate folder in `cache_reduced_check`.
 The elapsed hours per search unit cover all applicable searches for one prediction task and outer fold.
 
 - The representation step uses `<run>/cache`.
@@ -152,8 +154,9 @@ The elapsed hours per search unit cover all applicable searches for one predicti
 | `search_pruned` | Full search space with calibrated pruning, one unit per outer fold | Successful representations and registered models |
 | `search_fast` | Fast tier, one unit per outer fold | Same |
 | `full_check` | General predictive search without pruning at the best budget for each model and outer fold | Verified pruned fold on the same prediction task |
+| `reduced_check` | Reduced predictive search across all 8 budgets for each model and outer fold | All 5 verified standard pruned folds on the same prediction task |
 | `pretraining_searches` | Compare pruned, full and reduced general searches separately on each pretraining fold | Verified representations and registered models on the 11 pretraining tasks |
-| `search_reps_excluded` | Full search space without pruning, omitting `mordred`, `graph_kernel` and `dimenetpp` | Same, limited to 11 pretraining tasks |
+| `search_reps_excluded` | Full search space without pruning, omitting `mordred`, `graph_kernel` and `dimenetpp` | Successful representations and registered models on 11 pretraining tasks, after other runnable work |
 | `paper2` | Vector experiments, comparisons and one meta-learner unit per outer fold | All 5 selected search folds and applicable settings |
 | `pretraining` | One unit per objective and outer fold | All 5 folds of the selected search and verified inputs |
 | `paper3` | Similarity, small-molecule activity cliffs, comparisons and noise fold 0 | Selected search folds and applicable settings |

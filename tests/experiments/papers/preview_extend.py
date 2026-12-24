@@ -116,6 +116,13 @@ def preview(root, names=None):
                        if k[1] in plan.SEARCH_STEPS)
     lines.append(f"Preserved {searches['ok']} completed search records and "
                  f"{searches['running']} running claims with their attempt counts.")
+    work = Counter(before[k]['status'] for k in before.keys() & after.keys())
+    lines.append(f"Across all steps, preserved {work['ok']} completed "
+                 f"{'unit' if work['ok'] == 1 else 'units'} and {work['running']} running "
+                 f"{'claim' if work['running'] == 1 else 'claims'}.")
+    if added[plan.REDUCED_STEP] and work['running']:
+        lines.append('Before adding reduced_check, check for jobs started with older code. '
+                     'Those jobs cannot recognise the closed reduced_check step.')
     lines.append('No saved search was approved for reuse. Check claims with audit --jobs.')
     lines.append('Missing settings to add | ' + (', '.join(additions) or 'none'))
     settings = future.settings(False)

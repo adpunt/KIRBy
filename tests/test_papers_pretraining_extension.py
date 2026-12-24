@@ -7,13 +7,15 @@ import pytest
 from experiments.papers import ledger, plan, preview_extend
 
 
-NEW_STEPS = ('search_reps_excluded', 'pretraining', 'model_sweep', 'full_check')
 OLD_SEARCHES = ('search_pruned', 'search_full', 'search_fast')
+NEW_STEPS = tuple(k for k in plan.GATED_STEPS if k not in (*OLD_SEARCHES, 'paper2', 'paper3'))
 
 
 @pytest.mark.parametrize('steps, expected', [
     (['full_check'], {'search_pruned', 'full_check'}),
     (['search_fast', 'full_check'], {'search_fast', 'search_pruned', 'full_check'}),
+    (['full_check', 'reduced_check', 'search_fast'],
+     {'search_pruned', 'full_check', 'reduced_check', 'search_fast'}),
     (['search_reps_excluded'], {'search_reps_excluded'}),
 ])
 def test_search_checks_can_use_november_settings_without_touching_the_source(tmp_path, monkeypatch,
@@ -41,7 +43,7 @@ def test_search_checks_can_use_november_settings_without_touching_the_source(tmp
     assert set(current.state['rows']) == {'caco2'}
     for step in expected:
         work = current.stage_of(current.row('caco2'), step)['units']
-        assert len(work) == (10 if step == 'full_check' else 5)
+        assert len(work) == (10 if step in plan.COMPARISON_STEPS else 5)
         assert all(u['status'] == 'pending' and not u['attempts'] for u in work.values())
     assert not current.stage_of(current.row('caco2'), 'search_full')
     assert not ledger.excluded_search_hold(copy)
@@ -121,6 +123,8 @@ def test_preview_matches_extension_and_repeat(earlier, capsys):
     assert 'full_check | closed after extension' in out
     assert 'search_pruned | open after extension' in out
     assert 'search_fast | open after extension' in out
+    assert 'reduced_check | 0 | 400 | 0 | 400' in out
+    assert 'reduced_check | closed after extension' in out
     assert 'Paper 3 | 30 of 30 prediction tasks | 150 main pruned folds | experiments_search unset' in out
     assert '124 standard noise units planned on 4 of 4 representative prediction tasks' in out
     assert '30 units | paper3.s05_selection is unset' in out

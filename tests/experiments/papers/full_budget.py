@@ -69,7 +69,7 @@ def _database(cache, task, n, fold):
     return path
 
 
-def _read(path, task, model, source, grid, *, partial=False):
+def _read(path, task, model, source, grid, *, partial=False, general_model_only=False):
     """Verify even resumed scores before allowing KIRBy to read this database."""
     before = audit._stamp(path)
     widths = source['widths']
@@ -89,7 +89,11 @@ def _read(path, task, model, source, grid, *, partial=False):
             raise ValueError(f'{path}: unexpected search schema')
         query = ('SELECT ' + ','.join(result_cache.KEY_COLS) + ',score_mean,score_std,'
                  'ranking_metric,fold_scores_json,length(blueprint)>0 AS has_blueprint FROM results')
-        for row in db.execute(query):
+        params = ()
+        if general_model_only:
+            query += " WHERE tier=? AND objective='predictive' AND model=?"
+            params = (identity['tier'], model)
+        for row in db.execute(query, params):
             key = tuple(row[k] for k in axes)
             wrong = [k for k, v in identity.items() if row[k] != v]
             if wrong or key not in expected or key in scores:
