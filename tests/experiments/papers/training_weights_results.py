@@ -1,8 +1,33 @@
 """Verify C19 training weights, feature counts and held-out scores."""
 import json
 import math
+import os
 
 from experiments.papers import selected_features
+
+
+VARIABLE = 'KIRBY_C19_MULTICLASS_AGREEMENT'
+
+
+def request(settings, task):
+    from experiments.dataset_policy import MULTICLASS_DATASETS
+    if task not in MULTICLASS_DATASETS:
+        return None
+    by_task = (settings.get('paper2') or {}).get('c19_multiclass', {})
+    choice = by_task.get(task) if isinstance(by_task, dict) else None
+    if not choice:
+        raise ValueError(f'waiting for the C19 sample weights for multiclass labels on {task}')
+    if (not isinstance(choice, dict) or set(choice) != {'agreement', 'minimum'}
+            or choice['agreement'] != 'same_label_fraction'
+            or type(choice['minimum']) not in (int, float)
+            or not 0 <= choice['minimum'] < 1):
+        raise ValueError(f'Check C19 multiclass agreement and minimum weight for {task}')
+    return dict(choice, neighbours=10)
+
+
+def job_request(task):
+    raw = os.environ.get(VARIABLE)
+    return request({'paper2': {'c19_multiclass': json.loads(raw) if raw is not None else {}}}, task)
 
 
 def _require(ok, where):
@@ -101,7 +126,7 @@ def _slots(fold, model, grid, widths, conditions, budget, where):
         _conditions(row, model, conditions, fold['n_train'], hybrids[0]['importance_method'], f'{where} {name}')
 
 
-def validate(data, ds, count):
+def validate(data, ds, count, *, settings=None):
     """Require every applicable condition on every outer fold."""
     from experiments import dataset_policy
     from experiments.complexity import c19_importance_weighted_training as c19
@@ -121,10 +146,9 @@ def validate(data, ds, count):
                      f'{ds} reduced search')
         budgets = sorted(grid['budgets'])
         budget = c19.DEFAULT_BUDGET if c19.DEFAULT_BUDGET in budgets else None
-        # The existing reliability calculation is undefined for unordered multiclass labels.
-        dropped = ['combined', 'sample_weighted'] if ds in dataset_policy.MULTICLASS_DATASETS else []
-        conditions = [name for name in ('unweighted', 'feature_weighted', 'sample_weighted',
-                                         'combined', 'importance_pruned') if name not in dropped]
+        expected = request(settings or {}, ds)
+        _require(data.get('multiclass_agreement') == expected, f'{ds} sample weight rule')
+        conditions = ['unweighted', 'feature_weighted', 'sample_weighted', 'combined', 'importance_pruned']
         folds = data['per_fold']
         _require(not data.get('error') and not data.get('skipped') and data.get('result_status', 'ok') == 'ok'
                  and data.get('has_computed_results', True) is True
@@ -136,7 +160,7 @@ def validate(data, ds, count):
                  and models and data['models'] == models and data['models_without_factory'] == {}
                  and data['budget'] == c19.DEFAULT_BUDGET and data['budget_selected_at'] == budget
                  and data['decided_budgets'] == budgets and data['conditions'] == conditions
-                 and data['conditions_dropped'] == dropped and _positive(count)
+                 and data['conditions_dropped'] == [] and _positive(count)
                  and len(folds) == fp['n_splits'] == data['n_outer_folds'] == data['n_outer_folds_built'] == count,
                  f'{ds} models, conditions or folds')
         dims = data['_rep_dims']

@@ -1,4 +1,5 @@
 """C19 with synthetic training features, searches and predictions."""
+import copy
 import json
 from pathlib import Path
 import sys
@@ -122,19 +123,34 @@ def test_failed_feature_comparison_cannot_select_a_hybrid(monkeypatch):
 
 
 @pytest.mark.parametrize('ds', ['herg_ic50', 'herg', 'chembl_qsar_fxa', 'tz_her2_multiclass', 'ginkgo_acsins'])
-def test_writer_and_summary_with_undefined_folds_and_distinct_hybrid_shortfall(monkeypatch, ds):
+def test_writer_and_summary_with_undefined_folds_and_distinct_hybrid_shortfall(monkeypatch, ds, tmp_path):
+    from experiments.papers import paper2
+
+    settings = {}
+    if ds == 'tz_her2_multiclass':
+        settings = {'paper2': {'c19_multiclass': {ds: {'agreement': 'same_label_fraction', 'minimum': 0.1}}}}
+        assert paper2.hold(settings, {'dataset': ds}, {}, 'c19') is None
+        env = {}
+        paper2.command('python', tmp_path, ds, 'c19', settings, env)
+        monkeypatch.setenv(checks.VARIABLE, env[checks.VARIABLE])
     data = _result(monkeypatch, ds, short=True)
-    checks.validate(data, ds, 5)
+    checks.validate(data, ds, 5, settings=settings)
     for model in data['models']:
         assert data['per_space']['hybrid'][model]['n_folds_scored']['importance_pruned'] == 0
         assert data['per_space']['hybrid__general2'][model]['n_folds_scored']['importance_pruned'] == 4
     if ds == 'chembl_qsar_fxa':
         assert len(data['models']) == 3
     elif ds == 'tz_her2_multiclass':
-        assert data['conditions_dropped'] == ['combined', 'sample_weighted']
-        data['conditions_dropped'].clear()
+        assert not data['conditions_dropped'] and len(data['conditions']) == 5
+        assert data['multiclass_agreement']['neighbours'] == 10
+        paper2.validate(data, ds, 'c19', settings)
+        changed = copy.deepcopy(settings)
+        changed['paper2']['c19_multiclass'][ds]['minimum'] = 0.2
+        with pytest.raises(ValueError, match='weight rule'):
+            paper2.validate(data, ds, 'c19', changed)
+        data['conditions_dropped'] = ['combined', 'sample_weighted']
         with pytest.raises(ValueError, match='conditions'):
-            checks.validate(data, ds, 5)
+            checks.validate(data, ds, 5, settings=settings)
     elif ds == 'ginkgo_acsins':
         slot = data['per_fold'][0]['models']['gp']['slots']['hybrid']
         assert slot['conditions']['combined']['sample_weight_rejected']
@@ -169,3 +185,26 @@ def test_rejects_missing_or_wrong_fits(monkeypatch, change):
     change(data, block, block['slots']['hybrid__general2'])
     with pytest.raises(ValueError, match='c19'):
         checks.validate(data, 'herg_ic50', 5)
+
+
+def test_neighbour_agreement_excludes_self_and_ignores_class_numbers():
+    # All features coincide. Every sample has the ten others as neighbours.
+    values = np.ones((11, 2))
+    imp = np.ones(2)
+    labels = np.array([1] + [0] * 5 + [2] * 5)
+    renamed = np.array([1, 0, 2])[labels]
+    rule = dict(agreement='same_label_fraction', minimum=0.1, neighbours=10)
+    for y in (labels, renamed):
+        weights = c19._compute_reliability_scores(values, y, imp, agreement=rule)
+        np.testing.assert_allclose(weights, [0.1] + [0.4] * 10)
+    binary = (labels == 2).astype(int)
+    np.testing.assert_allclose(c19._compute_reliability_scores(values, binary, imp, agreement=rule),
+                               c19._compute_reliability_scores(values, binary, imp))
+
+
+@pytest.mark.parametrize('value', [None, '0.1', False, -0.1, 1, float('nan')])
+def test_multiclass_minimum_requires_an_explicit_fraction(value):
+    ds = 'tz_her2_multiclass'
+    settings = {'paper2': {'c19_multiclass': {ds: {'agreement': 'same_label_fraction', 'minimum': value}}}}
+    with pytest.raises(ValueError, match='minimum'):
+        checks.request(settings, ds)

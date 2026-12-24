@@ -100,7 +100,7 @@ def _compute_importance_weights(X, y, method='lightgbm_gain', *, task_type):
     return w.astype(np.asarray(X).dtype, copy=False)
 
 
-def _compute_reliability_scores(X, y, importance_weights, k=10):
+def _compute_reliability_scores(X, y, importance_weights, k=10, *, agreement=None):
     """Per-sample reliability based on neighbor label agreement in importance-weighted space.
 
     reliability_i = 1 - |y_i - mean(y_neighbors)| / range(y), clamped to [0.1, 1.0].
@@ -111,6 +111,14 @@ def _compute_reliability_scores(X, y, importance_weights, k=10):
     nn.fit(X_weighted)
     _, indices = nn.kneighbors(X_weighted)
 
+    if agreement is not None:
+        if (agreement['agreement'] != 'same_label_fraction' or agreement['neighbours'] != k
+                or k_actual < 1):
+            raise ValueError('C19 requires a valid rule and at least one other training sample')
+        # Class numbers have no order. Exclude the sample by index, even
+        # when several samples have identical features.
+        weights = [np.mean(y[near[near != i][:k_actual]] == y[i]) for i, near in enumerate(indices)]
+        return np.clip(weights, agreement['minimum'], 1.0)
     y_range = float(np.max(y) - np.min(y))
     if y_range < 1e-10:
         return np.ones(len(y))
@@ -184,7 +192,7 @@ MODELS_WITHOUT_SAMPLE_WEIGHT = {
 
 
 def _score_conditions(X_tr, X_va, y_tr, y_va, factory, conditions,
-                      importance_method, metric_fn, model_name=None, *, task_type):
+                      importance_method, metric_fn, model_name=None, *, task_type, agreement=None):
     """Fit and score one feature matrix under every weighting condition.
 
     The matrix, the scaling, the importance weights and the reliability
@@ -220,7 +228,7 @@ def _score_conditions(X_tr, X_va, y_tr, y_va, factory, conditions,
         # Reliability on the unweighted (standardized) space: the function
         # multiplies by imp_weights itself (kNN in X*w space, not X*w^2).
         reliability = _compute_reliability_scores(X_tr_s, y_tr, imp_weights,
-                                                  k=10)
+                                                  k=10, agreement=agreement)
 
     out = {}
     for cond in conditions:
@@ -381,13 +389,16 @@ def run(data, config, output_dir, dataset_name, **kwargs):
 
     conditions = ['unweighted', 'feature_weighted', 'sample_weighted',
                   'combined', 'importance_pruned']
-    # `_compute_reliability_scores` uses `y_range = max - min` and
-    # `abs(y_i - mean(nbr_y))` — nominal-on-ordinal arithmetic. Meaningless
-    # for multi-class clf (k>=3). Drop the conditions that depend on it.
     conditions_dropped = []
     is_multiclass = (task_type == 'classification'
                      and len(np.unique(labels)) > 2)
-    if is_multiclass:
+    agreement = None
+    if papers:
+        from experiments.papers.training_weights_results import job_request
+        agreement = job_request(dataset_name)
+        if is_multiclass != (agreement is not None):
+            raise ValueError(f'C19 multiclass rule and observed labels disagree for {dataset_name}')
+    if is_multiclass and not papers:
         dropped = {'sample_weighted', 'combined'}
         conditions = [c for c in conditions if c not in dropped]
         conditions_dropped = sorted(dropped)
@@ -497,7 +508,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                     X_tr_h, X_va_h, y_tr, y_va, factory, conditions,
                     getattr(bp, 'importance_method', None)
                     or e.get('importance_method'), metric_fn, model_name=m,
-                    task_type=task_type)
+                    task_type=task_type, agreement=agreement)
                 for cond in conditions:
                     h = row['conditions'][cond].get('heldout')
                     if h is not None:
@@ -521,7 +532,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                       f"features)")
                 row['conditions'], row['scaling'] = _score_conditions(
                     tr_reps[rep], va_reps[rep], y_tr, y_va, factory,
-                    conditions, base_imp, metric_fn, model_name=m, task_type=task_type)
+                    conditions, base_imp, metric_fn, model_name=m, task_type=task_type, agreement=agreement)
                 for cond in conditions:
                     h = row['conditions'][cond].get('heldout')
                     if h is not None:
@@ -568,6 +579,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         'budget_note': budget_note,
         'conditions': conditions,
         'conditions_dropped': conditions_dropped,
+        **({'multiclass_agreement': agreement} if agreement is not None else {}),
         'features_selected_on': "each fold's training rows",
         'features_selected_with': 'the model the column is scored under',
         'recipe_selected_on': "each fold's training rows",

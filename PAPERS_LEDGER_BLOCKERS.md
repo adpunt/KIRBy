@@ -79,7 +79,8 @@ Ask one at a time. A proposed setting is still open until Adelaide gives a value
 
 For [18](PAPERS_LEDGER_QUESTIONS.md#18-prediction-intervals-on-factor-xa-and-mpro) the ledger can now read, run and verify either choice. No models were selected for the December run.
 For [10](PAPERS_LEDGER_QUESTIONS.md#10-adams-sequence-positions) the ledger checks the explicit position count before fitting. The current files support all 229 positions. Using 228 would require resolving which position differs first.
-For 7 and 19 the code still needs to accept and check the answers. A reason for waiting by itself cannot release a calculation.
+For [19](PAPERS_LEDGER_QUESTIONS.md#19-training-weights-for-multiclass-her2) the proposed rule counts matching labels among the ten nearest training samples. The rule and the minimum weight both need an answer. The code checks all five comparisons when they are supplied.
+For 7 the code still needs to accept and check the choice of partner features.
 For 12 and 13, the initial model sweep on new tasks and the sequence model and importance choices follow the separate dataset review.
 Keep all six nucleotide vector tasks, including TATA with LightGBM and DNN. Also compare direct sequences and transformations to vectors.
 Use the same samples, labels, groups and folds for that comparison. The sequence task list and sample counts remain open.

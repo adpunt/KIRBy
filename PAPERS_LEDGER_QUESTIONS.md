@@ -425,7 +425,17 @@ It checks each fitted model and each fold against the lists. No lists have been 
 
 [C19](tests/experiments/complexity/c19_importance_weighted_training.py) compares five ways of training a model.
 Two use a weight for each training sample based on agreement with its ten nearest neighbours.
-The HER2 class numbers have no numerical order. The way to measure agreement for these labels remains open.
+The HER2 class numbers have no numerical order. Imagine a sample from class B whose ten nearest training samples include five A and five C.
+When A, B and C are numbered 0, 1 and 2, the old calculation gives B a weight of 1 because the neighbour average is 1.
+Renumbering A, B and C as 1, 0 and 2 changes that weight to 0.25. The samples are identical.
+
+I recommend counting how many of the ten neighbours have the same label, keeping the existing minimum weight of 0.1.
+In the example, none agree, so the weight is 0.1 under either numbering. Seven matches would give a weight of 0.7.
+This agrees with the binary rule and leaves all five training comparisons available for multiclass HER2.
+The effect on held-out scores is unmeasured.
+
+The rule and minimum are open. The ledger requires both explicitly in `paper2.c19_multiclass` for this task.
+A test used `same_label_fraction` with a minimum of 0.1. Neither value was written to the run.
 
 ### 20. Feature selection limits
 

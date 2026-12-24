@@ -120,10 +120,11 @@ def _pending_choice(ds, key, settings):
         except ValueError as exc:
             return str(exc)
     if key == 'c19':
-        from experiments.dataset_policy import MULTICLASS_DATASETS
-        if ds in MULTICLASS_DATASETS:
-            return f'waiting for the C19 sample weights for multiclass labels on {ds}'
-    return None
+        from experiments.papers import training_weights_results
+        try:
+            training_weights_results.request(settings, ds)
+        except ValueError as exc:
+            return str(exc)
 
 
 def hold(settings, row, stage, key):
@@ -177,6 +178,11 @@ def command(py, root, ds, key, settings, env, *, verify_only=False):
         raise ValueError(choice)
     options = settings.get('paper2') or {}
     env['KIRBY_PAPER2_TASK'] = ds
+    if key == 'c19':
+        from experiments.papers import training_weights_results as weights
+        env.pop(weights.VARIABLE, None)
+        if weights.request(settings, ds) is not None:
+            env[weights.VARIABLE] = json.dumps({ds: options['c19_multiclass'][ds]})
     if key == SCAFFOLD:
         from experiments.papers import scaffold_results
         env.pop(scaffold_results.VARIABLE, None)
@@ -635,7 +641,7 @@ def _validate(data, ds, key, settings, *, complexity_dir=None):
             return diversity(data, ds, count)
         if key == 'c19':
             from experiments.papers.training_weights_results import validate as training_weights
-            return training_weights(data, ds, count)
+            return training_weights(data, ds, count, settings=settings)
         if key == 'c22':
             from experiments.papers.permutation_results import validate as permutations
             return permutations(data, ds, count)
