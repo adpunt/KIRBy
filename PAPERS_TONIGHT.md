@@ -4,6 +4,8 @@
 
 ## Where to resume
 
+**24 December, 23:24 UK time.** [Eight original pruned folds have saved scores](#arc-progress) across five prediction tasks. They await verification. All five Ginkgo AC-SINS folds have failed. It is a separate task from Ginkgo titer and colloidal stability. The ARC check below reads all five failures.
+
 **24 December, 23:03 UK time.** Use [one ARC session](tests/slurm_scripts/runbook/PAPERS.md#check-ginkgo-and-the-first-experiments-in-one-arc-session) to check Ginkgo, C01, C04, S01, MoleculeACE and the four augmentation fits. The Ginkgo report and independent experiments go first. Augmentation can resume if interrupted. Keep each completed result. The 12 local checks covered the command, including a failure and a timeout. The combined command still needs an ARC run. No submission or change to the production ledger.
 
 **24 December, 22:20 UK time.** ARC at `b0ea8b23` recorded its first three completed main folds. Their scores still need verification. Ginkgo AC-SINS folds 0, 1 and 2 stopped at ten features with the Gaussian process, DeepLIFT and the DNN internal evaluator. Fold 3 stopped because neither representation could be scored. Fold 4 was running. Check the predictions and labels on the training splits and the specific error before any retry. Do not replace an undefined correlation with zero. LogD reached two more time limits. [Latest job report](#arc-progress).
@@ -18,7 +20,7 @@ The earlier change at `9d9d663e` is included in the current check. It rebuilds t
 
 | Work | What we have | What the ledger chat must deliver next |
 |---|---|---|
-| [The existing vector tasks](#arc-report-at-2032-uk-time) | ARC recorded 31 of 39 completed builds. At 22:20, ARC also recorded three completed original pruned folds awaiting verification and four Ginkgo failures. | Verify the resumed FLAb work, all three QM9 properties and hERG blocking. Verify recovered scores and pruning records on the interrupted folds. |
+| [The existing vector tasks](#arc-report-at-2032-uk-time) | ARC recorded 31 of 39 completed builds. At 23:24, eight original pruned folds had saved scores awaiting verification and Ginkgo AC-SINS had five failures. | Verify the resumed FLAb work, all three QM9 properties and hERG blocking. Verify recovered scores and pruning records on the interrupted folds. |
 | [Hybrid searches](#four-ways-of-finding-a-hybrid) | The December run contains the original searches. Two previews succeeded. | Check both augmentation methods and the winners on ARC. Preserve the original searches. Add both methods to the main search. Check full, fast, reduced and searches inside experiments separately. |
 | [Paper 2](#paper-2) | The ledger lists 877 calculations for the existing tasks. It has no completed experiment results in the latest report. | Check each experiment against the [outline](PAPER_2_OUTLINE.md#experiments-to-run), including six comparisons outside that total. Start C01 and C04 from checked views. Open each other calculation as its own requirements are met. |
 | [Paper 3 similarity and noise](#paper-3-similarity-and-noise) | 30 tasks. The 1,040 calculations include cliff work. Another 800 cover later noise folds. | Start S01 from checked representations. Check the six similarity and five noise experiments and both comparisons of hybrid metrics. Monitor the first 124 noise results when they appear. |
@@ -198,6 +200,21 @@ With full winners enabled, each model gets its own budget on each of the task’
 [Check augmentation and the first four experiments on ARC](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc). The first command checks whether the hERG Ki DNN and SVM add augmentation features, then reads the four saved scores and rebuilds the hybrids. Use the separate checks for S01, C04, C01 and MoleculeACE. Each can proceed independently of augmentation. It leaves the December run alone. The local check used synthetic data. The first ARC augmentation attempt exceeded its time limit. See the saved work below.
 
 ### ARC progress
+
+**24 December, 23:24 UK time. Eight saved original searches.** The ARC progress chat read the best inner validation scores for each model. These still need the ledger and database checks. The feature counts are the requested budgets. These scores cannot establish performance on the outer test samples.
+
+| Prediction task | Fold | Metric | Model, score, budget | Other model, score, budget |
+|---|---:|---|---|---|
+| ADME HLM | 1 | RMSE ↓ | SVM 0.43297 at 1,000 | DNN 0.43461 at 2,000 |
+| ADME RLM | 0 | RMSE ↓ | SVM 0.48827 at 2,000 | DNN 0.49186 at 2,000 |
+| ADME RLM | 1 | RMSE ↓ | SVM 0.49375 at 2,000 | DNN 0.50683 at 2,000 |
+| ADME RLM | 2 | RMSE ↓ | SVM 0.48826 at 2,000 | DNN 0.50057 at 2,000 |
+| Ginkgo colloidal stability | 0 | Spearman ↑ | DNN 0.44648 at 50 | SVM 0.46595 at 2,000 |
+| Ginkgo colloidal stability | 1 | Spearman ↑ | DNN 0.45145 at 500 | SVM 0.40580 at 2,000 |
+| Ginkgo titer | 0 | Spearman ↑ | DNN 0.40475 at 500 | Random forest 0.36441 at 100 |
+| Therapeutic humanness | 0 | AUROC ↑ | XGBoost 0.97854 at 500 | Random forest 0.97646 at 500 |
+
+**Ginkgo AC-SINS failed on all five folds.** Fold 4 on job `14323506` reported an undefined Gaussian process score, as did folds 0, 1 and 2. All four used DeepLIFT, ten features and the DNN internal evaluator. Fold 1 used `softmax_T1`. Folds 0, 2 and 4 used `performance_weighted`. Fold 3 could not score either selected view. The cause is still unknown. The check reads the first two inner folds separately, lists the views with undefined Spearman scores, and checks whether the Gaussian process predictions vary. Keep unrelated tasks running.
 
 24 December, 22:20 · The ARC progress chat reported 31 of 39 builds and 37 of 55 pretraining comparisons complete. Three of 195 original pruned searches recorded complete. Slurm listed 15 active jobs and 150 waiting for 142 eligible calculations before counting retries. Current coverage including retries needs a fresh report. No new job was submitted here.
 
