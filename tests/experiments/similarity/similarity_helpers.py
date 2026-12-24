@@ -352,7 +352,7 @@ def fold_similarity_selection(data, dataset_name, *, train_idx, fold_i,
     Rebuild any entry with build_fold_entry().
     """
     from experiments._shared import (
-        fold_standard_selection, fold_searches, top_hybrids_across_models)
+        fold_standard_selection, fold_searches, best_similarity_hybrid)
     from experiments.decided_grid import is_decided
     from experiments.dataset_policy import similarity_objective_undefined
 
@@ -437,12 +437,10 @@ def fold_similarity_selection(data, dataset_name, *, train_idx, fold_i,
                 out['unavailable']['similarity_hybrid'] = (
                     'the per-fold similarity search failed')
             else:
-                th = top_hybrids_across_models(
-                    srch, n=1,
-                    context=f'{dataset_name} similarity fold {fold_i}')
-                if th['selected']:
-                    out['similarity_hybrid'] = dict(th['selected'][0],
-                                                    aug_condition='none')
+                entry = best_similarity_hybrid(
+                    ss_, context=f'{dataset_name} similarity fold {fold_i}')
+                if entry is not None:
+                    out['similarity_hybrid'] = entry
                 else:
                     out['unavailable']['similarity_hybrid'] = (
                         no_hybrid_reason(

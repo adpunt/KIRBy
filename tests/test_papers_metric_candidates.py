@@ -161,3 +161,42 @@ def test_cli_scopes_budgets_and_reports_refusals(tmp_path, monkeypatch, mode):
     assert metrics.main(args) == 1
     assert calls == ['caco2', 'logd']
     assert os.environ['KIRBY_SEARCH_BUDGETS'] == '2000'
+
+
+def test_similarity_winner_carries_features_across_budgets_and_neighbours(monkeypatch):
+    from experiments.similarity import similarity_helpers as sim, s02_hybrid_similarity as s02
+
+    data = dict(reps={'a': np.eye(10)}, labels=np.arange(10.), task_type='regression',
+                augmentations={'b': np.arange(10.)[:, None]})
+    options = dict(train_idx=np.arange(8), fold_i=0)
+    searches = {method: Record(lower_is_better=False, values=values)
+                for method, values in {'none': (.2, .3), 'capped': (.4, .25),
+                                       'uncapped': (.3, .5)}.items()}
+
+    def pick(search, n, budget=None, **kw):
+        assert n == 1
+        score = max(search.values) if budget is None else search.values[{10: 0, 25: 1}[budget]]
+        return {'selected': [dict(blueprint=search, score_mean=score)]}
+
+    monkeypatch.setattr(shared, 'fold_searches', lambda *a, **k: searches)
+    monkeypatch.setattr(shared, 'top_hybrids_across_models', pick)
+    monkeypatch.setattr(shared, 'top_hybrids', lambda *a, **kw: {'selected': []})
+    monkeypatch.setattr(shared, 'fold_standard_selection', lambda *a, **kw: {
+        'svm': dict(base=['a'], hybrids=[])})
+    monkeypatch.delenv('KIRBY_PAPERS_RUN', raising=False)
+    assert shared.best_similarity_hybrid(searches)['aug_condition'] == 'none'
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', 'example')
+    chosen = sim.fold_similarity_selection(
+        data, 'logd', n_outer_folds=5, neighbour_spaces=True, **options)
+    assert chosen['similarity_hybrid']['aug_condition'] == 'uncapped'
+    for budget, expected in [(10, 'capped'), (25, 'uncapped')]:
+        selected = s02._budget_selection(data, 'logd', n_folds=5, budget=budget,
+                                         in_general=True, in_distance=False, **options)
+        assert selected['similarity_hybrid']['aug_condition'] == expected
+    neighbours = shared.fold_neighbour_space_recipes(
+        data['reps'], data['labels'], None, dataset_name='logd', n_outer_folds=5,
+        task_type='regression', augmentations=data['augmentations'], **options)
+    assert neighbours['svm']['recipes']['hybrid_similarity'] == (searches['uncapped'], 'uncapped')
+    searches['capped'].lower_is_better = True
+    with pytest.raises(ValueError, match='incompatible'):
+        shared.best_similarity_hybrid(searches)

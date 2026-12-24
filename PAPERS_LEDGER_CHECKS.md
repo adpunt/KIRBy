@@ -61,3 +61,4 @@ These checks use a shared checkout. The records list local edits that were prese
 | Training samples passed to the main search | Both examples stopped before the call because the isolated test had not registered LogD. | 8.36 s |
 | Training samples, second check | Both examples reached the lock that protects a search from simultaneous changes. The temporary folder still lacked a ledger file. | 12.08 s |
 | Training samples through preview, application and dispatch | Both methods passed. The test intercepted the call to the estimator and checked labels, groups, features, all budgets, registered models and pruning across general prediction, kNN and similarity. No fit ran. | 3.69 s |
+| Similarity winners, neighbour comparisons, s08 and an isolated pruned search with no paper chosen | 31 passed. Artificial scores favour different conditions at 10 and 25 features. The neighbour comparison keeps the winning condition. | 7.65 s |

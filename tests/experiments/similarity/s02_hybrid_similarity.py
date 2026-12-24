@@ -403,7 +403,7 @@ def _budget_selection(data, dataset_name, *, train_idx, fold_i, n_folds,
     fold_standard_selection makes for the hybrids it ranks.
     """
     from experiments._shared import (
-        fold_standard_selection, fold_searches, top_hybrids_across_models)
+        fold_standard_selection, fold_searches, best_similarity_hybrid)
     from experiments.dataset_policy import similarity_objective_undefined
     reps = data['reps']
     labels = np.asarray(data['labels'])
@@ -436,23 +436,19 @@ def _budget_selection(data, dataset_name, *, train_idx, fold_i, n_folds,
             got['unavailable']['similarity_hybrid'] = why
         else:
             try:
-                srch = fold_searches(reps, labels, groups, tier='general',
-                                     objective='similarity',
-                                     **common).get('none')
+                searches = fold_searches(reps, labels, groups, tier='general',
+                                         objective='similarity', **common)
+                srch = searches.get('none')
                 if srch is None:
                     got['unavailable']['similarity_hybrid'] = (
                         'the per-fold similarity search failed')
                 else:
-                    # top_hybrids_across_models already passes
-                    # require_full=False to top_hybrids; passing it here too
-                    # raised a TypeError at every budget.
-                    th = top_hybrids_across_models(
-                        srch, n=1, budget=budget,
+                    entry = best_similarity_hybrid(
+                        searches, budget=budget,
                         context=f'{dataset_name} similarity fold {fold_i} '
                                 f'budget {budget}')
-                    if th['selected']:
-                        got['similarity_hybrid'] = dict(th['selected'][0],
-                                                        aug_condition='none')
+                    if entry is not None:
+                        got['similarity_hybrid'] = entry
                     else:
                         got['unavailable']['similarity_hybrid'] = (
                             no_hybrid_reason(

@@ -2330,18 +2330,9 @@ def fold_neighbour_space_recipes(reps, labels, groups, *, train_idx, fold_i,
             if sim_search is None:
                 sim_why = 'the per-fold similarity search failed'
             else:
-                candidates = []
-                for cond, srch in ss_.items():
-                    if srch is None or (cond != 'none' and not os.environ.get('KIRBY_PAPERS_RUN')):
-                        continue
-                    th = top_hybrids_across_models(
-                        srch, n=1, require_full=False,
-                        context=f'{dataset_name} similarity fold {fold_i}')
-                    candidates.extend(dict(e, aug_condition=cond) for e in th['selected'])
-                if candidates:
-                    choose = min if sim_search.lower_is_better else max
-                    sim_entry = choose(candidates, key=lambda e: e['score_mean'])
-                else:
+                sim_entry = best_similarity_hybrid(
+                    ss_, context=f'{dataset_name} similarity fold {fold_i}')
+                if sim_entry is None:
                     from experiments.similarity.similarity_helpers import (
                         no_hybrid_reason)
                     sim_why = no_hybrid_reason(
@@ -2396,7 +2387,7 @@ def fold_neighbour_space_recipes(reps, labels, groups, *, train_idx, fold_i,
                 unavailable['hybrid__distance1'] = (
                     'the per-fold distance search scored no hybrid for ' + m)
         if sim_entry is not None:
-            recipes['hybrid_similarity'] = (sim_entry['blueprint'], 'none')
+            recipes['hybrid_similarity'] = (sim_entry['blueprint'], sim_entry['aug_condition'])
         elif include_similarity:
             unavailable['hybrid_similarity'] = sim_why
         out[m] = {
@@ -9829,6 +9820,23 @@ def rank_downstream_models_by_base_reps(search, n_models=2, *, top_k=3,
         if require_full:
             raise ValueError(out['shortfall_reason'])
     return out
+
+
+def best_similarity_hybrid(searches, **kwargs):
+    """Choose on training scores across models and the requested Papers conditions."""
+    original = searches['none']
+    lower = bool(getattr(original, 'lower_is_better', False))
+    candidates = []
+    for method, search in searches.items():
+        if method != 'none' and not os.environ.get('KIRBY_PAPERS_RUN'):
+            continue
+        if search is None or bool(getattr(search, 'lower_is_better', False)) != lower:
+            raise ValueError(f'Incomplete or incompatible similarity search for {method}')
+        ranked = top_hybrids_across_models(search, n=1, **kwargs)
+        candidates.extend(dict(e, aug_condition=method) for e in ranked['selected'])
+    if not candidates:
+        return None
+    return (min if lower else max)(candidates, key=lambda e: e['score_mean'])
 
 
 def top_hybrids_across_models(search, n=2, **kwargs):

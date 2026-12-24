@@ -94,7 +94,7 @@ from experiments._shared import (
     save_experiment_results, convert_numpy,
     flatten_fold_weights,
     get_domain_metric, get_model_factories, fold_reselection,
-    fold_standard_selection, fold_searches, top_hybrids_across_models,
+    fold_standard_selection, fold_searches, best_similarity_hybrid,
 )
 from experiments.decided_grid import decided_search, decided_models, is_decided, s08_budgets
 from experiments.papers.additional_search import record_id, reduced
@@ -525,9 +525,9 @@ def _run_fold(data, dataset_name, *, fold_i, n_folds, train_idx, val_idx,
     else:
         srch = None
         try:
-            srch = fold_searches(reps, labels, data.get('groups'),
-                                 tier='general', objective='similarity',
-                                 **common).get('none')
+            searches = fold_searches(reps, labels, data.get('groups'),
+                                     tier='general', objective='similarity', **common)
+            srch = searches.get('none')
         except Exception as e:
             rec['similarity_family']['unavailable'] = (
                 f'{type(e).__name__}: {e}')
@@ -538,14 +538,13 @@ def _run_fold(data, dataset_name, *, fold_i, n_folds, train_idx, val_idx,
         rec['similarity_family_budgets'] = sim_budgets
         for b in sim_budgets if srch is not None else []:
             try:
-                th = top_hybrids_across_models(
-                    srch, n=1, budget=b,
+                entry = best_similarity_hybrid(
+                    searches, budget=b,
                     context=f'{dataset_name} similarity fold {fold_i} b{b}')
-                if not th['selected']:
+                if entry is None:
                     rec['similarity_family'][str(b)] = {
                         'unavailable': f'no similarity hybrid at {b} features'}
                     continue
-                entry = dict(th['selected'][0], aug_condition='none')
                 cell, _, _ = _hybrid_space(entry, budget=b)
                 cell['recipe_chosen_by'] = entry.get('recipe_chosen_by')
                 rec['similarity_family'][str(b)] = cell

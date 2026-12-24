@@ -33,9 +33,13 @@ def _proposal(current, methods):
     root = _paths(current)
     cfg = current.settings()
     rows = current.state['rows']
+    # A search-only check may have been created before either paper named
+    # its source. Its result cannot be used by the production papers.
+    isolated = cfg.get('worker_smoke') is True and cfg['experiments_search'] is None
     if (current.state['kind'] != 'papers' or Path(current.state['root']).resolve() != root
             or cfg.get('paper3_smoke') or cfg['n_outer_folds'] != 5
-            or cfg['aug_conditions'] != ['none'] or cfg['experiments_search'] != 'pruned'
+            or cfg['aug_conditions'] != ['none']
+            or (cfg['experiments_search'] != 'pruned' and not isolated)
             or cfg['open'].get(STEP) is not True or search_start.missing_settings(current, cfg, (STEP,))):
         raise ValueError('Expected the main pruned search or its isolated worker check')
     base = Path(cfg['cache_dir'])

@@ -305,3 +305,20 @@ def test_condition_reaches_every_search_with_training_data_only(tmp_path, monkey
     assert calls == [('general', 'predictive'), ('general_distance', 'predictive'),
                      ('general', 'similarity')]
     assert saved == [method]
+
+
+def test_search_only_check_keeps_its_unset_paper_source(tmp_path):
+    from experiments.papers import enable_augmentation as enable
+
+    original_run(tmp_path)
+    path = tmp_path / ledger.SETTINGS_NAME
+    cfg = json.loads(path.read_text())
+    cfg['experiments_search'] = None
+    path.write_text(json.dumps(cfg))
+    with pytest.raises(ValueError, match='Expected the main pruned search'):
+        enable.change(tmp_path, ('capped',))
+    cfg['worker_smoke'] = True
+    path.write_text(json.dumps(cfg))
+    token = enable.change(tmp_path, ('capped',))
+    enable.change(tmp_path, ('capped',), token)
+    assert json.loads(path.read_text())['experiments_search'] is None

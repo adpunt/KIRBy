@@ -380,3 +380,8 @@ There are 155 folds with augmentation features and 40 without them. The search s
 [Local checks](../PAPERS_LEDGER_CHECKS.md) covered adding conditions to a copy of a running ledger, passing training samples to the search, verifying saved scores, comparing exact ties and reading an augmented winner for both papers. With artificial scores the augmented hybrid had RMSE 0.125 and the original had 0.25.
 These numbers test the code. No prediction task was measured.
 Check individual experiments that rebuild the winner and check a fit on ARC before using the new conditions for results. The [handoff](../PAPERS_LEDGER_BLOCKERS.md) records the last ARC counts and the remaining decisions.
+
+### 24 December 2026 · Selecting the similarity hybrid
+
+The shared similarity comparison, s02 and s08 now compare the original and requested conditions on the fold's training scores.
+They keep the winning condition when rebuilding the hybrid for neighbours. A check using artificial scores selected capped at 10 features and uncapped at 25. All 31 checks passed, including the s08 and hERG checks. The server still needs to verify a real fit.
