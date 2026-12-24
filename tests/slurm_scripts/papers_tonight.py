@@ -154,13 +154,19 @@ def _apply_line(worker_repo, root, settings, token):
 
 def _worker_code(worker_repo):
     """Waiting general jobs read their original checkout only when they start."""
-    paths = ('setup.sh', 'tests/slurm_scripts/papers_worker.sh',
-             'tests/experiments/papers/*.py', 'tests/experiments/_shared.py',
-             'tests/experiments/orchestrate/*.py', 'tests/experiments/decided_grid.py',
-             'tests/experiments/reduc*.py', 'tests/experiments/opig_moleculeace_cliff_check.py',
+    # A matching search script is insufficient if the selected models or the
+    # code building the views are different. Compare the shared launch scripts,
+    # the per-experiment entry points and the code they import in this run.
+    paths = ('setup.sh', 'tests/precompute_reps.py',
+             'tests/slurm_scripts/papers_worker.sh', 'tests/slurm_scripts/ledgers_worker.sh',
+             'tests/slurm_scripts/papers_views.py', 'tests/slurm_scripts/queue_ledgers.py',
+             'tests/experiments/decided_grid.json', ':(glob)tests/experiments/*.py',
+             'tests/experiments/papers/*.py', 'tests/experiments/orchestrate/*.py',
+             'tests/experiments/pretrain_rep/*.py', 'tests/experiments/feature_selectors/*.py',
              'tests/experiments/complexity/*.py', 'tests/experiments/similarity/*.py',
+             'tests/experiments/similarity_metrics/*.py',
              'tests/experiments/noise/*.py', 'tests/experiments/cliffs/*.py',
-             'src/kirby/*.py')
+             'src/kirby/*.py', 'src/noise_inject/*.py')
 
     def git(directory, *args):
         return subprocess.run(['git', '-C', str(directory), '--no-pager', *args],

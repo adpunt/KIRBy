@@ -363,6 +363,7 @@ def test_real_search_and_rebuild_keep_added_features(tmp_path, monkeypatch):
     from experiments.papers import selected_features as sf
 
     from experiments.papers import clean_read
+    from kirby.find_best_hybrid import BUILTIN_METRICS, get_model
     from kirby.registry import require
 
     rng = np.random.default_rng(646)
@@ -408,9 +409,18 @@ def test_real_search_and_rebuild_keep_added_features(tmp_path, monkeypatch):
         assert restored.best_by_model['svm']['score_mean'] == scores[method]
         bp = restored.best_by_model['svm']['blueprint']
         assert bp.augmentation_strategy == method
+        if method != 'none':
+            with pytest.raises(ValueError, match='prediction model and metric'):
+                shared.build_fold_hybrid(
+                    train_views, {k: x[test] for k, x in views.items()},
+                    y[train], bp, groups=groups[train],
+                    augmentations_train={k: x[train] for k, x in extra.items()},
+                    augmentations_val={k: x[test] for k, x in extra.items()})
         tr, va, info = shared.build_fold_hybrid(
             train_views, {k: x[test] for k, x in views.items()},
             y[train], bp, groups=groups[train],
+            model=get_model('svm'), metric_fn=BUILTIN_METRICS['rmse'][0],
+            precomputed_alloc_scores=bp.rep_scores,
             augmentations_train={k: x[train] for k, x in extra.items()} if method != 'none' else None,
             augmentations_val={k: x[test] for k, x in extra.items()} if method != 'none' else None)
         counts = sf.feature_counts(info)

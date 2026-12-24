@@ -274,13 +274,18 @@ def test_worker_code_compares_both_checkouts_without_running_them(tmp_path, monk
         if args[4] == 'rev-parse':
             return SimpleNamespace(stdout=('1' if directory == here else '2') * 40)
         assert args[4] == 'diff' and '--name-only' in args
+        assert {'tests/precompute_reps.py', 'tests/experiments/decided_grid.json',
+                ':(glob)tests/experiments/*.py', 'tests/experiments/pretrain_rep/*.py',
+                'tests/slurm_scripts/ledgers_worker.sh'} <= set(args)
         assert args[7] == ('HEAD' if directory == here else '1' * 40)
         return SimpleNamespace(stdout=changes[directory])
 
     monkeypatch.setattr(tonight.subprocess, 'run', git)
     assert tonight._worker_code(tmp_path)
-    changes[tmp_path] = 'tests/experiments/papers/ledger.py'
-    assert not tonight._worker_code(tmp_path)
+    for path in ('tests/experiments/papers/ledger.py', 'tests/experiments/decided_grid.json',
+                 'tests/experiments/run_dataset.py', 'tests/precompute_reps.py'):
+        changes[tmp_path] = path
+        assert not tonight._worker_code(tmp_path)
     changes[tmp_path], changes[here] = '', 'tests/experiments/papers/worker.py'
     assert not tonight._worker_code(tmp_path)
     assert 'waiting jobs from' in capsys.readouterr().out

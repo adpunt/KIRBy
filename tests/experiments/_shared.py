@@ -6736,6 +6736,13 @@ def build_fold_hybrid(train_reps, val_reps, y_train, blueprint,
                 f"geometry and fits no downstream model, but model/metric_fn "
                 f"were passed. Under a geometry objective the dataset metric "
                 f"is a raising guard — pass neither.")
+    elif (os.environ.get('KIRBY_PAPERS_RUN') and augmentations_train
+          and getattr(blueprint, 'augmentation_strategy', None) in ('capped', 'uncapped')
+          and (model is None or metric_fn is None)):
+        # The number of additional features depends on the downstream model.
+        # Without it the validation comparison would use a different model.
+        raise ValueError('Rebuilding a predictive Papers hybrid with augmentation '
+                         'requires its prediction model and metric')
     if is_clf is None:
         # Both predictive importance and neighbour scores need the same
         # task type as the search. A caller transferring a blueprint can

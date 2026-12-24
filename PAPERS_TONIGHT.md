@@ -8,7 +8,7 @@
 
 The check uses the same 1,129 training molecules and keeps 283 out of selection. It tries the capped and uncapped versions of one DNN and one SVM hybrid. For each it records validation scores for the different amounts of augmentation, the inner RMSE and the final feature count. If none improves on the original features, zero added features is a valid result. An absent or invalid score cannot establish that.
 
-Use the updated check. It now rebuilds the features using the same DNN or SVM, RMSE and training groups as the search. The earlier check could use a different model to decide how many extra features to keep. C02 already supplied these settings. Two local checks with synthetic data passed for the SVM and interruption recovery. Neither check supplies a paper result. ARC still needs to run the four examples.
+Use the separate copy at `9d9d663e` for this check. It rebuilds the hybrid using the same DNN or SVM, RMSE and training groups as the search. The earlier check could use a different model to decide how many augmentation features to keep. C02 already supplied these settings. Local checks on synthetic data covered SVM, interruption recovery, and rejecting a predictive rebuild with donors but no model. These checks supply no paper results. ARC still needs to run the four examples.
 
 ## What still needs doing
 
@@ -82,6 +82,8 @@ The pruned and fast searches also include the kNN search and the similarity sear
 | New datasets and sequence comparisons | No initial model sweeps registered in this run | Add the new work after the input and model checks. Keep the current 39 vector tasks. |
 
 The two papers share 30 prediction tasks. Count their searches once. One ARC job can finish several calculations. The report compared the code in the separate check (`6dd51f30`) with the checkout used by waiting jobs (`b0ea8b23`). They differed in 69 files. Seven main searches and ten pretraining comparisons were running. **Update the checkout after the checks, then count again before submitting.** The run changed during the report.
+
+On 24 December at 22:17, the local comparison of `b0ea8b23` with the later `9d9d663e` found 115 changed tracked files. This includes the model list, view builder and shared experiment scripts in the comparison. The 69 above came from an earlier revision and a shorter file list. Neither count measures errors. The ARC report needs to confirm which code the waiting jobs will load.
 
 | Estimate with the checked code | Ready | Beyond 150 waiting ARC jobs |
 |---|---:|---:|
@@ -177,9 +179,9 @@ The December run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`. Th
 | Paper 3 · 800 later noise calculations | Each needs its own fold 0 result. Run folds 1 to 4 behind earlier work. Notify Adelaide when the first 124 results from hERG Ki, Caco-2, LogD and QM9 are available for review. Keep other work running. |
 | Pretraining | Its own matched searches, molecule lists, model files and training checks |
 
-With full winners enabled, each model gets its own budget on each of the task’s five folds. A better full score at that budget changes the hybrid used for prediction. The other seven budgets keep their pruned scores. The kNN and similarity searches keep their own winners. Experiments that change the training samples, labels or views run their own searches using the shorter lists from pruning where required. No experiment needs a fast search to choose its winning hybrid. They can proceed while the full and reduced comparisons are still running. For hERG IC50, a result based on individual measurements needs its own search when the main search used molecule means.
+With full winners enabled, each model gets its own budget on each of the task’s five folds. A better full score at that budget changes the hybrid used for prediction. The other seven budgets keep their pruned scores. The kNN and similarity searches keep their own winners. A calculation that uses the full winners waits for the corresponding full comparisons. C01, C04, S01 and the independent MoleculeACE check can run before those comparisons. Experiments that change the training samples, labels or views run their own searches using the shorter lists from pruning where required. Fast measures the cost and accuracy of a shorter search. It does not select the main winner. For hERG IC50, a result based on individual measurements needs its own search when the main search used molecule means.
 
-[Check augmentation and the first four experiments on ARC](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc). One command checks that the hERG Ki DNN and SVM use the extra features, then reads the four saved scores and rebuilds the hybrids. The same command checks S01, C04 and C01 separately, plus the independent MoleculeACE calculation. It leaves the December run alone. The local check used synthetic data. The first ARC augmentation attempt exceeded its time limit. See the saved work below.
+[Check augmentation and the first four experiments on ARC](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc). The first command checks whether the hERG Ki DNN and SVM add augmentation features, then reads the four saved scores and rebuilds the hybrids. Use the separate checks for S01, C04, C01 and MoleculeACE. Each can proceed independently of augmentation. It leaves the December run alone. The local check used synthetic data. The first ARC augmentation attempt exceeded its time limit. See the saved work below.
 
 ### ARC progress
 
