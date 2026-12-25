@@ -62,29 +62,52 @@ def test_c04_requires_joined_scores_and_every_permutation():
     rejected(result, 'c04')
 
 
-def test_c16_excludes_only_full_width_and_checks_each_fit():
+def regularization_example():
     from experiments._shared import FULL_BUDGETS
-    budgets = list(FULL_BUDGETS)
+    from experiments.papers import paper2_views, regularization_results
+    budgets = sorted(FULL_BUDGETS)
     settings = dict(paper2=dict(c16_sweeps=dict(dnn=[.1, .4])))
     models = {'DNN': 'dnn', 'SVM': 'svm'}
-    fold = dict(base_cells={}, cells={}, selection={})
+    widths = {'left': budgets[-1] - 1, 'right': 1}
+    excluded = paper2_views.c16_exclusions(budgets, sum(widths.values()))
+    fold = dict(base_cells={}, cells={}, selection={}, excluded_budgets=excluded)
     for family, model in models.items():
-        values = ['0.1', '0.4'] if model == 'dnn' else ['0.01', '0.1', '1.0', '10.0', '100.0']
-        scores = {v: dict(val=.8) for v in values}
-        fold['base_cells'][family] = {name: dict(rep=name, settings=scores)
-                                     for name in ('base1', 'base2')}
+        values = regularization_results.values(model, settings['paper2']['c16_sweeps'])
+
+        def scores(width):
+            return {str(v): dict(val=.8, train=.7, width=width) for v in values}
+
+        fold['base_cells'][family] = {f'base{i}': dict(rep=name, settings=scores(width))
+                                     for i, (name, width) in enumerate(widths.items(), 1)}
         fold['cells'][family] = {}
-        for b in budgets:
+        for b in budgets[:-1]:
+            selected = dict(budget=b, aug_condition='none', training_rows_score=.75,
+                            n_features=b, features_by_rep={'left': b},
+                            feature_signature=[['left', list(range(b))]])
             fold['selection'].setdefault(str(b), {})[model] = dict(
-                base=['base1', 'base2'], hybrids=[dict(budget=b)])
-            fold['cells'][family][str(b)] = deepcopy(scores) if b < max(budgets) else {}
+                base=list(widths), hybrids=[selected])
+            fold['cells'][family][str(b)] = scores(b)
     result = dict(dataset='logd', metric='rmse', lower_is_better=True,
                   budgets=budgets, searched_budgets=budgets, families_run=models,
+                  result_identity=regularization_results.IDENTITY, width_per_rep=widths,
                   decided_models=list(models.values()), total_dim=max(budgets),
                   paper2_sweeps=settings['paper2']['c16_sweeps'],
                   per_fold=[dict(deepcopy(fold), fold=k) for k in range(5)])
+    return result, settings
+
+
+def test_c16_excludes_only_full_width_and_checks_each_fit():
+    result, settings = regularization_example()
+    budgets = result['budgets']
     paper2.validate(result, 'logd', 'c16', settings)
     rejected(dict(result, budgets=budgets[:-1], searched_budgets=budgets[:-1]), 'c16', settings)
+    rejected(dict(result, result_identity='old'), 'c16', settings)
+    changed = deepcopy(result)
+    changed['per_fold'][0]['excluded_budgets'].clear()
+    rejected(changed, 'c16', settings)
+    changed = deepcopy(result)
+    changed['per_fold'][0]['cells']['SVM'][str(budgets[0])]['1.0']['width'] += 1
+    rejected(changed, 'c16', settings)
     result['per_fold'][1]['cells']['DNN'][str(budgets[0])].pop('0.4')
     rejected(result, 'c16', settings)
 
@@ -134,20 +157,39 @@ def test_c21_requires_both_comparisons_and_accepts_null_baseline_augmentation():
     rejected(result, 'c21', settings)
 
 
-def test_s03_requires_held_out_measures_only_for_contributing_views():
-    view = dict(n_selected=4, summed_component_mi_selected=dict(held_out=.5),
+def information_example():
+    from experiments.papers import view_results
+    names = view_results._views('logd')
+    used = names[0]
+    view = dict(n_selected=4, n_features=8, summed_component_mi_selected=dict(held_out=.5),
                 summed_component_mi_random=dict(held_out=.4),
                 summed_component_mi_pca=dict(held_out=.3),
-                summed_component_mi_selected_minus_random_held_out=.1,
-                summed_component_mi_selected_minus_pca_held_out=.2)
-    hybrid = dict(per_rep={'used': view, 'other': dict(n_selected=0)})
+                summed_component_mi_selected_minus_random_held_out=.5 - .4,
+                summed_component_mi_selected_minus_pca_held_out=.5 - .3)
+    full = {v: dict(n_features=8) for v in names}
+    full[used]['summed_component_mi_full'] = dict(held_out=.6)
+    measured = {v: dict(n_selected=0, n_features=8) for v in names}
+    measured[used] = view
+    hybrid = dict(per_rep=measured, budget_features=4, n_features_built=4,
+                  features_by_rep={used: 4}, aug_condition='none')
     models = ['svm', 'dnn']
     result = dict(dataset='logd', metric='rmse', lower_is_better=True, models=models,
                   format='s03_held_out_2026_12_16',
+                  s03_inputs=dict(reps={v: f'{i:064x}' for i, v in enumerate(names)}, augmentations={}),
                   folds=[dict(fold=i, models={m: dict(hybrids=[hybrid]) for m in models},
-                              rep_full={'used': dict(summed_component_mi_full=dict(held_out=.6))})
+                              rep_full=full)
                          for i in range(5)])
+    return result, used
+
+
+def test_s03_requires_held_out_measures_only_for_contributing_views():
+    result, used = information_example()
+    view = result['folds'][0]['models']['svm']['hybrids'][0]['per_rep'][used]
     paper2.validate(result, 'logd', 's03', {})
+    rejected(dict(result, s03_inputs={}), 's03')
+    changed = deepcopy(result)
+    changed['folds'][0]['models']['svm']['hybrids'][0]['features_by_rep'][used] = 3
+    rejected(changed, 's03')
     rejected(dict(result, folds=[dict(fold=i) for i in range(5)]), 's03')
     view['summed_component_mi_pca'] = dict(train=.2)
     rejected(result, 's03')
