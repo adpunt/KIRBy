@@ -19,7 +19,7 @@ else:
     import papers_first_checks
     import see_every_kind
 
-from experiments.papers import ledger, moleculeace_check
+from experiments.papers import antibody_diagnostic, ledger, moleculeace_check
 from experiments.worker import remaining_wall_s
 
 
@@ -30,7 +30,7 @@ BENCHMARK = (moleculeace_check.NAME, 'paper3', moleculeace_check.UNIT)
 RESERVE = 300
 HERG = tuple(job[2] for job in CASES)
 CHECKS = ('augmentation', 'saved-work', 'ginkgo', 'failed-searches', *HERG, 'moleculeace')
-ANTIBODY_REPORT = ('Ginkgo AC-SINS |', 'Ginkgo HIC |', 'AbCoV KD |', 'No failed original ')
+ANTIBODY_REPORT = antibody_diagnostic.SUMMARY
 DEFAULT_LIMIT = 600
 
 
@@ -134,7 +134,7 @@ def _recorded(root, jobs):
     return jobs == (BENCHMARK,) and status == 'ok'
 
 
-def progress(source, settings):
+def progress(source, settings, *, state=None):
     """Report the checks for these settings, separately from paper results."""
     source = source.resolve()
     root = _check_root(source, settings)
@@ -176,9 +176,10 @@ def progress(source, settings):
         if files:
             log = max(files, key=lambda p: p.stat().st_mtime_ns)
             with log.open(errors='replace') as stream:
-                summary = [line.rstrip() for line in stream
-                           if line.startswith(ANTIBODY_REPORT)]
-            print('\n'.join(summary) or f'Antibody searches | no final diagnostic report yet | {log}')
+                summary, ok = antibody_diagnostic.read(stream, state=state)
+            print('\n'.join(summary))
+            if not ok:
+                print(f'Antibody check log | {log}')
 
 
 def run_one(root, job, limit, *, retry=False):
@@ -333,6 +334,11 @@ def ginkgo(source, limit, *, all_failed=False):
     """Read only the failed searches and keep the diagnostic fits out of the ledger."""
     label = 'antibody searches' if all_failed else 'Ginkgo AC-SINS'
     left = remaining_wall_s()
+    if limit is None:
+        if left is None or left <= RESERVE + 1:
+            print(f'WAIT | {label} | no time left after the five minutes reserved for closing')
+            return False
+        limit = int(left) - RESERVE - 1
     if left is None or left <= limit + RESERVE:
         print(f'WAIT | {label} | need more than {limit + RESERVE} seconds on this allocation')
         return False
@@ -347,9 +353,9 @@ def ginkgo(source, limit, *, all_failed=False):
     env['PYTHONPATH'] = os.pathsep.join(filter(None, (str(tests.parent / 'src'), str(tests),
                                                      env.get('PYTHONPATH'))))
     args = ['--run', str(source)]
+    requested = tuple(antibody_diagnostic.TASKS) if all_failed else ('ginkgo_acsins',)
     if all_failed:
-        from experiments.papers.check_ginkgo import TASKS
-        args += ['--datasets', *TASKS]
+        args += ['--datasets', *requested]
     code = papers_first_checks._run('check_ginkgo', limit, args, log, env)
     with log.open(errors='replace') as stream:
         if all_failed:
@@ -359,8 +365,18 @@ def ginkgo(source, limit, *, all_failed=False):
             finished = False
     if code != 0:
         print(f'TIMEOUT | {label}' if code is None else f'Check {label} | exit {code}')
+        if code is None and all_failed:
+            print('For the antibody checks alone, use --only failed-searches --use-remaining')
         if not finished or code != 1:
             papers_first_checks._summary('check_ginkgo', log, True, crashed=code is not None and code < 0)
+        return False
+    with log.open(errors='replace') as stream:
+        summary, valid = antibody_diagnostic.read(stream, required=requested)
+    if not valid:
+        print(f'Check {label} | no complete successful report | {log}')
+        for line in summary:
+            if line.startswith('Antibody searches |'):
+                print(line)
         return False
     print(f'{label} report saved. No failed search was retried or marked complete.')
     return True
@@ -412,11 +428,13 @@ def run(source, data, limit, check=None, saved_work=False, only=None, resume=Non
 
     ok = True
     augmentation_last = limit is None and 'augmentation' in selected
+    limit_for_failures = limit is None and selected == {'failed-searches'}
     if limit is None:
         limit = DEFAULT_LIMIT
     if selected.intersection({'ginkgo', 'failed-searches'}):
         try:
-            ok &= ginkgo(source, limit, all_failed='failed-searches' in selected)
+            seconds = None if limit_for_failures else limit
+            ok &= ginkgo(source, seconds, all_failed='failed-searches' in selected)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             print(f'Check failed antibody searches | {exc}')
             ok = False
@@ -476,10 +494,11 @@ def main(argv=None):
     times = parser.add_mutually_exclusive_group()
     times.add_argument('--unit-timeout', type=int, default=DEFAULT_LIMIT, help='seconds per check')
     times.add_argument('--use-remaining', action='store_true',
-                       help='Use the time left for augmentation or one retry, reserving five minutes')
+                       help='Use the time left for augmentation, failed searches alone or one retry, reserving five minutes')
     args = parser.parse_args(argv)
-    if args.use_remaining and not args.retry_timeout and 'augmentation' not in (args.only or []):
-        parser.error('Include augmentation in --only when using --use-remaining')
+    if (args.use_remaining and not args.retry_timeout and 'augmentation' not in (args.only or [])
+            and args.only != ['failed-searches']):
+        parser.error('Use --only failed-searches alone or include augmentation with --use-remaining')
     if args.unit_timeout <= 0:
         parser.error('Use a positive number of seconds')
     try:

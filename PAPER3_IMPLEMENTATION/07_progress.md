@@ -407,6 +407,10 @@ There are 155 folds with augmentation features and 40 without them. The search s
 These numbers test the code. No prediction task was measured.
 Check individual experiments that rebuild the winner and check a fit on ARC before using the new conditions for results. The [handoff](../PAPERS_LEDGER_BLOCKERS.md) records the last ARC counts and the remaining decisions.
 
+### 25 December 2026 · After an interrupted antibody check
+
+A local example stopped during Ginkgo HIC. Only the five checked Ginkgo AC-SINS folds appeared in the earlier report. `antibody_diagnostic.py`, `check_ginkgo.py`, `papers_early_checks.py` and `papers_tonight.py` now identify missing checks and changed attempts. The report can still show the partial observations. The separate antibody check can use the rest of the allocation apart from the five minutes reserved to finish. The 105 local checks passed in 36.69 seconds. Some artificial fits used fewer features than requested when the remaining importance scores were zero. The reason for the 15 failures on ARC remains unverified.
+
 ### 25 December 2026 · Attempts and time limits
 
 In a small Caco-2 ledger a second attempt inherited the previous 23 seconds and lost the first error. `PapersLedger.start_unit` now saves the previous job and clears the new time only on a successful start. A confirmed Slurm timeout uses elapsed time from the start of the calculation. The queue and task reports distinguish missing older information from saved attempts. This preserves the existing limits, completed results and the separate pending QM9 and hERG records. The production workers need the new revision to retain future attempts.

@@ -316,6 +316,90 @@ def test_no_donor_chosen_needs_real_validation_scores():
         assert not check.checked_choice(dict(added=0, admission_scores=scores))
 
 
+def test_interrupted_diagnosis_keeps_observations_and_marks_missing_tasks(tmp_path, capsys):
+    from experiments.papers import antibody_diagnostic as diagnosis
+
+    root = tmp_path / 'run'
+    folder = root / 'logs' / 'check_ginkgo_123'
+    folder.mkdir(parents=True)
+    state = {'rows': {}}
+    for name in diagnosis.TASKS:
+        units = {f'search_f{i}': dict(status='failed', attempts=2, job=f'arc:{i}') for i in range(5)}
+        state['rows'][name] = dict(stages=[dict(name='search_pruned', units=units)])
+    log = folder / 'check.log'
+    log.write_text('Checking failed searches | Ginkgo AC-SINS\n'
+                   'Ginkgo AC-SINS | checked 5 of 5 failed outer folds\n'
+                   'Checking failed searches | Ginkgo HIC\nOuter fold 0 | training samples\n')
+    initial = log.read_bytes()
+    early.progress(root, ledger.default_settings(root / 'cache', None), state=state)
+    out = capsys.readouterr().out
+    assert 'final message missing' in out and 'Ginkgo AC-SINS | checked 5 of 5' in out
+    assert 'no complete fold check for AbCoV KD, Ginkgo HIC' in out
+    assert 'Earlier check only' in out
+    assert str(log) in out and log.read_bytes() == initial
+
+
+def test_only_a_changed_failed_original_affects_the_saved_diagnosis():
+    from io import StringIO
+    from experiments.papers import antibody_diagnostic as diagnosis
+
+    task = 'ginkgo_hic'
+    units = dict(search_f0=dict(status='failed', attempts=2, job='arc:123', error='error'),
+                 search_f1=dict(status='running', attempts=1, job='arc:456'))
+    state = dict(rows={task: dict(stages=[dict(name='search_pruned', units=units)])})
+    log = (f'{diagnosis.BEGIN}Ginkgo HIC\n'
+           f'{diagnosis.IDENTITY}{task} | {diagnosis.attempts(units)}\n'
+           f'Ginkgo HIC | checked 1 of 1 failed outer folds\n{diagnosis.FINISH}\n')
+    units['search_f1']['status'] = 'ok'
+    units['search_f0__capped'] = dict(status='failed', attempts=1, job='arc:457')
+    assert diagnosis.read(StringIO(log), state=state)[1]
+    units['search_f0']['job'] = 'arc:789'
+    lines, ok = diagnosis.read(StringIO(log), state=state)
+    assert not ok and 'failed attempts have changed for Ginkgo HIC' in lines[0]
+
+
+@pytest.mark.parametrize('condition', ['complete', 'incomplete', 'old error', 'missing', 'timeout'])
+def test_all_failed_searches_can_use_the_remainder_of_one_allocation(
+        tmp_path, monkeypatch, capsys, condition):
+    from experiments.papers import antibody_diagnostic as diagnosis
+
+    root = tmp_path / 'run'
+    (root / 'logs').mkdir(parents=True)
+    monkeypatch.setattr(early, 'session', lambda run: None)
+    monkeypatch.setattr(early, 'remaining_wall_s', lambda: 3300)
+    checks = []
+
+    def run(name, seconds, args, log, env):
+        checks.append((name, seconds))
+        assert args == ['--run', str(root.resolve()), '--datasets', *diagnosis.TASKS]
+        lines = []
+        for task, title in diagnosis.TASKS.items():
+            if condition == 'missing' and task == 'abcov_kd':
+                continue
+            lines.append(f'{diagnosis.BEGIN}{title}')
+            if task == 'abcov_kd':
+                lines.append(f'No failed original {title} folds to inspect.')
+            else:
+                lines.append(f'{title} | checked 5 of 5 failed outer folds')
+        if condition == 'old error':
+            lines.append('Ginkgo HIC | current fit still fails on outer folds 2')
+        if condition not in ('incomplete', 'timeout'):
+            lines.append(diagnosis.FINISH)
+        log.write_text('\n'.join(lines) + '\n')
+        return None if condition == 'timeout' else 0
+
+    monkeypatch.setattr(early.papers_first_checks, '_run', run)
+    command = ['--run', str(root), '--only', 'failed-searches', '--use-remaining']
+    assert early.main(command) == int(condition != 'complete')
+    assert checks == [('check_ginkgo', 2999)]
+    out = capsys.readouterr().out
+    assert ('report saved' in out) == (condition == 'complete')
+    assert list(root.iterdir()) == [root / 'logs']
+    monkeypatch.setattr(early, 'remaining_wall_s', lambda: early.RESERVE + 1)
+    assert early.main(command) == 1 and len(checks) == 1
+    assert 'WAIT' in capsys.readouterr().out
+
+
 def test_failed_searches_report_keeps_independent_checks(tmp_path, monkeypatch, capsys):
     root = tmp_path / 'production'
     (root / 'logs').mkdir(parents=True)
@@ -370,10 +454,15 @@ def test_augmentation_gets_remaining_time_after_independent_checks(
         assert name == 'check_ginkgo' and args == ['--run', str(root.resolve())]
         assert env['CUDA_VISIBLE_DEVICES'] == '' and env['KIRBY_PAPERS_GPU'] == '0'
         assert log.parent.parent == root.resolve() / 'logs'
-        log.write_text('Outer fold 3 | gp\n  2 views | previous selection a, b\n'
-                       '  Check | undefined Spearman\n'
-                       '  Current selection | 3/4 fits with finite Spearman\n'
-                       'Ginkgo AC-SINS | current fit still fails on outer folds 3\n')
+        title = 'Ginkgo AC-SINS'
+        message = ('  Current selection | 4/4 fits with finite Spearman\n'
+                   if exit_code == 0 else '  Current selection | 3/4 fits with finite Spearman\n'
+                   'Ginkgo AC-SINS | current fit still fails on outer folds 3\n')
+        log.write_text(f'Checking failed searches | {title}\n'
+                       'Outer fold 3 | gp\n  2 views | previous selection a, b\n'
+                       '  Check | undefined Spearman\n' + message +
+                       'Ginkgo AC-SINS | checked 1 of 1 failed outer folds\n' +
+                       early.antibody_diagnostic.FINISH + '\n')
         calls.append(('ginkgo', seconds))
         return exit_code
 
@@ -385,7 +474,10 @@ def test_augmentation_gets_remaining_time_after_independent_checks(
                      ('c01', 600), (early.BENCHMARK[2], 600), ('augmentation', None)]
     report = capsys.readouterr().out
     assert 'previous selection a, b' in report and 'undefined Spearman' in report
-    assert '3/4 fits with finite Spearman' in report and 'current fit still fails on outer folds 3' in report
+    if exit_code == 0:
+        assert '4/4 fits with finite Spearman' in report
+    else:
+        assert '3/4 fits with finite Spearman' in report and 'current fit still fails on outer folds 3' in report
     assert ('report saved' in report) == (exit_code == 0)
     assert list(root.iterdir()) == [root / 'logs']
     calls.clear()

@@ -11,11 +11,12 @@ import numpy as np
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from experiments.papers import antibody_diagnostic
 from experiments.papers import (audit, full_check, ledger, representation_cache,
                                 saved_search, search_inputs, training_views)
 
 TASK = 'ginkgo_acsins'
-TASKS = {TASK: 'Ginkgo AC-SINS', 'ginkgo_hic': 'Ginkgo HIC', 'abcov_kd': 'AbCoV KD'}
+TASKS = antibody_diagnostic.TASKS
 _CONFIG = r'([\w.-]+)/([\w.-]+)/([\w.-]+)/b=(\d+)/ev=([\w.-]+)'
 FAILED = re.compile(r'fold-0 eval FAILED \[' + _CONFIG + r'\]')
 INCOMPLETE = re.compile(r'Incomplete search at ' + _CONFIG + r':')
@@ -181,6 +182,7 @@ def check(root, task=TASK):
             or settings.get('n_outer_folds') != 5 or settings.get('worker_smoke')):
         raise ValueError('Use the Papers production run with its private cache')
     units = current.stage_of(current.row(task), 'search_pruned')['units']
+    print(f'{antibody_diagnostic.IDENTITY}{task} | {antibody_diagnostic.attempts(units)}', flush=True)
     failed = [f for f in range(5) if units[f'search_f{f}']['status'] == 'failed']
     if not failed:
         print(f'No failed original {title} folds to inspect.')
@@ -231,6 +233,9 @@ def check(root, task=TASK):
         print(f'{title} | current fit still fails on outer folds ' + ', '.join(map(str, unresolved)))
     if unreadable:
         print(f'{title} | incomplete check on outer folds ' + ', '.join(map(str, unreadable)))
+    if not unresolved and not unreadable:
+        print(f'{title} | finite Spearman for all checked fits with the current views. '
+              'The full search is still unverified.')
     return int(bool(unresolved or unreadable))
 
 
@@ -239,14 +244,14 @@ def check_tasks(root, tasks):
     failed = False
     for task in dict.fromkeys(tasks):
         title = TASKS[task]
-        print(f'Checking failed searches | {title}', flush=True)
+        print(antibody_diagnostic.BEGIN + title, flush=True)
         try:
             with patch.dict(os.environ):
                 failed |= bool(check(root, task))
         except Exception as error:
             print(f'{title} | incomplete check | {type(error).__name__} | {error}', flush=True)
             failed = True
-    print('Diagnostic fits only. No changes to ledger attempts, saved scores or settings.', flush=True)
+    print(antibody_diagnostic.FINISH, flush=True)
     return int(failed)
 
 
