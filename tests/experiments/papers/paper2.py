@@ -63,26 +63,76 @@ def meta_fold_hold(settings, c02, fold):
     return None
 
 
+def mutation_sizes(mutations, n_samples):
+    """Number of held-out HER2 samples for each observed mutation count."""
+    import numpy as np
+    counts = np.asarray(mutations)
+    if (np.ma.is_masked(mutations) or counts.shape != (n_samples,) or n_samples <= 0
+            or counts.dtype.kind not in 'iuf' or (counts < 0).any()
+            or (counts.dtype.kind == 'f' and (not np.isfinite(counts).all()
+                                            or (counts != np.floor(counts)).any()))):
+        raise ValueError('HER2 requires one nonnegative integer mutation count per sample')
+    values, sizes = np.unique(counts, return_counts=True)
+    return {str(int(v)): int(n) for v, n in zip(values, sizes)}
+
+
+def check_mutation_scores(scores, n_samples, *, expected=None):
+    """Check all HER2 groups, including those with an undefined metric."""
+    if not isinstance(scores, dict) or not scores:
+        raise ValueError('Missing HER2 scores by mutation count')
+    sizes = {}
+    for count, item in scores.items():
+        if (not isinstance(count, str) or not count.isascii() or not count.isdecimal()
+                or (len(count) > 1 and count.startswith('0'))
+                or not isinstance(item, dict) or type(item.get('n_samples')) is not int
+                or item['n_samples'] <= 0 or item.get('error') or 'heldout_score' not in item):
+            raise ValueError('Invalid HER2 mutation group')
+        sizes[count] = item['n_samples']
+        value, reason = item['heldout_score'], item.get('reason')
+        if value is None:
+            if not isinstance(reason, str) or not reason.strip():
+                raise ValueError('Unexplained missing HER2 score by mutation count')
+        elif type(value) not in (float, int) or not 0 <= value <= 1 or reason:
+            raise ValueError('Invalid HER2 score by mutation count')
+    if sum(sizes.values()) != n_samples or (expected is not None and sizes != expected):
+        raise ValueError('Inconsistent HER2 sample counts by mutation count')
+    return sizes
+
+
 def task_metrics(dataset, labels, predictions, metric_fn, mutations):
     import numpy as np
     if dataset in CHEMBL:
         return {'mae': float(np.mean(np.abs(np.asarray(labels) - predictions)))}
     if dataset not in TZ:
         return {}
+    if np.ma.is_masked(labels) or np.ma.is_masked(predictions):
+        raise ValueError('Masked HER2 labels or predictions')
+    labels, predictions = np.asarray(labels), np.asarray(predictions)
+    if (labels.ndim != 1 or predictions.shape != labels.shape
+            or any(a.dtype.kind not in 'biuf' or not np.isfinite(a).all()
+                   for a in (labels, predictions))):
+        raise ValueError('HER2 needs one finite label and prediction per sample')
+    sizes = mutation_sizes(mutations, len(labels))
+    mutations = np.asarray(mutations)
     scores = {}
-    for count in np.unique(mutations):
-        mask = mutations == count
-        y, pred = labels[mask], np.asarray(predictions)[mask]
-        item = {'n_samples': int(mask.sum()), 'heldout_score': None}
+    for count in sizes:
+        mask = mutations == int(count)
+        y, pred = labels[mask], predictions[mask]
+        item = {'n_samples': sizes[count], 'heldout_score': None}
         try:
             score = float(metric_fn(y, pred))
-            if np.isfinite(score):
-                item['heldout_score'] = score
-            else:
-                item['reason'] = 'metric undefined'
-        except ValueError as exc:
-            item['reason'] = str(exc)
-        scores[str(int(count))] = item
+        except ValueError:
+            if dataset != 'tz_her2_binary' or len(np.unique(y)) != 1:
+                raise
+            score = float('nan')
+        if np.isfinite(score):
+            item['heldout_score'] = score
+        elif np.isnan(score) and dataset == 'tz_her2_binary' and len(np.unique(y)) == 1:
+            item['reason'] = 'metric undefined'
+        else:
+            raise ValueError(f'Invalid HER2 score for mutation count {count}')
+        scores[count] = item
+    check_mutation_scores(scores, len(labels), expected=sizes)
     return {'by_mutation_count': scores}
 
 

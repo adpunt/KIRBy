@@ -207,17 +207,12 @@ def validate_c01(data, dataset, count):
         raise ValueError(f'Incomplete c01 result for {dataset} ({exc})') from exc
 
 
-def _task_scores(item, dataset, n_val):
+def _task_scores(item, dataset, n_val, mutation_groups=None):
     if dataset in paper2.CHEMBL:
         paper2._score(item, 'mae')
     if dataset in paper2.TZ:
-        counts = item['by_mutation_count']
-        if (not counts or any(not _positive(group['n_samples']) for group in counts.values())
-                or sum(group['n_samples'] for group in counts.values()) != n_val):
-            raise ValueError('Incomplete trastuzumab mutation counts')
-        for group in counts.values():
-            if group.get('error') or group['heldout_score'] is not None or not group.get('reason'):
-                paper2._score(group)
+        return paper2.check_mutation_scores(item['by_mutation_count'], n_val,
+                                            expected=mutation_groups)
 
 
 def _training_scores(record, dataset, models, budgets):
@@ -300,6 +295,7 @@ def validate_c02_fold(record, dataset, index, count, n_train, n_val, models, wid
                     raise ValueError(f'Wrong PCA width for {dataset} fold {index} {model} at {budget} features')
                 if paper2._score(record['heatmap'][model][key], 'score') != best[model, budget]:
                     raise ValueError(f'Inconsistent c02 training score for {dataset} {model} at {budget} features')
+        mutation_groups = None
         for model in models:
             selected = record['standard_selection'][model]
             base, hybrids = selected['base'], selected['hybrids']
@@ -324,7 +320,7 @@ def validate_c02_fold(record, dataset, index, count, n_train, n_val, models, wid
                                                    where=f'c02 {dataset} fold {index} {model}')
             for item in base + hybrids:
                 paper2._score(item, 'train_score')
-                _task_scores(item, dataset, n_val)
+                mutation_groups = _task_scores(item, dataset, n_val, mutation_groups)
     except (KeyError, IndexError, AttributeError, TypeError) as exc:
         raise ValueError(f'Incomplete c02 fold {index} for {dataset} ({exc})') from exc
 

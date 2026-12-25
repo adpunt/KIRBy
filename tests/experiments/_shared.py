@@ -5115,7 +5115,7 @@ def _smoke_subsample(data: dict) -> dict:
     # another sample's day or month.
     for key in ('labels', 'groups', 'heavy_seqs', 'light_seqs', 'sequences',
                 'seqs', 'smiles', 'sample_ids', 'sample_weights', 'mutations',
-                'period', 'entity'):
+                'edit_distances', 'period', 'entity'):
         if key in data and data[key] is not None:
             data[key] = _take(data[key])
     # Rep dicts (and augmentation dict)
