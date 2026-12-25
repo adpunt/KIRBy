@@ -117,9 +117,11 @@ Add `--scores` to [the ARC report](tests/slurm_scripts/runbook/PAPERS.md#one-rep
 
 The same report accepts `--details` for progress and time left on each active job. Add `--track` to save progress under `logs/progress` and see the change since the last reading. Both options work with `--scores`. Only jobs confirmed active by Slurm contribute to progress warnings.
 
-On the login node use the [read-only report](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight). Compare **Now**, **With both searches**, and **Including those experiments**. These are alternative totals. Use the last figure only after both changes have actually been made. Check the code used by [waiting jobs](tests/slurm_scripts/runbook/PAPERS.md#use-the-checked-revision-for-the-waiting-jobs). Changing the preview copy leaves those jobs on the original checkout. The number beyond waiting jobs estimates how many extra jobs could start distinct calculations today. Check again when more work opens.
+On the login node use the [read-only report](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight). Compare **Now** with **First experiments with current searches** to see how much work could start while checking augmentation. **With both searches** adds capped and uncapped to the current plan. **Including those experiments** shows both changes together. These are alternative totals. Check the code used by [waiting jobs](tests/slurm_scripts/runbook/PAPERS.md#use-the-checked-revision-for-the-waiting-jobs). Changing the preview copy leaves those jobs on the original checkout. The number beyond waiting jobs estimates how many extra jobs could start distinct calculations today. Check again when more work opens.
 
 **Paper 2 prediction intervals · [Question 18](PAPERS_LEDGER_QUESTIONS.md#18-prediction-intervals-on-factor-xa-and-mpro) closed.** Keep the same model for the hybrid and the best single view. Factor Xa and Mpro no longer need an extra choice. In the local December preview, 528 of 877 calculations need no further Paper 2 settings and 349 still need a choice or an earlier experiment. The ARC queue count is separate.
+
+**25 December · Independent work.** Two local checks passed. In the example, one task with ready views added three calculations before any new search. A failed search preview left that count visible. The report withheld the command to change production. Recheck the count on ARC.
 
 ## What to do first
 

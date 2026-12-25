@@ -808,6 +808,10 @@ export REV="$(git rev-parse FETCH_HEAD)" && (
 
 Add `--scores` to the `papers_tonight.py` command to verify the completed pruned searches against the saved inputs, pruning records and score databases. A completed original search can appear while capped and uncapped are pending. An outer fold counts as verified only once the requested methods all pass and use matching samples. Scores are from inner validation. The budgets are requested feature counts. Uncapped hybrids can use more features. Each time covers the recorded attempt across all models, excluding earlier attempts. The report always names the failed calculations.
 
+The report gives alternative totals, each using the same waiting jobs. Read **Now** for the current plan. **First experiments with current searches** estimates coverage after opening C01, C04, S01 and the independent MoleculeACE comparison wherever their inputs are ready. It requires no change to the searches. **With both searches** adds the missing capped and uncapped searches to the current plan. **Including those experiments** shows the two changes together. Never add these totals.
+
+An invalid search preview leaves the independent estimates visible and ends the report with an error. When `--check` points to an incomplete hERG Ki example, the report omits the command to change the search settings. The first experiments can still proceed after their own checks.
+
 The isolated check reports how many of the four scores were saved and how many have a matching record of the rebuilt features. An empty score database contributes zero. An interrupted check with a matching input record can continue on the indicated revision.
 
 The preview ID covers the exact settings in the report, including `--fast-uncapped`. If the report shows an earlier fast search has run, preserve the earlier scores and review the separate comparison before making any change.
@@ -832,7 +836,8 @@ git merge --ff-only "$REV" &&
 test "$(git rev-parse HEAD)" = "$REV" &&
 export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7 KIRBY_SKIP_INSTALLS=1 &&
 source ./setup.sh &&
-python3 -Bu tests/slurm_scripts/papers_tonight.py --run "$NEW_RUN" --worker-repo "$PWD" --fast-uncapped
+python3 -Bu tests/slurm_scripts/papers_tonight.py --run "$NEW_RUN" --worker-repo "$PWD" \
+  --check /data/stat-ecr/scat9264/papers/check_pruned_herg_ki_14327266 --fast-uncapped --scores
 ```
 
 Use the **Production** preview for the December run. It should add 310 searches on 31 tasks if neither method has been added yet. Keep the 195 original searches. The separate hERG Ki preview applies only to its own folder. Check that the report shows matching code. After the ARC checks, use the single command printed at the end of the matching production report. It includes the run path, methods and preview ID. The equivalent commands below also repeat the report after the change. Use the `PRODUCTION_PREVIEW=...` line from this same report.

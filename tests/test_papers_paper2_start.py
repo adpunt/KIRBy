@@ -217,6 +217,11 @@ def test_tonight_keeps_the_december_run_and_isolated_check_separate(december, mo
     builds = next(int(line.split(' | ')[-1]) for line in report.splitlines()
                   if line.startswith('Build views | '))
     assert f'Now | {builds + 4} ready' in report
+    assert f'First experiments with current searches | {builds + 7} ready' in report
+    assert f'With both searches | {builds + 14} ready' in report
+    assert f'Including those experiments | {builds + 17} ready' in report
+    assert 'four hERG Ki examples still need verification' in report
+    assert 'PRODUCTION_PREVIEW=' not in report
     assert f'first attempts {builds + 3} | returned to pending 0 | retries after timeout 1' in report
     assert 'Isolated check | prediction tasks 1 | 10 more' in report
     assert 'Production | prediction tasks 31 | 310 more' in report and token in report
@@ -249,6 +254,44 @@ def test_tonight_keeps_the_december_run_and_isolated_check_separate(december, mo
     text = capsys.readouterr().out
     assert 'pruned searches across 70 folds' in text
     assert '505 pruned folds' not in text
+
+
+def test_first_experiments_remain_visible_when_a_search_preview_fails(december, monkeypatch, capsys):
+    from slurm_scripts import papers_tonight as tonight
+
+    run = december
+    path = run.root / ledger.SETTINGS_NAME
+    cfg = run.settings()
+    cfg['experiments_search'] = 'pruned'
+    cfg['open_search_tasks'] = sorted(plan.PAPER2_DATASETS)
+    path.write_text(json.dumps(cfg))
+    write_views(cfg, 'herg_ki')
+    with run.locked():
+        reps = run.stage_of(run.row('herg_ki'), 'reps')
+        reps['units']['reps']['status'] = 'ok'
+        run.close_stage_if_done('herg_ki', reps)
+    before = [p.read_bytes() for p in (run.path, path)]
+    monkeypatch.setattr(tonight.queue, 'my_jobs', lambda strict: [])
+    monkeypatch.setattr(tonight, '_worker_code', lambda repo: True)
+    with pytest.raises(ValueError, match='incomplete previews'):
+        tonight.report(run.root, check=run.root, worker_repo=run.root.parent)
+    report = capsys.readouterr().out
+    assert 'Isolated check | Expected a separate search check' in report
+    assert 'c01 1 | c04 1 | s01 1' in report
+    assert 'First experiments with current searches' in report and 'With both searches' in report
+    assert '--apply' not in report and 'PRODUCTION_PREVIEW=' not in report
+    assert before == [p.read_bytes() for p in (run.path, path)]
+
+    def unavailable(*args, **kwargs):
+        raise ValueError('previous fast work')
+    monkeypatch.setattr(tonight, '_augment', unavailable)
+    with pytest.raises(ValueError, match='incomplete previews'):
+        tonight.report(run.root, worker_repo=run.root.parent)
+    report = capsys.readouterr().out
+    assert 'Production search preview | previous fast work' in report
+    assert 'c01 1 | c04 1 | s01 1' in report
+    assert '--apply' not in report and 'PRODUCTION_PREVIEW=' not in report
+    assert before == [p.read_bytes() for p in (run.path, path)]
 
 
 def test_fold_totals_need_every_requested_condition(december):

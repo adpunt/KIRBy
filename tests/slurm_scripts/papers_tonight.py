@@ -125,8 +125,10 @@ def _coverage(current, ready, waiting, title):
     return sum(left)
 
 
-def _first(current, jobs, retries, waiting, prefix=''):
+def _first(current, jobs, retries, waiting, prefix, *, combined=False):
+    """Preview each paper independently. Recount priorities for each proposed plan."""
     cfg = current.settings(False)
+    issues = []
     for paper, keys in early_experiments.AVAILABLE.items():
         if cfg['open'].get(paper):
             continue
@@ -134,22 +136,35 @@ def _first(current, jobs, retries, waiting, prefix=''):
             key in step['units'] for row in current.state['rows'].values()
             for step in row['stages'] if step['name'] == paper)]
         if present:
-            cfg = paper_start.proposal(current, paper, only=present)
+            try:
+                cfg = paper_start.proposal(current, paper, only=present)
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                issues.append(f'Paper {paper[-1]} | cannot preview the first experiments | {exc}')
+                continue
             current = _preview(current, cfg, retries)
     eligible = list(queue.papers_candidates(current, cfg, jobs))
-    counts = Counter(key for _, step, key in eligible
-                     if key in early_experiments.AVAILABLE.get(step['name'], ()))
-    print('First experiments after ARC checks | ' +
-          ' | '.join(f'{key} {counts[key]}' for keys in early_experiments.AVAILABLE.values()
-                     for key in keys))
-    from experiments.papers import moleculeace_check
-    if moleculeace_check.NAME in current.state['rows'] and not counts[moleculeace_check.UNIT]:
-        directory = current.root / 'comparisons' / 'moleculeace_benchmark'
-        try:
-            moleculeace_check.private_files(directory)
-        except (ValueError, OSError) as exc:
-            print(f'MoleculeACE | {exc}')
-    _coverage(current, eligible, waiting, prefix + 'Including those experiments')
+    if not combined:
+        counts = Counter(key for _, step, key in eligible
+                         if key in early_experiments.AVAILABLE.get(step['name'], ()))
+        print('First experiments after ARC checks | ' +
+              ' | '.join(f'{key} {counts[key]}' for keys in early_experiments.AVAILABLE.values()
+                         for key in keys))
+        from experiments.papers import moleculeace_check
+        if moleculeace_check.NAME in current.state['rows'] and not counts[moleculeace_check.UNIT]:
+            directory = current.root / 'comparisons' / 'moleculeace_benchmark'
+            try:
+                moleculeace_check.private_files(directory)
+            except (ValueError, OSError) as exc:
+                print(f'MoleculeACE | {exc}')
+    if issues:
+        for issue in issues:
+            print(issue)
+        print('Coverage for the combined plan is unavailable.' if combined
+              else 'Coverage after opening the first experiments is incomplete.')
+    else:
+        title = 'Including those experiments' if combined else 'First experiments with current searches'
+        _coverage(current, eligible, waiting, prefix + title)
+    return issues
 
 
 def _augment(current, label, fast_uncapped=False):
@@ -162,8 +177,6 @@ def _augment(current, label, fast_uncapped=False):
     if main_augmentation.fast_uncapped(proposed):
         print(f'{label} | Fast uses uncapped where available and original elsewhere. '
               'One search per outer fold.')
-    if changes and label == 'Production':
-        print(f'PRODUCTION_PREVIEW={token}')
     return proposed, additions, token if changes else None
 
 
@@ -303,21 +316,37 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=Fa
         if job['partition'] == 'interactive':
             print(f"Interactive | {job['cluster']} {job['id']} {job['state']} | {job.get('left')} left"
                   f" | {job['mem_mb']} MiB")
+    # C01, C04, S01 and MoleculeACE can start before any augmented hybrid wins.
+    # Additional searches may change the priority of other work. Count each
+    # alternative with the same live jobs instead of adding the totals.
+    problems = _first(live, jobs, retries, waiting, prefix)
+    independent_ok = not problems
+    checked_examples = None
     if check is not None:
-        isolated = ledger.PapersLedger(check)
-        isolated.load()
-        if isolated.settings().get('worker_smoke') is not True:
-            raise ValueError('Expected a separate search check for --check')
-        _augment(isolated, 'Isolated check', fast_uncapped)
-        from experiments.papers.check_augmentation import progress
-        progress(isolated.root)
-    settings, additions, token = _augment(current, 'Production', fast_uncapped)
-    future = _preview(current, settings, retries, additions)
-    if additions:
-        print('After adding augmentation | ' + main_augmentation.progress(future.state, settings))
-        after = list(queue.papers_candidates(future, settings, jobs))
-        _coverage(future, after, waiting, prefix + 'With both searches')
-    _first(future, jobs, retries, waiting, prefix)
+        try:
+            isolated = ledger.PapersLedger(check)
+            isolated.load()
+            if isolated.settings().get('worker_smoke') is not True:
+                raise ValueError('Expected a separate search check for --check')
+            _augment(isolated, 'Isolated check', fast_uncapped)
+            from experiments.papers.check_augmentation import progress
+            checked_examples = progress(isolated.root)
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            problems.append(f'Isolated check | {exc}')
+            print(problems[-1])
+    token = None
+    try:
+        settings, additions, token = _augment(current, 'Production', fast_uncapped)
+        if additions:
+            future = _preview(current, settings, retries, additions)
+            print('After adding augmentation | ' + main_augmentation.progress(future.state, settings))
+            after = list(queue.papers_candidates(future, settings, jobs))
+            _coverage(future, after, waiting, prefix + 'With both searches')
+            if independent_ok:
+                problems.extend(_first(future, jobs, retries, waiting, prefix, combined=True))
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        problems.append(f'Production search preview | {exc}')
+        print(problems[-1])
     if current.settings() != cfg:
         raise ValueError('Settings changed. Repeat the report.')
     if current.load() != live.state:
@@ -325,6 +354,14 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=Fa
     print('Preview only. No settings, results or jobs changed.')
     if invalid:
         raise ValueError('Check the invalid search results above before changing the plan.')
+    if problems:
+        raise ValueError('Check the incomplete previews above before changing the plan.')
+    if token and checked_examples is False:
+        print('The four hERG Ki examples still need verification. '
+              'The first experiments can proceed after their own checks.')
+        return
+    if token:
+        print(f'PRODUCTION_PREVIEW={token}')
     if token and worker_repo is not None and not prefix:
         print('After reviewing the ARC checks and this preview, add the searches with')
         print(_apply_line(worker_repo, current.root, settings, token))
