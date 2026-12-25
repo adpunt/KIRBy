@@ -51,7 +51,7 @@ def test_status_separates_general_jobs_and_future_work(tmp_path, monkeypatch, ca
                  waiting(tmp_path, 106, partition='short', name=resources.view_job_name(tmp_path, '1'),
                          cluster='htc', state='R', reason='None')])
     monkeypatch.setattr(queue, 'papers_available', lambda root, view_snapshot: snapshot)
-    monkeypatch.setattr(queue, 'papers_candidates', lambda current, settings, jobs: available)
+    monkeypatch.setattr(queue, 'papers_candidates', lambda current, settings, jobs, build_holds: available)
     monkeypatch.setattr(queue, 'my_jobs', lambda strict: jobs)
     monkeypatch.setattr(queue, 'paper_settings', lambda root: {'open': {'search_pruned': False}})
     monkeypatch.setattr(queue, 'run', lambda *a, **k: pytest.fail('Unexpected Slurm request'))
@@ -59,6 +59,7 @@ def test_status_separates_general_jobs_and_future_work(tmp_path, monkeypatch, ca
     output = capsys.readouterr().out
     assert 'prediction tasks 0/39 | outer folds 0/195 | searches 0/195' in output
     assert 'reps | 0 | 0 | 0 | 0 | 39 | 34' in output
+    assert 'Rebuild |' not in output
     assert 'search_pruned | 0 | 0 | 0 | 0 | 195 | 0' in output
     assert 'general | arc | medium | PD | Priority | 100' in output
     assert 'views | htc | short | R | None | 1' in output

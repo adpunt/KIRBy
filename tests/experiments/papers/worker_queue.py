@@ -94,6 +94,27 @@ def ready_breakdown(candidates):
             f"retries after failure {totals['failed']}")
 
 
+def pending_rebuilds(current, candidates, holds):
+    """Explain all returned builds, even when only one job can write shared files."""
+    ready = {id(step['units'][key]) for _, step, key in candidates if step['name'] == 'reps'}
+    groups = defaultdict(list)
+    for task, row in current.state['rows'].items():
+        for step in row['stages']:
+            if step['name'] != 'reps':
+                continue
+            work = step['units'].get('reps', {})
+            attempts = work.get('attempts')
+            if work.get('status') != 'pending' or not attempts:
+                continue
+            reason = 'ready for ARC' if id(work) in ready else holds.get(task, 'check build requirements')
+            groups[reason, attempts].append(task)
+    for (reason, attempts), tasks in groups.items():
+        count = '1 previous attempt' if attempts == 1 else f'{attempts} previous attempts'
+        if len(tasks) > 1:
+            count += ' each'
+        print(f'Rebuild | {", ".join(sorted(tasks))} | {count} | {reason}')
+
+
 def report(current, jobs, candidates):
     """Count distinct units and jobs for this run, without assigning work."""
     from experiments.papers.resources import view_job_name

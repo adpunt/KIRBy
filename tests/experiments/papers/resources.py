@@ -76,26 +76,43 @@ def _building(current, task, *, worker=False, retry=False):
     return bool(claim and (not worker or job_alive(claim['job'], claim.get('heartbeat'))))
 
 
-def view_candidates(current, settings, ready_tasks, queued, *, live_jobs=()):
+def view_candidates(current, settings, ready_tasks, queued, *, live_jobs=(), holds=None):
     """Reserve one builder per incomplete folder, keeping each task's own check."""
+    if holds is None:
+        holds = {}
     ready = set(ready_tasks)
     # A worker checking dependencies has a claim but no running unit yet.
     for task in ready_tasks:
         claim = current.row(task).get('claim')
         if claim and tuple(claim['job'].split(':', 2)[:2]) in live_jobs:
             ready.discard(task)
+            holds[task] = f"already claimed by {claim['job']}"
     allowed = set()
     for folder, tasks in _view_groups(current).items():
         if ready.isdisjoint(tasks):
             continue
         reserved = {task for task in tasks if view_job_name(current.root, task) in queued}
+        for task in ready & reserved:
+            holds[task] = 'already has a job for this build'
         candidates = ready.intersection(tasks) - reserved
         if not candidates:
             continue
         if len(tasks) == 1 or _checks_only(settings, folder, tasks):
             allowed.update(candidates)
-        elif not reserved and not any(_building(current, t, retry=t in ready) for t in tasks):
-            allowed.add(_first_task(current, candidates))
+            continue
+        if reserved:
+            reason = 'job reserved for ' + ', '.join(sorted(reserved))
+        else:
+            building = next((t for t in tasks if _building(current, t, retry=t in ready)), None)
+            if building:
+                reason = f'check the existing claim for {building}'
+            else:
+                first = _first_task(current, candidates)
+                allowed.add(first)
+                candidates.remove(first)
+                reason = f'{first} is ready to build them'
+        for task in candidates:
+            holds[task] = f'waiting for shared {folder} views, {reason}'
     return allowed
 
 
@@ -211,6 +228,8 @@ def order_check_hold(settings, task):
                     return None
             except OSError as exc:
                 return f'Cannot verify the order record for {task}. {exc}'
+            return (f'Cannot verify the rebuild request for {task} at {marker}. '
+                    'Compare the job code with the code that prepared the rebuild. Keep the saved request.')
         return f'Sample order check unfinished or failed for {task}. Repeat the check with --record.'
 
     # Apply the same restriction before reserving a job and before claiming work.

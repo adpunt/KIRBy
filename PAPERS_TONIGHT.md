@@ -6,7 +6,9 @@
 
 **[One check to run on ARC](PAPERS_ARC_NEXT.md)** covers the failed antibody searches, the first independent experiments and the four hERG Ki examples. If you have already run this at `7359cb53`, send the output before repeating anything.
 
-**25 December, 02:04 UK time · No additional ARC jobs needed for the current work.** The 150 waiting jobs cover all 123 ready calculations, including retries. Adelaide ran the [login report](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight) on a separate checkout. Keep the waiting jobs. Use an allocated ARC CPU for the independent checks and the three failed antibody searches. Check the queue again when more work opens.
+**25 December, 14:40 UK time · Keep the existing rebuild requests.** The ARC progress chat confirmed all three QM9 properties and hERG blocking were pending with two earlier attempts each. The production code at `b0ea8b23` accepted all four order records. No new attempt appeared. [Why four requests can mean two builds](#qm9-and-herg-blocking).
+
+**Queue coverage needs a fresh reading.** At 02:04 UK time, 150 waiting ARC jobs covered 123 ready calculations, including retries. The 14:40 check covered only the four rebuild requests. Check the [login report](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight) before deciding whether to submit more jobs.
 
 **25 December · ARC verified all 17 completed original searches across 195 planned folds.** Ginkgo titer and colloidal stability each have five [verified folds](#arc-progress). AC-SINS, Ginkgo HIC and anti-coronavirus binding (`abcov_kd`) each failed on all five folds. All 15 failures have exhausted both attempts. All 15 [logged configurations](#arc-progress) used a budget of ten features. The cause still needs checking on the saved inputs. The first independent experiments can proceed after their own checks.
 
@@ -270,6 +272,14 @@ For analysis read `costs_per_fold[model][i]` in C11. Compare `hybrid` and `ensem
 With full winners enabled, each model gets its own budget on each of the task’s five folds. A better full score at that budget changes the hybrid used for prediction. The other seven budgets keep their pruned scores. The kNN and similarity searches keep their own winners. A calculation that uses the full winners waits for the corresponding full comparisons. C01, C04, S01 and the independent MoleculeACE check can run before those comparisons. Experiments that change the training samples, labels or views run their own searches using the shorter lists from pruning where required. Fast measures the cost and accuracy of a shorter search. It does not select the main winner. For hERG IC50, a result based on individual measurements needs its own search when the main search used molecule means.
 
 [Check augmentation and the first four experiments on ARC](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc). The combined command checks AC-SINS, Ginkgo HIC, AbCoV KD, S01, C04, C01 and MoleculeACE before trying capped and uncapped augmentation for the hERG Ki DNN and SVM. Each can proceed independently of augmentation. It leaves the December run alone. The local check used synthetic data. The first ARC augmentation attempt exceeded its time limit. See the saved work below.
+
+### QM9 and hERG blocking
+
+The three QM9 properties share the same 14 files. One job can build the files. Each property still gets a separate check and separate searches. Another job can build the hERG blocking views independently.
+
+On 25 December, a local copy of the earlier plan gave three simulated CPU jobs only the four pending requests. The ledger from `6882e345` offered no builds. The ledger from `b0ea8b23` started `qm9_alpha` and `herg` and left the third job free. Only the two started builds advanced to a third attempt. The simulation stopped before computing any features. Other ready work and live priorities can change which task starts first on ARC.
+
+The [queue reports](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight) now name pending rebuilds, previous attempts and which tasks share the files. Check the launch version of active jobs separately from the code waiting jobs will read.
 
 ### ARC progress
 

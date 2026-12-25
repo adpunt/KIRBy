@@ -463,14 +463,19 @@ def papers_available(root, *, view_snapshot=False, large=False):
     return ready, running - retries
 
 
-def papers_candidates(current, settings, jobs=None):
+def papers_candidates(current, settings, jobs=None, build_holds=None):
     """List work once per available unit, including shared view builds."""
     from experiments.papers import plan
 
     eligible = []
     for row in current.state['rows'].values():
         for step in row['stages']:
-            if step['name'] == plan.LEGACY_FULL_STEP or current.step_hold(row, step):
+            if step['name'] == plan.LEGACY_FULL_STEP:
+                continue
+            hold = current.step_hold(row, step)
+            if hold:
+                if build_holds is not None and step['name'] == 'reps':
+                    build_holds[row['dataset']] = hold
                 continue
             for key in current.runnable_units(row, step, mem_gb=None):
                 eligible.append((row, step, key))
@@ -482,7 +487,10 @@ def papers_candidates(current, settings, jobs=None):
         queued = {job['name'] for job in jobs}
         live = {(job['cluster'], job['id'].split('_', 1)[0]) for job in jobs if 'id' in job}
         checked = [task for task in builds if view_files_ready(settings, task)]
-        builds = view_candidates(current, settings, checked, queued, live_jobs=live)
+        if build_holds is not None:
+            for task in set(builds) - set(checked):
+                build_holds[task] = 'check the view files listed above'
+        builds = view_candidates(current, settings, checked, queued, live_jobs=live, holds=build_holds)
     for row, step, key in eligible:
         if step['name'] == 'reps' and row['dataset'] not in builds:
             continue
@@ -513,10 +521,12 @@ def cmd_status(a):
         checked = list(job_status._checked_claims(current.state))
         if checked:
             current.confirm_timeouts(checked)
-        candidates = list(papers_candidates(current, settings, jobs))
+        build_holds = {}
+        candidates = list(papers_candidates(current, settings, jobs, build_holds))
         if current.settings() != settings:
             raise ValueError('Settings changed during the check. Repeat the status command.')
         worker_queue.report(current, jobs, candidates)
+        worker_queue.pending_rebuilds(current, candidates, build_holds)
         active = worker_queue.claims_report(checked, candidates)
         job_status.retry_history(current.state, checked, details=a.details)
         from experiments.papers import job_progress

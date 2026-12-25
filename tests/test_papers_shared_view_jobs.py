@@ -32,6 +32,101 @@ def current(tmp_path, monkeypatch):
     return run
 
 
+@pytest.fixture
+def returned(current):
+    settings = current.settings()
+    with current.locked():
+        current.state['rows'].update(plan.build_rows(['herg']))
+        for task in (*TASKS, 'herg'):
+            work = current.stage_of(current.row(task), 'reps')['units']['reps']
+            work.update(attempts=2, previous_failures=[{'status': 'failed', 'attempts': 2}])
+            resources.order_check_path(settings, task).write_bytes(resources.retry_build_record(task))
+    return current
+
+
+def test_pending_rebuilds_share_files_and_keep_previous_attempts(returned, capsys):
+    from slurm_scripts import papers_tonight
+
+    root = returned.root
+    settings = returned.settings()
+    files = [root / 'ledger.json', root / 'RUN_SETTINGS.json',
+             *(resources.order_check_path(settings, task) for task in (*TASKS, 'herg'))]
+    before = [path.read_bytes() for path in files]
+    queue_ledgers.main(['status', '--run', str(root)])
+    output = capsys.readouterr().out
+    assert 'reps | 0 | 0 | 0 | 0 | 4 | 2' in output
+    assert 'Rebuild | herg, qm9_mu | 2 previous attempts each | ready for ARC' in output
+    assert ('Rebuild | qm9, qm9_alpha | 2 previous attempts each | '
+            'waiting for shared qm9 views, qm9_mu is ready to build them') in output
+    assert 'returned to pending 2' in output
+
+    papers_tonight.report(root, summary=True)
+    brief = capsys.readouterr().out
+
+    def lines(report):
+        return [line for line in report.splitlines() if line.startswith('Rebuild |')]
+
+    assert lines(brief) == lines(output)
+    assert [path.read_bytes() for path in files] == before
+
+    resources.order_check_path(settings, 'herg').write_bytes(b'changed')
+    papers_tonight.report(root, summary=True)
+    output = capsys.readouterr().out
+    assert 'Rebuild | herg | 2 previous attempts | Cannot verify the rebuild request for herg' in output
+    assert '.herg.checking-order' in output and '--record' not in output
+    assert 'Rebuild | qm9_mu | 2 previous attempts | ready for ARC' in output
+    assert 'returned to pending 1' in output
+
+
+def test_general_workers_start_both_pending_rebuilds_without_racing(returned, monkeypatch):
+    jobs = set()
+    monkeypatch.setattr(base, 'job_alive', lambda job, *args: job in jobs)
+    current = returned
+    current.worker_device = 'cpu'
+    for i, expected in enumerate(('qm9_mu', 'herg', None)):
+        job = f'arc:{i+1}:node:40'
+        monkeypatch.setattr(base, 'this_job', lambda: job)
+        with current.locked():
+            current.set_remaining_wall(12 * 3600)
+            assert current.claim(job, 'node', mem_gb=64) == expected
+            if expected:
+                jobs.add(job)
+                assert current.work_stage(current.row(expected), 64)[1] == ['reps']
+                assert current.start_unit(expected, 'reps', 'reps', job, 'node')
+
+    current.load()
+    for task in (*TASKS, 'herg'):
+        work = current.stage_of(current.row(task), 'reps')['units']['reps']
+        assert work['previous_failures'] == [{'status': 'failed', 'attempts': 2}]
+        started = task in ('qm9_mu', 'herg')
+        assert work['attempts'] == 2 + int(started)
+        assert work['status'] == ('running' if started else 'pending')
+
+
+def test_rebuild_report_distinguishes_claims_and_reservations(current, capsys, monkeypatch):
+    from slurm_scripts import papers_tonight
+
+    with current.locked():
+        for task in TASKS:
+            current.stage_of(current.row(task), 'reps')['units']['reps']['attempts'] = 1
+        current.row('qm9_mu')['claim'] = {'job': 'arc:11:c1:42'}
+    jobs = [dict(cluster='arc', id='11', name='job', state='R')]
+    monkeypatch.setattr(queue_ledgers, 'my_jobs', lambda strict: jobs)
+    papers_tonight.report(current.root, summary=True)
+    output = capsys.readouterr().out
+    assert 'Rebuild | qm9_mu | 1 previous attempt | already claimed by arc:11:c1:42' in output
+    assert 'waiting for shared qm9 views, check the existing claim for qm9_mu' in output
+    assert 'returned to pending 0' in output
+    with current.locked():
+        current.row('qm9_mu')['claim'] = None
+    jobs[:] = [dict(cluster='htc', id='12', name=resources.view_job_name(current.root, 'qm9'), state='PD')]
+    papers_tonight.report(current.root, summary=True)
+    output = capsys.readouterr().out
+    assert 'Rebuild | qm9 | 1 previous attempt | already has a job for this build' in output
+    assert 'waiting for shared qm9 views, job reserved for qm9' in output
+    assert 'returned to pending 0' in output
+
+
 def test_open_input_choices_do_not_consume_attempts(current, monkeypatch):
     monkeypatch.setattr(views, 'HERG_EXPLICIT_HYDROGENS', None)
     for task in TASKS:
@@ -41,6 +136,8 @@ def test_open_input_choices_do_not_consume_attempts(current, monkeypatch):
         step = current.stage_of(row, 'reps')
         assert not current.runnable_units(row, step, 64)
         assert step['units']['reps']['attempts'] == 0
+        reason = resources.order_check_hold(current.settings(), task)
+        assert 'Cannot verify the rebuild request' in reason and '--record' not in reason
         marker.write_bytes(resources.qm9_build_record(task))
         assert resources.order_check_hold(current.settings(), task) is None
     assert 'hydrogen' in resources.order_check_hold(current.settings(), 'herg')

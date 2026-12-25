@@ -369,7 +369,8 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=Fa
     retries = set(job_status.timeout_retries(current.state, checked=checked))
     live = _preview(current, cfg, retries)
     waiting = worker_queue.pending(root, jobs), worker_queue.pending(root, jobs, large=True)
-    ready = list(queue.papers_candidates(live, cfg, jobs))
+    build_holds = {}
+    ready = list(queue.papers_candidates(live, cfg, jobs, build_holds))
     print(f'Papers run {current.root}')
     prefix = ''
     if worker_repo is not None and not _worker_code(worker_repo):
@@ -382,6 +383,7 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=Fa
     if summary:
         _coverage(live, ready, waiting, prefix + 'Now')
     _counts(live, checked, ready, summary=summary)
+    worker_queue.pending_rebuilds(live, ready, build_holds)
     job_status.retry_history(live.state, checked, details=details)
     from experiments.papers import paper_results, search_report
     invalid = scores and search_report.completed_pruned(live, show_scores=not summary)

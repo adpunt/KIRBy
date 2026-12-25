@@ -7,6 +7,16 @@ Status words: not started / in progress / done. Done means the code was run and 
 brief, not only written.
 
 
+## 25 December 2026 · Pending QM9 and hERG rebuilds
+
+A2 in progress. At 14:40 UK time the ARC progress chat confirmed four pending requests with two previous attempts each. Version `b0ea8b23` accepted all four records. The last full queue count was from 02:04.
+
+A local check used the earlier ledger and three simulated CPU jobs. The four requests were the only work. Version `6882e345` held all four. Version `b0ea8b23` started `qm9_alpha` and `herg` on attempt three, kept the earlier failures and left the third job free. No features were built. The three QM9 tasks share the files. Live priorities can put a different property first.
+
+`queue_ledgers.py status` and `papers_tonight.py` now name the pending rebuilds and explain shared files, reserved jobs and claims. Both use the same choices from `resources.py`. An invalid QM9 or hERG request no longer suggests a command that cannot check the task.
+
+The combined check stopped at 105 seconds. Separate groups passed 146 checks on requests, progress and ledger calculations, 50 on view jobs and 45 on queue commands. The test with a different QM9 priority allowed only one QM9 build and hERG. The next ARC report needs to confirm the jobs that actually started, their launch versions and current coverage. Preserve the four requests.
+
 ## 25 December 2026 · What counts as a corrected antibody fit
 
 A2 in progress. The diagnostic accepted an unrelated input error followed by a finite Spearman correlation as evidence that the previous problem was corrected. `check_ginkgo.py` now distinguishes an undefined score from a failure to allocate features. `retry_failed_searches.py` also checks the earlier configuration, fold and paired score in reports from `7359cb53`. One test that named the wrong fold tried to open the wrong file first. Moving the fold check before the read resolved it. All 77 selected tests passed.
