@@ -534,6 +534,9 @@ def freshness_check(data, rep_names, n_rows=200, tol=1e-4):
 # more hybrid build per fold and no extra search.
 COUNT_KNN_DISTANCE_HYBRID = False
 
+# Earlier counts could divide the budget differently from the fold's search.
+HYBRID_METHOD = 'fold_blueprint_scores_and_selected_features_v1'
+
 # Representations that are never added features of a hybrid here.
 # 2026-10-06: empty. On ginkgo_colloidal and ginkgo_hic paratope and
 # structural are the added features of the distance search (Adelaide 2026-10-05,
@@ -546,6 +549,9 @@ HYBRID_EXCLUDED_ADDED_FEATURES = ()
 
 def hybrid_pool(dataset_name):
     """The representations every hybrid of this dataset is searched over.
+
+    In Papers the main search determines which augmentation conditions are
+    available. Single-view counts can still include unused donors.
 
     (general names, donor names). The general list is DATASET_REPS[ds]
     ['general'], the representation-pruning result. The donor list
@@ -572,6 +578,7 @@ def hybrid_pool(dataset_name):
         from experiments.papers import main_augmentation, selected_features
         if len(selected_features.conditions(dataset_name)) > 1:
             return general, list(main_augmentation.donors(dataset_name))
+        return general, []
     donors = [r for r in (entry.get('augmentation') or [])
               if r not in general and r not in HYBRID_EXCLUDED_ADDED_FEATURES]
     keeps_aug = False
@@ -580,6 +587,55 @@ def hybrid_pool(dataset_name):
                 c != 'none' for c in decided_aug_conditions(dataset_name, tier)):
             keeps_aug = True
     return general, (donors if keeps_aug else [])
+
+
+def _training_features(entry, info, train, held_out, X_train, X_held_out, donors):
+    """Check the selected features before counting samples, including any donor features."""
+    from experiments._shared import hybrid_feature_signature
+    from experiments.papers import selected_features
+
+    method = entry.get('aug_condition') or 'none'
+    expected = entry.get('feature_signature')
+    signature = selected_features.contributing(hybrid_feature_signature(info))
+    if not info and expected is None and method == 'none':
+        # A whole view returned directly identifies every feature on both splits.
+        signature = tuple((name, tuple(range(X_train.shape[1]))) for name in train
+                          if X_train is train[name] and X_held_out is held_out[name])
+    if (entry.get('signature_error') or not signature
+            or (expected is not None and signature != selected_features.contributing(expected))):
+        raise ValueError('The census did not reproduce the selected training features')
+    counts = {name: len(indices) for name, indices in signature}
+    width = sum(counts.values())
+    first = next(iter(train))
+    if X_train.shape != (len(train[first]), width) or X_held_out.shape != (len(held_out[first]), width):
+        raise ValueError('Different training or held-out feature counts in the census')
+    result = dict(feature_signature=signature, features_by_rep=counts,
+                  allocation_scores=getattr(entry['blueprint'], 'rep_scores', None))
+    selected_features.add_widths(result, method, donors)
+    return result
+
+
+def _search_revisions(dataset_name, fold):
+    """The pruned search, allocation scores and similarity baselines live in separate files."""
+    from experiments._shared import _papers_clean_read
+    if not _papers_clean_read():
+        return {}
+    from hashlib import sha256
+    from experiments.papers import audit, ledger, pruned_winners, selected_features
+
+    settings = ledger.read_settings(os.environ['KIRBY_PAPERS_RUN'])
+    revisions = {}
+    for method in selected_features.conditions(dataset_name):
+        db = pruned_winners._database(settings, dataset_name, fold, method)
+        root = db.parent.parent
+        # Match clean_read's per-fold namespace. Check file revisions without
+        # loading scores or rebuilding any hybrids when resuming a fold.
+        allocation = (root / 'fold_scores' / db.stem).glob('alloc__*.pkl')
+        baselines = (root / 'baselines').glob(f'{db.stem}__*.pkl')
+        files = [(db.name, audit._search_stamp(db)[1:])]
+        files.extend((p.name, audit._stamp(p)[1:]) for p in sorted([*allocation, *baselines]))
+        revisions[method] = sha256(json.dumps(files).encode()).hexdigest()
+    return revisions
 
 
 def hybrid_rows(dataset_name, base, augs, labels, groups, *, task_type,
@@ -661,7 +717,7 @@ def hybrid_rows(dataset_name, base, augs, labels, groups, *, task_type,
     if papers:
         from experiments.papers import paper2_views
         from experiments.papers.comparison_inputs import view_id
-        from experiments.papers.census_results import validate_fold
+        from experiments.papers.census_results import selection_digest, validate_fold
         from experiments.papers.search_inputs import digest
         if n_outer != n_outer_folds:
             raise ValueError(f'{dataset_name} census needs {n_outer_folds} outer folds')
@@ -670,8 +726,9 @@ def hybrid_rows(dataset_name, base, augs, labels, groups, *, task_type,
         # Earlier fold records identified only the names of the views. A
         # rebuilt view, changed label or different split changes the counts.
         if checkpoint_key is not None:
-            from experiments.papers.selected_features import identity
-            checkpoint_key = dict(checkpoint_key, **identity(), metric=metric_name, task_type=task_type,
+            from experiments.papers.additional_search import metadata
+            checkpoint_key = dict(checkpoint_key, **metadata(dataset_name),
+                                  metric=metric_name, task_type=task_type,
                                   seed=seed, labels=digest(y), groups=digest(g) if g is not None else None,
                                   input_keys=digest(keys),
                                   first_blocks=digest(stereo_keys) if stereo_keys is not None else None,
@@ -682,16 +739,21 @@ def hybrid_rows(dataset_name, base, augs, labels, groups, *, task_type,
               'over folds', flush=True)
 
     rows, records, failures = [], [], []
+    if papers:
+        donor_widths = {k: int(v.shape[1]) for k, v in (augs or {}).items()}
     for fold_i, (tr, va) in enumerate(outer_folds):
         current = paper2_views.fit(base, tr) if papers else base
         details = paper2_views.details(current) if papers else {}
+        if papers:
+            widths = {k: int(v.shape[1]) for k, v in current.items()}
         matched = comparison(current, va) if comparison is not None else None
         fkey = None
         if checkpoint is not None and checkpoint_key is not None:
-            fkey = dict(checkpoint_key, unit='hybrid_fold', fold=int(fold_i),
+            fkey = dict(checkpoint_key, unit='hybrid_fold', hybrid_method=HYBRID_METHOD, fold=int(fold_i),
                         n_outer_folds=int(n_outer))
             if papers:
-                fkey.update(train=digest(tr), held_out=digest(va), **details)
+                fkey.update(train=digest(tr), held_out=digest(va),
+                            search_revisions=_search_revisions(dataset_name, fold_i), **details)
             if checkpoint.done(**fkey):
                 try:
                     f_rows, f_rec = checkpoint.get(**fkey)
@@ -700,7 +762,7 @@ def hybrid_rows(dataset_name, base, augs, labels, groups, *, task_type,
                         if matched is not None:
                             f_rec = dict(f_rec, matched_views=matched)
                         validate_fold(f_rows, f_rec, dataset_name, fold_i, n_outer,
-                                      len(tr), len(va), base)
+                                      len(tr), len(va), widths, donor_widths)
                 except (TypeError, ValueError, KeyError, IndexError, OverflowError) as exc:
                     if not papers:
                         raise
@@ -722,7 +784,9 @@ def hybrid_rows(dataset_name, base, augs, labels, groups, *, task_type,
             f_rec['matched_views'] = matched
         if papers and not f_fail:
             f_rows, f_rec = convert_numpy(f_rows), convert_numpy(f_rec)
-            validate_fold(f_rows, f_rec, dataset_name, fold_i, n_outer, len(tr), len(va), base)
+            f_rec['training_selection_sha256'] = selection_digest(f_rows)
+            validate_fold(f_rows, f_rec, dataset_name, fold_i, n_outer, len(tr), len(va),
+                          widths, donor_widths)
         rows.extend(f_rows)
         records.append(f_rec)
         failures.extend(f_fail)
@@ -750,7 +814,7 @@ def _hybrid_rows_one_fold(dataset_name, base, augs, y, g, tr, va, *, fold_i,
     n = int(y.size)
     metric_fn, lower_is_better = BUILTIN_METRICS[metric_name]
     rows, failures = [], []
-    record = {'dataset': dataset_name, 'fold': int(fold_i),
+    record = {'dataset': dataset_name, 'fold': int(fold_i), 'hybrid_method': HYBRID_METHOD,
               'n_outer_folds': int(n_outer), 'n_train': int(tr.size),
               'n_held_out': int(va.size),
               'selection_scope': 'fold_train_rows',
@@ -796,7 +860,7 @@ def _hybrid_rows_one_fold(dataset_name, base, augs, y, g, tr, va, *, fold_i,
     # --- general search: the 2 best per decided model -----------------------
     models = [m for m in decided_models(dataset_name, 'general') if m != 'knn']
     try:
-        sel = fold_standard_selection(base, y, g, **common)
+        sel = fold_standard_selection(base, y, g, models=models, **common)
     except StaleResultDB:
         raise
     except Exception as exc:
@@ -929,11 +993,14 @@ def _hybrid_rows_one_fold(dataset_name, base, augs, y, g, tr, va, *, fold_i,
             _missing('similarity', None, f'similarity search raised '
                      f'{type(exc).__name__}: {exc}', 'similarity1')
 
-    # --- build each on the training rows, count ties over every molecule ----
+    # Use the same ordered training and held-out samples as C02.
+    train = {k: np.asarray(v)[tr] for k, v in base.items()}
+    held_out = {k: np.asarray(v)[va] for k, v in base.items()}
     for search, slot, model_name, h in to_build:
         bp = h['blueprint']
         aug_cond = h.get('aug_condition') or 'none'
-        use_aug = aug_cond != 'none' and augs is not None
+        donors = augs if aug_cond != 'none' else None
+        objective = 'similarity' if search == 'similarity' else 'predictive'
         model = None
         if model_name is not None:
             model = get_model(model_name, task_type, n_samples=int(tr.size))
@@ -942,26 +1009,32 @@ def _hybrid_rows_one_fold(dataset_name, base, augs, y, g, tr, va, *, fold_i,
                          f'training rows (size guard)', slot, failed=False)
                 continue
         try:
-            X_tr_h, X_va_h, _fi = build_fold_hybrid(
-                {k: v[tr] for k, v in base.items()},
-                {k: v[va] for k, v in base.items()},
-                y[tr], bp,
-                augmentations_train=({k: v[tr] for k, v in augs.items()}
-                                     if use_aug else None),
-                augmentations_val=({k: v[va] for k, v in augs.items()}
-                                   if use_aug else None),
+            if (getattr(bp, 'objective', objective) != objective
+                    or (model_name is not None and h.get('model', model_name) != model_name)
+                    or getattr(bp, 'augmentation_strategy', aug_cond) != aug_cond
+                    or (aug_cond != 'none' and not donors)):
+                raise ValueError('Inconsistent census objective, model or augmentation donors')
+            X_tr_h, X_va_h, fi = build_fold_hybrid(
+                train, held_out, y[tr], bp,
+                augmentations_train=({k: np.asarray(v)[tr] for k, v in donors.items()} if donors else None),
+                augmentations_val=({k: np.asarray(v)[va] for k, v in donors.items()} if donors else None),
                 groups=g[tr] if g is not None else None,
+                # Each blueprint carries its own scores from this outer training split.
+                precomputed_alloc_scores=getattr(bp, 'rep_scores', None),
                 **fold_hybrid_scoring_kwargs(
                     bp, model=model,
                     metric_fn=metric_fn if model is not None else None,
                     lower_is_better=(lower_is_better if model is not None
                                      else None)))
+            evidence = _training_features(h, fi, train, held_out, X_tr_h, X_va_h, donors)
         except StaleResultDB:
             raise
         except Exception as exc:
             _missing(search, model_name, f'build raised '
                      f'{type(exc).__name__}: {exc}', slot)
             continue
+        # Count the features C02 passes into _fit_score, before its scaling
+        # and clipping for prediction.
         # Back into dataset row order, so the count is over every molecule
         # like the per-representation rows. The dtype is the built hybrid's
         # own (float32 since answer 18); ties are compared byte for byte, so
@@ -986,8 +1059,9 @@ def _hybrid_rows_one_fold(dataset_name, base, augs, y, g, tr, va, *, fold_i,
             'slot': slot,
             # 'general', 'general_distance' or 'similarity'.
             'search': search,
-            'objective': getattr(bp, 'objective', None),
+            'objective': objective,
             'aug_condition': aug_cond,
+            **evidence,
             'budget': bp.budget,
             'allocation_method': bp.allocation_method,
             'importance_method': bp.importance_method,
@@ -1288,8 +1362,12 @@ def census_one(dataset_name, rep_names, build_missing=False, verbose=True,
         if papers:
             # The main search keeps loader order. In particular the antibody
             # loader adds mutation views after the ordinary sequence views.
-            base = {k: v for k, v in all_reps.items() if k in pool_general}
-            augs = {k: v for k, v in all_reps.items() if k in pool_donors} or None
+            # Match C02's missing values only for the hybrid inputs.
+            missing_values = {r['representation'] for r in rows if r['n_rows_with_nan']}
+            inputs = {k: np.nan_to_num(v, nan=0.0) if k in missing_values else v
+                      for k, v in all_reps.items()}
+            base = {k: v for k, v in inputs.items() if k in pool_general}
+            augs = {k: v for k, v in inputs.items() if k in pool_donors} or None
         else:
             base = {k: all_reps[k] for k in pool_general if k in all_reps}
             augs = {k: all_reps[k] for k in pool_donors if k in all_reps} or None
@@ -1486,6 +1564,32 @@ def print_pool(pool_rows):
 
 # ===== MAIN ===============================================================
 
+def _preserve_earlier_census(jpath, payload):
+    """Keep the earlier JSON and CSV together before publishing corrected counts."""
+    from pathlib import Path
+    from shutil import copy2
+    from tempfile import mkdtemp
+
+    path = Path(jpath)
+    table = path.with_suffix('.csv')
+    if not path.is_file() and not table.is_file():
+        return
+    try:
+        with path.open() as stream:
+            previous = json.load(stream)
+    except (FileNotFoundError, UnicodeError, json.JSONDecodeError):
+        previous = None
+    if isinstance(previous, dict):
+        previous['measured_utc'] = payload['measured_utc']
+        if previous == payload:
+            return
+    folder = mkdtemp(prefix=path.stem + '.previous-', dir=path.parent)
+    for source in (path, table):
+        if source.is_file():
+            copy2(source, folder)
+    print(f'Kept earlier census in {folder}', flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser(
         description=__doc__,
@@ -1604,6 +1708,8 @@ def main():
                                   'similarity1_decided_pool_v3'),
                       count_knn_distance=COUNT_KNN_DISTANCE_HYBRID,
                       n_outer_folds=int(args.n_outer_folds))
+        if args.with_hybrids:
+            _ckkey['hybrid_method'] = HYBRID_METHOD
         try:
             # Papers counts current views on every attempt. Only complete,
             # matching hybrid folds can be reused across attempts.
@@ -1670,6 +1776,8 @@ def main():
                # per_dataset[...]['hybrid_failures'].
                'hybrid_search_failures': all_failures,
                'hybrid_n_outer_folds': args.n_outer_folds}
+    if args.with_hybrids:
+        payload['hybrid_method'] = HYBRID_METHOD
     if papers:
         payload['what_is_counted'] = (
             'Every row sharing a vector counts once. Zero vectors are counted separately. '
@@ -1699,6 +1807,8 @@ def main():
     if papers and not _failed:
         from experiments.papers.census_results import validate
         validate(payload, task, args.n_outer_folds)
+    if args.with_hybrids:
+        _preserve_earlier_census(jpath, payload)
     target = jpath + '.tmp' if papers else jpath
     with open(target, 'w') as f:
         json.dump(payload, f, indent=1)
@@ -1714,9 +1824,10 @@ def main():
         with open(cpath, 'w', newline='') as f:
             w = csv.DictWriter(f, fieldnames=fields)
             w.writeheader()
-            for row in all_rows:
-                if papers and 'cause_counts' in row:
-                    row = dict(row, cause_counts=json.dumps(row['cause_counts'], sort_keys=True))
+            for row in payload['per_representation']:
+                if papers:
+                    row = {k: json.dumps(v, sort_keys=True) if isinstance(v, (dict, list)) else v
+                           for k, v in row.items()}
                 w.writerow(row)
         print(f'wrote {cpath}')
     exit_if_failed(_failed, 'dataset')

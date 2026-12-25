@@ -1,5 +1,7 @@
 """Check the shared-vector census against the requested views and folds."""
+from hashlib import sha256
 from itertools import combinations
+import json
 import math
 
 
@@ -70,9 +72,40 @@ def _causes(row, domain, tied, where, *, single_view=False):
                  and row['n_stereo_only'] == stereo, f'{where} original group counts')
 
 
-def validate_fold(rows, record, ds, index, count, n_train, n_held_out, general):
+def selection_digest(rows):
+    """Keep each fold's training choices together even when two hybrids have equal widths."""
+    fields = ('dataset', 'fold', 'search', 'objective', 'downstream_model', 'slot',
+              'budget', 'allocation_method', 'importance_method', 'internal_evaluator',
+              'rep_count', 'training_row_score', 'allocation_scores', 'aug_condition',
+              'feature_signature')
+    choices = [[r[k] for k in fields] for r in rows if 'missing_reason' not in r]
+    return sha256(json.dumps(choices, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def _features(row, widths, donors, where):
+    from experiments.papers import selected_features
+
+    scores, method = row['allocation_scores'], row['aug_condition']
+    _require(scores is None or isinstance(scores, dict) and set(scores) <= set(widths)
+             and all(_finite(v) for v in scores.values()), f'{where} training allocation scores')
+    _require(type(row['budget']) is int and row['budget'] > 0
+             and (method == 'none' or donors and row['augmentation_widths'] == donors),
+             f'{where} budget or donor features')
+    available = selected_features.check_counts(
+        row, widths, method, row['budget'], row['n_features'], where=f'census {where}')
+    signature, counts = row['feature_signature'], row['features_by_rep']
+    _require([name for name, _ in signature] == sorted(counts), f'{where} selected views')
+    for name, indices in signature:
+        _require(len(indices) == counts[name] > 0 and list(indices) == sorted(set(indices))
+                 and all(_count(i, available[name] - 1) for i in indices),
+                 f'{where} selected features of {name}')
+    return selected_features.contributing(signature)
+
+
+def validate_fold(rows, record, ds, index, count, n_train, n_held_out, general, donors):
     """Only a declared exclusion or a recorded duplicate can explain a missing slot."""
     from experiments.dataset_policy import DATASET_REGISTRY_DATA, similarity_objective_undefined
+    from experiments.opig_shared_vectors_census import HYBRID_METHOD
     from experiments.papers.plan import _registered_models
     from experiments.papers import comparison_inputs, selected_features
 
@@ -88,7 +121,8 @@ def validate_fold(rows, record, ds, index, count, n_train, n_held_out, general):
                     and row['n_outer_folds'] == count and row['selection_scope'] == 'fold_train_rows')
 
         sim = similarity_objective_undefined(ds)
-        _require(same_fold(record) and record['metric'] == info.metric
+        _require(same_fold(record) and record['hybrid_method'] == HYBRID_METHOD
+                 and record['metric'] == info.metric
                  and record['lower_is_better'] is info.lower_is_better
                  and _count(record['n_train'], n, 1) and record['n_train'] == n_train
                  and _count(record['n_held_out'], n, 1) and record['n_held_out'] == n_held_out
@@ -117,6 +151,7 @@ def validate_fold(rows, record, ds, index, count, n_train, n_held_out, general):
                 expected['general', model, None] = (
                     'asked for 2 hybrids with distinct selected features, '
                     'the fold search gives 1 for this model')
+        seen = set()
         for row in rows:
             key = row['search'], row['downstream_model'], row.get('slot')
             _require(same_fold(row) and row['is_hybrid'] is True and key in expected,
@@ -130,6 +165,8 @@ def validate_fold(rows, record, ds, index, count, n_train, n_held_out, general):
             search, model, slot = key
             held = row['n_held_out_merged']
             _require('missing_reason' not in row and row['metric'] == info.metric
+                     and row['objective'] == ('similarity' if search == 'similarity' else 'predictive')
+                     and row['lower_is_better'] is (False if search == 'similarity' else info.lower_is_better)
                      and row['representation'] == f'hybrid[{model or "similarity"}#{slot}#fold{index}]'
                      and row['training_row_metric'] == (
                          'similarity_objective' if search == 'similarity' else info.metric)
@@ -137,8 +174,13 @@ def validate_fold(rows, record, ds, index, count, n_train, n_held_out, general):
                      and _sharing(row, n, 4) and row['n_held_out'] == n_held_out
                      and _count(held, n_held_out) and held <= row['n_molecules_sharing'] <= held + n_train,
                      f'{where} {key} hybrid counts')
+            signature = _features(row, general, donors, f'{where} {key}')
+            _require((search, model, signature) not in seen, f'{where} {key} repeated features')
+            seen.add((search, model, signature))
             _causes(row, info.domain, row['n_molecules_sharing'], f'{where} {key}')
         _require(not expected, f'{where} missing hybrids {list(expected)}')
+        _require(record['training_selection_sha256'] == selection_digest(rows),
+                 f'{where} changed training selection')
     except (KeyError, TypeError, IndexError, AttributeError, OverflowError) as exc:
         raise ValueError(f'Invalid shared vector census for {where}. {exc}') from exc
 
@@ -239,6 +281,7 @@ def _matching_views(data, meta, ds, names, n):
 def validate(data, ds, count):
     """Check the final JSON without loading matrices, rebuilding hybrids or fitting models."""
     from experiments.dataset_policy import DATASET_REGISTRY_DATA
+    from experiments.opig_shared_vectors_census import HYBRID_METHOD
     from experiments.noise.noise_helpers import DATASET_REPS, REP_LIST_FROM
     from experiments.papers import main_augmentation, selected_features
     from experiments.papers.representation_cache import required_views
@@ -252,6 +295,7 @@ def validate(data, ds, count):
         n = meta['n_molecules']
         folds = meta['hybrid_folds']
         _require(data['prediction_task'] == ds and data['result_status'] == 'ok'
+                 and data['hybrid_method'] == HYBRID_METHOD
                  and 'error' not in data and not data.get('skipped') and _row(meta, ds)
                  and data['hybrid_search_failures'] == meta['hybrid_failures'] == []
                  and type(n) is int and n > 0 and meta['metric'] == info.metric and meta['domain'] == info.domain
@@ -261,6 +305,8 @@ def validate(data, ds, count):
                  and meta['hybrid_n_outer_folds_asked'] == data['hybrid_n_outer_folds'] == len(folds) == count,
                  ds)
         _views(data, meta, ds, names, n)
+        widths = {r['representation']: r['n_features'] for r in data['per_representation']
+                  if not r.get('is_hybrid')}
         hybrids = [[] for _ in range(count)]
         for row in data['per_representation']:
             if row.get('is_hybrid'):
@@ -268,8 +314,10 @@ def validate(data, ds, count):
                 hybrids[row['fold']].append(row)
         for index, record in enumerate(folds):
             _require(record['n_train'] + record['n_held_out'] == n, f'{ds} fold {index} size')
+            current = {**widths, **record.get('training_view_widths', {})}
             validate_fold(hybrids[index], record, ds, index, count, record['n_train'],
-                          record['n_held_out'], general)
+                          record['n_held_out'], {k: current[k] for k in general},
+                          {k: current[k] for k in donors})
         _matching_views(data, meta, ds, names, n)
         if count > 1:
             _require(sum(f['n_held_out'] for f in folds) == n, f'{ds} held-out samples')
