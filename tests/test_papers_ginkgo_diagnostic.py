@@ -37,10 +37,13 @@ def test_only_saved_validation_scores_are_replayed(tmp_path, capsys, monkeypatch
     for i, (tr, va) in enumerate(splitter.split(labels, labels, groups)):
         inputs = {k: v[tr] for k, v in views.items()}
         split = internal_holdout_split(len(tr), labels[tr], groups[tr])
+        fit, validation = split
+        assert len(validation) and not set(groups[tr[fit]]) & set(groups[tr[validation]])
+        importance = engine._fold_input_hash({k: x[fit] for k, x in inputs.items()}, labels[tr[fit]])
         for kind, field, name, digest, payload in (
                 ('alloc', 'evaluator', 'dnn', engine._fold_input_hash(inputs, labels[tr], *split),
                  {'metric_scores': {'spearman': {'one': 0.4, 'two': 0.3}}}),
-                ('importance', 'method', 'deeplift', engine._fold_input_hash(inputs, labels[tr]),
+                ('importance', 'method', 'deeplift', importance,
                  {k: np.arange(6.) for k in inputs})):
             with engine._cache_root_override(tmp_path):
                 path = engine._fold_score_cache_path(namespace, kind, i, name, digest)
@@ -61,6 +64,54 @@ def test_only_saved_validation_scores_are_replayed(tmp_path, capsys, monkeypatch
     assert {p: p.read_bytes() for p in tmp_path.rglob('*') if p.is_file()} == before
     with pytest.raises(ValueError, match='Check .*alloc'):
         check.replay(tmp_path, namespace, views, labels[::-1], groups, request, logged)
+
+
+def test_read_importance_files_written_by_the_search(tmp_path, monkeypatch):
+    """Use the search's own saved scores so its split cannot drift from the check."""
+    from kirby import hybrid
+
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
+    namespace = 'ginkgo_hic__ocv5f1s42'
+    rng = np.random.default_rng(12)
+    groups = np.repeat(np.arange(8), 8)
+    labels = rng.normal(size=len(groups))
+    views = {k: rng.normal(size=(len(labels), 6)) for k in ('first', 'second')}
+    for x in views.values():
+        x[:, 0] = labels + 0.1 * x[:, 0]
+    splitter, _ = engine._make_cv_splitter(groups, 2, 42, task_type='regression')
+    splits = list(splitter.split(labels, labels, groups))
+    measured = []
+
+    def importance(train, y, *, method, **kwargs):
+        measured.append((method, y.copy()))
+        return {k: np.arange(6., 0., -1.) for k in train}
+
+    def allocate(x, valid, y, expected, **kwargs):
+        return 0.5, valid[:, 0]
+
+    monkeypatch.setattr(hybrid, 'compute_feature_importance', importance)
+    monkeypatch.setattr(hybrid, '_evaluate_allocation', allocate)
+    methods = ['deeplift', 'lightgbm_gain']
+    with engine._cache_root_override(tmp_path):
+        engine._run_search(
+            base_reps=views, labels=labels, groups=groups, models={'svm': engine.get_model('svm', 'regression')},
+            metric_fn=engine.BUILTIN_METRICS['spearman'][0], metric_name='spearman',
+            budgets=[10], allocation_methods=['performance_weighted'], importance_methods=methods,
+            internal_evaluators=['dnn'], rep_counts=[None], dataset_name=namespace,
+            n_folds=2, precomputed_folds=splits, task_type='regression',
+            augmentation_strategy='none', require_complete_search=True, verbose=False)
+    before = {p: p.read_bytes() for p in tmp_path.rglob('*.pkl')}
+    assert len(measured) == len(splits) * len(methods)
+    for i, (tr, _) in enumerate(splits):
+        train, hold = hybrid.internal_holdout_split(len(tr), labels[tr], groups[tr], dataset_name=namespace)
+        assert len(hold) > 0
+        for j, method in enumerate(methods):
+            recorded, fitted = measured[i * len(methods) + j]
+            assert method == recorded and np.array_equal(fitted, labels[tr[train]])
+            ranks, scores = check._scores(tmp_path, namespace, views, labels, groups, tr, i, 'dnn', method)
+            assert all(np.array_equal(x, np.arange(6., 0., -1.)) for x in ranks.values())
+            assert all(np.isfinite(s) for s in scores.values())
+    assert before == {p: p.read_bytes() for p in tmp_path.rglob('*.pkl')}
 
 
 def test_absent_allocation_scores_do_not_blame_groups(monkeypatch):

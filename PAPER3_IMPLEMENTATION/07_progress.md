@@ -7,6 +7,14 @@ Status words: not started / in progress / done. Done means the code was run and 
 brief, not only written.
 
 
+## 25 December 2026 · Antibody importance files and the hERG Ki checks
+
+A2 and A3 in progress. On ARC at `7359cb53`, `check_ginkgo_6lv931ci` could not read any of the 15 failed outer folds. The allocation scores use both parts of the internal split. The importance scores use only the training samples. The diagnostic had used the larger sample list for both. The search itself already used the training part.
+
+In a small local example the search from `6882e345` wrote 15 files on five inner folds. The earlier check missed the DeepLIFT and LightGBM gain files on the first fold. With the corrected reader both methods completed all five fits. Mean Spearman was 0.986957 and 0.986087 respectively, matching the original artificial example. All 15 files stayed byte for byte unchanged. The 62 local checks passed, including a test using the search itself to write scores. Read the failed fits again on ARC. The file error alone cannot explain any failed prediction or justify a retry.
+
+ARC verified the saved hERG Ki views, C01, C04 and S01 in `check_early_herg_ki_9c1f8ced1d448aab`. The separate `check_augmentation_s_29utr1` verified both methods with the DNN and SVM, with zero augmentation features kept in each example. The original successful comparison is separate from production. The independent MoleculeACE check read a previous 600 second timeout. A targeted retry is outstanding.
+
 ## 25 December 2026 · Pending QM9 and hERG rebuilds
 
 A2 in progress. At 14:40 UK time the ARC progress chat confirmed four pending requests with two previous attempts each. Version `b0ea8b23` accepted all four records. The last full queue count was from 02:04.

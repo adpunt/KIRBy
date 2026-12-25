@@ -89,23 +89,27 @@ def _scores(cache, namespace, reps, y, groups, tr, i, evaluator, importance):
     train = {key: _training_split(x, tr)[0] for key, x in reps.items()}
     it, iv = internal_holdout_split(len(tr), y[tr], groups[tr], dataset_name=namespace)
 
-    def load(kind, name, *split):
-        digest = _fold_input_hash(train, y[tr], *split)
+    def load(kind, name, digest):
         with _cache_root_override(cache):
             path = _fold_score_cache_path(namespace, kind, i, name, digest)
         full_check._plain(cache, path)
         field = 'method' if kind == 'importance' else 'evaluator'
         meta = {'kind': 'fold_' + kind, field: name, 'fold_idx': i, 'input_hash': digest}
-        if not path.is_file() or path.stat().st_nlink != 1:
-            raise ValueError(f'Check {path}')
+        if not path.is_file():
+            raise ValueError(f'Check missing {kind} scores for the same training samples at {path}')
+        if path.stat().st_nlink != 1:
+            raise ValueError(f'Check links to the saved {kind} scores at {path}')
         before = audit._stamp(path)
         values = _load_cache_with_meta(path, meta)
         if not isinstance(values, dict) or before != audit._stamp(path):
             raise ValueError(f'Missing, changed or mismatched scores at {path}')
         return values
 
-    scores = load('alloc', evaluator, it, iv)['metric_scores']['spearman']
-    imp = load('importance', importance)
+    # The internal evaluator uses both parts of the split. Feature importance
+    # uses only the samples kept for training, in the order used by _run_search.
+    scores = load('alloc', evaluator, _fold_input_hash(train, y[tr], it, iv))['metric_scores']['spearman']
+    inputs = {name: x[it] for name, x in train.items()}
+    imp = load('importance', importance, _fold_input_hash(inputs, y[tr][it]))
     if (set(scores) != set(reps) or set(imp) != set(reps)
             or any(np.shape(imp[k]) != (x.shape[-1],) or not np.isfinite(imp[k]).all()
                    for k, x in train.items())):
