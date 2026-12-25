@@ -7,6 +7,12 @@ Status words: not started / in progress / done. Done means the code was run and 
 brief, not only written.
 
 
+## 25 December 2026 · Reduced searches with both augmentation methods
+
+A2 in progress. The verification test still expected one saved search per fold. The reader now asks for the method to check each database. The updated test checks each request. Five synthetic LogD folds gave the best RMSE to the original search on one fold, capped on two and uncapped on two. Verification retained the best score on each fold for both models with all eight budgets. Marking one uncapped search pending held the comparison at 14 of 15 searches. Neither check changed a score file.
+
+The 23 checks for reduced searches inside and outside experiments passed in 52.22 seconds. The 28 checks for augmentation, full comparisons, Paper 2 inputs and reports passed in 22.73 seconds. The test for features added on artificial hERG Ki inputs now changes the 16 outer test labels and checks both methods against separate fits. The earlier four ARC examples remain the only real hERG Ki augmentation evidence here.
+
 ## 25 December 2026 · Checking the MoleculeACE result after reconnecting
 
 A3 and E2 in progress. On a synthetic comparison the login report offered a saved result with zero completed targets. The production preview rejected the same result. The report in `papers_early_checks.py` and the preview now both use `moleculeace_check.verified_comparison`. The same example reported the missing 30 targets and printed no path for production. The ledger and result file stayed unchanged. The report did not import PyTorch.

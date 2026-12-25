@@ -467,6 +467,8 @@ The time estimate and slow warning compare completed folds from the same search.
 
 ### Paper 2
 
+**C33 · 25 December · Main ledger chat.** The [outline](PAPER_2_OUTLINE.md) asks for the score on the samples used to fit the selected model. `search_score` measures inner validation. The ledger work to save `training_score` in `picks_per_fold` is in progress. The Paper 2 analysis should keep both scores separate. Earlier files without the measurement cannot supply the training score.
+
 **25 December · Checking the comparison with full.** In a local test, two artificial search files contained scores from repeated fits on synthetic data. Both best values were 2.4980501441760055 RMSE. Of 460 shared scores, 53 differed by up to 8.88 × 10⁻¹⁶ RMSE. The [comparison](tests/slurm_scripts/runbook/PAPERS.md#compare-each-search-with-full) now shows the size of any disagreement and whether the best scores agree. The pair remains excluded. No tolerance or search setting changed.
 
 All 89 local checks passed in 21 seconds. Two small examples each requested ten features. The first saved one feature from one view and two from the other. Only those three had positive importance. The second saved five from each. These checks measure what the report records. ARC still needs to establish why 15 antibody folds failed.
@@ -506,7 +508,7 @@ The December plan lacks these six comparisons from the outline. The two marked t
 
 For MoleculeACE the ledger now checks each Matthews correlation, recall and precision against the counts of molecules. It checks the combined results over 30 targets and keeps the last complete file if one calculation fails. The isolated five-fold check is still needed on ARC.
 
-S01 now checks the held-out Spearman correlation for each representation, distance and fold. It compares the mean and spread with the fold scores. Four local checks passed. [The first ARC check](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc) still needs to run.
+S01 now checks the held-out Spearman correlation for each representation, distance and fold. It compares the mean and spread with the fold scores. Four local checks passed. [The separate ARC check](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc) passed on hERG Ki on 25 December. The production result still needs verification.
 
 Local examples for S02, S05, S08 and S10 now fit the features on the training samples and use the same features for prediction. S08 and S10 reject missing fits before completion or reuse. An undefined Spearman correlation due to constant predictions is recorded separately. Check the saved scores on ARC. S02 checks the winning single representation against the training scores. S05 checks the fixed and selected scores. S09 verifies the three input comparisons before it reports them. S05 now includes Tanimoto and Dice for binary features, plus Soergel for counts. No new search is needed.
 

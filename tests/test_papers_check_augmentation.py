@@ -61,6 +61,46 @@ def test_check_reads_both_methods_and_validates_training_inputs(tmp_path, monkey
         check.fit('logd', model, grid, data, train, test[::-1], saved, method, root)
 
 
+def test_capped_and_uncapped_ignore_outer_test_labels_when_features_are_added(tmp_path, monkeypatch):
+    """The four ARC examples kept zero. Exercise a donor that carries the signal."""
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
+    monkeypatch.setenv('KIRBY_RESULT_DB', '1')
+    monkeypatch.setenv('KIRBY_TUNE', '0')
+    monkeypatch.setenv('KIRBY_SEARCH_SPACE', 'full')
+    rng = np.random.default_rng(646)
+    task = 'herg_ki'
+    train, held = np.arange(64), np.arange(64, 80)
+    views = {name: rng.normal(size=(80, 12)) for name in ('first', 'second')}
+    extra = {name: rng.normal(size=(80, 3)) for name in aug.donors(task)}
+    labels = next(iter(extra.values()))[:, 0].copy()
+    grid = dict(models=['svm'], budgets=[10], allocation_methods=['power_2'],
+                importance_methods=['lightgbm_gain'], internal_evaluators=['lightgbm'],
+                rep_counts=[None])
+
+    def fits(folder, y):
+        data = dict(reps=views, labels=y, groups=np.repeat(np.arange(40), 2), augmentations=extra)
+        saved = search_inputs.record(task, data, train, held, fold=0, n=5, seed=42, suffix=None)
+        scores = {}
+        for method in ('capped', 'uncapped'):
+            cache = folder / method
+            cache.mkdir(parents=True)
+            monkeypatch.setenv('KIRBY_CACHE_DIR', str(cache))
+            result = check.fit(task, 'svm', grid, data, train, held, saved, method, cache)
+            assert result['added'] > 0 and result['metric'] == 'rmse'
+            if method == 'capped':
+                assert result['features'] <= result['budget']
+            else:
+                assert result['features'] > result['budget']
+            assert check.fit(task, 'svm', grid, data, train, held, saved, method, cache) == result
+            scores[method] = {k: result[k] for k in ('features', 'added', 'admission_scores', 'score')}
+        return scores
+
+    scores = fits(tmp_path / 'original', labels)
+    changed = labels.copy()
+    changed[held] = 1000. * np.arange(len(held))
+    assert fits(tmp_path / 'changed', changed) == scores
+
+
 def test_resume_checks_code_before_reading_scores(tmp_path, monkeypatch):
     proof = dict(run=str(tmp_path), revision='before', version='3.11', versions={},
                  machine='x86_64', files={}, settings={'SLURM_JOB_ID': '1', 'OMP_NUM_THREADS': '1'})

@@ -52,6 +52,40 @@ def test_one_paper3_task_does_not_wait_for_the_other_tasks(tmp_path, capsys):
     assert _snapshot(tmp_path) == before
 
 
+def test_one_paper3_task_checks_each_pruned_method_before_reducing(tmp_path, capsys):
+    from experiments.papers import main_augmentation as aug
+
+    task = 'logd'
+    settings = ledger.default_settings(tmp_path / 'cache', None)
+    settings['experiments_search'] = 'pruned'
+    settings['searches']['pruned'][aug.FIELD] = list(aug.METHODS)
+    rows = {task: P.build_row(task, settings=settings)}
+    units = check._units(rows[task], 'search_pruned')
+    _save(tmp_path, rows, searches=settings['searches'])
+    for fold, best in enumerate(('none', 'capped', 'uncapped', 'capped', 'uncapped')):
+        for method in ('none', 'capped', 'uncapped'):
+            rmse = .25 if method == best else .5
+            write_scores(tmp_path, task, 'pruned', fold, method=method, labels_hash=fold + 1,
+                         score_mean=rmse, score_std=0., fold_scores=[rmse] * 5, winners=True)
+            units[aug.key(fold, method)]['status'] = 'ok'
+        source = check.pruned_winners.load(tmp_path, settings, task, fold)
+        for selected in source['models'].values():
+            assert selected['score'] == .25
+            assert {w['aug_condition'] for budget in selected['budgets'].values()
+                    for w in budget['winners']} == {best}
+    _save(tmp_path, rows, searches=settings['searches'])
+    before = _snapshot(tmp_path)
+    assert check.verify_task(tmp_path, task) == 0
+    assert 'verified 5 pruned folds, 2 models, 8 budgets' in capsys.readouterr().out
+    assert _snapshot(tmp_path) == before
+    units['search_f2__uncapped']['status'] = 'pending'
+    _save(tmp_path, rows, searches=settings['searches'])
+    before = _snapshot(tmp_path)
+    assert check.verify_task(tmp_path, task) == 1
+    assert '14 of 15 standard pruned searches across five folds' in capsys.readouterr().out
+    assert _snapshot(tmp_path) == before
+
+
 def test_every_production_fold_required_before_any_database_access(tmp_path, monkeypatch, capsys):
     def forbidden(*args, **kwargs):
         pytest.fail('Premature access to a search or worker')
@@ -110,10 +144,11 @@ def test_actual_worker_records_and_comparison_without_writes(tmp_path, productio
     verified = []
     calls = {}
 
-    def inspect_winners(root, settings, ds, fold, *, verify=False):
-        if verify:
-            verified.append((ds, fold))
-        return load(root, settings, ds, fold, verify=verify)
+    def inspect_winners(root, settings, ds, fold, *, verify=False, method=None):
+        # The combined result calls load once per requested method. Count actual database checks.
+        if verify and method is not None:
+            verified.append((ds, fold, method))
+        return load(root, settings, ds, fold, verify=verify, method=method)
 
     def inspect(name, row, step, key, root, *, verify_only):
         assert verify_only
@@ -126,7 +161,7 @@ def test_actual_worker_records_and_comparison_without_writes(tmp_path, productio
     before = _snapshot(tmp_path)
     assert check.run(tmp_path) == 0
     assert _snapshot(tmp_path) == before
-    assert verified == [(ds, i) for ds in P.PAPER2_DATASETS for i in range(5)]
+    assert verified == [(ds, i, 'none') for ds in P.PAPER2_DATASETS for i in range(5)]
     winners = 5 * sum(len(decided_models(ds)) for ds in P.PAPER2_DATASETS)
     assert f'{winners} best model scores' in capsys.readouterr().out
     for key in P.METRIC_UNITS:
