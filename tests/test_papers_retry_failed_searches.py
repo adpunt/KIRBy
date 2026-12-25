@@ -119,7 +119,8 @@ def test_review_only_opens_the_proven_fold_once(example, monkeypatch, capsys):
 
 
 @pytest.mark.parametrize('bad', ['identity', 'input', 'truncated', 'unrelated', 'duplicate',
-                                  'active', 'linked', 'replaced', 'unconfirmed', 'isolated'])
+                                  'active', 'linked', 'replaced', 'unconfirmed', 'isolated',
+                                  'new_checkpoints', 'later_allocation', 'changed_scores'])
 def test_changed_evidence_cannot_spend_an_attempt(example, bad):
     root = example.root
     log = _file(root)
@@ -127,6 +128,20 @@ def test_changed_evidence_cannot_spend_an_attempt(example, bad):
     if bad == 'input':
         _, path = search_inputs._paths(example.settings(), TASK, 'pruned', 1)
         path.write_text(json.dumps(dict(json.loads(path.read_text()), labels_sha256='1' * 64)))
+    elif bad in ('new_checkpoints', 'later_allocation', 'changed_scores'):
+        from experiments.papers import audit
+        from experiments.reduced_search import clean_tier
+        db, _ = search_inputs._paths(example.settings(), TASK, 'pruned', 1)
+        inputs, _ = search_inputs._saved(example.settings(), TASK, 'pruned', 1)
+        if bad == 'new_checkpoints':
+            report = audit._pruning_path(db, clean_tier(TASK), inputs['condition'])
+            report.with_name(report.name.removesuffix('.pruning.json') + '.ckpt.pkl').write_bytes(b'new')
+        if bad == 'later_allocation':
+            folder = db.parent.parent / 'fold_scores' / db.stem
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / 'alloc__f0__rf__earlier.pkl').write_bytes(b'changed')
+        if bad == 'changed_scores':
+            db.write_bytes(db.read_bytes() + b'changed')
     elif bad in ('identity', 'active', 'replaced'):
         with example.locked():
             work = _step(example)['units'][KEY]

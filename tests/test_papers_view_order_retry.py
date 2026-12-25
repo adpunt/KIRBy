@@ -40,20 +40,24 @@ def test_changed_vote_discards_pruning_decisions_and_keeps_other_votes():
     assert order.resume(corrected, {}) == dict(fold0_done=False, fold0_results=keep)
 
 
-def _save_allocations(db, data, train, changed):
+def _save_allocations(db, data, train, changed, grid):
     y, groups = data['labels'][train], data['groups'][train]
     splitter, _ = engine._make_cv_splitter(groups, 5, 42, task_type='regression')
     for i, (tr, _) in enumerate(splitter.split(y, y, groups)):
         inputs = {k: x[train][tr] for k, x in data['reps'].items()}
         split = internal_holdout_split(len(tr), y[tr], groups[tr], dataset_name=db.stem)
         digest = engine._fold_input_hash(inputs, y[tr], *split)
-        path = engine._fold_score_cache_path(db.stem, 'alloc', i, 'rf', digest)
-        meta = clean_read.allocation_meta('spearman', 'rf', i, digest)
-        scores = {m: dict.fromkeys(inputs, .5) for m in meta['metrics']}
-        if changed and i == 3:  # Only a fold after pruning used different views.
-            scores['spearman'][next(iter(inputs))] = np.nan
-        assert engine._save_cache_with_meta(path, meta, dict(
-            default_scores=dict.fromkeys(inputs, .5), metric_scores=scores))
+        from experiments.papers import saved_search
+        evaluators = {ev for m in grid['models']
+                      for _, _, _, ev, count in saved_search._order(grid, inputs, m) if count}
+        for ev in evaluators:
+            path = engine._fold_score_cache_path(db.stem, 'alloc', i, ev, digest)
+            meta = clean_read.allocation_meta('spearman', ev, i, digest)
+            scores = {m: dict.fromkeys(inputs, .5) for m in meta['metrics']}
+            if ev == 'rf' and changed and i == 3:  # Only a fold after pruning used different views.
+                scores['spearman'][next(iter(inputs))] = np.nan
+            assert engine._save_cache_with_meta(path, meta, dict(
+                default_scores=dict.fromkeys(inputs, .5), metric_scores=scores))
 
 
 @pytest.mark.parametrize('case,blocked', [('original', True), ('wrong_fold', True), ('stale', True),
@@ -106,7 +110,7 @@ def test_check_before_proof_includes_other_saved_internal_evaluators(
             if case != 'vote_only':
                 store.upsert_rows([fit])
         if case != 'vote_only':
-            _save_allocations(db, data, tr, changed=case not in ('unchanged', 'stale'))
+            _save_allocations(db, data, tr, case not in ('unchanged', 'stale'), saved['general'])
         before = {p: p.read_bytes() for p in root.rglob('*') if p.is_file()}
         with patch.object(check, 'replay', return_value=(0, 1)) as replay, \
                 patch.object(ResultCache, '__init__', side_effect=AssertionError('writable search')):

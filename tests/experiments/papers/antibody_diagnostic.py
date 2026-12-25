@@ -21,8 +21,30 @@ def fingerprint(value):
 
 def evidence(root, task, fold, work, inputs):
     """Bind the paired fits to one production failure and its original training inputs."""
+    from experiments.papers import audit, full_check
+    from experiments.reduced_search import clean_tier
+    from experiments.reduction_record import source_path
+
+    # A replay predating the cross-check of pruning scores cannot authorise
+    # use of a different database or a different set of allocation scores.
+    cache = root / 'cache_pruned'
+    db = source_path(cache, task, 5, fold)
+    report = audit._pruning_path(db, clean_tier(task), inputs['condition'])
+    checkpoint = report.with_name(report.name.removesuffix('.pruning.json') + '.ckpt.pkl')
+    folder = cache / 'fold_scores' / db.stem
+    full_check._plain(root, folder)
+    revisions = {}
+    for path in (db, report, checkpoint, *sorted(folder.glob('*.pkl'))):
+        full_check._plain(root, path)
+        if not path.exists():
+            continue
+        if not path.is_file() or path.stat().st_nlink != 1:
+            raise ValueError(f'Check the original search files at {path}')
+        # Filesystem device numbers differ between ARC nodes.
+        stamp = audit._search_stamp(path) if path == db else audit._stamp(path)
+        revisions[str(path.relative_to(cache))] = stamp[1:]
     original = {k: v for k, v in work.items() if k != REVIEW}
-    return fingerprint([str(root.resolve()), task, fold, original, inputs])
+    return fingerprint([str(root.resolve()), task, fold, original, inputs, revisions])
 
 
 def attempts(units):

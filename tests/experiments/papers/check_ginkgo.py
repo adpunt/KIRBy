@@ -233,14 +233,20 @@ def _check_saved_views(path, reps, labels, groups, saved):
         raise ValueError(f'Check the original search database at {path}')
     before = audit._search_stamp(path)
     completed = list(_completed_views(path, reps, saved))
-    evaluators = {bp.internal_evaluator for _, bp in completed if bp.rep_count}
-    metric = saved['metric']
+    if not completed:
+        return
+    grid, metric = saved['general'], saved['metric']
+    # An evaluator with no completed fits can still determine whether
+    # another evaluator's completed fit survives pruning.
+    fitted = {bp.internal_evaluator for _, bp in completed if bp.rep_count}
+    voters = {ev for model in grid['models']
+              for _, _, _, ev, count in saved_search._order(grid, reps, model) if count}
+    n_votes = inner_count(saved, True)
     alloc = {}
-    if evaluators:
-        for i, (tr, _) in enumerate(_inner_splits(labels, groups, saved)):
-            for ev in sorted(evaluators):
-                _, alloc[i, ev, metric] = _scores(cache, path.stem, reps, labels, groups, tr, i, ev, None)
-    changed = _view_order.changes({'all': reps}, evaluators, saved['general']['rep_counts'],
+    for i, (tr, _) in enumerate(_inner_splits(labels, groups, saved)):
+        for ev in sorted(voters if i < n_votes else fitted):
+            _, alloc[i, ev, metric] = _scores(cache, path.stem, reps, labels, groups, tr, i, ev, None)
+    changed = _view_order.changes({'all': reps}, voters, grid['rep_counts'],
                                   saved['inner_folds'], alloc, metric)
     for description, bp in completed:
         expected = changed.get(('all', bp.internal_evaluator, bp.rep_count))
@@ -250,6 +256,27 @@ def _check_saved_views(path, reps, labels, groups, saved):
             recorded = getattr(bp, '_corrected_view_sets', None)
             raise ValueError(f'{exc} Corrected views by inner fold | expected {expected} | '
                              f'recorded {recorded}') from exc
+    # A change after pruning cannot affect the votes. Changes on voting
+    # folds can move previously completed fits outside the selected grid.
+    # Leave both the database and the checkpoint intact for separate replay.
+    from experiments.papers import pruning_progress
+    from experiments.reduced_search import clean_tier
+
+    report = audit._pruning_path(path, clean_tier(saved['task']), saved['condition'])
+    ckpt = report.with_name(report.name.removesuffix('.pruning.json') + '.ckpt.pkl')
+    full_check._plain(cache, ckpt)
+    previous = {}
+    if ckpt.exists():
+        previous = pruning_progress._read(ckpt)['payload'].get('corrected_view_sets', {})
+
+    def voting_views(by_count):
+        return {(key, i): names for key, folds in by_count.items()
+                for i, names in folds.items() if i < n_votes}
+
+    if voting_views(previous) != voting_views(changed):
+        raise ValueError(f'View selection changed on the pruning folds. Check which of the '
+                         f'{len(completed)} completed fits still qualify in a separate replay '
+                         f'before retrying {path.name}.')
     if before != audit._search_stamp(path):
         raise ValueError(f'Saved search changed during the check at {path}')
 
@@ -387,14 +414,16 @@ def check(root, task=TASK):
             print(f'Outer fold {fold} | checked {len(tr)} training samples | '
                   f'{which} | {logged[0]} {logged[1]}', flush=True)
             training = training_views.training_subset(sample['reps'], tr)
+            work = units[f'search_f{fold}']
+            proof = antibody_diagnostic.evidence(root, task, fold, work, saved)
             current_errors, earlier_errors = replay(
                 cache, db.stem, training, y[tr], groups[tr], saved, logged, pruning, expected=expected)
             if current_errors:
                 unresolved.append(fold)
             elif expected and earlier_errors:
                 _check_saved_views(db, training, y[tr], groups[tr], saved)
-                proof = antibody_diagnostic.evidence(
-                    root, task, fold, units[f'search_f{fold}'], saved)
+                if proof != antibody_diagnostic.evidence(root, task, fold, work, saved):
+                    raise ValueError('Search files changed during the diagnostic')
                 print(f'{antibody_diagnostic.RECOVERED}{task} | {fold} | {proof}', flush=True)
         except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as exc:
             print(f'Cannot check outer fold {fold} | {exc}', flush=True)

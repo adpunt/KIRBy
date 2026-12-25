@@ -53,14 +53,28 @@ def _database(settings, task, fold, method='none'):
 def record(settings, task, fold, *, inner_folds=None, verify=False, method='none'):
     """The caller checks completion in the ledger. No other fold enters the comparison."""
     from experiments import dataset_policy  # noqa: F401  register prediction tasks
-    from experiments.papers import full_search_audit as full
+    from experiments.papers import audit, full_search_audit as full, search_inputs
 
     path = _database(settings, task, fold, method)
-    return record_from_path(path, task, fold, settings['n_outer_folds'], full._representations(task),
-                            inner_folds=inner_folds, verify=verify, method=method)
+    expected = None
+    if verify:
+        # In a resumed search even a high-scoring complete fit might no
+        # longer have been selected for evaluation after pruning.
+        saved, _ = search_inputs._saved(settings, task, 'pruned', fold, method)
+        if not saved:
+            raise ValueError(f'Missing original search inputs for {task} fold {fold}')
+        report = audit._pruning_path(path, clean_tier(task), saved['condition'], method)
+        before, info = audit._checked_pruning_record(report, 'general')
+        expected = (info.get('configs_after'), info.get('survivors_sha256'))
+    result = record_from_path(path, task, fold, settings['n_outer_folds'], full._representations(task),
+                              inner_folds=inner_folds, verify=verify, method=method,
+                              expected=expected)
+    if verify and before != audit._stamp(report):
+        raise ValueError('Pruning record changed during verification')
+    return result
 
 
-def record_from_path(path, task, fold, n, names, *, inner_folds, verify, method='none'):
+def record_from_path(path, task, fold, n, names, *, inner_folds, verify, method='none', expected=None):
     from experiments.papers import audit, full_search_audit as full
     from kirby.registry import require
 
@@ -73,12 +87,14 @@ def record_from_path(path, task, fold, n, names, *, inner_folds, verify, method=
                 lower_is_better=spec.lower_is_better)
     try:
         read = _read.__wrapped__ if verify else _read
-        summary, scored = read(path, revision, _json(info), _json(grid), _json(aug.constants(task, method)),
-                               tuple(names))
+        summary, scored, selection = read(path, revision, _json(info), _json(grid),
+                                          _json(aug.constants(task, method)), tuple(names))
     except (sqlite3.Error, SyntaxError, TypeError, AttributeError, OverflowError) as exc:
         raise ValueError(f'Cannot verify pruned search at {path}. {exc}') from exc
     if audit._search_stamp(path) != revision:
         raise ValueError('Pruned search changed during verification')
+    if expected is not None and expected != selection:
+        raise ValueError(f'general search configurations disagree with the pruning record at {path}')
     if inner_folds is not None and inner_folds != scored:
         raise ValueError('Pruned search used a different number of inner folds')
     return json.loads(summary)
@@ -105,6 +121,7 @@ def _read(path, revision, info_json, grid_json, constants_json, names):
     digest = hashlib.sha256(_json([info, tier, identity, constants, grid, 'calibrated']).encode())
     best = min if info['lower_is_better'] else max
     models = {model: dict(budgets={}) for model in grid['models']}
+    keys = []
     # Read the stored mean used by KIRBy. standard_search recomputes means with
     # fmean, which can differ in the last bit. Never unpickle a blueprint.
     query = f"""SELECT {','.join(constants)}, model, budget, metric, ranking_metric,
@@ -122,6 +139,8 @@ def _read(path, revision, info_json, grid_json, constants_json, names):
             if model not in models or any(r[k] != v for k, v in constants.items()):
                 raise ValueError(f'Unexpected model or search settings in {path}')
             full._scores(r, metric)
+            keys.append(('all', r['allocation_method'], budget, r['importance_method'], model,
+                         r['internal_evaluator'], r['rep_count']))
             count = int(r['rep_count']) if r['rep_count'] else None
             if count is not None and count >= len(widths):
                 raise ValueError(f'Invalid representation count in {path}')
@@ -141,7 +160,9 @@ def _read(path, revision, info_json, grid_json, constants_json, names):
             raise ValueError(f'Unexpected feature budgets in {path}')
         entry['score'] = best(b['score'] for b in budgets.values())
         entry['top_budgets'] = sorted(int(k) for k, b in budgets.items() if b['score'] == entry['score'])
-    return _json(dict(info, source_sha256=digest.hexdigest(), models=models)), len(source.scores[0].folds)
+    from kirby.find_best_hybrid import _pruned_keys_sha256
+    summary = _json(dict(info, source_sha256=digest.hexdigest(), models=models))
+    return summary, len(source.scores[0].folds), (len(keys), _pruned_keys_sha256(keys))
 
 
 def _file(root, task, fold, method='none'):
