@@ -287,7 +287,7 @@ def test_checkpoint_task_precedes_ordinary_priority(run):
 
 def test_command_error_records_one_attempt_and_releases_claim(run, monkeypatch):
     close(run, 'flab_expression_adams', 'reps')
-    def fail(*args):
+    def fail(*args, n43_checks=None):
         raise ValueError('synthetic command error')
     monkeypatch.setattr(W, 'prepared_command', fail)
     job = ('flab_expression_adams', 'search_fast', 'search_f1')
