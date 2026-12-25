@@ -1,7 +1,7 @@
 """Show the work available now and the effect of the two approved searches.
 
 Read one production run and, optionally, the isolated hERG Ki check. No
-changes to settings, saved work, Slurm jobs or progress history.
+changes to settings, results or Slurm jobs. Only --track saves progress.
 """
 import argparse
 from collections import Counter
@@ -93,7 +93,12 @@ def _counts(current, checked, ready):
         print(f'Failed | {task} | {step} | {", ".join(details)}')
 
 
-def _warnings(live, checked, jobs):
+def _warnings(live, checked, jobs, *, track=False, details=False):
+    if track or details:
+        active = {id(unit) for _, _, _, _, unit, status, *_ in checked if status == 'active'}
+        job_progress.report(live.root, live.state, jobs, record=track, details=details,
+                            active_ids=active)
+        return
     allocations = {(job['cluster'], job['id']): job for job in jobs}
     now = int(time.time())
     warnings = {}
@@ -256,7 +261,8 @@ def _active_code(root, worker_repo, checked, jobs):
               'A job can take another calculation under its earlier rules.')
 
 
-def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=False):
+def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=False,
+           track=False, details=False):
     current = queue.papers_available(root, view_snapshot=True)
     cfg = current.settings()
     jobs = queue.my_jobs(strict=True)
@@ -292,7 +298,7 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=Fa
             elif status == 'timeout':
                 note = 'check attempts before retrying'
             print(f'Check {" ".join(job)} | {task} {step} {key} | {reason} | {note}')
-    _warnings(live, checked, jobs)
+    _warnings(live, checked, jobs, track=track, details=details)
     for job in jobs:
         if job['partition'] == 'interactive':
             print(f"Interactive | {job['cluster']} {job['id']} {job['state']} | {job.get('left')} left"
@@ -333,9 +339,14 @@ def main(argv=None):
                       help='include fast with uncapped augmentation in each preview')
     args.add_argument('--scores', action='store_true',
                       help='verify each completed pruned search and show inner scores by model')
+    args.add_argument('--track', action='store_true',
+                      help='save progress under logs/progress and compare with earlier checks')
+    args.add_argument('--details', action='store_true',
+                      help='show progress and remaining time for every confirmed running calculation')
     a = args.parse_args(argv)
     try:
-        report(a.run, a.check, a.worker_repo, fast_uncapped=a.fast_uncapped, scores=a.scores)
+        report(a.run, a.check, a.worker_repo, fast_uncapped=a.fast_uncapped, scores=a.scores,
+               track=a.track, details=a.details)
     except (ValueError, OSError, TypeError, KeyError, ImportError, AttributeError) as exc:
         args.error(str(exc))
 

@@ -57,6 +57,32 @@ def live(tmp_path, capsys):
     return SimpleNamespace(**locals())
 
 
+def test_tonight_tracks_only_live_jobs_and_only_on_request(live, monkeypatch, capsys):
+    from slurm_scripts import papers_tonight as tonight
+
+    running = live.step['units']['search_f0']
+    ended = dict(running, job='arc:124:node:9')
+    live.step['units']['search_f1'] = ended
+    checked = [('arc', 'search_pruned', 'herg_ki', key, work, state)
+               for key, work, state in [('search_f0', running, 'active'), ('search_f1', ended, 'timeout')]]
+    live.check(100, score(90), record=False)
+    monkeypatch.setattr(tonight.time, 'time', lambda: START + 100)
+    tonight._warnings(live, checked, live.jobs, details=True)
+    output = capsys.readouterr().out
+    assert 'configuration 90/3344' in output and 'search_f1' not in output
+    assert not (live.root / 'logs/progress').exists()
+    tonight._warnings(live, checked, live.jobs, track=True)
+    assert 'First progress check saved' in capsys.readouterr().out
+    live.check(400, score(120), record=False)
+    monkeypatch.setattr(tonight.time, 'time', lambda: START + 400)
+    live.step['units']['search_f2'] = dict(status='ok')
+    tonight._warnings(live, checked, live.jobs, track=True, details=True)
+    output = capsys.readouterr().out
+    assert 'Progress | 1 running unit' in output and 'search_f1' not in output
+    assert '90 to 120 in 5 min' in output and 'search_pruned +1' in output
+    assert ended['status'] == 'running'
+
+
 def test_moving_but_slow_and_wall_uses_slurm_time_left(live):
     live.check(100, score(90))
     live.check(400, score(120))

@@ -818,7 +818,7 @@ The `Active jobs` lines group running jobs by the revision printed when each job
 
 For example, on `b0ea8b23`, only names such as `search_f0` can start a pruned search. That revision ignores `search_f0__capped` and `search_f0__uncapped`. Full and fast comparisons keep their earlier names, so an older job could apply the earlier rules to those comparisons. Opening only C01, C04, S01 or the independent MoleculeACE comparison keeps the main paper switches closed for older jobs.
 
-Only confirmed active work counts as running. The report checks known time limits and the 64G request. Jobs can end before a long calculation finishes, especially when there are no previous timings. Use `status --track --details` to follow the counts in each log. Recheck the files in `audit --verify` before treating a result as verified.
+Only confirmed active work counts as running. The report checks known time limits and the 64G request. Jobs can end before a long calculation finishes, especially when there are no previous timings. Add `--details` to `papers_tonight.py` to read each running job’s progress and time left. Add `--track` to save counts under `logs/progress` and see what changed since the previous check. These records also work with `queue_ledgers.py status --track`. Only jobs confirmed active by Slurm contribute to the progress warnings. Recheck the files in `audit --verify` before treating a result as verified.
 
 ## Use the checked revision for the waiting jobs
 
