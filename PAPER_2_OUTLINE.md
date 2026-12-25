@@ -218,12 +218,12 @@ drawing features from several views or not.
   since small molecules and antibodies share no views; QM9's other eleven
   properties are datasets of their own so that a QM9 property can be the source for an
   assay. Source opig_blueprint_transfer.
-- **Two sentences on whether choosing the features replaces the model's own
-  regularization.** Per outer fold, at each decided budget, the fold's configuration is refitted
-  under every setting of one regularization parameter of its downstream model: the SVM's
-  `C`, the forest's and the boosted trees' depth, the DNN's dropout, the GP's length
-  scale. The fold's two best single views are fitted under the same settings
-  at their full width, with no selection. Source c16.
+- **Does choosing fewer features reduce the need for regularization?**
+  On each outer fold, take the two best distinct hybrids available at each budget
+  and the two best single views at their full width. Select them using training
+  samples only. Keep their features fixed, including any augmentation features.
+  Vary SVM `C`, tree depth, DNN dropout or the Gaussian process length scale
+  and compare test scores. Source C16.
 - **Three sentences on carrying a blueprint from one fold to another.** For every ordered
   pair of folds, the source blueprint is a search on the three folds outside both, and on
   the target fold four things are fitted on its training samples and scored on its held-out
@@ -526,11 +526,10 @@ closely it matched full on the same task before using it for repeated searches.
   The GP cannot be read, because its smallest length scales return no budget on several
   datasets. In the thesis this is one paragraph pointing to an appendix table. Source
   c06.
-- **One sentence beside that paragraph, no table in the main text.** The held-out score
-  moves as much with the regularization setting at the smallest budget as at the widest,
-  and as much as on a single view with no selection, so choosing the features
-  does not replace the model's own regularization. In the thesis this is nowhere. Source
-  c16.
+- **One sentence beside that paragraph.** Report how much the test score changes
+  with the regularization setting at the smallest and largest budgets and on
+  single views. State where using fewer features made the model less sensitive
+  to that setting, if anywhere. Source C16.
 - **TODO: shape and finding once c24 has run with the five scores per fold pair
   (Adelaide, 2026-10-31).** Nothing from the 10-06 run is a transfer result. Source
   c24.

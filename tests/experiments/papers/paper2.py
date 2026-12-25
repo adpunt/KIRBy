@@ -158,9 +158,13 @@ def hold(settings, row, stage, key):
     if key == 'c16':
         from experiments.decided_grid import decided_models
         sweeps = options.get('c16_sweeps') or {}
+        from experiments.papers import regularization_results
         for model in decided_models(ds):
-            if model in ('lightgbm', 'xgboost', 'gp', 'dnn') and not sweeps.get(model):
-                return f'waiting for paper2.c16_sweeps.{model}'
+            if model in regularization_results.FAMILY_MODEL.values():
+                try:
+                    regularization_results.values(model, sweeps)
+                except ValueError as exc:
+                    return str(exc)
     if key == 'c21':
         from experiments.papers.augmentation import request
         try:
@@ -400,65 +404,31 @@ def _check_c11(data, models, count):
 
 def _check_c16(data, models, settings):
     from experiments._shared import FULL_BUDGETS
-    from experiments.papers import paper2_views
-    budgets = sorted(set(data.get('searched_budgets') or []))
-    if not budgets or budgets != data.get('budgets') or budgets != sorted(FULL_BUDGETS):
+    from experiments.papers import paper2_views, regularization_results as regularization
+
+    budgets = data.get('searched_budgets')
+    if budgets != data.get('budgets') or budgets != sorted(FULL_BUDGETS):
         raise ValueError('Expected the searched budgets for c16')
-    families = data.get('families_run') or {}
-    if set(families.values()) != set(models) or 'paper2_sweeps' not in data:
-        raise ValueError('Incomplete c16 families')
+    families = {family: model for family, model in regularization.FAMILY_MODEL.items()
+                if model in models}
+    if (data.get('result_identity') != regularization.IDENTITY
+            or data.get('families_run') != families or set(families.values()) != set(models)
+            or not isinstance(data.get('paper2_sweeps'), dict)):
+        raise ValueError('Expected c16 with fixed features and complete families')
     sweeps = (settings.get('paper2') or {}).get('c16_sweeps') or {}
-    widths = data.get('width_per_rep')
-    if widths is not None and (not isinstance(widths, dict) or not widths
-                               or any(type(w) is not int or w <= 0 for w in widths.values())
-                               or sum(widths.values()) != data['total_dim']):
-        raise ValueError('Different c16 view widths')
-    for family, model in families.items():
-        variants = sweeps.get(model)
-        if model not in ('rf', 'svm'):
-            if not variants or variants != data['paper2_sweeps'].get(model):
+    for model in models:
+        if model not in regularization.FIXED:
+            expected = regularization.values(model, sweeps)
+            if regularization.values(model, data['paper2_sweeps']) != expected:
                 raise ValueError(f'Wrong c16 sweep for {model}')
-        for fold in data['per_fold']:
-            available = data['total_dim']
-            if widths is not None:
-                available = sum(paper2_views.widths(fold, widths).values())
-            elif fold.get('training_views'):
-                raise ValueError('Missing c16 widths for training features')
-            excluded = paper2_views.c16_exclusions(budgets, available)
-            if (fold.get('excluded_budgets', {}) != excluded
-                    or any(cells.get(b) for b in excluded for cells in fold.get('cells', {}).values())):
-                raise ValueError('Different c16 all-features exclusion')
-            bases = (fold.get('base_cells') or {}).get(family) or {}
-            if fold.get('errors') or not bases:
-                raise ValueError(f'Missing c16 single views for {model}')
-            expected = (set(map(str, variants)) if model not in ('rf', 'svm')
-                        else set(next(iter(bases.values())).get('settings') or {}))
-            if not expected:
-                raise ValueError(f'Empty c16 sweep for {model}')
-
-            def check_sweep(scores):
-                if set(scores) != expected:
-                    raise ValueError(f'Incomplete c16 sweep for {model}')
-                for result in scores.values():
-                    _score(result, 'val')
-
-            for base in bases.values():
-                check_sweep(base.get('settings') or {})
-            for budget in budgets:
-                # The experiment leaves the all-features comparison empty.
-                if budget >= available:
-                    continue
-                sel = ((fold.get('selection') or {}).get(str(budget)) or {}).get(model) or {}
-                if not sel.get('hybrids') or not sel.get('base') or sel.get('recipe_budget_relaxed'):
-                    raise ValueError(f'Incomplete c16 selection for {model} at {budget} features')
-                for i, rep in enumerate(sel['base'][:2], 1):
-                    if bases.get(f'base{i}', {}).get('rep') != rep:
-                        raise ValueError(f'Missing c16 single view {rep}')
-                for i, entry in enumerate(sel['hybrids'][:2], 1):
-                    if entry.get('budget') != budget:
-                        raise ValueError(f'Wrong c16 budget for {model}')
-                    name = family if i == 1 else family + '__hybrid2'
-                    check_sweep(fold.get('cells', {}).get(name, {}).get(str(budget), {}))
+    widths = data.get('width_per_rep')
+    if (not isinstance(widths, dict) or not widths
+            or any(type(w) is not int or w <= 0 for w in widths.values())
+            or sum(widths.values()) != data['total_dim']):
+        raise ValueError('Different c16 view widths')
+    for k, fold in enumerate(data['per_fold']):
+        regularization.check_fold(fold, k, paper2_views.widths(fold, widths),
+                                  budgets, families, sweeps)
 
 
 def _check_c21(data, ds, settings, count, models):
@@ -661,7 +631,7 @@ def _validate(data, ds, key, settings, *, complexity_dir=None):
             validate_summary(data, key)
         except (KeyError, AttributeError, TypeError, IndexError) as exc:
             raise ValueError(f'Incomplete {key} fits for {ds} ({exc})') from exc
-    if key in ('c01', 'c02', 'c08', 'c09', 'c17', 'c18', 'c19', 'c22', 'c24'):
+    if key in ('c01', 'c02', 'c08', 'c09', 'c16', 'c17', 'c18', 'c19', 'c22', 'c24'):
         if (data.get('skipped') or data.get('result_status') == 'skipped' or data.get('error')
                 or data.get('has_computed_results') is False):
             raise ValueError(f'Expected a complete {key} comparison for {ds}')

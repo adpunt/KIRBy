@@ -124,15 +124,26 @@ def test_c16_compares_at_the_same_budget_only_where_it_selects_a_subset():
     name = 'onehot_components'
     x = training_views.TrainingView(name, table, table.components, (6, 4))
     widths = {'a': limit - 3, name: 4}
-    scores = {'1': {'val': 0.5}}
+    from experiments.papers import regularization_results
+
+    def scores(width):
+        return {str(setting): {'val': .5, 'train': .6, 'width': width}
+                for setting in regularization_results.FIXED['rf']}
+
     data = dict(searched_budgets=budgets, budgets=budgets, width_per_rep=widths,
-                total_dim=limit + 1, per_fold=[], families_run={'RF': 'rf'}, paper2_sweeps={})
+                result_identity=regularization_results.IDENTITY, total_dim=limit + 1,
+                per_fold=[], families_run={'RF': 'rf'}, paper2_sweeps={})
     for k, train in enumerate(([1, 2, 3, 4, 5], [0, 2, 3, 4, 5])):
         available = limit + k
-        selection = {str(b): {'rf': dict(base=['a'], hybrids=[dict(budget=b)])} for b in budgets}
-        row = dict(fold=k, selection=selection, base_cells={'RF': {'base1': dict(rep='a', settings=scores)}},
+        selection = {str(b): {'rf': dict(
+            base=['a', name], hybrids=[dict(budget=b, aug_condition='none', n_features=1,
+                                            features_by_rep={'a': 1}, feature_signature=[['a', [0]]],
+                                            training_rows_score=.5)])} for b in budgets}
+        base1 = dict(rep='a', settings=scores(widths['a']))
+        base2 = dict(rep=name, settings=scores(available - widths['a']))
+        row = dict(fold=k, selection=selection, base_cells={'RF': dict(base1=base1, base2=base2)},
                    excluded_budgets=paper2_views.c16_exclusions(budgets, available),
-                   cells={'RF': {str(b): scores for b in budgets if b < available}},
+                   cells={'RF': {str(b): scores(1) for b in budgets if b < available}},
                    **training_views.fold_details({name: x.fit_split(train)}))
         data['per_fold'].append(row)
     paper2._check_c16(data, ['rf'], {})

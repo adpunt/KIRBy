@@ -325,6 +325,38 @@ The earlier experiment used fixed hybrid settings and skipped the augmented hybr
 The [Paper 2 comparison](AUGMENTATION.md#paper-2-augmentation-comparison) now reads its own settings, including the named single view and the choice of hybrid.
 Question 16 remains open. No comparison with the winning hybrid from the current searches has been verified on ARC.
 
+### 15. Do smaller hybrids still need regularization?
+
+**What this changes.** C16 tests whether the model still needs help avoiding overfitting when it gets fewer features. Only the Paper 2 comparison waits for these choices. The main searches and Paper 3 continue independently.
+
+On each outer fold we take the two highest scoring distinct hybrids at each budget, where available. We also use the two strongest single views at their full width. Each selection uses training samples only. We then change one model setting and measure the change in test score. The selected features stay fixed, including the augmentation features.
+
+**What we can learn from October.** These are five-fold mean test scores for the first hybrid. The limits below are the smallest and largest means across model settings. The single view was chosen on training samples in each fold.
+
+| Task, model and metric | 250 features | 2,000 features | Best single view |
+|---|---|---|---|
+| hERG Ki, SVM, lower RMSE is better | 0.554 to 0.842 | 0.548 to 0.866 | 0.576 to 0.870 |
+| Ginkgo titer, random forest, higher Spearman is better | 0.286 to 0.299 | 0.253 to 0.308 | 0.170 to 0.250 |
+
+At 250 features on hERG Ki, C of 0.01 gave 0.842 RMSE and C of 10 gave 0.554. At 250 on Ginkgo titer, forest depths of 3 and 10 gave Spearman correlations of 0.286 and 0.299. The effect of regularization can depend on the model and budget.
+
+Source files checked on 24 December in `/Volumes/seagate/kirby_results_2026-10-10b/complexity/c16_feature_selection_as_regularization` were `herg_ki.json` and `ginkgo_titer.json`. These examples give no test scores for the four choices below.
+
+**Open settings.** The numbers in the second column come from [the earlier experiment code](tests/experiments/complexity/c16_feature_selection_as_regularization.py). They are proposals. The live ledger requires the values in `paper2.c16_sweeps`. No values have been entered by the ledger chat.
+
+| What changes | Earlier proposal | Current prediction tasks | At most this many final fits per value |
+|---|---|---:|---:|
+| DNN dropout, the fraction of units switched off during training | 0%, 20%, 50%, 70% | 26 | 2,340 |
+| LightGBM maximum tree depth | 3, 5, 10, unlimited | 20 | 1,800 |
+| XGBoost maximum tree depth | 2, 4, 6, 10 | 8 | 720 |
+| Gaussian process length scale, how close two samples need to be for similar predictions | Fit it, or fix it at 0.1, 0.3, 1, 3 or 10 times the square root of the feature count | 3 | 270 |
+
+Each task can contribute up to 90 fits per value. Five folds each have up to 16 hybrids across eight budgets and two single views. A task can use several models. These counts exclude selection, retries and search time. ARC time and changes in test score remain unmeasured.
+
+**First question for discussion.** Which dropout values should C16 compare? I recommend starting the discussion with the four proposed values. They include no dropout and the 20% used by the search, plus two stronger settings. The other three choices remain separate.
+
+**Verification.** All 48 proposed model, setting and task type combinations constructed locally, including the existing SVM and forest settings. This was a construction check. Tiny examples checked fixed selections, distinct feature counts for capped and uncapped, recovery after interruption and rejection of missing fits. No ARC C16 result was supplied.
+
 ### 16. Which comparisons belong in the separate Paper 2 augmentation experiment?
 
 **Open.** [C21](AUGMENTATION.md#paper-2-augmentation-comparison) measures the change in prediction when the starting view stays the same. The hybrid also stays the same. Question 22 already settled how a hybrid wins the main search.

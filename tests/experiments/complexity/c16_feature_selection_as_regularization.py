@@ -75,6 +75,7 @@ from experiments._shared import (
     fold_reselection,
 )
 from experiments.decided_grid import decided_models
+from experiments.papers import regularization_results as regularization
 from kirby.find_best_hybrid import (BUILTIN_METRICS, _predict_for_metric, get_model,
                                     nested_cv_outer_folds)
 from kirby.scaling import FeatureScaler
@@ -136,14 +137,7 @@ def _c16_t():
 
 # Family -> the decided-model name it is (DECISIONS.md Step 1). A family runs
 # on a dataset only when its model is one of that dataset's two.
-_FAMILY_MODEL = {
-    'RF': 'rf',
-    'SVM': 'svm',
-    'LightGBM': 'lightgbm',
-    'XGBoost': 'xgboost',
-    'DNN': 'dnn',
-    'GP': 'gp',
-}
+_FAMILY_MODEL = regularization.FAMILY_MODEL
 
 # The regularisation setting each family's "default regularisation" column is
 # read at, stated as a VALUE and looked up in that family's sweep list. It used
@@ -259,9 +253,9 @@ def _get_regularization_families(task_type='regression'):
     return {
         'RF': [('max_depth', d,
                 _search_model_factory('rf', task_type, 'max_depth', d))
-               for d in (3, 5, 10, None)],
+               for d in regularization.FIXED['rf']],
         'SVM': [('C', c, _search_model_factory('svm', task_type, 'C', c))
-                for c in (0.01, 0.1, 1.0, 10.0, 100.0)],
+                for c in regularization.FIXED['svm']],
         'LightGBM': [('max_depth', d,
                       _search_model_factory('lightgbm', task_type,
                                             'max_depth', d))
@@ -332,10 +326,9 @@ def _run_fold(k, train_idx, val_idx, *, reps, labels, groups, augmentations,
     the search did not run (capped_full) the 2 best over every budget are
     taken and rebuilt at that budget; 'recipe_budget_relaxed' says so.
 
-    Each hybrid is rebuilt once per regularisation setting on this fold's
-    training rows with build_fold_hybrid, with the per-fold search's own
-    representation scores (dirty-run bug 1), and the setting's estimator is
-    fitted and scored on the held-out rows.
+    Paper 2 rebuilds each hybrid once on the training samples using the
+    same model as the search. All settings receive those features. Earlier
+    experiments rebuilt the hybrid separately for each setting.
     """
     train_idx = np.asarray(train_idx)
     val_idx = np.asarray(val_idx)
@@ -348,6 +341,7 @@ def _run_fold(k, train_idx, val_idx, *, reps, labels, groups, augmentations,
     va_augs = ({a: X[val_idx] for a, X in augmentations.items()}
                if augmentations else None)
     fam_models = sorted({_FAMILY_MODEL[f] for f in families})
+    paper2 = bool(os.environ.get('KIRBY_PAPER2_TASK'))
 
     rec = {
         'fold': int(k),
@@ -451,26 +445,30 @@ def _run_fold(k, train_idx, val_idx, *, reps, labels, groups, augmentations,
                             y_tr[_inner_tr], method=_imeth,
                             is_clf=(task_type == 'classification'))
                     _pre_imp = importance_by_imeth[_imeth]
+
+                def build(model):
+                    return build_fold_hybrid(
+                        tr_reps, va_reps, y_tr, bp,
+                        augmentations_train=tr_augs if aug_on else None,
+                        augmentations_val=va_augs if aug_on else None,
+                        groups=g_tr, budget_override=budget,
+                        precomputed_importance=_pre_imp,
+                        precomputed_alloc_scores=getattr(bp, 'rep_scores', None),
+                        **fold_hybrid_scoring_kwargs(
+                            bp, model=model, metric_fn=metric_fn,
+                            lower_is_better=lower_is_better))
+
+                if paper2:
+                    # Only the final fit varies. A different model setting can
+                    # change the augmentation features chosen on training data.
+                    X_tr_h, X_va_h, info = build(get_model(m, task_type))
+                    regularization.record_selection(
+                        sel_rec[m]['hybrids'][slot_i - 1], e, info, tr_augs, X_tr_h.shape[1])
                 for pname, pval, factory in variants:
                     _t_cell = time.time()
                     try:
-                        # budget_override: the row is built at the budget it is
-                        # labelled with. Equal to the recipe's own budget except
-                        # at capped_full.
-                        X_tr_h, X_va_h, _fi = build_fold_hybrid(
-                            tr_reps, va_reps, y_tr, bp,
-                            augmentations_train=tr_augs if aug_on else None,
-                            augmentations_val=va_augs if aug_on else None,
-                            groups=g_tr,
-                            budget_override=budget,
-                            precomputed_importance=_pre_imp,
-                            # This fold's search measured these on this fold's
-                            # training rows (dirty-run bug 1, 2026-10-05).
-                            precomputed_alloc_scores=getattr(bp, 'rep_scores',
-                                                             None),
-                            **fold_hybrid_scoring_kwargs(
-                                bp, model=factory(), metric_fn=metric_fn,
-                                lower_is_better=lower_is_better))
+                        if not paper2:
+                            X_tr_h, X_va_h, _ = build(factory())
                         val_s, train_s = _fit_cell(
                             X_tr_h, X_va_h, y_tr, y_va, factory, metric_fn,
                             task_type)
@@ -599,6 +597,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                          + [capped_full]))
 
     paper2 = bool(os.environ.get('KIRBY_PAPER2_TASK'))
+    identity = regularization.IDENTITY if paper2 else C16_RESULT_IDENTITY
     if paper2:
         budgets = sorted(set(searched_budgets))
     decided = list(decided_models(dataset_name, 'general'))
@@ -613,12 +612,10 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             if model in ('rf', 'svm'):
                 continue
             param = variants[0][0]
-            if not sweeps.get(model):
-                raise ValueError(f'Missing c16 sweep for {model}')
             families[family] = [
                 (param, v, _gp_factory(task_type, v) if family == 'GP'
                  else _search_model_factory(model, task_type, param, v))
-                for v in sweeps[model]]
+                for v in regularization.values(model, sweeps)]
     without_family = [m for m in decided
                       if m not in _FAMILY_MODEL.values()]
     families_not_run = {
@@ -632,7 +629,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
               f"for it")
 
     results = {
-        'result_identity': C16_RESULT_IDENTITY,
+        'result_identity': identity,
         'metric': metric_name,
         'lower_is_better': bool(lower_is_better),
         'selection_scope': 'fold_train_rows',
@@ -668,7 +665,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         experiment_sidecar(output_dir, 'c16_feature_selection_as_regularization',
                            dataset_name),
         run_identity('c16_feature_selection_as_regularization', dataset_name,
-                     data, config, result_identity=C16_RESULT_IDENTITY,
+                     data, config, result_identity=identity,
                      families={f: [v for _, v, _ in variants]
                                for f, variants in families.items()}, budgets=budgets))
 
@@ -677,12 +674,13 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     per_fold = []
     for k, (train_idx, val_idx) in enumerate(folds):
         reps = paper2_views.fit(inputs, train_idx)
+        widths = {name: int(view.shape[1]) for name, view in reps.items()}
         if ck.done(fold=int(k)):
             saved = ck.get(fold=int(k))
             try:
                 paper2_views.check_saved(saved, reps)
-                if paper2 and _fold_failed(saved):
-                    raise ValueError('incomplete saved fits')
+                if paper2:
+                    regularization.check_fold(saved, k, widths, budgets, results['families_run'], sweeps)
             except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
                 print(f'  c16 fold {k}: repeating incomplete fits ({exc})')
             else:
@@ -699,6 +697,9 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             metric_name=metric_name, metric_fn=metric_fn,
             lower_is_better=lower_is_better, task_type=task_type)
         rec.update(paper2_views.details(reps))
+        if paper2:
+            rec['excluded_budgets'] = paper2_views.c16_exclusions(budgets, sum(widths.values()))
+            regularization.check_fold(rec, k, widths, budgets, results['families_run'], sweeps)
         per_fold.append(rec)
         # A fold with any failed unit (selection, search, base fit or hybrid
         # cell) is not stored, so the next attempt computes it again.
@@ -713,11 +714,6 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         results.pop('capped_full_recipe_budget_relaxed')
         results['paper2_sweeps'] = sweeps
         results['width_per_rep'] = {r: int(x.shape[1]) for r, x in inputs.items()}
-        for row in results['per_fold']:
-            widths = paper2_views.widths(row, results['width_per_rep'])
-            row['excluded_budgets'] = paper2_views.c16_exclusions(budgets, sum(widths.values()))
-        if any(_fold_failed(rec) for rec in per_fold):
-            results['result_status'] = 'partial'
         return results
 
     # Honest leave-one-fold-out re-score inputs (per arm = per "model").

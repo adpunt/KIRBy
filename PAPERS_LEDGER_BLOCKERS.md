@@ -60,7 +60,7 @@ Ask one at a time. A proposed setting is still open until Adelaide gives a value
 | 10 · Adams | Keeping all 229 positions gives 1,145 features. The outline specifies 1,140. Resolve the position count for the two comparisons. The effect on AUROC and Spearman correlation is unmeasured. |
 | 11 · Transfer | The list contains 105 candidate pairs and 131 shared-model comparisons. The 12 QM9 to LogD entries have 4,992 versus 5,028 molecules with the corrected QM9 selection. Confirm direction and remove no samples without a decision. Across all pairs, 54 involve nine QM9 properties still outside the main plan. Check for shared samples before fitting. |
 | 14 · Combining predictions | Choose tasks and models after checking the five-fold scores and times for each model with its own hybrid. |
-| 15 · Regularization | Specify the values to compare for LightGBM, XGBoost, GP and DNN where used. Report the earlier settings with the corresponding errors before asking. |
+| [15 · Regularization](PAPERS_LEDGER_QUESTIONS.md#15-do-smaller-hybrids-still-need-regularization) | Decide the model settings for DNN, LightGBM, XGBoost and GP. October examples cover SVM and random forest only. C16 now keeps each selected hybrid fixed while changing the model setting. |
 | 19 · Multiclass HER2 | Two of five training methods use agreement with ten neighbours. The classes are unordered. Agree how to measure agreement before assigning sample weights. |
 | 23 · Comparing budgets | Decide which tasks to group and the minimum number for a correlation. No extra models are fitted. |
 | 24 · Feature stability | Match feature names across folds. When folds offer different features, the denominator remains open. Predictions can still run. |

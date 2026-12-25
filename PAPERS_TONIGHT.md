@@ -308,6 +308,8 @@ The time estimate and slow warning compare completed folds from the same search.
 
 ### Paper 2
 
+**24 December, 23:59 UK time.** [C16](PAPERS_LEDGER_QUESTIONS.md#15-do-smaller-hybrids-still-need-regularization) now fixes the selected features before varying regularization. A setting could previously change the number of augmentation features as well. Eight local checks passed, including a restart. The four lists of settings remain open. [C17](PAPERS_LEDGER_QUESTIONS.md#20-feature-selection-limits) compares feature selection methods. The five test folds confirm that mRMR scored higher than the hybrid in nine of the 16 thesis comparisons. The outline now leaves the conclusion to the new results.
+
 The [separate C21 comparison](PAPERS_LEDGER_QUESTIONS.md#16-which-comparisons-belong-in-the-separate-paper-2-augmentation-experiment) can use the other ordinary views on the eight antibody tasks with no engineered features. This needs an explicit choice. These eight already have their original main searches. The eight unfinished builds above concern different tasks.
 
 S03 compares the label information in the features a hybrid took from each view with random features and principal components of the same size. The calculation now includes features added by augmentation. A small check passed for both methods and rejected a missing added view.
