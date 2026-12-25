@@ -418,6 +418,20 @@ def pretraining_units(ds, n_folds=None):
             for o in PRETRAINING_OBJECTIVES for i in range(n)]
 
 
+def noise_condition_hold(task, key):
+    """Keep the requested comparison visible when its label rule is undefined."""
+    exp, _, rest = key.partition('__')
+    if exp not in ('n43', 'n44', 'n45', 'n44_cutoff_sweep', 'n44_variant_cleanups'):
+        return None
+    if rest.partition('__')[0] != 'binary_asymmetric':
+        return None
+    from experiments.dataset_policy import MULTICLASS_DATASETS
+    classes = MULTICLASS_DATASETS.get(task)
+    if classes and classes > 2:
+        return f'{task} has {classes} classes. binary_asymmetric requires 2.'
+    return None
+
+
 def noise_rest_units(ds):
     """The paper3 noise-grid units (n43-n47) whose folds after fold 0 wait for
     her cuts. Same keys as in paper3; the step tells them apart."""

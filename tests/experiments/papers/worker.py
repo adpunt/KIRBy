@@ -119,6 +119,10 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
     env.pop('KIRBY_RUN', None)          # never the old experiments' ledger
     env['KIRBY_PAPERS_RUN'] = str(run_root)
     st = read_settings(run_root)
+    if stage_name in ('paper3', P.NOISE_REST_STEP) and not verify_only:
+        reason = P.noise_condition_hold(row['dataset'], unit_key)
+        if reason:
+            raise ValueError(reason)
     if stage_name in ('paper2', 'paper3') and not verify_only:
         from experiments.papers import early_experiments
         allowed = early_experiments.chosen(st, stage_name)

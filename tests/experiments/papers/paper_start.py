@@ -151,6 +151,23 @@ def _first(current, paper, selected):
             print(f'  {count} | {reason}')
 
 
+def _noise_conditions(current):
+    """Report incompatible label rules even before the searches finish."""
+    held = {}
+    for task, row in current.state['rows'].items():
+        for name in STEPS['paper3']:
+            step = current.stage_of(row, name)
+            if not step:
+                continue
+            for key, work in step['units'].items():
+                reason = plan.noise_condition_hold(task, key)
+                if reason and work['status'] in ('pending', 'failed'):
+                    held.setdefault(reason, Counter())[name] += 1
+    for reason, counts in sorted(held.items()):
+        print(f"Waiting | {reason} | {counts['paper3']} on fold 0 | "
+              f"{counts[plan.NOISE_REST_STEP]} for folds 1–4")
+
+
 def describe(current, proposed, paper='paper3'):
     """Separate missing original inputs from unfinished work and later settings."""
     current = search_start.preview_reader(current, proposed)
@@ -214,6 +231,8 @@ def describe(current, proposed, paper='paper3'):
         _paper2_choices(current, proposed)
         from experiments.papers import paper2_comparisons
         paper2_comparisons.report(current, proposed)
+    else:
+        _noise_conditions(current)
     for name in STEPS[paper]:
         planned = finished = running = failed = 0
         available = []

@@ -1157,6 +1157,9 @@ class PapersLedger(L_mod.Ledger):
             why = self.comparison_wait(row, unit_key)
             return why or full_check.hold(self.root, self._settings, row['dataset'], unit_key)
         if stage['name'] in ('paper3', P.NOISE_REST_STEP):
+            reason = P.noise_condition_hold(row['dataset'], unit_key)
+            if reason:
+                return reason
             if (stage['name'] == P.NOISE_REST_STEP or self.unit_exp(unit_key) in P.PAPER3_FULL_GRID_NOISE
                     or unit_key.startswith('n44_')):
                 try:
