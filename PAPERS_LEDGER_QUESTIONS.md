@@ -530,7 +530,26 @@ The local files checked were `tests/results/comparisons/opig_shared_vectors_cens
 
 C02 already records which feature budget gave the best training score for each model and fold, and its score on held-out samples. C03 asks whether that budget is related to properties of the dataset. It reads C02 and fits no more predictors.
 
-There are 39 current prediction tasks. The groups by domain would have 14 small-molecule tasks, 17 antibody tasks, six nucleotide tasks and two reaction tasks. A correlation on only two tasks can only be +1 or −1 if neither value is tied. It gives very little evidence. A combined list of all 39 tasks answers a different question because the domains also differ. Which groups to report and the minimum number of tasks for reporting Spearman correlation are open. The number of tasks with results can also differ between models.
+**25 December · The comparison is per model.** All 39 tasks together would give DNN 26 observations and Gaussian processes only three. All three Gaussian process tasks concern antibodies.
+
+Each number below counts prediction tasks that use the model. These are the 80 task and model combinations in the [current plan](tests/experiments/papers/plan.py) and [general search](tests/experiments/decided_grid.py). Each combination contributes one median budget across five folds.
+
+| Model | Together | Molecular | Antibody | Nucleotide | Reaction |
+|---|---:|---:|---:|---:|---:|
+| DNN | 26 | 13 | 7 | 6 | 0 |
+| LightGBM | 20 | 6 | 6 | 6 | 2 |
+| SVM | 17 | 9 | 8 | 0 | 0 |
+| XGBoost | 8 | 1 | 7 | 0 | 0 |
+| Random forest | 6 | 1 | 3 | 0 | 2 |
+| Gaussian process | 3 | 0 | 3 | 0 | 0 |
+
+Grouping all tasks together describes an association across domains. Grouping by domain asks whether the association holds within each kind of data. Prediction tasks can share samples. The three QM9 properties would each contribute a budget for DNN and for LightGBM.
+
+With only two tasks, Spearman correlation must be +1 or −1 if defined. With three tasks and no ties it can only be +1, +0.5, −0.5 or −1. The two reaction tasks use the same two models.
+
+**What would the minimum change?** A minimum of three tasks would leave six models together or 11 model and domain combinations separately. A minimum of four, five or six would leave five models together or nine combinations separately. A minimum of eight would leave four models together or three combinations separately. These counts assume complete C02 results. A constant budget or descriptor still gives no correlation.
+
+The [calculation](tests/experiments/papers/c03.py) reads each prediction task once even if it appears in several groups. Runtime on ARC is unmeasured. The groups and the minimum remain open.
 
 ### 24. What should count as the same feature across folds?
 

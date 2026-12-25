@@ -4573,11 +4573,15 @@ def compute_effective_rank(X: np.ndarray) -> float:
     return float(np.exp(-np.sum(p * np.log(p))))
 
 
-def compute_dataset_complexity(reps: Dict[str, np.ndarray], labels: np.ndarray) -> Dict[str, float]:
+def compute_dataset_complexity(reps: Dict[str, np.ndarray], labels: np.ndarray, *,
+                               include_mle: bool = True) -> Dict[str, float]:
     """Compute dataset complexity metrics (Lorena et al. 2018 inspired)."""
     X_concat = np.hstack([reps[k] for k in sorted(reps.keys())])
     n, d = X_concat.shape
-    y = labels
+    # Take ranges and differences without integer overflow or boolean subtraction.
+    y = np.asarray(labels)
+    if y.dtype.kind in 'biu':
+        y = y.astype(float)
 
     metrics = {'n_samples': n, 'n_features': d}
 
@@ -4632,10 +4636,12 @@ def compute_dataset_complexity(reps: Dict[str, np.ndarray], labels: np.ndarray) 
     y_range = y.max() - y.min()
     metrics['L1'] = float(np.mean(np.abs(y - y_pred_linear)) / y_range) if y_range > 0 else 0.0
 
-    nn = make_nearest_neighbors(2, n_jobs=-1)
+    # Omitting the query excludes each sample by index. With identical features,
+    # the second match from an explicit query can be the sample itself.
+    nn = make_nearest_neighbors(1, n_jobs=-1)
     nn.fit(X_for_model)
-    _, indices = nn.kneighbors(X_for_model)
-    y_nn = y[indices[:, 1]]
+    indices = nn.kneighbors(return_distance=False)
+    y_nn = y[indices[:, 0]]
     metrics['S3'] = float(np.mean(np.abs(y - y_nn)) / y_range) if y_range > 0 else 0.0
 
     metrics['label_std'] = float(np.std(y))
@@ -4644,6 +4650,10 @@ def compute_dataset_complexity(reps: Dict[str, np.ndarray], labels: np.ndarray) 
     probs = probs[probs > 0]
     metrics['target_entropy'] = float(-np.sum(probs * np.log(probs)))
 
+    # The earlier analysis also reports this estimate. Papers C03 uses only
+    # the descriptors above, including when neighbours are at distance zero.
+    if not include_mle:
+        return metrics
     X_for_mle = X_scaled
     if d > 2000:
         from sklearn.decomposition import TruncatedSVD

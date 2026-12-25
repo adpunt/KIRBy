@@ -7,6 +7,14 @@ Status words: not started / in progress / done. Done means the code was run and 
 brief, not only written.
 
 
+## 25 December 2026 · Paper 2 budget comparison
+
+C03 in progress. [The 39 prediction tasks](../PAPERS_LEDGER_QUESTIONS.md#23-how-should-we-compare-feature-budgets-across-datasets) cover 80 combinations of task and model. Groups and the minimum per model remain open. The December plan has no C03 result.
+
+The S3 measurement in `tests/experiments/_shared.py` compared six of twelve synthetic samples with themselves when each had an identical partner. The mean label difference divided by the label range was 0.5 instead of 1. Distinct pairs gave 1 with floating point labels, 128 with unsigned integers and a subtraction error with booleans. The nearest neighbour calculation now excludes each sample by index and uses signed differences. All six examples gave 1. The earlier analysis retains its dimension estimate. The seven C03 descriptors are unchanged on the distinct floating point example.
+
+The result in `tests/experiments/papers/c03.py` identifies the corrected comparison. Readback rejects a file without it. The 24 checks of C03, scheduling and Paper 2 opening passed without warnings. The main searches never call this calculation.
+
 ## 25 December 2026 · S01 after a restart
 
 A2 and E2 in progress. Two older examples failed on `1d4a0f10`. One expected S01 to wait for a hybrid. The other counted empty measurements as complete. In `tests/test_papers_task_guards.py` the S01 writer used synthetic data on five tasks. On restart the ledger accepted the two complete files. It rejected a wrong prediction task, a repeated fold and a missing measurement. Before the chosen search, the worker offered S01 once the representations were ready and withheld S02. No change to S01 or its verification.

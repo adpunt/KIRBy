@@ -47,6 +47,29 @@ def test_c03_requires_explicit_group_and_minimum(tmp_path):
     assert 'paper2.c03.groups' in c03.hold(settings, rows)
 
 
+@pytest.mark.parametrize('dtype', [float, np.uint8, bool])
+@pytest.mark.parametrize('gap', [0., 1.])
+def test_s3_uses_the_other_sample_even_for_identical_features(dtype, gap):
+    # Each pair has opposite labels. Every other pair is farther away.
+    reps = {'a': np.array([[10. * i + offset] for i in range(6) for offset in (0., gap)])}
+    labels = np.tile([0, 1], 6).astype(dtype)
+    before = labels.copy()
+    details = _shared.compute_dataset_complexity(reps, labels, include_mle=False)
+    assert details['S3'] == pytest.approx(1.)
+    assert set(c03.DESCRIPTORS) <= details.keys()
+    assert 'mle_id' not in details
+    assert np.array_equal(labels, before)
+
+
+def test_earlier_analysis_keeps_its_dimension_estimate():
+    reps = {'a': np.arange(12., dtype=float)[:, None]}
+    labels = np.tile([0., 1.], 6)
+    earlier = _shared.compute_dataset_complexity(reps, labels)
+    current = _shared.compute_dataset_complexity(reps, labels, include_mle=False)
+    assert np.isfinite(earlier.pop('mle_id'))
+    assert earlier == current
+
+
 def test_per_model_minimum_and_variance():
     def record(rank, **budgets):
         return dict(complexity=dict.fromkeys(c03.DESCRIPTORS, rank),
@@ -125,6 +148,11 @@ def test_c03_uses_c02_with_both_augmentation_methods(tmp_path, monkeypatch):
     assert loads == [task]
     result = json.loads(c03.result_file(tmp_path).read_text())
     c03.validate(result, tmp_path, settings)
+    assert result['s3_excludes_self'] is True
+    earlier = dict(result)
+    del earlier['s3_excludes_self']
+    with pytest.raises(ValueError, match='Different C03'):
+        c03.validate(earlier, tmp_path, settings)
     record = result['tasks'][task]['models']['dnn']
     assert record['budget'] == 10 and record['dim'] == 25
     assert [f['aug_condition'] for f in record['per_fold']] == [

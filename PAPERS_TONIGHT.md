@@ -503,7 +503,7 @@ The December plan lacks these six comparisons from the outline. The two marked t
 
 | Comparison | Next step |
 |---|---|
-| C03, how the number of features varies between groups of datasets | Local check passed. Choose the groups and the minimum size. C03 reads the corresponding C02 results. |
+| C03, how the number of features varies between groups of datasets | [Task counts per model](PAPERS_LEDGER_QUESTIONS.md#23-how-should-we-compare-feature-budgets-across-datasets) checked for all 39 tasks. Choose the groups and minimum. C03 reads C02. The local check now verifies that identical features never pair a sample with itself. |
 | Transfer a hybrid from one prediction task to another | Local restart check passed. Confirm directions and check shared samples. Of 105 candidate pairs, 54 require nine additional QM9 properties. |
 | Reaction fingerprints | Local check passed. Verify 62 B10 results per task and select the views for the two searches. |
 | MODNet | The ledger now checks the published folds, saved features, selected hybrids and prediction errors. Register Matbench, choose the inputs and check the MODNet environment first. |

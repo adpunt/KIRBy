@@ -62,7 +62,7 @@ Ask one at a time. A proposed setting is still open until Adelaide gives a value
 | 14 · Combining predictions | Choose tasks and models after checking the five-fold scores and times for each model with its own hybrid. |
 | [15 · Regularization](PAPERS_LEDGER_QUESTIONS.md#15-do-smaller-hybrids-still-need-regularization) | Decide the model settings for DNN, LightGBM, XGBoost and GP. October examples cover SVM and random forest only. C16 now keeps each selected hybrid fixed while changing the model setting. |
 | 19 · Multiclass HER2 | Two of five training methods use agreement with ten neighbours. The classes are unordered. Agree how to measure agreement before assigning sample weights. |
-| 23 · Comparing budgets | Decide which tasks to group and the minimum number for a correlation. No extra models are fitted. |
+| [23 · Comparing budgets](PAPERS_LEDGER_QUESTIONS.md#23-how-should-we-compare-feature-budgets-across-datasets) | Decide which tasks to group and how many each model needs for a correlation. DNN has 26 tasks, Gaussian processes three. No additional predictors are fitted. |
 | 24 · Feature stability | Match feature names across folds. When folds offer different features, the denominator remains open. Predictions can still run. |
 | 25 · Reaction comparison | Read the 62 B10 results per task and select the reaction graph views. |
 | 26 · Conditional results | Check the generator, zero-shot ranking, MODNet and uncertainty intervals against the outline. |

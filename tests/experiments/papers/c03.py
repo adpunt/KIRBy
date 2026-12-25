@@ -210,7 +210,7 @@ def _describe(root, settings, task, scores):
         # One descriptive matrix for this task. Never join different folds'
         # columns or write these values to a cache used for prediction.
         reps = training_views.for_fold(reps, np.arange(len(data['labels'])))
-    details = _shared.compute_dataset_complexity(reps, np.asarray(data['labels']))
+    details = _shared.compute_dataset_complexity(reps, np.asarray(data['labels']), include_mle=False)
     return identity, {k: details[k] for k in ('n_samples', 'n_features', *DESCRIPTORS)}
 
 
@@ -243,6 +243,7 @@ def _results(settings, by_task):
               for name, members in _groups(settings).items()}
     result = dict(result_status='ok', experiment=KEY, request=request, tasks=by_task,
                   descriptor_scope='whole_dataset', selection_scope='fold_train_rows',
+                  s3_excludes_self=True,
                   undefined_correlation='constant descriptor or constant budget or width', groups=groups)
     result['sha256'] = hashlib.sha256(json.dumps(result, sort_keys=True, allow_nan=False).encode()).hexdigest()
     return result
