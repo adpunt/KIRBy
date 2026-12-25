@@ -35,7 +35,7 @@ Keep separate pretraining searches independent. No changes to November or shared
 
 ## Last report from ARC
 
-Read [where to resume](PAPERS_TONIGHT.md#where-to-resume) for the current actions and [ARC progress](PAPERS_TONIGHT.md#arc-progress) for the scores and job numbers. At 23:24 UK time on 24 December, eight original pruned folds had saved scores awaiting verification. All five Ginkgo AC-SINS folds had failed. The earlier queue count excluded timeout retries. Check the live report before adding jobs.
+Read [where to resume](PAPERS_TONIGHT.md#where-to-resume) for the current actions and [ARC progress](PAPERS_TONIGHT.md#arc-progress) for the scores and job numbers. At 23:24 UK time on 24 December, eight original pruned folds had saved scores awaiting verification. All five Ginkgo AC-SINS folds had failed. On 25 December at 02:04 UK time, 150 waiting ARC jobs covered all 123 ready calculations, including 11 retries after timeouts. No additional jobs were needed. Recheck coverage when more work opens.
 The December plan does not yet include `reduced_check`. The preview would add 400 closed comparisons. It was never applied.
 All 31 completed builds passed the file and header checks. The loader checks the sample order and values before fitting.
 The older ARC preview showed no eligible Paper 2 experiment. With Question 18 closed the local preview counts 528 calculations with no further Paper 2 settings required and 349 awaiting a choice or an earlier experiment. Each still needs its inputs checked. The earlier preview counted the independent MoleculeACE check without its inputs. The corrected preview checks the 30 private files first. Neither preview opened a paper.

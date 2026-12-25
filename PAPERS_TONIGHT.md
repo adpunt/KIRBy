@@ -4,6 +4,8 @@
 
 ## Where to resume
 
+**25 December, 02:04 UK time · No additional ARC jobs needed for the current work.** The 150 waiting jobs cover all 123 ready calculations, including retries. The [login report](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight) is the only command block needed next. Use the report to verify saved scores and compare the updated code with the code the waiting jobs will run. Check the queue again when more work opens.
+
 **The December run still needs work before Adelaide can switch to monitoring.** The latest ARC scores arrived on 24 December at 23:24 UK time. Eight of the 195 original pruned folds have [saved scores](#arc-progress) awaiting verification. They cover five prediction tasks. The five failures are all Ginkgo AC-SINS. We have yet to establish the cause.
 
 | What happens next | Who can do it | What confirms it worked |
@@ -14,7 +16,7 @@
 | [Add capped and uncapped](tests/slurm_scripts/runbook/PAPERS.md#use-the-checked-revision-for-the-waiting-jobs) after the separate search check | Main ledger chat with Adelaide | 505 pruned searches across the same 195 folds, with the 195 originals preserved. Check the first verified winner before opening dependent experiments. |
 | [Count the jobs needed](tests/slurm_scripts/runbook/PAPERS.md#top-up-general-arc-jobs) after each change | ARC progress chat with Adelaide | Every ready calculation has a suitable job or a recorded reason it must wait. |
 
-**Do not repeat the December submissions or the QM9 and hERG rebuild requests.** The last queue count excluded timeout retries. The older estimates below describe earlier reports. Consider [pausing AC-SINS](tests/slurm_scripts/runbook/PAPERS.md#pause-searches-for-one-prediction-task) before another attempt. Other Ginkgo tasks can continue.
+**Do not repeat the December submissions or the QM9 and hERG rebuild requests.** Earlier queue estimates below predate the check that included retries. Consider [pausing AC-SINS](tests/slurm_scripts/runbook/PAPERS.md#pause-searches-for-one-prediction-task) before another attempt. Other Ginkgo tasks can continue.
 
 **After a disconnect** the [ARC report](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight) also shows the private experiment checks recorded for these settings and the last Ginkgo diagnostic. [Continue a timed-out check](tests/slurm_scripts/runbook/PAPERS.md#continue-after-an-interrupted-session) separately. A successful private check does not count as a paper result. Small local checks on 25 December confirmed that changing an input, losing the timeout evidence or exhausting the attempts prevents a retry. No ARC retry has been requested by this change.
 
@@ -251,6 +253,12 @@ With full winners enabled, each model gets its own budget on each of the task’
 
 ### ARC progress
 
+**25 December, 02:04:58 UK time · Queue and timeouts.** The ARC progress chat reported the production checkout at `b0ea8b23`. Matching the time requested by waiting jobs to the work ready at that reading left zero calculations uncovered. Of the 150 waiting jobs, 27 had no distinct calculation available. Later openings will change the count.
+
+Eleven calculations could retry after reaching the time limit on their first attempt. The seven main pruned searches were Factor Xa folds 0 to 3, LogD fold 0, ADME HLM fold 0 and binary HER2 fold 0. The four FLAb builds were binding and expression for Adams and Koenig. Eligibility alone does not establish that a job has resumed.
+
+Factor Xa main fold 1, job `14323499`, reached its time limit on 24 December at 23:07:08 after 45,341 seconds on the fold. Job `14323472` on Factor Xa fold 1 was the separate pretraining comparison. At least 15 timeouts have been confirmed across the run. The latest report did not update pretraining retries, QM9, hERG, slow jobs or saved scores.
+
 **24 December, 23:37 UK time.** [The ARC report](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight) checks running jobs separately from the checkout used by waiting jobs. At `b0ea8b23`, a job recognises only the original pruned search names. Check the revisions of running jobs before opening fast, full, reduced or an entire paper. The four independent experiments can open separately after their checks. Four local checks passed. The current ARC launch revisions are unverified.
 
 **24 December, 23:24 UK time. Eight saved original searches.** The ARC progress chat read the best inner validation scores for each model. These still need the ledger and database checks. The feature counts are the requested budgets. These scores cannot establish performance on the outer test samples.
@@ -268,7 +276,7 @@ With full winners enabled, each model gets its own budget on each of the task’
 
 **Ginkgo AC-SINS failed on all five folds.** Fold 4 on job `14323506` reported an undefined Gaussian process score, as did folds 0, 1 and 2. All four used DeepLIFT, ten features and the DNN internal evaluator. Fold 1 used `softmax_T1`. Folds 0, 2 and 4 used `performance_weighted`. Fold 3 could not score either selected view. The cause is still unknown. The check reads the first two inner folds separately, lists the views with undefined Spearman scores, and checks whether the Gaussian process predictions vary. Keep unrelated tasks running.
 
-24 December, 22:20 · The ARC progress chat reported 31 of 39 builds and 37 of 55 pretraining comparisons complete. Three of 195 original pruned searches recorded complete. Slurm listed 15 active jobs and 150 waiting for 142 eligible calculations before counting retries. Current coverage including retries needs a fresh report. No new job was submitted here.
+24 December, 22:20 · The ARC progress chat reported 31 of 39 builds and 37 of 55 pretraining comparisons complete. Three of 195 original pruned searches recorded complete. Slurm listed 15 active jobs and 150 waiting for 142 eligible calculations before counting retries. The 25 December count above includes retries. No new job was submitted here.
 
 | Calculation | What ARC reported | Next check |
 |---|---|---|
@@ -292,7 +300,7 @@ python3 -Bu tests/experiments/papers/check_ginkgo.py --run /data/stat-ecr/scat92
 
 Seven synthetic checks passed in 3.45 seconds with nine warnings. A further check in 2.97 seconds verified the separate view and search directories, refusal after a changed label and use of training samples only. No GP setting, scoring rule or grouping changed.
 
-The progress chat reported hERG Ki main fold 0 active. Four D2 folds advanced. Factor Xa main fold 1 and hERG IC50 pretraining comparisons on folds 2 and 4 risk reaching the time limit. No builds were active for QM9, hERG blocking or FLAb. The 150 waiting ARC jobs cannot be counted as eight spare jobs until retries are included.
+The progress chat reported hERG Ki main fold 0 active. Four D2 folds advanced. Factor Xa main fold 1 and hERG IC50 pretraining comparisons on folds 2 and 4 risk reaching the time limit. No builds were active for QM9, hERG blocking or FLAb. The 25 December reading supersedes the earlier queue estimate.
 
 24 December, 20:54 · ARC checked all twelve timeouts in `logs/timeout_progress_zd66cyfn/check.log`. No job or attempt changed. The hERG Ki augmentation check in `logs/check_augmentation_s0hc_orv/check.log` reached its 600-second limit. Its last reported configuration took 91.1 seconds, including 84.6 building the hybrid. Check the separate fit files before repeating anything.
 
