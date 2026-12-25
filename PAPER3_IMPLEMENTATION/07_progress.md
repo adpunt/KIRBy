@@ -407,6 +407,10 @@ There are 155 folds with augmentation features and 40 without them. The search s
 These numbers test the code. No prediction task was measured.
 Check individual experiments that rebuild the winner and check a fit on ARC before using the new conditions for results. The [handoff](../PAPERS_LEDGER_BLOCKERS.md) records the last ARC counts and the remaining decisions.
 
+### 25 December 2026 · Checking failed searches before opening augmentation
+
+In a local test with all 15 reported original failures, 20 new Ginkgo searches were still available on the failed folds. The queue report now identifies these by task, method and fold. The optional pause command checks all named tasks before writing. The test preserved attempts, restored the original settings and kept all 15 Ginkgo titer searches available. The 56 local checks passed in 22.71 seconds. The [ARC record](../PAPERS_TONIGHT.md#arc-progress) includes the separate LogD pruning and comparison files. Production fits, saved pruning counts and recovery remain to be checked.
+
 ### 24 December 2026 · Selecting the similarity hybrid
 
 The shared similarity comparison, s02 and s08 now compare the original and requested conditions on the fold's training scores.

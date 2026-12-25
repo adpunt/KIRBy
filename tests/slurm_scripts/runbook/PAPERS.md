@@ -658,6 +658,10 @@ python3 -Bu tests/experiments/papers/search_start.py --run "$NEW_RUN" --pause-ta
 
 To apply the preview, repeat the Python command with `--apply`. This changes the list of open searches for the named task. It holds new pruned, fast, full and reduced searches, including later additions for capped and uncapped augmentation. Older jobs at `b0ea8b23` also read the list of open tasks when choosing work. Running fits keep going. Saved attempts and scores are unchanged. Repeat any earlier preview of a change to the run settings, as its identifier may have changed.
 
+Several names after `--pause-task` or `--resume-task` make one change. The command checks every name before writing. For example, `--pause-task ginkgo_acsins ginkgo_hic` previews both tasks together. A pause covers all folds of the named tasks. Other tasks and independent experiments keep their existing requirements.
+
+The ARC report checks each ready capped and uncapped search against the original search on the same fold. A failed original does not prove the augmented search would fail. The report lists affected folds and recounts available work if new searches for the named tasks pause. Each preview leaves the plan intact. Use a fresh preview of augmentation after applying a pause.
+
 Once the failed fit is understood and corrected, replace `--pause-task` with `--resume-task`. Preview first and use `--apply` to lift the pause. All earlier prerequisites and attempt limits still apply. Lifting a pause cannot retry a fold that used both attempts.
 
 ## Check Ginkgo and the first experiments in one ARC session

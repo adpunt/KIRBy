@@ -204,6 +204,50 @@ def _augment(current, label, fast_uncapped=False):
     return proposed, additions, token if changes else None
 
 
+def _failed_originals(current, ready):
+    """Name only runnable augmented searches whose own original fold failed."""
+    affected = {}
+    settings = current.settings(False)
+    for row, step, key in ready:
+        if step['name'] != 'search_pruned':
+            continue
+        task = row['dataset']
+        fold, method = main_augmentation.parse(settings, task, step['name'], key)
+        if method == 'none':
+            continue
+        original = step['units'][main_augmentation.key(fold, 'none')]
+        if original['status'] == 'failed':
+            affected.setdefault(task, {}).setdefault(method, []).append(fold)
+    if affected:
+        count = sum(len(folds) for task in affected.values() for folds in task.values())
+        print(f'Check | {count} ready ' + ('search uses a fold' if count == 1 else 'searches use folds')
+              + ' where the original search failed.')
+        for task, methods in sorted(affected.items()):
+            detail = ' | '.join(f'{name} ' + ('fold ' if len(folds) == 1 else 'folds ')
+                                + ', '.join(map(str, sorted(folds)))
+                                for name, folds in sorted(methods.items()))
+            print(f'  {task} | {detail}')
+    return sorted(affected)
+
+
+def _pause_preview(current, ready, jobs, retries, waiting, prefix):
+    """Recalculate the queue because pauses can release other work."""
+    names = _failed_originals(current, ready)
+    if not names:
+        return
+    try:
+        settings = search_start.change_tasks(current, current.settings(False), names)
+    except ValueError as exc:
+        print(f'Cannot preview a pause | {exc}')
+        return
+    paused = _preview(current, settings, retries)
+    remaining = list(queue.papers_candidates(paused, settings, jobs))
+    _coverage(paused, remaining, waiting, prefix + 'If new searches for these tasks pause')
+    print('No pause applied. Preview a pause on all folds of the named tasks with')
+    print('python3 -Bu tests/experiments/papers/search_start.py --run '
+          + shlex.join([str(current.root), '--pause-task', *names]))
+
+
 def _apply_line(worker_repo, root, settings, token):
     """Keep the production command and reviewed settings together."""
     script = Path(worker_repo).resolve() / 'tests/experiments/papers/enable_augmentation.py'
@@ -323,6 +367,7 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=Fa
     for line in paper_results.gaps(current.state):
         print(line)
     _coverage(live, ready, waiting, prefix + 'Now')
+    _pause_preview(live, ready, jobs, retries, waiting, prefix)
     print(worker_queue.ready_breakdown(ready))
     ready_ids = {id(step['units'][key]) for _, step, key in ready}
     for cluster, step, task, key, unit, status, reason, _, _ in checked:
@@ -371,6 +416,7 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=Fa
             print('After adding augmentation | ' + main_augmentation.progress(future.state, settings))
             after = list(queue.papers_candidates(future, settings, jobs))
             _coverage(future, after, waiting, prefix + 'With both searches')
+            _pause_preview(future, after, jobs, retries, waiting, prefix)
             if independent_ok:
                 problems.extend(_first(future, jobs, retries, waiting, prefix, combined=True))
     except (OSError, ValueError, TypeError, KeyError) as exc:

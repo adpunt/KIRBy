@@ -720,6 +720,82 @@ def test_pause_does_not_admit_tasks_or_overwrite_concurrent_changes(tmp_path, mo
     assert current.settings() == dict(before, independent_change=True)
 
 
+def test_preview_detects_failed_originals_and_pause_preserves_other_searches(tmp_path, capsys):
+    from slurm_scripts import papers_tonight as report
+
+    affected = ['ginkgo_acsins', 'ginkgo_hic']
+    tasks = [*affected, 'abcov_kd', 'ginkgo_titer']
+    current = _make(tmp_path, tasks)
+    search_start.start(current.root, ['search_pruned'], apply=True)
+    _done(current, tasks)
+    with current.locked():
+        for name in tasks[:3]:
+            step = current.stage_of(current.row(name), 'search_pruned')
+            for u in step['units'].values():
+                u.update(status='failed', attempts=2)
+            current.close_stage_if_done(name, step)
+    path = current.root / ledger.SETTINGS_NAME
+    before = current.path.read_bytes(), path.read_bytes()
+    cfg, additions, token = report._augment(current, 'Preview', True)
+    assert set(additions) == set(affected + ['ginkgo_titer'])
+    future = report._preview(current, cfg, [], additions)
+    ready = list(report.queue.papers_candidates(future, cfg, []))
+    assert len(ready) == 35
+    capsys.readouterr()
+    report._pause_preview(future, ready, [], [], ({}, {}), '')
+    text = capsys.readouterr().out
+    assert '20 ready searches' in text
+    for name in affected:
+        assert f'{name} | capped folds 0, 1, 2, 3, 4 | uncapped folds 0, 1, 2, 3, 4' in text
+    assert 'abcov_kd' not in text and 'ginkgo_titer' not in text
+    assert '15 ready' in text and '--pause-task ginkgo_acsins ginkgo_hic' in text
+    assert len(list(report.queue.papers_candidates(future, cfg, []))) == 35
+    args = ['--run', str(current.root), '--pause-task', *affected]
+    search_start.main(args)
+    assert before == (current.path.read_bytes(), path.read_bytes())
+    search_start.main([*args, '--apply'])
+    assert current.path.read_bytes() == before[0]
+    proposed, again, new_token = report._augment(current, 'Preview', True)
+    assert again == additions and new_token != token
+    paused = report._preview(current, proposed, [], again)
+    remaining = list(report.queue.papers_candidates(paused, proposed, []))
+    assert len(remaining) == 15
+    assert not report._failed_originals(paused, remaining)
+    search_start.main(['--run', str(current.root), '--resume-task', *affected, '--apply'])
+    assert json.loads(before[1]) == current.settings()
+    assert current.path.read_bytes() == before[0]
+
+
+def test_preview_checks_the_same_fold_and_only_ready_searches(tmp_path, capsys):
+    from slurm_scripts import papers_tonight as report
+
+    task = 'ginkgo_hic'
+    current = _make(tmp_path, [task])
+    search_start.start(current.root, ['search_pruned'], apply=True)
+    cfg, additions, _ = report._augment(current, 'Preview', True)
+    future = report._preview(current, cfg, [], additions)
+    row = future.row(task)
+    step = future.stage_of(row, 'search_pruned')
+    step['units']['search_f1'].update(status='failed', attempts=2)
+    capsys.readouterr()
+    assert not report._failed_originals(future, [(row, step, 'search_f2__capped')])
+    assert not capsys.readouterr().out
+    assert report._failed_originals(future, [(row, step, 'search_f1__uncapped')]) == [task]
+    out = capsys.readouterr().out
+    assert 'uncapped fold 1' in out and '| capped' not in out
+
+
+def test_multiple_pauses_are_one_change(tmp_path):
+    current = _make(tmp_path)
+    search_start.start(current.root, ['search_pruned'], apply=True)
+    path = current.root / ledger.SETTINGS_NAME
+    before = path.read_bytes()
+    for names in ([], ['logd', 'logd'], ['logd', 'herg']):
+        with pytest.raises(ValueError):
+            search_start.start(current.root, pause_task=names, apply=True)
+        assert path.read_bytes() == before
+
+
 def test_bad_pause_never_opens_a_task(tmp_path):
     current = _make(tmp_path)
     search_start.start(current.root, ['search_pruned'], apply=True)

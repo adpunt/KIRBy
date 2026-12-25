@@ -402,6 +402,18 @@ def _change_task(current, settings, task, *, resume, report):
     return proposal
 
 
+def change_tasks(current, settings, names, *, resume=False, report=False):
+    """Prepare one settings change for all named tasks, or none if a name is invalid."""
+    if isinstance(names, str):
+        names = [names]
+    if (not isinstance(names, (list, tuple)) or not names
+            or any(type(t) is not str or not t for t in names) or len(set(names)) != len(names)):
+        raise ValueError('Name each prediction task once')
+    for name in names:
+        settings = _change_task(current, settings, name, resume=resume, report=report)
+    return settings
+
+
 def start(root, steps=(), *, apply=False, domains=None, isolated=False, use_full_winners=False,
           pause_task=None, resume_task=None):
     from experiments.papers import audit, ledger
@@ -416,12 +428,12 @@ def start(root, steps=(), *, apply=False, domains=None, isolated=False, use_full
     change_task = pause_task is not None or resume_task is not None
     if change_task and (steps or domains or isolated or use_full_winners
                         or (pause_task is not None and resume_task is not None)):
-        raise ValueError('Pause or resume one task separately from opening searches')
+        raise ValueError('Pause or resume tasks separately from opening searches')
+    names = pause_task if pause_task is not None else resume_task
 
     def proposed(*, report=False):
         if change_task:
-            task = pause_task if pause_task is not None else resume_task
-            return _change_task(current, json.loads(before), task, resume=resume_task is not None,
+            return change_tasks(current, json.loads(before), names, resume=resume_task is not None,
                                 report=report)
         if isolated:
             if use_full_winners:
@@ -454,7 +466,8 @@ def start(root, steps=(), *, apply=False, domains=None, isolated=False, use_full
                 finally:
                     Path(stream.name).unlink(missing_ok=True)
     if change_task:
-        print(f'Searches paused | {pause_task}' if pause_task else f'Pause lifted | {resume_task}')
+        label = 'Searches paused' if pause_task is not None else 'Pause lifted'
+        print(label + ' | ' + (names if isinstance(names, str) else ', '.join(names)))
     else:
         print(('Open in the isolated check only | ' if isolated else 'Open for eligible prediction tasks | ')
               + ', '.join(steps))
@@ -466,8 +479,10 @@ def main(argv=None):
     parser.add_argument('--run', required=True, type=Path)
     action = parser.add_mutually_exclusive_group()
     action.add_argument('--steps', nargs='+', choices=STANDARD)
-    action.add_argument('--pause-task', help='Keep new searches for this prediction task on hold')
-    action.add_argument('--resume-task', help='Lift a pause without resetting attempts')
+    action.add_argument('--pause-task', nargs='+', metavar='TASK',
+                        help='Keep new searches for the named tasks on hold')
+    action.add_argument('--resume-task', nargs='+', metavar='TASK',
+                        help='Lift pauses without resetting attempts')
     parser.add_argument('--isolated', action='store_true',
                         help='continue an isolated pruned search with --steps full_check')
     parser.add_argument('--domains', nargs='+', choices=DOMAINS,

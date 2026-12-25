@@ -8,6 +8,8 @@
 
 **25 December · ARC verified all 17 completed original searches across 195 planned folds.** Ginkgo titer and colloidal stability each have five [verified folds](#arc-progress). AC-SINS, Ginkgo HIC and anti-coronavirus binding (`abcov_kd`) each failed on all five folds. All 15 failures have exhausted both attempts. All 15 [logged configurations](#arc-progress) used a budget of ten features. The cause still needs checking on the saved inputs. The first independent experiments can proceed after their own checks.
 
+**Check before adding augmentation.** In a local copy with the reported failures, the ledger offered 20 more searches on the affected folds. Ginkgo AC-SINS and HIC each had five capped and five uncapped searches ready. AbCoV KD has no donors. The [report](tests/slurm_scripts/runbook/PAPERS.md#pause-searches-for-one-prediction-task) now shows the work available if the affected tasks pause. The pause is optional. All searches stay planned. No pause has been applied by this check.
+
 | What happens next | Who can do it | What confirms it worked |
 |---|---|---|
 | [Read the ARC report](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight) on the login node | ARC progress chat with Adelaide | Verified scores, retries, running job versions and how many ready calculations still need jobs |
@@ -286,6 +288,14 @@ Each line gives the best inner score for each model on one outer training fold. 
 - AbCoV KD, job `14323500`. All five folds used LightGBM, `wglobal_power2` and DeepLIFT. The internal evaluator was random forest on fold 3 and DNN elsewhere. Folds 2 and 4 stopped during pruning. Folds 0, 1 and 3 stopped later. Check every inner fold for the later errors.
 
 The [ARC check](tests/slurm_scripts/runbook/PAPERS.md#check-ginkgo-and-the-first-experiments-in-one-arc-session) reads only failed searches and tests each possible representation count against the saved training splits. The check keeps an undefined correlation separate from a valid score. All 48 local checks passed in 15.90 seconds. No failed production search was reset.
+
+**25 December, 02:30 UK time · LogD.** The ARC progress chat found 3,360 pruned scores and 180 full DNN scores for the interrupted pretraining comparison on fold 3, job `14323498`. No reduced DNN or SVM comparison files were listed. The 3,540 saved scores need verification. Main fold 0 on job `14323496` logged pruning configuration 3,056 of 3,360 and had no database scores. The checkpoint was 1,351,114 bytes at 21:15:14 on 24 December. The [saved work check](tests/experiments/papers/timeout_progress.py) reads the pruning scores separately. The number reusable on ARC remains unverified.
+
+**25 December, 02:27 UK time · View builds.** ARC checked the files and headers of 31 completed builds. The three QM9 properties share 14 missing files. hERG blocking needs 13, including MolCLR. The four FLAb builds still need 11 and nine inputs for Koenig expression and binding, and five and four for Adams expression and binding.
+
+Jobs launched at `6882e345` treat the private rebuild requests as unfinished checks of sample order. The code at `b0ea8b23` recognises the requests. Keep the existing QM9 and hERG rebuild records and attempt counts. Verify the first build in the next report. No build was active at 02:24.
+
+**25 December, 02:24 UK time · Searches.** hERG Ki main fold 0 reached 200 of 3,360 configurations during pruning after the kNN search. hERG IC50 pretraining fold 3 reached 1,847 of 2,240 configurations. The current part was estimated at 14 h 49 min with 11 h available. Fold 4 reached 1,626 and the time warning cleared. LogD pretraining fold 4 reached 55 of 240. All active D2 searches advanced.
 
 **25 December, 02:18 UK time · Saved progress.** Factor Xa main outer fold 1, job `14323499`, saved 3,925 of 4,736 general scores. The log reached 3,927. Another 811 scores are needed for that part. The separate pretraining comparison on job `14323472` had 75 of 180 LightGBM scores in the full comparison. hERG Ki main fold 0 reached 173 of 180 kNN configurations in the log. hERG IC50 pretraining fold 4 reached 1,598 of 2,240 configurations. At 11 hours 6 minutes left, the remaining 642 would need to average about 62 seconds before any later work. The latest took 166.5 seconds. LogD pretraining fold 4 advanced from 29 to 43 of 240.
 
