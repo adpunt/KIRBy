@@ -252,6 +252,65 @@ def test_quiet_view_log_shows_new_private_files_only(live):
     assert 'private view file' not in live.check(920)
 
 
+def test_noise_progress_while_a_fit_is_still_running(live, monkeypatch, capsys):
+    from experiments.noise import n07_remediation as n07, noise_identity
+    from experiments.noise import d_vs_dprime
+
+    now = 0
+    monkeypatch.setattr(n07, 'monotonic', lambda: now)
+    monkeypatch.setattr(noise_identity, 'expected_ids', lambda *a: {'logd': 'synthetic'})
+
+    def writer():
+        return n07.RowSink(live.root, 'n44_detect_and_clean', 'logd', 'outlier_p05')
+
+    def entry(name):
+        return dict(method=name, fold=0, level=1., draw=2, model_input='rf:base_1')
+
+    sink = writer()
+    live.check(10, score(94))
+    assert sink.write([entry('first')]) == 1
+    first = live.check(20, capsys.readouterr().out)
+    assert 'noise records saved 1' in first and '94/3344' not in first
+    assert 'fold 0 level 1.0 repetition 2 rf:base_1' in first
+    now = progress.PROGRESS_EVERY_S - 1
+    assert sink.write([entry('second')]) == 1
+    assert not capsys.readouterr().out
+    now += 1
+    assert sink.write([entry('second')]) == 0
+    assert not capsys.readouterr().out
+    assert sink.write([entry('third')]) == 1
+    next_report = live.check(320, capsys.readouterr().out)
+    assert '1 to 3 in 5 min' in next_report and '150.00 s per saved record' in next_report
+    assert 'WALL RISK' not in next_report and 's per sample' not in next_report
+
+    # Earlier saves and a failed write must never look like new results.
+    resumed = writer()
+    assert resumed.write([entry('first')]) == 0
+    with monkeypatch.context() as check:
+        def fail(*args):
+            raise OSError('no space')
+        check.setattr(d_vs_dprime, 'append_rows', fail)
+        with pytest.raises(OSError, match='no space'):
+            resumed.write([entry('fourth')])
+    assert not capsys.readouterr().out
+    assert resumed.write([entry('fourth')]) == 1
+    after = live.check(640, capsys.readouterr().out)
+    assert 'noise records saved 4' in after and '3 saved before this attempt' in after
+    assert '3 to 4' not in after and 's per saved record' not in after
+    assert 'QUIET' in live.check(1300)
+    final = live.check(1400, '    fold 0 level 1 draw 2: 4 rows, 798s\n')
+    assert 'noise records saved' not in final and 'QUIET' not in final
+
+
+def test_ordinary_noise_writer_keeps_previous_output(tmp_path, monkeypatch, capsys):
+    from experiments.noise import n07_remediation as n07
+
+    monkeypatch.delenv('KIRBY_PAPERS_RUN', raising=False)
+    sink = n07.RowSink(tmp_path, 'n44_detect_and_clean', 'logd', 'gaussian')
+    assert sink.write([dict(method='standard')]) == 1
+    assert not capsys.readouterr().out
+
+
 def test_noise_completion_replaces_earlier_search_count(live):
     live.check(10, score(94))
     one = live.check(800, '    fold 0 level 0.1 draw 2: 92 rows, 790s\n')

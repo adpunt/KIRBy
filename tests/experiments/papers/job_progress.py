@@ -140,6 +140,7 @@ def _position(point, history, timings, left, flags):
     if pace is not None:
         unit = ('configuration' if 'configuration' in point.label else
                 'epoch' if point.label == 'epoch' else
+                'saved record' if point.label == logs.NOISE_RECORDS else
                 'sequence' if sequences else 'sample')
         details.append(f'{pace:.2f} s per {unit}')
         if timed_count and 'QUIET' in flags and point.count + 20 <= point.total:

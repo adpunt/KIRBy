@@ -472,6 +472,14 @@ The 49 local checks include the saved similarity inputs and their summary. The A
 
 S02 checks the best single representation against the training scores. S05 checks each comparison against its saved scores. Failed fits keep a fold incomplete. S09 reads S02, S05 and S08 and runs last as requested in E6. Five artificial examples passed in 10.64 seconds. They do not determine which further S05 comparison to use. Checking the saved scores on ARC is still outstanding.
 
+### 25 December 2026 · Progress during noise experiments
+
+A synthetic restart wrote four records while the ledger still showed configuration 7 of 10 from the preceding search. The writer in `n07_remediation.py` now reports the first successful append for Papers noise work and the next successful append after each five-minute interval. The report in `progress_log.py` and `job_progress.py` shows the fold, noise level, repetition and configuration, including how many records were already present. Declined methods count as saved records. The report gives no estimate of remaining work from this count.
+
+The repeated check with `test_papers_job_progress.py` and the noise tests passed 123 checks in 26.27 seconds. The four saved records were byte-for-byte identical before and after. Duplicate saves and failed writes did not advance the count. A quiet log still triggered a warning.
+
+The local `_smoke_n44.py` used the n42 name and allowed three errors. The check now uses the same experiment name and error handling as the Papers cleanup worker. Both 140-second runs on 160 synthetic molecules wrote 462 records. A restart recognized all 462 original records without fitting again. The 460 paired RMSE values after cleanup agreed within 9 × 10⁻¹⁶. No repeated measurement counts were available for inverse variance weighting. Only one of 128 training labels reached the maximum, so the correction for a shared upper limit also declined. The second run reached a Gaussian process fit before the time limit. The complete local cleanup check has not passed. The full check still needs ARC. No paper result or setting changed.
+
 ### 25 December 2026 · Failed antibody searches shared by Papers 2 and 3
 
 The [saved errors](../PAPERS_TONIGHT.md#arc-progress) cover the 15 original pruned folds on AC-SINS, Ginkgo HIC and AbCoV KD. All 15 used ten features. Twelve stopped during pruning. The other three AbCoV folds need checks across all inner folds. The training-only check compares the recorded and current selections and counts predictions without replacing an undefined Spearman correlation. The ledger report groups saved errors by fold. All 48 local checks passed in 15.90 seconds on synthetic inputs and saved examples. The ARC diagnostic and a verified search on each task are outstanding.

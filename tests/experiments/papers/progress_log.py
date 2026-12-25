@@ -29,6 +29,9 @@ _SCORE = re.compile(r'^\[(\d{1,10})/(\d{1,10})\] ([^\s/]+)/.*?/b=(\d+)/ev=\S+: (
 _PRUNE = re.compile(r'^fold 0: (\d{1,10})/(\d{1,10})\b')
 _VIEW = re.compile(r'^(?:([\w.+-]+) )?[Pp]rogress: (\d{1,10})/(\d{1,10})\b')
 _VIEW_START = re.compile(r'^(?:\[dedup\] (?:embed_)?([\w.+-]+):|([\w.+-]+) \| .+\. Rebuilding in |Loading ([\w.+-]+) \()')
+NOISE_RECORDS = 'noise records saved'
+_SAVED = re.compile(r'^Noise records saved \| (\d{1,15}) \| (\d{1,15}) earlier \| '
+                    r'(fold \S+ level \S+ repetition \S+ \S+)$')
 _NOISE = re.compile(r'^fold (\d+) level ([\d.eE+-]+) draw (\d+)(?: (\S+))?: \d+ (?:rows|graded)\b')
 _EPOCH = re.compile(r'^([\w .+-]*?)epoch (\d{1,10}): train ')
 _FIT = re.compile(r'^step seconds: .* total (\d{1,9}(?:\.\d+)?)$')
@@ -251,13 +254,20 @@ def _measure(info, offset, data, started, now, history):
             elif match := _VIEW.match(line):
                 label, part = match[1] or 'view', ''
                 count, total = int(match[2]), int(match[3])
+            elif match := _SAVED.match(line):
+                count, earlier = int(match[1]), int(match[2])
+                if count <= earlier:
+                    continue
+                label, total, part = NOISE_RECORDS, 0, match[3]
+                if earlier:
+                    part += f' | {earlier} saved before this attempt'
             elif match := _EPOCH.match(line):
                 label, part = 'epoch', match[1].strip()
                 count, total = int(match[2]), 0
             else:
                 continue
             if (point.label and (point.label != label or point.total != total or count < point.count
-                                 or (label == 'epoch' and point.part != part))):
+                                 or (label in ('epoch', NOISE_RECORDS) and point.part != part))):
                 point.boundary = end
             if (point.part != part or point.label != label or point.total != total
                     or count != point.count + 1):
@@ -265,7 +275,8 @@ def _measure(info, offset, data, started, now, history):
             if label == 'configuration' and seconds:
                 timings.append(seconds)
             seconds = None
-            if point.count != count or point.label != label or point.total != total:
+            if (point.count != count or point.label != label or point.total != total
+                    or (label == NOISE_RECORDS and point.part != part)):
                 point.event = end
             point.label, point.part, point.count, point.total = label, part, count, total
     if not current:

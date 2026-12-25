@@ -129,6 +129,7 @@ Usage:
 """
 import sys
 import os
+from time import monotonic
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
@@ -2314,6 +2315,7 @@ class RowSink:
         if self.path:
             bind_scores(self.path, ids)
         self._check_units = bool(ids)
+        self._next_progress = 0.0
         self._unit_keys = None
         self._saved_keys = None
         self.done = done_keys(self.path) if self.path else set()
@@ -2377,6 +2379,14 @@ class RowSink:
             from experiments.noise.noise_identity import key_digest
             self._saved_keys.update(key_digest(k) for k in keys)
         self.n_written += len(new)
+        if self._check_units and monotonic() >= self._next_progress:
+            # Include declined methods. Only a completed append advances the count.
+            from experiments.orchestrate.runner import PROGRESS_EVERY_S
+            last = new[-1]
+            print(f"Noise records saved | {len(self.done)} | {self.n_on_disk_at_start} earlier | "
+                  f"fold {last.get('fold')} level {last.get('level')} "
+                  f"repetition {last.get('draw')} {last.get('model_input')}", flush=True)
+            self._next_progress = monotonic() + PROGRESS_EVERY_S
         return len(new)
 
     def summary(self):

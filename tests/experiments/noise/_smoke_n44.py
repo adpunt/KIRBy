@@ -52,11 +52,12 @@ va = np.arange(128, N)
 rmse = lambda a, b: float(np.sqrt(np.mean((np.asarray(a) - np.asarray(b)) ** 2)))
 metric = ('rmse', rmse, True)
 
-sink = n07.RowSink(_tmp, dc.EXP_ID, 'smoke', 'gaussian__smoke')
-errors = n42._Errors()
+condition = 'outlier_p05'
+sink = n07.RowSink(_tmp, dc.EXP_ID, 'smoke', condition)
+errors = dc._PapersErrors()
 counts, unavailable = {}, {}
-u = n42._Unit(ds='smoke', sink=sink, metric=metric, task_type='regression',
-              is_clf=False, condition='outlier_p05', level=1.0, draw=0, fold=0,
+u = n42._Unit(exp_id=dc.EXP_ID, ds='smoke', sink=sink, metric=metric, task_type='regression',
+              is_clf=False, condition=condition, level=1.0, draw=0, fold=0,
               model='rf', mi='rf:base_1', X_tr=X[tr], X_va=X[va], y0=y0[tr],
               y_clean=y_clean[tr], y_val=y_clean[va], g_tr=groups[tr],
               train_idx=tr, val_idx=va, prov={}, cliff_train=None,
@@ -71,7 +72,8 @@ spaces = {'own': dc._Space('own', X[tr], X[va], u),
 
 from experiments.noise import noise_timing
 from experiments.noise import noise_helpers as nh
-timing_file = noise_timing.timing_path(_tmp, dc.EXP_ID, 'smoke', 'outlier_p05')
+timing_file = noise_timing.timing_path(_tmp, dc.EXP_ID, 'smoke', condition)
+print(f'Checking {dc.EXP_ID} | {condition} | scores at {sink.path}', flush=True)
 t0 = time.time()
 with noise_timing.log_to(timing_file, experiment=dc.EXP_ID, dataset='smoke'):
     dc.run_unit(u, X[tr], X[va], spaces, None, {})
@@ -91,6 +93,8 @@ with open(sink.path) as fh:
     import json
     for line in fh:
         rows.append(json.loads(line))
+check({(r['experiment'], r['noise_condition']) for r in rows} == {(dc.EXP_ID, condition)},
+      'Every saved score names the cleanup experiment and noise condition')
 keys = [row_key(r) for r in rows]
 methods = sorted({r['method'] for r in rows})
 dets = sorted({r['method'].split('/')[1] for r in rows})
@@ -139,12 +143,12 @@ if errors.d:
     print('  errors:')
     for k, v in errors.d.items():
         print(f'    {k}: {v["count"]}x {v["first"][:160]}')
-check(len(errors.d) <= 3, f'{len(errors.d)} distinct errors (3 or fewer)')
+check(not errors.d, f'{len(errors.d)} unexpected errors during standard cleanup')
 
 # Adelaide's decisions of 2026-11-04 and 2026-12-01
 # (PAPER_3_NOISE_EXPERIMENTS.md section 1)
-check(dc.MODEL_INPUTS == ('base_1', 'hybrid', 'hybrid__general2'),
-      'model inputs are base_1, hybrid and hybrid__general2')
+check(dc.MODEL_INPUTS == ('base_1', 'hybrid', 'hybrid__general2') + dc.RESTRICTED_INPUTS,
+      'The configuration list matches the requested hybrid roles')
 _reg = {'task_type': 'regression', 'labels': list(range(100)), 'reps': {},
         'smiles': [str(i) for i in range(100)]}
 os.environ['KIRBY_NOISE_PROMOTE'] = 'n44'
@@ -170,7 +174,7 @@ _s2 = n07.RowSink(_tmp, dc.EXP_ID, 'smoke', 'twins_off')
 n07.dprime_rows(_s2, dataset_name='smoke', cleaned={'X': X[tr], 'y': y0[tr] + 0.1, 'sample_weight': None},
                 X_tr=X[tr], y_D=y0[tr], X_va=X[va], y_va=y_clean[va], metric=metric,
                 task_type='regression', y_clean=y_clean[tr], models=('rf',),
-                identity=n07.row_identity(dataset_name='smoke', experiment='n44', method='a/b',
+                identity=n07.row_identity(dataset_name='smoke', experiment=dc.EXP_ID, method='a/b',
                                           method_setting='s', similarity_setting='none',
                                           model_input='rf:base_1', noise_condition='outlier_p05',
                                           level=1.0, draw=0, fold=0), twins=False)
@@ -191,14 +195,14 @@ check(not any('/reliability_weight' in r['method'] for r in rows),
 _sec = n07.RowSink(_tmp, dc.EXP_ID, 'smoke', 'outlier_p05__second_run')
 _mask = np.zeros(len(tr), dtype=bool); _mask[:10] = True
 _rand = np.zeros(len(tr), dtype=bool); _rand[10:20] = True
-u2 = n42._Unit(ds='smoke', sink=_sec, metric=metric, task_type='regression',
+u2 = n42._Unit(exp_id=dc.EXP_ID, ds='smoke', sink=_sec, metric=metric, task_type='regression',
                is_clf=False, condition='outlier_p05', level=1.0, draw=0, fold=0,
                model='rf', mi='rf:base_1', X_tr=X[tr], X_va=X[va], y0=y0[tr],
                y_clean=y_clean[tr], y_val=y_clean[va], g_tr=groups[tr],
                train_idx=tr, val_idx=va, prov={}, cliff_train=None,
                rand_train=None, cliff_sets=[('defA', _mask, _rand), ('defB', _rand, _mask)],
                measurement_counts=None, row_models=('rf',),
-               takes_weight=True, learner_factories={}, errors=n42._Errors(),
+               takes_weight=True, learner_factories={}, errors=dc._PapersErrors(),
                unavailable={}, counts={}, fold_similarity=None, twins=True,
                no_random_twin=True, plain_unlabelled=True,
                second_run={'cliff_definitions': ['defA', 'defB'],
@@ -206,6 +210,8 @@ u2 = n42._Unit(ds='smoke', sink=_sec, metric=metric, task_type='regression',
 u2.cmask = cmask[tr]; u2.detection = {}
 dc.run_unit(u2, X[tr], X[va], {'own': dc._Space('own', X[tr], X[va], u2)}, None, {})
 _r2 = [json.loads(l) for l in open(_sec.path)]
+check({(r['experiment'], r['noise_condition']) for r in _r2} == {(dc.EXP_ID, condition)},
+      'Every saved variant names the cleanup experiment and noise condition')
 _m2 = {r['method'] for r in _r2}
 check(_m2 == {f'n44/random/remove{t}' for t in ('', '__shuffled_twin',
                                                  '__shuffled_scores_twin')},
@@ -277,7 +283,7 @@ _sim = type('Sim', (), {'kept': [(_S, 5, 'rank')], 'nb': {'s0': {}}, 'with_schem
 _ds, _nc = dc.detector_scores, dc.nc.cached_detector_scores
 dc.detector_scores = lambda sp, name: np.linspace(0, 1, len(tr))
 dc.nc.cached_detector_scores = lambda *a, **k: np.linspace(0, 1, len(tr))
-_u3 = n42._Unit(ds='smoke', sink=n07.RowSink(None, dc.EXP_ID, 'smoke'), metric=metric, task_type='regression',
+_u3 = n42._Unit(exp_id=dc.EXP_ID, ds='smoke', sink=n07.RowSink(None, dc.EXP_ID, 'smoke'), metric=metric, task_type='regression',
                 is_clf=False, condition='outlier_p05', level=1.0, draw=0, fold=0, model='rf', mi='rf:base_1',
                 X_tr=X[tr], X_va=X[va], y0=y0[tr], y_clean=y_clean[tr], y_val=y_clean[va], g_tr=groups[tr],
                 train_idx=tr, val_idx=va, prov={}, cliff_train=None, rand_train=None, measurement_counts=None,

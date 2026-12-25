@@ -448,6 +448,8 @@ The December plan lacks these six comparisons from the outline. The two marked t
 
 ### Paper 3 similarity and noise
 
+**25 December · Progress during a noise experiment.** Updated workers report the first saved record and how many came from earlier attempts. Later updates follow new saves at five-minute intervals. The count includes cleanups that declined. A local restart with three earlier records and one new record preserved the saved file exactly. [Checks and limits](PAPER3_IMPLEMENTATION/07_progress.md#25-december-2026--progress-during-noise-experiments). ARC verification is still outstanding.
+
 For MoleculeACE the ledger now checks each Matthews correlation, recall and precision against the counts of molecules. It checks the combined results over 30 targets and keeps the last complete file if one calculation fails. The isolated five-fold check is still needed on ARC.
 
 S01 now checks the held-out Spearman correlation for each representation, distance and fold. It compares the mean and spread with the fold scores. Four local checks passed. [The first ARC check](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc) still needs to run.
