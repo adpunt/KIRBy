@@ -262,6 +262,11 @@ def test_find_separate_check_after_disconnect_and_reject_changed_inputs(source, 
                 error=reason, log=str(log), seconds=600, rc=124)
     current.save()
     record = current.path.read_bytes()
+    # Scheduled augmentation must not hide an independent timeout.
+    cfg['searches']['pruned']['augmentation'] = ['capped', 'uncapped']
+    cfg['searches']['fast']['augmentation'] = ['uncapped']
+    (root / ledger.SETTINGS_NAME).write_text(json.dumps(cfg))
+    assert early.prepare(root, shared, existing=True) == folder
     early.progress(root, cfg)
     text = capsys.readouterr().out
     assert folder.name in text and '--only moleculeace --retry-timeout' in text

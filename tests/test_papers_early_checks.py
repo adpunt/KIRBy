@@ -26,6 +26,34 @@ def test_five_folds_without_any_search(tmp_path, monkeypatch):
         early.prepare(copy)
 
 
+def test_search_changes_preserve_the_separate_checks(tmp_path):
+    from copy import deepcopy
+    root = tmp_path / 'source'
+    cfg = ledger.default_settings(root / 'cache', None)
+    cfg['experiments_search'] = 'pruned'
+    cfg['open_search_tasks'] = ['ginkgo_acsins', 'herg_ki']
+    first = early._check_root(root, cfg)
+    augmented = deepcopy(cfg)
+    augmented['searches']['pruned']['augmentation'] = ['capped', 'uncapped']
+    augmented['searches']['fast']['augmentation'] = ['uncapped']
+    augmented['open_search_tasks'] = ['herg_ki']
+    augmented['paused_search_tasks'] = ['ginkgo_acsins']
+    augmented['early_experiments'] = {'paper2': ['c01', 'c04'], 'paper3': ['s01']}
+    before = deepcopy(augmented)
+    assert early._check_root(root, augmented) == first and augmented == before
+    different = deepcopy(augmented)
+    different['n_outer_folds'] = 4
+    assert early._check_root(root, different) != first
+    # Already created under an older release after adding augmentation.
+    previous = early._check_path(root, augmented, None, None)
+    assert previous != first
+    previous.mkdir()
+    assert early._check_root(root, augmented) == previous
+    augmented['searches']['fast']['augmentation'] = ['capped']
+    with pytest.raises(ValueError, match='only uncapped'):
+        early._check_root(root, augmented)
+
+
 def test_wait_for_time_and_keep_the_independent_check(tmp_path, monkeypatch):
     monkeypatch.setattr(early, 'session', lambda source: None)
     monkeypatch.setattr(early, 'prepare', lambda *args: tmp_path)

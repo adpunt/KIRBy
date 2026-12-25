@@ -45,6 +45,31 @@ def session(source=None):
 
 
 def _check_root(source, settings, data=None, digests=None):
+    """The independent checks run with all searches closed.
+
+    Keep any exact directory created by an earlier version. For new checks,
+    neither adding augmentation nor pausing a search changes the inputs.
+    """
+    from copy import deepcopy
+    from experiments.papers import main_augmentation as aug, search_start
+
+    original = _check_path(source, settings, data, digests)
+    common = deepcopy(settings)
+    tasks, paused = search_start._task_lists(common)
+    if paused:
+        common[search_start.TASKS] = sorted(tasks + paused)
+        del common[search_start.PAUSED]
+    if 'pruned' in common.get('searches', {}):
+        if aug.fast_uncapped(common):
+            del common['searches']['fast'][aug.FIELD]
+        if aug.choices(common):
+            del common['searches']['pruned'][aug.FIELD]
+    if original.is_symlink() or original.exists():
+        return original
+    return _check_path(source, common, data, digests)
+
+
+def _check_path(source, settings, data, digests):
     # The production list of separately opened experiments is removed when
     # making the private copy. Opening S01 must not restart C01 or C04.
     key = [str(source), {k: v for k, v in settings.items() if k != 'early_experiments'},

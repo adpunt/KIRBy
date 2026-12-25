@@ -7,6 +7,14 @@ Status words: not started / in progress / done. Done means the code was run and 
 brief, not only written.
 
 
+## 25 December 2026 · Finding the same checks after opening searches
+
+A3 in progress. A small December example lost both the hERG Ki check and the MoleculeACE timeout after adding capped and uncapped. The production search settings changed each directory name. Both separate checks run with the searches closed.
+
+`papers_early_checks.py` keeps the earlier directory if present. For new checks the name is independent of these two additions and of pausing or resuming tasks in the same list. The source directory, other settings and all MoleculeACE file identities still matter. The same example found both directories and the previous timeout. The saved ledger was unchanged.
+
+All 146 local checks passed in 58 seconds. The 61 warnings include artificial fits with equal allocations or unused features. The first production opening on ARC remains to be confirmed.
+
 ## 25 December 2026 · Previous timeouts in isolated checks
 
 A3 in progress. On ARC the earlier MoleculeACE result appeared to time out after 0.7 seconds. A synthetic run reproduced the report in 0.004 seconds without calling a worker. The comparison had reached its 600 second limit on the earlier attempt.
