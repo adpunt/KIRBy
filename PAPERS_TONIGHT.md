@@ -179,6 +179,10 @@ Check these separately for each group of experiments. Report the entire study as
 
 **24 December, 22:13 UK time.** ARC loaded the separate copy at `f51810ef` on `arc-login02`. No fit started there. Production jobs and settings are unchanged by that command. The next check needs an [interactive ARC CPU](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc). There is no reason to repeat the original pruned hERG Ki search.
 
+**25 December · hERG Ki restart.** The check now reports how many of the four scores it saved and how many corresponding feature checks still match. It reads the exact attempt that ran out of time. It suggests resuming only when it finds the original environment and a record for each started fit. An unfinished fit can still need repeating.
+
+Four small local checks passed. The SVM example reused the score after interruption and rebuilt the missing features. A changed result failed verification even when the command reported success. An active check and an attempt without the required files gave no restart command. The synthetic data produced equal weights in some fits and some selected fewer features than requested. These are diagnostics. The ARC examples are outstanding.
+
 The check uses the same 1,129 training molecules and keeps 283 out of selection. It tries the capped and uncapped versions of one DNN and one SVM hybrid. For each it records validation scores for the different amounts of augmentation, the inner RMSE and the final feature count. If none improves on the original features, zero added features is a valid result. An absent or invalid score cannot establish that.
 
 The earlier change at `9d9d663e` is included in the current check. It rebuilds the hybrid using the same DNN or SVM, RMSE and training groups as the search. The earlier check could use a different model to decide how many augmentation features to keep. C02 already supplied these settings. Local checks on synthetic data covered SVM, interruption recovery, and rejecting a predictive rebuild with donors but no model. These checks supply no paper results. ARC still needs to run the four examples.

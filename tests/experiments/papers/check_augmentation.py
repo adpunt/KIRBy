@@ -4,7 +4,7 @@ Use an existing choice per model for a short fit and a database read. These
 scores cannot complete a search or select a winner for either paper.
 """
 import argparse
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 import faulthandler
 import fcntl
 import hashlib
@@ -119,6 +119,8 @@ def checked_choice(record):
 
 def _finished(output, request, file, model, method, metric, score):
     result = json.loads(output.read_text())
+    if not isinstance(result, dict):
+        raise ValueError(f'Invalid augmentation check at {output}')
     recorded = result.pop('verified_sha256', None)
     if (recorded != _digest([request, result, hashlib.sha256(file.read_bytes()).hexdigest()])
             or result['score'] != score or result['model'] != model or result['method'] != method
@@ -128,55 +130,78 @@ def _finished(output, request, file, model, method, metric, score):
     return dict(result, verified_sha256=recorded)
 
 
-def progress(root):
-    """Read the latest isolated check without importing data or restarting any fit."""
-    logs = root / 'logs'
-    try:
-        if logs.is_symlink():
-            raise ValueError('Expected a private logs directory')
-        attempts = [p for p in logs.glob('check_augmentation_*') if p.is_dir() and not p.is_symlink()]
-        if not attempts:
-            print('hERG Ki | no isolated augmentation check found')
-            return
-        directory = max(attempts, key=lambda p: p.stat().st_mtime_ns)
+def _read_attempt(root, directory):
+    """Read only after the writer releases its lock. Old checks had no lock."""
+    lock = directory / '.lock'
+    if (directory.parent != root / 'logs' or not directory.name.startswith('check_augmentation_')
+            or directory.is_symlink() or not directory.is_dir() or lock.is_symlink()):
+        raise ValueError(f'Expected a private augmentation check in {root / "logs"}')
+    with lock.open('rb') if lock.is_file() else nullcontext() as stream:
+        if stream is not None:
+            fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        if any(p.is_symlink() for p in directory.rglob('*')):
+            raise ValueError(f'Linked check files in {directory}')
         environment = directory / 'environment.json'
-        if environment.is_symlink():
-            raise ValueError(f'Linked environment file at {environment}')
         info = json.loads(environment.read_text()) if environment.is_file() else {}
-        if info and Path(info['run']).resolve() != root.resolve():
+        if not isinstance(info, dict) or (info and Path(info['run']).resolve() != root.resolve()):
             raise ValueError(f'Different run at {directory}')
-        saved = 0
-        resumable = bool(info.get('revision') and (directory / '.lock').is_file())
-        done = []
+        required = ('revision', 'files', 'version', 'versions', 'machine', 'settings')
+        resumable = stream is not None and all(info.get(k) for k in required)
+        saved, done = 0, []
         for model in ('dnn', 'svm'):
             for method in aug.METHODS:
                 folder = directory / f'{model}_{method}'
                 db = full_budget._database(folder, TASK, 5, 0)
                 result, request = folder / 'check.json', folder / 'request.json'
-                if result.is_symlink() or request.is_symlink():
-                    raise ValueError(f'Linked check files in {folder}')
-                if (db.exists() or result.exists()) and not request.is_file():
+                if request.is_file():
+                    inputs = json.loads(request.read_text())
+                    if not isinstance(inputs, dict) or not inputs.get('inputs') or not inputs.get('configuration'):
+                        raise ValueError(f'Incomplete request at {request}')
+                elif folder.exists() and any(folder.iterdir()):
                     resumable = False
                 score = _saved_score(db, model, method)
                 if score is not None:
                     saved += 1
-                if result.is_file() and request.is_file() and score is not None:
-                    digest = _digest(json.loads(request.read_text()))
-                    done.append(_finished(result, digest, db, model, method, 'rmse', score))
+                if result.exists():
+                    if score is None or not request.is_file():
+                        raise ValueError(f'Missing score or original inputs for {result}')
+                    done.append(_finished(result, _digest(inputs), db, model, method, 'rmse', score))
+        return info['revision'] if resumable else None, saved, done
+
+
+def progress(root, directory=None, *, interrupted=False):
+    """Read one isolated check without loading molecules or restarting a fit."""
+    logs = root / 'logs'
+    try:
+        if logs.is_symlink():
+            raise ValueError('Expected a private logs directory')
+        if directory is None:
+            attempts = [p for p in logs.glob('check_augmentation_*') if p.is_dir() and not p.is_symlink()]
+            if not attempts:
+                print('hERG Ki | no isolated augmentation check found')
+                return False
+            directory = max(attempts, key=lambda p: p.stat().st_mtime_ns)
+        revision, saved, done = _read_attempt(root, directory)
         print(f'hERG Ki | {directory.name} | {saved}/4 scores saved | '
               f'{len(done)}/4 feature checks recorded and unchanged')
         for fit_record in done:
             print(f"  {fit_record['model']} {fit_record['method']} | "
                   f"inner RMSE {fit_record['score']:.6g} | {fit_record['features']} features "
                   f"including {fit_record['added']} added")
-        if len(done) < 4:
-            if resumable:
-                print(f"  If interrupted, use revision {info['revision'][:8]} and "
-                      f"add --resume-augmentation {directory.name}")
-            else:
-                print('  This earlier check cannot resume because it lacks the original input record.')
+        if not revision:
+            print('  This check cannot resume without the original inputs and environment. '
+                  'Start a separate check using --only augmentation --use-remaining.')
+            return False
+        if interrupted or len(done) < 4:
+            print(f"  If interrupted, use revision {revision[:8]} and "
+                  f"add --resume-augmentation {directory.name}")
+            return False
+        return True
+    except BlockingIOError:
+        print(f'hERG Ki | {directory.name} is in use. Check its progress after the current fit finishes.')
     except (OSError, ValueError, TypeError, KeyError, sqlite3.Error) as exc:
         print(f'hERG Ki | could not verify the isolated augmentation check | {exc}')
+    return False
 
 
 def fit(task, model, grid, data, train, held, saved, method, cache):

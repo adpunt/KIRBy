@@ -84,7 +84,18 @@ def test_choose_remaining_checks_on_short_session(tmp_path, monkeypatch):
     assert calls == ['saved-work']
 
 
-def test_only_the_isolated_search_can_be_used_for_augmentation(tmp_path, monkeypatch):
+def _environment(directory):
+    import json
+    (directory / '.lock').touch()
+    (directory / 'environment.json').write_text(json.dumps(dict(
+        run=str(directory.parent.parent), revision='ab123456', files={'file': 'sha'},
+        machine='x86_64', settings={'KIRBY_STANDARD_PRUNED': '1'},
+        version='3.11', versions={'torch': '2.2.2'})))
+
+
+def test_only_the_isolated_search_can_be_used_for_augmentation(tmp_path, monkeypatch, capsys):
+    import hashlib
+    import sqlite3
     import json
     from experiments.papers import check_augmentation as check
 
@@ -112,14 +123,21 @@ def test_only_the_isolated_search_can_be_used_for_augmentation(tmp_path, monkeyp
         assert args == ['--run', str(root), '--directory', str(log.parent)]
         assert log.parent.parent == root / 'logs'
         log.write_text('completed\n')
+        _environment(log.parent)
         for model in ('svm', 'dnn'):
             for method in check.aug.METHODS:
                 folder = log.parent / f'{model}_{method}'
                 folder.mkdir()
-                database = folder / 'results.db'
-                database.touch()
-                (folder / 'check.json').write_text(json.dumps(dict(
-                    model=model, method=method, db=str(database), added=3, metric='rmse')))
+                digest = check._request(folder, {'fold': 0}, {'budgets': [10]})
+                db = check.full_budget._database(folder, 'herg_ki', 5, 0)
+                db.parent.mkdir()
+                with sqlite3.connect(db) as conn:
+                    conn.execute('CREATE TABLE results(model TEXT, aug_strategy TEXT, score_mean REAL)')
+                    conn.execute('INSERT INTO results VALUES (?,?,.45)', (model, method))
+                data = dict(model=model, method=method, score=.45, db=str(db),
+                            metric='rmse', features=10, added=3)
+                data['verified_sha256'] = check._digest([digest, data, hashlib.sha256(db.read_bytes()).hexdigest()])
+                (folder / 'check.json').write_text(json.dumps(data))
         return 0
 
     def timeout(name, seconds, args, log, env):
@@ -128,13 +146,16 @@ def test_only_the_isolated_search_can_be_used_for_augmentation(tmp_path, monkeyp
 
     monkeypatch.setattr(early.papers_first_checks, '_run', examples)
     assert early.run_augmentation(root, 600)
+    assert '4/4 feature checks' in capsys.readouterr().out
     monkeypatch.setattr(early.papers_first_checks, '_run', timeout)
     assert not early.run_augmentation(root, 600)
+    message = capsys.readouterr().out
+    assert 'cannot resume' in message and '--resume-augmentation' not in message
     assert len(list((root / 'logs').glob('check_augmentation_*'))) == 2
     assert all(path.read_bytes() == val for path, val in before.items())
     assert not (root / 'cache').exists()
-    folder = next((root / 'logs').glob('check_augmentation_*'))
-    (folder / 'environment.json').write_text('{}')
+    folder, = (d for d in (root / 'logs').glob('check_augmentation_*') if not (d / '.lock').exists())
+    _environment(folder)
 
     def continue_check(name, seconds, args, log, env):
         assert seconds == 3299
@@ -144,6 +165,17 @@ def test_only_the_isolated_search_can_be_used_for_augmentation(tmp_path, monkeyp
 
     monkeypatch.setattr(early.papers_first_checks, '_run', continue_check)
     assert not early.run_augmentation(root, None, folder.name)
+    assert f'--resume-augmentation {folder.name}' in capsys.readouterr().out
+
+    def damaged(name, seconds, args, log, env):
+        examples(name, seconds, args, log, env)
+        file = log.parent / 'dnn_capped' / 'check.json'
+        file.write_text(json.dumps(dict(json.loads(file.read_text()), score=.40)))
+        return 0
+    monkeypatch.setattr(early.papers_first_checks, '_run', damaged)
+    assert not early.run_augmentation(root, 600)
+    message = capsys.readouterr().out
+    assert 'could not verify' in message and 'FINISHED' not in message
     for bad in ('../other', 'check_augmentation_../a', str(folder), 'check_augmentation_missing'):
         with pytest.raises(ValueError, match='previous check'):
             early.run_augmentation(root, 600, bad)
@@ -224,23 +256,35 @@ def test_augmentation_progress_counts_scores_separately_from_rebuilt_features(tm
     assert before.st_mtime_ns == db.stat().st_mtime_ns
     with sqlite3.connect(db) as conn:
         conn.execute("INSERT INTO results VALUES ('dnn','capped',.45)")
-    (folder / 'environment.json').write_text(json.dumps(dict(run=str(tmp_path), revision='ab123456')))
-    (folder / '.lock').touch()
-    (root / 'request.json').write_text('{"budget": 10}')
+    _environment(folder)
+    request = dict(inputs={'fold': 0}, configuration={'budgets': [10]})
+    (root / 'request.json').write_text(json.dumps(request))
     check.progress(tmp_path)
     output = capsys.readouterr().out
     assert '1/4 scores saved' in output and '0/4 feature checks' in output
     assert '--resume-augmentation check_augmentation_one' in output
     data = dict(model='dnn', method='capped', score=.45, db=str(db), metric='rmse', features=10, added=3)
-    data['verified_sha256'] = check._digest([check._digest({'budget': 10}), data,
+    data['verified_sha256'] = check._digest([check._digest(request), data,
                                              hashlib.sha256(db.read_bytes()).hexdigest()])
     (root / 'check.json').write_text(json.dumps(data))
     check.progress(tmp_path)
     output = capsys.readouterr().out
     assert '1/4 feature checks' in output and 'inner RMSE 0.45' in output
-    (root / 'request.json').write_text('{"budget": 20}')
-    check.progress(tmp_path)
+    import fcntl
+    with (folder / '.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        assert not check.progress(tmp_path)
+        message = capsys.readouterr().out
+        assert 'in use' in message and '--resume-augmentation' not in message
+    (root / 'request.json').write_text(json.dumps(dict(request, configuration={'budgets': [20]})))
+    assert not check.progress(tmp_path)
     assert 'could not verify' in capsys.readouterr().out
+    (root / 'request.json').write_text(json.dumps(request))
+    with sqlite3.connect(db) as conn:
+        conn.execute('DELETE FROM results')
+    assert not check.progress(tmp_path)
+    message = capsys.readouterr().out
+    assert 'Missing score' in message and '--resume-augmentation' not in message
 
 def test_no_donor_chosen_needs_real_validation_scores():
     from experiments.papers import check_augmentation as check

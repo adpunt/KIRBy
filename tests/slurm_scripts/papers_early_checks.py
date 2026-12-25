@@ -145,18 +145,12 @@ def run_augmentation(root, limit, resume=None):
         reason = 'TIMEOUT' if code is None else f'Exit code {code}'
         print(f'{reason} | augmentation | {elapsed:.1f} seconds')
         if code is None:
-            print(f'To continue, add --resume-augmentation {directory.name} to the command')
+            check_augmentation.progress(root, directory, interrupted=True)
         papers_first_checks._summary('check_augmentation', log, True, crashed=code is not None and code < 0)
         return False
-    for model in ('svm', 'dnn'):
-        for method in check_augmentation.aug.METHODS:
-            folder = directory / f'{model}_{method}'
-            result = json.loads((folder / 'check.json').read_text())
-            db = Path(result['db']).resolve(strict=True)
-            if (result['model'] != model or result['method'] != method
-                    or not check_augmentation.checked_choice(result)
-                    or result['metric'] != 'rmse' or not db.is_relative_to(folder) or not db.is_file()):
-                raise ValueError(f'Check the saved {model} {method} features in {folder}')
+    if not check_augmentation.progress(root, directory):
+        print('Check augmentation | the four scores and rebuilt features did not pass verification')
+        return False
     print(f'FINISHED | augmentation | {elapsed:.1f} seconds | example fits only', flush=True)
     return True
 
