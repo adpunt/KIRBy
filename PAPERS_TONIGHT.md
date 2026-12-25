@@ -42,7 +42,7 @@ The queue report and the independent S01 and MoleculeACE comparisons now accept 
 
 The [queue report](tests/slurm_scripts/runbook/PAPERS.md#pause-searches-for-one-prediction-task) now shows both estimates when the first experiments and a pause are previewed together. On the same local copy, 150 waiting jobs left 276 calculations uncovered with both augmentation methods and the first experiments. Pausing new searches for AC-SINS and HIC left 256 uncovered. Both estimates included the independent experiments. These are examples from the earlier counts. Use the live report before submitting jobs.
 
-**Recovering the 15 failures.** The ordinary reset cleared the error and both attempts on the test copy. Use the [reviewed retry](tests/slurm_scripts/runbook/PAPERS.md#retry-a-corrected-antibody-search) for a confirmed correction. Keep the other failures closed. ARC has yet to confirm which failed fits the changed selection fixes.
+**Recovering the 15 failures.** The ordinary reset cleared the error and both attempts on the test copy. Use the [reviewed retry](tests/slurm_scripts/runbook/PAPERS.md#retry-a-corrected-antibody-search) for a confirmed correction. Keep the other failures closed. ARC has yet to confirm which failed fits the changed selection fixes. The updated retry preview can read the check from `7359cb53`. It distinguishes a missing Spearman score from a failure to allocate features and requires a finite score for the changed selection on the same training split.
 
 ## What still needs doing
 

@@ -38,6 +38,50 @@ def hold(root, settings, task, step, key, work):
     return None
 
 
+def _confirmed(root, task, fold, lines):
+    """Also check reports from the first version that saved paired fits."""
+    from experiments.papers import check_ginkgo as check
+    if not lines or not lines[0].startswith(f'Outer fold {fold} | '):
+        raise ValueError(f'Unexpected outer fold in the antibody report for {task} fold {fold}')
+    details, pruning, expected = check.recorded_failure(root, task, fold)
+    model, alloc, imp, budget, ev = details
+    which = 'pruning folds' if pruning else 'all inner folds'
+    choice = (alloc, int(budget), imp, ev)
+    if not lines[0].endswith(f' | {which} | {model} {choice}'):
+        raise ValueError(f'Check the previous configuration for {task} fold {fold}')
+    inner = None
+    complete = False
+    previous, current = {}, set()
+    for line in lines:
+        if line.startswith('  Inner fold '):
+            index = int(line.split(' | ')[0].split()[-1])
+            if index != (0 if inner is None else inner + 1):
+                return False
+            inner = index
+        elif line.startswith('  Check | previous selection | representation count '):
+            _, _, count, message = line.split(' | ', 3)
+            reason = check._reason(message, details)
+            if not reason or inner is None:
+                return False
+            failures = previous.setdefault(count.split()[-1], {})
+            if inner in failures:
+                return False
+            failures[inner] = reason
+        elif line.startswith('  Check |'):
+            return False
+        elif ' | highest scoring views | Spearman ' in line:
+            count, _, score = line.split(' | ')
+            if -1 <= float(score.split()[-1]) <= 1:
+                current.add((count.split()[-1], inner))
+        elif line.startswith('  Current selection | '):
+            total = re.fullmatch(r'  Current selection \| ([1-9]\d*)/\1 fits with finite Spearman', line)
+            complete = bool(total)
+    return bool(expected and complete and inner is not None and any(
+        check.matches(errors, expected, inner + 1)
+        and all((count, i) in current for i in errors)
+        for count, errors in previous.items()))
+
+
 def _proofs(root, check):
     if not re.fullmatch(r'check_ginkgo_[A-Za-z0-9_-]+', check):
         raise ValueError('Use the name of a saved antibody check in this run')
@@ -45,7 +89,7 @@ def _proofs(root, check):
     full_check._plain(root, path)
     if not path.is_file() or path.stat().st_nlink != 1:
         raise ValueError('Expected the original check log')
-    results = {}
+    results, seen, lines = {}, set(), []
     title = None
     finished = False
     with path.open(errors='replace') as stream:
@@ -55,14 +99,24 @@ def _proofs(root, check):
                 if finished:
                     raise ValueError('Several reports in the same log')
                 title = line[len(diag.BEGIN):]
+                lines = []
+            elif line.startswith('Outer fold '):
+                lines = [line]
             elif line.startswith(diag.RECOVERED):
                 task, number, proof = line[len(diag.RECOVERED):].split(' | ')
                 if (finished or task not in diag.TASKS or diag.TASKS[task] != title
-                        or not re.fullmatch('[0-4]', number) or (task, number) in results):
+                        or not re.fullmatch('[0-4]', number) or (task, number) in seen):
                     raise ValueError('Unexpected or repeated fit in the antibody report')
-                results[task, number] = proof
+                seen.add((task, number))
+                if _confirmed(root, task, number, lines):
+                    results[task, number] = proof
+                else:
+                    print(f'{task} fold {number} | earlier error unconfirmed, no retry offered')
             elif line == diag.FINISH:
                 finished = True
+            elif lines and line.startswith(('  Check |', '  Inner fold ', '  Representation count ',
+                                            '  Current selection | ')):
+                lines.append(line)
     if not finished:
         raise ValueError('Incomplete antibody check. No retries released.')
     return results

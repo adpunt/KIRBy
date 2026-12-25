@@ -47,8 +47,17 @@ def example(tmp_path):
     digest = diag.evidence(root, TASK, 1, units[KEY], inputs)
     log = _file(root)
     log.parent.mkdir(parents=True)
+    spec = 'lightgbm/wglobal_power2/deeplift/b=10/ev=rf'
+    (root / 'logs' / f'{TASK}__search_pruned__{KEY}.log').write_text(
+        f'RuntimeError: Incomplete search at {spec}: No finite score for {spec}\n')
     log.write_text(f'{diag.BEGIN}{diag.TASKS[TASK]}\n'
                    f'{diag.IDENTITY}{TASK} | {diag.attempts(units)}\n'
+                   "Outer fold 1 | checked 80 training samples | all inner folds | "
+                   "lightgbm ('wglobal_power2', 10, 'deeplift', 'rf')\n"
+                   '  Inner fold 0 | 64 training samples | 16 validation samples\n'
+                   f'  Check | previous selection | representation count 2 | No finite score for {spec}\n'
+                   '  Representation count 2 | highest scoring views | Spearman 0.61\n'
+                   '  Current selection | 1/1 fits with finite Spearman\n'
                    f'{diag.RECOVERED}{TASK} | 1 | {digest}\n'
                    f'{diag.TASKS[TASK]} | current fit still fails on outer folds 0, 2, 3, 4\n'
                    f'{diag.FINISH}\n')
@@ -136,6 +145,22 @@ def test_changed_evidence_cannot_spend_an_attempt(example, bad):
     else:
         with pytest.raises(ValueError):
             retry.review(root, CHECK, token)
+    assert example.path.read_bytes() == before
+
+
+@pytest.mark.parametrize('original,replacement', [
+    ('No finite score for', 'Unrelated problem'),
+    ('No finite score for', 'not one of the 2 representations could be scored'),
+    ('No finite score for lightgbm/', 'No finite score for gp/'),
+    ('Spearman 0.61', 'Spearman nan'),
+    ('1/1 fits with finite Spearman', '1/2 fits with finite Spearman'),
+    ('count 2 | highest', 'count 3 | highest'),
+])
+def test_earlier_report_needs_the_same_error_and_the_paired_score(example, original, replacement):
+    path = _file(example.root)
+    before = example.path.read_bytes()
+    path.write_text(path.read_text().replace(original, replacement))
+    assert retry.review(example.root, CHECK) is None
     assert example.path.read_bytes() == before
 
 

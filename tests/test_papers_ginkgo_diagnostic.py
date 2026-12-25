@@ -73,10 +73,12 @@ def test_absent_allocation_scores_do_not_blame_groups(monkeypatch):
 
 
 @pytest.mark.parametrize('task,error,pruning', [
-    ('ginkgo_acsins', '!! fold-0 eval FAILED [gp/softmax_T1/deeplift/b=10/ev=dnn]: ValueError', True),
+    ('ginkgo_acsins', '!! fold-0 eval FAILED [gp/softmax_T1/deeplift/b=10/ev=dnn]: '
+                      'ValueError: No finite score for gp/softmax_T1/deeplift/b=10/ev=dnn', True),
     ('ginkgo_acsins', '!! fold-0 eval FAILED [gp/performance_weighted/deeplift/b=10/ev=gp]: '
                       'ValueError: All folds failed', True),
-    ('ginkgo_hic', '!! fold-0 eval FAILED [gp/power_2/lightgbm_gain/b=10/ev=dnn]: ValueError', True),
+    ('ginkgo_hic', '!! fold-0 eval FAILED [gp/power_2/lightgbm_gain/b=10/ev=dnn]: '
+                   'ValueError: No finite score for gp/power_2/lightgbm_gain/b=10/ev=dnn', True),
     ('abcov_kd', 'RuntimeError: Incomplete search at lightgbm/wglobal_power2/deeplift/b=10/ev=rf: '
                  'No finite score for lightgbm/wglobal_power2/deeplift/b=10/ev=rf', False),
     ('abcov_kd', 'ValueError: No finite score for lightgbm/wglobal_power2/deeplift/b=10/ev=dnn', False),
@@ -123,7 +125,7 @@ def test_diagnosis_matches_saved_fold_and_leaves_pending_folds_alone(
         _, path = search_inputs._paths(settings, task, 'pruned', 1)
         path.parent.mkdir(parents=True)
         path.write_text(json.dumps(actual))
-        monkeypatch.setattr(check, 'replay', lambda *args: seen.append(args) or (0, 1))
+        monkeypatch.setattr(check, 'replay', lambda *args, expected: seen.append(args) or (0, 1))
         assert check.check(root, task) == 0
         assert len(seen) == 2 and seen[0] == (base, task, cache)
         assert seen[1][:2] == (cache, f'{task}__ocv5f1s42')
@@ -132,7 +134,7 @@ def test_diagnosis_matches_saved_fold_and_leaves_pending_folds_alone(
         if entropy in names:
             np.testing.assert_array_equal(seen[1][2][entropy].outer.train, tr)
         assert f'Reproduced failure and verified the changed fit | {task} | 1 |' in capsys.readouterr().out
-        monkeypatch.setattr(check, 'replay', lambda *args: (1, 0))
+        monkeypatch.setattr(check, 'replay', lambda *args, expected: (1, 0))
         assert check.check(root, task) == 1
         assert 'current fit still fails on outer folds 1' in capsys.readouterr().out
         labels[0] += 1
@@ -209,3 +211,17 @@ def test_changed_selection_checks_old_failure_and_new_score_with_same_fold(tmp_p
     assert 'error did not recur' not in output
     assert _view_order.ranked is original
     assert not list(tmp_path.rglob('*.db'))
+    # This selection used to fail because neither view had a usable allocation score.
+    # It cannot explain a failure at the later Spearman calculation.
+    assert check.replay(tmp_path, 'test_ginkgo', views, labels, groups, saved, logged,
+                        expected='score') == (0, 0)
+    assert check.replay(tmp_path, 'test_ginkgo', views, labels, groups, saved, logged,
+                        expected='allocation') == (0, 2)
+
+    def unrelated(*args, **kwargs):
+        _view_order.ranked(views, scores)
+        raise ValueError('Unrelated input problem')
+
+    monkeypatch.setattr(engine, '_evaluate_hybrid_config', unrelated)
+    with pytest.raises(ValueError, match='Unrelated input'):
+        check.replay(tmp_path, 'test_ginkgo', views, labels, groups, saved, logged)

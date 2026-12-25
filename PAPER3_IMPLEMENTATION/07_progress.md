@@ -7,6 +7,12 @@ Status words: not started / in progress / done. Done means the code was run and 
 brief, not only written.
 
 
+## 25 December 2026 · What counts as a corrected antibody fit
+
+A2 in progress. The diagnostic accepted an unrelated input error followed by a finite Spearman correlation as evidence that the previous problem was corrected. `check_ginkgo.py` now distinguishes an undefined score from a failure to allocate features. `retry_failed_searches.py` also checks the earlier configuration, fold and paired score in reports from `7359cb53`. One test that named the wrong fold tried to open the wrong file first. Moving the fold check before the read resolved it. All 77 selected tests passed.
+
+On an artificial grouped example the check from `7359cb53` reproduced a failure to allocate features on both inner folds. Four fits with the revised selection gave finite scores. The new review accepted the matching error and declined the same evidence for a different error. No production failure was retried. The corresponding checks on ARC are outstanding.
+
 ## 25 December 2026 · Comparing augmented searches and earlier saved work
 
 A2 in progress. In a local example one missing time hid a measured two-second difference on the other fold. `matched_searches.py` and `search_report.py` now show both mean inner scores, the timing coverage and, where recorded, the actual range of winning feature counts for full capped and full uncapped. Early evaluation counts cannot exceed the number of full configurations for the same model, budget and condition. All 92 checks of comparisons, pruning recovery, full and augmented searches passed. Production results still need the matching full searches.

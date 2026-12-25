@@ -23,18 +23,44 @@ INCOMPLETE = re.compile(r'Incomplete search at ' + _CONFIG + r':')
 UNDEFINED = re.compile(r'No finite score for ' + _CONFIG)
 
 
-def failure(log):
-    """Only a recorded pruning error restricts the check to the folds used for pruning."""
+def _failure(log):
+    """Read the last failure and its cause from the same attempt."""
     latest = re.split(r'(?m)^=== \d{4}-\d\d-\d\d ', log)[-1]
-    events = [(m.start(), m.groups(), early) for pattern, early in
+    events = [(m.start(), m, early) for pattern, early in
               ((FAILED, True), (INCOMPLETE, False)) for m in pattern.finditer(latest)]
     if events:
-        _, details, pruning = max(events)
-        return details, pruning
+        _, match, pruning = max(events, key=lambda x: x[0])
+        message = latest[match.end():].partition('\n')[0]
+        score = UNDEFINED.search(message)
+        reason = ('score' if score and score.groups() == match.groups() else
+                  'allocation' if 'All folds failed' in message else None)
+        return match.groups(), pruning, reason
     errors = UNDEFINED.findall(latest)
     if errors:
-        return errors[-1], False
+        return errors[-1], False, 'score'
     raise ValueError('No recorded configuration for the latest failed search')
+
+
+def failure(log):
+    """Only a recorded pruning error restricts the check to the folds used for pruning."""
+    return _failure(log)[:2]
+
+
+def recorded_failure(root, task, fold):
+    log = root / 'logs' / f'{task}__search_pruned__search_f{fold}.log'
+    full_check._plain(root, log)
+    with log.open('rb') as stream:
+        stream.seek(max(0, stream.seek(0, 2) - 65536))
+        return _failure(stream.read().decode(errors='replace'))
+
+
+def _reason(message, settings):
+    missing = UNDEFINED.search(message)
+    if missing and missing.groups() == settings:
+        return 'score'
+    if re.search(r'not one of the \d+ representations could be scored', message):
+        return 'allocation'
+    return None
 
 
 def failed_settings(log, grid, names):
@@ -94,7 +120,7 @@ def _scores(cache, namespace, reps, y, groups, tr, i, evaluator, importance):
     return imp, scores
 
 
-def replay(cache, namespace, reps, labels, groups, saved, logged, pruning=True):
+def replay(cache, namespace, reps, labels, groups, saved, logged, pruning=True, *, expected=None):
     """Only the outer training samples reach the original fit function."""
     from experiments._shared import resolve_pruning_mode
     from kirby import _view_order
@@ -110,7 +136,7 @@ def replay(cache, namespace, reps, labels, groups, saved, logged, pruning=True):
     if not grouped or len(splits) != saved['inner_folds'] or saved['metric'] != 'spearman':
         raise ValueError('Check inner folds and metric')
     metric, lower = BUILTIN_METRICS['spearman']
-    previous_failures = current_failures = compared = 0
+    previous, current_failures, compared = {}, 0, 0
     selected = splits[:schedule.get('vote_folds', 1)] if pruning else splits
     for i, (tr, va) in enumerate(selected):
         print(f'  Inner fold {i} | {len(tr)} training samples | {len(va)} validation samples | '
@@ -135,6 +161,11 @@ def replay(cache, namespace, reps, labels, groups, saved, logged, pruning=True):
                 return True
             except ValueError as exc:
                 print(f'  Check | {selection} | representation count {count or "all"} | {exc}', flush=True)
+                if selection == 'previous selection':
+                    reason = _reason(str(exc), (model, alloc, imp, str(budget), ev))
+                    if reason is None:
+                        raise
+                    previous.setdefault(count, {})[i] = reason
                 return False
 
         for count in counts:
@@ -152,7 +183,6 @@ def replay(cache, namespace, reps, labels, groups, saved, logged, pruning=True):
             if choose.call_count != 1:
                 raise ValueError('Could not reproduce the previous selection of views')
             current_ok = fit(count, 'highest scoring views')
-            previous_failures += not previous_ok
             current_failures += not current_ok
             if not previous_ok and current_ok:
                 print(f'  Representation count {count} | only the earlier selection failed '
@@ -161,9 +191,20 @@ def replay(cache, namespace, reps, labels, groups, saved, logged, pruning=True):
         raise ValueError('No matching antibody fits checked')
     print(f'  Current selection | {compared - current_failures}/{compared} fits with finite Spearman',
           flush=True)
+    previous_failures = sum(len(reasons) for reasons in previous.values()
+                            if matches(reasons, expected, len(selected)))
     if not current_failures and not previous_failures:
         print('  The error did not recur on these saved inputs. Keep the failed record for review.')
     return current_failures, previous_failures
+
+
+def matches(reasons, expected, n_folds):
+    """A missing allocation on a single fold cannot reproduce an undefined mean score."""
+    if expected == 'allocation':
+        return set(reasons) == set(range(n_folds)) and set(reasons.values()) == {'allocation'}
+    if expected == 'score':
+        return set(reasons.values()) == {'score'}
+    return expected is None and bool(reasons)
 
 
 def check(root, task=TASK):
@@ -212,22 +253,17 @@ def check(root, task=TASK):
             actual = search_inputs.record(task, sample, tr, held, fold=fold, n=5, seed=42, suffix=None)
             if saved != actual or set(groups[tr]) & set(groups[held]):
                 raise ValueError('Check the training samples, groups, labels, views and settings')
-            log = root / 'logs' / f'{task}__search_pruned__search_f{fold}.log'
-            full_check._plain(root, log)
-            with log.open('rb') as stream:
-                stream.seek(max(0, log.stat().st_size - 65536))
-                text = stream.read().decode(errors='replace')
-            details, pruning = failure(text)
+            details, pruning, expected = recorded_failure(root, task, fold)
             logged = _configuration(details, saved['general'], saved['view_order'])
             which = 'pruning folds' if pruning else 'all inner folds'
             print(f'Outer fold {fold} | checked {len(tr)} training samples | '
                   f'{which} | {logged[0]} {logged[1]}', flush=True)
             current_errors, earlier_errors = replay(
                 cache, db.stem, training_views.training_subset(sample['reps'], tr),
-                y[tr], groups[tr], saved, logged, pruning)
+                y[tr], groups[tr], saved, logged, pruning, expected=expected)
             if current_errors:
                 unresolved.append(fold)
-            elif earlier_errors:
+            elif expected and earlier_errors:
                 proof = antibody_diagnostic.evidence(
                     root, task, fold, units[f'search_f{fold}'], saved)
                 print(f'{antibody_diagnostic.RECOVERED}{task} | {fold} | {proof}', flush=True)
