@@ -57,7 +57,9 @@ def grading(monkeypatch, tmp_path):
         state.calls.append((u.mi, len(u.y0)))
         if state.failed:
             u.errors.add('detector=synthetic', RuntimeError('fit failed'))
-        return {'random': np.arange(len(u.y0), dtype=float)}, {}, {
+        settings, _ = n45._flag_settings(u.model, u.learner_factories, u.is_clf)
+        flags = {k: np.arange(len(u.y0)) % 5 == 0 for k in settings}
+        return {'random': np.arange(len(u.y0), dtype=float)}, flags, {
             'synthetic': 'no neighbour setting was built for this unit'}
 
     monkeypatch.setattr(n45, 'get_model_factories', factories)
@@ -142,7 +144,8 @@ def test_real_missing_input_requires_a_specific_reason(grading):
     assert fold['not_scored']['hybrid@svm']['synthetic']
 
 
-@pytest.mark.parametrize('damage', ['missing_model', 'missing_input', 'failed', 'lost', 'changed'])
+@pytest.mark.parametrize('damage', ['missing_model', 'missing_input', 'failed', 'lost', 'changed',
+                                    'flags', 'order', 'no_settings'])
 def test_real_label_summary_requires_matching_models_and_detector_arrays(grading, damage):
     from experiments.noise.detector_grades import check_real_scores
     result = n45.run_real_noise(*grading.args)
@@ -155,6 +158,12 @@ def test_real_label_summary_requires_matching_models_and_detector_arrays(grading
         result['per_fold']['0']['scored_inputs'].remove('hybrid@svm')
     elif damage == 'failed':
         result['per_fold']['0']['not_scored']['hybrid@svm']['synthetic'] = 'failed'
+    elif damage == 'flags':
+        result['per_fold']['0']['held_out_flags']['hybrid@svm'].clear()
+    elif damage == 'order':
+        result['per_fold']['0']['held_out_indices'].reverse()
+    elif damage == 'no_settings':
+        del result['flag_settings']
     elif damage == 'lost':
         result['per_row_scores_keys'].popitem()
     else:

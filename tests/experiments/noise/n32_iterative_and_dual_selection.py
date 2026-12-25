@@ -196,6 +196,7 @@ from experiments.noise.noise_helpers import (
     configuration_record, inject_condition, decided_conditions,
     decided_levels, dataset_knn_group, level_unit, CONFIGURATION_SPACES,
 )
+from experiments.noise.learner_exchange import ITLM_ALPHAS
 from experiments.noise.n07_remediation import _predict_for_metric
 from kirby.noise_spec import GROUPED_STRATEGIES
 from kirby.scaling import FeatureScaler
@@ -246,7 +247,6 @@ FLAG_SHARES = (0.05, 0.10, 0.20)
 # cuts the list to its first draw for censoring and leaves every other kind
 # at these three.
 NOISE_DRAWS = (0, 1, 2)
-ITLM_ALPHAS = (0.8, 0.9, 0.95)
 ITLM_ROUNDS = 4
 EXCHANGE_ROUNDS = 2
 EXCHANGE_LEARNERS = ('lightgbm', 'svm')

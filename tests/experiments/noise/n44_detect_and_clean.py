@@ -146,6 +146,7 @@ from experiments.cliffs.required import n44_needs_definitions, n44_request_id
 from experiments.decided_grid import decided_models
 from experiments.dataset_policy import noise_groups_for
 from experiments.noise import noise_views
+from experiments.noise.learner_exchange import TWO_LEARNER_DETECTOR
 from experiments.noise.noise_helpers import pass_configurations, paper3_layout
 from experiments.noise.noise_identity import expected_ids, unavailable_input
 from experiments.noise.saved_fits import cleanup_search_problem, finished_cleanup_fit
@@ -386,7 +387,7 @@ CONTROL_DETECTORS = ('random',)
 # 2026-11-02; handoff 4.1 calls it a DC cell and n43 defers it here. It runs
 # only where the dataset has a second decided model to be the other learner,
 # and the unit's own model is the first.
-TWO_LEARNER_DETECTOR = 'two_learner_small_loss'
+
 # Detectors whose score is a per-molecule spread (variance or SD), for the
 # inverse-variance weight: n23's sources less the neighbour one, plus the
 # evidential network's variance.

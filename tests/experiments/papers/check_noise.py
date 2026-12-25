@@ -499,7 +499,8 @@ def validate_result(path, dataset, unit_key, expected_folds, summary, *, options
                     delivered = path.with_name(f'{dataset}__real_noise_per_row.npz')
                     _record(first_files, delivered, reduced=True)
                     check_ids(delivered, reduced_search_ids, inputs=inputs)
-                    check_real_scores(real, delivered, models, spaces, folds)
+                    check_real_scores(real, delivered, models, spaces, folds,
+                                      training_folds=summary['folds'])
         if condition in ('outlier_p05', 'outlier_only_p05', 'shift_only_p10', 'censoring'):
             require(score_count(summary) > 0, 'missing flags of known content')
         if not score_count(summary):

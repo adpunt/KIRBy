@@ -6,16 +6,11 @@ HANDOFF_NOISE_RESTRUCTURE.md (in git history), section 2 (working name DG). Writ
 Replaces n06, n22, n31 and track B of n13. The old files stay where they are
 until the author says the new ones replace them.
 
-THE DETECTORS. Every detector n44 uses, imported from n44 so the two lists
-cannot drift: n44.REGISTRY_DETECTORS (the registry with its aliases dropped),
-n44.RESIDUAL_DETECTORS (n32's six), n44.N41_DETECTORS (n41's three), n41's
-and the random control. The neighbour
-detectors (n44.NEIGHBOUR_DETECTORS) are scored under every neighbour setting,
-every neighbour count in n07.sweep_ks() and, for the ones that read it, every
-counting scheme in n07.sweep_schemes(). Grading fits no model, so no setting
-is screened out (the rule n06, n13 track B and n22 already followed). On a
-classification dataset the regression-only detectors
-(n44.REGRESSION_ONLY_DETECTORS) are not scored and say why.
+THE DETECTORS. N45 uses N44's detectors and random control. Neighbor
+detectors use every neighbor setting, count and applicable weighting.
+N44's two learners supply actual flags on eligible regression tasks.
+Precision and recall use the molecules flagged by either learner.
+The flags stay separate from detector rankings and flags of known content.
 
 THE DETECTOR SPACES. n44's: per decided model and outer fold, the model's
 best single representation (base_1) and its first general hybrid
@@ -146,7 +141,10 @@ from experiments._shared import (
 )
 from experiments.decided_grid import decided_models
 from experiments.dataset_policy import noise_groups_for
-from experiments.noise import noise_views
+from experiments.noise import n45_flags, noise_views
+from experiments.noise.learner_exchange import (
+    REASON_FLAG_CLASSIFICATION, REASON_NO_SECOND, flag_settings as _flag_settings,
+)
 from experiments.noise.noise_helpers import pass_configurations, paper3_layout
 from experiments.noise.similarity_space import RESTRICTED_INPUTS
 from experiments.noise.noise_helpers import (
@@ -203,6 +201,7 @@ SCORE_DETECTORS = tuple(
                 + n44.N41_DETECTORS + n44.CONTROL_DETECTORS)
     if d not in n44.NEIGHBOUR_DETECTORS and d != 'conformal_rescaled')
 NEIGHBOUR_DETECTORS = tuple(n44.NEIGHBOUR_DETECTORS)
+FLAG_METHOD = n44.TWO_LEARNER_DETECTOR
 REGRESSION_ONLY_DETECTORS = tuple(d for d in n44.REGRESSION_ONLY_DETECTORS
                                   if d != 'conformal_rescaled')
 
@@ -213,9 +212,9 @@ OPERATIONS = tuple(n31.OPERATIONS)
 # Operations that read the out-of-fold prediction of a regression label.
 OPERATIONS_NEEDING_P = ('rewrite', 'bayes_shrink')
 
-REASON_LEVEL_0 = 'level 0: no training label moved, so there is nothing to find'
-REASON_EVERY_LABEL = ('every training label moved under this kind, so no '
-                      'molecule is untouched to tell apart')
+REASON_LEVEL_0 = n45_flags.REASON_LEVEL_0
+REASON_NONE_MOVED = n45_flags.REASON_NONE_MOVED
+REASON_EVERY_LABEL = n45_flags.REASON_EVERY_LABEL
 REASON_NO_ORACLE_CLF = (
     'not built on classification: n31 skipped classification and n44 builds '
     'its oracle flags only under DETECTION_IS_DEFINED, which holds no flip '
@@ -257,11 +256,11 @@ def reads_scheme(det):
 
 
 class _GradeUnit:
-    """What n44.detector_scores, n44.flag_detectors and the neighbour lists
-    read off a unit: ds, y0, g_tr, is_clf, errors, condition, level, draw,
-    fold, mi, model, unavailable."""
+    """Supply the same learner factories and bookkeeping as N44."""
 
     def __init__(self, **kw):
+        self.learner_factories = {}
+        self.counts = {}
         self.__dict__.update(kw)
 
 
@@ -305,19 +304,30 @@ def grade_scores(cmask, scores, condition):
 
 
 def grade_flags(cmask, flags, condition):
-    """A flag detector: precision and recall of its flags, chance beside."""
-    m = np.asarray(cmask, dtype=bool)
-    f = np.asarray(flags, dtype=bool)
-    if not f.any():
-        return None, 'the detector flagged no molecule'
-    g, why = grade_scores(m, f.astype(float), condition)
-    if g is None:
-        return None, why
-    g['flag_precision'] = float(m[f].mean())
-    g['flag_recall'] = float(m[f].sum()) / float(m.sum())
-    g['n_flagged'] = int(f.sum())
-    g['chance_flag_precision'] = float(m.mean())
-    return g, None
+    """Compare the actual flags with the injected mask, including empty lists."""
+    if not detection_is_defined(condition):
+        return None, REASON_EVERY_LABEL
+    mask = n45_flags.boolean_mask(cmask, len(flags))
+    if not mask.any() or mask.all():
+        return None, REASON_EVERY_LABEL if mask.all() else REASON_NONE_MOVED
+    return n45_flags.record(flags, mask), None
+
+
+def _actual_flags(u, sp):
+    """N44 records a failed exchange in errors and can return a partial list."""
+    expected, reason = _flag_settings(u.model, u.learner_factories, u.is_clf)
+    if reason:
+        return {}, {FLAG_METHOD: reason}
+    flags = {}
+    for name, values in n44.flag_detectors(sp):
+        if name not in expected or name in flags:
+            raise ValueError(f'n45 unexpected or repeated flagging setting {name}')
+        flags[name] = n45_flags.boolean_mask(values, len(u.y0))
+    error = _first_error(u.errors, f'detector={FLAG_METHOD}|')
+    if error or set(flags) != set(expected):
+        raise ValueError(f'n45 incomplete {FLAG_METHOD} flags for {u.mi}: '
+                         f'{error or sorted(set(expected) - set(flags))}')
+    return flags, {}
 
 
 # ---------------------------------------------------------------------------
@@ -369,6 +379,8 @@ def all_scores(u, sp, lists_by_setting, *, ks=None, schemes=None,
     schemes = tuple(n07.sweep_schemes() if schemes is None else schemes)
     scores, flags, reasons = {}, {}, {}
     want = None if detectors is None else set(detectors)
+    if want is None or FLAG_METHOD in want:
+        flags, reasons = _actual_flags(u, sp)
 
     for det in SCORE_DETECTORS:
         if want is not None and det not in want:
@@ -598,7 +610,7 @@ def grade_unit(u, X_tr, X_va, lists_by_setting, *, sink, y_clean, y_val,
 
     Returns the record that goes into the unit's checkpoint line:
       detection        {detector key: grade_scores}
-      flag_detection   {flag detector key: grade_flags}
+      flag_detection   actual flags and their precision and recall per setting
       not_graded       {detector key: why}
       ceiling          ceiling_record
       oracle           realised precision per (share, precision, seed)
@@ -606,10 +618,15 @@ def grade_unit(u, X_tr, X_va, lists_by_setting, *, sink, y_clean, y_val,
     t0 = time.time()
     sp = n44._Space('own', X_tr, X_va, u)
     rec = {'detection': {}, 'flag_detection': {}, 'not_graded': {}}
-    defined = (float(u.level) > 0 and u.cmask is not None
-               and detection_is_defined(u.condition)
-               and 0 < int(np.sum(u.cmask)) < len(u.y0))
-    if defined:
+    mask = None
+    flag_reason = None
+    if float(u.level) > 0 and detection_is_defined(u.condition):
+        mask = n45_flags.boolean_mask(u.cmask, len(u.y0))
+        if detectors is None or FLAG_METHOD in detectors:
+            _, flag_reason = _flag_settings(u.model, u.learner_factories, u.is_clf)
+            if flag_reason is None:
+                rec['flag_target_hex'] = n45_flags.pack(mask)
+    if mask is not None and mask.any() and not mask.all():
         scores, flags, reasons = all_scores(
             u, sp, lists_by_setting, ks=ks, schemes=schemes,
             detectors=detectors)
@@ -628,9 +645,13 @@ def grade_unit(u, X_tr, X_va, lists_by_setting, *, sink, y_clean, y_val,
                 rec['flag_detection'][key] = g
     else:
         why = REASON_LEVEL_0 if float(u.level) <= 0 else REASON_EVERY_LABEL
-        names = [d for d in SCORE_DETECTORS + NEIGHBOUR_DETECTORS
+        if mask is not None and not mask.any():
+            why = REASON_NONE_MOVED
+        names = [d for d in SCORE_DETECTORS + NEIGHBOUR_DETECTORS + (FLAG_METHOD,)
                  if detectors is None or d in detectors]
         rec['not_graded'] = {d: why for d in names}
+        if flag_reason:
+            rec['not_graded'][FLAG_METHOD] = flag_reason
     rec['ceiling'] = ceiling_record(u, sp, y_clean, noise_groups_tr)
     n_before = sink.n_written
     rec['oracle'] = oracle_rows(u, sp, sink, X_va=X_va, y_clean=y_clean,
@@ -716,6 +737,17 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
     folds, n_folds = noise_outer_folds(data, config)
     decided, models, factories = _models_for(
         dataset_name, task_type, model_sample_count(folds, len(labels)), kwargs.get('models'))
+    flag_settings = {m: (_flag_settings(m, factories, is_clf) if detection_is_defined(condition)
+                         else ((), REASON_EVERY_LABEL)) for m in models}
+    detectors = {
+        'score': list(SCORE_DETECTORS), 'neighbour': list(NEIGHBOUR_DETECTORS),
+        'flag': [FLAG_METHOD], 'detection_defined': bool(detection_is_defined(condition)),
+        'flag_settings': {m: list(keys) for m, (keys, _) in flag_settings.items()},
+        'flag_not_applicable': {m: why for m, (_, why) in flag_settings.items() if why},
+        'flag_order': 'train_indices, most significant bit first',
+        'regression_only': list(REGRESSION_ONLY_DETECTORS),
+        'source': 'n44_detect_and_clean, imported'}
+    training = {int(f): (len(tr), n45_flags.training_id(tr)) for f, tr, _ in folds}
     takes_weight = {m: bool(nc.fit_takes_sample_weight(factories[m]))
                     for m in models}
 
@@ -751,12 +783,19 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
     unavailable_inputs = []
     n_done = n_resumed = 0
 
+    def _check_flags(key, value):
+        n_train, training_id = training[key[0]]
+        n45_flags.check_injected(value, condition, key, training_id, n_train, detectors)
+
     def _done(key):
-        k = units._k(key)
-        if not papers:
-            return k in units.entries
-        value = units.entries.get(k)
-        return graded(value) and sink.unit_saved(value)
+        value = units.entries.get(units._k(key))
+        if not graded(value) or not sink.unit_saved(value):
+            return False
+        try:
+            _check_flags(key, value)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return False
+        return True
 
     print(f"  condition {condition}; levels {list(levels)} "
           f"({level_unit(condition, is_clf)}); {len(passes)} (level, draw) "
@@ -771,6 +810,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
         saved = {f'{lv:g}|{dr}': fold_ckpt.get([int(fold_i), float(lv), int(dr)])
                  for lv, dr in passes}
         frec_old = {'n_train': len(train_idx), 'n_val': len(val_idx),
+                    'train_indices': train_idx.tolist(),
                     'passes': {k: v for k, v in saved.items() if v is not None}}
         if all(_done(k) for k in all_keys) and (not papers or all(saved.values())):
             fold_records[str(fold_i)] = frec_old
@@ -857,6 +897,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                         level=float(level), draw=int(draw), fold=int(fold_i),
                         model=m, mi=f'{m}:{mi}', y0=y0, g_tr=g_tr,
                         cmask=cmask, takes_weight=takes_weight[m],
+                        learner_factories=factories,
                         errors=u_err, unavailable=unavailable)
                     lists = None
                     if settings:
@@ -879,6 +920,9 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                                              metric=metric, task_type=task_type,
                                              noise_groups_tr=ng_tr, ks=ks,
                                              schemes=schemes)
+                        rec['flag_result_id'] = n45_flags.result_id(
+                            rec, condition, ukey, training[int(fold_i)][1])
+                        _check_flags(ukey, rec)
                     except Exception as exc:
                         u_err.add(f'unit|{m}:{mi}', exc)
                         rec = {'error': f'{type(exc).__name__}: {exc}'}
@@ -897,8 +941,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                           f"{time.time() - t0:.0f}s")
 
     if papers:
-        complete = {tuple(json.loads(k)) for k, v in units.entries.items()
-                    if graded(v) and sink.unit_saved(v)}
+        complete = {tuple(key) for key in map(json.loads, units.entries) if _done(key)}
         check_coverage(passes, [int(f) for f, _, _ in folds], models,
                        MODEL_INPUTS, complete, unavailable_inputs)
         if any(len(fr['passes']) != len(passes) for fr in fold_records.values()):
@@ -918,15 +961,10 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
         'n_folds': int(n_folds), 'folds_run': [int(f) for f, _t, _v in folds],
         'models': models, 'models_decided': decided,
         'model_inputs': list(MODEL_INPUTS),
-        'detectors': {'score': list(SCORE_DETECTORS),
-                      'neighbour': list(NEIGHBOUR_DETECTORS),
-                      'flag': [],
-                      'regression_only': list(REGRESSION_ONLY_DETECTORS),
-                      'source': 'n44_detect_and_clean, imported'},
+        'detectors': detectors,
         'neighbour_settings': [s.name for s in settings],
         'neighbour_ks': list(ks), 'neighbour_schemes': list(schemes),
-        'neighbour_screen': ('none: grading fits no model, so every '
-                             '(setting, k, scheme) is scored'),
+        'neighbour_screen': 'every neighbor setting is graded',
         'set_precision_flags': {'precisions': list(PRECISIONS),
                                 'flag_shares': list(FLAG_SHARES),
                                 'seeds': list(FLAG_SEEDS),
@@ -954,6 +992,9 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
 
 DETECTION_KEYS = ('detection_auroc', 'detection_average_precision',
                   'detection_precision_at_k')
+FLAG_KEYS = ('flag_precision', 'chance_flag_precision', 'flag_recall',
+             'chance_flag_recall', 'n_flagged', 'n_damaged_flagged',
+             'detection_n_training', 'detection_n_corrupted')
 CHANCE_OF = {'detection_auroc': 'chance_auroc',
              'detection_average_precision': 'chance_average_precision',
              'detection_precision_at_k': 'chance_precision_at_k'}
@@ -988,13 +1029,17 @@ def _per_fold_spread(items):
 def summarise_condition(units, sink, condition, lower_is_better):
     rows = _unit_rows(units)
     det = {}       # (level, model:mi) -> det key -> metric -> [(fold, value)]
+    flags = {}
     ceil = {}      # (level, model:mi) -> name -> [(fold, value)]
     prec = {}      # (level, model:mi, share) -> det key -> [(fold, value)]
     realised = {}  # (level, model:mi, share, precision) -> [values]
     for f_, lv_, _dr, m_, mi_, v in rows:
         cell = (lv_, f'{m_}:{mi_}')
-        for key, g in list((v.get('detection') or {}).items()) + list(
-                (v.get('flag_detection') or {}).items()):
+        for key, g in (v.get('flag_detection') or {}).items():
+            outcomes = flags.setdefault(cell, {}).setdefault(key, {})
+            for metric in FLAG_KEYS:
+                outcomes.setdefault(metric, []).append((f_, g.get(metric)))
+        for key, g in (v.get('detection') or {}).items():
             d = det.setdefault(cell, {}).setdefault(key, {})
             for mk in DETECTION_KEYS:
                 d.setdefault(mk, []).append((f_, g.get(mk)))
@@ -1027,6 +1072,12 @@ def summarise_condition(units, sink, condition, lower_is_better):
             out[key] = {mk: _per_fold_spread(xs) for mk, xs in d.items()}
             out[key]['predicted_ceiling_auroc'] = pred
         detection.setdefault(f'{lv_:g}', {})[cell] = out
+
+    flag_detection = {}
+    for (level, configuration), results in flags.items():
+        flag_detection.setdefault(f'{level:g}', {})[configuration] = {
+            name: {metric: _per_fold_spread(xs) for metric, xs in measures.items()}
+            for name, measures in results.items()}
 
     ceiling = {f'{lv_:g}': {} for lv_, _c in ceil}
     for (lv_, cell), d in ceil.items():
@@ -1115,6 +1166,7 @@ def summarise_condition(units, sink, condition, lower_is_better):
                 if x is not None and np.isfinite(x))
     return {
         'detection': detection,
+        'flag_detection': flag_detection,
         'detection_note': ('per level, per "<model>:<model input>", per '
                            'detector key: each number is fold_spread over '
                            'folds of the fold\'s mean over draws; the chance '
@@ -1169,7 +1221,7 @@ def _injected_ranking(files):
     return {k: float(np.median(v)) for k, v in per.items()}, used
 
 
-def _saved_real_fold(done, path, models, train_idx, val_idx):
+def _saved_real_fold(done, path, models, train_idx, val_idx, *, settings, papers=True):
     """A previous fold can name both models while storing scores for only one."""
     from zipfile import BadZipFile
 
@@ -1178,16 +1230,19 @@ def _saved_real_fold(done, path, models, train_idx, val_idx):
         if (path is None or os.path.islink(path) or os.path.abspath(done['npz']) != os.path.abspath(path)
                 or meta['n_train'] != len(train_idx) or meta['n_val'] != len(val_idx)):
             return None
+        n45_flags.check_held_out(meta, train_idx, val_idx, settings)
         scored = {space for space, key in keys.values()}
-        check_real_inputs(meta, models, MODEL_INPUTS, scored)
-        if sorted(scored) != meta.get('scored_inputs'):
-            return None
+        if papers:
+            check_real_inputs(meta, models, MODEL_INPUTS, scored)
+            if sorted(scored) != meta.get('scored_inputs'):
+                return None
         with np.load(path, allow_pickle=False) as z:
             if set(z.files) != {'val_idx', *keys} or not np.array_equal(z['val_idx'], val_idx):
                 return None
             values = {(space, key): z[name] for name, (space, key) in keys.items()}
-        if (len(values) != len(keys) or any(v.shape != val_idx.shape for v in values.values())
-                or {s for (s, _), v in values.items() if np.isfinite(v).any()} != set(meta['scored_inputs'])):
+        if len(values) != len(keys) or any(v.shape != val_idx.shape for v in values.values()):
+            return None
+        if papers and {s for (s, _), v in values.items() if np.isfinite(v).any()} != scored:
             return None
         return meta, values
     except (AttributeError, KeyError, TypeError, ValueError, OSError, EOFError, BadZipFile):
@@ -1271,6 +1326,11 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
     folds, n_folds = noise_outer_folds(data, config)
     decided, models_, factories = _models_for(
         dataset_name, task_type, model_sample_count(folds, n), models)
+    requested_flags = detectors is None or FLAG_METHOD in detectors
+    out['flag_settings'] = {
+        m: list(_flag_settings(m, factories, is_clf)[0]) if requested_flags else []
+        for m in models_}
+    out['flag_order'] = 'held_out_indices, most significant bit first'
     smiles = data.get('smiles')
     has_smiles = smiles is not None and len(smiles) > 0
     n_molecules = len(set(smiles)) if has_smiles else n
@@ -1282,6 +1342,8 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
                    'exclusion': nc.array_hash(exclusion),
                    'models': list(models_), 'inputs': list(MODEL_INPUTS),
                    'detectors': list(SCORE_DETECTORS + NEIGHBOUR_DETECTORS),
+                   'flag_settings': out['flag_settings'],
+                   'flag_methods': [FLAG_METHOD] if requested_flags else [],
                    'settings': [s.name for s in settings]}
     if ids:
         fingerprint['reduced_search_ids'] = ids
@@ -1306,8 +1368,9 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
             str(output_dir), EXP_ID, f'{dataset_name}__{REAL_NOISE_SUFFIX}.fold{fold_i}.{fp_tag}.npz'))
         if ids and npz and os.path.islink(npz):
             raise ValueError(f'Linked real-label fold at {npz}')
-        if ids and done is not None:
-            restored = _saved_real_fold(done, npz, models_, train_idx, val_idx)
+        if done is not None:
+            restored = _saved_real_fold(done, npz, models_, train_idx, val_idx,
+                                        settings=out['flag_settings'], papers=bool(ids))
             if restored is not None:
                 per_fold[str(fold_i)], values = restored
                 for (space, key), v in values.items():
@@ -1315,16 +1378,11 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
                 del values, restored
                 print(f"  fold {fold_i}: read back from {npz}")
                 continue
-        elif done is not None and os.path.exists(str(done.get('npz') or '')):
-            z = np.load(done['npz'])
-            for jk, (space, key) in (done.get('npz_keys') or {}).items():
-                _put(space, key, z['val_idx'], z[jk])
-            per_fold[str(fold_i)] = done.get('meta')
-            print(f"  fold {fold_i}: read back from {done['npz']}")
-            continue
         print(f"\n  === fold {fold_i}: {len(train_idx)} training rows, "
               f"{len(val_idx)} held-out rows ===")
         meta = {'n_train': int(len(train_idx)), 'n_val': int(len(val_idx)),
+                'train_indices': train_idx.tolist(), 'held_out_indices': val_idx.tolist(),
+                'held_out_flags': {}, 'flags_not_run': {},
                 'configurations': {}, 'unavailable': {}, 'not_scored': {}}
         try:
             entries, pass_reps = pass_configurations(
@@ -1393,6 +1451,7 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
                                condition='real_noise', level=0.0, draw=0,
                                fold=int(fold_i), model=m, mi=space, y0=y_rows,
                                g_tr=g_rows, cmask=None, errors=u_err,
+                               learner_factories=factories,
                                unavailable=meta['unavailable'])
                 sp = n44._Space('own', X_rows, None, u)
                 lists = None
@@ -1415,8 +1474,10 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
                 if ids and u_err.d:
                     raise ValueError(f'n45 real-label detectors failed on fold {fold_i} '
                                      f'for {space}: {u_err.d}')
-                for key, v in fl.items():
-                    sc[key] = v.astype(float)
+                if FLAG_METHOD in why:
+                    meta['flags_not_run'][space] = why.pop(FLAG_METHOD)
+                meta['held_out_flags'][space] = {
+                    name: n45_flags.record(flags[is_val]) for name, flags in fl.items()}
                 fold_scores[space] = {k: np.asarray(v, dtype=float)[is_val]
                                       for k, v in sc.items()}
                 meta['not_scored'][space] = why
@@ -1439,6 +1500,8 @@ def run_real_noise(data, config, output_dir, dataset_name, *, models=None,
                 npz_keys[f's{j}'] = [space, key]
                 _put(space, key, val_idx, v)
                 j += 1
+        meta['flag_result_id'] = n45_flags.held_out_id(meta)
+        n45_flags.check_held_out(meta, train_idx, val_idx, out['flag_settings'])
         meta = convert_numpy(meta)
         per_fold[str(fold_i)] = meta
         if output_dir is not None:

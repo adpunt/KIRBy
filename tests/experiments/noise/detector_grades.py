@@ -34,7 +34,7 @@ def check_real_inputs(meta, models, inputs, scored):
             raise ValueError(f'n45 missing real-label scores for {space}: {reason}')
 
 
-def check_real_scores(summary, path, models, inputs, folds):
+def check_real_scores(summary, path, models, inputs, folds, *, training_folds=None):
     """Verify the original-label detector inputs and the matching saved arrays."""
     try:
         if (summary.get('errors') or summary['models'] != models or summary['models_decided'] != models
@@ -43,13 +43,23 @@ def check_real_scores(summary, path, models, inputs, folds):
                 or path.is_symlink() or path.name != Path(summary['per_row_scores_file']).name
                 or archive_sha256(path) != summary['per_row_scores_sha256']):
             raise ValueError('n45 incomplete real-label models or changed detector scores')
+        from experiments.noise import n45_flags
+        reasons = n45_flags.check_settings(summary, models, summary['task_type'], injected=False)
         used = set()
-        for meta in summary['per_fold'].values():
+        for fold, meta in summary['per_fold'].items():
             scored = set(meta['scored_inputs'])
             if (sorted(scored) != meta['scored_inputs'] or min(meta['n_train'], meta['n_val']) < 1
                     or meta['n_train'] + meta['n_val'] != summary['n_samples']):
                 raise ValueError('n45 inconsistent real-label training or held-out samples')
             check_real_inputs(meta, models, inputs, scored)
+            train, held_out = n45_flags.checked_indices(meta, summary['n_samples'], held_out=True)
+            if training_folds is not None and train != training_folds[fold]['train_indices']:
+                raise ValueError('n45 real labels and injected labels use different training orders')
+            expected = {space: reasons[m] for space in scored
+                        if (m := space.rsplit('@', 1)[1]) in reasons}
+            if expected != meta['flags_not_run']:
+                raise ValueError('n45 unexpected reason for missing held-out flags')
+            n45_flags.check_held_out(meta, train, held_out, summary['flag_settings'])
             used.update(scored)
         keys = summary['per_row_scores_keys']
         pairs = {(name, method) for name, method in keys.values()}
@@ -122,6 +132,14 @@ def saved_grades(path, summary):
         raise ValueError(f'Missing detector grades at {grades}')
     try:
         fp = _fingerprint(summary)
+        from experiments.noise import n45_flags
+        detectors = summary['detectors']
+        n45_flags.check_settings(detectors, summary['models'], summary['task_type'], injected=True)
+        training = {}
+        for fold in summary['folds_run']:
+            meta = summary['folds'][str(fold)]
+            train, _ = n45_flags.checked_indices(meta, summary['input_fingerprint']['n_samples'])
+            training[fold] = (n45_flags.training_id(train), len(train))
         latest = {}
         for record in jsonl_records(grades):
             if record.get('fingerprint') != fp:
@@ -131,7 +149,16 @@ def saved_grades(path, summary):
                     or not all(isinstance(k, str) and len(k) == 64 for k in value['saved_score_keys'])):
                 latest.pop(key, None)
             else:
-                latest[key] = value['saved_score_keys']
+                # A retry replaces only its own result. Earlier broken records
+                # must neither hide a successful retry nor validate a later failure.
+                try:
+                    order, count = training[key[0]]
+                    n45_flags.check_injected(value, summary['noise_condition'], key, order,
+                                             count, detectors)
+                except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+                    latest.pop(key, None)
+                else:
+                    latest[key] = value['saved_score_keys']
         check_coverage(summary['passes'], summary['folds_run'], summary['models'],
                        summary['model_inputs'], set(latest), summary['unavailable_model_inputs'])
         if (len(latest) != summary['units_computed_this_run'] + summary['units_resumed']
