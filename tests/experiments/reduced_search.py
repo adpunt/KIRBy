@@ -192,6 +192,16 @@ def reduce_search(kwargs, dataset, request, *, verify_only=False):
     lists = record['lists']
     if not verify_only:
         _report(dataset,tuple(request['folds']),record['id'],json.dumps(lists))
+    apply_lists(kwargs, dataset, lists)
+    return record['id']
+
+
+class EmptySelection(ValueError):
+    """The requested experiment and the retained lists share no possible setting."""
+
+
+def apply_lists(kwargs, dataset, lists):
+    """Restrict an experiment to the verified methods, preserving its own constraints."""
     for key, values in lists.items():
         if key == 'internal_evaluators' and kwargs[key] == ['knn']:
             continue
@@ -204,9 +214,8 @@ def reduce_search(kwargs, dataset, request, *, verify_only=False):
             actual = {model if v == 'match' else v for v in values}
             kept = [v for v in kwargs[key] if (model if v == 'match' else v) in actual]
         if not kept:
-            raise ValueError(f'{dataset}: no retained {key} in {kwargs[key]}')
+            raise EmptySelection(f'{dataset}: no retained {key} in {kwargs[key]}')
         kwargs[key] = kept
-    return record['id']
 
 
 @lru_cache(maxsize=None)

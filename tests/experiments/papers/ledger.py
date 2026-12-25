@@ -449,6 +449,8 @@ class PapersLedger(L_mod.Ledger):
         # These last only for the current process. A later worker retains
         # the recorded attempt count and can retry after a log check.
         self.worker_failures = set()
+        # Checked once for this worker before taking an N43 attempt.
+        self.n43_checks = {}
         self._previous_build_seconds = 0
         self._ended_workers = {}
         self._timeout_seconds = {}
@@ -504,6 +506,16 @@ class PapersLedger(L_mod.Ledger):
             from experiments.papers.retry_failed_searches import hold
             if hold(self.root, self.settings(), name, stage_name, unit_key, unit):
                 return False
+        if self.worker_device or name in self.n43_checks:
+            from experiments.papers import n43_search
+            if n43_search.is_n43(stage_name, unit_key):
+                if name in self.n43_checks:
+                    if self.n43_checks[name][1]:
+                        return False
+                elif n43_search.required(name, stage_name, unit_key):
+                    # The last required search finished after the worker checked the task.
+                    self.n43_checks[name] = (None, f'Check the extra N43 DNN search on {name}')
+                    return False
         if self.worker_device:
             if (name, stage_name, unit_key) in self.worker_failures:
                 return False
@@ -1160,6 +1172,10 @@ class PapersLedger(L_mod.Ledger):
             reason = P.noise_condition_hold(row['dataset'], unit_key)
             if reason:
                 return reason
+            if unit_key.startswith('n43__') and row['dataset'] in self.n43_checks:
+                reason = self.n43_checks[row['dataset']][1]
+                if reason:
+                    return reason
             if (stage['name'] == P.NOISE_REST_STEP or self.unit_exp(unit_key) in P.PAPER3_FULL_GRID_NOISE
                     or unit_key.startswith('n44_')):
                 try:

@@ -312,7 +312,7 @@ The [reduced search settings](../../../PAPER3_IMPLEMENTATION/clean_cutoffs.md) a
 Adelaide wrote “Verify the integration on ARC once all standard pruned folds are complete.”
 Use the current code in an allocated CPU session after the [queue check](SERVER_ENVIRONMENT.md#checking-partitions-and-start-times).
 The command needs the Papers run with all 39 vector prediction tasks and 5 outer folds.
-The progress report at commit `e3a50327` showed 85 of 195 standard pruned folds complete.
+Keep the earlier progress report at `e3a50327` separate from the [December production run](../../../PAPERS_TONIGHT.md#where-to-resume).
 The verification command requires the newer ledger code.
 
 ```bash
@@ -324,6 +324,8 @@ If any standard pruned fold is unfinished, the check reports the count and stops
 After all requested conditions on all 195 folds finish, the check verifies each database, prediction task, model, metric, budget, input record and winning score.
 The check rebuilds the approved conditional expansion up to 3 configurations in memory and compares any existing record.
 The check covers Paper 2 searches and both searches in the comparison with kNN.
+
+An `N43 waiting` message identifies an additional DNN search for which Fast and Reduced have no compatible setting. The ordinary Reduced search can still retain every winning score. A successful retention check leaves those N43 calculations waiting. The worker checks the actual task before starting an attempt, for both fold 0 and folds 1–4. Check the specific method and the verified lists with Adelaide. This message authorises no change of method.
 The check also covers fold 0, later folds, applicable cliff work and the comparison across the 4 representative tasks.
 No models run, no units start and no files in the run change.
 Preserve all databases on any error.

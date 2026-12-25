@@ -469,6 +469,11 @@ def papers_candidates(current, settings, jobs=None, build_holds=None):
 
     eligible = []
     for row in current.state['rows'].values():
+        if settings.get('open', {}).get('paper3'):
+            from experiments.papers import n43_search
+            why = n43_search.prepare(current, row)
+            if why:
+                print(f'Waiting | {why}')
         for step in row['stages']:
             if step['name'] == plan.LEGACY_FULL_STEP:
                 continue

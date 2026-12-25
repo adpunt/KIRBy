@@ -449,10 +449,14 @@ def fast_model_search_kwargs(dataset_name, model, tier='general'):
     search_on_fold(..., fixed_grid=...)); do NOT run it through
     apply_decided_grid, which refuses a model outside the decided two.
     """
+    return fast_model_grid(decided_search(dataset_name, tier), model, tier)
+
+
+def fast_model_grid(grid, model, tier):
+    """Use the same Fast restrictions for a worker and an independent check."""
     from kirby.find_best_hybrid import (
         FAST_ALLOCATION_METHODS, FAST_IMPORTANCE_METHODS,
         FAST_INTERNAL_EVALUATORS, FAST_REP_COUNTS)
-    grid = decided_search(dataset_name, tier)
     fast = {'allocation_methods': FAST_ALLOCATION_METHODS,
             'importance_methods': FAST_IMPORTANCE_METHODS,
             'internal_evaluators': FAST_INTERNAL_EVALUATORS,

@@ -197,6 +197,24 @@ def _check_scores(root, settings, ds, request):
     return record
 
 
+def _noise_command(ds, record):
+    """Separate the additional N43 fit from the shared retention check."""
+    from experiments.papers import n43_search
+
+    keys = P.noise_rest_units(ds)
+    extra = next((key for key in keys if n43_search.required(ds, 'paper3', key)), None)
+    if extra:
+        try:
+            n43_search.check(ds, record)
+        except reduced_search.EmptySelection as exc:
+            print(f'N43 waiting | {ds} | extra DNN search | {exc}')
+            other = next((key for key in keys if not key.startswith('n43__')), None)
+            if not other:
+                raise ValueError(f'{ds} has no other noise calculation to check') from exc
+            return other
+    return keys[0]
+
+
 def verify_task(root, ds):
     """Verify one task's five folds and its direct and additional Paper 3 searches."""
     current = audit.Snapshot(root)
@@ -223,7 +241,7 @@ def verify_task(root, ds):
         stamps = _sources(current.root, settings, [ds])
         record = _check_scores(current.root, settings, ds, request)
         checks = _units(row, 'paper3')
-        for key in (P.noise_rest_units(ds)[0], 's08'):
+        for key in (_noise_command(ds, record), 's08'):
             mode = additional_search.mode('paper3', key, ds)
             if key not in checks or not mode:
                 raise ValueError(f'Missing Paper 3 reduced search for {key}')
@@ -268,9 +286,12 @@ def _verify(root, rows, settings):
         keys = P.noise_rest_units(ds)
         if not keys or keys[0] not in units or keys[0] not in _units(rows[ds], P.NOISE_REST_STEP):
             raise ValueError(f'{ds} needs a noise unit on both sides of the fold 0 pause')
-        _worker(root, rows, settings, checked, ds, 'paper3', keys[0])
+        sample = _noise_command(ds, checked[ds])
+        if sample not in units or sample not in _units(rows[ds], P.NOISE_REST_STEP):
+            raise ValueError(f'{ds} is missing {sample} in the noise experiments')
+        _worker(root, rows, settings, checked, ds, 'paper3', sample)
         if ds == P.PAPER3_DATASETS[0]:
-            _worker(root, rows, settings, checked, ds, P.NOISE_REST_STEP, keys[0])
+            _worker(root, rows, settings, checked, ds, P.NOISE_REST_STEP, sample)
         if not cliff_checked:
             cliff = next((key for key in P.CLIFF_EXPERIMENTS if key in units), None)
             if cliff:
@@ -314,5 +335,5 @@ def run(root):
         return 1
     print(f'{records.RULE} preserved {winners} best model scores across '
           f'{len(P.PAPER2_DATASETS)} prediction tasks with 8 budgets. '
-          'The worker supplied the shared lists for direct and mixed searches in Papers 2 and 3.')
+          'This verifies the shared lists. Any additional N43 searches waiting are listed separately.')
     return 0

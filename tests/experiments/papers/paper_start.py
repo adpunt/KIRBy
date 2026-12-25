@@ -153,9 +153,14 @@ def _first(current, paper, selected):
 
 def _noise_conditions(current):
     """Report incompatible label rules even before the searches finish."""
+    from experiments.papers import n43_search
+
     held = {}
     model_settings, tasks = Counter(), set()
     for task, row in current.state['rows'].items():
+        why = n43_search.prepare(current, row)
+        if why:
+            print(f'Waiting | {why}')
         for name in STEPS['paper3']:
             step = current.stage_of(row, name)
             if not step:

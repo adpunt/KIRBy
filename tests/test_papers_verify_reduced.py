@@ -307,5 +307,8 @@ def test_all_registered_tasks_through_ledger_cli(tmp_path, monkeypatch, capsys):
     out, err = capsys.readouterr()
     assert result.value.code == 0, err
     assert '195 of 195' in out and '39 prediction tasks' in out
+    assert 'N43 waiting | herg | extra DNN search' in out
+    assert 'N43 waiting | herg_ki |' not in out
+    assert 'no retained importance_methods' in out
     assert f'{5 * sum(len(decided_models(ds)) for ds in P.PAPER2_DATASETS)} best model scores' in out
     assert _snapshot(tmp_path) == before

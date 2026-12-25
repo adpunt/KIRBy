@@ -414,7 +414,7 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
     raise ValueError(f'no command for step {stage_name!r} yet')
 
 
-def prepared_command(row_name, row, stage_name, unit_key, run_root, *, verify_only=False):
+def prepared_command(row_name, row, stage_name, unit_key, run_root, *, verify_only=False, n43_checks=None):
     """Validate the actual clean scores outside the claim lock, before launch."""
     argv, env, directory = command_for(row_name, row, stage_name, unit_key, run_root,
                                        verify_only=verify_only)
@@ -459,6 +459,14 @@ def prepared_command(row_name, row, stage_name, unit_key, run_root, *, verify_on
         why = ledger.reduction_hold(request)
         if why:
             raise ValueError(why)
+        from experiments.papers import n43_search
+        if n43_search.required(row_name, stage_name, unit_key):
+            record = reduced_record(row_name, request, verify_only=True)
+            n43_search.check(row_name, record)
+            if n43_checks is not None and n43_checks.get(row_name) != (record['id'], None):
+                raise ValueError(f'Changed Reduced lists for the N43 DNN search on {row_name}')
+            # Bind the second read (which can publish the lists) to this exact check.
+            request['records'] = {row_name: record['id']}
         request['records'] = {ds: reduced_record(ds, request, verify_only=verify_only)['id']
                               for ds in request['datasets']}
         env[mode] = json.dumps(request)
@@ -472,7 +480,12 @@ def prepared_command(row_name, row, stage_name, unit_key, run_root, *, verify_on
 
 
 def ready_for_worker(current, name, requested):
-    """Check a generic build outside the lock before starting the first attempt."""
+    """Check the chosen task outside the lock before starting the first attempt."""
+    if requested in (None, 'paper3', P.NOISE_REST_STEP):
+        from experiments.papers import n43_search
+        reason = n43_search.prepare(current, current.row(name))
+        if reason:
+            print(f'Waiting | {reason}', flush=True)
     if (not current.worker_device or os.environ.get('KIRBY_VIEW_REQUEST')
             or requested not in (None, 'reps')):
         return True
@@ -572,6 +585,11 @@ def main(argv=None):
         names = [a.dataset] if a.dataset else sorted(rows, key=lambda k: (rows[k]['priority'], k))
         for name in names:
             r = L.row(name)
+            if a.stage in (None, 'paper3', P.NOISE_REST_STEP):
+                from experiments.papers import n43_search
+                why = n43_search.prepare(L, r)
+                if why:
+                    print(f'Waiting | {why}')
             s, units = L.work_stage(r, mem_gb, a.stage, a.unit)
             if s is None:
                 print(f'{name:28s} complete')
@@ -604,8 +622,10 @@ def main(argv=None):
         check_paper3_smoke(root)
         a.no_sync = True
 
+    from functools import partial
     wa = argparse.Namespace(dataset=a.dataset, stage=a.stage, experiment=a.unit,
-                            command_builder=prepared_command, result_verifier=verify_search,
+                            command_builder=partial(prepared_command, n43_checks=L.n43_checks),
+                            result_verifier=verify_search,
                             failed_units=L.worker_failures,
                             max_units=a.max_units, one_stage=False, unit_timeout=a.unit_timeout)
     n_rows = 0
