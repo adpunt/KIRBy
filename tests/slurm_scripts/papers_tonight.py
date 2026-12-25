@@ -109,6 +109,8 @@ def _counts(current, checked, ready):
                 continue
             state = ('no automatic retry' if attempts >= limit else
                      'eligible for retry' if id(unit) in ready_units else 'retry waiting')
+            if 'reviewed_antibody_retry' in unit:
+                state = ('reviewed retry ready' if id(unit) in ready_units else 'reviewed retry held')
             count = f'{attempts} of {limit}' if attempts <= limit else str(attempts)
             details.append(f'{key} ({count} attempts, {state})')
         print(f'Failed | {task} | {step} | {", ".join(details)}')

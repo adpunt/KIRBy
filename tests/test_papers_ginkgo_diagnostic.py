@@ -52,7 +52,7 @@ def test_only_saved_validation_scores_are_replayed(tmp_path, capsys, monkeypatch
     logged = ('gp', ('performance_weighted', 10, 'deeplift', 'dnn'), [None])
     with monkeypatch.context() as patch:
         patch.setattr(engine, '_predict_for_metric', lambda m, x, fn: np.full(len(x), 1.))
-        assert check.replay(tmp_path, namespace, views, labels, groups, request, logged, pruning) > 0
+        assert check.replay(tmp_path, namespace, views, labels, groups, request, logged, pruning)[0] > 0
     report = capsys.readouterr().out
     assert 'inner fold 0' in report and '12 distinct finite labels' in report, report
     assert report.count('  Inner fold ') == (2 if pruning else 4)
@@ -123,7 +123,7 @@ def test_diagnosis_matches_saved_fold_and_leaves_pending_folds_alone(
         _, path = search_inputs._paths(settings, task, 'pruned', 1)
         path.parent.mkdir(parents=True)
         path.write_text(json.dumps(actual))
-        monkeypatch.setattr(check, 'replay', lambda *args: seen.append(args))
+        monkeypatch.setattr(check, 'replay', lambda *args: seen.append(args) or (0, 1))
         assert check.check(root, task) == 0
         assert len(seen) == 2 and seen[0] == (base, task, cache)
         assert seen[1][:2] == (cache, f'{task}__ocv5f1s42')
@@ -131,7 +131,8 @@ def test_diagnosis_matches_saved_fold_and_leaves_pending_folds_alone(
         np.testing.assert_array_equal(seen[1][3], labels[tr])
         if entropy in names:
             np.testing.assert_array_equal(seen[1][2][entropy].outer.train, tr)
-        monkeypatch.setattr(check, 'replay', lambda *args: 1)
+        assert f'Reproduced failure and verified the changed fit | {task} | 1 |' in capsys.readouterr().out
+        monkeypatch.setattr(check, 'replay', lambda *args: (1, 0))
         assert check.check(root, task) == 1
         assert 'current fit still fails on outer folds 1' in capsys.readouterr().out
         labels[0] += 1
@@ -197,7 +198,8 @@ def test_changed_selection_checks_old_failure_and_new_score_with_same_fold(tmp_p
     monkeypatch.setattr(check, '_scores', lambda *args: (ranks, scores))
     saved = dict(pruning='calibrated', seed=42, metric='spearman', inner_folds=4)
     logged = ('gp', ('performance_weighted', 10, 'deeplift', 'dnn'), [2, None])
-    assert check.replay(tmp_path, 'test_ginkgo', views, labels, groups, saved, logged) == 0
+    current, previous = check.replay(tmp_path, 'test_ginkgo', views, labels, groups, saved, logged)
+    assert not current and previous > 0
     output = capsys.readouterr().out
     assert 'previous selection a, b | highest scoring views c, d' in output
     assert 'Check | previous selection' in output

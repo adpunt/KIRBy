@@ -32,6 +32,12 @@
 
 The queue report and the independent S01 and MoleculeACE comparisons now accept the complete earlier plan while Paper 3 remains closed. Four local checks passed. A partial update still fails. The full audit still reports missing calculations. Preview `extend --all --dry-run` before opening all of Paper 3. No live settings changed.
 
+### Rehearsal of the December upgrade
+
+**25 December · Local checks only.** The local copy used the plan from `6882e345`, artificial inputs and the counts from the 02:07 ARC report. It reproduced six ready builds and 117 ready searches. Opening C01, C04 and S01 on the copy added 73 calculations. Adding capped and uncapped searches preserved all 3,876 existing records, including attempts and errors. Of 310 additional searches, 230 had the inputs to start. With both changes the copy showed 426 calculations ready. Pausing the two Ginkgo searches with failed folds lowered that to 406. Resuming them restored 426. The separate preview for 400 reduced comparisons retired no work. These estimates describe the earlier snapshot. Check current coverage after a live change.
+
+**Recovering the 15 failures.** The ordinary reset cleared the error and both attempts on the test copy. Use the [reviewed retry](tests/slurm_scripts/runbook/PAPERS.md#retry-a-corrected-antibody-search) for a confirmed correction. Keep the other failures closed. ARC has yet to confirm which failed fits the changed selection fixes.
+
 ## What still needs doing
 
 | Work | What we have | What the ledger chat must deliver next |

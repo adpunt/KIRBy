@@ -420,7 +420,8 @@ def test_opening_paper2_runs_the_others_and_holds_it_until_named(env, monkeypatc
     s = stage(L, 'herg_ki', 'paper2')
     L.settings()
     units = L.runnable_units(r, s)
-    assert not units  # The status alone cannot establish a clean pruned fold.
+    # These two experiments use the original views. Neither needs a hybrid winner.
+    assert set(units) == {'c01', 'c04'}
     assert 'not named' in L.unit_hold_reason(r, s, 'meta_f0')
     assert not set(META_KEYS) & set(L.runnable_units(r, s))
     set_meta(L, datasets=['herg_ki'])
@@ -1221,7 +1222,19 @@ def test_paper3_coverage_and_dispatch(env):
     for name, row in P.comparison_rows(P.PAPER3_DATASETS):
         key = row['dataset']
         assert L.row(name)['dataset'] == key
+        from experiments.papers import moleculeace_check, paper3_results
+        if key == moleculeace_check.UNIT:
+            with pytest.raises(ValueError, match='30 checked MoleculeACE files'):
+                command_for(name, row, 'paper3', key, L.root)
+            folder = L.root / 'comparisons' / 'moleculeace_benchmark'
+            folder.mkdir(parents=True, exist_ok=True)
+            for target in paper3_results.MOLECULEACE_TARGETS:
+                (folder / f'{target}.csv').write_text('smiles,y [pEC50/pKi],cliff_mol\nC,1,0\n')
+            (folder / '_checked_sources.json').write_text(
+                json.dumps(moleculeace_check.source_hashes(folder)))
         argv, env_vars, out = command_for(name, row, 'paper3', key, L.root)
+        if key == moleculeace_check.UNIT:
+            assert '--no-fetch' in argv and str(folder) in argv
         assert Path(argv[2]).exists()
         assert env_vars['KIRBY_SEARCH_PRUNING'] == (
             'none' if key in P.METRIC_UNITS else 'calibrated')

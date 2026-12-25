@@ -7,6 +7,12 @@ Status words: not started / in progress / done. Done means the code was run and 
 brief, not only written.
 
 
+## 25 December 2026 · Reviewed retries and the earlier ledger
+
+A2 in progress. The synthetic copy of the December plan matched the 123 ready calculations from ARC. In the local copy the first three independent experiments and both augmentation methods raised the ready count to 426. All 3,876 earlier records survived. Pausing the two affected Ginkgo tasks left 406 ready and did not change the independent experiments. The reduced comparison preview added 400 and changed no earlier calculation.
+
+The old reset removed the earlier failure details. In `check_ginkgo.py` and `antibody_diagnostic.py` a paired check now records which changed fits corrected a reproducible failure. `retry_failed_searches.py` previews only those original folds. The ledger keeps the failure until a worker starts and saves the review with the earlier error. The queue and the private checks report the difference between review and completion. The worker checks the same saved inputs at dispatch. Thirteen synthetic retry checks passed. The broader tests exposed two stale expectations on the earlier revision. C01 and C04 can start without winners. MoleculeACE needs its inputs before dispatch. Both corrected checks passed with the committed dependencies and in the shared checkout. The two checks, the 13 retry tests and nine MoleculeACE tests passed together. Confirm the fits on ARC before reviewing any production retries.
+
 ## 25 December 2026 · December queue and the activity cliff comparisons
 
 The local addition of 40 calculations to the December plan stopped the queue report and the separate S01 preview.

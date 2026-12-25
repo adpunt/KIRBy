@@ -11,10 +11,26 @@ IDENTITY = 'Original failed attempts | '
 SUMMARY = tuple(f'{title} |' for title in TASKS.values()) + ('No failed original ',)
 
 
+RECOVERED = 'Reproduced failure and verified the changed fit | '
+REVIEW = 'reviewed_antibody_retry'
+
+
+def fingerprint(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def evidence(root, task, fold, work, inputs):
+    """Bind the paired fits to one production failure and its original training inputs."""
+    original = {k: v for k, v in work.items() if k != REVIEW}
+    return fingerprint([str(root.resolve()), task, fold, original, inputs])
+
+
 def attempts(units):
     """Only changes to the failed originals can make this comparison out of date."""
     failures = {name: unit for name, unit in units.items()
                 if re.fullmatch(r'search_f[0-4]', name) and unit.get('status') == 'failed'}
+    failures = {name: {k: v for k, v in work.items() if k != REVIEW}
+                for name, work in failures.items()}
     return hashlib.sha256(json.dumps(failures, sort_keys=True).encode()).hexdigest()
 
 

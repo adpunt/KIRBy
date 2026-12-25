@@ -472,6 +472,9 @@ class PapersLedger(L_mod.Ledger):
         return None
 
     def unit_runnable(self, unit):
+        if unit['status'] == 'failed' and 'reviewed_antibody_retry' in unit:
+            from experiments.papers.retry_failed_searches import approved
+            return approved(unit)
         if self.worker_device and unit['status'] == 'running':
             attempts = unit.get('attempts')
             if (type(attempts) is not int or not 0 < attempts < L_mod.MAX_ATTEMPTS_STALE
@@ -497,6 +500,10 @@ class PapersLedger(L_mod.Ledger):
             self._check_smoke_retry(name, stage_name, unit_key, job=job)
         stage = self.stage_of(self.row(name), stage_name)
         unit = stage and stage['units'].get(unit_key)
+        if unit and 'reviewed_antibody_retry' in unit:
+            from experiments.papers.retry_failed_searches import hold
+            if hold(self.root, self.settings(), name, stage_name, unit_key, unit):
+                return False
         if self.worker_device:
             if (name, stage_name, unit_key) in self.worker_failures:
                 return False
@@ -519,6 +526,8 @@ class PapersLedger(L_mod.Ledger):
         if not super().start_unit(name, stage_name, unit_key, job, host, log):
             return False
         current = stage['units'][unit_key]
+        # Keep the approval with the exact earlier failure. It cannot authorise another attempt.
+        current.pop('reviewed_antibody_retry', None)
         current['seconds'] = None
         if previous is not None:
             current.setdefault('previous_failures', []).append(previous)
@@ -1131,6 +1140,10 @@ class PapersLedger(L_mod.Ledger):
                 fold, method = main_augmentation.parse(self._settings, row['dataset'], stage['name'], unit_key)
             except ValueError as exc:
                 return str(exc)
+            work = stage['units'][unit_key]
+            if 'reviewed_antibody_retry' in work:
+                from experiments.papers.retry_failed_searches import hold
+                return hold(self.root, self._settings, row['dataset'], stage['name'], unit_key, work)
             return search_inputs.resume_hold(self._settings, row['dataset'],
                                              stage['name'][len('search_'):], fold, method=method)
         if stage['name'] == P.FULL_CHECK_STEP:

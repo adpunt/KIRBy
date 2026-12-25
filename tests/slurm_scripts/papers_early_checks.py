@@ -134,6 +134,19 @@ def _recorded(root, jobs):
     return jobs == (BENCHMARK,) and status == 'ok'
 
 
+def _review_line(source, log):
+    """Offer the same read-only preview during the check and after a disconnect."""
+    from experiments.papers import retry_failed_searches
+    try:
+        if retry_failed_searches._proofs(source, log.parent.name):
+            print('Preview the corrected fits before choosing whether to retry them.')
+            print(shlex.join(['python3', '-Bu', 'tests/experiments/papers/retry_failed_searches.py',
+                              '--run', str(source), '--check', log.parent.name]))
+    except (OSError, ValueError):
+        # An incomplete check already has its own report and can never approve a retry.
+        return
+
+
 def progress(source, settings, *, state=None):
     """Report the checks for these settings, separately from paper results."""
     source = source.resolve()
@@ -178,6 +191,9 @@ def progress(source, settings, *, state=None):
             with log.open(errors='replace') as stream:
                 summary, ok = antibody_diagnostic.read(stream, state=state)
             print('\n'.join(summary))
+            if not any(line.startswith(('Earlier check only', 'Antibody searches | incomplete'))
+                       for line in summary):
+                _review_line(source, log)
             if not ok:
                 print(f'Antibody check log | {log}')
 
@@ -363,6 +379,8 @@ def ginkgo(source, limit, *, all_failed=False):
         else:
             _ginkgo_detail(stream)
             finished = False
+    if code in (0, 1) and finished:
+        _review_line(source, log)
     if code != 0:
         print(f'TIMEOUT | {label}' if code is None else f'Check {label} | exit {code}')
         if code is None and all_failed:

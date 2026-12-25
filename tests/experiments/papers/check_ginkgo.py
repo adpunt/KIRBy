@@ -163,7 +163,7 @@ def replay(cache, namespace, reps, labels, groups, saved, logged, pruning=True):
           flush=True)
     if not current_failures and not previous_failures:
         print('  The error did not recur on these saved inputs. Keep the failed record for review.')
-    return current_failures
+    return current_failures, previous_failures
 
 
 def check(root, task=TASK):
@@ -222,9 +222,15 @@ def check(root, task=TASK):
             which = 'pruning folds' if pruning else 'all inner folds'
             print(f'Outer fold {fold} | checked {len(tr)} training samples | '
                   f'{which} | {logged[0]} {logged[1]}', flush=True)
-            if replay(cache, db.stem, training_views.training_subset(sample['reps'], tr),
-                      y[tr], groups[tr], saved, logged, pruning):
+            current_errors, earlier_errors = replay(
+                cache, db.stem, training_views.training_subset(sample['reps'], tr),
+                y[tr], groups[tr], saved, logged, pruning)
+            if current_errors:
                 unresolved.append(fold)
+            elif earlier_errors:
+                proof = antibody_diagnostic.evidence(
+                    root, task, fold, units[f'search_f{fold}'], saved)
+                print(f'{antibody_diagnostic.RECOVERED}{task} | {fold} | {proof}', flush=True)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             print(f'Cannot check outer fold {fold} | {exc}', flush=True)
             unreadable.append(fold)

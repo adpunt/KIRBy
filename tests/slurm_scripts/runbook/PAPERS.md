@@ -778,6 +778,14 @@ export NEW_RUN=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
 python3 -Bu tests/slurm_scripts/queue_ledgers.py submit ready --papers-only --run "$NEW_RUN" --time 2-00:00:00 --mem 100G --dry-run
 ```
 
+## Retry a corrected antibody search
+
+For AC-SINS, HIC and AbCoV KD, use the preview printed by the [failed search check](#check-ginkgo-and-the-first-experiments-in-one-arc-session). The command reads the saved check and lists the exact original folds. It runs no models. A fold appears only if the check reproduced the earlier failure and the changed selection gave finite Spearman correlations on every fit checked for that fold. A fit that happened to succeed on both selections gives no evidence for a retry.
+
+Review the errors and the paired scores in the check log. If the correction explains the failures listed, use the same preview command with the printed `--apply` value from that run. Use the checked code in the checkout used by waiting jobs. A check that stopped before the final report cannot release a retry. A report from before the paired fits were recorded cannot release one either.
+
+The ledger keeps the fold marked failed until a worker takes the reviewed retry. An older job still sees both automatic attempts used. A paused task stays paused. A change to the attempt or training inputs blocks the retry. A worker keeps the earlier error, time and attempt count and verifies the complete search before recording a result. A further failure gets no automatic retry. Check `status --track --details` afterwards. Leave the original searches and their saved scores in place.
+
 ## Open just the checked experiments
 
 Use these previews in the production checkout after checking the private runs above. Leave off any name that still needs checking. C01 and C04 use the views for a prediction task. S01 uses its representations. MoleculeACE uses separate source files. These experiments do not need a main search.
