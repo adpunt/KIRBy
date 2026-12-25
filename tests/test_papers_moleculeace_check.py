@@ -138,6 +138,27 @@ def test_checked_inputs_only_no_results_or_network(source):
                             per_fold=folds, rows=[r for f in folds for r in f['rows']]))
     result = plan.result_file(isolated, 'paper3', check.NAME, check.UNIT)
     from experiments.opig_moleculeace_cliff_check import pool
+    from experiments.papers import timeout_progress
+
+    partial = Path(str(result) + '.partial.jsonl')
+    identity = dict(named_only=False, gap=cr.GAP_COMPARISON, per_fold=True, smoke=False)
+    records = [dict(t, _identity=identity) for t in targets[:6]]
+    records[2]['_moleculeace_input'] = '0' * 64
+    records[3]['_identity'] = dict(identity, smoke=True)
+    records[4]['per_fold'] = records[4]['per_fold'][:-1]
+    records[5]['rows'] = []
+    records.append(records[0])
+    contents = ''.join(json.dumps(r) + '\n' for r in records).encode() + b'{"target":"\\xe2'
+    partial.write_bytes(contents)
+    progress = timeout_progress.saved_work(isolated, first.settings(), check.NAME, 'paper3', check.UNIT)
+    assert '2 of 30 targets saved on all five training folds | 28 targets left' in progress
+    assert partial.read_bytes() == contents and not result.exists()
+    assert (path.read_bytes(), current.path.read_bytes()) == original
+    partial.write_text(''.join(json.dumps(dict(t, _identity=identity)) + '\n' for t in targets))
+    assert '30 of 30 targets saved' in check.saved_progress(isolated, first.settings())
+    assert 'final comparison still needs verification' in check.saved_progress(isolated, first.settings())
+    with pytest.raises(SystemExit, match='Finish the five-fold'):
+        ledger.main(args + ['--apply'])
     result.write_text(json.dumps(dict(n_targets=30, scope='per_fold', gap_comparison='>=',
                                       named_only=False, per_target=targets,
                                       pooled=pool(targets))))
@@ -270,6 +291,7 @@ def test_find_separate_check_after_disconnect_and_reject_changed_inputs(source, 
     early.progress(root, cfg)
     text = capsys.readouterr().out
     assert folder.name in text and '--only moleculeace --retry-timeout' in text
+    assert '0 of 30 targets saved on all five training folds | 30 targets left' in text
     monkeypatch.setenv('SLURM_JOB_ID', '8')
     monkeypatch.setattr(early, 'remaining_wall_s', lambda: 3434)
     monkeypatch.setattr(see_every_kind, 'worker_call', lambda *a, **kw: pytest.fail('Unexpected retry'))
@@ -288,6 +310,9 @@ def test_find_separate_check_after_disconnect_and_reject_changed_inputs(source, 
         early.prepare(root, shared, existing=True)
     private = folder / 'comparisons' / 'moleculeace_benchmark' / f.name
     private.write_bytes(f.read_bytes())
+    early.progress(root, cfg)
+    text = capsys.readouterr().out
+    assert 'differ' in text and '--only moleculeace --retry-timeout' not in text
     with pytest.raises(ValueError, match='differ'):
         smoke_retry.attempt_id(folder, current.settings(), *early.BENCHMARK, work)
     work.update(status='ok', rc=0)

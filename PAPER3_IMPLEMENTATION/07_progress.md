@@ -7,6 +7,12 @@ Status words: not started / in progress / done. Done means the code was run and 
 brief, not only written.
 
 
+## 25 December 2026 · MoleculeACE progress after an interruption
+
+A3 and E2 in progress. The earlier report printed only the timeout on an artificial example with two usable targets. The same example now reports two targets saved on five training folds and 28 left. The saved comparison and ledger did not change. In a separate test 29 targets were reusable. Only the missing target ran. All 126 local checks passed in 31.64 seconds.
+
+`opig_moleculeace_cliff_check.py` and `papers/moleculeace_check.py` use the same records for progress and restart. Each target needs the matching input file, five folds and valid agreement scores. A duplicate target, changed file or interrupted write cannot increase the count. The final comparison still needs verification after all 30 targets are saved. `papers_early_checks.py`, `timeout_progress.py` and `job_progress.py` show saved targets separately from completed experiments. Target sizes differ, so the log count supplies no time estimate. The ARC count and final comparison remain unverified.
+
 ## 25 December 2026 · Opening the three checked experiments
 
 A2, A3 and E2 in progress. On a separate local copy of the earlier 39-task plan, both `--only` commands opened C01, C04 and S01. The preview had 31, 20 and 22 ready respectively, matching the earlier ARC preview. A second call made no changes. Both whole papers stayed closed. The earlier augmentation preview ID stopped working as expected. Adding both methods using a fresh ID kept all 3,876 earlier records unchanged and gave 4,186 records. Repeating the two commands after the addition kept every record. These are synthetic checks with simulated jobs.

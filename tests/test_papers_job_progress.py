@@ -83,6 +83,14 @@ def test_tonight_tracks_only_live_jobs_and_only_on_request(live, monkeypatch, ca
     assert ended['status'] == 'running'
 
 
+def test_moleculeace_counts_targets_without_assuming_equal_cost(live):
+    live.check(100, 'MoleculeACE progress: 1/30 targets saved\n')
+    output = live.check(700, 'MoleculeACE progress: 3/30 targets saved\n')
+    assert 'MoleculeACE 3/30 targets saved' in output and '1 to 3 in 10 min' in output
+    assert 'per sample' not in output and 'WALL RISK' not in output
+    assert 'QUIET' in live.check(1400)
+
+
 def test_moving_but_slow_and_wall_uses_slurm_time_left(live):
     live.check(100, score(90))
     live.check(400, score(120))

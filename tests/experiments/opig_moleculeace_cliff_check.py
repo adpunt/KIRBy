@@ -374,6 +374,41 @@ def print_pooled(pooled, limit=20):
               f"{_f(r['matthews_correlation_per_target_min'])}")
 
 
+def read_partial(path, identity, *, inputs=None, folds=None, count_only=False):
+    """Use the same completed targets for the next attempt and the progress report."""
+    if inputs is not None:
+        from experiments.papers.paper3_results import check_benchmark_target
+
+    done = {}
+    separator = ''
+    with open(path, 'rb') as fh:
+        for line in fh:
+            # Preserve an interrupted record when appending the next complete target.
+            if inputs is not None and not line.endswith(b'\n'):
+                separator = '\n'
+            try:
+                rec = json.loads(line)
+            except (ValueError, RecursionError):
+                continue
+            if not isinstance(rec, dict) or rec.get('_identity') != identity:
+                continue
+            target = rec.get('target')
+            if not isinstance(target, str):
+                continue
+            if inputs is not None:
+                if target not in inputs or rec.get('_moleculeace_input') != inputs[target]:
+                    continue
+                if not identity['named_only']:
+                    try:
+                        check_benchmark_target(rec, folds)
+                    except ValueError as exc:
+                        if not count_only:
+                            print(f'  Ignoring incomplete comparison for {target}. {exc}', flush=True)
+                        continue
+            done[target] = None if count_only else rec
+    return done, separator
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--targets', default=None,
@@ -457,38 +492,22 @@ def main():
                     per_fold=paper3, smoke=os.environ.get('KIRBY_PAPER3_SMOKE') == '1')
     done = {}
     separator = ''
+    if papers and (os.path.islink(partial) or (os.path.exists(partial) and
+            (not os.path.isfile(partial) or os.stat(partial).st_nlink != 1))):
+        print(f'Expected a private MoleculeACE progress file at {partial}', file=sys.stderr)
+        return 1
     if os.path.exists(partial) and not args.force_rerun:
-        with open(partial) as fh:
-            for line in fh:
-                # Keep the first new hash separate from an interrupted record.
-                if papers and not line.endswith('\n'):
-                    separator = '\n'
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    rec = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if papers:
-                    target = rec.get('target') if isinstance(rec, dict) else None
-                    if (not isinstance(target, str) or target not in inputs
-                            or rec.get('_moleculeace_input') != inputs[target]):
-                        continue
-                if rec.get('_identity') == identity:
-                    if papers and not args.named_only:
-                        try:
-                            check_benchmark_target(rec, folds)
-                        except ValueError as exc:
-                            print(f'  Ignoring incomplete comparison for {target}. {exc}', flush=True)
-                            continue
-                    done[rec['target']] = rec
+        options = dict(inputs=inputs, folds=folds) if papers else {}
+        done, separator = read_partial(partial, identity, **options)
         if done:
             print(f'  resuming: {len(done)} target(s) already finished in '
                   f'{partial}')
     elif args.force_rerun and os.path.exists(partial):
         os.remove(partial)
 
+    completed = len(done)
+    if papers:
+        print(f'MoleculeACE progress: {completed}/{len(paths)} targets saved', flush=True)
     t0 = time.time()
     results, failed = [], []
     for path in paths:
@@ -517,6 +536,9 @@ def main():
             fh.write(separator + json.dumps({**res, '_identity': identity},
                                             default=float) + '\n')
             separator = ''
+        if papers:
+            completed += 1
+            print(f'MoleculeACE progress: {completed}/{len(paths)} targets saved', flush=True)
 
     if papers and failed:
         print(f'Incomplete comparison. Kept {len(results)} targets for the next attempt.', file=sys.stderr)

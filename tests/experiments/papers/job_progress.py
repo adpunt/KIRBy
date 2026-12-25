@@ -53,7 +53,8 @@ def _interval(new, old):
 
 def _pace(point, history, timings):
     """Get seconds per position in this part of the search or view build."""
-    if not point.label or point.label == 'failed configuration':
+    # Different MoleculeACE targets have different sizes and costs.
+    if not point.label or point.label in ('failed configuration', 'MoleculeACE'):
         return None, None
     later = point
     intervals = []
@@ -106,7 +107,8 @@ def _position(point, history, timings, left, flags):
     details = []
     if point.label:
         total = f'/{point.total}' if point.total else ''
-        details.append(f'{point.label} {point.count}{total} {point.part}'.rstrip())
+        part = 'targets saved' if point.label == 'MoleculeACE' else point.part
+        details.append(f'{point.label} {point.count}{total} {part}'.rstrip())
         if point.label == 'failed configuration':
             flags.append('FAILED FIT')
     elif point.part:

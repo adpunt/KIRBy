@@ -131,6 +131,10 @@ def comparison_progress(root, settings, task, step, key):
 
 
 def saved_work(root, settings, task, step, key):
+    if step == 'paper3' and key == 'opig_moleculeace_cliff_check':
+        from experiments.papers import moleculeace_check
+        if task == moleculeace_check.NAME:
+            return moleculeace_check.saved_progress(root, settings)
     if task not in plan.PAPER2_DATASETS:
         return 'check the calculation log'
     if step == 'reps':

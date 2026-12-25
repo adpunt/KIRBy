@@ -77,11 +77,44 @@ def checked_sources(directory, expected=None):
     return files, expected
 
 
-def verify_private(directory, expected=None):
+def _verified_sources(directory, expected=None):
     files, checked = checked_sources(directory, expected)
     if {p.name: pair_checkpoints._file(p) for p in files} != checked:
         raise ValueError(f'MoleculeACE files differ from the checked inputs in {directory}')
+    return files, checked
+
+
+def verify_private(directory, expected=None):
+    files, _ = _verified_sources(directory, expected)
     return files
+
+
+def saved_progress(root, settings):
+    """Count reusable targets without fitting, publishing a result or claiming work."""
+    if settings.get('paper3_smoke') or settings.get('n_outer_folds') != 5:
+        raise ValueError('Expected five training folds for the MoleculeACE comparison')
+    directory = root / 'comparisons' / 'moleculeace_benchmark'
+    files, checked = _verified_sources(directory, settings.get('moleculeace_check'))
+    inputs = {p.stem: checked[p.name] for p in files}
+    partial = Path(str(plan.result_file(root, 'paper3', NAME, UNIT)) + '.partial.jsonl')
+    if partial.is_symlink() or (partial.exists() and
+            (not partial.is_file() or partial.stat().st_nlink != 1)):
+        raise ValueError(f'Expected a private MoleculeACE progress file at {partial}')
+    count = 0
+    if partial.exists():
+        from experiments.noise import cliff_rules as cr
+        from experiments.opig_moleculeace_cliff_check import read_partial
+        identity = dict(named_only=False, gap=cr.GAP_COMPARISON, per_fold=True, smoke=False)
+        before = partial.stat()
+        saved, _ = read_partial(partial, identity, inputs=inputs, folds=list(range(5)), count_only=True)
+        after = partial.stat()
+        if (before.st_ino, before.st_size, before.st_mtime_ns) != (
+                after.st_ino, after.st_size, after.st_mtime_ns):
+            raise ValueError('MoleculeACE progress changed during the check. Read the latest count.')
+        count = len(saved)
+    left = len(inputs) - count
+    detail = f'{left} targets left' if left else 'final comparison still needs verification'
+    return f'MoleculeACE | {count} of {len(inputs)} targets saved on all five training folds | {detail}'
 
 
 def checked_inputs(current, check):

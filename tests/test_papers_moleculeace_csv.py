@@ -74,6 +74,28 @@ def test_only_current_target_digests_resume(run):
     assert not run.called
 
 
+def test_attempt_reports_distinct_targets_and_skips_an_interrupted_record(run, capsys):
+    assert check.main() == 0
+    assert 'MoleculeACE progress: 30/30 targets saved' in capsys.readouterr().out
+    complete = run.partial.read_bytes().splitlines(keepends=True)
+    run.partial.write_bytes(b''.join(complete[1:] + [complete[1]]) + b'{"target":"\\xe2')
+    run.called.clear()
+    assert check.main() == 0
+    progress = [s for s in capsys.readouterr().out.splitlines() if s.startswith('MoleculeACE progress:')]
+    assert progress == ['MoleculeACE progress: 29/30 targets saved', 'MoleculeACE progress: 30/30 targets saved']
+    assert run.called == run.files[:1]
+    run.called.clear()
+    assert check.main() == 0 and not run.called
+
+
+def test_papers_never_appends_to_a_linked_comparison(run):
+    other = run.partial.with_name('previous.jsonl')
+    other.write_text('earlier result')
+    run.partial.symlink_to(other)
+    assert check.main() == 1 and not run.called
+    assert other.read_text() == 'earlier result'
+
+
 def test_change_during_scoring_is_never_recorded(run, monkeypatch):
     def change_current(path, named_only):
         Path(path).write_text('changed')

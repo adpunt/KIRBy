@@ -124,7 +124,7 @@ def prepare(source, data=None, *, existing=False):
 
 
 def _recorded(root, jobs):
-    """Read the private ledger after a disconnect. Do not run the result loaders here."""
+    """Report saved work after a disconnect. Only a separate verification can open production."""
     from experiments.orchestrate import ledger as base
     from experiments.papers import plan, smoke_retry
     current = see_every_kind.papers_ledger(root)
@@ -154,6 +154,12 @@ def _recorded(root, jobs):
             status = f"marked running on {work.get('job')}"
         examples.append(f'{label} {status}')
     print(f'Private checks recorded | {root.name} | ' + ' | '.join(examples))
+    if jobs == (BENCHMARK,) and work['status'] in ('failed', 'running'):
+        try:
+            print(moleculeace_check.saved_progress(root, current.settings()))
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f'Check the saved MoleculeACE targets | {exc}')
+            return False
     for label in retry:
         print(f'  To retry this check only, use --only {label} --retry-timeout --use-remaining')
     return jobs == (BENCHMARK,) and status == 'ok'
