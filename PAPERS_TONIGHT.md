@@ -330,6 +330,10 @@ The time estimate and slow warning compare completed folds from the same search.
 
 ### Paper 2
 
+**25 December · C33.** C33 tests whether feature selection overfits. Its comparison of two hybrids could stop after six configurations had selected identical features. A local example reproduced this with ten budgets. It now continues until it finds two distinct feature sets or exhausts the ranking. A single hybrid requires evidence covering all budgets. Four local checks passed, including a second distinct hybrid after the first six. The main searches are unaffected.
+
+C06, C23, C24 and C33 use the shorter lists learned from the five pruned folds for their additional searches. They still need the main folds. C01 and C04 can start from the views alone.
+
 **24 December, 23:59 UK time.** [C16](PAPERS_LEDGER_QUESTIONS.md#15-do-smaller-hybrids-still-need-regularization) now fixes the selected features before varying regularization. A setting could previously change the number of augmentation features as well. Eight local checks passed, including a restart. The four lists of settings remain open. [C17](PAPERS_LEDGER_QUESTIONS.md#20-feature-selection-limits) compares feature selection methods. The five test folds confirm that mRMR scored higher than the hybrid in nine of the 16 thesis comparisons. The outline now leaves the conclusion to the new results.
 
 The [separate C21 comparison](PAPERS_LEDGER_QUESTIONS.md#16-which-comparisons-belong-in-the-separate-paper-2-augmentation-experiment) can use the other ordinary views on the eight antibody tasks with no engineered features. This needs an explicit choice. These eight already have their original main searches. The eight unfinished builds above concern different tasks.

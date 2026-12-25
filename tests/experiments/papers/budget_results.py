@@ -71,7 +71,9 @@ def _selection(c33, data, folds, models, budgets):
             if len(hybrids) < c33.STANDARD_N_HYBRIDS:
                 reason = (f"{len(hybrids)} distinct hybrid(s) in this fold's search for "
                           f'{model}, {c33.STANDARD_N_HYBRIDS} asked')
-                _require(len(labels) == ranked and reasons[-1] == reason, where)
+                _require(len(labels) == ranked and ranked >= len(budgets)
+                         and selected.get('ranked_budgets') == sorted(budgets)
+                         and reasons[-1] == reason, where)
                 reasons = reasons[:-1]
             _require(len(reasons) == int(len(base) < c33.STANDARD_N_BASE), where)
             missing.extend(f'outer fold {folds[i]} {model}: {s}' for s in selected['shortfall'])

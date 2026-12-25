@@ -80,7 +80,10 @@ def _write(monkeypatch, task=TASK, *, duplicate=False, fail_random=False, proble
                                baselines_by_model=baselines)
 
     def build(train, test, y, bp, **kwargs):
-        rep = 'a' if duplicate or bp.budget == 10 else 'b'
+        if problem == 'different_last':
+            rep = 'b' if bp.budget == 8000 else 'a'
+        else:
+            rep = 'a' if duplicate or bp.budget == 10 else 'b'
         return train[rep][:, :6], test[rep][:, :6], {rep: dict(selected_indices=np.arange(6))}
 
     def factory(model, task_type, n_samples):
@@ -133,9 +136,27 @@ def test_only_identical_candidates_explain_missing_second_hybrid(monkeypatch):
     data = _write(monkeypatch, duplicate=True)
     assert 'hybrid2' not in data['standard_selection_by_model']['svm']
     budget_results.validate(data, TASK, FOLDS)
-    data['per_fold'][0]['models']['svm']['hybrids_skipped_identical_features'].pop()
+    selected = data['per_fold'][0]['models']['svm']
+    assert selected['n_ranked_hybrids'] == len(data['by_model_budget']['svm']) == 10
+    assert len(selected['hybrids_skipped_identical_features']) == 9
+    checked = selected.pop('ranked_budgets')
     with pytest.raises(ValueError, match='c33'):
         budget_results.validate(data, TASK, FOLDS)
+    selected['ranked_budgets'] = checked
+    selected['hybrids_skipped_identical_features'].pop()
+    with pytest.raises(ValueError, match='c33'):
+        budget_results.validate(data, TASK, FOLDS)
+
+
+def test_c33_keeps_searching_after_six_identical_feature_sets(monkeypatch):
+    data = _write(monkeypatch, problem='different_last')
+    budget_results.validate(data, TASK, FOLDS)
+    for fold in data['per_fold']:
+        for selected in fold['models'].values():
+            first, second = selected['hybrids']
+            assert first['features_by_rep'] == {'a': 6}
+            assert second['features_by_rep'] == {'b': 6} and second['budget'] == 8000
+            assert len(selected['hybrids_skipped_identical_features']) >= 5
 
 
 def test_random_fit_failure_is_not_a_completed_budget(monkeypatch):

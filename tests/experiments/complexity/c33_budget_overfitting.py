@@ -685,9 +685,11 @@ def _standard_selection_fold(isearch, fold_i, tr, te, reps, labels, groups, *,
 
         # ---- 2 hybrids, identical-features check ----
         try:
-            th = top_hybrids(isearch, m, n=STANDARD_N_HYBRIDS + 4,
-                             require_full=False, context=ctx)
-            pooled = [dict(e, aug_condition='none') for e in th['selected']]
+            papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+            th = top_hybrids(isearch, m, n=STANDARD_N_HYBRIDS if papers else STANDARD_N_HYBRIDS + 4,
+                             require_full=False, context=ctx, include_remaining=papers)
+            pooled = [dict(e, aug_condition='none')
+                      for e in (*th['selected'], *th.get('remaining', ()))]
         except Exception as e:
             pooled = []
             mrec['shortfall'].append(f'ranking hybrids raised '
@@ -696,6 +698,7 @@ def _standard_selection_fold(isearch, fold_i, tr, te, reps, labels, groups, *,
             # If there is only one distinct hybrid, account for every
             # remaining candidate in hybrids_skipped_identical_features.
             mrec['n_ranked_hybrids'] = len(pooled)
+            mrec['ranked_budgets'] = sorted({e['budget'] for e in pooled})
         # 2026-10-05: one build per candidate, used for both the
         # identical-features check and the held-out score. The shared check
         # (_distinct_feature_hybrids) builds without the fold search's
@@ -734,6 +737,8 @@ def _standard_selection_fold(isearch, fold_i, tr, te, reps, labels, groups, *,
                         bp, model=model, metric_fn=metric_fn,
                         lower_is_better=lower_is_better))
                 sig = hybrid_feature_signature(fi)
+                if papers and not sig:
+                    raise ValueError('Missing selected features for the C33 comparison')
                 if sig is not None and sig in seen:
                     mrec['hybrids_skipped_identical_features'].append({
                         'label': e.get('label'),
