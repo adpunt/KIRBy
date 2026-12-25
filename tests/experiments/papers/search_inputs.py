@@ -57,7 +57,7 @@ def record(name, data, train, heldout, *, fold, n, seed, suffix, method='none'):
     from experiments import dataset_policy  # noqa: F401  register prediction tasks
     from experiments.decided_grid import (decided_search, reps_excluded_env, search_pruning_mode,
                                           search_space_mode)
-    from experiments.papers import plan, training_views
+    from experiments.papers import ledger, plan, sweep_selection, training_views
     from kirby.find_best_hybrid import _canonical_bytes, _distance_identity_token, _hash_bytes
     from kirby.registry import require
 
@@ -75,13 +75,20 @@ def record(name, data, train, heldout, *, fold, n, seed, suffix, method='none'):
     # training subset also knows how to fit the view again for inner folds.
     reps = data['reps'] = training_views.for_fold(data['reps'], train)
     fitted = {k: x.record for k, x in reps.items() if k in training_views.RULES}
+    extra = aug.inputs(name, method, data.get('augmentations'), len(labels))
+    excluded = sorted(reps_excluded_env() or ())
+    reviewed = {}
+    root = os.environ.get('KIRBY_PAPERS_RUN')
+    if root and name in plan.model_sweep.ADAPTERS:
+        reviewed = sweep_selection.search_identity(
+            ledger.read_settings(root), name, reps, extra.get('augmentation'), excluded)
     return dict(task=name, fold=int(fold), n_outer_folds=int(n), seed=int(seed),
                 metric=task.metric, condition=suffix, **_ranking.identity(task.metric),
                 space=search_space_mode(), pruning=search_pruning_mode(),
-                excluded=sorted(reps_excluded_env() or ()),
+                excluded=excluded,
                 general=aug.grid_for(decided_search(name), method),
                 distance=aug.grid_for(decided_search(name, 'general_distance'), method),
-                **aug.inputs(name, method, data.get('augmentations'), len(labels)),
+                **extra, **reviewed,
                 labels_hash=str(_hash_bytes(_canonical_bytes(labels[train]))),
                 groups_hash=str(_hash_bytes(_canonical_bytes(groups[train]))),
                 inner_folds=count, inner_splits_sha256=splits,
@@ -168,6 +175,11 @@ def _validate(saved, settings, task, search, fold, path, method='none'):
         raise ValueError(f'Mismatched search inputs at {path}')
     aug.check_inputs(saved, task, method)
     check_view_order_and_distance(saved, names, path)
+    from experiments.papers import sweep_selection
+    reviewed = sweep_selection.search_identity(
+        settings, task, saved['view_order'], saved.get('augmentation'), excluded)
+    if {k: saved[k] for k in ('sweep_selection',) if k in saved} != reviewed:
+        raise ValueError(f'Changed initial model selection for {task} at {path}')
     shape = saved.get('widths')
     views = saved.get('views_sha256')
     hashes = [saved.get(k + '_sha256') for k in ('train', 'heldout', 'labels', 'groups', 'inner_splits')]

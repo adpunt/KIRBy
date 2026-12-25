@@ -170,11 +170,22 @@ The initial model comparison has a separate entry for each prediction task.
 Use `ledger.py sweep-report TASK` to review scores and times before choosing models.
 The comparison makes no automatic selection.
 The report gives a `review_id` only after every scheduled fit has a verified score and time.
-After Adelaide chooses 2 models, record the names in `decided_grid.json` in the order Adelaide chose.
-Keep the sweep settings in `RUN_SETTINGS.json` under `model_sweep.TASK`.
-Add `selection.models` with the same names and `selection.review_id` with the ID from the report.
-The selection leaves the original fit keys unchanged.
-A changed score, time, fit or model list holds the affected searches and comparisons for review.
+The report also gives the attempts, elapsed time, error and log recorded by the ledger. Keep the measured score and fit time separate from the time spent on an unsuccessful attempt.
+
+### Check the chosen models and views
+
+Keep the new dataset on hold during review. The usual `sweep-report` shows all requested fits, including failures. After Adelaide chooses two tested models, the views and any augmentation donors, check the proposed search code in a separate checkout. Use the chosen order in `decided_grid.json` and the view lists. The following command reads the choices and the saved results. The command makes no selection and changes no files in the run.
+
+```bash
+python3 -Bu tests/experiments/papers/ledger.py --run "${NEW_RUN:?}" sweep-report "${TASK:?}" --selection
+```
+
+Compare the reported `models`, `views`, `donors` and `fit_keys` with Adelaide’s choices and the earlier report. Only after approval, keep the original sweep settings in `RUN_SETTINGS.json` and put the complete returned `selection` under `model_sweep.TASK`. The `review_id` identifies all reviewed scores and times. The `selection_id` identifies the chosen settings and inputs. The original fit keys stay unchanged.
+
+For each new dataset the code that connects the initial fits to the ledger must provide `search_fits(task, models, views, donors)`. Read the settings from the same functions used to build the models and views for the search. Check that both models accept the combined features. Return the matching single-view fit specifications without fitting models or loading samples. Include preprocessing, split, source, metric, direction and comparison settings. Only the task name, fold number and fit time limit may be omitted. The ledger checks all matching fold results, both models on the chosen views and every selected view and donor. A fit marked `comparison.source_only` cannot supply these results.
+
+A missing connection, untested choice or change to the scores or times holds the affected task for review. If Adelaide repeats the same choice after review, the search can reuse matching work. A different choice needs a separate search. A changed view order or donor list also prevents reuse. Test the connection with a real fit and check the saved results before opening the task.
+
 For a newly registered main task use `extend --datasets TASK --dry-run` before `extend --datasets TASK`.
 Use `extend --all` to update existing tasks and include configured sweeps.
 

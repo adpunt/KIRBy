@@ -2112,6 +2112,8 @@ def main(argv=None):
     p.add_argument('task', choices=P.PRETRAINING_DATASETS, help='one pretraining prediction task')
     p = sub.add_parser('sweep-report', help='show the initial model comparison for a prediction task')
     p.add_argument('task', help='prediction task name without the sweep prefix')
+    p.add_argument('--selection', action='store_true',
+                   help='compare the registered search models, views and settings with the reviewed fits')
     p = sub.add_parser('audit', help='read counts, holds and failures without changing the run')
     checks = p.add_mutually_exclusive_group()
     checks.add_argument('--verify', action='store_true', help='also verify the saved outputs')
@@ -2281,9 +2283,20 @@ def main(argv=None):
             sys.exit('Sweep settings differ from the ledger. Check extend --all --dry-run.')
         review = (None if L.settings(False).get('worker_smoke') else
                   model_sweep.review_id(a.task, step, results))
+        if a.selection:
+            from experiments.papers import sweep_selection
+            try:
+                selection = sweep_selection.proposal(a.task, step, results, L.settings(False))
+            except (ValueError, TypeError, KeyError, OSError, ImportError, AttributeError,
+                    RuntimeError, OverflowError) as exc:
+                sys.exit(f'Cannot verify the selection for {a.task}. {exc}')
+            print(json.dumps(dict(task=a.task, selection=selection), sort_keys=True, allow_nan=False))
+            return
         for item in results:
             unit = step['units'][item['unit']]
-            print(json.dumps(dict(item, ledger_status=unit['status'], log=unit.get('log'), review_id=review),
+            print(json.dumps(dict(item, ledger_status=unit['status'], log=unit.get('log'), review_id=review,
+                                  attempts=unit.get('attempts'), ledger_error=unit.get('error'),
+                                  attempt_seconds=unit.get('seconds')),
                              sort_keys=True, allow_nan=False))
     elif a.cmd == 'status':
         L.load()

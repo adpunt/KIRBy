@@ -152,9 +152,9 @@ def _file(root, task, fold, method='none'):
     return path
 
 
-def _check(source, task, fold, method='none'):
+def _check(source, settings, task, fold, method='none'):
     from experiments import dataset_policy  # noqa: F401  register prediction tasks
-    from experiments.papers import full_search_audit as full, plan, search_inputs
+    from experiments.papers import full_search_audit as full, plan, search_inputs, sweep_selection
     from kirby import _ranking
     from kirby.find_best_hybrid import DEFAULT_N_FOLDS
     from kirby.registry import require
@@ -179,6 +179,8 @@ def _check(source, task, fold, method='none'):
                     **_ranking.identity(spec.metric))
     views = details['views_sha256']
     search_inputs.check_view_order_and_distance(details, widths, f'{task} pruned fold {fold}')
+    expected.update(sweep_selection.search_identity(
+        settings, task, details['view_order'], details.get('augmentation'), ()))
     hashes = [details[k + '_sha256'] for k in ('train', 'heldout', 'labels', 'groups', 'inner_splits')]
     if (set(details).difference({'training_views', 'augmentation'}) != set(expected) | {'inner_folds', 'views_sha256', 'train_sha256',
                                        'view_order', 'distance_metric', 'inner_splits_sha256',
@@ -229,7 +231,7 @@ def save(root, settings, task, fold, input_record, *, method='none'):
         details = json.loads(_json(input_record))
         source = record(settings, task, fold, method=method, inner_folds=details['inner_folds'])
         source['input_record'] = details
-        _check(source, task, fold, method)
+        _check(source, settings, task, fold, method)
         saved, _ = search_inputs._saved(settings, task, 'pruned', fold, method)
         if saved != details:
             raise ValueError('The pruned scores and pre-fit inputs differ')
@@ -280,7 +282,7 @@ def load(root, settings, task, fold, *, verify=False, method=None):
         if (report != _envelope(db, revision, pruning, source)
                 or digest != hashlib.sha256(_json(report).encode()).hexdigest()):
             raise ValueError(f'Changed pruned search or report at {path}')
-        _check(source, task, fold, method)
+        _check(source, settings, task, fold, method)
         if verify:
             details = source['input_record']
             actual = record(settings, task, fold, method=method, inner_folds=details['inner_folds'], verify=True)
@@ -310,9 +312,11 @@ def bound_inputs(root, settings, task, fold, *, method=None):
     report = _file(root, task, fold, method)
     if not plan.models_recorded(task):
         raise ValueError(f'Missing registered models for {task}')
-    saved = _json({k: settings.get(k) for k in ('cache_dir', 'shared_cache', 'n_outer_folds',
-                                                'aug_conditions', 'searches')})
-    return _bound(Path(root), saved, task, fold, plan._GRID_SEEN['mtime'],
+    relevant = {k: settings.get(k) for k in ('cache_dir', 'shared_cache', 'n_outer_folds',
+                                              'aug_conditions', 'searches')}
+    if task in settings.get('model_sweep', {}) and not (settings.get('worker_smoke') or settings.get('paper3_smoke')):
+        relevant['model_sweep'] = {task: {'selection': settings['model_sweep'][task].get('selection')}}
+    return _bound(Path(root), _json(relevant), task, fold, plan._GRID_SEEN['mtime'],
                   audit._search_stamp(db), audit._stamp(inputs), audit._stamp(report),
                   audit.pruning_revisions(db, task, method), _distance_identity_token(), method)
 
@@ -328,6 +332,8 @@ def _bound(root, saved, task, fold, grid_stamp, db_stamp, input_stamp, report_st
     if not details or source['input_record'] != details:
         raise ValueError(f'{task} fold {fold} has different inputs from the pruned winners')
     keys = ['labels_sha256', 'groups_sha256', 'views_sha256', 'view_order', 'distance_metric']
+    if 'sweep_selection' in details:
+        keys.append('sweep_selection')
     if method != 'none':
         keys.append('augmentation')
     return _json([details[key] for key in keys])

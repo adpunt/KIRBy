@@ -220,7 +220,7 @@ def review_id(task, step, records):
 
 def selection_hold(current, task, settings):
     """A completed sweep alone cannot release a previously registered model list."""
-    from experiments.papers import plan
+    from experiments.papers import plan, sweep_selection
 
     if settings.get('worker_smoke') or settings.get('paper3_smoke'):
         return None
@@ -241,7 +241,7 @@ def selection_hold(current, task, settings):
         choice = configured[task].get('selection')
         if choice is None:
             return f'Waiting for Adelaide to select 2 models after sweep-report {task}'
-        if not isinstance(choice, dict) or choice.keys() != {'models', 'review_id'}:
+        if not isinstance(choice, dict) or not {'models', 'review_id'} <= choice.keys():
             return f'Check the initial model selection for {task}'
         models = choice['models']
         tested = {spec['model'] for spec in fits.values()}
@@ -255,7 +255,10 @@ def selection_hold(current, task, settings):
         expected = review_id(task, step, records)
         if not expected or choice['review_id'] != expected:
             return f'Check the current scores and times with sweep-report {task}'
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, OverflowError) as exc:
+        if _json(choice) != _json(sweep_selection.proposal(task, step, records, settings)):
+            return f'Check the selected views and model settings with sweep-report {task} --selection'
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, OverflowError,
+            ImportError, RuntimeError) as exc:
         return f'Check the initial model sweep for {task}. {exc}'
     return None
 
