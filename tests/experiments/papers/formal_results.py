@@ -90,14 +90,16 @@ def validate_fold(record, ds, models, budgets, metric, lower, widths, index, n_t
         raise ValueError(f'Incomplete c09 {where} ({exc})') from exc
 
 
-def check_grid(source, ds, count, fingerprint, *, report=None):
+def check_grid(source, ds, count, fingerprint, *, report=None, settings=None):
     """Check the c02 grid before fitting or reusing c09."""
     from experiments import _shared
     from experiments.complexity import c09_formal_analysis as c09
     from experiments.papers import paper2
 
     _require(isinstance(source, dict), f'{ds} c02 source file')
-    paper2.validate(source, ds, 'c02', {'n_outer_folds': count})
+    # The worker has the search request in its environment. A later audit
+    # must use the run settings just used to check C09 itself.
+    paper2.validate(source, ds, 'c02', dict(settings or {}, n_outer_folds=count))
     _require(fingerprint and not _shared.fingerprint_mismatch(
         source.get('input_fingerprint'), fingerprint), f'{ds} c02 inputs')
     if report is not None:
@@ -112,7 +114,7 @@ def check_grid(source, ds, count, fingerprint, *, report=None):
                  f'{ds} changed c02 variance shares')
 
 
-def validate(data, ds, count, complexity_dir=None):
+def validate(data, ds, count, complexity_dir=None, *, settings=None):
     """Read the worker's full budget list independently of the login shell."""
     from experiments.papers import paper2_views
     from experiments import _shared, dataset_policy  # noqa: F401  register tasks
@@ -162,7 +164,7 @@ def validate(data, ds, count, complexity_dir=None):
                  f'{ds} c02 variance shares')
         if complexity_dir is not None:
             source = _shared.load_experiment_results(complexity_dir, 'c02_complexity_matching_grid', ds)
-            check_grid(source, ds, count, data.get('input_fingerprint'), report=data)
+            check_grid(source, ds, count, data.get('input_fingerprint'), report=data, settings=settings)
 
         # Rebuild only the summaries. The writer also prints each point when
         # an experiment runs, which would flood every read-only ledger check.

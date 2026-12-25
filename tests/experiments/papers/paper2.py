@@ -671,7 +671,7 @@ def _validate(data, ds, key, settings, *, complexity_dir=None):
             return calibration(data, ds, count, settings=settings)
         if key == 'c09':
             from experiments.papers.formal_results import validate as formal
-            return formal(data, ds, count, complexity_dir)
+            return formal(data, ds, count, complexity_dir, settings=settings)
         if key == 'c17':
             from experiments.papers.feature_selection_results import limits, validate as selection
             return selection(data, ds, count, *limits(settings))

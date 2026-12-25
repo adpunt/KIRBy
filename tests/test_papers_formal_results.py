@@ -219,6 +219,49 @@ def test_runner_repeats_only_incomplete_fold_and_rejects_new_failure(monkeypatch
     assert calls == []
 
 
+@pytest.mark.parametrize("augmented,full", [(True, False), (False, True), (True, True)])
+def test_c09_rechecks_the_same_c02_search_outside_the_worker(tmp_path, monkeypatch, augmented, full):
+    from experiments.complexity import c02_complexity_grid as grid
+    from experiments.papers import full_winners, main_augmentation, paper2, selected_features
+    from test_paper2_vector import c02
+
+    # No inherited worker request is available to the ledger or a later audit.
+    monkeypatch.delenv('KIRBY_PAPERS_RUN', raising=False)
+    monkeypatch.setattr(full_winners, 'identity', lambda settings, ds: 'a' * 64)
+    monkeypatch.setattr(main_augmentation, 'donors', lambda task: ('added',))
+    search = {main_augmentation.FIELD: ['capped', 'uncapped']} if augmented else {}
+    settings = dict(n_outer_folds=5, experiments_search='pruned',
+                    searches={'pruned': search}, use_full_winners=full)
+    source = c02(TASK, [2402, 2402, 2402, 2401, 2401], dict(left=1, right=1))
+    if augmented:
+        for fold in source['per_fold']:
+            fold['configs'] = [dict(c, aug_condition=method, score_mean=score)
+                               for method, score in [('none', .8), ('capped', .9), ('uncapped', .9)]
+                               for c in fold['configs']]
+            for model in source['models']:
+                for entry in fold['heatmap'][model].values():
+                    entry.update(aug_condition='none', tied_conditions=['none'])
+                fold['best_by_model'][model]['aug_condition'] = 'none'
+                fold['standard_selection'][model]['hybrids'][0].update(
+                    n_features_built=2, features_by_rep=dict(left=1, right=1))
+        source['configs'] = grid._configuration_means(source['per_fold'])
+    result = formal_summary()
+    result['anova'] = c09._run_anova_decomposition(source, metric_name='rmse')
+    for data, key in [(source, 'c02'), (result, 'c09')]:
+        data['input_fingerprint'] = dict(n_samples=12008, labels_hash=32, groups_hash=44,
+                                          **selected_features.expected(settings, TASK, 'paper2', key))
+    paper2.validate(source, TASK, 'c02', settings)
+    folder = tmp_path / 'c02_complexity_matching_grid'
+    folder.mkdir()
+    path = folder / (TASK + '.json')
+    path.write_text(json.dumps(source))
+    paper2.validate(result, TASK, 'c09', settings, complexity_dir=tmp_path)
+    source['input_fingerprint'].pop(full_winners.FIELD if full else selected_features.FIELD)
+    path.write_text(json.dumps(source))
+    with pytest.raises(ValueError, match='c02 used different'):
+        paper2.validate(result, TASK, 'c09', settings, complexity_dir=tmp_path)
+
+
 def test_saved_comparison_requires_matching_c02_scores_and_input(tmp_path):
     from experiments.papers import paper2
     from test_paper2_vector import c02
