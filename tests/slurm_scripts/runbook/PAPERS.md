@@ -806,6 +806,8 @@ python3 -Bu "$L" --run "$NEW_RUN" paper2-start --only c01 c04
 python3 -Bu "$L" --run "$NEW_RUN" paper3-start --only s01
 ```
 
+After reconnecting, the login report verifies the separate MoleculeACE result against its 30 inputs before printing `MOLECULEACE_CHECK`. A saved count of 30 targets still needs the final comparison to pass.
+
 The independent MoleculeACE comparison needs the 30 CSV files from the separate five-fold check. After that check reports FINISHED, paste its printed `MOLECULEACE_CHECK=...` line in the production shell. Preview this comparison separately. A missing file here leaves S01 available.
 
 ```bash

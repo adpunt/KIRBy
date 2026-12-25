@@ -117,21 +117,32 @@ def saved_progress(root, settings):
     return f'MoleculeACE | {count} of {len(inputs)} targets saved on all five training folds | {detail}'
 
 
+def verified_comparison(isolated):
+    """Reread the same five-fold result for the login report and the production preview."""
+    from slurm_scripts.see_every_kind import paper_status
+
+    settings = isolated.settings()
+    check_plan(isolated, settings)
+    result = plan.result_file(isolated.root, 'paper3', NAME, UNIT)
+    if result.is_symlink() or (result.exists() and
+                               (not result.is_file() or result.stat().st_nlink != 1)):
+        raise ValueError('Expected a private MoleculeACE result file')
+    status, detail = paper_status(isolated, NAME, 'paper3', UNIT)
+    if status != 'FINISHED':
+        raise ValueError(f'Finish the five-fold MoleculeACE check first. {status} {detail}')
+    return settings['moleculeace_check']
+
+
 def checked_inputs(current, check):
     """Only the thirty input files can pass from an isolated check to production."""
     check = Path(check)
     if check.is_symlink() or check.resolve().is_relative_to(current.root.resolve()):
         raise ValueError('Use the separate MoleculeACE check outside the production run')
-    from slurm_scripts.see_every_kind import papers_ledger, paper_status
+    from slurm_scripts.see_every_kind import papers_ledger
 
     isolated = papers_ledger(check)
-    settings = isolated.settings()
-    check_plan(isolated, settings)
-    status, detail = paper_status(isolated, NAME, 'paper3', UNIT)
-    if status != 'FINISHED':
-        raise ValueError(f'Finish the five-fold MoleculeACE check first. {status} {detail}')
+    expected = verified_comparison(isolated)
     origin = isolated.root / 'comparisons' / 'moleculeace_benchmark'
-    expected = settings['moleculeace_check']
     destination = current.root / 'comparisons' / 'moleculeace_benchmark'
     if destination.parent.is_symlink() or destination.is_symlink():
         raise ValueError('Expected private production folders for MoleculeACE')

@@ -139,6 +139,11 @@ def _recorded(root, jobs):
             result = plan.result_file(root, step, name, key)
             if not result or result.is_symlink() or not result.is_file() or work.get('rc') not in (0, None):
                 status = 'check saved result'
+            elif job == BENCHMARK:
+                try:
+                    moleculeace_check.verified_comparison(current)
+                except (OSError, LookupError, ValueError, TypeError, AttributeError) as exc:
+                    status = f'check saved result | {exc}'
         if status == 'failed' and work.get('rc') == 124:
             try:
                 smoke_retry.timeout_log(root, name, step, key, work)

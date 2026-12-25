@@ -7,6 +7,12 @@ Status words: not started / in progress / done. Done means the code was run and 
 brief, not only written.
 
 
+## 25 December 2026 · Checking the MoleculeACE result after reconnecting
+
+A3 and E2 in progress. On a synthetic comparison the login report offered a saved result with zero completed targets. The production preview rejected the same result. The report in `papers_early_checks.py` and the preview now both use `moleculeace_check.verified_comparison`. The same example reported the missing 30 targets and printed no path for production. The ledger and result file stayed unchanged. The report did not import PyTorch.
+
+All 89 local checks passed in 27.75 seconds. The tests include a complete example with 30 targets and a changed input after an interruption. ARC has yet to confirm the real result.
+
 ## 25 December 2026 · MoleculeACE progress after an interruption
 
 A3 and E2 in progress. The earlier report printed only the timeout on an artificial example with two usable targets. The same example now reports two targets saved on five training folds and 28 left. The saved comparison and ledger did not change. In a separate test 29 targets were reusable. Only the missing target ran. All 126 local checks passed in 31.64 seconds.

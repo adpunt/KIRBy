@@ -164,6 +164,8 @@ def test_checked_inputs_only_no_results_or_network(source):
                                       pooled=pool(targets))))
     with first.locked():
         first.finish_unit(check.NAME, 'paper3', check.UNIT, 'ok', rc=0)
+    from slurm_scripts import papers_early_checks as early
+    assert early._recorded(isolated, (early.BENCHMARK,))
     ledger.main(args)
     assert not production.exists() and (path.read_bytes(), current.path.read_bytes()) == original
     ledger.main(args + ['--apply'])
@@ -260,6 +262,32 @@ def test_keep_unverified_private_tables_out_of_the_queue(source, problem, monkey
     assert not current.runnable_units(row, step)
     with pytest.raises(ValueError, match='MoleculeACE input record'):
         worker.command_for(check.NAME, row, 'paper3', check.UNIT, root)
+
+
+def test_login_report_rereads_completed_moleculeace_before_offering_inputs(source, capsys):
+    import json
+    from slurm_scripts import papers_early_checks as early
+
+    root, _, shared = source
+    cfg = ledger.read_settings(root)
+    cfg['experiments_search'] = 'pruned'
+    (root / ledger.SETTINGS_NAME).write_text(json.dumps(cfg))
+    folder = early.prepare(root, shared)
+    current = see_every_kind.papers_ledger(folder)
+    work = current.stage_of(current.row(check.NAME), 'paper3')['units'][check.UNIT]
+    work.update(status='ok', attempts=1, rc=0)
+    current.save()
+    result = plan.result_file(folder, 'paper3', check.NAME, check.UNIT)
+    result.parent.mkdir(exist_ok=True, parents=True)
+    result.write_text('{"n_targets": 0}')
+    record = current.path.read_bytes()
+    early.progress(root, cfg)
+    text = capsys.readouterr().out
+    assert 'check saved result' in text and 'Expected 30 completed MoleculeACE' in text
+    assert 'MOLECULEACE_CHECK=' not in text and 'moleculeace ok' not in text
+    with pytest.raises(ValueError, match='Expected 30 completed MoleculeACE'):
+        check.checked_inputs(ledger.PapersLedger(root), folder)
+    assert current.path.read_bytes() == record and result.read_text() == '{"n_targets": 0}'
 
 
 def test_find_separate_check_after_disconnect_and_reject_changed_inputs(source, capsys, monkeypatch):
