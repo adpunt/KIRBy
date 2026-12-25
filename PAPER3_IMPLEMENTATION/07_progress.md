@@ -7,6 +7,14 @@ Status words: not started / in progress / done. Done means the code was run and 
 brief, not only written.
 
 
+## 25 December 2026 · Paper 2 training and held-out scores from one fit
+
+Cross-paper checks in progress. The [overfitting question](../PAPER_2_OUTLINE.md) needs fitted training scores. C33 saved inner validation, held-out and random-feature scores. The Papers version of `c33_budget_overfitting.py` now requests training predictions for the selected budget from `find_best_hybrid.py`. Prediction uses the model already fitted to give the held-out score. The samples are the entire outer training fold. No additional fit or search is needed. `budget_results.py` checks all four scores against the selected budget and rejects an earlier result without training scores. Other experiments and the main searches retain their original behaviour.
+
+One synthetic outer fold used 64 training samples and 16 held-out samples. With ten budgets, the SVM selected 25 and built 14 features. The saved report reproduced RMSE 0.253864 on training, 0.640903 held out and 0.686010 held out for 14 random features. Inner validation RMSE was 1.428571. In a separate comparison with two budgets all five held-out scores matched the earlier code. The 46 checks for C33 and nested searches passed in 6.88 seconds.
+
+The local Paper 2 analysis previously printed a blank even when given the fitting score. The local writer and review now agree for 16 synthetic comparisons across RMSE and AUROC. The exported HTML, TSV and JSONL retained the four measurements. All 39 report checks passed in 6.38 seconds. The analysis is local to the Mac. No C33 result on ARC is claimed. Check the first production file after its searches finish.
+
 ## 25 December 2026 · Reduced searches with both augmentation methods
 
 A2 in progress. The verification test still expected one saved search per fold. The reader now asks for the method to check each database. The updated test checks each request. Five synthetic LogD folds gave the best RMSE to the original search on one fold, capped on two and uncapped on two. Verification retained the best score on each fold for both models with all eight budgets. Marking one uncapped search pending held the comparison at 14 of 15 searches. Neither check changed a score file.

@@ -173,6 +173,7 @@ from experiments._shared import hybrid_feature_signature
 # selection, decided models, no 'linear', no distance run, folds from
 # config['n_splits'].
 RESULT_IDENTITY = 'c33_per_fold_random_partner_2026_10_31'
+PAPERS_RESULT_IDENTITY = 'c33_training_and_heldout_same_fit_2026_12_25'
 ONE_FOLD_NOTE = 'one fold, no spread'
 
 
@@ -497,6 +498,8 @@ def _summarise_model(per_budget, base_folds, lower_is_better, min_train_rows):
             'reselected_mean': _f(b.get('reselected_mean')),
             'reselected_std': _f(b.get('reselected_std')),
             'fold_scores': b.get('fold_scores'),
+            **({'selected_training_scores': b['selected_training_scores']}
+               if 'selected_training_scores' in b else {}),
             'search_mean': _f(b.get('search_mean')),
             # Positive = the inner search over-promised at this budget.
             'bias': _f(b.get('bias')),
@@ -1029,8 +1032,10 @@ def run(data, config, output_dir, dataset_name):
     # KIRBY_NO_COLD_SEARCH never refuses it (R6).
     # Reduced c33 searches have a separate namespace for every fold and record.
     # The extra budgets must never enter the standard search database.
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
     result = nested_cv_evaluate(
         base_reps=reps,
+        score_selected_training=papers,
         labels=labels,
         groups=groups,
         n_outer_folds=n_outer_folds,
@@ -1181,15 +1186,14 @@ def run(data, config, output_dir, dataset_name):
             **curve,
         }
 
-    # ---- random partner and the three numbers per fold (2026-10-31) ----
+    # ---- random features and the selected scores per fold ----
     # For every model, budget and outer fold: as many random features as the
     # hybrid BUILT on that fold (not the budget asked for, since a budget is
     # a maximum), fitted on the fold's training rows and scored on its
     # held-out rows. One fit per distinct (fold, model, width).
-    # Then, per fold, the three numbers the overfitting question turns on, at
-    # the budget the fold's own search picked:
-    #   search_score   what the search said its pick was worth, on the
-    #                  fold's training rows (mean over its inner folds)
+    # At the budget selected on each fold:
+    #   search_score   mean inner validation score used for selection
+    #   training_score the fitted model on the outer training samples (Papers)
     #   heldout        the same hybrid on the held-out samples
     #   random_heldout the same number of random features, same samples
     rep_order = sorted(reps.keys())
@@ -1238,7 +1242,7 @@ def run(data, config, output_dir, dataset_name):
                 'width_per_fold': ws,
                 'errors': errs if any(errs) else None,
             }
-        # The three numbers at each fold's own pick.
+        # The training and held-out predictions use the same fitted model.
         entry = (result.by_model or {}).get(m, {}) or {}
         picked = _picked_budgets(entry)
         recs = []
@@ -1258,6 +1262,7 @@ def run(data, config, output_dir, dataset_name):
                 'width_built': _at(row.get('n_features_per_fold')),
                 'train_rows': int(len(outer_folds[i][0])),
                 'search_score': _f(bbm.get('score_mean')),
+                **({'training_score': _f(_at(row.get('selected_training_scores')))} if papers else {}),
                 'heldout': _f(_at(row.get('fold_scores'))),
                 'random_heldout': _at((row.get('random_same_width') or {})
                                       .get('fold_scores')),
@@ -1293,7 +1298,7 @@ def run(data, config, output_dir, dataset_name):
     results = {
         **reduction,
         'experiment': 'c33_budget_overfitting',
-        'result_identity': RESULT_IDENTITY,
+        'result_identity': PAPERS_RESULT_IDENTITY if papers else RESULT_IDENTITY,
         'dataset': dataset_name,
         'metric_name': metric_name,
         'lower_is_better': lower,
@@ -1352,11 +1357,11 @@ def run(data, config, output_dir, dataset_name):
         'summary': summary,
         # The standard selection (2026-10-05): per outer fold, per decided
         # model, 2 base representations and 2 hybrids ranked on that fold's
-        # own search, each with its training-row score and held-out score.
+        # own search, each with its inner validation and held-out scores.
         'per_fold': per_fold,
         'standard_selection_by_model': standard_by_model,
         # 2026-10-31: per model, one record per outer fold at the budget that
-        # fold's search picked: search_score, heldout, random_heldout, width.
+        # fold's search picked, including the training score for Paper 2.
         # by_model_budget[m][b]['random_same_width'] has the random partner
         # at every budget.
         'picks_per_fold': picks_per_fold,

@@ -38,6 +38,7 @@ def _write(monkeypatch, task=TASK, *, duplicate=False, fail_random=False, proble
     calls = []
 
     def nested(**kw):
+        assert kw['score_selected_training']
         n = kw['first_outer_folds']
         models = kw['models']
         budgets = kw['budgets']
@@ -58,6 +59,7 @@ def _write(monkeypatch, task=TASK, *, duplicate=False, fail_random=False, proble
             for _ in range(n)]
         by_budget = {m: {b: dict(
             fold_scores=[0.625] * n, n_features_per_fold=[6] * n,
+            selected_training_scores=[(.125 if lower else .9375) if b == 25 else None] * n,
             n_features_mean=6., search_mean=inner[b], reselected_mean=0.625,
             reselected_std=0., bias=(0.625 - inner[b]) * (1 if lower else -1))
             for b in budgets} for m in models}
@@ -125,11 +127,106 @@ def test_real_writer_preserves_ties_widths_and_requested_folds(monkeypatch, task
         paper2.validate(dict(output, skipped=True), task, 'c33', {})
     for model in data['models']:
         assert data['summary'][model]['picked_budget_per_fold'] == [25] * len(folds)
+        for pick in data['picks_per_fold'][model]:
+            assert pick['training_score'] == (.125 if task == TASK else .9375)
+            assert (pick['search_score'], pick['heldout'], pick['random_heldout']) == (.5, .625, .875)
         assert data['by_model_budget'][model]['8000']['random_same_width']['width_per_fold'] == (
             [6] * len(folds))
         assert len(data['standard_selection_by_model'][model]['hybrid2']['heldout_per_fold']) == 5
     if task != TASK:
         assert data['interpolation_budgets_added']
+
+
+def test_training_score_uses_the_selected_fit_without_changing_held_out_scores(monkeypatch, tmp_path):
+    engine = importlib.import_module('kirby.find_best_hybrid')
+    for name, value in {'PAPERS_RUN': str(tmp_path), 'CACHE_DIR': str(tmp_path / 'cache'),
+                        'TUNE': '0', 'RESULT_DB': '0', 'SEARCH_SPACE': 'full'}.items():
+        monkeypatch.setenv('KIRBY_' + name, value)
+    rng = np.random.default_rng(975)
+    reps = {k: rng.normal(size=(80, 12)) for k in ('A', 'B')}
+    labels = reps['A'][:, 0] + reps['B'][:, 0] + rng.normal(size=80) * .2
+    options = dict(base_reps=reps, labels=labels, groups=np.repeat(np.arange(40), 2),
+                   n_outer_folds=5, first_outer_folds=1, seed=42, verbose=False,
+                   dataset_name='logd', task_type='regression', metric='rmse', cache=False,
+                   augmentations=None, augmentation_strategy='none', models=['svm'],
+                   budgets=[10, 20], allocation_methods=['power_2'],
+                   importance_methods=['lightgbm_gain'], internal_evaluators=['lightgbm'],
+                   rep_counts=[None])
+
+    fit = engine._outer_fit_score
+    fits = []
+
+    def record(*args, **kwargs):
+        score, metrics = fit(*args, **kwargs)
+        fits.append((score, metrics.get('training_score')))
+        return score, metrics
+
+    monkeypatch.setattr(engine, '_outer_fit_score', record)
+    original = engine.nested_cv_evaluate(**options)
+    earlier = [s for s, _ in fits]
+    assert earlier and all(t is None for _, t in fits)
+    fits.clear()
+    with_training = engine.nested_cv_evaluate(score_selected_training=True, **options)
+    assert [s for s, _ in fits] == pytest.approx(earlier)
+    selected = with_training.by_model['svm']['blueprints_per_fold'][0].budget
+    assert selected == original.by_model['svm']['blueprints_per_fold'][0].budget
+    [(held_out, training)] = [(s, t) for s, t in fits if t is not None]
+    assert np.isfinite(training)
+    for budget in options['budgets']:
+        before = original.by_model_budget['svm'][budget]
+        after = with_training.by_model_budget['svm'][budget]
+        assert 'selected_training_scores' not in before
+        assert after['fold_scores'] == pytest.approx(before['fold_scores'])
+        if budget == selected:
+            assert after['fold_scores'] == [held_out]
+            assert after['selected_training_scores'] == [training]
+        else:
+            assert after['selected_training_scores'] == [None]
+
+
+def test_training_auroc_uses_continuous_predictions_from_the_same_fit(monkeypatch, tmp_path):
+    from sklearn.metrics import roc_auc_score
+
+    engine = importlib.import_module('kirby.find_best_hybrid')
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
+    train = np.array([0, 1, 0, 1, 1, 0])
+    test = np.array([0, 1, 1, 0])
+    # All probabilities are below 0.5. Hard labels would erase the ranking.
+    probabilities = {6: np.array([.1, .2, .15, .25, .4, .3]),
+                     4: np.array([.2, .25, .3, .4])}
+    fits = []
+
+    class Classifier:
+        classes_ = np.array([0, 1])
+
+        def fit(self, x, y):
+            fits.append(self)
+            np.testing.assert_array_equal(y, train)
+            return self
+
+        def predict_proba(self, x):
+            assert fits == [self]
+            p = probabilities[len(x)]
+            return np.column_stack([1 - p, p])
+
+        def predict(self, x):
+            return np.zeros(len(x), dtype=int)
+
+    score, metrics = engine._outer_fit_score(
+        np.arange(12., dtype=float).reshape(6, 2), train,
+        np.arange(8., dtype=float).reshape(4, 2), test,
+        'rf', 'classification', engine.BUILTIN_METRICS['auc'][0],
+        tuned_model=Classifier(), score_training=True)
+    assert len(fits) == 1
+    assert score == roc_auc_score(test, probabilities[4])
+    assert metrics['training_score'] == roc_auc_score(train, probabilities[6])
+
+
+def test_previous_result_cannot_supply_the_training_score(monkeypatch):
+    data = _write(monkeypatch)
+    data['result_identity'] = c33.RESULT_IDENTITY
+    with pytest.raises(ValueError, match='c33'):
+        budget_results.validate(data, TASK, FOLDS)
 
 
 def test_only_identical_candidates_explain_missing_second_hybrid(monkeypatch):
@@ -192,6 +289,10 @@ def test_invalid_search_cannot_supply_c33_comparison(monkeypatch, problem):
     (('budgets_outside_decided', 0), 10),
     (('picks_per_fold', 'svm', 2, 'random_heldout'), 0.625),
     (('picks_per_fold', 'svm', 1, 'search_score'), 0.75),
+    (('picks_per_fold', 'svm', 1, 'training_score'), .5),
+    (('picks_per_fold', 'svm', 0, 'training_score'), None),
+    (('by_model_budget', 'svm', '25', 'selected_training_scores'), [.125, np.nan, .125]),
+    (('by_model_budget', 'svm', '10', 'selected_training_scores'), [None, .125, None]),
     (('picks_per_fold', 'svm', 0, 'heldout'), None),
 ])
 def test_incomplete_results_cannot_be_reused(monkeypatch, path, value):

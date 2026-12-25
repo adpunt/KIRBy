@@ -467,7 +467,9 @@ The time estimate and slow warning compare completed folds from the same search.
 
 ### Paper 2
 
-**C33 · 25 December · Main ledger chat.** The [outline](PAPER_2_OUTLINE.md) asks for the score on the samples used to fit the selected model. `search_score` measures inner validation. The ledger work to save `training_score` in `picks_per_fold` is in progress. The Paper 2 analysis should keep both scores separate. Earlier files without the measurement cannot supply the training score.
+**C33 · 25 December · Does feature selection overfit?** At the budget chosen by inner validation, the [Papers experiment](tests/experiments/complexity/c33_budget_overfitting.py) now saves scores on the outer training and held-out samples from the same fit. The random features use the same width and held-out samples. In `picks_per_fold`, `training_score` measures the fitted model on all outer training samples, including any used for early stopping. `search_score` is still inner validation. Earlier files without the measurement fail verification. The main searches are unchanged.
+
+The local Paper 2 report now shows all four scores. The saved HTML, TSV and JSONL matched on 16 synthetic comparisons. The analysis files are still local to the Paper 2 checkout. Check the first production C33 result before reporting any overfitting. No production C33 result was available in the ARC report.
 
 **25 December · Checking the comparison with full.** In a local test, two artificial search files contained scores from repeated fits on synthetic data. Both best values were 2.4980501441760055 RMSE. Of 460 shared scores, 53 differed by up to 8.88 × 10⁻¹⁶ RMSE. The [comparison](tests/slurm_scripts/runbook/PAPERS.md#compare-each-search-with-full) now shows the size of any disagreement and whether the best scores agree. The pair remains excluded. No tolerance or search setting changed.
 

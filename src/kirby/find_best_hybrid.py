@@ -12862,8 +12862,11 @@ def _outer_fit_score(X_train, y_train, X_test, y_test, model_name, task_type,
                      # label horizon for a per-time-step network). Empty for
                      # every vector caller.
                      dataset_name=None,
-                     model_settings=None):
+                     model_settings=None, score_training=False):
     """Score a feature matrix on the held-out outer fold.
+
+    For a predictive comparison, score_training also reports the fitted model's
+    metric on the outer training samples after scoring the held-out samples.
 
     Scaler and imputation are fit on outer_train ONLY. A grid view arrives here
     already scaled and filled, under the policy of the model named in
@@ -13018,6 +13021,9 @@ def _outer_fit_score(X_train, y_train, X_test, y_test, model_name, task_type,
     if np.isfinite(_pc):
         metrics['predictive_corr'] = float(_pc)
     metrics.update(_geometry_metrics())
+    if score_training:
+        predictions = _predict_for_metric(m, X_tr, metric_fn)
+        metrics['training_score'] = float(metric_fn(y_train, predictions))
     if _blend_needs_model(objective):
         # The winner was chosen on the blend, so the honest outer fold has to
         # report the blend. `score` above is the dataset's own metric and stays
@@ -13039,6 +13045,7 @@ def nested_cv_evaluate(
     structural_pairs: Optional[dict] = None,
     outer_rep_builders: Optional[Dict[str, Callable]] = None,
     outer_rep_builders_id: Optional[str] = None,
+    score_selected_training: bool = False,
     **search_kwargs,
 ) -> NestedCVResult:
     """Nested CV: the honest hybrid-vs-baseline comparison.
@@ -13096,6 +13103,10 @@ def nested_cv_evaluate(
             rep_shapes, so without it a changed builder would silently serve a
             stale search. Folded into each fold's cache namespace. Bump it
             whenever the builder's computation changes.
+        score_selected_training: For a predictive vector search, save the training
+            score from the same fit as the held-out score in by_model_budget.
+            Only the budget selected by inner validation gets a training score
+            on that fold. This option does not enter the search.
         **search_kwargs: Forwarded to find_best_hybrid (budgets, metric,
             task_type, augmentations, ...).
 
@@ -13246,6 +13257,9 @@ def nested_cv_evaluate(
     # and the inner search cannot be handed two different rules. All three stay
     # empty for vector input.
     _outer_input_kind = search_kwargs.get('input_kind', INPUT_KIND_VECTOR)
+    if score_selected_training and (objective != OBJECTIVE_PREDICTIVE
+                                    or _outer_input_kind != INPUT_KIND_VECTOR):
+        raise ValueError('Selected training scores require a predictive vector search')
     # `dataset_name` is this function's OWN named parameter, so it is bound
     # there and never lands in `search_kwargs`. Reading it out of
     # `search_kwargs` gave None on every call, and None has no preprocessing
@@ -13344,6 +13358,7 @@ def nested_cv_evaluate(
     per_rep_side: Dict[str, Dict[str, Dict[str, List[Optional[float]]]]] = {}
     # {model: {budget: [per-outer-fold score]}} and inner counterpart
     budget_folds: Dict[str, Dict[int, List[Optional[float]]]] = {}
+    budget_training: Dict[str, Dict[int, List[Optional[float]]]] = {}
     # {side_metric_name: {model: {budget: [per-outer-fold score]}}}
     budget_side: Dict[str, Dict[str, Dict[int, List[Optional[float]]]]] = {}
     budget_search: Dict[str, Dict[int, List[float]]] = {}
@@ -13826,6 +13841,8 @@ def nested_cv_evaluate(
                             a_te = apply_augmentation_selection(_b_augs, b_aug)
                             if a_te is not None:
                                 Xb_te = np.concatenate([Xb_te, a_te], axis=-1)
+                    selected = blueprints[model_name][fold_i] if score_selected_training else None
+                    score_training = selected is not None and selected.budget == int(budget)
                     bs, _bud_metrics = _outer_fit_score(
                         Xb_tr, y_train, Xb_te, y_test, model_name, task_type,
                         metric_fn, seed=seed, objective=objective,
@@ -13837,9 +13854,14 @@ def nested_cv_evaluate(
                         tuned_model=_fold_tuned.get(model_name),
                         tune_per_fold=_tune_outer,
                         tune_n_iter=_tune_iter_outer,
+                        **({'score_training': True} if score_training else {}),
                         **_outer_fold_extras)
                     if np.isfinite(bs):
                         budget_folds[model_name][int(budget)][fold_i] = bs
+                        if score_training:
+                            training = budget_training.setdefault(model_name, {})
+                            training.setdefault(int(budget), [None] * n_outer)[fold_i] = (
+                                _bud_metrics['training_score'])
                     for _side_key in _SIDE_METRIC_KEYS:
                         _side_val = _bud_metrics.get(_side_key)
                         if _side_val is None or not np.isfinite(_side_val):
@@ -14159,6 +14181,10 @@ def nested_cv_evaluate(
                     if (budget_widths.get(model_name, {}).get(budget) or {})
                     else None),
             }
+
+            if score_selected_training:
+                by_model_budget[model_name][budget]['selected_training_scores'] = (
+                    budget_training.get(model_name, {}).get(budget, [None] * n_outer))
 
     # The other two numbers per budget, same shape, so the budget question can
     # be asked of any of the three and not only of the one that picked.

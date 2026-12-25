@@ -105,10 +105,16 @@ def _curve(c33, data, model, folds, budgets):
                  for record in data['per_fold']]
     _require(set(rows) == set(map(str, budgets)), f'{model} budgets')
     random = {}
+    picks = data['picks_per_fold'][model]
+    _require([p['fold'] for p in picks] == folds, f'{model} selected folds')
     for budget in budgets:
         context = f'{model} budget {budget}'
         row = rows[str(budget)]
         inner = _scores(row, 'search_scores', n, context)
+        training = row['selected_training_scores']
+        _require(isinstance(training, list) and len(training) == n and all(
+            _score(value) if pick['picked_budget'] == budget else value is None
+            for pick, value in zip(picks, training)), f'{context} selected budget training scores')
         scores = _scores(row, 'fold_scores', n, context)
         widths = row['n_features_per_fold']
         _require(len(widths) == n and all(_count(w) and w <= maximum
@@ -132,8 +138,6 @@ def _curve(c33, data, model, folds, budgets):
             _require(random.setdefault((fold, width), score) == score,
                      f'{context} random comparison on fold {fold}')
 
-    picks = data['picks_per_fold'][model]
-    _require([p['fold'] for p in picks] == folds, f'{model} selected folds')
     for i, pick in enumerate(picks):
         context = f"{model} fold {folds[i]} selected budget"
         key = str(pick['picked_budget'])
@@ -142,7 +146,8 @@ def _curve(c33, data, model, folds, budgets):
         # Any exact tie can win. Do not rank budgets by the held-out score.
         _require(pick['train_rows'] == data['outer_train_rows'][i]
                  and pick['width_built'] == row['n_features_per_fold'][i]
-                 and all(_score(pick[k]) for k in ('search_score', 'heldout', 'random_heldout'))
+                 and all(_score(pick[k]) for k in ('search_score', 'training_score', 'heldout', 'random_heldout'))
+                 and pick['training_score'] == row['selected_training_scores'][i]
                  and pick['search_score'] == row['search_scores'][i]
                  and pick['search_score'] == best(r['search_scores'][i] for r in rows.values())
                  and pick['heldout'] == row['fold_scores'][i]
@@ -169,7 +174,7 @@ def validate(data, dataset, folds):
     info = require(dataset)
     models = [m for m in decided_models(dataset, 'general') if m != 'knn']
     try:
-        _require(folds and data['dataset'] == dataset and data['result_identity'] == c33.RESULT_IDENTITY
+        _require(folds and data['dataset'] == dataset and data['result_identity'] == c33.PAPERS_RESULT_IDENTITY
                  and data['selection_scope'] == 'fold_train_rows'
                  and data['lower_is_better'] is info.lower_is_better
                  and data['metric_name'] == info.metric
