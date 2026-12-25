@@ -197,6 +197,8 @@ The December run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`. Th
 
 **24 December, 23:50 UK time.** The comparison with full can now detect different results on individual inner folds even when the means agree. Fourteen local checks passed. They include an example where the same configuration lost in both searches but its feature counts differed. This was a test, with no change to ARC scores.
 
+**25 December · C11 costs.** The comparison of hybrids and ensembles used the last fold’s hybrid width and counted ensemble members across all folds. It also compared a search count across models and folds with one retraining. The revised comparison uses each fold’s selected features and ensemble members. It includes the actual views used by the three best predictions when that rule wins. Eight small local checks passed. In one example the two folds used 12 and 16 bytes per sample for the hybrid and 20 for the ensemble. These are test values. Production costs are unmeasured. Only the final inner scores enter the count of search fits. It excludes earlier pruning evaluations and interrupted attempts.
+
 #### Which searches do the experiments need?
 
 24 December, 22:45 · The combined local code passed the LogD checks for starting C01, C04 and S01 with only the views complete. The ledger and the job both kept C02 and S02 waiting for verified scores. The code checks dependencies for each experiment. Recheck these cases after any change to the order of work.

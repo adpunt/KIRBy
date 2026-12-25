@@ -546,7 +546,9 @@ def _validate_vector(data, ds, key, settings, count):
         from experiments.papers.view_results import validate_c02
         validate_c02(data, ds, count, models)
     elif key == 'c11':
+        from experiments.papers import ensemble_costs
         _check_c11(data, models, count)
+        ensemble_costs.validate(data)
     elif key == 'c16':
         _check_c16(data, models, settings)
     elif key == 'c21':

@@ -591,7 +591,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
 
     augmentations = data.get('augmentations') or None
     if papers:
-        from experiments.papers import selected_features
+        from experiments.papers import ensemble_costs, selected_features
         aug_conditions = list(selected_features.conditions(dataset_name))
     else:
         aug_conditions = list(decided_aug_conditions(dataset_name, 'general'))
@@ -622,6 +622,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     sel_all = []
     fold_search_errors = []
     search_fits_per_fold = []
+    final_fits = []
     for f, (tr_idx, _va) in enumerate(folds):
         reps = fold_views[f]
         common = dict(train_idx=tr_idx, fold_i=f, n_outer_folds=n_out,
@@ -648,15 +649,19 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                 'fold': int(f), 'tier': 'general',
                 'augmentation_condition': rec.get('aug_condition'),
                 'error': (f"{rec.get('error_type')}: {rec.get('error')}")})
-        n_fits = 0
-        for _cond, s_f in (srch.items() if srch is not None else []):
-            if s_f is None:
-                continue
-            rows = getattr(s_f, 'all_results', None) or []
-            n_inner_search = next((len(r.get('fold_scores') or [])
-                                   for r in rows if r.get('fold_scores')),
-                                  DEFAULT_N_FOLDS)
-            n_fits += len(rows) * n_inner_search
+        if papers:
+            final_fits.append(ensemble_costs.score_counts(srch, models))
+            n_fits = sum(final_fits[-1].values())
+        else:
+            n_fits = 0
+            for _cond, s_f in (srch.items() if srch is not None else []):
+                if s_f is None:
+                    continue
+                rows = getattr(s_f, 'all_results', None) or []
+                n_inner_search = next((len(r.get('fold_scores') or [])
+                                       for r in rows if r.get('fold_scores')),
+                                      DEFAULT_N_FOLDS)
+                n_fits += len(rows) * n_inner_search
         search_fits_per_fold.append(int(n_fits))
 
         def _standard_sel(budget=None):
@@ -679,7 +684,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         sel_all.append(_standard_sel(None))
         _ok = sorted(m for m, s in sel_all[-1].items() if s is not None)
         print(f"    fold {f}: selection for {_ok}; "
-              f"{n_fits} search fits")
+              f"{n_fits} inner scores in the final search results")
 
     # Fits the hybrid's search burns, summed over the outer folds (one search
     # per fold, each over its own inner folds). Same quantity the file
@@ -746,15 +751,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         touched = {r for r, n in alloc.items()
                    if isinstance(n, (int, float)) and n > 0}
         aug_info = info.get('augmentation_info') or {}
-        if papers and cond != 'none':
-            touched = {name for name, part in info.items() if name in reps
-                       and isinstance(part, dict) and len(part.get('selected_indices', ()))}
-            added = {name: len(part['selected_indices']) for name, part in aug_info.items()
-                     if len(part['selected_indices'])}
-            if set(added).difference(augmentations or {}):
-                raise ValueError(f'Unknown augmentation view in {dataset_name} fold {f}')
-            touched.update(added)
-            rec['added_features'] = sum(added.values())
+        if papers:
+            touched = set(ensemble_costs.selected(rec, info, entry, tr_aug))
         elif isinstance(aug_info, dict):
             touched |= {k for k in aug_info if k in reps}
         rec['reps_touched'] = sorted(touched)
@@ -769,6 +767,8 @@ def run(data, config, output_dir, dataset_name, **kwargs):
             scored = _to_metric_space(agg, task_type, metric_needs_proba,
                                       classes)
             rec['heldout_score'] = score_prediction(labels[va_idx], scored)
+            if papers:
+                rec['build_s'] = float(build_s)
             rec['fit_s'] = float(a + build_s)
             rec['predict_s'] = float(b)
             rec['model_bytes'] = _model_bytes(model)
@@ -785,6 +785,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     cost_rows = []
     per_fold = [{'fold': int(f), 'n_train': int(len(tr)), 'n_val': int(len(va)),
                  **paper2_views.details(fold_views[f]),
+                 **({'final_score_fits_by_model': final_fits[f]} if papers else {}),
                  'cache_namespace': nested_cv_cache_namespace(f, n_out, SEED),
                  'selection_scope': 'fold_train_rows',
                  'metric': metric_name,
@@ -805,6 +806,9 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     outer_agg, outer_hard, outer_score = {}, {}, {}
     inner_agg, inner_hard, inner_score, inner_fold_score = {}, {}, {}, {}
     member_cost = {}
+    if papers:
+        for fold in per_fold:
+            fold['single_view_costs'] = {}
 
     y_out = [labels[v] for _, v in folds]
     y_in = [[labels[tr[iv]] for _, iv in inner_folds[f]]
@@ -847,7 +851,11 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                     o_hard.append(np.asarray(hard))
                     ft += a
                     pt += b
-                    mbytes = max(mbytes, _model_bytes(model))
+                    size = _model_bytes(model)
+                    mbytes = max(mbytes, size)
+                    if papers:
+                        per_fold[f]['single_view_costs'][f'{model_name}:{rep_name}'] = dict(
+                            model_bytes=size or None, fit_s=float(a), predict_s=float(b))
                 except Exception:
                     if papers:
                         raise
@@ -1555,6 +1563,51 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         print(f"\n  {len(shortfall)} (fold, model) pair(s) short of 2 base "
               f"representations or 2 hybrids; reasons in 'shortfall'.")
 
+    def result(break_even):
+        return {
+            'result_schema': RESULT_SCHEMA,
+            'results': results,
+            'per_fold': per_fold,
+            'selection_scope': 'fold_train_rows',
+            'selection_rule': ('per model, per outer fold: the 2 best base '
+                               'representations and the 2 best hybrids of a '
+                               "search on that fold's training rows (decided "
+                               'grid, pruning off)'),
+            'metric_name': metric_name,
+            'lower_is_better': bool(lower_is_better),
+            'n_outer_folds': int(n_out),
+            'n_splits_requested': int(n_splits),
+            'spread_note': (ONE_FOLD_NOTE if n_out == 1 else None),
+            'models': list(models),
+            'decided_models': decided,
+            'models_dropped': models_dropped,
+            'n_reps': n_reps,
+            'total_dim': total_dim,
+            'rep_names': rep_names,
+            'single_reps': single_reps,
+            'reps_in_hybrid_pool_only': hybrid_pool_only,
+            'rep_dims': rep_dims,
+            'n_inner_folds': n_in,
+            'budgets': budgets,
+            'budgets_above_pool': budgets_above_pool,
+            'aug_conditions': aug_conditions,
+            'augmentation_note': augmentation_note,
+            'head_to_head': head_to_head,
+            'break_even': break_even,
+            'search_cost_model_fits': int(search_fits),
+            'search_fits_per_fold': search_fits_per_fold,
+            'hybrid_recipe_search': 'per_fold',
+            'hybrid_recipe_selected_on': "each outer fold's training rows",
+            'shortfall': shortfall,
+            # Every per-fold search or selection that raised, with its outer fold,
+            # augmentation condition and the error text. A hybrid arm missing from
+            # 'results' has its cause here.
+            'fold_search_errors': fold_search_errors,
+        }
+
+    if papers:
+        return ensemble_costs.record(result({}))
+
     # =====================================================================
     # COST + BREAK-EVEN
     # =====================================================================
@@ -1661,46 +1714,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         print("               once per sample, so the honest axis is STORAGE.")
         print("    This pipeline precomputes reps, i.e. the BATCH regime.")
 
-    return {
-        'result_schema': RESULT_SCHEMA,
-        'results': results,
-        'per_fold': per_fold,
-        'selection_scope': 'fold_train_rows',
-        'selection_rule': ('per model, per outer fold: the 2 best base '
-                           'representations and the 2 best hybrids of a '
-                           "search on that fold's training rows (decided "
-                           'grid, pruning off)'),
-        'metric_name': metric_name,
-        'lower_is_better': bool(lower_is_better),
-        'n_outer_folds': int(n_out),
-        'n_splits_requested': int(n_splits),
-        'spread_note': (ONE_FOLD_NOTE if n_out == 1 else None),
-        'models': list(models),
-        'decided_models': decided,
-        'models_dropped': models_dropped,
-        'n_reps': n_reps,
-        'total_dim': total_dim,
-        'rep_names': rep_names,
-        'single_reps': single_reps,
-        'reps_in_hybrid_pool_only': hybrid_pool_only,
-        'rep_dims': rep_dims,
-        'n_inner_folds': n_in,
-        'budgets': budgets,
-        'budgets_above_pool': budgets_above_pool,
-        'aug_conditions': aug_conditions,
-        'augmentation_note': augmentation_note,
-        'head_to_head': head_to_head,
-        'break_even': break_even,
-        'search_cost_model_fits': int(search_fits),
-        'search_fits_per_fold': search_fits_per_fold,
-        'hybrid_recipe_search': 'per_fold',
-        'hybrid_recipe_selected_on': "each outer fold's training rows",
-        'shortfall': shortfall,
-        # Every per-fold search or selection that raised, with its outer fold,
-        # augmentation condition and the error text. A hybrid arm missing from
-        # 'results' has its cause here.
-        'fold_search_errors': fold_search_errors,
-    }
+    return result(break_even)
 
 
 def _emit(results, cost_rows, model_key, method,
@@ -1730,9 +1744,17 @@ def _emit(results, cost_rows, model_key, method,
                 continue
             rep_set_f = choice.split('|', 1)[0]
         try:
-            members, _ = select_fn(f, model_key, rep_set_f)
+            members, weights = select_fn(f, model_key, rep_set_f)
+            if os.environ.get('KIRBY_PAPERS_RUN'):
+                rule = choice.split('|', 1)[1] if rep_set == 'auto' else agg_name
+                if rule == f'top{AGG_TOP_K}_mean' and weights is not None and len(members) > AGG_TOP_K:
+                    # Use exactly the same indices as _agg_topk, including ties.
+                    chosen = np.argsort(-np.asarray(weights, dtype=float))[:AGG_TOP_K]
+                    members = [members[i] for i in chosen]
             per_fold_members.append(sorted(f'{m}:{r}' for m, r in members))
         except Exception:
+            if os.environ.get('KIRBY_PAPERS_RUN'):
+                raise
             per_fold_members.append([])
 
     # Cost is what this process DEPLOYS. Since membership varies by fold, take

@@ -133,7 +133,7 @@ def test_c11_cannot_drop_an_outer_or_inner_member(monkeypatch, fail_on, failure)
 
     def search(*args, **kwargs):
         assert kwargs['require_complete_search'] is True
-        return {'none': SimpleNamespace(all_results=[])}
+        return {'none': SimpleNamespace(all_results=[dict(model='rf', fold_scores=[.5])])}
 
     data = dict(reps={'synthetic': X}, labels=Y, groups=np.arange(len(Y)), task_type='classification')
     monkeypatch.setitem(complexity_helpers.DATASET_REPS, 'herg', {'general': ['synthetic']})

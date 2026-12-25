@@ -494,13 +494,15 @@ closely it matched full on the same task before using it for repeated searches.
   only. The ensemble is ahead on most antibody datasets, the two sides are close on small
   molecules, and the hybrid still beats the best single view on nearly every
   row — so this is the ensemble winning, not the single views. Source c11.
-- **One short paragraph beside that table, no table of its own.** What each one costs to
-  deploy and to retrain. The hybrid deploys one model instead of several and stores far
-  fewer bytes per sample. It does not escape the featurisers: on nearly every dataset and
-  model its features come from as many views as the ensemble uses. And its
-  search costs so many model fits that paying it back would take a number of retrains of
-  the same dataset that nobody will ever do, which is the honest answer to the compute
-  argument. Source c11.
+- **One short paragraph on cost.** How many views and models do I need for a new sample?
+  How much storage do I save? Compare the hybrid and ensemble selected on the same fold.
+  Count each view that contributed features, including augmentation. At four bytes per
+  feature, give storage per sample for each method. Report measured fitting and
+  prediction times separately. Hybrid fitting includes building the hybrid.
+  Explain how many model fits each retraining saves. Compare this with the number of
+  fits represented in the final search scores for that model and fold. Early pruning,
+  feature selection and interrupted attempts can cost more. Fit counts alone cannot
+  establish a saving in hours. Source c11.
 - **TODO (Adelaide, 2026-11-05): shape and finding once the meta-learner over models with
   their own hybrids has run.** Source meta_learner_own_hybrids.
 - **One sentence in the main text, one table in the supplement.** The table: one row

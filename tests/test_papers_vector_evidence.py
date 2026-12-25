@@ -42,18 +42,26 @@ def c11(ds='logd'):
     models = [m for m in decided_models(ds) if m != 'knn']
     scope = 'fold_train_rows'
     results, comparisons = [], {}
-    folds = [dict(fold=f, models={}) for f in range(5)]
+    from experiments.papers import ensemble_costs
+    folds = [dict(fold=f, models={}, final_score_fits_by_model=dict.fromkeys(models, 20))
+             for f in range(5)]
+    for fold in folds:
+        fold['single_view_costs'] = {f'{m}:view': dict(model_bytes=10, fit_s=1., predict_s=.2) for m in models}
+    choice = dict(label='example', budget=10, aug_condition='none', n_features=8, heldout_score=.8,
+                  model_bytes=9, fit_s=1., predict_s=.3, build_s=.4)
     for model in models + ['optimal']:
         comparison = comparisons[model] = dict(selection_scope=scope)
         if model != 'optimal':
             for fold in folds:
                 fold['models'][model] = dict(base=[dict(slot='base_top1', heldout_score=1.)],
-                                             hybrids=[dict(slot='hybrid_top1', heldout_score=.8)])
+                                             hybrids=[dict(choice, slot='hybrid_top1', added_features=0,
+                                                           features_by_rep={'view': 8})])
             for method, name, score in [('base_top1', 'base_top1_fold_scores', 1.),
                                         ('hybrid_top1', 'hybrid_fold_scores', .8)]:
                 comparison[name] = [score] * 5
                 results.append(dict(model=model, method=method, selection_scope=scope,
-                                    fold_scores=[score] * 5))
+                                    fold_scores=[score] * 5, recipes_per_fold=[dict(choice) for _ in folds],
+                                    width_built_per_fold=[8] * 5, added_features_per_fold=[0] * 5))
         method = 'ensemble_s2_auto' if model == 'optimal' else 'ensemble_s1_auto'
         comparison.update(ensemble_auto_fold_scores=[.9] * 5,
                           ensemble_auto_choice_per_fold=['all|mean'] * 5)
@@ -61,10 +69,14 @@ def c11(ds='logd'):
                             fold_scores=[.9] * 5, auto_choice_per_fold=['all|mean'] * 5,
                             members_per_fold=[[f'{models[0] if model == "optimal" else model}:view']
                                               for _ in folds]))
-    return dict(dataset=ds, models=models, result_status='ok', metric_name=require(ds).metric,
+    data = dict(dataset=ds, models=models, result_status='ok', metric_name=require(ds).metric,
+                rep_dims={'view': 20}, single_reps=['view'], n_inner_folds=[4] * 5,
+                search_fit_scope=ensemble_costs.SCOPE, search_cost_model_fits=100 * len(models),
+                search_fits_per_fold=[20 * len(models)] * 5,
                 lower_is_better=require(ds).lower_is_better, selection_scope=scope,
                 hybrid_recipe_search='per_fold', n_outer_folds=5, per_fold=folds,
                 results=results, head_to_head=comparisons)
+    return ensemble_costs.record(data)
 
 
 def test_c11_needs_both_ensemble_comparisons_on_every_fold():
