@@ -66,7 +66,7 @@ def test_inconsistent_feature_counts_are_rejected(counts):
         result_cache.feature_counts(dict(example(), features_by_fold=counts), 5)
 
 
-@pytest.mark.parametrize('difference', ['score', 'count', 'legacy'])
+@pytest.mark.parametrize('difference', ['score', 'count', 'legacy', 'last_digit'])
 def test_shared_settings_need_the_same_inner_folds(tmp_path, difference):
     # Changing the order preserves the mean, spread and range. The affected
     # configuration is shared, even though another one wins both searches.
@@ -76,6 +76,9 @@ def test_shared_settings_need_the_same_inner_folds(tmp_path, difference):
     changed = dict(other)
     if difference == 'score':
         changed['fold_scores'] = other['fold_scores'][::-1]
+    elif difference == 'last_digit':
+        from math import nextafter
+        changed['fold_scores'] = [nextafter(.25, 1.), .75, .5, .5, .5]
     elif difference == 'count':
         changed['features_by_fold'] = other['features_by_fold'][::-1]
     else:
@@ -94,8 +97,14 @@ def test_shared_settings_need_the_same_inner_folds(tmp_path, difference):
         assert not any(line.startswith('Check |') for line in output)
     else:
         assert measured == []
-        detail = 'different scores for 1' if difference == 'score' else 'feature counts for 1'
-        assert any(line.startswith('Check |') and detail in line for line in output)
+        line, = [message for message in output if message.startswith('Check |')]
+        assert 'same best score' in line and 'excluded from the summary' in line
+        if difference == 'count':
+            assert 'different feature counts for 1 shared configuration |' in line and 'largest difference 1' in line
+        else:
+            assert 'different scores for 1 shared configuration |' in line and 'and 0 in the means' in line
+            expected = '0.25' if difference == 'score' else '5.55112e-17'
+            assert f'largest rmse difference {expected} on individual inner folds' in line
 
 
 def test_recorded_shares_count_selected_features_not_allotted_places(tmp_path, monkeypatch):

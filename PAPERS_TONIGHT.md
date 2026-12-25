@@ -417,6 +417,10 @@ The time estimate and slow warning compare completed folds from the same search.
 
 ### Paper 2
 
+**25 December · Checking the comparison with full.** In a local test, two artificial search files contained scores from repeated fits on synthetic data. Both best values were 2.4980501441760055 RMSE. Of 460 shared scores, 53 differed by up to 8.88 × 10⁻¹⁶ RMSE. The [comparison](tests/slurm_scripts/runbook/PAPERS.md#compare-each-search-with-full) now shows the size of any disagreement and whether the best scores agree. The pair remains excluded. No tolerance or search setting changed.
+
+All 89 local checks passed in 21 seconds. Two small examples each requested ten features. The first saved one feature from one view and two from the other. Only those three had positive importance. The second saved five from each. These checks measure what the report records. ARC still needs to establish why 15 antibody folds failed.
+
 **25 December · Which hybrids count as different?** In a local example, capped augmentation replaced all five features from one view. The comparison counted two hybrids with the same ten features as different because one still named the empty view. It now checks only features actually used. C16 and C17 check the saved selections the same way.
 
 When different budgets give the same best validation score and full results are used, C22 and the experiment combining models now follow the main selection. The full result at the budget chosen by pruning comes first. A better score still wins. Four small examples reproduced these errors before the correction. All eleven checks passed afterwards, including reading a saved fold. No ARC result has been shown to change. These changes do not require restarting the main searches.

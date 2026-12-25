@@ -108,6 +108,21 @@ def _line(mode, score, loss, data):
     return f"{mode} | {score:.8g} | {loss:+.8g} | {width} | {len(data['scores'])} | {timing} | {source}"
 
 
+def _largest_difference(data, reference, keys, field):
+    """Largest absolute difference on a single shared inner fold."""
+    largest = 0
+    for key in keys:
+        left, right = data[field][key], reference[field][key]
+        if len(left) != len(right):
+            raise ValueError('Different inner fold counts for the same configuration')
+        for a, b in zip(left, right):
+            if not (isinstance(a, (float, int)) and isinstance(b, (float, int))
+                    and math.isfinite(a) and math.isfinite(b)):
+                raise ValueError('Missing or invalid value on a shared inner fold')
+            largest = max(largest, abs(a - b))
+    return largest
+
+
 def report(settings, full, fast, reduced, pairs, *, comparisons=None):
     """Keep capped, uncapped and original comparisons distinct, including exact ties."""
     task, model, fold = full['prediction_task'], full['model'], full['fold']
@@ -142,10 +157,22 @@ def report(settings, full, fast, reduced, pairs, *, comparisons=None):
             other = reference['feature_counts']
             different = sum(counts[key] != other[key] for key in counts.keys() & other.keys())
             if changed or different:
-                outputs.append(f"Check | {task} fold {fold} {model} {label} | {mode} and full gave "
-                               f"different scores for {changed} shared configurations and different "
-                               f"feature counts for {different} across the inner folds. "
-                               f"This pair is excluded from the summary.")
+                reasons = []
+                if changed:
+                    largest = _largest_difference(data, reference, data['scores'], 'per_fold')
+                    means = max(abs(value - reference['scores'][key])
+                                for key, value in data['scores'].items())
+                    reasons.append(f"different scores for {audit._count(changed, 'shared configuration')} | "
+                                   f"largest {full['metric']} difference {largest:.6g} on individual "
+                                   f"inner folds and {means:.6g} in the means")
+                if different:
+                    count = _largest_difference(data, reference, counts.keys() & other.keys(),
+                                                'feature_counts')
+                    reasons.append(f"different feature counts for {audit._count(different, 'shared configuration')} | "
+                                   f"largest difference {count} on an inner fold")
+                scores = 'same best score' if pair['score'] == best else 'different best scores'
+                outputs.append(f"Check | {task} fold {fold} {model} {label} | {mode} and full | "
+                               f"{scores} | {' | '.join(reasons)} | This pair is excluded from the summary.")
                 continue
             measured.append((label, mode, pair['score'], best, data, reference))
     if comparisons is not None:
