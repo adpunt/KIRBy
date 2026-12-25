@@ -116,7 +116,7 @@ from experiments.decided_grid import decided_models, decided_search, is_decided
 from experiments.papers import similarity_scores
 from experiments.papers.model_limits import training_size
 from experiments.similarity.similarity_helpers import (
-    augmented_training_inputs, fold_training_inputs,
+    augmented_training_inputs, fold_training_inputs, held_out_mutations,
     experiment_folds, sim_outer_folds, fold_spread_note, knn_axes, scale_fold, knn_lists,
     knn_sweep, fold_similarity_selection, build_fold_entry, entry_record,
 )
@@ -271,7 +271,8 @@ def _oriented_delta(treatment, reference, lower_is_better):
 # TASK 1: kNN (decided settings)
 # =============================================================================
 
-def _task_knn(A, B, w, y_tr, y_va, *, axes, metric_name, metric_fn, is_clf):
+def _task_knn(A, B, w, y_tr, y_va, *, axes, metric_name, metric_fn, is_clf,
+              mutation_info=None):
     """Every decided kNN setting, on the scaled features and on the weighted
     ones. Each row carries distance, neighbour count and counting scheme.
 
@@ -292,7 +293,7 @@ def _task_knn(A, B, w, y_tr, y_va, *, axes, metric_name, metric_fn, is_clf):
                 rows.extend(knn_sweep(Xt, y_tr, Xv, y_va, axes=one,
                                       metric_name=metric_name,
                                       metric_fn=metric_fn, is_clf=is_clf,
-                                      scale=False))
+                                      scale=False, mutation_info=mutation_info))
             except Exception as e:
                 err = f'{type(e).__name__}: {e}'
                 rows.extend({'distance': metric, 'k': int(k), 'scheme': s,
@@ -661,7 +662,7 @@ def _qrasar_screen(Xt, Xv, y_tr, *, i_lists, axes, dataset_name, groups_tr,
 
 def _task_qrasar(A, B, w, y_tr, y_va, *, axes, factories, metric_fn,
                  metric_name, lower_is_better, is_clf, dataset_name,
-                 groups_tr):
+                 groups_tr, mutation_info=None):
     """Per decided model: the features alone, and the features plus the four
     neighbour features at the screen's kept kNN settings, unweighted and
     weighted.
@@ -685,7 +686,8 @@ def _task_qrasar(A, B, w, y_tr, y_va, *, axes, factories, metric_fn,
             mdl.fit(A, y_tr)
             pred = _predict_for_metric(mdl, B, metric_fn)
             out['base_only'][m] = similarity_scores.measured(
-                out, m, float(metric_fn(y_va, pred)), y_va, pred, metric_name)
+                out, m, float(metric_fn(y_va, pred)), y_va, pred, metric_name,
+                mutation_info=mutation_info)
         except Exception as e:
             out['base_only'][m] = None
             out.setdefault('errors', []).append(
@@ -747,7 +749,8 @@ def _task_qrasar(A, B, w, y_tr, y_va, *, axes, factories, metric_fn,
                     mdl.fit(X_aug_tr, y_tr)
                     pred = _predict_for_metric(mdl, X_aug_va, metric_fn)
                     row['scores'][m] = similarity_scores.measured(
-                        row, m, float(metric_fn(y_va, pred)), y_va, pred, metric_name)
+                        row, m, float(metric_fn(y_va, pred)), y_va, pred, metric_name,
+                        mutation_info=mutation_info)
                 except Exception as e:
                     row['scores'][m] = None
                     row.setdefault('errors', {})[m] = (
@@ -762,12 +765,12 @@ def _task_qrasar(A, B, w, y_tr, y_va, *, axes, factories, metric_fn,
 
 def _score_space(A, B, w, y_tr, y_va, *, axes, metric_name, metric_fn,
                  is_clf, n_samples, qrasar_factories, lower_is_better,
-                 dataset_name, groups_tr):
+                 dataset_name, groups_tr, mutation_info=None):
     out = {'width_built': int(A.shape[1]), 'tasks': {}}
     t0 = time.time()
     out['tasks']['weighted_knn'] = _task_knn(
         A, B, w, y_tr, y_va, axes=axes, metric_name=metric_name,
-        metric_fn=metric_fn, is_clf=is_clf)
+        metric_fn=metric_fn, is_clf=is_clf, mutation_info=mutation_info)
     if is_clf:
         out['tasks']['weighted_gp'] = {'skipped': True,
                                        'reason': 'classification (regressor)'}
@@ -792,7 +795,7 @@ def _score_space(A, B, w, y_tr, y_va, *, axes, metric_name, metric_fn,
         A, B, w, y_tr, y_va, axes=axes, factories=qrasar_factories,
         metric_fn=metric_fn, metric_name=metric_name,
         lower_is_better=lower_is_better, is_clf=is_clf,
-        dataset_name=dataset_name, groups_tr=groups_tr)
+        dataset_name=dataset_name, groups_tr=groups_tr, mutation_info=mutation_info)
     out['seconds'] = round(time.time() - t0, 1)
     return out
 
@@ -1046,6 +1049,7 @@ def _run_fold(data, dataset_name, fold_i, n_folds, train_idx, val_idx, *,
     """One outer fold: select on the training rows, then score every arm at
     every budget on the held-out rows. One checkpoint unit per (fold, arm)."""
     data, details = fold_training_inputs(data, train_idx, val_idx)
+    mutation_info = held_out_mutations(data, dataset_name, val_idx, metric_fn, details)
     reps = data['reps']
     labels = np.asarray(data['labels'])
     y_tr, y_va = labels[train_idx], labels[val_idx]
@@ -1141,7 +1145,7 @@ def _run_fold(data, dataset_name, fold_i, n_folds, train_idx, val_idx, *,
                     metric_fn=metric_fn, is_clf=is_clf, n_samples=n_samples,
                     qrasar_factories=qrasar_factories,
                     lower_is_better=lower_is_better,
-                    dataset_name=dataset_name, groups_tr=groups_tr)
+                    dataset_name=dataset_name, groups_tr=groups_tr, mutation_info=mutation_info)
                 arm['recipe_width_key'] = 'all'
             else:
                 arm['hybrid'] = selected
@@ -1183,7 +1187,8 @@ def _run_fold(data, dataset_name, fold_i, n_folds, train_idx, val_idx, *,
                             is_clf=is_clf, n_samples=n_samples,
                             qrasar_factories=qrasar_factories,
                             lower_is_better=lower_is_better,
-                            dataset_name=dataset_name, groups_tr=groups_tr)
+                            dataset_name=dataset_name, groups_tr=groups_tr,
+                            mutation_info=mutation_info)
                         arm['widths'][key]['budget_features'] = b
                         arm['widths'][key]['is_recipe_budget'] = (b == recipe_b)
                     except Exception as exc:

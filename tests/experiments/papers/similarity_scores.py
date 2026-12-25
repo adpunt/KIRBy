@@ -36,8 +36,40 @@ def _score(value, what, *, undefined=False):
              f'Invalid {what} score')
 
 
-def measured(row, field, value, labels, predictions, metric):
+def _her2_metric(task):
+    from experiments.papers import paper2
+    if task in paper2.TZ:
+        return 'auc' if task == 'tz_her2_binary' else 'f1_weighted'
+
+
+def _mutation_sizes(task, record, size='n_val'):
+    from experiments.papers import her2_results
+    metric = _her2_metric(task)
+    if metric is None:
+        _require(her2_results.FIELD not in record, 'Unexpected HER2 fold')
+        return None
+    _require(record.get('metric') == metric, 'Different HER2 metric')
+    return her2_results.check_fold(record.get(her2_results.FIELD), record.get(size))
+
+
+def measured(row, field, value, labels, predictions, metric, *, mutation_info=None):
     """Preserve an undefined score only when the fit actually returned finite predictions."""
+    if mutation_info is not None:
+        import numpy as np
+        from experiments.papers import paper2
+        task, counts, metric_fn = mutation_info
+        _require(task in paper2.TZ and metric == _her2_metric(task), 'Different HER2 task or metric')
+        pred = predictions
+        if metric == 'auc' and np.ndim(predictions) == 2:
+            # kNN gives class shares in increasing class order, as in score_prediction.
+            shares = np.asarray(predictions)
+            _require(shares.shape == (len(labels), 2) and not np.ma.is_masked(predictions)
+                     and shares.dtype.kind in 'fiu' and np.isfinite(shares).all()
+                     and (shares >= 0).all() and (shares <= 1).all()
+                     and np.allclose(shares.sum(axis=1), 1), 'Invalid HER2 class probabilities')
+            pred = shares[:, 1]
+        scores = paper2.task_metrics(task, labels, pred, metric_fn, counts)
+        row.setdefault('by_mutation_count', {})[field] = scores['by_mutation_count']
     if not math.isnan(value) or not papers():
         return value
     import numpy as np
@@ -57,7 +89,16 @@ def measured(row, field, value, labels, predictions, metric):
     return value
 
 
-def _prediction(row, field, metric, scores=None):
+def _prediction(row, field, metric, scores=None, *, groups=None):
+    if groups is None:
+        _require('by_mutation_count' not in row, 'Unexpected HER2 test scores')
+    else:
+        from experiments.papers import paper2
+        detail = row.get('by_mutation_count')
+        expected = {field} if scores is None else set(scores)
+        _require(isinstance(detail, dict) and set(detail) == expected and field in detail,
+                 f'Missing or unexpected HER2 scores for {field}')
+        paper2.check_mutation_scores(detail[field], sum(groups.values()), expected=groups)
     value = (row if scores is None else scores)[field]
     reason = row.get('undefined_scores', {}).get(field)
     if reason:
@@ -73,16 +114,16 @@ def _setting(row):
     return row['distance'], row['k'], row['scheme']
 
 
-def _knn(rows, axes, n_train, metric):
+def _knn(rows, axes, n_train, metric, *, groups=None):
     expected = set(product(axes['metrics'], axes['ks'], axes['schemes']))
     _require(len(rows) == len(expected) and {_setting(r) for r in rows} == expected,
              'Missing or repeated kNN setting')
     for row in rows:
         if row['k'] > n_train:
-            _require(row['score'] is None and row['note'] == f'only {n_train} training rows',
+            _require('by_mutation_count' not in row and row['score'] is None and row['note'] == f'only {n_train} training rows',
                      'Invalid kNN training count')
         else:
-            _prediction(row, 'score', metric)
+            _prediction(row, 'score', metric, groups=groups)
 
 
 def _selection(task, record, selection, models):
@@ -251,6 +292,7 @@ def s05_fold(task, record, fold, models, axes, selection):
     from experiments.similarity import s05_knn_prediction as s05
 
     with _at(f'{task} s05 fold {fold}'):
+        groups = _mutation_sizes(task, record)
         _require(record['fold'] == fold, 'Wrong fold')
         for name, (source, selected) in _expected_arms(task, record, models).items():
             with _at(name):
@@ -267,7 +309,7 @@ def s05_fold(task, record, fold, models, axes, selection):
                 for condition, result in arm['conditions'].items():
                     with _at(condition):
                         _errors(result)
-                        _knn(result['rows'], settings, record['n_train'], record['metric'])
+                        _knn(result['rows'], settings, record['n_train'], record['metric'], groups=groups)
                         if selection == 'training':
                             _knn(result['training'], settings, record['n_train'] - 1, record['metric'])
 
@@ -294,7 +336,7 @@ def _s05_summary(result):
                  'S05 fixed comparison changed relative to the saved scores')
 
 
-def _neighbours(cell, axes, n_train, prediction_metric):
+def _neighbours(cell, axes, n_train, prediction_metric, *, groups=None):
     _errors(cell)
     block = cell['neighbour']
     _errors(block)
@@ -302,7 +344,7 @@ def _neighbours(cell, axes, n_train, prediction_metric):
     _require(cell['width_built'] > 0 and not cell.get('weighted_unavailable')
              and missing in (None, 'every importance value is 0'),
              'Missing features or feature importance')
-    _knn(block['knn_rows'], axes, n_train, prediction_metric)
+    _knn(block['knn_rows'], axes, n_train, prediction_metric, groups=groups)
     for metric in axes['metrics']:
         row = block['by_distance'][metric]
         _errors(row)
@@ -320,6 +362,7 @@ def _neighbours(cell, axes, n_train, prediction_metric):
 
 def s08_fold(task, record, fold, models, budgets, axes):
     with _at(f'{task} s08 fold {fold}'):
+        groups = _mutation_sizes(task, record, 'n_held_out')
         _require(record['fold'] == fold, 'Wrong fold')
         sel = record['selection']
         why = _selection(task, record, sel, models)
@@ -330,7 +373,7 @@ def s08_fold(task, record, fold, models, budgets, axes):
                      f'Missing single representation for {model}')
             for row in rows:
                 _errors(row)
-                _prediction(row, 'held_out_score', metric)
+                _prediction(row, 'held_out_score', metric, groups=groups)
             for b in budgets:
                 with _at(f'{model} at {b} features'):
                     result = record['prediction'][model][str(b)]
@@ -342,12 +385,12 @@ def s08_fold(task, record, fold, models, budgets, axes):
                              'Missing selected hybrid')
                     for cell in cells:
                         _require(cell['budget_asked'] == b, 'Wrong feature budget')
-                        _neighbours(cell, axes, n, metric)
-                        _prediction(cell, 'held_out_score', metric)
+                        _neighbours(cell, axes, n, metric, groups=groups)
+                        _prediction(cell, 'held_out_score', metric, groups=groups)
         _require([r['representation'] for r in record['neighbour_base']] == sel['knn_base'],
                  'Missing kNN comparison')
         for row in record['neighbour_base']:
-            _neighbours(row, axes, n, metric)
+            _neighbours(row, axes, n, metric, groups=groups)
         if why:
             _require(record['similarity_family'] == {'unavailable': why}, 'Wrong similarity exclusion')
         for family in (['distance_family'] if why else ['distance_family', 'similarity_family']):
@@ -355,14 +398,14 @@ def s08_fold(task, record, fold, models, budgets, axes):
                 with _at(f'{family} at {b} features'):
                     cell = record[family][str(b)]
                     _require(cell['budget_asked'] == b, 'Wrong feature budget')
-                    _neighbours(cell, axes, n, metric)
+                    _neighbours(cell, axes, n, metric, groups=groups)
 
 
-def _qrasar(q, models, axes, n_train, top, conditions, metric):
+def _qrasar(q, models, axes, n_train, top, conditions, metric, *, groups=None):
     _errors(q)
     expected = set(product(axes['metrics'], [k for k in axes['ks'] if k < n_train], axes['schemes']))
     for m in models:
-        _prediction(q, m, metric, q['base_only'])
+        _prediction(q, m, metric, q['base_only'], groups=groups)
     rows = {}
     for cond in conditions:
         screen = q['screen'][cond]
@@ -388,16 +431,17 @@ def _qrasar(q, models, axes, n_train, top, conditions, metric):
         _require(rows.pop((row['condition'], row['screen_rank'])) == _setting(row),
                  'Wrong selected q-RASAR setting')
         for m in models:
-            _prediction(row, m, metric, row['scores'])
+            _prediction(row, m, metric, row['scores'], groups=groups)
 
 
-def _s10_tasks(tasks, models, axes, n_train, size, classification, metric):
+def _s10_tasks(tasks, models, axes, n_train, size, classification, metric, *, groups=None):
     from experiments.similarity import s10_importance_downstream as s10
 
     _errors(tasks)
     for cond in s10.CONDITIONS:
-        _knn(tasks['weighted_knn'][cond], axes, n_train, metric)
-    _qrasar(tasks['qrasar'], models, axes, n_train, s10._qrasar_screen_top(), s10.CONDITIONS, metric)
+        _knn(tasks['weighted_knn'][cond], axes, n_train, metric, groups=groups)
+    _qrasar(tasks['qrasar'], models, axes, n_train, s10._qrasar_screen_top(),
+            s10.CONDITIONS, metric, groups=groups)
     for key, limit in [('weighted_gp', s10._GP_MAX_SAMPLES), ('weighted_svr', s10._SVR_MAX_SAMPLES)]:
         task = tasks[key]
         _errors(task)
@@ -427,6 +471,7 @@ def s10_arm(task, record, name, arm, models, axes, source, selected):
     from experiments.papers import plan
 
     with _at(f"{task} s10 fold {record.get('fold')} {name}"):
+        groups = _mutation_sizes(task, record)
         _errors(arm)
         if source is None:
             _require(arm['kind'] == 'single' and arm['representation'] == selected,
@@ -449,7 +494,8 @@ def s10_arm(task, record, name, arm, models, axes, source, selected):
                 _errors(scores)
                 _require(scores['width_built'] > 0 and (
                     source is None or str(scores['budget_features']) == width), 'Wrong feature budget')
-                _s10_tasks(scores['tasks'], models, axes, n, size, classification, record['metric'])
+                _s10_tasks(scores['tasks'], models, axes, n, size, classification, record['metric'],
+                           groups=groups)
 
 
 def s10_fold(task, record, models, axes):

@@ -86,6 +86,7 @@ from experiments.papers import s05_distances, similarity_scores
 from experiments.papers.model_limits import training_size
 from experiments.similarity.similarity_helpers import (
     augmented_training_inputs, fold_training_inputs, saved_training_fold,
+    check_held_out_mutations, held_out_mutations,
     experiment_folds, sim_outer_folds, fold_spread_note, knn_axes, scale_fold, knn_sweep,
     best_knn_setting, fold_similarity_selection, build_fold_entry,
     entry_record,
@@ -245,6 +246,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         saved = saved_training_fold(_ck, fold_i, details)
         if papers and saved is not None:
             try:
+                check_held_out_mutations(current, dataset_name, val_idx, saved)
                 similarity_scores.s05_fold(dataset_name, saved, fold_i, models, axes, selection)
             except ValueError as exc:
                 print(f'    Repeating fold {fold_i}. {exc}')
@@ -298,6 +300,7 @@ def _run_fold(data, dataset_name, fold_i, n_folds, train_idx, val_idx, *,
         'arms': {},
         'arms_missing': {},
     }
+    mutation_info = held_out_mutations(data, dataset_name, val_idx, metric_fn, rec)
 
     try:
         sel = fold_similarity_selection(
@@ -377,7 +380,8 @@ def _run_fold(data, dataset_name, fold_i, n_folds, train_idx, val_idx, *,
             return knn_sweep(
                 train, y_tr, None if training else held, y_tr if training else y_va,
                 axes=settings, metric_name=metric_name, metric_fn=metric_fn,
-                is_clf=is_clf, scale=False, **kwargs)
+                is_clf=is_clf, scale=False, mutation_info=None if training else mutation_info,
+                **kwargs)
 
         rows = score(A, B, axes)
         if arm.get('overlap_distances'):

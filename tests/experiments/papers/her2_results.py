@@ -31,6 +31,21 @@ def fold_groups(mutations, folds):
     return {str(k): held_out(mutations, test) for k, _, test in folds}
 
 
+def check_fold(info, n_val):
+    """Require saved group sizes to agree with the separate test fold size."""
+    sizes = info.get('sizes') if isinstance(info, dict) else None
+    if (not isinstance(sizes, dict) or not sizes or type(info.get('n_val')) is not int
+            or type(n_val) is not int or n_val != info['n_val']
+            or any(type(n) is not int or n <= 0 for n in sizes.values())
+            or any(not isinstance(key, str) or not re.fullmatch('0|[1-9][0-9]*', key)
+                   for key in sizes)
+            or sum(sizes.values()) != n_val
+            or not isinstance(info.get('sample_mutations_sha256'), str)
+            or not re.fullmatch('[a-f0-9]{64}', info['sample_mutations_sha256'])):
+        raise ValueError('Invalid HER2 mutation groups for held-out samples')
+    return sizes
+
+
 def noise_groups(dataset, experiment, summary, folds):
     """Require an independent count for each held-out fold that was scored."""
     if dataset not in paper2.TZ or experiment not in ('n43', 'n44'):
@@ -42,15 +57,7 @@ def noise_groups(dataset, experiment, summary, folds):
     if not isinstance(saved, dict) or set(saved) != set(by_fold):
         raise ValueError('Missing HER2 training and test sample counts')
     for k, info in by_fold.items():
-        sizes = info.get('sizes') if isinstance(info, dict) else None
-        if (not isinstance(sizes, dict) or not sizes or type(info.get('n_val')) is not int
-                or not isinstance(saved[k], dict) or type(saved[k].get('n_val')) is not int
-                or saved[k]['n_val'] != info['n_val']
-                or any(type(n) is not int or n <= 0 for n in sizes.values())
-                or sum(sizes.values()) != info['n_val']
-                or not isinstance(info.get('sample_mutations_sha256'), str)
-                or not re.fullmatch('[a-f0-9]{64}', info['sample_mutations_sha256'])):
-            raise ValueError(f'Invalid HER2 mutation groups on fold {k}')
+        check_fold(info, saved[k].get('n_val') if isinstance(saved[k], dict) else None)
     return by_fold
 
 

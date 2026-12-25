@@ -84,6 +84,7 @@ from experiments._shared import (
 # Reuse dataset rep configs — single source of truth
 from experiments.complexity.complexity_helpers import DATASET_REPS
 from experiments.noise.noise_helpers import REP_LIST_FROM
+from experiments.papers import her2_results, paper2
 
 
 # =============================================================================
@@ -193,6 +194,33 @@ def saved_training_fold(checkpoint, fold, details):
                     or saved.get('error') or saved.get('failed') or saved.get('selection_error')):
         return None
     return saved
+
+
+def _mutation_evidence(data, dataset, held):
+    from experiments.papers import similarity_scores
+
+    if dataset not in paper2.TZ or not similarity_scores.papers():
+        return None
+    counts = data.get('edit_distances')
+    paper2.mutation_sizes(counts, len(data['labels']))
+    return her2_results.held_out(counts, held)
+
+
+def check_held_out_mutations(data, dataset, held, record):
+    """Check the saved molecules and mutation counts in prediction order before reuse."""
+    evidence = _mutation_evidence(data, dataset, held)
+    if evidence is not None and (not isinstance(record, dict)
+                                 or record.get(her2_results.FIELD) != evidence):
+        raise ValueError('Changed or missing held-out HER2 molecules or mutation counts')
+
+
+def held_out_mutations(data, dataset, held, metric_fn, record):
+    """Save the fold identity and supply only held-out counts to the prediction metric."""
+    evidence = _mutation_evidence(data, dataset, held)
+    if evidence is None:
+        return None
+    record[her2_results.FIELD] = evidence
+    return dataset, np.asarray(data['edit_distances'])[np.asarray(held)], metric_fn
 
 
 def sim_outer_folds(data, config, seed=SIM_FOLD_SEED):
@@ -326,7 +354,7 @@ def score_prediction(y_true, pred, proba, classes, metric_name, metric_fn):
 
 
 def knn_sweep(X_train, y_train, X_val, y_val, *, axes, metric_name, metric_fn,
-              is_clf, scale=True, distance_fn=None):
+              is_clf, scale=True, distance_fn=None, mutation_info=None):
     """Predict each held-out row from its nearest training rows, at every
     decided setting: one row per (distance, neighbour count, counting scheme).
 
@@ -354,7 +382,8 @@ def knn_sweep(X_train, y_train, X_val, y_val, *, axes, metric_name, metric_fn,
                 row = {'distance': metric, 'k': int(k), 'scheme': scheme}
                 score = score_prediction(y_val, pred, proba, classes, metric_name, metric_fn)
                 row['score'] = similarity_scores.measured(
-                    row, 'score', score, y_val, proba if metric_name == 'auc' else pred, metric_name)
+                    row, 'score', score, y_val, proba if metric_name == 'auc' else pred, metric_name,
+                    mutation_info=mutation_info)
                 rows.append(row)
     return rows
 
@@ -2081,6 +2110,12 @@ def run_all(dataset_name: str, output_dir: str,
                     if exp_id in ('s02', 's05', 's08', 's10'):
                         from experiments.papers import similarity_scores
                         similarity_scores.check_result(dataset_name, exp_id, _prev, range(len(splits)))
+                        if dataset_name in paper2.TZ and exp_id != 's02':
+                            for saved in paper3_results._similarity_records(exp_id, _prev):
+                                fold = saved['fold']
+                                if type(fold) is not int or not 0 <= fold < len(splits):
+                                    raise ValueError('Invalid saved HER2 fold')
+                                check_held_out_mutations(data, dataset_name, splits[fold][1], saved)
                 if (exp_id == 's03' and os.getenv('KIRBY_PAPER2_TASK')
                         and os.getenv('KIRBY_PAPERS_RUN') and not _prev_empty):
                     from experiments.papers import s03_features

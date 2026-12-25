@@ -103,6 +103,7 @@ from experiments.papers import similarity_scores
 from experiments.papers.model_limits import s08_fold_complete, training_size
 from experiments.similarity.similarity_helpers import (
     augmented_training_inputs, fold_training_inputs, saved_training_fold,
+    check_held_out_mutations, held_out_mutations,
     experiment_folds, sim_outer_folds, fold_spread_note, knn_axes, scale_fold, knn_lists,
     knn_from_lists, score_prediction, fold_similarity_selection,
     build_fold_entry, entry_record, sac_pair_sample, SIM_FOLD_SEED,
@@ -233,7 +234,7 @@ def _mle(A, metrics):
 
 
 def _neighbour_block(A, B, y_tr, y_va, *, axes, pairs, D_full, median_delta,
-                     is_clf, metric_name, metric_fn, weights=None):
+                     is_clf, metric_name, metric_fn, weights=None, mutation_info=None):
     """Every neighbour number for one space on one fold.
 
     A, B: the space's training and held-out rows, already scaled by
@@ -292,7 +293,8 @@ def _neighbour_block(A, B, y_tr, y_va, *, axes, pairs, D_full, median_delta,
                     fit = {'distance': metric, 'k': int(k), 'scheme': scheme}
                     score = score_prediction(y_va, pred, proba, classes, metric_name, metric_fn)
                     fit['score'] = similarity_scores.measured(
-                        fit, 'score', score, y_va, proba if metric_name == 'auc' else pred, metric_name)
+                        fit, 'score', score, y_va, proba if metric_name == 'auc' else pred,
+                        metric_name, mutation_info=mutation_info)
                     out['knn_rows'].append(fit)
         except Exception as e:
             row['knn_error'] = f'{type(e).__name__}: {e}'
@@ -300,12 +302,12 @@ def _neighbour_block(A, B, y_tr, y_va, *, axes, pairs, D_full, median_delta,
     return out
 
 
-def _fit_score(factory, A, B, y_tr, y_va, metric_fn, metric_name, row):
+def _fit_score(factory, A, B, y_tr, y_va, metric_fn, metric_name, row, *, mutation_info=None):
     m = factory()
     m.fit(A, y_tr)
     pred = _predict_for_metric(m, B, metric_fn)
     return similarity_scores.measured(row, 'held_out_score', float(metric_fn(y_va, pred)), y_va,
-                                      pred, metric_name)
+                                      pred, metric_name, mutation_info=mutation_info)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -345,6 +347,7 @@ def _run_fold(data, dataset_name, *, fold_i, n_folds, train_idx, val_idx,
            'selection_scope': 'fold_train_rows',
            'metric': metric_name, 'lower_is_better': bool(lower_is_better),
            'unavailable': {}}
+    mutation_info = held_out_mutations(data, dataset_name, val_idx, metric_fn, rec)
 
     # ── Selection on this fold's training rows. One call; a search that
     # failed is recorded here once and not asked again at any budget (the
@@ -405,7 +408,7 @@ def _run_fold(data, dataset_name, *, fold_i, n_folds, train_idx, val_idx,
         rec['unavailable']['full_concat'] = f'{type(e).__name__}: {e}'
     nb_kw = dict(axes=axes, pairs=pairs, D_full=D_full,
                  median_delta=median_delta, is_clf=is_clf,
-                 metric_name=metric_name, metric_fn=metric_fn)
+                 metric_name=metric_name, metric_fn=metric_fn, mutation_info=mutation_info)
 
     def _hybrid_space(entry, *, model_factory=None, budget):
         """Build one selected hybrid on the training rows; neighbour numbers
@@ -458,7 +461,8 @@ def _run_fold(data, dataset_name, *, fold_i, n_folds, train_idx, val_idx,
                                                budget=b)
                     cell['rank'] = rank
                     cell['held_out_score'] = _fit_score(
-                        factories[m], A, B, y_tr, y_va, metric_fn, metric_name, cell)
+                        factories[m], A, B, y_tr, y_va, metric_fn, metric_name, cell,
+                        mutation_info=mutation_info)
                 except Exception as e:
                     cell = {'rank': rank, 'hybrid': entry_record(entry),
                             'budget_asked': int(b),
@@ -483,7 +487,8 @@ def _run_fold(data, dataset_name, *, fold_i, n_folds, train_idx, val_idx,
                 A, B = scale_fold(X[tr], X[va])
                 row = {'rank': rank, 'representation': rep, 'width_built': int(A.shape[1])}
                 row['held_out_score'] = _fit_score(
-                    factories[m], A, B, y_tr, y_va, metric_fn, metric_name, row)
+                    factories[m], A, B, y_tr, y_va, metric_fn, metric_name, row,
+                    mutation_info=mutation_info)
                 rows.append(row)
             except Exception as e:
                 rows.append({'rank': rank, 'representation': rep,
@@ -987,6 +992,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
         rec = saved_training_fold(_ck, fold_i, details)
         if papers and rec is not None:
             try:
+                check_held_out_mutations(current, dataset_name, va, rec)
                 similarity_scores.s08_fold(dataset_name, rec, fold_i, models, gen_budgets, axes)
             except ValueError as exc:
                 print(f'    Repeating fold {fold_i}. {exc}')
