@@ -144,6 +144,13 @@ def test_selected_feature_indices_and_width_matched_comparison_include_donors():
                     augmentation_widths=added, augmentation_info={'maccs': {'n_features': 8}},
                     n_features=item['n_features'] + 8)
         general, _ = expected_grid('logd', 'full')
+        # The earlier format saved donor counts without any shuffling scores.
+        with pytest.raises(ValueError, match='shuffling'):
+            permutation_results._hybrid(item, 'svm', general, widths, record['n_val'], 'logd')
+        item['perm_n_predict_calls'] += 5
+        item['perm_drop_by_rep'][donor] = .125
+        item['perm_drop_sd_by_rep'][donor] = .015
+        item['perm_share_by_rep'] = {'left': .5, 'right': -1., donor: .5}
         permutation_results._hybrid(item, 'svm', general, widths, record['n_val'], 'logd')
         item['augmentation_info']['maccs']['n_features'] = 0
         with pytest.raises(ValueError):

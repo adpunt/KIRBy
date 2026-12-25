@@ -77,7 +77,9 @@ def _hybrid(row, model, grid, widths, n_val, where):
              and (method == 'capped' or active == {r for r, n in quota.items() if n > 0})
              and sum(built.values()) <= sum(quota.values()) <= budget,
              f'{where} feature counts')
-    _shuffling(row, active, n_val, where)
+    # Check the original allocation above, then require shuffling scores
+    # for all contributing views, including each donor kept by the hybrid.
+    _shuffling(row, {name for name, n in counts.items() if n > 0}, n_val, where)
 
 
 def validate_fold(record, index, grid, widths, metric, lower, n_train, n_val):

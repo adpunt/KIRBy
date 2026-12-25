@@ -57,7 +57,7 @@ import zlib
 
 import numpy as np
 
-from experiments.papers import fit_coverage, permutation_results
+from experiments.papers import fit_coverage, permutation_results, selected_features
 from experiments.papers.model_limits import training_size
 from experiments._shared import (
     load_data, get_config, create_experiment_parser,
@@ -97,19 +97,22 @@ ONE_FOLD_NOTE = 'one fold, no spread'
 def rep_feature_blocks(feature_info):
     """{representation: (start, stop)} feature positions in the hybrid matrix.
 
-    One block per feature_info entry that is a dict holding
-    'selected_indices', in feature_info order, each info['n_features']
-    features long, consecutive from position 0. Augmentation features are
-    not in a block. Representations with 0 features get no block.
+    build_fold_hybrid concatenates original views first, then donors.
+    Each uses its selection order. A cap can leave a view with no features.
     """
     blocks, start = {}, 0
-    for rep_name, info in feature_info.items():
-        if not isinstance(info, dict) or 'selected_indices' not in info:
-            continue
-        n = int(info['n_features'])
-        if n > 0:
-            blocks[rep_name] = (start, start + n)
-        start += n
+    originals = ((name, info) for name, info in feature_info.items()
+                 if isinstance(info, dict) and 'selected_indices' in info)
+    donors = (feature_info.get('augmentation_info') or {}).items()
+    for prefix, items in (('', originals), (selected_features.PREFIX, donors)):
+        for name, info in items:
+            key = prefix + name
+            n = len(info['selected_indices'])
+            if info.get('n_features', n) != n or key in blocks:
+                raise ValueError(f'Inconsistent features for {key}')
+            if n:
+                blocks[key] = (start, start + n)
+                start += n
     return blocks
 
 
@@ -140,10 +143,10 @@ def _grouped_permutation_drop(model, X_va, y_va, feature_info, metric_fn,
     y_va = np.asarray(y_va)
     base = float(metric_fn(y_va, _predict_for_metric(model, X_va, metric_fn)))
     blocks = rep_feature_blocks(feature_info)
-    if blocks and max(b for _, b in blocks.values()) > X_va.shape[1]:
+    width = sum(b - a for a, b in blocks.values())
+    if width != X_va.shape[1]:
         raise ValueError(
-            f'feature_info describes {max(b for _, b in blocks.values())} '
-            f'features but the held-out matrix has {X_va.shape[1]}')
+            f'feature_info describes {width} features but the held-out matrix has {X_va.shape[1]}')
     n = len(X_va)
     drop, sd = {}, {}
     for rep_name, (a, b) in blocks.items():
@@ -324,15 +327,11 @@ def _run_fold(k, tr, va, *, reps, labels, groups, augmentations,
                 if isinstance(v, dict) and 'n_features' in v}
             if fi.get('rep_count_applied') is not None:
                 row['rep_count_applied'] = int(fi['rep_count_applied'])
-            from experiments.papers import selected_features
             selected_features.add_widths(row, row['aug_condition'], tr_augs)
             if fi.get('augmentation_info'):
                 row['augmentation_info'] = {
                     a: {'n_features': int(len(v['selected_indices']))}
                     for a, v in fi['augmentation_info'].items()}
-                row['perm_note'] = (
-                    'augmentation features are in this hybrid; they are '
-                    'not shuffled and have no drop')
 
             print(f"    fold {k} {m:8s} hybrid{i} {row['n_features']:5d} "
                   f"features ({row['allocation_method']}, "
