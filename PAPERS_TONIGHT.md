@@ -8,7 +8,7 @@
 
 | What happens next | Who can do it | What confirms it worked |
 |---|---|---|
-| [Read the ARC report](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight) with `--scores` on the login node | ARC progress chat with Adelaide | Verified scores, retries, running job versions and how many ready calculations still need jobs |
+| [Read the ARC report](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight) on the login node | ARC progress chat with Adelaide | Verified scores, retries, running job versions and how many ready calculations still need jobs |
 | [Check Ginkgo and the first experiments](tests/slurm_scripts/runbook/PAPERS.md#check-ginkgo-and-the-first-experiments-in-one-arc-session) on an allocated CPU | Main ledger chat with Adelaide | The failing fit is identified. Each independent check reports its own outcome. The four hERG Ki augmentation examples have saved scores and rebuilt features. |
 | [Open the checked experiments](tests/slurm_scripts/runbook/PAPERS.md#open-just-the-checked-experiments) independently | Main ledger chat with Adelaide | Paper 2 can start C01 and C04. Paper 3 can start S01 and the separate MoleculeACE comparison as their own checks pass. |
 | [Add capped and uncapped](tests/slurm_scripts/runbook/PAPERS.md#use-the-checked-revision-for-the-waiting-jobs) after the separate search check | Main ledger chat with Adelaide | 505 pruned searches across the same 195 folds, with the 195 originals preserved. Check the first verified winner before opening dependent experiments. |
@@ -119,7 +119,7 @@ Add `--scores` to [the ARC report](tests/slurm_scripts/runbook/PAPERS.md#one-rep
 
 The same report accepts `--details` for progress and time left on each active job. Add `--track` to save progress under `logs/progress` and see the change since the last reading. Both options work with `--scores`. Only jobs confirmed active by Slurm contribute to progress warnings.
 
-On the login node use the [read-only report](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight). Compare **Now** with **First experiments with current searches** to see how much work could start while checking augmentation. **With both searches** adds capped and uncapped to the current plan. **Including those experiments** shows both changes together. These are alternative totals. Check the code used by [waiting jobs](tests/slurm_scripts/runbook/PAPERS.md#use-the-checked-revision-for-the-waiting-jobs). Changing the preview copy leaves those jobs on the original checkout. The number beyond waiting jobs estimates how many extra jobs could start distinct calculations today. Check again when more work opens.
+On the login node use the [progress report](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight). Compare **Now** with **First experiments with current searches** to see how much work could start while checking augmentation. **With both searches** adds capped and uncapped to the current plan. **Including those experiments** shows both changes together. These are alternative totals. Check the code used by [waiting jobs](tests/slurm_scripts/runbook/PAPERS.md#use-the-checked-revision-for-the-waiting-jobs). Changing the preview copy leaves those jobs on the original checkout. The number beyond waiting jobs estimates how many extra jobs could start distinct calculations today. Check again when more work opens.
 
 **Paper 2 prediction intervals · [Question 18](PAPERS_LEDGER_QUESTIONS.md#18-prediction-intervals-on-factor-xa-and-mpro) closed.** Keep the same model for the hybrid and the best single view. Factor Xa and Mpro no longer need an extra choice. In the local December preview, 528 of 877 calculations need no further Paper 2 settings and 349 still need a choice or an earlier experiment. The ARC queue count is separate.
 
@@ -331,6 +331,10 @@ The time estimate and slow warning compare completed folds from the same search.
 24 December, 17:14 · Revision `b0ea8b23` could read the December queue. Slurm confirmed 10 main searches, 11 pretraining comparisons and one FLAb build. The earlier verification read 34 completed search comparisons and checked all 31 completed builds.
 
 ### Paper 2
+
+**25 December · Which hybrids count as different?** In a local example, capped augmentation replaced all five features from one view. The comparison counted two hybrids with the same ten features as different because one still named the empty view. It now checks only features actually used. C16 and C17 check the saved selections the same way.
+
+When different budgets give the same best validation score and full results are used, C22 and the experiment combining models now follow the main selection. The full result at the budget chosen by pruning comes first. A better score still wins. Four small examples reproduced these errors before the correction. All eleven checks passed afterwards, including reading a saved fold. No ARC result has been shown to change. These changes do not require restarting the main searches.
 
 **25 December · C33.** C33 tests whether feature selection overfits. Its comparison of two hybrids could stop after six configurations had selected identical features. A local example reproduced this with ten budgets. It now continues until it finds two distinct feature sets or exhausts the ranking. A single hybrid requires evidence covering all budgets. Four local checks passed, including a second distinct hybrid after the first six. The main searches are unaffected.
 

@@ -181,3 +181,34 @@ def test_papers_does_not_reuse_a_partial_result_from_memory(monkeypatch):
     with pytest.raises(ValueError, match='failed configuration'):
         _shared.fold_searches(*args, **kw)
     assert calls == ['partial', 'complete']
+
+
+def test_capped_replacing_the_last_feature_does_not_make_another_hybrid(monkeypatch):
+    """A donor can displace every selected feature of a particular view."""
+    from kirby import hybrid
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', 'synthetic')
+    # Keep a fixed ranking and let the five added features displace the
+    # five from view b. The other candidate already used just view a.
+    class Importance:
+        def __init__(self, **kwargs):
+            self.feature_importances_ = np.arange(10, 0, -1)
+
+        def fit(self, x, y):
+            return self
+
+    monkeypatch.setattr(hybrid, 'RandomForestRegressor', Importance)
+    monkeypatch.setattr(hybrid, '_evaluate_allocation', lambda x, *a, **kw: float(x[0, -1]))
+    x = np.zeros((10, 10))
+    y = np.arange(10.)
+    donor = np.ones((10, 5))
+    base = {name: dict(selected_indices=np.arange(5), n_features=5) for name in ('a', 'b')}
+    result = hybrid.augment_capped(
+        x[:8], x[8:], base, {'d': donor[:8]}, {'d': donor[8:]}, y[:8], y[8:],
+        None, None, False, 10, precomputed_ranking=(donor[:8], donor[8:], [('d', i) for i in range(5)]))
+    assert result['n_base_dropped'] == 5 and base['b']['n_features'] == 0
+    base['augmentation_info'] = result['augmentation_info']
+    same = dict(a=base['a'], augmentation_info=base['augmentation_info'])
+    different = dict(same, a=dict(selected_indices=[1, 2, 3, 4, 5]))
+    assert _shared.hybrid_feature_signature(base) == _shared.hybrid_feature_signature(same)
+    assert _shared.hybrid_feature_signature(base) != _shared.hybrid_feature_signature(different)
+    assert _shared.hybrid_feature_signature(base) != _shared.hybrid_feature_signature({'a': base['a']})

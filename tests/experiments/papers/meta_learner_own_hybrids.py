@@ -451,6 +451,8 @@ def search_candidates(data, labels, tr, fold, n_outer, dataset, candidates,
                         entry['label'] = selected_features.label(entry['label'], method)
                         scores[method] = dict(score=float(entry['score_mean']), label=entry['label'],
                                               budget=int(entry['budget']))
+                        if 'full_search' in entry:
+                            scores[method]['full_search'] = entry['full_search']
                     choices[method] = entry
                 winner = best_condition(scores, methods, s.lower_is_better) if papers else 'none'
                 if papers:

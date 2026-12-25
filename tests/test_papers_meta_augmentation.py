@@ -66,7 +66,14 @@ def test_candidates_compare_original_capped_and_uncapped_on_training_samples(tmp
         method = search.method
         score = i + (0 if method == methods[i % 3] else 100)
         bp = SimpleNamespace(augmentation_strategy=method, budget=1)
-        return dict(selected=[dict(score_mean=score, label=model, budget=1, blueprint=bp)])
+        choice = dict(score_mean=score, label=model, budget=1, blueprint=bp)
+        if model == 'dnn':
+            choice['full_search'] = method == methods[i % 3]
+            if not choice['full_search']:
+                # Non-winning tied configurations precede the full one alphabetically.
+                bp.budget = 10
+                choice.update(score_mean=i, label='a', budget=10)
+        return dict(selected=[choice])
 
     def build(train, test, labels, bp, **kwargs):
         assert np.array_equal(train['a'].ravel(), labels)
@@ -97,6 +104,8 @@ def test_candidates_compare_original_capped_and_uncapped_on_training_samples(tmp
     result = json.loads((tmp_path / 'logd__meta_f0.json').read_text())
     paper2.validate(result, 'logd', 'meta_f0', settings)
     assert result['models']['lightgbm']['n_features'] == 2
+    dnn = result['candidate_searches']['dnn']
+    assert dnn['conditions'][dnn['aug_condition']]['full_search'] is True
     for path in [('input_fingerprint', selected_features.FIELD), ('training_views', 'graph_kernel'),
                  ('candidate_searches', 'dnn_wide', 'conditions', 'uncapped'),
                  ('models', 'lightgbm', 'augmentation_widths'), ('models', 'dnn', 'aug_condition')]:
@@ -142,3 +151,15 @@ def test_hours_include_all_required_conditions(monkeypatch):
     hours = summary._search_hours(settings, 'logd', units)
     assert hours['search_hours'] == hours['search_hours_uncapped'] == 'not measured'
     assert hours['search_hours_capped'] == 2.
+
+
+@pytest.mark.parametrize('lower', [True, False])
+def test_meta_uses_full_when_another_budget_ties_the_full_score(lower):
+    scores = dict(none=dict(label='a', score=.4, budget=25, full_search=False),
+                  capped=dict(label='b/capped', score=.4, budget=100, full_search=True))
+    assert summary.best_condition(scores, list(scores), lower) == 'capped'
+    scores['none']['score'] = .39 if lower else .41
+    assert summary.best_condition(scores, list(scores), lower) == 'none'
+    scores['none']['full_search'] = 'False'
+    with pytest.raises(ValueError):
+        summary.best_condition(scores, list(scores), lower)

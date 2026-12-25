@@ -124,7 +124,7 @@ def test_only_the_unavailable_second_hybrid_and_above_cap_mrmr_are_absent(report
 
 @pytest.mark.parametrize('problem', [
     'prefilter', 'ranking', 'duplicate', 'index', 'samples', 'cap', 'method', 'failed_fit',
-    'score', 'width', 'mi', 'rank', 'failed_search', 'signature', 'duplicate_hybrid', 'hybrid',
+    'score', 'width', 'mi', 'rank', 'failed_search', 'signature', 'duplicate_hybrid', 'zero_view_duplicate', 'hybrid',
     'wrong_budget', 'false_skip', 'shortfall', 'bad_omission', 'model', 'fold', 'budget', 'view',
     'summary', 'reported_score', 'reported_folds', 'undefined', 'missing_method',
 ])
@@ -161,9 +161,12 @@ def test_stale_or_partial_results_rejected(report, problem):
         fold['search_failures'].append({'error': 'configuration failed'})
     elif problem == 'signature':
         pair[1]['signature_error'] = 'comparison failed'
-    elif problem == 'duplicate_hybrid':
+    elif problem in ('duplicate_hybrid', 'zero_view_duplicate'):
         pair[1].update(feature_signature=pair[0]['feature_signature'],
                        features_by_rep=pair[0]['features_by_rep'])
+        if problem == 'zero_view_duplicate':
+            pair[1].update(feature_signature=[*pair[0]['feature_signature'], ['right', []]],
+                           features_by_rep=dict(pair[0]['features_by_rep'], right=0))
     elif problem == 'hybrid':
         del pair[0]['heldout_score']
     elif problem == 'wrong_budget':

@@ -177,7 +177,7 @@ def test_incomplete_results_even_if_summary_agrees(report, problem):
         permutation_results.validate(report, TASK, 5)
 
 
-def _writer(monkeypatch, tmp_path, task):
+def _writer(monkeypatch, tmp_path, task, *, full=False):
     """Use the real c22 writer, shuffles and checkpoints with synthetic predictions."""
     for key in ('KIRBY_SEARCH_BUDGETS', 'KIRBY_SEARCH_AUG', 'KIRBY_FORCE_RERUN',
                 'KIRBY_PAPERS_EXTRA_SEARCH', 'KIRBY_REDUCED_SEARCH'):
@@ -212,6 +212,8 @@ def _writer(monkeypatch, tmp_path, task):
                                     budget=budget, step_size=_DEFAULT_STEP_SIZE,
                                     internal_evaluator=evaluator, allocation_method='power_2',
                                     importance_method='lightgbm_gain', tune=False))
+                if full:
+                    results[-1]['full_search'] = budget == 25
         return {'none': SimpleNamespace(dataset_name=task, metric_name=info.metric,
                                         lower_is_better=info.lower_is_better, all_results=results,
                                         baselines={r: dict.fromkeys(models, 0.4) for r in views})}
@@ -307,3 +309,31 @@ def test_resume_only_damaged_fold_and_never_save_failed_shuffling(monkeypatch, t
     permutation_results.validate(repaired, task, 5)
     run()
     assert calls == []
+
+
+def test_c22_preserves_a_tied_full_winner_on_resume(monkeypatch, tmp_path):
+    run, calls, _ = _writer(monkeypatch, tmp_path, 'herg_ki', full=True)
+    report = run()
+    assert calls == list(range(5))
+    for fold in report['per_fold']:
+        for group in fold['models'].values():
+            first = group['hybrids'][0]
+            assert first['full_search'] is True and first['budget'] == 25
+    permutation_results.validate(report, 'herg_ki', 5)
+    assert run() == report and not calls
+
+
+def test_c22_matches_the_full_budget_when_the_training_score_ties(report):
+    for fold in report['per_fold']:
+        for block in fold['models'].values():
+            first, second = block['hybrids']
+            assert first['training_rows_score'] == second['training_rows_score']
+            block['hybrids'] = [dict(second, slot='hybrid1', full_search=True),
+                                dict(first, slot='hybrid2', full_search=False)]
+    report['summary_by_model'] = c22._summarise(report['per_fold'], MODELS)
+    permutation_results.validate(report, TASK, 5)
+    first, second = report['per_fold'][0]['models']['svm']['hybrids']
+    first.update(full_search=False)
+    second.update(full_search=True)
+    with pytest.raises(ValueError, match='ranking'):
+        permutation_results.validate(report, TASK, 5)

@@ -667,7 +667,7 @@ PYTHONPATH="$PWD/src:$PWD/tests" python3 -Bu tests/slurm_scripts/papers_early_ch
 
 The Ginkgo report compares the earlier choice of views with the highest finite scores. When the choices differ, it tries each on the same training samples and prints the Spearman correlation or the reason the fit failed. If both fail, the change in selection alone cannot explain the error. The report names the outer folds with a failed fit under the current selection and lists incomplete checks separately. Either outcome gives a nonzero exit code. The other independent checks still run. A finite score on these examples does not verify the whole search. The report records the predictions and labels as counts. The diagnostic leaves production unchanged. To stop an automatic retry while checking a failure, [pause the affected task](#pause-searches-for-one-prediction-task).
 
-The next checks cover distances in each representation, feature importance and distances, the properties of each view, and the independent MoleculeACE comparison. A failure on Ginkgo leaves them free to run. Each check before augmentation has up to 600 seconds. Augmentation uses the remaining time apart from the final five minutes. If time runs out, use only the unfinished checks. Keep the revision and the printed `--resume-augmentation` argument when continuing a compatible check. Use `--use-remaining` only when the list includes augmentation. All example scores stay out of production.
+The next checks cover distances in each representation, feature importance and distances, the properties of each view, and the independent MoleculeACE comparison. A failure on Ginkgo leaves them free to run. Each check before augmentation has up to 600 seconds. Augmentation uses the remaining time apart from the final five minutes. If time runs out, use only the unfinished checks. Keep the revision and the printed `--resume-augmentation` argument when continuing a compatible check. Use `--use-remaining` when the list includes augmentation or when retrying one timed-out check. All example scores stay out of production.
 
 ### Continue after an interrupted session
 
@@ -798,7 +798,7 @@ Use `search-report` for the searches, `pretraining-report` for pretraining and `
 
 ## One report for tonight
 
-This checks the December run and previews both approved searches on it and the separate hERG Ki check. It reads Slurm and reports the effect of opening C01, C04, S01 and the independent MoleculeACE experiment. It makes no changes to the run, results or jobs.
+This checks the December run and previews both approved searches on it and the separate hERG Ki check. It reads Slurm and reports the effect of opening C01, C04, S01 and the independent MoleculeACE experiment. It saves a progress reading under `logs/progress`. Settings, results and jobs stay unchanged.
 
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy &&
@@ -813,11 +813,11 @@ export REV="$(git rev-parse FETCH_HEAD)" && (
   source ./setup.sh &&
   PYTHONPATH="$PWD/src:$PWD/tests" python3 -Bu tests/slurm_scripts/papers_tonight.py \
     --run "$P/run_2026_12_18_72fe9ec7" --check "$P/check_pruned_herg_ki_14327266" \
-    --worker-repo /data/stat-ecr/scat9264/KIRBy --fast-uncapped
+    --worker-repo /data/stat-ecr/scat9264/KIRBy --fast-uncapped --scores --track
 )
 ```
 
-Add `--scores` to the `papers_tonight.py` command to verify the completed pruned searches against the saved inputs, pruning records and score databases. A completed original search can appear while capped and uncapped are pending. An outer fold counts as verified only once the requested methods all pass and use matching samples. Scores are from inner validation. The budgets are requested feature counts. Uncapped hybrids can use more features. Each time covers the recorded attempt across all models, excluding earlier attempts. The report always names the failed calculations.
+The `--scores` option verifies the completed pruned searches against the saved inputs, pruning records and score databases. A completed original search can appear while capped and uncapped are pending. An outer fold counts as verified only once the requested methods all pass and use matching samples. Scores are from inner validation. The budgets are requested feature counts. Uncapped hybrids can use more features. Each time covers the recorded attempt across all models, excluding earlier attempts. The report always names the failed calculations.
 
 The report gives alternative totals, each using the same waiting jobs. Read **Now** for the current plan. **First experiments with current searches** estimates coverage after opening C01, C04, S01 and the independent MoleculeACE comparison wherever their inputs are ready. It requires no change to the searches. **With both searches** adds the missing capped and uncapped searches to the current plan. **Including those experiments** shows the two changes together. Never add these totals.
 
@@ -833,7 +833,7 @@ The `Active jobs` lines group running jobs by the revision printed when each job
 
 For example, on `b0ea8b23`, only names such as `search_f0` can start a pruned search. That revision ignores `search_f0__capped` and `search_f0__uncapped`. Full and fast comparisons keep their earlier names, so an older job could apply the earlier rules to those comparisons. Opening only C01, C04, S01 or the independent MoleculeACE comparison keeps the main paper switches closed for older jobs.
 
-Only confirmed active work counts as running. The report checks known time limits and the 64G request. Jobs can end before a long calculation finishes, especially when there are no previous timings. Add `--details` to `papers_tonight.py` to read each running job’s progress and time left. Add `--track` to save counts under `logs/progress` and see what changed since the previous check. These records also work with `queue_ledgers.py status --track`. Only jobs confirmed active by Slurm contribute to the progress warnings. Recheck the files in `audit --verify` before treating a result as verified.
+Only confirmed active work counts as running. The report checks known time limits and the 64G request. Jobs can end before a long calculation finishes, especially when there are no previous timings. Add `--details` to `papers_tonight.py` to read each running job’s progress and time left. The `--track` option saves counts under `logs/progress` and shows what changed since the previous check. These records also work with `queue_ledgers.py status --track`. Only jobs confirmed active by Slurm contribute to the progress warnings. Recheck the files in `audit --verify` before treating a result as verified.
 
 ## Use the checked revision for the waiting jobs
 

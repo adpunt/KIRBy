@@ -36,8 +36,8 @@ def best_condition(scores, methods, lower):
                 or (method != 'none' and not item['label'].endswith('/' + method))
                 or (method == 'none' and item['label'].endswith(('/capped', '/uncapped')))):
             raise ValueError(f'Invalid {method} candidate training result')
-    return min(methods, key=lambda m: (scores[m]['score'] if lower else -scores[m]['score'],
-                                       scores[m]['label']))
+    from experiments.papers.selected_features import hybrid_order
+    return min(methods, key=lambda m: hybrid_order(scores[m]['score'], lower, scores[m]))
 
 
 def verify_augmentation(data, lower):

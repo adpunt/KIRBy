@@ -2205,8 +2205,12 @@ def fold_standard_selection(reps, labels, groups, *, train_idx, fold_i,
                     entry['label'] = label(entry['label'], cond)
                 pooled.append(entry)
         lower = base_search.lower_is_better
-        pooled.sort(key=lambda e: (e['score_mean'] if lower else -e['score_mean'],
-                                   not e.get('full_search'), e['label']))
+        if os.environ.get('KIRBY_PAPERS_RUN'):
+            from experiments.papers.selected_features import hybrid_order
+            pooled.sort(key=lambda e: hybrid_order(e['score_mean'], lower, e))
+        else:
+            pooled.sort(key=lambda e: (e['score_mean'] if lower else -e['score_mean'],
+                                       not e.get('full_search'), e['label']))
         skipped = []
         if distinct_features and len(pooled) > 1:
             chosen, skipped = _distinct_feature_hybrids(
@@ -2435,6 +2439,10 @@ def hybrid_feature_signature(feat_info):
                 continue
             if 'selected_indices' in v:
                 idx = np.asarray(v['selected_indices']).ravel()
+                # Capped augmentation can replace every feature of a view.
+                # Such a view makes no difference to the selected feature set.
+                if not idx.size and os.environ.get('KIRBY_PAPERS_RUN'):
+                    continue
                 out.append((f'{prefix}{k}', tuple(sorted(int(i) for i in idx))))
             elif not prefix:
                 _walk(f'{k}/', v)

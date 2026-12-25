@@ -147,7 +147,8 @@ def validate_fold(record, index, models, budgets, widths, metric, lower,
                     score = row['training_rows_score']
                     ranks.append((score if lower else -score, row['label']))
                 _require(ranks == sorted(ranks) and (len(ranks) == 1 or (
-                    pair[0]['feature_signature'] != pair[1]['feature_signature']
+                    selected_features.contributing(pair[0]['feature_signature'])
+                    != selected_features.contributing(pair[1]['feature_signature'])
                     and pair[0]['label'] != pair[1]['label'])), f'{where} hybrid selection')
 
                 omitted = unavailable.get(str(b), {})

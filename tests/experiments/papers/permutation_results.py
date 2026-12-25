@@ -126,8 +126,10 @@ def validate_fold(record, index, grid, widths, metric, lower, n_train, n_val):
                     else:
                         _hybrid(row, model, grid, widths, n_val, f'{where} {slot}')
                     score = row['training_rows_score']
-                    name = row['rep'] if kind == 'base' else row['label']
-                    ranks.append((score if lower else -score, name))
+                    if kind == 'base':
+                        ranks.append((score if lower else -score, row['rep']))
+                    else:
+                        ranks.append(selected_features.hybrid_order(score, lower, row))
                 _require(ranks == sorted(ranks), f'{where} {kind} ranking')
         _require(not short, f'fold {index} unexpected shortfalls')
     except (KeyError, TypeError, AttributeError, IndexError, OverflowError) as exc:

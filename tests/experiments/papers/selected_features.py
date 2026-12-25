@@ -108,6 +108,19 @@ def label(original, method):
     return original if method == 'none' else f'{original}/{method}'
 
 
+def contributing(signature):
+    """Earlier saved selections can include a view that lost its last feature."""
+    return tuple((name, tuple(indices)) for name, indices in signature if len(indices))
+
+
+def hybrid_order(score, lower, entry):
+    """Match fold_standard_selection when a full score ties a different budget."""
+    full = entry.get('full_search', False)
+    if type(full) is not bool:
+        raise ValueError('Expected a boolean for the full search indicator')
+    return (score if lower else -score, not full, entry['label'])
+
+
 def feature_counts(info):
     """Use the same view names as hybrid_feature_signature, including donors."""
     from experiments._shared import hybrid_feature_signature

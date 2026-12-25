@@ -58,7 +58,7 @@ def _check_selection(entry, widths, budget):
         if (len(indices) != counts[name] or list(indices) != sorted(set(indices))
                 or any(type(i) is not int or not 0 <= i < available[name] for i in indices)):
             raise ValueError(f'Different c16 selected features for {name}')
-    return tuple((name, tuple(indices)) for name, indices in signature)
+    return selected_features.contributing(signature)
 
 
 def check_fold(fold, index, widths, budgets, families, sweeps):

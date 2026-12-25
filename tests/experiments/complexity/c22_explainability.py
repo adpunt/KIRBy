@@ -289,6 +289,8 @@ def _run_fold(k, tr, va, *, reps, labels, groups, augmentations,
                    # Mean over the search's inner folds, inside this outer
                    # fold's training rows.
                    'training_rows_score': e.get('score_mean')}
+            if 'full_search' in e:
+                row['full_search'] = e['full_search']
             try:
                 X_tr_h, X_va_h, fi = build_fold_hybrid(
                     tr_reps, va_reps, y_tr, bp,
