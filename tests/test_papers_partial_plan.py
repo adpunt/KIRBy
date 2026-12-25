@@ -1,7 +1,69 @@
 """Detect missing work before offering more jobs. Never modify a real ledger."""
 from copy import deepcopy
+from pathlib import Path
+import re
 
 from experiments.papers import ledger, paper_results, plan
+
+
+def _section(paper, heading):
+    path = Path(__file__).resolve().parents[1] / f'PAPER_{paper}_OUTLINE.md'
+    text = path.read_text(encoding='utf-8')
+    marker = f'\n## {heading}\n'
+    assert text.count(marker) == 1, (path, heading)
+    section = text.split(marker)[1].split('\n## ', 1)[0]
+    return re.sub(r'<!--.*?-->', '', section, flags=re.S)
+
+
+def _experiment_names(section):
+    return set(re.findall(r'\b(?:[csn]\d{2}|opig_\w+|hybrid_metric_\w+|meta_learner_\w+)\b',
+                          section.lower()))
+
+
+def test_paper2_report_matches_experiments_to_run_in_the_outline():
+    section = _section(2, 'Experiments to run')
+    names = _experiment_names(section)
+    tentative = {'opig_generator_scoring_swap', 'opig_trastuzumab_enrichment'}
+    for name in tentative:
+        assert re.search(rf'\b{name}\s+\(tentative\b', section), name
+    names.remove('meta_learner_own_hybrids')
+    names.add('meta')
+    assert names - tentative == set(paper_results.PAPER2), names ^ tentative ^ set(paper_results.PAPER2)
+
+
+def test_paper3_report_matches_similarity_noise_and_cliff_comparisons():
+    section = _section(3, 'Experiments to run')
+    names = _experiment_names(section)
+    # The noise list is separate. S04 and S06 occur only in a note about removing dependencies.
+    noise = set(re.findall(r'\bn\d{2}\b', _section(3, 'Needs work').lower()))
+    assert noise == set(paper_results.NOISE) == set(plan.PAPER3_FULL_GRID_NOISE)
+    # The outline describes recovery in words. The six AC comparisons and their
+    # reference pairs must remain visible even on a checkout that can run only four.
+    assert 'hybrid_metric_scores' in names
+    names.add('hybrid_metric_recovery')
+    cliffs = {'cliff_sets', 'definition_agreement', 'coefficient_overlap', 'error_by_cliff_status',
+              'cliff_aware_cleanup', 'substitution_effects', 'prediction_intervals'}
+    listed = set(re.findall(r'\x60([a-z_]+)\x60', section))
+    if listed & cliffs:
+        assert cliffs <= listed, cliffs - listed
+    assert set(plan.CLIFF_EXPERIMENTS) <= cliffs
+    wanted = names | noise | cliffs
+    assert wanted == set(paper_results.PAPER3), wanted ^ set(paper_results.PAPER3)
+
+
+def test_each_named_result_has_calculations_or_is_reported_missing(tmp_path):
+    cfg = ledger.default_settings(tmp_path / 'cache', None)
+    state = dict(rows=plan.build_rows())
+    lines = list(paper_results.gaps(state, cfg))
+    for paper, titles in ((2, paper_results.PAPER2), (3, paper_results.PAPER3)):
+        step = f'paper{paper}'
+        planned = {paper_results._group(label, key)[1]
+                   for _, label, key in paper_results._entries(state['rows'].items(), {step})}
+        assert planned <= set(titles), planned - set(titles)
+        prefix = f'Paper {paper} | absent from this plan | '
+        absent = {title for line in lines if line.startswith(prefix)
+                  for title in line.removeprefix(prefix).split(' | ')}
+        assert absent == {titles[key] for key in set(titles) - planned}, (paper, absent)
 
 
 def _units(state, name, step):
