@@ -128,12 +128,15 @@ def saved_record(dataset, request):
     """Check the published lists against the current file revisions without reading scores."""
     paths, revision, grid_json = _inputs(dataset, request)
     key = _source_key(paths, revision, grid_json)
-    return _saved(_record_path(paths, dataset, key), key)
+    record = _saved(_record_path(paths, dataset, key), key)
+    _check_saved_widths(record, paths)
+    return record
 
 
 def reduced_record(dataset, request, *, verify_only=False):
     paths, revision, grid_json = _inputs(dataset, request)
     record = _prepare(dataset, paths, revision, grid_json, verify_only=verify_only)
+    _check_saved_widths(record, paths)
     if verify_only:
         # The saved lists can change independently of the standard search files.
         target = _record_path(paths, dataset, record['source_key'])
@@ -150,6 +153,78 @@ def _digest(value):
 
 def _record_path(paths, dataset, key):
     return paths[0].parent.parent / 'reduced_search' / f'{dataset}__{key}.json'
+
+
+def _pruned_inputs(dataset, paths, methods):
+    """Require the same original views, splits and fitted features within each fold."""
+    from experiments.papers import audit, ledger, main_augmentation as aug, pruned_winners, search_inputs
+
+    root = paths[0].parent.parent.parent
+    settings = ledger.read_settings(root)
+    common = {}
+    for fold, start in enumerate(range(0, len(paths), len(methods))):
+        inputs, donors = {}, None
+        for index, method in enumerate(methods):
+            db, marker = search_inputs._paths(settings, dataset, 'pruned', fold, method)
+            if db != paths[start + index].absolute():
+                raise ValueError(f'{dataset}: different pruned search database for fold {fold}')
+            # Check the original views, order, training rules and donors against
+            # the completed report. The fingerprint omits fold-specific fits.
+            stamp = audit._stamp(marker)
+            fingerprint = pruned_winners.bound_inputs(root, settings, dataset, fold, method=method)
+            if common.setdefault(method, fingerprint) != fingerprint:
+                raise ValueError(f'{dataset}: different pruned inputs across folds for {method}')
+            details, _ = search_inputs._saved(settings, dataset, 'pruned', fold, method)
+            if not details or stamp != audit._stamp(marker):
+                raise ValueError(f'{dataset}: training inputs changed during reduction')
+            inputs[method] = details
+            if method != 'none':
+                if aug.original_inputs(details) != inputs['none']:
+                    raise ValueError(f'{dataset} fold {fold}: different training inputs across conditions')
+                current = {k: v for k, v in details['augmentation'].items() if k != 'method'}
+                if donors is not None and donors != current:
+                    raise ValueError(f'{dataset} fold {fold}: different augmentation donors')
+                donors = current
+        yield inputs
+
+
+def _fold_views(dataset, paths, methods):
+    """Only a training vocabulary can explain a change in width."""
+    try:
+        evidence = list(_pruned_inputs(dataset, paths, methods))
+    except FileNotFoundError as exc:
+        raise ValueError(f'{dataset}: differing view widths need pruned training evidence at {exc.filename}') from exc
+    seen, folds = {}, []
+    for inputs in evidence:
+        original = inputs['none']
+        fitted = original.get('training_views', {})
+        for name, count in original['widths'].items():
+            # ESM-2 entropy learns positions but keeps a fixed vector width.
+            if name not in fitted or name not in ('graph_kernel', 'onehot_components'):
+                if folds and count != folds[0]['widths'][name]:
+                    raise ValueError(f'{dataset}: changed width for fixed view {name}')
+                continue
+            for field, value in (('train_sha256', original['train_sha256']),
+                                 ('features_sha256', fitted[name]['features_sha256']),
+                                 ('values_sha256', fitted[name]['values_sha256'])):
+                if seen.setdefault((name, field, value), count) != count:
+                    raise ValueError(f'{dataset}: incompatible {name} widths for the same {field}')
+        folds.append(dict(widths=original['widths'], training_views=fitted,
+                          inputs_sha256={m: _digest(v) for m, v in inputs.items()},
+                          labels_hash=original['labels_hash'], groups_hash=original['groups_hash'],
+                          inner_folds=original['inner_folds']))
+    return folds
+
+
+def _check_saved_widths(record, paths):
+    """The pre-fit records can change independently of the cached scores."""
+    saved = record['folds']
+    if not any('widths' in fold for fold in saved):
+        return
+    current = _fold_views(record['dataset'], paths, record.get('augmentation', ['none']))
+    if len(saved) != len(current) or any(
+            fold.get(k) != v for fold, views in zip(saved, current) for k, v in views.items()):
+        raise ValueError(f'{record["dataset"]}: changed training inputs for reduced search')
 
 
 @lru_cache(maxsize=128)
@@ -178,13 +253,30 @@ def _prepare(dataset, paths, revision, grid_json, *, verify_only=False):
                 original = sources[j - j % width]
                 if any(source.identity[k] != original.identity[k] for k in ('labels_hash', 'groups_hash')):
                     raise ValueError(f'{dataset}: incompatible training samples across conditions')
+                if source.identity['rep_pool'] != original.identity['rep_pool']:
+                    raise ValueError(f'{dataset}: incompatible view widths across conditions')
         sources.append(source)
     ignored = {'labels_hash', 'groups_hash'}
     if width > 1:
         ignored.add('aug_names')
     identity = {k: v for k, v in sources[0].identity.items() if k not in ignored}
-    if any(any(s.identity[k] != v for k, v in identity.items()) for s in sources[1:]):
-        raise ValueError(f'{dataset}: incompatible clean search settings across folds')
+    # Preserve historical records when all widths agree. Otherwise compare
+    # each database with its own verified widths, including every fixed view.
+    fold_views = None
+    if any(s.identity['rep_pool'] != identity['rep_pool'] for s in sources[::width]):
+        from kirby.find_best_hybrid import _rep_pool_key
+
+        fold_views = _fold_views(dataset, paths, methods)
+    for j, source in enumerate(sources):
+        expected = identity
+        if fold_views:
+            details = fold_views[j // width]
+            expected = dict(identity, labels_hash=details['labels_hash'], groups_hash=details['groups_hash'],
+                            rep_pool=_rep_pool_key([(k, (w,)) for k, w in details['widths'].items()]))
+            if len(source.scores[0].folds) != details['inner_folds']:
+                raise ValueError(f'{paths[j]}: pruned scores disagree with the recorded inner folds')
+        if any(source.identity[k] != v for k, v in expected.items()):
+            raise ValueError(f'{dataset}: incompatible clean search settings across folds at {paths[j]}')
     # Counts at or above the pool size are filed once as the whole pool.
     if identity['rep_pool']:
         pool_size = len(ast.literal_eval(identity['rep_pool']))
@@ -222,6 +314,9 @@ def _prepare(dataset, paths, revision, grid_json, *, verify_only=False):
                 previous = entry['models'].get(model)
                 if previous is None or source.direction * (result['score'] - previous['score']) > 0:
                     entry['models'][model] = dict(result, aug_condition=method)
+    if fold_views:
+        for entry, views in zip(evidence, fold_views):
+            entry.update(views)
     if revision != _revision(paths):
         raise ValueError(f'{dataset}: clean results changed during reduction')
     record = dict(
