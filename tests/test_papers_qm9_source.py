@@ -88,6 +88,21 @@ def test_reference_retains_verified_stereochemistry_and_all_sampled_identifiers(
     assert source.conversion.verified(*zip(*chosen))
 
 
+def test_the_loader_and_search_use_the_same_registered_dataset_policy(monkeypatch):
+    """precompute_reps.py adds tests to the path. The policy is a package import."""
+    import sys
+    from experiments import _shared, dataset_policy
+
+    monkeypatch.setitem(sys.modules, 'dataset_policy', None)
+    assert _shared._st_base_name('qm9') == ('qm9', False)
+    assert _shared._st_base_name('lsst_tabular') == ('lsst', True)
+    assert _shared.search_input_kwargs(dataset_name='qm9', input_kind='vector',
+                                       label_horizon=0) == dict(input_kind='vector', label_horizon=0)
+    monkeypatch.setattr(dataset_policy, 'experiment_skip_reason', lambda *a, **k: 'example')
+    skipped = _shared.should_skip_experiment('c01', dict(input_kind='per_series', dataset_name='lsst'))
+    assert skipped and 'example' in skipped['reason']
+
+
 def test_qm9_scaffolds_match_across_properties_and_never_cross_outer_folds(monkeypatch):
     from rdkit.Chem.Scaffolds import MurckoScaffold
     from experiments import _shared

@@ -48,7 +48,7 @@ from kirby.hybrid import create_hybrid, apply_feature_selection, compute_feature
 from kirby.find_best_hybrid import find_best_hybrid, SearchResult
 from kirby.registry import DATASET_REGISTRY, lookup as registry_lookup
 
-from experiments import dataset_policy  # noqa: F401  (registers dataset skip policy + registry)
+from experiments import dataset_policy
 
 warnings.filterwarnings('ignore')
 
@@ -1275,11 +1275,9 @@ def search_input_kwargs(data=None, *, dataset_name=None,
     _name = (dataset_name if dataset_name is not None
              else (data or {}).get('dataset_name'))
     if _name is not None:
-        from dataset_policy import (tabular_transformation,
-                                    transformation_settings)
-        if tabular_transformation(_name):
+        if dataset_policy.tabular_transformation(_name):
             out['tabular_transformation'] = True
-            out['transformation_settings'] = transformation_settings(
+            out['transformation_settings'] = dataset_policy.transformation_settings(
                 _name, data=data)
     return out
 
@@ -4810,7 +4808,7 @@ _PER_TIME_STEP_ENTRY_BY_DATASET = {
 # both modes and the flag is recorded beside the kind of input.
 def _st_base_name(name: str):
     """(base entry name, flag) for a row name of any of the four modes."""
-    from dataset_policy import TABULAR_TRANSFORMATION_SUFFIX as _SUF
+    _SUF = dataset_policy.TABULAR_TRANSFORMATION_SUFFIX
     low = str(name).lower()
     if low.endswith(_SUF):
         return low[:-len(_SUF)], True
@@ -4906,8 +4904,7 @@ def should_skip_experiment(exp_id, data):
     # definition needs that a view of time steps does not have.
     _kind = data.get('input_kind', 'vector')
     if _kind in ('per_series', 'per_time_step'):
-        from dataset_policy import experiment_skip_reason
-        _reason = experiment_skip_reason(
+        _reason = dataset_policy.experiment_skip_reason(
             exp, dataset_name=data.get('dataset_name'), input_kind=_kind)
         if _reason:
             return {
