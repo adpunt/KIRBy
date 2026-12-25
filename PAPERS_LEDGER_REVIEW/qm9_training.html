@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QM9 · Which molecules tell the network when to stop?</title>
+<style>
+*{box-sizing:border-box}
+body{--ink:#152f3d;--blue:#22536d;--sand:#eac26d;--mint:#0b705f;--line:#cbd6d9;
+margin:0;color:var(--ink);font:16px/1.43 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+font-variant-numeric:tabular-nums;background:#f6f6f1}
+main{margin:auto;max-width:920px;padding:30px clamp(16px,4vw,46px)}
+header,.choice,.ruler,.line,.options{display:flex;gap:10px;align-items:center;justify-content:space-between}
+.tag{font-size:12px;letter-spacing:.11em;font-weight:650;text-transform:uppercase;color:#46636b}
+h1{font:normal clamp(27px,3.9vw,42px)/1.08 Georgia,serif;letter-spacing:-.025em;margin:16px 0 12px}
+h2{font-size:19px;line-height:1.3;margin:0}
+p{margin:8px 0 0}
+.options{margin:17px 0 13px;justify-content:start;flex-wrap:wrap;gap:5px}
+button{background:#fff;color:var(--ink);font:inherit;font-size:14px;font-weight:600;border:1px solid #9db3bc;
+border-radius:6px;cursor:pointer;padding:7px 13px}
+button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+button:focus-visible,summary:focus-visible{outline:3px solid #306cbc;outline-offset:3px}
+.outer{border-left:5px solid var(--mint);background:#e3f1eb;padding:12px 16px;margin-bottom:15px}
+.outer b,.ok{color:#075c4b}
+main>p{max-width:755px}
+.card{background:white;border:1px solid var(--line);border-radius:9px}
+article{padding:17px 20px}
+article+article{border-top:1px solid var(--line)}
+article>p{font-size:15px}
+.ruler{width:100%;overflow:hidden;border-radius:5px;gap:0;margin:13px 0 8px}
+.learn,.stop,.test{padding:8px 0;text-align:center;color:white;font-weight:650;min-width:0}
+.learn{background:var(--blue)}
+.stop{background:var(--sand);color:#412e0e}
+.test{background:var(--mint);border-left:3px solid white}
+.legend{display:flex;flex-wrap:wrap;gap:6px 19px;margin:0 0 11px;font-size:14px}
+.legend span:before{display:inline-block;content:"";width:13px;height:13px;
+border-radius:2px;margin-right:7px;vertical-align:-1px}
+.fitKey:before{background:var(--blue)}.stopKey:before{background:var(--sand)}.testKey:before{background:var(--mint)}
+.number{font-weight:650}
+footer{padding:14px 0 0}
+details{font-size:14px;margin:12px 0;color:#3e5861}
+summary{cursor:pointer;font-weight:600}
+a{color:#185674}
+@media(max-width:540px){
+  main{padding-top:17px}body{font-size:15px}article{padding:13px 12px}
+  .legend{font-size:12px;gap:4px 10px}
+  button{font-size:13px;padding:8px 9px}h2{font-size:17px}
+  .ruler{font-size:13px}.tag{font-size:10px}
+}
+@media(max-width:360px){
+  button{padding:8px 6px} .ruler{font-size:12px}
+}
+@media print{body{background:white}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}main{padding:0}}
+</style>
+</head>
+<body>
+<main>
+<header><span class="tag">QM9 &nbsp; / &nbsp; Papers 2 and 3</span><span class="tag">4,992 molecules</span></header>
+<h1>Which molecules tell the network when to stop?</h1>
+<p>A scaffold is the central structure shared by a family of molecules. We want to predict a property for molecules with unfamiliar scaffolds. Each fold is one of five ways we divide QM9 into training and test molecules.</p>
+<div class="options" role="group" aria-label="Choose an outer fold">
+<button aria-pressed="true">Fold 0</button><button aria-pressed="false">Fold 1</button>
+<button aria-pressed="false">Fold 2</button><button aria-pressed="false">Fold 3</button>
+<button aria-pressed="false">Fold 4</button>
+</div>
+<div id="view" aria-live="polite">
+<div class="outer"><b id="held"></b> No test molecule shares a scaffold with training. Both options use exactly the same test molecules.</div>
+<div class="legend"><span class="fitKey">Update weights</span><span class="stopKey">Decide when to stop</span><span class="testKey">Final test</span></div>
+<section class="card">
+<article><h2>Current final fit · Split the training molecules at random</h2>
+<div class="ruler" id="random"></div><p id="randomText"></p></article>
+<article><h2>Proposed final fit · Keep scaffolds together, as in search</h2>
+<div class="ruler" id="grouped"></div><p id="groupedText" class="ok"></p></article>
+</section>
+<p id="change"></p>
+</div>
+<footer>
+<p><strong>Why it matters.</strong> As the network learns, we check its error on the gold group and keep the version with the lowest error. Keeping scaffolds together makes that check closer to the final test. It could lead to a different stopping point. The effect on test RMSE is unknown.</p>
+<details><summary>How the five folds add up</summary>
+<p>Each molecule is in the final test once. Across all five folds the random split has 3,000 of 3,995 stopping examples sharing a scaffold with a fitting example. Grouping gives 0 of 3,861. These totals count appearances. Each molecule is available for training in four folds.</p>
+<p>The grouped split reserves a fifth of the scaffold groups. A group can contain many molecules, which explains the different sample counts. Across all five folds, the number of examples used to update weights increases by 134.</p>
+<p>These are local <a href="../tests/test_papers_qm9_training_split.py">checks of the actual splits</a>, with no network training. The prediction network also uses the validation error to adjust its learning rate. Its existing target scaling uses the full outer training set in both options. The comparison leaves the separate network that ranks views unchanged.</p>
+</details>
+</footer>
+</main>
+<script id="folds" type="application/json">[[999,3194,799,608,2923,1070],[999,3194,799,593,3346,647],[998,3195,799,608,3373,621],[998,3195,799,591,3206,788],[998,3195,799,600,3259,735]]</script>
+<script>
+const folds=JSON.parse(document.getElementById('folds').textContent);
+const fmt=n=>n.toLocaleString('en-GB');
+function bar(id,train,stop,test){
+  const host=document.getElementById(id);
+  host.replaceChildren();
+  [train,stop,test].forEach((count,i)=>{
+    const b=document.createElement('span');
+    b.className=['learn','stop','test'][i];
+    b.style.width=(count/4992*100)+'%';
+    const label=['Update weights','Decide when to stop','Final test'][i];
+    b.textContent=fmt(count);
+    b.setAttribute('aria-label',label+' '+fmt(count));
+    host.appendChild(b);
+  });
+}
+const buttons=[...document.querySelectorAll('button')];
+function show(i){
+  buttons.forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));
+  const [test,a,b,overlap,c,d]=folds[i];
+  bar('random',a,b,test);
+  bar('grouped',c,d,test);
+  document.getElementById('held').textContent=fmt(test)+' molecules stay aside for the final test.';
+  document.getElementById('randomText').innerHTML='<strong>'+fmt(overlap)+' of '+fmt(b)+'</strong> molecules used to decide when to stop share a scaffold with a molecule used to update the weights.';
+  document.getElementById('groupedText').innerHTML='<strong>0 of '+fmt(d)+'</strong> molecules used to decide when to stop share a scaffold with a molecule used to update the weights.';
+  document.getElementById('change').textContent='On fold '+i+', grouping gives the network '+fmt(Math.abs(c-a))+(c<a?' fewer':' more')+' molecules to update its weights. The total available for training stays at '+fmt(a+b)+'.';
+}
+buttons.forEach((button,i)=>button.addEventListener('click',()=>show(i)));
+show(0);
+</script>
+</body>
+</html>

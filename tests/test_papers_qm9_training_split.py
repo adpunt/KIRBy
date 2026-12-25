@@ -56,7 +56,7 @@ def test_qm9_dnn_early_stopping_and_outer_test_are_separate(monkeypatch):
     folds = nested_cv_outer_folds({}, indices, groups, 5, 42, 'regression')
     totals = np.zeros((2, 2), dtype=int)
     held = []
-    for train, test in folds:
+    for fold, (train, test) in enumerate(folds):
         held.extend(test)
         assert not np.intersect1d(groups[train], groups[test]).size
         for i, supplied in enumerate((None, groups[train])):
@@ -65,6 +65,9 @@ def test_qm9_dnn_early_stopping_and_outer_test_are_separate(monkeypatch):
             fit, stop = _split(torch, model, train, supplied)
             shared = np.count_nonzero(np.isin(groups[stop], groups[fit]))
             totals[i] += (shared, len(stop))
+            method = 'Grouped' if supplied is not None else 'Random'
+            print(f'Fold {fold} | {method} | test {len(test)} | update {len(fit)} | '
+                  f'stop {len(stop)} | shared {shared}')
             if supplied is not None:
                 assert shared == 0
     assert np.array_equal(np.sort(held), indices)

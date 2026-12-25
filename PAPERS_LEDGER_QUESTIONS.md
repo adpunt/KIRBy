@@ -25,7 +25,16 @@ Give the prediction task, the calculation affected, the options, the measured di
 
 ## Which samples stop the prediction network from training?
 
-**Open on 25 December.** A neural network can use part of its training set to choose when to stop. Should the network that makes the final predictions keep related samples together at this step?
+**Open on 25 December.** When a neural network makes the final predictions, should it use the same rule for keeping related samples together as it used during search?
+
+**Take the first QM9 fold.** We set aside 999 molecules for the final test. That leaves 3,993 molecules for training. During training the network updates its weights on some molecules and measures its error on the others. That error helps it adjust its learning rate and choose which set of weights to keep.
+
+- In the current final fit, 3,194 molecules update the weights. Of the 799 used to decide when to stop, 608 share their core structure, or scaffold, with a molecule used to update the weights.
+- Keeping scaffolds together gives 2,923 molecules to update the weights and 1,070 to decide when to stop. No scaffold appears on both sides. This asks the network to predict properties for unfamiliar scaffolds, as it must in the final test.
+
+[Compare the five QM9 folds in a browser](PAPERS_LEDGER_REVIEW/qm9_training.html). The random split sets aside about a fifth of the molecules. The grouped split sets aside about a fifth of the scaffolds. Some scaffolds cover many more molecules than others. Grouping gives the network 271 fewer molecules to learn from on the first fold and more on each of the other four. Across the five folds, molecules contribute to weight updates 134 more times in total.
+
+The [prediction network](src/kirby/models/dnn.py) currently uses all the outer training labels to scale the property and set the prediction limits in both cases. Neither choice gives it any final test labels.
 
 The [thesis](thesis.tex) describes two different jobs for a neural network. The first scores views so the hybrid can allocate features. Its early stopping split is random. The second predicts the property. The [search](src/kirby/find_best_hybrid.py) gives that prediction model the training groups. The current Paper 2 [single-view](tests/experiments/complexity/c01_rep_characterization.py) and [hybrid](tests/experiments/complexity/c02_complexity_grid.py) prediction fits omit those groups. [Some Paper 3 fits](PAPERS_LEDGER_REVIEW/paper3.md#which-samples-stop-a-neural-network-from-training) do too.
 
