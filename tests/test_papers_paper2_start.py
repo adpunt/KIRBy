@@ -176,6 +176,11 @@ def test_tonight_keeps_the_december_run_and_isolated_check_separate(december, mo
     for cfg in [settings, smoke]:
         write_views(cfg, task)
     with run.locked():
+        # The December run predates the additional cliff comparisons.
+        for entry in run.state['rows'].values():
+            if entry['kind'] == 'dataset':
+                for key in ('coefficient_overlap', 'substitution_effects', 'prediction_intervals'):
+                    run.stage_of(entry, 'paper3')['units'].pop(key, None)
         row = run.row(task)
         reps = run.stage_of(row, 'reps')
         reps['units']['reps']['status'] = 'ok'

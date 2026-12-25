@@ -60,6 +60,9 @@ def proposal(current, paper='paper3', *, only=None):
     if any(key not in expected and any(s['name'] in STEPS[paper] and s['units']
                                        for s in row['stages']) for key, row in rows.items()):
         raise ValueError(f'Unexpected Paper {paper[-1]} work. Review extend --all --dry-run')
+    from experiments.papers import early_experiments
+    absent = (early_experiments.unplanned_cliffs(current, settings, expected)
+              if only and paper == 'paper3' else {})
     required = ('reps', 'search_pruned', plan.FULL_CHECK_STEP, *STEPS[paper])
     for name, wanted in expected.items():
         row = rows.get(name)
@@ -69,10 +72,12 @@ def proposal(current, paper='paper3', *, only=None):
             if step['name'] not in required:
                 continue
             actual = current.stage_of(row, step['name'])
-            if (not actual or set(actual['units']) != set(step['units'])
+            keys = set(step['units'])
+            if step['name'] == 'paper3' and name in absent:
+                keys -= absent[name]
+            if (not actual or set(actual['units']) != keys
                     or actual.get('after') != step.get('after')):
                 raise ValueError(f"Check {name} {step['name']} with extend --all --dry-run")
-    from experiments.papers import early_experiments
     updated = early_experiments.update(settings, paper, only, expected)
     updated['experiments_search'] = 'pruned'
     return updated

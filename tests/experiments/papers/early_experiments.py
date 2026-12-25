@@ -49,3 +49,31 @@ def update(settings, paper, only, expected):
     proposed.setdefault(FIELD, {})[paper] = list(dict.fromkeys([*previous, *only]))
     chosen(proposed, paper)
     return proposed
+
+
+def unplanned_cliffs(current, settings, expected):
+    """Recognise only the complete earlier plan while Paper 3 is closed.
+
+    A partial extension, a missing earlier experiment or a selection of cliff
+    experiments must go through the usual checks. No work is added here.
+    """
+    if (settings.get('open', {}).get('paper3') is not False
+            or settings.get('worker_smoke') or settings.get('paper3_smoke')
+            or settings.get('paper3', {}).get('cliff_experiments') is not None):
+        return {}
+    previous = {'cliff_sets', 'definition_agreement', 'error_by_cliff_status', 'cliff_aware_cleanup'}
+    later = {'coefficient_overlap', 'substitution_effects', 'prediction_intervals'}
+    missing = {}
+    for name, planned in expected.items():
+        step = current.stage_of(planned, 'paper3')
+        if not step or not later.intersection(step['units']):
+            continue
+        earlier = current.state['rows'].get(name)
+        actual = earlier and current.stage_of(earlier, 'paper3')
+        if (not actual or planned.get('kind') != 'dataset'
+                or not previous.issubset(step['units'])
+                or actual['units'].keys() != step['units'].keys() - later
+                or actual.get('after') != step.get('after')):
+            return {}
+        missing[name] = later.intersection(step['units'])
+    return missing

@@ -544,7 +544,7 @@ def _coverage(tasks, settings, errors):
         errors.append('Missing source names for prediction tasks in this run')
 
 
-def _verify_plan(current, tasks, settings, errors):
+def _verify_plan(current, tasks, settings, errors, *, allow_earlier_cliffs=False):
     from experiments.papers.search_start import predates_reduced_comparisons
     earlier = predates_reduced_comparisons(current, settings)
     if earlier and tasks and not settings.get('paper3_smoke'):
@@ -564,6 +564,13 @@ def _verify_plan(current, tasks, settings, errors):
             expected[name] = P.build_row(name, settings=settings)
         except Exception as exc:
             errors.append(f'{name} plan unavailable. {exc}')
+    absent = {}
+    if allow_earlier_cliffs:
+        from experiments.papers import early_experiments
+        absent = early_experiments.unplanned_cliffs(current, settings, expected)
+        if absent:
+            print(f'Earlier Paper 3 plan | {sum(map(len, absent.values()))} later cliff calculations '
+                  'absent. Preview extend --all --dry-run before opening Paper 3 in full.')
     for name, plan in expected.items():
         row = current.state['rows'].get(name)
         if not row:
@@ -572,6 +579,8 @@ def _verify_plan(current, tasks, settings, errors):
         for step, keys in _expected(plan, settings):
             if earlier and step == P.REDUCED_STEP:
                 continue
+            if step == 'paper3' and name in absent:
+                keys = keys - absent[name]
             actual = current.stage_of(row, step)
             if not actual and keys:
                 errors.append(f'{name} missing step {step}')

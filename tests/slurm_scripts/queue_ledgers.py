@@ -435,7 +435,7 @@ def papers_available(root, *, view_snapshot=False, large=False):
                     raise ValueError('Outdated Papers unit')
                 running += unit['status'] == 'running'
     errors = []
-    audit._verify_plan(current, tasks, settings, errors)
+    audit._verify_plan(current, tasks, settings, errors, allow_earlier_cliffs=True)
     if errors:
         raise ValueError(f'Check the extension preview. {errors[0]}')
     if view_snapshot:

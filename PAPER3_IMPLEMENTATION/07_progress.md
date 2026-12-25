@@ -7,6 +7,15 @@ Status words: not started / in progress / done. Done means the code was run and 
 brief, not only written.
 
 
+## 25 December 2026 · December queue and the activity cliff comparisons
+
+The local addition of 40 calculations to the December plan stopped the queue report and the separate S01 preview.
+`early_experiments.py`, `audit.py`, `paper_start.py` and `queue_ledgers.py` now recognise the exact earlier plan while Paper 3 is closed.
+Four small checks passed. S01 and the independent MoleculeACE comparison can open separately.
+A partly extended plan, a missing earlier calculation or a selected cliff experiment still requires the regular checks.
+Full verification reports missing work. The full opening still requires the plan to match.
+ARC verification is outstanding. No switches changed.
+
 ## 24 December 2026 · Working towards the two papers
 
 In progress. [Tonight’s shared list](../PAPERS_TONIGHT.md) records the outstanding steps for all chats.

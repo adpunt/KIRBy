@@ -1,6 +1,6 @@
 # Papers 2 and 3 · master list
 
-**24 December 2026. The existing searches have started. Neither paper is running in full.** The December run covers 39 vector prediction tasks. Paper 3 shares 30 of them. The new datasets have a separate list below. A completed search supplies inputs for experiments. It does not by itself answer a paper question.
+**25 December 2026. The existing searches have started. Neither paper is running in full.** The December run covers 39 vector prediction tasks. Paper 3 shares 30 of them. The new datasets have a separate list below. A completed search supplies inputs for experiments. It does not by itself answer a paper question.
 
 ## Where to resume
 
@@ -17,6 +17,10 @@
 **Do not repeat the December submissions or the QM9 and hERG rebuild requests.** The last queue count excluded timeout retries. The older estimates below describe earlier reports. Consider [pausing AC-SINS](tests/slurm_scripts/runbook/PAPERS.md#pause-searches-for-one-prediction-task) before another attempt. Other Ginkgo tasks can continue.
 
 **Separate work.** New dataset promotions and sweeps are on hold for the design review, including LSST. Keep existing work. [Current decisions](#choices-still-needed) and [each chat’s work](#work-the-other-chats-can-do-at-the-same-time) are listed below. The 124 first noise results are a later review during monitoring.
+
+**25 December · Keeping the December run usable.** The December plan has 1,040 initial Paper 3 calculations. Local work on activity cliffs adds 14 comparisons of coefficients, 13 substitution comparisons and 13 prediction interval comparisons. The expanded plan has 1,080 calculations before the later noise folds. Check the deployed revision before counting any addition on ARC.
+
+The queue report and the independent S01 and MoleculeACE comparisons now accept the complete earlier plan while Paper 3 remains closed. Four local checks passed. A partial update still fails. The full audit still reports missing calculations. Preview `extend --all --dry-run` before opening all of Paper 3. No live settings changed.
 
 ## What still needs doing
 
@@ -197,7 +201,9 @@ The December run is `/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7`. Th
 
 **24 December, 23:50 UK time.** The comparison with full can now detect different results on individual inner folds even when the means agree. Fourteen local checks passed. They include an example where the same configuration lost in both searches but its feature counts differed. This was a test, with no change to ARC scores.
 
-**25 December · C11 costs.** The comparison of hybrids and ensembles used the last fold’s hybrid width and counted ensemble members across all folds. It also compared a search count across models and folds with one retraining. The revised comparison uses each fold’s selected features and ensemble members. It includes the actual views used by the three best predictions when that rule wins. Eight small local checks passed. In one example the two folds used 12 and 16 bytes per sample for the hybrid and 20 for the ensemble. These are test values. Production costs are unmeasured. Only the final inner scores enter the count of search fits. It excludes earlier pruning evaluations and interrupted attempts.
+**25 December · C11 costs.** The comparison of hybrids and ensembles used the last fold’s hybrid width and counted ensemble members across all folds. It also compared a search count across models and folds with one retraining. The revised comparison uses each fold’s selected features and ensemble members. It includes the actual views used by the three best predictions when that rule wins. Eight small local checks passed. In one example the two folds used 12 and 16 bytes per sample for the hybrid and 20 for the ensemble. These are test values. Production costs are unmeasured. Only the final inner scores enter the count of search fits. The count excludes earlier pruning evaluations and interrupted attempts.
+
+For analysis read `costs_per_fold[model][i]` in C11. Compare `hybrid` and `ensemble` on that fold. Hybrid `fit_s` includes `build_s`. Report the number of fits and measured seconds separately. `retrains_for_final_score_fits` covers only the final search scores. A model saving no fits per retraining has no finite repayment.
 
 #### Which searches do the experiments need?
 
