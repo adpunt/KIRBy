@@ -7,6 +7,10 @@ Status words: not started / in progress / done. Done means the code was run and 
 brief, not only written.
 
 
+## 25 December 2026 · Repeat the December upgrade with the first experiments
+
+A2 and A3 in progress. The local rehearsal at `4792ace7` used the reported counts at 14:48 and artificial inputs. The first attempt wrongly marked the five pending QM9 pretraining comparisons complete. The count check stopped that rehearsal. The corrected example included 41 of 55 pretraining comparisons, 37 of 195 original searches and 31 of 39 builds. Opening only C01, C04 and S01 gave 179 ready including 73 independent calculations. Adding both methods gave 409 ready including 20 on Ginkgo folds with a failed original. The report and repeated settings checks confirmed all 3,876 earlier records unchanged. Seven timeout locations were artificial. No production change was made.
+
 ## 25 December 2026 · Paper 2 training and held-out scores from one fit
 
 Cross-paper checks in progress. The [overfitting question](../PAPER_2_OUTLINE.md) needs fitted training scores. C33 saved inner validation, held-out and random-feature scores. The Papers version of `c33_budget_overfitting.py` now requests training predictions for the selected budget from `find_best_hybrid.py`. Prediction uses the model already fitted to give the held-out score. The samples are the entire outer training fold. No additional fit or search is needed. `budget_results.py` checks all four scores against the selected budget and rejects an earlier result without training scores. Other experiments and the main searches retain their original behaviour.

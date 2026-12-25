@@ -10,7 +10,7 @@ These three experiments passed their separate hERG Ki checks. The rest of each p
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy && (
   set -o pipefail
-  REV=c25237fe099ed114383d7082e469535fdcb91a5d
+  REV=4792ace77c442b964fae3fe369019c4d58a51569
   P=/data/stat-ecr/scat9264/papers
   R="$P/run_2026_12_18_72fe9ec7"
   L=tests/experiments/papers/ledger.py
@@ -37,12 +37,14 @@ cd /data/stat-ecr/scat9264/KIRBy && (
           print task, step, $0
         next
       }
-      /^(Code |Check \||Active jobs|Main searches recorded|Verified |Now |First experiments after|Rebuild \||Production |With both searches|PRODUCTION_PREVIEW=|hERG Ki \||  Final comparison|The four hERG|Work changed|Private checks recorded|MoleculeACE \||MOLECULEACE_CHECK=|Check the (private|saved)|  Uncovered|Estimate after updating|Cannot )/
+      /^Check [^ ]+ [^ ]+ \| .* \| TIMEOUT \| / {timeouts++; next}
+      /^(Code |Check \||Check active|Active jobs|Main searches recorded|Verified |Invalid |Incompatible |Now |First experiments after|Rebuild \||Production |With both searches|PRODUCTION_PREVIEW=|hERG Ki \||  Final comparison|The four hERG|Work changed|Private check|MoleculeACE \||MOLECULEACE_CHECK=|Check the (private|saved)|  Uncovered|Estimate after updating|Cannot |Progress \||  [^ ]+ \| (capped|uncapped) fold|Paused \|)/
+      END {if (timeouts) print "Earlier jobs at their time limit |", timeouts}
     '
 )
 ```
 
-**Send the short output here.** The short report includes new failures such as CDR H3. The full report keeps every error, including Ginkgo and AbCoV KD. `Now` is the current queue. `With both searches` estimates what the queue would need after adding augmentation. The preview ID changes when the experiments open.
+**Send the short output here.** The short report includes new failures such as CDR H3 and identifies any proposed searches on folds that failed. The full report keeps every error, including Ginkgo and AbCoV KD. `Now` is the current queue. `With both searches` estimates what the queue would need after adding augmentation. The preview ID changes when the experiments open.
 
 ## Check only the failed antibody fits
 
