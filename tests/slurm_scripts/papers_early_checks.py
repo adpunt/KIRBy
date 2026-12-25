@@ -221,13 +221,18 @@ def run_one(root, job, limit, *, retry=False):
         print(f'WAIT | {label} | not enough time left on this allocation')
         return False
     print(f'Checking {label} | {int(left)} seconds left on ARC', flush=True)
-    word, info = see_every_kind.check_paper_unit(root, job, limit, **options)
+    activity = {}
+    word, info = see_every_kind.check_paper_unit(root, job, limit, activity=activity, **options)
     seconds = time.monotonic() - start
     record = dict(kind=label, word=word, detail=info, seconds=seconds,
-                  time=time.ctime(), job=os.environ['SLURM_JOB_ID'])
+                  time=time.ctime(), job=os.environ['SLURM_JOB_ID'], **activity)
     with (root / 'early_checks.jsonl').open('a') as stream:
         stream.write(json.dumps(record) + '\n')
-    print(f'{word} | {label} | {seconds:.1f} seconds | {info}', flush=True)
+    heading = see_every_kind.check_label(word, activity)
+    timing = f'{seconds:.1f} seconds'
+    if heading != word:
+        timing += ' to check the saved record. No worker started'
+    print(f'{heading} | {label} | {timing} | {info}', flush=True)
     if word == 'TIMEOUT':
         _recorded(root, (job,))
     return word == 'FINISHED'

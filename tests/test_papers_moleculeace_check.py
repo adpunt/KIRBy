@@ -241,7 +241,7 @@ def test_keep_unverified_private_tables_out_of_the_queue(source, problem, monkey
         worker.command_for(check.NAME, row, 'paper3', check.UNIT, root)
 
 
-def test_find_separate_check_after_disconnect_and_reject_changed_inputs(source, capsys):
+def test_find_separate_check_after_disconnect_and_reject_changed_inputs(source, capsys, monkeypatch):
     import json
     from experiments.orchestrate import runner
     from experiments.papers import smoke_retry
@@ -265,6 +265,15 @@ def test_find_separate_check_after_disconnect_and_reject_changed_inputs(source, 
     early.progress(root, cfg)
     text = capsys.readouterr().out
     assert folder.name in text and '--only moleculeace --retry-timeout' in text
+    monkeypatch.setenv('SLURM_JOB_ID', '8')
+    monkeypatch.setattr(early, 'remaining_wall_s', lambda: 3434)
+    monkeypatch.setattr(see_every_kind, 'worker_call', lambda *a, **kw: pytest.fail('Unexpected retry'))
+    assert not early.run_one(folder, early.BENCHMARK, 600)
+    text = capsys.readouterr().out
+    assert 'PREVIOUS TIMEOUT |' in text and 'No worker started' in text and reason in text
+    assert '--only moleculeace --retry-timeout --use-remaining' in text
+    saved = json.loads((folder / 'early_checks.jsonl').read_text())
+    assert saved['word'] == saved['previous'] == 'TIMEOUT' and not saved['worker_called']
     assert current.path.read_bytes() == record
     token = smoke_retry.attempt_id(folder, current.settings(), *early.BENCHMARK, work)
     assert len(token) == 64

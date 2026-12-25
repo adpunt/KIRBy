@@ -32,7 +32,8 @@ def test_wait_for_time_and_keep_the_independent_check(tmp_path, monkeypatch):
     monkeypatch.setenv('SLURM_JOB_ID', '123')
     calls = []
 
-    def verify(root, job, limit):
+    def verify(root, job, limit, *, activity):
+        activity.update(previous='READY', worker_called=True)
         calls.append(job)
         return ('FAILED', 'bad views') if job[1] == 'reps' else ('FINISHED', 'ok')
 
@@ -486,7 +487,7 @@ def test_augmentation_gets_remaining_time_after_independent_checks(
     assert calls == []
 
 
-@pytest.mark.parametrize('change', [None, 'views', 'log', 'exhausted'])
+@pytest.mark.parametrize('change', [None, 'views', 'log', 'exhausted', 'no_attempt'])
 def test_one_paper_check_can_retry_a_confirmed_timeout(tmp_path, monkeypatch, capsys, change):
     """Use the normal claim and attempt checks with a synthetic fit. No Slurm calls."""
     import json
@@ -554,6 +555,8 @@ def test_one_paper_check_can_retry_a_confirmed_timeout(tmp_path, monkeypatch, ca
 
     def dispatch(path, program, request, seconds, log, *, expected_retry):
         assert request == job and seconds == 2699
+        if change == 'no_attempt':
+            return 1
         if change == 'views':
             (folder / '_identity.json').touch()
         return worker.main(['--run', str(path), '--dataset', request[0], '--stage', request[1],
@@ -564,6 +567,9 @@ def test_one_paper_check_can_retry_a_confirmed_timeout(tmp_path, monkeypatch, ca
     monkeypatch.setattr(early.see_every_kind, 'worker_call', dispatch)
     flags = ['--run', str(root), '--only', 'c01']
     assert early.main(flags) == 1 and not calls
+    output = capsys.readouterr().out
+    assert 'VERIFIED SAVED RESULT | herg_ki reps reps' in output
+    assert ('PREVIOUS TIMEOUT | herg_ki paper2 c01' in output) == (change != 'log')
     with pytest.raises(SystemExit):
         early.main(flags + ['s01', '--retry-timeout'])
     if change in ('log', 'exhausted'):
@@ -572,6 +578,12 @@ def test_one_paper_check_can_retry_a_confirmed_timeout(tmp_path, monkeypatch, ca
     else:
         assert early.main(flags + ['--retry-timeout', '--use-remaining']) == 1
     assert calls == ([] if change else [job])
+    if change == 'no_attempt':
+        assert 'No new retry attempt recorded' in capsys.readouterr().out
+    if change in (None, 'no_attempt'):
+        record = json.loads((isolated / 'early_checks.jsonl').read_text().splitlines()[-1])
+        assert record['previous'] == 'TIMEOUT' and record['worker_called']
+        assert record['word'] == 'FAILED'
     current.load()
     row = current.row(early.TASK)
     tried = current.stage_of(row, 'paper2')['units']['c01']

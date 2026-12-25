@@ -7,6 +7,14 @@ Status words: not started / in progress / done. Done means the code was run and 
 brief, not only written.
 
 
+## 25 December 2026 · Previous timeouts in isolated checks
+
+A3 in progress. On ARC the earlier MoleculeACE result appeared to time out after 0.7 seconds. A synthetic run reproduced the report in 0.004 seconds without calling a worker. The comparison had reached its 600 second limit on the earlier attempt.
+
+`see_every_kind.py` and `papers_early_checks.py` now identify previous timeouts and verified saved results. Both record the previous status and whether the check called a worker. A requested retry without a new attempt reports the worker error. The local repeat left all attempt records unchanged.
+
+Two older examples also failed on the earlier code. The comparison was missing its list of datasets and the LogD S01 example lacked the distances and fold scores. After correcting the examples, all 93 checks passed. Missing representations still fail verification. A comparison still waits for its required search folds. The separate MoleculeACE results on ARC remain unverified.
+
 ## 25 December 2026 · Antibody importance files and the hERG Ki checks
 
 A2 and A3 in progress. On ARC at `7359cb53`, `check_ginkgo_6lv931ci` could not read any of the 15 failed outer folds. The allocation scores use both parts of the internal split. The importance scores use only the training samples. The diagnostic had used the larger sample list for both. The search itself already used the training part.

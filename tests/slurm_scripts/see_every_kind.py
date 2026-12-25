@@ -260,16 +260,20 @@ def worker_call(run, worker, job, seconds, log, *, expected_retry=None):
         return subprocess.run(cmd, cwd=REPO, env=env, stdout=stream, stderr=subprocess.STDOUT).returncode
 
 
-def check_paper_unit(run, job, seconds, *, retry_timeout=False, expected_retry=None):
+def check_paper_unit(run, job, seconds, *, retry_timeout=False, expected_retry=None, activity=None):
     from experiments.orchestrate.runner import log_path
 
     worker = TESTS / 'experiments/papers/worker.py'
     name, step, key = job
     output = log_path(run, name, step, key)
     log = output.parent / 'see_every_kind' / output.name
+    if activity is None:
+        activity = {}
+    activity['worker_called'] = False
     try:
         current = papers_ledger(run)
         word, detail = paper_status(current, *job)
+        activity['previous'] = word
         options = {}
         if retry_timeout:
             if __package__:
@@ -292,16 +296,32 @@ def check_paper_unit(run, job, seconds, *, retry_timeout=False, expected_retry=N
             options['expected_retry'] = expected_retry
             word = 'READY'
         if word == 'READY':
+            previous = current.stage_of(current.row(name), step)['units'][key]['attempts']
+            activity['worker_called'] = True
             rc = worker_call(run, worker, job, seconds, log, **options)
             current = papers_ledger(run)
             word, detail = paper_status(current, *job)
-            if rc and word not in ('FAILED', 'TIMEOUT'):
+            attempts = current.stage_of(current.row(name), step)['units'][key]['attempts']
+            if 'expected_retry' in options and attempts <= previous:
+                word = 'FAILED'
+                detail = f'No new retry attempt recorded. Worker exit {rc}. {last_lines(log, 2)}'
+            elif rc and word not in ('FAILED', 'TIMEOUT'):
                 word, detail = 'FAILED', f'Worker exit {rc}. {last_lines(log, 2)}'
             elif word == 'READY':
                 word, detail = 'WAITING', last_lines(log, 2) or 'Worker did not start the unit'
     except Exception as exc:
         word, detail = 'FAILED', f'{type(exc).__name__} {exc}'
     return word, f'{detail}  log {output}  worker log {log}'
+
+
+def check_label(word, activity):
+    """Tell a new attempt from a previous outcome read in this session."""
+    if not activity.get('worker_called') and activity.get('previous') == word:
+        if word == 'TIMEOUT':
+            return 'PREVIOUS TIMEOUT'
+        if word == 'FINISHED':
+            return 'VERIFIED SAVED RESULT'
+    return word
 
 
 def cmd_papers(args):
@@ -319,11 +339,12 @@ def cmd_papers(args):
             kind = ' '.join(job)
             print(f'Start {kind}', flush=True)
             start = time.monotonic()
+            activity = {}
             word, detail = check_paper_unit(run, job, args.seconds, retry_timeout=args.retry_timeout,
-                                            expected_retry=args.expected_retry)
+                                            expected_retry=args.expected_retry, activity=activity)
             record = dict(kind=kind, word=word, detail=detail, host=socket.gethostname(),
-                          time=time.ctime(), seconds=time.monotonic() - start)
-            print(f'{word} {kind}  {detail}', flush=True)
+                          time=time.ctime(), seconds=time.monotonic() - start, **activity)
+            print(f'{check_label(word, activity)} {kind}  {detail}', flush=True)
             with lock, report.open('a') as stream:
                 stream.write(json.dumps(record) + '\n')
                 counts[word] += 1

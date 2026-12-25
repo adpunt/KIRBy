@@ -42,7 +42,7 @@ def run(tmp_path, monkeypatch):
               P.OP._stage('paper3', ['s01']),
               P.OP._stage(P.NOISE_REST_STEP, ['n43__flip'])]
     rows = {'logd': dict(dataset='logd', mem='small', kind='dataset', stages=stages),
-            'cross:check': dict(dataset='check', kind='cross', mem='small',
+            'cross:check': dict(dataset='check', datasets=['logd'], kind='cross', mem='small',
                                 stages=[P.OP._stage('paper3', ['check'], [['logd', 'reps']])])}
     put(root / 'ledger.json', dict(kind='papers', root=str(root), rows=rows))
     return root
@@ -98,11 +98,22 @@ def records(run, step):
 
 def test_steps_report_holds_and_dependencies(run):
     for step, words in [('searches', ['WAITING', 'WAITING']), ('paper2', ['HELD']),
-                        ('paper3', ['WAITING', 'WAITING']), ('comparisons', ['WAITING'])]:
+                        ('paper3', ['WAITING', 'HELD']), ('comparisons', ['HELD'])]:
         assert K.main([step, '--run', str(run)]) == 1
         assert [r['word'] for r in records(run, step)] == words
     assert records(run, 'paper2')[0]['kind'] == 'logd paper2 meta_f0'
     assert records(run, 'paper3')[-1]['kind'] == 'cross:check paper3 check'
+    assert 'waiting for required search folds' in records(run, 'comparisons')[-1]['detail']
+
+    # Only S01 can proceed without the searches. A missing build still stops it.
+    state = json.loads((run / 'ledger.json').read_text())
+    step = next(s for s in state['rows']['logd']['stages'] if s['name'] == 'paper3')
+    step['after'] = [['logd', 'reps']]
+    put(run / 'ledger.json', state)
+    assert K.main(['paper3', '--run', str(run), '--dataset', 'logd']) == 1
+    waiting = records(run, 'paper3')[-1]
+    assert waiting['word'] == 'WAITING' and 'Needs logd reps' in waiting['detail']
+    assert not waiting['worker_called']
 
 
 @pytest.mark.parametrize(('status', 'rc', 'word'), [('running', None, 'RUNNING'),
@@ -148,10 +159,16 @@ def test_worker_command_and_recheck_on_restart(run, monkeypatch):
     assert argv[3:] == ['--run', str(run), '--dataset', 'logd', '--stage', 'reps',
                         '--unit', 'reps', '--no-sync', '--max-units', '1',
                         '--unit-timeout', '120.0']
-    assert [r['word'] for r in records(run, 'reps')] == ['FINISHED', 'FINISHED', 'FAILED']
+    checks = records(run, 'reps')
+    assert [r['word'] for r in checks] == ['FINISHED', 'FINISHED', 'FAILED']
+    assert [r['worker_called'] for r in checks] == [True, False, False]
 
 
-def test_actual_result_required_even_after_success(run):
+def test_actual_result_required_even_after_success(run, monkeypatch):
+    from experiments.noise.noise_helpers import DATASET_REPS
+    from experiments.similarity import s01_similarity_baseline as s01, similarity_helpers
+
+    monkeypatch.setitem(DATASET_REPS, 'logd', {'general': ['view']})
     st = L.read_settings(run)
     st.update(worker_smoke=False, paper3_smoke=True)
     put(run / L.SETTINGS_NAME, st)
@@ -159,14 +176,23 @@ def test_actual_result_required_even_after_success(run):
     path = P.result_file(run, 'paper3', 'logd', 's01')
     args = ['paper3', '--run', str(run), '--dataset', 'logd']
     assert K.main(args) == 1
-    put(path, dict(prediction_task='logd', folds=[dict(fold=0, reps={'view': {}})]))
+    put(path, dict(prediction_task='logd', folds=[dict(fold=0, reps={'other': {}})]))
+    assert K.main(args) == 1
+    axes = similarity_helpers.knn_axes('logd', 15)
+    scores = {m: dict(distance=m, sac_n_pairs_undefined_distance=0, sac_rho=0.5)
+              for m in axes['metrics']}
+    reps = {'view': dict(dim=3, by_distance=scores)}
+    folds = [dict(fold=0, reps=reps, n_train=12, n_val=3,
+                  sac_sampling=dict(n_pairs=3, n_pairs_available=3))]
+    put(path, dict(prediction_task='logd', metric_name='spearman', lower_is_better=False,
+                   knn_axes=axes, folds=folds, by_rep=s01._summarise(folds, reps, axes, paper3=True)))
     assert K.main(args) == 0
     put(path, dict(prediction_task='logd', folds=[]))
     assert K.main(args) == 1
     put(path, dict(prediction_task='logd', result_status='skipped'))
     assert K.main(args) == 1
     assert [r['word'] for r in records(run, 'paper3')] == [
-        'FAILED', 'FINISHED', 'FAILED', 'SKIPPED']
+        'FAILED', 'FAILED', 'FINISHED', 'FAILED', 'SKIPPED']
 
 
 def test_search_checks_database_and_last_attempt(run):
