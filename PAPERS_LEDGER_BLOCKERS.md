@@ -3,6 +3,10 @@
 **[Current counts and next actions](PAPERS_TONIGHT.md#where-to-resume)** · 25 December 2026. [Start the three checked experiments on ARC](PAPERS_ARC_NEXT.md). The December reports below are historical.
 [Copy the ARC handoff](#optional-handoff-for-a-second-chat) · [Preview augmentation](tests/slurm_scripts/runbook/PAPERS.md#augmentation-in-the-main-pruned-search) · [Decision record](PAPERS_LEDGER_QUESTIONS.md) · [Search scores and hours](AUGMENTATION.md#how-much-time-did-the-searches-take) · [Checks and failures](PAPERS_LEDGER_CHECKS.md) · [Run history](PAPERS_LEDGER_STATUS.md)
 
+**One shared master list is enough.** The main ledger chat maintains the [list and search options](PAPERS_TONIGHT.md#where-can-two-questions-share-a-search). The existing ARC chat checks job progress and saved scores. The handoff below is for replacing a chat. There is no need to start a third one.
+
+**25 December, 19:11 UK time.** The [H3 check](PAPERS_TONIGHT.md#arc-progress) brings the independent total to 43 verified original folds. The last ledger reading showed 39 complete. [Preview the correction](PAPERS_ARC_NEXT.md#recover-the-four-h3-results) before spending more time on those four folds. The Ginkgo AC-SINS, Ginkgo HIC and AbCoV KD failures have a different cause to investigate. Keep job estimates separate from the count of complete searches.
+
 ## The main search comes first
 
 Adelaide chose to let **augmentation compete during the main pruned search for Papers 2 and 3**.
@@ -34,6 +38,8 @@ Verify that the unpruned comparisons and both papers read the winning condition 
 Keep separate pretraining searches independent. No changes to November or shared caches.
 
 ## Last report from ARC
+
+[Current ARC readings](PAPERS_TONIGHT.md#arc-progress) supersede the earlier figures below.
 
 Read [where to resume](PAPERS_TONIGHT.md#where-to-resume) for the current actions and [ARC progress](PAPERS_TONIGHT.md#arc-progress) for the scores and job numbers. On 25 December ARC verified all 17 completed original pruned folds. All five folds on each of AC-SINS, Ginkgo HIC and anti-coronavirus binding failed twice. These 15 folds cannot retry automatically. On 25 December at 02:04 UK time, 150 waiting ARC jobs covered all 123 ready calculations, including 11 retries after timeouts. No additional jobs were needed. Recheck coverage when more work opens.
 The December plan does not yet include `reduced_check`. The preview would add 400 closed comparisons. It was never applied.

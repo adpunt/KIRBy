@@ -7,6 +7,15 @@ Status words: not started / in progress / done. Done means the code was run and 
 brief, not only written.
 
 
+## 25 December 2026 · Check saved inputs and recover original scores
+
+- **H3 search summaries.** The old reader inspected only the last 65,536 bytes. Job 14323504 had valid summaries outside that window on folds 0, 1, 3 and 4. All five passed the ARC input, score and winner checks. [Recovery](../tests/experiments/papers/recover_search_summary.py) previews only this error after exit zero and verifies the saved scores again before writing. A reviewed correction retains the attempts, timings and previous error. The local example with all five measured log distances recovered four and left fold 2 unchanged. Fourteen focused checks passed against the submitted code. No ARC ledger change confirmed.
+- **Paper 3 similarity.** S02, S05, S08 and S10 check the values and order of the views, labels, groups, splits and augmentation inputs on restart. S08 also checks the stored means and scores by budget against the saved fits. S09 refuses to summarise mismatched search choices and unreadable inputs.
+- **Paper 2.** C01 checks training features and view statistics when reading completed results. C04 checks the reported means against held-out scores on every fold and rejects missing methods. A missing mutual information estimate or maximum likelihood estimate can still be recorded as unavailable.
+- **Local checks.** The combined saved result and restart tests passed 120 cases in 16.08 seconds. The warning for a constant input came from the example testing undefined Spearman correlation. The checks used artificial data. They supplied no scores for either paper.
+- **Plan coverage.** The final 24 local plan, launch and restart checks passed in 13.85 seconds. Moving C04 from QM9 to another task kept the count unchanged. The report detected both the missing QM9 result and the unexpected calculation. It also caught individual missing folds, distinguished the later noise calculations and reported a wholly absent experiment once.
+- **Scheduling.** All 58 local tests of shared builds and scheduling passed. General CPU work uses ARC. A GPU allocation on HTC is an explicit choice for a suitable first view build. A shared build has only one writer. Keep earlier attempts and claims. No server commands or job changes.
+
 ## 25 December 2026 · Repeat the opening after a disconnect
 
 A2 and A3 in progress. The [first ARC command](../PAPERS_ARC_NEXT.md) opens C01, C04 and S01 with `tests/slurm_scripts/papers_first_experiments.sh`. It preserves the complete report in a new file each time. Without `--apply` it only runs the report. The five checks in `tests/test_papers_first_experiments.py` used simulated responses and passed, including interruptions during each command.

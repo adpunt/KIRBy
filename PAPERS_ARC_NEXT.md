@@ -1,6 +1,8 @@
 # Start the checked experiments on ARC
 
-**On the ARC login node, paste just this first block.** Leave any separate check running. The block updates the code that waiting jobs will use. It opens three experiments for the prediction tasks that have their inputs.
+For the [H3 preview](#recover-the-four-h3-results) alone, skip ahead. That preview leaves all experiments as they are.
+
+**To open just C01, C04 and S01, use this first block on the ARC login node.** Leave any separate check running. The block updates the code that waiting jobs will use. It opens three experiments for the prediction tasks that have their inputs.
 
 - Paper 2 compares single views in C01 and checks the effect of feature importance on distances in C04.
 - Paper 3 measures how the distance between molecules relates to the difference in their labels in S01.
@@ -9,7 +11,7 @@ These three experiments passed their separate hERG Ki checks. The rest of each p
 
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy && (
-  V=4ef2554fccea6c8d1e98032d51e16bb18be84823
+  V=401779559552cb98e133c413e603d5f70ac79558
   P=/data/stat-ecr/scat9264/papers
   test "$(git branch --show-current)" = similarity-metrics-study && git diff --quiet HEAD -- &&
     git fetch -q origin similarity-metrics-study && git merge --ff-only -q "$V" &&
@@ -22,6 +24,28 @@ cd /data/stat-ecr/scat9264/KIRBy && (
 **Send the short output here.** `Now` shows current coverage. `With both searches` estimates what the queue would need after adding augmentation. The preview ID changes when the experiments open.
 
 If the connection drops, repeat the same block. It keeps completed work and creates a separate log under `logs/first_experiments_*` on each call. The [command](tests/slurm_scripts/papers_first_experiments.sh) prints new errors such as CDR H3 and keeps all the Ginkgo and AbCoV KD details in the log. It stops if there are local edits to tracked files or the code differs from the checked revision.
+
+## Recover the four H3 results
+
+**Preview on the ARC login node.** This block works independently of opening any experiments. It creates a separate copy of the reviewed code if needed. It reads the original scores without fitting a model, updating the production checkout or changing the ledger.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy && git fetch -q origin similarity-metrics-study && (
+  P=/data/stat-ecr/scat9264/papers
+  V=401779559552cb98e133c413e603d5f70ac79558
+  D="$P/preview_$V"
+  if ! test -d "$D"; then git worktree add --detach "$D" "$V" || exit 1; fi
+  cd "$D" && test "$(git rev-parse HEAD)" = "$V" && git diff --quiet HEAD -- || exit 1
+  export KIRBY_SKIP_INSTALLS=1
+  source ./setup.sh &&
+  PYTHONPATH="$PWD/src:$PWD/tests" python3 -Bu tests/experiments/papers/recover_search_summary.py \
+    --run "$P/run_2026_12_18_72fe9ec7" --dataset cdr_flexibility_h3
+)
+```
+
+Compare the displayed folds and inner AUROC scores with the [verified results](PAPERS_TONIGHT.md#arc-progress). The four affected folds were 0, 1, 3 and 4. Fold 2 already passed. If a job has taken the task or an attempt has changed, check the latest report before doing anything else. The preview ID belongs only to the exact files and attempts checked.
+
+After reviewing the matching results, repeating the last Python command with the printed `--apply` argument verifies the evidence again. It corrects only those failed records, keeps the previous errors, times and attempts, and submits no jobs. Confirm the corrected folds using the next verified ledger report. An earlier preview cannot authorise changes on a later attempt.
 
 ## Check only the failed antibody fits
 
