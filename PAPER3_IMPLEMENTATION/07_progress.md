@@ -7,6 +7,14 @@ Status words: not started / in progress / done. Done means the code was run and 
 brief, not only written.
 
 
+## 25 December 2026 · Opening the three checked experiments
+
+A2, A3 and E2 in progress. On a separate local copy of the earlier 39-task plan, both `--only` commands opened C01, C04 and S01. The preview had 31, 20 and 22 ready respectively, matching the earlier ARC preview. A second call made no changes. Both whole papers stayed closed. The earlier augmentation preview ID stopped working as expected. Adding both methods using a fresh ID kept all 3,876 earlier records unchanged and gave 4,186 records. Repeating the two commands after the addition kept every record. These are synthetic checks with simulated jobs.
+
+The four real hERG Ki examples kept no augmentation features. For a separate local check with an artificial signal in one donor view, the SVM requested ten features on 64 training samples. Capped kept ten including nine added. Uncapped kept fifteen including five added. Inner RMSE was 0.513520 and 0.534180 respectively. Changing all sixteen held-out labels left both inner scores, the validation scores used to admit features and the counts unchanged. Reading back both checks returned the same records. This checks the two possible feature counts. It says nothing about the relative performance on real data.
+
+The [ARC command](../PAPERS_ARC_NEXT.md) uses the checked production paths on `c96e3e59`. The search, C01, C04 and S01 implementations match `7359cb53` on that revision. The production opening and new queue count on ARC still require confirmation.
+
 ## 25 December 2026 · Finding the same checks after opening searches
 
 A3 in progress. A small December example lost both the hERG Ki check and the MoleculeACE timeout after adding capped and uncapped. The production search settings changed each directory name. Both separate checks run with the searches closed.

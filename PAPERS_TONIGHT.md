@@ -8,7 +8,9 @@
 
 **hERG Ki passed.** The separate ARC run verified the views, two Paper 2 experiments and one Paper 3 experiment. The three experiments can open independently on the updated code. The live settings have not changed. [Scores and times for all four augmentation examples](#herg-ki-checks-on-25-december).
 
-**[Next ARC check](PAPERS_ARC_NEXT.md)** · Check only the 15 failed antibody folds with the corrected reader. The earlier attempt checked no fits. The separate MoleculeACE comparison still needs the result of its own retry. No earlier hERG Ki calculation needs repeating.
+**[Start C01, C04 and S01](PAPERS_ARC_NEXT.md)** on the login node. The same block previews adding capped and uncapped after opening the independent experiments. Use the new preview ID. The local rehearsal added 310 searches and preserved all 3,876 earlier records.
+
+**[Separate ARC check](PAPERS_ARC_NEXT.md#check-only-the-failed-antibody-fits)** · Check only the 15 failed antibody folds with the corrected reader. The earlier attempt checked no fits. The separate MoleculeACE comparison still needs the result of its own retry. No earlier hERG Ki calculation needs repeating.
 
 **25 December, 14:40 UK time · Keep the existing rebuild requests.** The ARC progress chat confirmed all three QM9 properties and hERG blocking were pending with two earlier attempts each. The production code at `b0ea8b23` accepted all four order records. No new attempt appeared. [Why four requests can mean two builds](#qm9-and-herg-blocking).
 
@@ -21,7 +23,7 @@
 | What happens next | Who can do it | What confirms it worked |
 |---|---|---|
 | [Read the ARC report](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight) on the login node | ARC progress chat with Adelaide | Verified scores, retries, running job versions and how many ready calculations still need jobs |
-| [Check the three antibody searches](PAPERS_ARC_NEXT.md) on an allocated CPU | Main ledger chat with Adelaide | The log records the previous and current fit on the same samples when the selected views change. |
+| [Check the three antibody searches](PAPERS_ARC_NEXT.md#check-only-the-failed-antibody-fits) on an allocated CPU | Main ledger chat with Adelaide | The log records the previous and current fit on the same samples when the selected views change. |
 | [Open the checked experiments](tests/slurm_scripts/runbook/PAPERS.md#open-just-the-checked-experiments) independently | Main ledger chat with Adelaide | Paper 2 can start C01 and C04. Paper 3 can start S01 and the separate MoleculeACE comparison as their own checks pass. |
 | [Add capped and uncapped](tests/slurm_scripts/runbook/PAPERS.md#use-the-checked-revision-for-the-waiting-jobs) after the separate search check | Main ledger chat with Adelaide | 505 pruned searches across the same 195 folds, with the 195 originals preserved. Check the first verified winner before opening dependent experiments. |
 | [Count the jobs needed](tests/slurm_scripts/runbook/PAPERS.md#top-up-general-arc-jobs) after each change | ARC progress chat with Adelaide | Every ready calculation has a suitable job or a recorded reason it must wait. |
@@ -87,7 +89,7 @@ An experiment can be present and still require a setting or an earlier result. F
 | 195 | Five outer folds for each of those 39 tasks. Each fold has different test samples. |
 | 505 | Planned main searches after adding augmentation. Each of the 31 tasks with donors gets three searches per fold. The other eight get one per fold. The number of folds is still 195. |
 | 400 | One comparison per downstream model per fold. There are 80 task and model combinations. Factor Xa and Mpro each have three models. The other 37 tasks have two. Full and reduced each have 400 comparisons. |
-| 150 | General ARC jobs waiting at the last report. A job takes available work when it starts and can take another calculation when it finishes. |
+| 148 | General ARC jobs waiting at 14:48 UK time on 25 December. A job takes available work when it starts and can take another calculation when it finishes. |
 
 Three experiments can start from the current views alone, C01, C04 and S01. They run on many prediction tasks. The independent MoleculeACE check has separate inputs. Never divide a count of experiments, jobs, or local checks by the 195 folds.
 
@@ -298,6 +300,8 @@ ARC ran revision `7359cb53` in a separate checkout. Each line compares one model
 No example kept augmentation features. Equal scores here cannot answer whether capping helps when a donor contributes features. The times include checking scores and rebuilding features. The complete check took 1,058.3 seconds. The order was capped then uncapped for each model. A full search time and held-out RMSE remain unmeasured.
 
 The four saved scores, four rebuilt feature sets and final comparison with the original search passed in `check_pruned_herg_ki_14327266/logs/check_augmentation_s_29utr1`. The isolated run `check_early_herg_ki_9c1f8ced1d448aab` verified C01 for single views, C04 for distances using feature importance and S01 for distance against absolute label difference. The verification times were 0.0, 0.1 and 1.7 seconds respectively. The views took 2.1 seconds to check. No paper result was added.
+
+A local SVM check used artificial labels determined by a donor feature. At a budget of ten, capped used ten features including nine added. Uncapped used fifteen including five added. Inner RMSE was 0.513520 and 0.534180 respectively. Changing every held-out label left both scores and counts unchanged. The example checks how the code uses the budget. It cannot tell us which search is better on hERG Ki.
 
 The isolated run `check_early_moleculeace_146f779549db216b` read a previous 600 second timeout in 0.7 seconds. No new calculation started during the read. Use only the separate retry for this comparison. Never repeat the whole block to recover a timeout.
 

@@ -1,6 +1,44 @@
-# The next ARC check for the December run
+# Start the checked experiments on ARC
 
-**Check only the failed antibody fits.** The hERG Ki checks passed. Leave any MoleculeACE retry running. Use the following block after the prompt returns. The earlier code looked for the importance scores using the wrong training samples.
+**Use this block once on the ARC login node.** Leave any separate check running. The block updates the code that waiting jobs will use. It opens three experiments for the prediction tasks that have their inputs.
+
+- Paper 2 compares single views in C01 and checks the effect of feature importance on distances in C04.
+- Paper 3 measures how the distance between molecules relates to the difference in their labels in S01.
+
+These three experiments passed their separate hERG Ki checks. The rest of each paper stays closed. This block preserves searches, leaves MoleculeACE alone and submits no jobs. The last command previews the capped and uncapped searches.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy && (
+  set -o pipefail
+  REV=c96e3e592ec2581aac5803cce398572d9d8b8db6
+  P=/data/stat-ecr/scat9264/papers
+  R="$P/run_2026_12_18_72fe9ec7"
+  L=tests/experiments/papers/ledger.py
+  test "$(git branch --show-current)" = similarity-metrics-study &&
+    git diff --quiet HEAD -- || { git --no-pager status --short --branch -uno ; exit 1 ; }
+  git fetch -q origin similarity-metrics-study &&
+    git merge-base --is-ancestor HEAD "$REV" &&
+    git merge --ff-only -q "$REV" &&
+    test "$(git rev-parse HEAD)" = "$REV" && git diff --quiet HEAD -- ||
+    { echo "Check the production revision" ; git rev-parse HEAD ; exit 1 ; }
+  export KIRBY_SKIP_INSTALLS=1
+  source ./setup.sh || exit 1
+  export PYTHONPATH="$PWD/src:$PWD/tests"
+  python3 -Bu "$L" --run "$R" paper2-start --only c01 c04 --apply &&
+  python3 -Bu "$L" --run "$R" paper3-start --only s01 --apply || exit 1
+  report=$(mktemp "$R/logs/first_experiments_XXXXXXXX") || exit 1
+  echo "Full report $report"
+  python3 -Bu tests/slurm_scripts/papers_tonight.py --run "$R" --worker-repo "$PWD" \
+    --check "$P/check_pruned_herg_ki_14327266" --fast-uncapped --scores --track |
+    tee "$report" | awk '/^(Code |Check \||Active jobs|Main searches recorded|Verified |Now |First experiments after|Production |With both searches|PRODUCTION_PREVIEW=|hERG Ki \||  Final comparison|The four hERG|Work changed|Private checks recorded|Cannot )/'
+)
+```
+
+**Send the short output here.** The full report stays in the printed file. `Now` is the current queue. `With both searches` estimates what the queue would need after adding augmentation. The preview ID changes when the experiments open.
+
+## Check only the failed antibody fits
+
+If the corrected check has already run, send its output. Otherwise use the block below on an allocated CPU after any MoleculeACE retry finishes. The earlier code looked for the importance scores using the wrong training samples.
 
 **If the prompt says `arc-login`**, run this line on its own and wait for the prompt to change to `arc-c…`. Skip this line if you already have an interactive ARC CPU session with 8 CPUs and 64 GB.
 
@@ -13,7 +51,7 @@ srun --clusters=arc -p interactive --time=00:59:00 --cpus-per-task=8 --mem=64G -
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy && git fetch origin similarity-metrics-study && (
   P=/data/stat-ecr/scat9264/papers
-  REV=11f124f1e71c52e1ccf0a90b31b0796960e6ae9e
+  REV=c96e3e592ec2581aac5803cce398572d9d8b8db6
   D="$P/preview_$REV"
   if ! test -d "$D"; then git worktree add --detach "$D" "$REV" || exit 1; fi
   cd "$D" && test "$(git rev-parse HEAD)" = "$REV" && git diff --quiet HEAD || exit 1
