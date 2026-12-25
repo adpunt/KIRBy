@@ -7,6 +7,12 @@ Status words: not started / in progress / done. Done means the code was run and 
 brief, not only written.
 
 
+## 25 December 2026 · Comparing augmented searches and earlier saved work
+
+A2 in progress. In a local example one missing time hid a measured two-second difference on the other fold. `matched_searches.py` and `search_report.py` now show both mean inner scores, the timing coverage and, where recorded, the actual range of winning feature counts for full capped and full uncapped. Early evaluation counts cannot exceed the number of full configurations for the same model, budget and condition. All 92 checks of comparisons, pruning recovery, full and augmented searches passed. Production results still need the matching full searches.
+
+One artificial SVM fit used 80 training samples, four views and two inner folds. With unequal view scores, passing the old RMSE function to the current search changed the selected features. The current code identifies its own function by identity. With each version's own function the search from `6882e345` and the current search chose the same five features from each of two views and produced identical RMSE on both folds. The current reader recovered the saved early score and timing from one artificial checkpoint without changing the file. This checks compatibility for one example. Actual ARC checkpoints still need verification.
+
 ## 25 December 2026 · Current queue and progress
 
 A2 in progress. `papers_tonight.py --summary` shows the present workload and queue gap, groups failures by task and retry status, and separates confirmed timeouts. `job_progress.py` saves the same progress when tracking and groups warnings by job. `search_report.py` still verifies each completed search with `--scores`, including compatibility between augmentation methods, and reports every verification error. The forecasts remain in the full report.

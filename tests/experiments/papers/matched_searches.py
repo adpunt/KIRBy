@@ -58,7 +58,7 @@ def _measurements(path, task, model, method, budget, best, lower):
                 seconds=math.fsum(times) if len(times) == len(scores) else None)
 
 
-def _pruned_time(path, task, method, model, budget, data):
+def _pruned_time(path, task, method, model, budget, data, full_count):
     """Include the early evaluations at this budget even for settings that were dropped."""
     tier = clean_tier(task)
     condition = tier.partition('__cond-')[2] or None
@@ -74,7 +74,7 @@ def _pruned_time(path, task, method, model, budget, data):
         entry = record['early_scoring'][model][str(budget)]
         evaluated, timed, seconds = entry['evaluated'], entry['timed'], entry['seconds']
         if (type(evaluated) is not int or type(timed) is not int
-                or not len(data['scores']) <= evaluated <= record['configs_before']
+                or not len(data['scores']) <= evaluated <= full_count <= record['configs_before']
                 or not 0 <= timed <= evaluated):
             raise ValueError
         if timed < evaluated:
@@ -94,11 +94,15 @@ def _pruned_time(path, task, method, model, budget, data):
             f'and {final:.2f} s for {final_count} on all inner folds')
 
 
+def _range(values):
+    low, high = min(values), max(values)
+    return str(low) if low == high else f'{low} to {high}'
+
+
 def _line(mode, score, loss, data):
     timing = 'unavailable' if data['seconds'] is None else f"{data['seconds']:.2f}"
     widths = data['widths']
-    width = ('unavailable' if not widths else str(widths[0]) if len(widths) == 1
-             else f'{widths[0]} to {widths[-1]}')
+    width = _range(widths) if widths else 'unavailable'
     source = ('unavailable' if not widths else 'per inner fold' if data['by_fold']
               else 'saved mean rounded down')
     return f"{mode} | {score:.8g} | {loss:+.8g} | {width} | {len(data['scores'])} | {timing} | {source}"
@@ -112,7 +116,7 @@ def report(settings, full, fast, reduced, pairs, *, comparisons=None):
     for method, best in full['by_condition'][str(budget)].items():
         label = 'original' if method == 'none' else method
         reference = _measurements(full['db'], task, model, method, budget, best, lower)
-        by_method[method] = (best, reference['seconds'])
+        by_method[method] = (best, reference)
         outputs.append(f"{task} | fold {fold} | {model} | {label} | budget {budget} | inner {full['metric']}")
         outputs.append('Search | score | loss vs full | features | configurations | scoring seconds | feature count source')
         outputs.append(_line('full', best, 0., reference))
@@ -125,7 +129,9 @@ def report(settings, full, fast, reduced, pairs, *, comparisons=None):
             data = _measurements(path, task, model, method, budget, pair['score'], lower)
             if not data['scores'].keys() <= reference['scores'].keys():
                 raise ValueError(f'{mode} has settings absent from full at {path}')
-            detail = _pruned_time(path, task, method, model, budget, data) if mode == 'pruned' else None
+            detail = None
+            if mode == 'pruned':
+                detail = _pruned_time(path, task, method, model, budget, data, len(reference['scores']))
             outputs.append(_line(mode, pair['score'], pair['loss'], data))
             if detail:
                 outputs.append(detail)
@@ -141,18 +147,20 @@ def report(settings, full, fast, reduced, pairs, *, comparisons=None):
                                f"feature counts for {different} across the inner folds. "
                                f"This pair is excluded from the summary.")
                 continue
-            measured.append((label, mode, pair['score'], best, data['seconds'], reference['seconds']))
+            measured.append((label, mode, pair['score'], best, data, reference))
     if comparisons is not None:
         # Publish only after checking every condition for this model and fold.
         if 'uncapped' in by_method and 'capped' in by_method:
-            capped, seconds = by_method['capped']
-            uncapped, reference_time = by_method['uncapped']
-            measured.append(('full', 'cap', capped, uncapped, seconds, reference_time))
-        for label, mode, score, reference, secs, ref_secs in measured:
+            capped, first = by_method['capped']
+            uncapped, second = by_method['uncapped']
+            measured.append(('full', 'cap', capped, uncapped, first, second))
+        for label, mode, score, reference, first, second in measured:
             comparisons.append(dict(task=task, fold=fold, metric=full['metric'], model=model,
                                     condition=label, mode=mode, score=score, reference=reference,
                                     loss=(1 if lower else -1) * (score - reference),
-                                    seconds=secs, reference_seconds=ref_secs))
+                                    seconds=first['seconds'], reference_seconds=second['seconds'],
+                                    widths=first['widths'] if first['by_fold'] else None,
+                                    reference_widths=second['widths'] if second['by_fold'] else None))
     return outputs
 
 
@@ -173,7 +181,7 @@ def summary(measured, n_folds):
     for key in sorted(groups, key=lambda k: (k[:3], k[4] == 'cap', k[3:])):
         task, model, metric, label, mode = key
         if previous != key[:3]:
-            lines.append(f'{task} | {model} | inner {metric} | reference is full with the same augmentation')
+            lines.append(f'{task} | {model} | inner {metric} | shorter searches compared with full at the same budget and augmentation')
             previous = key[:3]
         values = list(groups[key].values())
         count = len(values)
@@ -186,11 +194,28 @@ def summary(measured, n_folds):
         else:
             title = f'{mode} {label} | {count}/{n_folds} folds'
         totals = 'scoring time unavailable'
-        if all(v['seconds'] is not None and v['reference_seconds'] is not None for v in values):
-            used = math.fsum(v['seconds'] for v in values)
-            ref = math.fsum(v['reference_seconds'] for v in values)
+        timed = [v for v in values if v['seconds'] is not None and v['reference_seconds'] is not None]
+        if timed:
+            used = math.fsum(v['seconds'] for v in timed)
+            ref = math.fsum(v['reference_seconds'] for v in timed)
             change = f'{ref - used:.2f} s saved' if used <= ref else f'{used - ref:.2f} s more'
             totals = f'scoring {used:.2f} s vs {ref:.2f} s | {change}'
+            if len(timed) < count:
+                folds = ', '.join(map(str, sorted(v['fold'] for v in timed)))
+                noun = 'fold' if len(timed) == 1 else 'folds'
+                totals += f' | timed on {len(timed)}/{count} pairs ({noun} {folds})'
+        scores = ''
+        if all('score' in v and 'reference' in v for v in values):
+            first = math.fsum(v['score'] for v in values) / count
+            second = math.fsum(v['reference'] for v in values) / count
+            scores = f' | mean {metric} {first:.6g} vs {second:.6g}'
+        if mode == 'cap':
+            if all(v.get('widths') and v.get('reference_widths') for v in values):
+                first = _range([n for v in values for n in v['widths']])
+                second = _range([n for v in values for n in v['reference_widths']])
+                scores += f' | winning features {first} vs {second} across inner folds'
+            else:
+                scores += ' | exact feature counts unavailable'
         lines.append(f'{title} | worse {worse} | mean loss {mean:+.6g} {metric} '
-                     f'| largest loss {max(0., max(losses)):.6g} {metric} | {totals}')
+                     f'| largest loss {max(0., max(losses)):.6g} {metric} | {totals}{scores}')
     return lines

@@ -355,8 +355,8 @@ def run(root, task=None, *, matched=False, summary=False):
             print('Full checks the budget chosen by pruning for that model and fold. '
                   'It cannot show what full would find at another budget.')
             print('Positive loss favours the reference. Scores are from inner validation.')
-            print('Scoring seconds cover saved configurations only. They omit preparation, '
-                  'pruning decisions and interrupted work.')
+            print('Scoring time uses folds timed on both sides and includes early pruning fits. '
+                  'It excludes setup, pruning decisions and unsaved work.')
             if not summary:
                 print('Feature counts cover the winning inner folds and ties. Older means are labelled.')
         elif task is not None:
