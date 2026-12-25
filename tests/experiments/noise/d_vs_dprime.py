@@ -225,18 +225,46 @@ def _all_scores(y_va, pred, metric_name, task_type):
 
 
 def _fit_score(dataset, model_name, factory, X_tr, y_tr, X_va, y_va, metric_name,
-               metric_fn, sample_weight=None, task_type=None):
+               metric_fn, sample_weight=None, task_type=None, *, groups=None):
     """(score in metric_name, {metric: value} over ALL_METRICS[task_type])."""
     from experiments.noise.noise_cache import cached_fit_predict, predict_mode_for
     pred = cached_fit_predict(dataset, model_name, factory, X_tr, y_tr, X_va,
-                              sample_weight=sample_weight,
+                              sample_weight=sample_weight, groups=groups,
                               predict_mode=predict_mode_for(metric_name))
     return (float(metric_fn(y_va, pred)),
             _all_scores(y_va, pred, metric_name, task_type))
 
 
+def _cleaned_groups(groups, X_tr, cleaned):
+    """Apply the final removal mask for this cleanup or control exactly once."""
+    if groups is None or cleaned is None:
+        return None
+    keep = cleaned.get('keep')
+    if keep is not None:
+        if np.ma.is_masked(keep):
+            raise ValueError('keep contains masked values')
+        keep = np.asarray(keep)
+        if keep.dtype.kind != 'b' or keep.shape != groups.shape:
+            raise ValueError('keep must be a Boolean mask over the full training fold')
+        groups = groups[keep]
+    n = len(groups)
+    if not n or n != len(cleaned['X']) or n != len(cleaned['y']):
+        raise ValueError('Training groups after keep must match the cleaned features and labels')
+    if keep is not None:
+        # Two controls can retain the same count of different molecules.
+        # Compare in blocks to avoid copying a whole training matrix again.
+        indices = np.flatnonzero(keep)
+        original, retained = np.asarray(X_tr), np.asarray(cleaned['X'])
+        block_size = 256
+        for start in range(0, n, block_size):
+            part = slice(start, start + block_size)
+            if not np.array_equal(original[indices[part]], retained[part], equal_nan=True):
+                raise ValueError('Cleaned features disagree with keep in training order')
+    return groups
+
+
 def score_d_dprime(dataset, cleaned, X_tr, y_tr_D, X_va, y_va, *, metric,
-                   task_type, y_tr_clean=None, models=DEFAULT_MODELS):
+                   task_type, y_tr_clean=None, models=DEFAULT_MODELS, groups=None):
     """score_D, score_Dprime and score_clean per downstream model.
 
     Args:
@@ -253,18 +281,26 @@ def score_d_dprime(dataset, cleaned, X_tr, y_tr_D, X_va, y_va, *, metric,
         y_tr_clean: the clean training labels; None gives score_clean nan.
         models: downstream model names; factories come from
             _shared.get_model_factories.
+        groups: one group per molecule in X_tr order. D and the clean fit
+            use all groups. D' preserves that order and may remove molecules
+            using cleaned['keep'], a Boolean mask over X_tr.
 
     Every fit goes through noise_cache.cached_fit_predict, so the D fit and the
-    clean fit are computed once per (fold, features, labels, model) however
-    many methods are scored against them.
+    clean fit are reused for the same features, labels, model and, where
+    applicable, training groups.
 
     Returns {model_name: {'score_D', 'score_Dprime', 'score_clean', 'all_D',
     'all_Dprime', 'all_clean'}}; the all_ entries are ALL_METRICS scores of the
     same predictions, None where that fit did not run.
     """
     from experiments._shared import get_model_factories
-    from experiments.noise.noise_cache import (fit_takes_sample_weight,
+    from experiments.noise.noise_cache import (checked_fit_groups, fit_takes_sample_weight,
                                                WEIGHTS_NOT_RUN)
+    if groups is not None:
+        groups = checked_fit_groups(groups, X_tr, y_tr_D)
+        if y_tr_clean is not None and len(y_tr_clean) != len(groups):
+            raise ValueError('Training groups must match the clean training labels')
+    groups_Dprime = _cleaned_groups(groups, X_tr, cleaned)
     metric_name, metric_fn, _lib = metric
     factories = get_model_factories(list(models), task_type,
                                     n_samples=len(y_tr_D))
@@ -276,7 +312,7 @@ def score_d_dprime(dataset, cleaned, X_tr, y_tr_D, X_va, y_va, *, metric,
                 raise ValueError(f'{dataset}: no factory for {name} at {len(y_tr_D)} training samples')
             continue
         s_D, a_D = _fit_score(dataset, name, f, X_tr, y_tr_D, X_va, y_va,
-                              metric_name, metric_fn, task_type=task_type)
+                              metric_name, metric_fn, task_type=task_type, groups=groups)
         not_run = None
         a_P = None
         if cleaned is None:
@@ -290,10 +326,10 @@ def score_d_dprime(dataset, cleaned, X_tr, y_tr_D, X_va, y_va, *, metric,
             s_P, a_P = _fit_score(dataset, name, f, cleaned['X'], cleaned['y'],
                                   X_va, y_va, metric_name, metric_fn,
                                   sample_weight=cleaned.get('sample_weight'),
-                                  task_type=task_type)
+                                  task_type=task_type, groups=groups_Dprime)
         s_C, a_C = ((float('nan'), None) if y_tr_clean is None else
                     _fit_score(dataset, name, f, X_tr, y_tr_clean, X_va, y_va,
-                               metric_name, metric_fn, task_type=task_type))
+                               metric_name, metric_fn, task_type=task_type, groups=groups))
         out[name] = {'score_D': s_D, 'score_Dprime': s_P, 'score_clean': s_C,
                      'all_D': a_D, 'all_Dprime': a_P, 'all_clean': a_C}
         if not_run:

@@ -2438,7 +2438,7 @@ SHUFFLED_SCORES_TWIN = 'shuffled_scores_twin'
 
 def dprime_rows(sink, *, dataset_name, cleaned, X_tr, y_D, X_va, y_va, metric,
                 task_type, y_clean, models, identity, is_clf=False, twins=None,
-                rerun_shuffled=None, no_random_twin=False):
+                rerun_shuffled=None, no_random_twin=False, groups=None):
     """Score D and D' for every model in `models`, write the rows, and when
     controls_enabled() the random and shuffled twins of D' as two more
     methods ('<method>__random_twin', '<method>__shuffled_twin').
@@ -2463,9 +2463,12 @@ def dprime_rows(sink, *, dataset_name, cleaned, X_tr, y_D, X_va, y_va, metric,
     twins None follows controls_enabled(); False writes no twins whatever the
     environment says, which is n44's first run.
 
+    Pass groups in the full X_tr order. Each cleanup and control supplies
+    its own final keep mask, including any molecules put back.
+
     Every fit goes through noise_cache.cached_fit_predict, so the D fit and
-    the clean fit of one (fold, features, labels, model) are fitted once
-    however many methods and settings are scored against them.
+    the clean fit are reused for the same features, labels, model and,
+    where applicable, training groups.
 
     ⛔ Controls on a classification LABEL move are skipped and counted: a
     dealt or permuted label change need not be a class (controls.py). Both
@@ -2478,6 +2481,12 @@ def dprime_rows(sink, *, dataset_name, cleaned, X_tr, y_D, X_va, y_va, metric,
     if not sink.enabled:
         return None
     models = tuple(dict.fromkeys(models))
+
+    def score(result):
+        return score_d_dprime(dataset_name, result, X_tr, y_D, X_va, y_va,
+                              metric=metric, task_type=task_type, y_tr_clean=y_clean,
+                              models=models, groups=groups)
+
     scores = None
     _timing_id = dict(
         method=identity.get('method'), setting=identity.get('method_setting'),
@@ -2487,9 +2496,7 @@ def dprime_rows(sink, *, dataset_name, cleaned, X_tr, y_D, X_va, y_va, metric,
     if not sink.is_done(identity, models):
         with noise_timing.timed('result', prep_s=noise_timing.since_last_result(),
                                 **_timing_id) as _step:
-            scores = score_d_dprime(dataset_name, cleaned, X_tr, y_D, X_va, y_va,
-                                    metric=metric, task_type=task_type,
-                                    y_tr_clean=y_clean, models=models)
+            scores = score(cleaned)
             if cleaned is None:
                 _step.status = 'refused'
         sink.write(rows_for(scores, metric=metric, **identity))
@@ -2513,9 +2520,7 @@ def dprime_rows(sink, *, dataset_name, cleaned, X_tr, y_D, X_va, y_va, metric,
                 if tw is None:
                     _step.status = 'refused'
                     continue
-                sc = score_d_dprime(dataset_name, tw, X_tr, y_D, X_va, y_va,
-                                    metric=metric, task_type=task_type,
-                                    y_tr_clean=y_clean, models=models)
+                sc = score(tw)
             sink.write(rows_for(sc, metric=metric, **tid))
             continue
         if is_clf and shape == 'label':
@@ -2528,9 +2533,7 @@ def dprime_rows(sink, *, dataset_name, cleaned, X_tr, y_D, X_va, y_va, metric,
         if tw is None:
             continue
         with noise_timing.timed('twin', **dict(_timing_id, method=tid['method'])):
-            sc = score_d_dprime(dataset_name, tw, X_tr, y_D, X_va, y_va,
-                                metric=metric, task_type=task_type,
-                                y_tr_clean=y_clean, models=models)
+            sc = score(tw)
         sink.write(rows_for(sc, metric=metric, **tid))
     return scores
 

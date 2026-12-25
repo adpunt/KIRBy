@@ -26,10 +26,9 @@ answer without appearing in any argument:
   distance_metric   the process-wide distance (--distance-metric /
                     KIRBY_DISTANCE_METRIC), which every detector with
                     metric=None and make_nearest_neighbors read
-No representation names and no version field, per the locked rules: a code
-change means wipe the directory and rerun. The one place a name enters is
-cached_hybrid_for_fold with want_feature_info=True, because the returned
-feature info is keyed by representation name; see its docstring.
+Fits that use training groups also include their order and the version of
+the group handling. Only cached_hybrid_for_fold with want_feature_info=True
+needs representation names because the feature info uses those names.
 
 KIRBY_NOISE_CACHE=0 disables every cache: each wrapper computes and never
 reads or writes. Counted as 'bypass'.
@@ -46,6 +45,7 @@ from __future__ import annotations
 
 import atexit
 import hashlib
+import inspect
 import json
 import os
 import pickle
@@ -444,7 +444,6 @@ class WeightsNotAccepted(TypeError):
 def fit_takes_sample_weight(model_or_factory):
     """True when the model's fit() accepts sample_weight. Takes a built model
     or a zero-argument factory. A fit(**kwargs) counts as accepting it."""
-    import inspect
     m = model_or_factory
     if not hasattr(m, 'fit') and callable(m):
         m = m()
@@ -464,8 +463,31 @@ def require_weights_accepted(model_or_factory, sample_weight):
         raise WeightsNotAccepted(WEIGHTS_NOT_RUN)
 
 
+FIT_GROUPS_VERSION = 1
+
+
+def fit_takes_groups(model):
+    """Only an explicit groups keyword establishes support for training groups."""
+    try:
+        param = inspect.signature(model.fit).parameters.get('groups')
+    except (TypeError, ValueError):
+        return False
+    return param is not None and param.kind in (
+        inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+
+
+def checked_fit_groups(groups, X_tr, y_tr):
+    """Require one group per training molecule in the order passed to fit."""
+    if np.ma.is_masked(groups):
+        raise ValueError('Training groups contain masked values')
+    groups = np.asarray(groups)
+    if groups.shape != (len(y_tr),) or len(groups) != len(X_tr):
+        raise ValueError('Training groups must match the training features and labels')
+    return groups
+
+
 def cached_fit_predict(dataset, model_name, make_model, X_tr, y_tr, X_va,
-                       sample_weight=None, predict_mode='predict'):
+                       sample_weight=None, predict_mode='predict', *, groups=None):
     """Fit make_model() on (X_tr, y_tr[, sample_weight]) and predict X_va.
 
     Deterministic only when the factory seeds its model. The downstream
@@ -480,6 +502,9 @@ def cached_fit_predict(dataset, model_name, make_model, X_tr, y_tr, X_va,
     `predict_mode` 'proba' returns the positive-class probability for a binary
     classifier, as n07._predict_for_metric does for auc; predict_mode_for
     derives it from the metric name.
+
+    Supply groups in X_tr order, including molecules with zero weight.
+    The DNN removes those molecules from all four inputs together.
     """
     # The instance the factory builds is in the key, not only its name
     # (model_signature). Building one is cheap; fitting is what is cached.
@@ -491,6 +516,10 @@ def cached_fit_predict(dataset, model_name, make_model, X_tr, y_tr, X_va,
            'y_tr': array_hash(y_tr), 'X_va': array_hash(X_va),
            'sample_weight': array_hash(sample_weight),
            'predict_mode': str(predict_mode)}
+    fit_kwargs = {}
+    if groups is not None and not use_kernel and fit_takes_groups(probe):
+        fit_kwargs['groups'] = checked_fit_groups(groups, X_tr, y_tr)
+        key.update(groups=array_hash(fit_kwargs['groups']), groups_version=FIT_GROUPS_VERSION)
     papers_auc = predict_mode == 'proba' and os.environ.get('KIRBY_PAPERS_RUN')
     if papers_auc:
         from kirby import _ranking
@@ -506,12 +535,10 @@ def cached_fit_predict(dataset, model_name, make_model, X_tr, y_tr, X_va,
         if use_kernel:
             return svm_kernel_fit_predict(probe, X_tr, y_tr, X_va,
                                           sample_weight=sample_weight)
-        m = probe
-        if sample_weight is None:
-            m.fit(X_tr, y_tr)
-        else:
-            m.fit(X_tr, y_tr, sample_weight=np.asarray(sample_weight))
-        return np.asarray(_predict(m, X_va, predict_mode))
+        if sample_weight is not None:
+            fit_kwargs['sample_weight'] = np.asarray(sample_weight)
+        probe.fit(X_tr, y_tr, **fit_kwargs)
+        return np.asarray(_predict(probe, X_va, predict_mode))
     predictions = cached(dataset, 'fit_predict', key, _compute)
     if papers_auc:
         values = np.asarray(predictions)
