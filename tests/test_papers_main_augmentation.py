@@ -409,6 +409,15 @@ def test_real_search_and_rebuild_keep_added_features(tmp_path, monkeypatch):
         assert restored.best_by_model['svm']['score_mean'] == scores[method]
         bp = restored.best_by_model['svm']['blueprint']
         assert bp.augmentation_strategy == method
+        assert bp.allocation_is_selected
+        with sqlite3.connect(path.as_uri() + '?mode=ro', uri=True) as db:
+            db.row_factory = sqlite3.Row
+            raw, = db.execute('SELECT * FROM results')
+        from kirby.result_cache import feature_counts
+        widths = feature_counts(raw, 5)
+        for fold, width in enumerate(widths):
+            kept = (bp.kept_augmentations or {}).get(fold, {})
+            assert sum(bp.allocation_per_fold[fold].values()) + sum(map(len, kept.values())) == width
         if method != 'none':
             with pytest.raises(ValueError, match='prediction model and metric'):
                 shared.build_fold_hybrid(

@@ -2223,6 +2223,8 @@ class Blueprint:
     # unchanged.
     input_kind: str = INPUT_KIND_VECTOR
     tabular_transformation: bool = False
+    # Earlier searches could record the allocation before feature selection.
+    allocation_is_selected: bool = False
 
     def to_dict(self) -> dict:
         d = {
@@ -2264,6 +2266,8 @@ class Blueprint:
         # Same rule again: omitted when unset, integer fold keys restored by
         # from_dict after a JSON round trip.
         if self.allocation_per_fold:
+            if self.allocation_is_selected:
+                d['allocation_is_selected'] = True
             d['allocation_per_fold'] = {
                 int(f): {str(n): int(c) for n, c in per.items()}
                 for f, per in self.allocation_per_fold.items()
@@ -5986,34 +5990,23 @@ def _evaluate_single(
 
 
 def _hash_feature_selection(feature_info: dict) -> str:
-    """Hash selected indices from feature_info for dedup.
-
-    Two configs that select the exact same features from each rep
-    produce identical hybrid matrices, so downstream model evaluation
-    can be reused.
-    """
+    """Share a score only for the same ordered features within a model and fold."""
+    # apply_feature_selection and apply_augmentation_selection both use
+    # insertion order. Donors can appear in a different order on another fit.
     parts = []
-    for rep_name in sorted(feature_info.keys()):
-        info = feature_info[rep_name]
-        if isinstance(info, dict) and 'selected_indices' in info:
-            # NOT sorted. The matrix is built with these positions in
-            # IMPORTANCE-DESCENDING order, so two configurations that pick the
-            # same features in a different order build two different matrices
-            # and score differently -- the usual pair is two importance
-            # methods, an axis the search sweeps. Sorting here handed the
-            # second one the first one's fold score instead of fitting it.
-            # Fixed 2026-09-13. Two genuinely identical matrices still share a
-            # key, so real duplicates are still skipped.
-            idx = tuple(int(i) for i in np.asarray(info['selected_indices']).ravel())
-            parts.append(f"{rep_name}:{idx}")
-    # Include augmentation info if present
-    aug_info = feature_info.get('augmentation_info')
-    if aug_info and isinstance(aug_info, dict):
-        for aname in sorted(aug_info.keys()):
-            ainfo = aug_info[aname]
-            if isinstance(ainfo, dict) and 'selected_indices' in ainfo:
-                parts.append(f"aug_{aname}:{tuple(sorted(ainfo['selected_indices']))}")
-    return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
+    demoted = feature_info.get('demoted_reps') or {}
+    for donor, source in ((False, feature_info),
+                          (True, feature_info.get('augmentation_info') or {})):
+        for name, info in source.items():
+            if not isinstance(info, dict) or 'selected_indices' not in info:
+                continue
+            indices = np.asarray(info['selected_indices']).ravel()
+            # A donor taken from a restricted representation uses positions
+            # within that selection. Record which original features they are.
+            if donor and name in demoted and indices.size:
+                indices = np.asarray(demoted[name])[indices]
+            parts.append((donor, name, tuple(int(i) for i in indices)))
+    return hashlib.sha256(repr(parts).encode()).hexdigest()[:16]
 
 
 def _reraise_if_environment(exc, where):
@@ -6558,30 +6551,15 @@ def _evaluate_hybrid_config(
             )
             _step_seconds['build hybrid'] += time.time() - _t_step
 
-            # How many features each representation actually got, this fold.
-            # create_hybrid computes this and puts it on feature_info; nothing
-            # read it, so no stored result could answer the question the whole
-            # rebuild roadmap is about — which representations contributed, how
-            # many each, and whether the best one was truncated to dust by the
-            # per-representation quota. The augmentation side has been recorded
-            # since 2026-08-26 (kept_augmentations); this is the same treatment
-            # for the base split. DATA, not part of any cache key: recording it
-            # changes no stored result's identity.
-            _alloc_here = feature_info.get('allocation') or {}
-            if not _alloc_here:
-                # Not every allocator writes 'allocation'; count the columns
-                # each representation actually contributed instead.
-                _alloc_here = {
-                    _rn: len(np.asarray(_ri.get('selected_indices', [])))
-                    for _rn, _ri in feature_info.items()
-                    if isinstance(_ri, dict) and 'selected_indices' in _ri
-                }
-            if _alloc_here:
-                fold_allocation[int(fold_idx)] = {
-                    str(_rn): int(_c) for _rn, _c in _alloc_here.items()}
+            # A view can have fewer positive importances than its share of
+            # the budget. Capped augmentation can then replace features.
+            # Count the positions still present after both choices.
+            fold_allocation[int(fold_idx)] = {
+                str(name): int(np.size(feature_info.get(name, {}).get('selected_indices', ())))
+                for name in train_reps
+            }
 
-            # Record which extra features this fold kept, per donor, before
-            # anything downstream can overwrite feature_info.
+            # Record the selected augmentation features separately.
             _kept_here = feature_info.get('augmentation_info') or {}
             if _kept_here:
                 fold_kept_aug[int(fold_idx)] = {
@@ -6909,6 +6887,7 @@ def _evaluate_hybrid_config(
                    else 'regression'),
         kept_augmentations=(fold_kept_aug or None),
         allocation_per_fold=(fold_allocation or None),
+        allocation_is_selected=bool(fold_allocation),
         rep_count=rep_count,
         # Stamped here for the same reason n_folds / seed / task_type are: a
         # recipe is pickled into result_db from inside _run_search, which runs
@@ -12043,26 +12022,32 @@ def _find_best_hybrid_inner(
     # near-tied representations a proportional split hands the best one a
     # handful of features out of the whole budget and everything else two or
     # three — nothing raises, nothing warns, and the recipe reads normal.
-    # `feature_info['allocation']` has always held this and was always thrown
-    # away; it now rides on the Blueprint as `allocation_per_fold`. Printed for
-    # each model's winner on fold 0.
+    # Earlier blueprints recorded the requested allocation, which could
+    # exceed the number selected. Keep those counts distinct in the log.
     if verbose and agg['best_by_model']:
         for mname in sorted(agg['best_by_model']):
             _bp = agg['best_by_model'][mname].get('blueprint')
             _apf = getattr(_bp, 'allocation_per_fold', None) or {}
-            _f0 = _apf.get(min(_apf)) if _apf else None
+            _first = min(_apf) if _apf else None
+            _f0 = _apf.get(_first)
             if not _f0:
                 continue
             _used = {k: v for k, v in _f0.items() if v > 0}
+            if not _used:
+                continue
             _tot = sum(_f0.values())
+            _kind = 'selected' if getattr(_bp, 'allocation_is_selected', False) else 'recorded allocation'
+            _added = sum(len(v) for v in ((getattr(_bp, 'kept_augmentations', None)
+                                            or {}).get(_first) or {}).values())
             _rank = sorted(_used.items(), key=lambda kv: -kv[1])
             _top = ', '.join(f'{k}={v}' for k, v in _rank[:4])
             _share = (100.0 * _rank[0][1] / _tot) if _tot else 0.0
             print(f"  budget split [{mname}, {_bp.allocation_method}, "
-                  f"budget {_bp.budget}]: {_tot} features across "
+                  f"budget {_bp.budget}]: {_kind} {_tot} original features across "
                   f"{len(_used)} of {len(_f0)} representations; the largest "
                   f"share is {_rank[0][1]} ({_share:.0f}%). {_top}"
-                  + (' ...' if len(_rank) > 4 else ''))
+                  + (' ...' if len(_rank) > 4 else '')
+                  + f" | {_added} augmentation features")
 
     # --- Persistence ---
     # The per-config rows were already written to the per-dataset SQLite store

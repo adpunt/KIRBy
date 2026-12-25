@@ -96,3 +96,48 @@ def test_shared_settings_need_the_same_inner_folds(tmp_path, difference):
         assert measured == []
         detail = 'different scores for 1' if difference == 'score' else 'feature counts for 1'
         assert any(line.startswith('Check |') and detail in line for line in output)
+
+
+def test_recorded_shares_count_selected_features_not_allotted_places(tmp_path, monkeypatch):
+    from importlib import import_module
+    import numpy as np
+    engine = import_module('kirby.find_best_hybrid')
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
+    monkeypatch.delenv('KIRBY_FILL_ZERO_GAIN', raising=False)
+    rng = np.random.default_rng(17)
+    views = {k: rng.normal(size=(36, 8)) for k in ('a', 'b')}
+    y = views['a'][:, 0] - views['b'][:, 1]
+    imp = {'a': np.array([1.] + [0.] * 7), 'b': np.array([2., 1.] + [0.] * 6)}
+    metric, lower = engine.BUILTIN_METRICS['rmse']
+    data = engine._evaluate_hybrid_config(
+        views, y, 'fixed', 10, 'lightgbm_gain', engine.get_model('svm', 'regression'), 'svm',
+        internal_evaluator='lightgbm', groups=np.repeat(np.arange(6), 6), n_folds=5,
+        metric_fn=metric, metric_name='rmse', lower_is_better=lower,
+        augmentation_strategy='none', precomputed_folds=[(np.arange(24), np.arange(24, 36))],
+        importance_cache={(0, 'lightgbm_gain'): imp}, fold_indices=[0], task_type='regression',
+        dataset_name='example', require_complete_search=True, use_hybrid_eval_cache=False)
+    assert data['features_by_fold'] == [3]
+    doc = json.loads(json.dumps(data['blueprint'].to_dict()))
+    bp = engine.Blueprint.from_dict(doc)
+    assert bp.allocation_is_selected and bp.allocation_per_fold == {0: {'a': 1, 'b': 2}}
+    del doc['allocation_is_selected']
+    assert not engine.Blueprint.from_dict(doc).allocation_is_selected
+
+
+def test_score_reuse_preserves_original_and_donor_order():
+    from kirby.find_best_hybrid import _hash_feature_selection as key
+    from kirby.hybrid import apply_augmentation_selection
+    import numpy as np
+
+    donors = dict(a={'selected_indices': np.array([0, 1])}, b={'selected_indices': np.array([1])})
+    swapped = dict(reversed(list(donors.items())))
+    arrays = dict(a=np.array([[1., 2.]]), b=np.array([[3., 4.]]))
+    assert not np.array_equal(apply_augmentation_selection(arrays, donors),
+                              apply_augmentation_selection(arrays, swapped))
+    assert key(donors) != key(swapped)
+    original = dict(augmentation_info=donors)
+    assert key(original) == key(dict(augmentation_info=donors.copy()))
+    assert key(original) != key(dict(augmentation_info=swapped))
+    assert key(original) != key(dict(augmentation_info=dict(donors, a={'selected_indices': [1, 0]})))
+    assert key(original) != key(dict(original, demoted_reps={'a': [3, 6]}))
+    assert key({'aug_a': donors['a']}) != key(dict(augmentation_info={'a': donors['a']}))
