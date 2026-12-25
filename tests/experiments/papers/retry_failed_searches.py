@@ -38,51 +38,72 @@ def hold(root, settings, task, step, key, work):
     return None
 
 
-def _confirmed(root, task, fold, lines):
+def _confirmed(root, task, fold, lines, saved):
     """Also check reports from the first version that saved paired fits."""
     from experiments.papers import check_ginkgo as check
     if not lines or not lines[0].startswith(f'Outer fold {fold} | '):
         raise ValueError(f'Unexpected outer fold in the antibody report for {task} fold {fold}')
-    details, pruning, expected = check.recorded_failure(root, task, fold)
-    model, alloc, imp, budget, ev = details
+    details, pruning, expected = check.recorded_failure(root, task, fold, saved)
+    if not saved or saved.get('metric') != 'spearman':
+        return False
+    model, choice, counts = check._configuration(details, saved['general'], saved['view_order'])
     which = 'pruning folds' if pruning else 'all inner folds'
-    choice = (alloc, int(budget), imp, ev)
     if not lines[0].endswith(f' | {which} | {model} {choice}'):
         raise ValueError(f'Check the previous configuration for {task} fold {fold}')
-    inner = None
-    complete = False
-    previous, current = {}, set()
-    for line in lines:
+    # Derive the required fits from the original search. The total in a log
+    # can agree with a partial report and still miss most of the comparison.
+    n = check.inner_count(saved, pruning)
+    required = {(str(count or 'all'), i) for i in range(n) for count in counts}
+    total = len(required)
+    if not expected or not total or lines[-1] != (
+            f'  Current selection | {total}/{total} fits with finite Spearman'):
+        return False
+    inner = -1
+    failures, previous, current = {}, set(), set()
+    for line in lines[1:-1]:
         if line.startswith('  Inner fold '):
-            index = int(line.split(' | ')[0].split()[-1])
-            if index != (0 if inner is None else inner + 1):
+            inner += 1
+            if inner >= n or not line.startswith(f'  Inner fold {inner} | '):
                 return False
-            inner = index
-        elif line.startswith('  Check | previous selection | representation count '):
-            _, _, count, message = line.split(' | ', 3)
+            continue
+        error = re.fullmatch(r'  Check \| previous selection \| representation count (\w+) \| (.+)', line)
+        if error:
+            count, message = error.groups()
             reason = check._reason(message, details)
-            if not reason or inner is None:
+            if not reason:
                 return False
-            failures = previous.setdefault(count.split()[-1], {})
-            if inner in failures:
+            failures.setdefault(count, {})[inner] = reason
+            selection = 'previous selection'
+        else:
+            if re.fullmatch(r'  Representation count \w+ \| only the earlier selection failed on inner fold .*', line):
+                continue
+            result = re.fullmatch(r'  Representation count (\w+) \| ([^|]+) \| Spearman (\S+)', line)
+            if not result:
                 return False
-            failures[inner] = reason
-        elif line.startswith('  Check |'):
+            count, selection, value = result.groups()
+            try:
+                if not -1 <= float(value) <= 1:
+                    return False
+            except ValueError:
+                return False
+        pair = (count, inner)
+        if pair not in required or pair in current:
             return False
-        elif ' | highest scoring views | Spearman ' in line:
-            count, _, score = line.split(' | ')
-            if -1 <= float(score.split()[-1]) <= 1:
-                current.add((count.split()[-1], inner))
-        elif line.startswith('  Current selection | '):
-            total = re.fullmatch(r'  Current selection \| ([1-9]\d*)/\1 fits with finite Spearman', line)
-            complete = bool(total)
-    return bool(expected and complete and inner is not None and any(
-        check.matches(errors, expected, inner + 1)
-        and all((count, i) in current for i in errors)
-        for count, errors in previous.items()))
+        if selection == 'previous selection':
+            if pair in previous:
+                return False
+            previous.add(pair)
+        elif selection == ('highest scoring views' if pair in previous else 'same views'):
+            current.add(pair)
+        else:
+            return False
+    return current == required and any(
+        check.matches(errors, expected, n, count) for count, errors in failures.items())
 
 
-def _proofs(root, check):
+def _proofs(root, check, settings=None):
+    if settings is None:
+        settings = ledger.read_settings(root)
     if not re.fullmatch(r'check_ginkgo_[A-Za-z0-9_-]+', check):
         raise ValueError('Use the name of a saved antibody check in this run')
     path = root / 'logs' / check / 'check.log'
@@ -108,7 +129,8 @@ def _proofs(root, check):
                         or not re.fullmatch('[0-4]', number) or (task, number) in seen):
                     raise ValueError('Unexpected or repeated fit in the antibody report')
                 seen.add((task, number))
-                if _confirmed(root, task, number, lines):
+                saved, _ = search_inputs._saved(settings, task, 'pruned', int(number))
+                if _confirmed(root, task, number, lines, saved):
                     results[task, number] = proof
                 else:
                     print(f'{task} fold {number} | earlier error unconfirmed, no retry offered')
@@ -129,7 +151,7 @@ def _proposal(current, check):
             or Path(cfg['cache_dir']) != current.root / 'cache'):
         raise ValueError('Use the production Papers run for the saved check')
     selected = []
-    for (task, number), proof in sorted(_proofs(current.root, check).items()):
+    for (task, number), proof in sorted(_proofs(current.root, check, cfg).items()):
         row = current.row(task)
         step = current.stage_of(row, STEP)
         key = f'search_f{number}'

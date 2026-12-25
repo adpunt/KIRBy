@@ -23,17 +23,27 @@ INCOMPLETE = re.compile(r'Incomplete search at ' + _CONFIG + r':')
 UNDEFINED = re.compile(r'No finite score for ' + _CONFIG)
 
 
-def _failure(log):
+def _failure(log, saved=None):
     """Read the last failure and its cause from the same attempt."""
-    latest = re.split(r'(?m)^=== \d{4}-\d\d-\d\d ', log)[-1]
+    latest = re.split(r'=== \d{4}-\d\d-\d\d ', log)[-1]
     events = [(m.start(), m, early) for pattern, early in
               ((FAILED, True), (INCOMPLETE, False)) for m in pattern.finditer(latest)]
     if events:
         _, match, pruning = max(events, key=lambda x: x[0])
         message = latest[match.end():].partition('\n')[0]
         score = UNDEFINED.search(message)
-        reason = ('score' if score and score.groups() == match.groups() else
-                  'allocation' if 'All folds failed' in message else None)
+        reason = 'score' if score and score.groups() == match.groups() else None
+        if 'All folds failed' in message and saved:
+            # Earlier workers printed a traceback for each failed hybrid.
+            # All folds failed also covered unrelated exceptions.
+            n = inner_count(saved, pruning)
+            previous = max((pos for pos, _, _ in events if pos < match.start()), default=0)
+            traces = latest[previous:match.start()].split('Traceback (most recent call last):')[1:]
+            errors = [re.search(r'(?m)^ValueError: .*not one of the (\d+) representations '
+                                r'could be scored', text) for text in traces]
+            if (len(errors) == n and all(errors)
+                    and len({e[1] for e in errors}) == 1):
+                reason = 'allocation:' + errors[0][1]
         return match.groups(), pruning, reason
     errors = UNDEFINED.findall(latest)
     if errors:
@@ -46,12 +56,12 @@ def failure(log):
     return _failure(log)[:2]
 
 
-def recorded_failure(root, task, fold):
+def recorded_failure(root, task, fold, saved):
     log = root / 'logs' / f'{task}__search_pruned__search_f{fold}.log'
     full_check._plain(root, log)
     with log.open('rb') as stream:
         stream.seek(max(0, stream.seek(0, 2) - 65536))
-        return _failure(stream.read().decode(errors='replace'))
+        return _failure(stream.read().decode(errors='replace'), saved)
 
 
 def _reason(message, settings):
@@ -85,6 +95,7 @@ def _scores(cache, namespace, reps, y, groups, tr, i, evaluator, importance):
                                         _fold_score_cache_path, _load_cache_with_meta,
                                         _training_split)
     from kirby.hybrid import internal_holdout_split
+    from experiments.papers import clean_read
 
     train = {key: _training_split(x, tr)[0] for key, x in reps.items()}
     it, iv = internal_holdout_split(len(tr), y[tr], groups[tr], dataset_name=namespace)
@@ -93,8 +104,8 @@ def _scores(cache, namespace, reps, y, groups, tr, i, evaluator, importance):
         with _cache_root_override(cache):
             path = _fold_score_cache_path(namespace, kind, i, name, digest)
         full_check._plain(cache, path)
-        field = 'method' if kind == 'importance' else 'evaluator'
-        meta = {'kind': 'fold_' + kind, field: name, 'fold_idx': i, 'input_hash': digest}
+        meta = (clean_read.allocation_meta('spearman', name, i, digest) if kind == 'alloc' else
+                dict(kind='fold_importance', method=name, fold_idx=i, input_hash=digest))
         if not path.is_file():
             raise ValueError(f'Check missing {kind} scores for the same training samples at {path}')
         if path.stat().st_nlink != 1:
@@ -103,6 +114,8 @@ def _scores(cache, namespace, reps, y, groups, tr, i, evaluator, importance):
         values = _load_cache_with_meta(path, meta)
         if not isinstance(values, dict) or before != audit._stamp(path):
             raise ValueError(f'Missing, changed or mismatched scores at {path}')
+        if kind == 'alloc':
+            clean_read.check_allocation(values, meta, reps, 'spearman', path)
         return values
 
     # The internal evaluator uses both parts of the split. Feature importance
@@ -114,9 +127,6 @@ def _scores(cache, namespace, reps, y, groups, tr, i, evaluator, importance):
             or any(np.shape(imp[k]) != (x.shape[-1],) or not np.isfinite(imp[k]).all()
                    for k, x in train.items())):
         raise ValueError('Check saved view names and importance scores')
-    if any(v is None or not np.isscalar(v) or not isinstance(v, (int, float, np.number))
-           for v in scores.values()):
-        raise ValueError(f'Expected one numeric {evaluator} validation score per view')
     missing = [k for k, v in scores.items() if not np.isfinite(v)]
     print(f'  {evaluator} | {len(np.unique(y[tr[iv]]))} distinct validation labels | '
           f'{len(missing)} of {len(scores)} views without Spearman'
@@ -124,16 +134,25 @@ def _scores(cache, namespace, reps, y, groups, tr, i, evaluator, importance):
     return imp, scores
 
 
+def inner_count(saved, pruning):
+    """Number of inner folds evaluated at the point of the saved failure."""
+    n = saved['inner_folds']
+    if not pruning:
+        return n
+    from experiments._shared import resolve_pruning_mode
+    from kirby.find_best_hybrid import _normalize_pruning_schedule
+    schedule, _, _ = resolve_pruning_mode(saved['pruning'])
+    schedule = _normalize_pruning_schedule(None, schedule)
+    return min(n, int(schedule.get('vote_folds', 1)))
+
+
 def replay(cache, namespace, reps, labels, groups, saved, logged, pruning=True, *, expected=None):
     """Only the outer training samples reach the original fit function."""
-    from experiments._shared import resolve_pruning_mode
     from kirby import _view_order
     from kirby.find_best_hybrid import (BUILTIN_METRICS, DEFAULT_N_FOLDS,
                                         _evaluate_hybrid_config, _make_cv_splitter,
-                                        _normalize_pruning_schedule, get_model)
+                                        get_model)
     model, (alloc, budget, imp, ev), counts = logged
-    schedule, _, _ = resolve_pruning_mode(saved['pruning'])
-    schedule = _normalize_pruning_schedule(None, schedule)
     splitter, grouped = _make_cv_splitter(groups, DEFAULT_N_FOLDS, saved['seed'],
                                          task_type='regression', shrink_to_fit=True)
     splits = list(splitter.split(np.empty((len(groups), 0)), labels, groups))
@@ -141,7 +160,7 @@ def replay(cache, namespace, reps, labels, groups, saved, logged, pruning=True, 
         raise ValueError('Check inner folds and metric')
     metric, lower = BUILTIN_METRICS['spearman']
     previous, current_failures, compared = {}, 0, 0
-    selected = splits[:schedule.get('vote_folds', 1)] if pruning else splits
+    selected = splits[:inner_count(saved, pruning)]
     for i, (tr, va) in enumerate(selected):
         print(f'  Inner fold {i} | {len(tr)} training samples | {len(va)} validation samples | '
               f'{np.unique(labels[va]).size} distinct validation labels', flush=True)
@@ -195,16 +214,16 @@ def replay(cache, namespace, reps, labels, groups, saved, logged, pruning=True, 
         raise ValueError('No matching antibody fits checked')
     print(f'  Current selection | {compared - current_failures}/{compared} fits with finite Spearman',
           flush=True)
-    previous_failures = sum(len(reasons) for reasons in previous.values()
-                            if matches(reasons, expected, len(selected)))
+    previous_failures = sum(len(reasons) for count, reasons in previous.items()
+                            if matches(reasons, expected, len(selected), str(count or 'all')))
     if not current_failures and not previous_failures:
         print('  The error did not recur on these saved inputs. Keep the failed record for review.')
     return current_failures, previous_failures
 
 
-def matches(reasons, expected, n_folds):
+def matches(reasons, expected, n_folds, count=None):
     """A missing allocation on a single fold cannot reproduce an undefined mean score."""
-    if expected == 'allocation':
+    if expected == 'allocation' or count and expected == f'allocation:{count}':
         return set(reasons) == set(range(n_folds)) and set(reasons.values()) == {'allocation'}
     if expected == 'score':
         return set(reasons.values()) == {'score'}
@@ -257,7 +276,9 @@ def check(root, task=TASK):
             actual = search_inputs.record(task, sample, tr, held, fold=fold, n=5, seed=42, suffix=None)
             if saved != actual or set(groups[tr]) & set(groups[held]):
                 raise ValueError('Check the training samples, groups, labels, views and settings')
-            details, pruning, expected = recorded_failure(root, task, fold)
+            details, pruning, expected = recorded_failure(root, task, fold, saved)
+            if not expected:
+                print(f'{title} | outer fold {fold} | original cause unconfirmed. No retry offered.')
             logged = _configuration(details, saved['general'], saved['view_order'])
             which = 'pruning folds' if pruning else 'all inner folds'
             print(f'Outer fold {fold} | checked {len(tr)} training samples | '

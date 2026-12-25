@@ -49,6 +49,12 @@ def test_only_saved_validation_scores_are_replayed(tmp_path, capsys, monkeypatch
                 path = engine._fold_score_cache_path(namespace, kind, i, name, digest)
             meta = dict(kind='fold_' + kind, fold_idx=i, input_hash=digest)
             meta[field] = name
+            if kind == 'alloc':
+                from experiments.papers import clean_read
+                meta = clean_read.allocation_meta('spearman', name, i, digest)
+                values = payload['metric_scores']['spearman']
+                payload = dict(default_scores=values,
+                               metric_scores={key: dict(values) for key in meta['metrics']})
             assert engine._save_cache_with_meta(path, meta, payload)
     before = {p: p.read_bytes() for p in tmp_path.rglob('*') if p.is_file()}
     request = dict(pruning='calibrated', seed=42, metric='spearman', inner_folds=4)
@@ -114,6 +120,29 @@ def test_read_importance_files_written_by_the_search(tmp_path, monkeypatch):
     assert before == {p: p.read_bytes() for p in tmp_path.rglob('*.pkl')}
 
 
+@pytest.mark.parametrize('defect', ['old metrics', 'missing method', 'missing default',
+                                    'missing view', 'invalid value'])
+def test_check_requires_original_metric_names_and_views(tmp_path, defect):
+    from experiments.papers import clean_read
+    scores = {'alpha': 0.12, 'beta': np.nan}
+    meta = clean_read.allocation_meta('spearman', 'dnn', 0, 'example')
+    metrics = {name: dict(scores) for name in meta['metrics']}
+    saved = {'default_scores': dict(scores), 'metric_scores': metrics}
+    clean_read.check_allocation(saved, meta, scores, 'spearman', tmp_path)
+    if defect == 'old metrics':
+        metrics['old'] = {}
+    if defect == 'missing method':
+        del metrics['spearman']
+    if defect == 'missing default':
+        del saved['default_scores']
+    if defect == 'missing view':
+        del metrics['spearman']['beta']
+    if defect == 'invalid value':
+        saved['default_scores']['alpha'] = None
+    with pytest.raises(ValueError):
+        clean_read.check_allocation(saved, meta, scores, 'spearman', tmp_path)
+
+
 def test_absent_allocation_scores_do_not_blame_groups(monkeypatch):
     from kirby.hybrid import _require_scored_reps
     monkeypatch.setenv('KIRBY_PAPERS_RUN', 'test')
@@ -126,7 +155,9 @@ def test_absent_allocation_scores_do_not_blame_groups(monkeypatch):
 @pytest.mark.parametrize('task,error,pruning', [
     ('ginkgo_acsins', '!! fold-0 eval FAILED [gp/softmax_T1/deeplift/b=10/ev=dnn]: '
                       'ValueError: No finite score for gp/softmax_T1/deeplift/b=10/ev=dnn', True),
-    ('ginkgo_acsins', '!! fold-0 eval FAILED [gp/performance_weighted/deeplift/b=10/ev=gp]: '
+    ('ginkgo_acsins', ('Traceback (most recent call last):\nValueError: create_hybrid: not one of the '
+                       '2 representations could be scored\n') * 2 +
+                      '!! fold-0 eval FAILED [gp/performance_weighted/deeplift/b=10/ev=gp]: '
                       'ValueError: All folds failed', True),
     ('ginkgo_hic', '!! fold-0 eval FAILED [gp/power_2/lightgbm_gain/b=10/ev=dnn]: '
                    'ValueError: No finite score for gp/power_2/lightgbm_gain/b=10/ev=dnn', True),
@@ -192,6 +223,24 @@ def test_diagnosis_matches_saved_fold_and_leaves_pending_folds_alone(
         assert check.check(root, task) == 1
         assert 'incomplete check on outer folds 1' in capsys.readouterr().out
         assert len(seen) == 4
+
+
+def test_generic_failure_needs_matching_allocation_errors_from_every_pruning_fold():
+    saved = dict(inner_folds=5, pruning='calibrated')
+    trace = ('Traceback (most recent call last):\nValueError: create_hybrid: '
+             'not one of the 2 representations could be scored\n')
+    error = ('!! fold-0 eval FAILED [gp/performance_weighted/deeplift/b=10/ev=gp]: '
+             'ValueError: All folds failed')
+    for prior in ('', trace, trace + 'Traceback (most recent call last):\nValueError: other\n',
+                  trace + trace.replace('2 representations', '3 representations'),
+                  trace * 2 + 'partial line=== 2026-12-25 01:00:00 next attempt\n'):
+        assert check._failure(prior + error, saved)[2] is None
+    reason = check._failure(trace * 2 + error, saved)[2]
+    assert reason == 'allocation:2'
+    both = {0: 'allocation', 1: 'allocation'}
+    assert check.matches(both, reason, 2, '2')
+    assert not check.matches(both, reason, 2, '3')
+    assert not check.matches({0: 'allocation'}, reason, 2, '2')
 
 
 def test_only_latest_failed_attempt_is_used():

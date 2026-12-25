@@ -218,11 +218,32 @@ def _load(path, task, reps, labels, groups, saved, grid, tier, objective, spec, 
     return search
 
 
-def _allocation_scores(namespace, reps, labels, groups, evaluators, spec, scored, dependencies):
-    """Restore the vector allocation cache, including undefined scores for individual views."""
+def allocation_meta(metric, evaluator, inner, digest):
+    """Match the vector search's allocation files, including the metric versions."""
     metrics = tuple(sorted(name for name, (fn, _) in BUILTIN_METRICS.items()
                            if fn is not _sac_not_a_prediction_metric
                            and name not in _PERIOD_AWARE_METRIC_NAMES))
+    return dict(kind='fold_alloc', evaluator=evaluator, fold_idx=inner, input_hash=digest,
+                metrics=metrics, ranking_metrics_graded=tuple(RANKING_METRICS),
+                **_ranking.identity(metric))
+
+
+def check_allocation(saved, meta, reps, metric, path):
+    """Undefined scores are possible. Missing scores cannot stand in for them."""
+    scores = saved.get('metric_scores') if isinstance(saved, dict) else None
+    if (not isinstance(scores, dict) or set(scores) != set(meta['metrics'])
+            or metric == 'auc' and not _ranking.allocation_complete(saved, reps)):
+        raise ValueError(f'Missing or incompatible allocation scores at {path}')
+    for name, values in [('default', saved.get('default_scores')), (metric, scores.get(metric))]:
+        if not isinstance(values, dict) or set(values) != set(reps):
+            raise ValueError(f'Incomplete {name} allocation scores at {path}')
+        if any(isinstance(v, bool) or not isinstance(v, (int, float, np.integer, np.floating))
+               for v in values.values()):
+            raise ValueError(f'Expected one numeric {name} score per view at {path}')
+
+
+def _allocation_scores(namespace, reps, labels, groups, evaluators, spec, scored, dependencies):
+    """Restore the vector allocation cache, including undefined scores for individual views."""
     splitter, grouped = _make_cv_splitter(groups, DEFAULT_N_FOLDS, 42, task_type=spec.task_type,
                                           shrink_to_fit=True)
     splits = list(splitter.split(next(iter(reps.values())), labels, groups))
@@ -234,20 +255,14 @@ def _allocation_scores(namespace, reps, labels, groups, evaluators, spec, scored
         key = _fold_input_hash({k: _training_split(x, tr)[0] for k, x in reps.items()}, labels[tr], *carve)
         for ev in sorted(evaluators):
             path = _fold_score_cache_path(namespace, 'alloc', i, ev, key)
-            meta = dict(kind='fold_alloc', evaluator=ev, fold_idx=i, input_hash=key,
-                        metrics=metrics, ranking_metrics_graded=tuple(RANKING_METRICS),
-                        **_ranking.identity(spec.metric))
+            meta = allocation_meta(spec.metric, ev, i, key)
             dependencies[path] = audit._stamp(path)
             saved = _load_cache_with_meta(path, meta)
-            if (not saved or set(saved.get('metric_scores', {})) != set(metrics)
-                    or spec.metric == 'auc' and not _ranking.allocation_complete(saved, reps)):
-                raise ValueError(f'Missing or incompatible allocation scores at {path}')
+            check_allocation(saved, meta, reps, spec.metric, path)
             alloc[i, ev] = saved['default_scores']
             for name, scores in saved['metric_scores'].items():
                 alloc[i, ev, name] = scores
             for name, scores in [('default', alloc[i, ev]), (spec.metric, alloc[i, ev, spec.metric])]:
-                if set(scores) != set(reps):
-                    raise ValueError(f'Incomplete {name} allocation scores at {path}')
                 failed = [k for k, v in scores.items() if not np.isfinite(v)]
                 if failed:
                     print(f'{namespace} inner fold {i}, {ev}: undefined {name} allocation '

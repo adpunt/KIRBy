@@ -50,14 +50,26 @@ def example(tmp_path):
     spec = 'lightgbm/wglobal_power2/deeplift/b=10/ev=rf'
     (root / 'logs' / f'{TASK}__search_pruned__{KEY}.log').write_text(
         f'RuntimeError: Incomplete search at {spec}: No finite score for {spec}\n')
+    fits = []
+    for i in range(5):
+        fits.append(f'  Inner fold {i} | 64 training samples | 16 validation samples')
+        for count in (2, 3, 5, 'all'):
+            if not i and count == 2:
+                fits.extend([f'  Check | previous selection | representation count 2 | No finite score for {spec}',
+                             '  Representation count 2 | highest scoring views | Spearman 0.61',
+                             '  Representation count 2 | only the earlier selection failed on inner fold 0.'])
+            elif not i and count == 3:
+                fits.extend(['  Representation count 3 | previous selection | Spearman 0.45',
+                             '  Representation count 3 | highest scoring views | Spearman 0.56'])
+            else:
+                fits.append(f'  Representation count {count} | same views | Spearman 0.52')
+    report = '\n'.join(fits)
     log.write_text(f'{diag.BEGIN}{diag.TASKS[TASK]}\n'
                    f'{diag.IDENTITY}{TASK} | {diag.attempts(units)}\n'
                    "Outer fold 1 | checked 80 training samples | all inner folds | "
                    "lightgbm ('wglobal_power2', 10, 'deeplift', 'rf')\n"
-                   '  Inner fold 0 | 64 training samples | 16 validation samples\n'
-                   f'  Check | previous selection | representation count 2 | No finite score for {spec}\n'
-                   '  Representation count 2 | highest scoring views | Spearman 0.61\n'
-                   '  Current selection | 1/1 fits with finite Spearman\n'
+                   f'{report}\n'
+                   '  Current selection | 20/20 fits with finite Spearman\n'
                    f'{diag.RECOVERED}{TASK} | 1 | {digest}\n'
                    f'{diag.TASKS[TASK]} | current fit still fails on outer folds 0, 2, 3, 4\n'
                    f'{diag.FINISH}\n')
@@ -153,7 +165,16 @@ def test_changed_evidence_cannot_spend_an_attempt(example, bad):
     ('No finite score for', 'not one of the 2 representations could be scored'),
     ('No finite score for lightgbm/', 'No finite score for gp/'),
     ('Spearman 0.61', 'Spearman nan'),
-    ('1/1 fits with finite Spearman', '1/2 fits with finite Spearman'),
+    ('20/20 fits with finite Spearman', '19/20 fits with finite Spearman'),
+    ('20/20 fits with finite Spearman', '19/19 fits with finite Spearman'),
+    ('count 3 | previous selection', 'count 5 | previous selection'),
+    ('count 3 | highest scoring views', 'count 3 | same views'),
+    ('count 5 | same views', 'count 9 | same views'),
+    ('count all | same views', 'count 3 | same views'),
+    ('same views | Spearman 0.52', 'same views | Spearman nan'),
+    ('  Representation count 5 | same views | Spearman 0.52\n', ''),
+    ('  Representation count 3 | previous selection | Spearman 0.45\n', ''),
+    ('  Inner fold 4 |', '  Inner fold 5 |'),
     ('count 2 | highest', 'count 3 | highest'),
 ])
 def test_earlier_report_needs_the_same_error_and_the_paired_score(example, original, replacement):
@@ -162,6 +183,28 @@ def test_earlier_report_needs_the_same_error_and_the_paired_score(example, origi
     path.write_text(path.read_text().replace(original, replacement))
     assert retry.review(example.root, CHECK) is None
     assert example.path.read_bytes() == before
+
+
+def test_one_good_result_cannot_release_a_whole_search(example):
+    log = _file(example.root)
+    text = log.read_text()
+    start = text.index('  Representation count 3 |')
+    end = text.index('  Current selection |')
+    log.write_text((text[:start] + text[end:]).replace('20/20', '1/1'))
+    assert retry.review(example.root, CHECK) is None
+
+
+@pytest.mark.parametrize('inner,ok', [(1, False), (2, True), (3, False), (5, False)])
+def test_require_exact_folds_used_for_pruning(example, inner, ok):
+    log = _file(example.root)
+    text = log.read_text().replace('all inner folds', 'pruning folds')
+    if inner != 5:
+        text = text[:text.index(f'  Inner fold {inner} |')] + text[text.index('  Current selection |'):]
+    log.write_text(text.replace('20/20', f'{4 * inner}/{4 * inner}'))
+    spec = 'lightgbm/wglobal_power2/deeplift/b=10/ev=rf'
+    (example.root / 'logs' / f'{TASK}__search_pruned__{KEY}.log').write_text(
+        f'!! fold-0 eval FAILED [{spec}]: ValueError: No finite score for {spec}\n')
+    assert bool(retry.review(example.root, CHECK)) == ok
 
 
 def test_paused_task_stays_paused_and_changed_input_blocks_claim(example):
