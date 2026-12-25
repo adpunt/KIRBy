@@ -10,7 +10,7 @@ Paths in backticks refer to the Mac checkout. Several of these files have yet to
 
 ## Independent assignments
 
-All four chats returned their first reviews on 25 December. Follow-up work covers C21, detector results in N45 and the handling of training-dependent feature counts in Reduced. The antibody chat needs [evidence from the corrected ARC check](antibodies.md).
+All four chats returned reviews on 25 December. The ledger chat tested their changes together with the relevant workers and reports. The local corrections keep the starting features in the single-view comparison, preserve sample groups in the Paper 2 meta-learner, verify the detector results in N45 and save the fourth comparison in N47. The fixed-hybrid comparisons in C21 and checks on the training groups in Paper 3 still need work. The antibody chat still needs [evidence from the corrected ARC check](antibodies.md). The individual assignments below identify the remaining checks.
 
 ### [Antibody search failures](codex://threads/01a2aeb4-072b-7a23-9ebd-61a6b1a664a8)
 
@@ -32,7 +32,7 @@ All four chats returned their first reviews on 25 December. Follow-up work cover
 
 **Why this matters** · The December plan omits four comparison types. Even an experiment with a ledger entry can fail to save what the outline asks.
 
-**Work** · Check C21 and C22 on a hybrid with known added features, the comparisons of samples with identical feature values and the missing S03 tasks. Reconcile all four absent comparisons with their data and settings. Coordinate with the Paper 2 analysis chat on [the result list](paper2.md).
+**Work** · Establish which other views can contribute to a fixed hybrid in C21. Cover each remaining source comparison. Check C21 and C22 on a hybrid with known added features, the comparisons of samples with identical feature values and the missing S03 tasks. Reconcile all four absent comparisons with their data and settings. Coordinate with the Paper 2 analysis chat on [the result list](paper2.md).
 
 > For every Paper 2 result, show what the experiment writes and what the analysis reads. Test the cases most likely to need new predictions. Preserve ordinary single views and the features the hybrid chose. Send the ledger chat a list of missing calculations and a check that each new result can be read.
 
@@ -40,7 +40,7 @@ All four chats returned their first reviews on 25 December. Follow-up work cover
 
 **Why this matters** · The noise experiments need predictions, original and changed labels, and the identities of the selected features. A final score alone cannot reconstruct all the comparisons.
 
-**Work** · Check the fourth N47 fit, HER2 mutation counts and three-class labels, and how to recover S05 results by model. Review [each similarity and noise comparison](paper3.md) with the analysis chat. Leave the cliff criteria with the activity cliff chat.
+**Work** · Trace the [training groups](paper3.md#which-samples-stop-a-neural-network-from-training) through ordinary fits, changed samples and restarts. Check the fourth N47 fit, HER2 mutation counts and three-class labels, and how to recover S05 results by model. Review [each similarity and noise comparison](paper3.md) with the analysis chat. Leave the cliff criteria with the activity cliff chat.
 
 > Trace each requested Paper 3 result to a saved field and a check on a small example. Identify changes needed before workers start. Verify what runs independently of cliff decisions. Keep the 124 first noise results and the later 800 separate.
 

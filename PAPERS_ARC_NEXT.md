@@ -4,7 +4,7 @@
 
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy && (
-  V=4e458c4ce390198fe77185fe617be606fd8332bd
+  V=b59491df1052cb51b1ecf8dcb5a3a5e019bf21be
   R=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
   set -o pipefail
   git fetch -q origin similarity-metrics-study &&
@@ -22,7 +22,7 @@ The install report includes a preview when these summary errors are present. Use
 
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy && (
-  V=4e458c4ce390198fe77185fe617be606fd8332bd
+  V=b59491df1052cb51b1ecf8dcb5a3a5e019bf21be
   P=/data/stat-ecr/scat9264/papers
   git diff --quiet "$V" -- . ':(exclude)*.md' || exit 1
   export KIRBY_SKIP_INSTALLS=1
@@ -51,7 +51,7 @@ srun --clusters=arc -p interactive --time=00:59:00 --cpus-per-task=8 --mem=64G -
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy && git fetch origin similarity-metrics-study && (
   P=/data/stat-ecr/scat9264/papers
-  REV=4e458c4ce390198fe77185fe617be606fd8332bd
+  REV=b59491df1052cb51b1ecf8dcb5a3a5e019bf21be
   D="$P/preview_$REV"
   if ! test -d "$D"; then git worktree add --detach "$D" "$REV" || exit 1; fi
   cd "$D" && test "$(git rev-parse HEAD)" = "$REV" && git diff --quiet HEAD || exit 1
@@ -78,7 +78,7 @@ The check uses the saved training samples from Ginkgo AC-SINS, Ginkgo HIC and Ab
 
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy && (
-  V=4e458c4ce390198fe77185fe617be606fd8332bd
+  V=b59491df1052cb51b1ecf8dcb5a3a5e019bf21be
   P=/data/stat-ecr/scat9264/papers
   test "$(git branch --show-current)" = similarity-metrics-study &&
     git diff --quiet HEAD -- && git diff --cached --quiet HEAD -- &&

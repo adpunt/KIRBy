@@ -37,7 +37,7 @@ Check donor names, order and values on reuse. Check all models, budgets and exac
 Verify that the unpruned comparisons and both papers read the winning condition with its selected features.
 Keep separate pretraining searches independent. No changes to November or shared caches.
 
-## Last report from ARC
+## Earlier ARC report
 
 The [19:13 reading on 25 December](PAPERS_TONIGHT.md#arc-progress) found 105 ready calculations and 148 waiting jobs. The ledger recorded 39 original folds complete. Independent checks verified another four H3 folds. Correct those records before further attempts. Each of the three other affected antibody tasks exhausted both attempts on five folds. The [antibody handoff](PAPERS_LEDGER_REVIEW/antibodies.md) covers all 15.
 
@@ -54,6 +54,8 @@ QM9 uses stereochemistry, 4,992 distinct molecules from 5,000 conversions and sc
 The hERG blocking MolCLR view uses explicit hydrogens.
 
 ## Paper 2 decisions after the main search
+
+**C21 needs both a decision and a code change.** The [comparison of added features](PAPERS_LEDGER_REVIEW/paper2.md#added-features-and-contributions-by-view) starts twice, once from a full view and once from a fixed hybrid. The code for the hybrid cannot yet add top features from other views alone or alongside the engineered features. Establish which features to offer when the hybrid already contains some of them. Confirm the starting point, both decoys and the matched random controls before fitting. Nothing here changes which hybrid can win the main search.
 
 These questions affect individual comparisons. The labels match [the detailed record](PAPERS_LEDGER_QUESTIONS.md) and [the earlier results](PAPERS_LEDGER_STATUS.md#questions-waiting-for-adelaide).
 Ask one at a time. A proposed setting is still open until Adelaide gives a value.
@@ -84,6 +86,10 @@ Use the same samples, labels, groups and folds for that comparison. The sequence
 
 ## Paper 3 decisions and evidence
 
+**Before opening noise experiments**, [check groups within training](PAPERS_LEDGER_REVIEW/paper3.md#which-samples-stop-a-neural-network-from-training). Keep each scaffold or antibody group together when deciding when to stop training. The two Adams scans keep their random folds. Two cases need a separate rule if they occur. A C-Mixup sample has two parents. A cleanup can leave fewer than two groups. Do not change earlier scores on this evidence alone.
+
+**Before releasing the noise experiments** · [N43 calls the tuner directly](tests/experiments/noise/n43_noise_aware_training.py) for two comparisons even with model tuning disabled. This conflicts with the [implementation brief](PAPER3_IMPLEMENTATION/09_brief_for_codex.md). The preview identifies the affected tasks. The warning alone leaves them eligible if other requirements are met. Resolve the conflict before opening N43. The [noise review](PAPERS_LEDGER_REVIEW/paper3.md#finding-and-handling-noise) also covers three-class HER2, N45 detector results and the fourth N47 comparison.
+
 The run contains 30 prediction tasks. The earlier preview listed 1,040 calculations followed by 800 later noise calculations.
 These counts include work that depends on completed searches. Read the [outline](PAPER_3_OUTLINE.md) before raising each question.
 The first four items below were separate reasons for waiting in the settings preview.
@@ -101,7 +107,7 @@ The first four items below were separate reasons for waiting in the settings pre
 Keep the agreed matched learning rates 0.001 and 0.0001, 256 samples per batch, patience 20 and all layers trainable.
 Calculate the regression label mean and standard deviation using only the samples that update the weights. Average validation loss over every prediction scored.
 
-## Optional handoff for a second chat
+## Replacing the ARC progress chat if needed
 
 The [ARC progress chat](codex://threads/01a2a861-b9d7-7ac3-8a2e-1e1546d9d7ed) has the handoff. On 25 December ARC verified 41 of 55 pretraining comparisons. The [record of saved scores](PAPERS_TONIGHT.md#arc-progress) separates the main and pretraining searches for Factor Xa fold 1. The 19:13 reading showed 148 waiting jobs for 105 ready calculations, including retries.
 The main chat coordinates the [separate assignments](PAPERS_LEDGER_REVIEW/chats.md). Adelaide decides the settings. Use the text below only if the ARC chat needs replacing.

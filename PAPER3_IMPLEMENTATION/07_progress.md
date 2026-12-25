@@ -1,5 +1,15 @@
 # 07. Progress
 
+## 25 December 2026 · Ledger and comparison checks
+
+**In progress.** [Full list for Paper 3](../PAPERS_LEDGER_REVIEW/paper3.md) · [ARC instructions](../PAPERS_ARC_NEXT.md) · [Chat assignments](../PAPERS_LEDGER_REVIEW/chats.md). These are local implementation checks. The last confirmed production code was `b0ea8b23` at 19:13 UK time, with no Paper 3 production result verified.
+
+- **N43.** The regression comparisons still call the tuner on the original and damaged labels. The preview identifies the 24 regression tasks. Resolve this conflict with fixed settings before release. The extra DNN search can also have no importance method in common with Reduced. At `20fd5373` the worker and preview check the available methods before an attempt. The ordinary Reduced checks remain separate. The two groups of queue tests passed 24 and 21 checks. The combined worker and search checks passed 54.
+- **N43 to N45.** The ledger keeps the six two-class noise calculations visible and waiting on three-class HER2 (`7737385f`). N45 saves detector decisions for the three two-learner settings and checks sample identity and grades (`cedee9ed`). Check the first real detector result and its restart.
+- **N47.** The fit on damaged labels with the original selected features completes the four combinations where all fits exist (`faa85991`). Local checks passed for the writer and Mac reader. Earlier results missing the fourth fit stay incomplete.
+- **Training groups.** The audit found neural network fits that can separate related training samples for early stopping. Trace each changed sample set and the [saved evidence](../PAPERS_LEDGER_REVIEW/paper3.md#which-samples-stop-a-neural-network-from-training) before opening the noise experiments. The effect on scores is unmeasured.
+- **Still separate.** HER2 by mutation count, similarity by model, the activity cliff decisions and three comparisons absent from the ARC plan remain open. Review the first 124 standard results during monitoring. The separate 800 calculations on folds 1 to 4 still wait for that review.
+
 The implementing chat's own record. Updated after each finished piece of code, so a summary of the
 chat loses nothing. One line per item of `06_brief_for_the_implementing_chat.md`.
 

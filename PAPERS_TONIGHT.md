@@ -1,8 +1,10 @@
 # Papers 2 and 3 · master list
 
-**This run cannot yet produce all the results in either outline.** Production on ARC still used `b0ea8b23` at 19:13 UK time on 25 December. Both papers recorded zero experiment results at 18:54. The hERG Ki checks ran separately. The older reports below record what happened on their dates.
+**Both papers still have work missing from the live ledger.** At the last ARC reading on 25 December, 43 of 195 original folds had verified search scores. Neither paper had a verified production experiment result. The separate hERG Ki checks passed. ARC still used `b0ea8b23` at 19:13 UK time.
 
-**Next on ARC** · [Install the reviewed code and check the saved work](PAPERS_ARC_NEXT.md). This leaves the search choices, experiment settings and job submissions unchanged. Check the four saved H3 results before repeating work. [The 15 other antibody failures](PAPERS_ARC_NEXT.md#check-only-the-failed-antibody-fits) need a separate check inside an allocation.
+**One action on ARC** · [Run the first installation block](PAPERS_ARC_NEXT.md) for `b59491df`. It checks the saved scores before updating the code. It leaves settings, jobs, results and attempts in place. Read the report before correcting H3 or testing the other [15 antibody failures](PAPERS_LEDGER_REVIEW/antibodies.md).
+
+**Four chats have started** · [Antibodies](codex://threads/01a2aeb4-072b-7a23-9ebd-61a6b1a664a8) · [Searches](codex://threads/01a2aeb6-051a-7b23-89df-5ebae458883d) · [Paper 2](codex://threads/01a2aeb6-1bca-7171-a3eb-ecd13c08dc2c) · [Paper 3](codex://threads/01a2aebc-1397-7680-ad04-b1297dd1a60b). The [handoffs](PAPERS_LEDGER_REVIEW/chats.md) include the existing specialist chats. The main ledger chat checks that the work fits together before giving ARC instructions.
 
 ## Where to resume
 
@@ -28,20 +30,28 @@ The ledger reported 120 pending. Subtracting the 40 waiting for views leaves 80.
 | Responsibility | First unfinished work | What counts as complete |
 |---|---|---|
 | Main ledger and ARC progress | Install verified changes, recover H3, follow interrupted searches and finish outstanding inputs. | A checked live plan, successful restart, and enough jobs of the right duration and memory for each release of work. |
-| Antibody failures | The earlier reader checked zero fits. Test the corrected training samples on ARC. | A cause and a checked remedy for each failure, then all 15 folds verified. Preserve attempts and scores. |
+| Antibody failures | The earlier check stopped before any fit. Check the corrected reader against the original training samples on ARC. | A cause and a checked remedy for each failure, then all 15 folds verified. Preserve attempts and scores. |
 | [Search comparisons](PAPERS_LEDGER_REVIEW/searches.md) | Establish exactly which score each paper needs and which searches can share scores. | Each result has a source, matching inputs, a budget and a timing method. Adelaide settles choices that change what is measured. |
-| [Paper 2 experiments](PAPERS_LEDGER_REVIEW/paper2.md) | Four comparisons missing from the saved plan. Verify C21 preserves the starting features, C22 measures the added features and the census uses the selected hybrid. | Each planned result reads back correctly and reaches its table or figure on matching folds. Record still-conditional results separately. |
-| [Paper 3 similarity and noise](PAPERS_LEDGER_REVIEW/paper3.md) | Check the missing N47 fit, HER2 results by mutation count and reporting nearest neighbours by model. | Match the outline to saved results. Review 124 of the first 800 noise calculations during monitoring. Check the separate 800 for folds 1–4. |
+| [Paper 2 experiments](PAPERS_LEDGER_REVIEW/paper2.md) | Add the four [missing comparisons](#which-results-are-missing) once their inputs are ready. Resolve C21’s missing hybrid comparisons. Check C22 and the census with real added features. | Each planned result reads back correctly and reaches its table or figure on matching folds. Record still-conditional results separately. |
+| [Paper 3 similarity and noise](PAPERS_LEDGER_REVIEW/paper3.md) | Check which [training groups](PAPERS_LEDGER_REVIEW/paper3.md#which-samples-stop-a-neural-network-from-training) reach neural networks and resolve N43’s tuning conflict. Verify N45, N47, HER2 by mutation count and neighbours by model. | Match the outline to saved results. Review 124 of the first 800 noise calculations during monitoring. Check the separate 800 for folds 1–4. |
 | [Activity cliffs](#activity-cliffs) | Reconcile the six criteria with the settings under review. Three comparisons are missing from the ARC plan. Check MoleculeACE independently. | Each agreed comparison is present, uses the intended definitions and has verifiable scores and counts. |
 | [Pretraining](PAPERS_LEDGER_REVIEW/inputs.md) | 41 of 55 comparisons verified. Check nine timeouts and five waiting QM9 folds. Check the proposed dependency on Full before release. | Verified inputs, source search, training and restart for each objective. The 220 training calculations are closed. |
 | [New datasets and sequence models](PAPERS_LEDGER_REVIEW/inputs.md) | Keep the additions on hold. Check the research-specific views, models, sequence searches and exact settings. | Each retained task has approved models and views from checked fits, registered searches, approved folds and applicable experiments. Verify the four F41 lists and F44 separately. |
 | Paper 2 and Paper 3 analysis chats | Match every requested figure and table to fields the experiments actually save. | Reproduce results from the December files. Record unmeasured results and checks on artificial examples separately. |
 
-**Which choices can wait?** Fast and the separate Reduced comparisons do not block the original searches. C01, C04 and S01 use verified views. The hERG Ki checks passed on ARC. The code in the first installation allows them to start independently.
+### What can move forward without deciding a search setting?
 
-**What about the order of work?** [Adelaide’s directions for the five sections](codex://threads/01a28030-3c9c-7dc3-a550-5303d17cd2f2) put the initial dataset work and main searches before Paper 3 and pretraining. Neither depends on Paper 2. A separate Mac draft waits for every Full comparison before even C01, C04 or S01 for that task. The current ARC checkout allows all three to proceed sooner. Check this difference before opening work, including how to preserve pretraining comparisons already under way. Installing the code alone leaves the experiments closed.
+- **Keep the original searches.** They supply the comparison without augmentation. Check the first resumed fold against its saved scores and pruning progress. Prioritise the outstanding QM9, hERG and FLAb builds when checking what workers actually take.
+- **Check the missing comparisons now.** The [plan check](#which-results-are-missing) found four missing for Paper 2 and three for Paper 3. A named experiment can still lack a task, a fold or an output. Check each before counting it as covered.
+- **Separate prediction from speed.** [The search review](PAPERS_LEDGER_REVIEW/searches.md) gives the purpose of each search. The preview adds 310 capped and uncapped searches to the original 195. The 400 Reduced comparisons ask a separate question. Fast and Reduced can wait while original folds finish. No search list has changed.
+- **Protect the experiments from repeats.** Local checks cover the starting features, groups for the Paper 2 meta-learner, contributions by view and missing noise scores. Check the training groups separately in Paper 3. The [Paper 2](PAPERS_LEDGER_REVIEW/paper2.md) and [Paper 3](PAPERS_LEDGER_REVIEW/paper3.md) lists identify exactly where real scores and timing evidence are still needed.
+
+**What about the order of work?** [Adelaide’s directions for the five sections](codex://threads/01a28030-3c9c-7dc3-a550-5303d17cd2f2) put the initial dataset work and main searches before Paper 3 and pretraining. Neither depends on Paper 2. A separate Mac draft waits for every Full comparison before even C01, C04 or S01 for that task. The reviewed installation permits all three to start sooner from checked inputs. Check this difference before opening work, including how to preserve pretraining comparisons already under way. Installing the code alone leaves the experiments closed.
 
 **What could force a rerun?** Resolve the winner used by each experiment, changes in training samples, missing saved predictions and the use of added features before releasing dependent work. Preserve existing scores until a check shows why a particular result is unusable. See [the outstanding results](#which-results-are-missing) and [the evidence from each chat](#reports-from-each-chat).
+
+<details>
+<summary>Earlier checks, missing comparisons, detailed search choices and run history</summary>
 
 ### Current ARC checks
 
@@ -134,7 +144,7 @@ The [report for each paper](tests/slurm_scripts/runbook/PAPERS.md#which-results-
 
 On 25 December the December plan and the [result list](tests/experiments/papers/paper_results.py) agreed on 21 of 25 Paper 2 experiment types and 19 of 22 Paper 3 types. This counts whether each type appears at least once. Check every expected task and fold as well. Two tentative Paper 2 ideas are listed separately [below](#paper-2).
 
-The local Paper 3 records still list nine outstanding cliff items in `PAPER3_IMPLEMENTATION/25_AC_completion.md`. The 288,735 recovered measurements for criterion 4 contain no hybrid result. In the local `26_paper_3_results_register.md`, the fourth N47 comparison would fit on damaged labels with features chosen before injection. Check for separate evidence before treating it as covered. Neither item authorises a new experiment.
+The local Paper 3 records still list nine outstanding cliff items in `PAPER3_IMPLEMENTATION/25_AC_completion.md`. The 288,735 recovered measurements for criterion 4 contain no hybrid result. The N47 comparison at `faa85991` now fits damaged labels using features selected on the original labels. It needs a production result before counting it as measured.
 
 An experiment can be present and still require a setting or an earlier result. For example, the December plan includes 195 calculations for the meta-learner. The list of tasks on which to use it is still open. Pretraining, new datasets and the four lists of sequence models have their own entries below.
 
@@ -271,9 +281,11 @@ Use this file across chats. Record the time, what actually ran, the result and t
 - **Paper 3** · [Questions and evidence](PAPERS_LEDGER_BLOCKERS.md#paper-3-decisions-and-evidence) cover the neighbour comparison, feature weights, similarity measures, cliff cleanup, the separate pair classifier and the noise review. Bring each decision back with its effect on a named result.
 - **New tasks** · Choose the sequence tasks, sample counts and final models from the initial results. Existing vector work continues.
 
+</details>
+
 ## What has to be true before only monitoring remains
 
-Check these separately for each group of experiments. Report the entire study as ready for monitoring only when every included group meets them. New datasets can enter independently as their comparisons finish.
+Check these separately for each group of experiments. Report the entire study as ready for monitoring only when every included group meets them. New datasets are on hold. After that hold ends, check each addition separately.
 
 - [ ] Each result in the two outlines has a named calculation or a named analysis of an existing result. Each can be verified. List unresolved choices and any missing code separately.
 - [ ] The approved settings and intended tasks are in the live plan. A job can take the next calculation as soon as its own inputs are ready. Check the first completed production result of each kind before relying on the rest.
@@ -291,7 +303,7 @@ These dated reports preserve earlier readings. [Current actions](#where-to-resum
 
 ### Main ledger
 
-**25 December · Local checks.** The first installation at `4e458c4c` includes the [C09 correction](PAPERS_LEDGER_REVIEW/paper2.md), a [fold-by-fold report](tests/experiments/papers/original_folds.py), an [installer](tests/slurm_scripts/papers_install.sh) and [stricter checks before antibody retries](PAPERS_LEDGER_REVIEW/antibodies.md). Local tests passed for all four. Installation remains unconfirmed. Two later changes cover the four-task noise report at `6bac642c` and the contribution of added features at `140f28f2`. These are separate from the first installation.
+**25 December · Local checks.** The reviewed revision `b59491df` includes the [C09 correction](PAPERS_LEDGER_REVIEW/paper2.md), a [fold-by-fold report](tests/experiments/papers/original_folds.py), an [installer](tests/slurm_scripts/papers_install.sh) and [stricter checks before antibody retries](PAPERS_LEDGER_REVIEW/antibodies.md). Local tests passed for all four. Installation remains unconfirmed. This revision also includes the four-task noise report at `6bac642c`, contributions by view at `140f28f2`, the extra N43 search check at `20fd5373` and the C21 coverage report. The 82 local installation and progress checks passed. None of these checks ran on ARC.
 
 #### ARC check history on 24 December
 
