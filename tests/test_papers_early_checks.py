@@ -272,7 +272,9 @@ def test_augmentation_gets_remaining_time_after_independent_checks(
         assert env['CUDA_VISIBLE_DEVICES'] == '' and env['KIRBY_PAPERS_GPU'] == '0'
         assert log.parent.parent == root.resolve() / 'logs'
         log.write_text('Outer fold 3 | gp\n  2 views | previous selection a, b\n'
-                       '  Check | undefined Spearman\n')
+                       '  Check | undefined Spearman\n'
+                       '  Current selection | 3/4 fits with finite Spearman\n'
+                       'Ginkgo AC-SINS | current fit still fails on outer folds 3\n')
         calls.append(('ginkgo', seconds))
         return exit_code
 
@@ -284,6 +286,7 @@ def test_augmentation_gets_remaining_time_after_independent_checks(
                      ('c01', 600), (early.BENCHMARK[2], 600), ('augmentation', None)]
     report = capsys.readouterr().out
     assert 'previous selection a, b' in report and 'undefined Spearman' in report
+    assert '3/4 fits with finite Spearman' in report and 'current fit still fails on outer folds 3' in report
     assert ('report saved' in report) == (exit_code == 0)
     assert list(root.iterdir()) == [root / 'logs']
     calls.clear()

@@ -204,7 +204,8 @@ def ginkgo(source, limit):
     with log.open(errors='replace') as stream:
         for line in stream:
             if line.startswith(('Outer fold ', 'Cannot check ', 'No failed ', '  Inner fold ',
-                                '  Check |', '  Representation count ', '  The error ')) or (
+                                '  Check |', '  Representation count ', '  The error ',
+                                '  Current selection |', 'Ginkgo AC-SINS |')) or (
                     'views without Spearman' in line or 'previous selection' in line):
                 print(line.rstrip(), flush=True)
     if code != 0:

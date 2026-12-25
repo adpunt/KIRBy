@@ -51,9 +51,10 @@ def test_only_saved_validation_scores_are_replayed(tmp_path, capsys, monkeypatch
     logged = ('gp', ('performance_weighted', 10, 'deeplift', 'dnn'), [None])
     with monkeypatch.context() as patch:
         patch.setattr(engine, '_predict_for_metric', lambda m, x, fn: np.full(len(x), 1.))
-        check.replay(tmp_path, namespace, views, labels, groups, request, logged)
+        assert check.replay(tmp_path, namespace, views, labels, groups, request, logged) > 0
     report = capsys.readouterr().out
     assert 'inner fold 0' in report and '12 distinct finite labels' in report, report
+    assert 'Current selection | 0/' in report
     assert '1 distinct finite predictions' in report and 'fitted kernel' in report
     assert {p: p.read_bytes() for p in tmp_path.rglob('*') if p.is_file()} == before
     with pytest.raises(ValueError, match='Check .*alloc'):
@@ -69,7 +70,7 @@ def test_absent_allocation_scores_do_not_blame_groups(monkeypatch):
     assert 'GET BETTER GROUPS' not in str(exc.value)
 
 
-def test_diagnosis_matches_saved_fold_and_leaves_pending_folds_alone(tmp_path, monkeypatch):
+def test_diagnosis_matches_saved_fold_and_leaves_pending_folds_alone(tmp_path, monkeypatch, capsys):
     import json
     import os
     from types import SimpleNamespace
@@ -111,9 +112,13 @@ def test_diagnosis_matches_saved_fold_and_leaves_pending_folds_alone(tmp_path, m
         assert len(seen) == 2 and seen[0] == (base, task, cache)
         assert seen[1][:2] == (cache, 'ginkgo_acsins__ocv5f1s42')
         np.testing.assert_array_equal(seen[1][3], labels[tr])
+        monkeypatch.setattr(check, 'replay', lambda *args: 1)
+        assert check.check(root) == 1
+        assert 'current fit still fails on outer folds 1' in capsys.readouterr().out
         labels[0] += 1
         assert check.check(root) == 1
-        assert len(seen) == 3
+        assert 'incomplete check on outer folds 1' in capsys.readouterr().out
+        assert len(seen) == 4
 
 
 def test_changed_selection_checks_old_failure_and_new_score_with_same_fold(tmp_path, monkeypatch, capsys):
@@ -132,7 +137,7 @@ def test_changed_selection_checks_old_failure_and_new_score_with_same_fold(tmp_p
     monkeypatch.setattr(check, '_scores', lambda *args: (ranks, scores))
     saved = dict(pruning='calibrated', seed=42, metric='spearman', inner_folds=4)
     logged = ('gp', ('performance_weighted', 10, 'deeplift', 'dnn'), [2, None])
-    check.replay(tmp_path, 'test_ginkgo', views, labels, groups, saved, logged)
+    assert check.replay(tmp_path, 'test_ginkgo', views, labels, groups, saved, logged) == 0
     output = capsys.readouterr().out
     assert 'previous selection a, b | highest scoring views c, d' in output
     assert 'Check | previous selection' in output

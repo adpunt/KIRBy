@@ -90,7 +90,7 @@ def replay(cache, namespace, reps, labels, groups, saved, logged):
     if not grouped or len(splits) != saved['inner_folds'] or saved['metric'] != 'spearman':
         raise ValueError('Check inner folds and metric')
     metric, lower = BUILTIN_METRICS['spearman']
-    findings = 0
+    previous_failures = current_failures = compared = 0
     for i, (tr, va) in enumerate(splits[:schedule.get('vote_folds', 1)]):
         print(f'  Inner fold {i} | {len(tr)} training samples | {len(va)} validation samples | '
               f'{np.unique(labels[va]).size} distinct validation labels', flush=True)
@@ -107,16 +107,19 @@ def replay(cache, namespace, reps, labels, groups, saved, logged):
                     importance_cache={(i, imp): ranks}, alloc_cache={(i, ev, 'spearman'): scores},
                     fold_indices=[i], rep_count=count, task_type='regression', dataset_name=namespace,
                     require_complete_search=True, use_hybrid_eval_cache=False)
+                if not np.isfinite(result['score_mean']):
+                    raise ValueError('Undefined Spearman correlation')
                 print(f'  Representation count {count or "all"} | {selection} | '
                       f'Spearman {result["score_mean"]:.8g}', flush=True)
                 return True
             except ValueError as exc:
-                print(f'  Check | {selection} | {exc}', flush=True)
+                print(f'  Check | {selection} | representation count {count or "all"} | {exc}', flush=True)
                 return False
 
         for count in counts:
+            compared += 1
             if count not in changes:
-                findings += not fit(count, 'same views')
+                current_failures += not fit(count, 'same views')
                 continue
             before, after = changes[count]
             print(f'  {count} views | previous selection {", ".join(before)} | '
@@ -128,12 +131,18 @@ def replay(cache, namespace, reps, labels, groups, saved, logged):
             if choose.call_count != 1:
                 raise ValueError('Could not reproduce the previous selection of views')
             current_ok = fit(count, 'highest scoring views')
-            findings += int(not previous_ok) + int(not current_ok)
+            previous_failures += not previous_ok
+            current_failures += not current_ok
             if not previous_ok and current_ok:
                 print(f'  Representation count {count} | only the earlier selection failed '
                       f'on inner fold {i}. Check the other folds before retrying.', flush=True)
-    if not findings:
+    if not compared:
+        raise ValueError('No matching Ginkgo fits checked')
+    print(f'  Current selection | {compared - current_failures}/{compared} fits with finite Spearman',
+          flush=True)
+    if not current_failures and not previous_failures:
         print('  The error did not recur on these saved inputs. Keep the failed record for review.')
+    return current_failures
 
 
 def check(root):
@@ -170,7 +179,7 @@ def check(root):
         data, _ = load_noise_data(TASK)
     y, groups = np.asarray(data['labels']), np.asarray(data['groups'])
     splits = nested_cv_outer_folds(data['reps'], y, groups, 5, 42, 'regression')
-    issues = 0
+    unresolved, unreadable = [], []
     for fold in failed:
         try:
             db, _ = search_inputs._paths(settings, TASK, 'pruned', fold)
@@ -188,13 +197,19 @@ def check(root):
                                          saved['general'], saved['view_order'])
             print(f'Outer fold {fold} | checked {len(tr)} training samples | '
                   f'{logged[0]} {logged[1]}', flush=True)
-            replay(cache, db.stem, training_views.training_subset(sample['reps'], tr),
-                   y[tr], groups[tr], saved, logged)
+            if replay(cache, db.stem, training_views.training_subset(sample['reps'], tr),
+                      y[tr], groups[tr], saved, logged):
+                unresolved.append(fold)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             print(f'Cannot check outer fold {fold} | {exc}', flush=True)
-            issues += 1
+            unreadable.append(fold)
+    print(f'Ginkgo AC-SINS | checked {len(failed) - len(unreadable)} of {len(failed)} failed outer folds')
+    if unresolved:
+        print('Ginkgo AC-SINS | current fit still fails on outer folds ' + ', '.join(map(str, unresolved)))
+    if unreadable:
+        print('Ginkgo AC-SINS | incomplete check on outer folds ' + ', '.join(map(str, unreadable)))
     print('Diagnostic fits only. No changes to ledger attempts, saved scores or settings.')
-    return int(issues != 0)
+    return int(bool(unresolved or unreadable))
 
 
 if __name__ == '__main__':
