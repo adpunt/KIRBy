@@ -39,6 +39,39 @@ def test_census_view_lists_match_the_worker_for_every_planned_task(monkeypatch, 
     assert _shared._rep_cache_name('herg_ic50') != _shared._rep_cache_name('herg_ki')
 
 
+@pytest.mark.parametrize('tasks', [
+    'herg_ki', 'qm9_alpha', {'herg_ki': False}, True, [None], [['herg_ki']],
+    ['herg_ki', 'herg_ki'], ['herg_ki', 'herg_k'], ['nt_promoter_tata'], ['buchwald_hartwig'],
+])
+def test_invalid_census_selection_cannot_open_a_task_or_dispatch_it(tmp_path, tasks):
+    settings = dict(paper2=dict(census_tasks=tasks))
+    for task in ('herg', 'herg_ki', 'qm9', 'qm9_alpha'):
+        row = dict(dataset=task)
+        assert 'paper2.census_tasks' in paper2.hold(settings, row, {}, paper2.CENSUS)
+        with pytest.raises(ValueError, match='paper2.census_tasks'):
+            paper2.command('python', tmp_path, task, paper2.CENSUS, settings, {})
+        assert paper2.hold(settings, row, {}, 'c01') is None
+
+
+def test_exact_census_selection_controls_eligibility_and_dispatch(tmp_path):
+    available = [d for d in plan.PAPER2_DATASETS
+                 if paper2.CENSUS in paper2.scripts_for(d, plan.dataset_info(d)[0])]
+    for tasks in (None, [], ['herg_ki', 'qm9_alpha'], available):
+        settings = dict(paper2=dict(census_tasks=tasks))
+        ready = [d for d in available
+                 if not paper2.hold(settings, dict(dataset=d), {}, paper2.CENSUS)]
+        assert set(ready) == set(tasks or [])
+        for name in ready:
+            command, _, _ = paper2.command('python', tmp_path, name, paper2.CENSUS, settings, {})
+            assert command[command.index('--datasets') + 1] == name
+    with pytest.raises(ValueError, match='not selected'):
+        paper2.command('python', tmp_path, 'herg', paper2.CENSUS,
+                       dict(paper2=dict(census_tasks=['herg_ki'])), {})
+    # Availability checks can inspect a command before any task is selected.
+    command, _, _ = paper2.command('python', tmp_path, 'herg', paper2.CENSUS, {}, {}, verify_only=True)
+    assert '--datasets' in command
+
+
 TASK = 'flab_expression_koenig'
 BINARY = 'tz_her2_binary'
 

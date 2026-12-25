@@ -471,6 +471,8 @@ The time estimate and slow warning compare completed folds from the same search.
 
 ### Paper 2
 
+**Identical feature values · 25 December.** I checked the [earlier counts](PAPERS_LEDGER_QUESTIONS.md#21-which-tasks-still-need-the-count-of-identical-feature-values) against the 31 tasks in the plan. Eight have summaries across five folds. The older files cannot confirm a match to the December inputs. The proposed list of 31 remains open. This count reuses each task’s searches. The ledger now requires a list of exact task names so that selecting hERG Ki cannot also select hERG blocking.
+
 **C33 · 25 December · Does feature selection overfit?** At the budget chosen by inner validation, the [Papers experiment](tests/experiments/complexity/c33_budget_overfitting.py) now saves scores on the outer training and held-out samples from the same fit. The random features use the same width and held-out samples. In `picks_per_fold`, `training_score` measures the fitted model on all outer training samples, including any used for early stopping. `search_score` is still inner validation. Earlier files without the measurement fail verification. The main searches are unchanged.
 
 The local Paper 2 report now shows all four scores. The saved HTML, TSV and JSONL matched on 16 synthetic comparisons. The analysis files are still local to the Paper 2 checkout. Check the first production C33 result before reporting any overfitting. No production C33 result was available in the ARC report.

@@ -127,17 +127,42 @@ def test_tasks_keep_distinct_search_folds_on_restart(run):
     assert [name for name in TASKS if restart.searches_ready(restart.row(name), 'paper3')] == ['qm9']
 
 
-def test_restart_accepts_only_the_correct_task_and_folds(run):
-    directory = run.root / 'similarity/s01_test'
-    directory.mkdir()
+def test_restart_accepts_only_the_correct_task_and_folds(run, monkeypatch):
+    import numpy as np
+    from experiments import _shared
+    from experiments.similarity import similarity_helpers as helpers
+    from experiments.similarity import s01_similarity_baseline as s01
+
+    # Use the writer so the valid examples include distances, scores and
+    # spread across folds. Damage just one field in each invalid example.
+    monkeypatch.setenv('KIRBY_PAPER3', '1')
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', str(run.root))
+    monkeypatch.setenv('KIRBY_PAPERS_CLEAN_READ', '1')
+    monkeypatch.setenv('KIRBY_PAPER3_SMOKE', '0')
+    ids = np.arange(40)
+    x = np.random.default_rng(42).normal(size=(len(ids), 3))
+    splits = [(ids[ids % 5 != i], ids[ids % 5 == i]) for i in range(5)]
+    monkeypatch.setattr(s01, 'sim_outer_folds', lambda *a: splits)
+    monkeypatch.setattr(helpers, 'sim_outer_folds', lambda *a: splits)
+    monkeypatch.setattr(helpers, '_import_experiment', lambda *a: s01)
+    directory = run.root / 'similarity'
     for i, name in enumerate(TASKS):
-        data = dict(prediction_task=name, result_status='ok',
-                    folds=[dict(fold=j, reps={'view': {}}) for j in range(5)])
-        if i in (1, 4):
-            data['prediction_task'] = TASKS[i - 1]
+        monkeypatch.setitem(helpers.DATASET_REPS, name, {'general': ['a']})
+        sample = dict(reps={'a': x}, labels=x[:, 0], groups=ids, dataset_name=name,
+                      task_type='regression')
+        monkeypatch.setattr(_shared, 'load_experiment_views', lambda *a, **kw: (sample, {}))
+        result = helpers.run_all(name, str(directory), experiments=['s01'])['s01']
+        assert 'error' not in result, result.get('traceback')
+        path = directory / 's01_similarity_baseline' / f'{name}.json'
+        run.read_result(path, name, 'paper3', 's01')
+        data = json.loads(path.read_text())
+        if i == 1:
+            data['prediction_task'] = TASKS[0]
         if i == 2:
             data['folds'][-1]['fold'] = 0
-        (directory / f'{name}.json').write_text(json.dumps(data))
+        if i == 4:
+            data['folds'][0]['reps']['a'] = {}
+        path.write_text(json.dumps(data))
     restart = L.PapersLedger(run.root)
     restart.load()
     assert restart.apply_scan(restart.scan_disk()) == 2
@@ -174,8 +199,12 @@ def test_inherited_local_settings_do_not_shrink_a_run(run, monkeypatch):
 
 def test_explicit_unit_needs_chosen_search_and_dependencies(run):
     name = 'flab_binding_adams'
-    close(run, name, 'reps', 'search_full')
     worker(run, name, 'paper3', 's01')
+    close(run, name, 'reps', 'search_full')
+    # S01 uses each representation independently. S02 needs the chosen hybrid.
+    assert run.work_stage(run.row(name), 128, 'paper3', 's01')[1] == ['s01']
+    assert run.work_stage(run.row(name), 128, 'paper3', 's02')[1] == []
+    worker(run, name, 'paper3', 's02')
     close(run, name, 'search_fast')
     worker(run, name, 'paper3', 's09')
     worker(run, name, 'paper3', 's05')

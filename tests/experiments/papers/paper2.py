@@ -112,6 +112,26 @@ def result_file(root, ds, key):
     return Path(root) / 'comparisons' / key / ds / (name + '.json')
 
 
+def _census_hold(ds, settings):
+    """Only scheduling and dispatch depend on which counts are unfinished."""
+    from experiments.papers import plan
+
+    tasks = (settings.get('paper2') or {}).get('census_tasks')
+    if tasks is None:
+        return 'waiting for the list of unfinished census prediction tasks'
+    # A single string could otherwise select both herg and herg_ki, or
+    # both qm9 and qm9_alpha. Use the same list as the experiment plan.
+    if (not isinstance(tasks, list)
+            or any(not isinstance(t, str) or t not in plan.PAPER2_DATASETS
+                   or CENSUS not in scripts_for(t, plan.dataset_info(t)[0]) for t in tasks)
+            or len(tasks) != len(set(tasks))):
+        return ('Check paper2.census_tasks. List each molecular or antibody '
+                'prediction task once using its exact name.')
+    if ds not in tasks:
+        return 'not selected in paper2.census_tasks'
+    return None
+
+
 def _pending_choice(ds, key, settings):
     if key == CGR:
         from experiments.papers import reaction_comparison
@@ -139,6 +159,8 @@ def _pending_choice(ds, key, settings):
 def hold(settings, row, stage, key):
     ds = row['dataset']
     options = settings.get('paper2') or {}
+    if key == CENSUS:
+        return _census_hold(ds, settings)
     choice = _pending_choice(ds, key, settings)
     if choice:
         return choice
@@ -148,8 +170,6 @@ def hold(settings, row, stage, key):
             limits(settings)
         except ValueError as exc:
             return str(exc)
-    if key == CENSUS and ds not in (options.get('census_tasks') or []):
-        return 'waiting for the list of unfinished census prediction tasks'
     if key == SCAFFOLD and ds == 'flab_binding_koenig':
         if stage['units'].get('c02', {}).get('status') != 'ok':
             return 'waiting for Koenig binding c02'
@@ -184,10 +204,10 @@ def hold(settings, row, stage, key):
 
 def command(py, root, ds, key, settings, env, *, verify_only=False):
     """Set the experiment options in the worker environment before dispatch."""
-    choice = _pending_choice(ds, key, settings)
-    # Reduced-search verification inspects the two standalone commands
-    # without claiming work, running either script or accepting results.
-    if choice and not (verify_only and key in (SCAFFOLD, REMEDY, CGR)):
+    choice = _census_hold(ds, settings) if key == CENSUS else _pending_choice(ds, key, settings)
+    # Read-only verification can inspect standalone commands without
+    # claiming work, running a script or accepting a result.
+    if choice and not (verify_only and key in SCRIPTS):
         raise ValueError(choice)
     options = settings.get('paper2') or {}
     env['KIRBY_PAPER2_TASK'] = ds

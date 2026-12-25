@@ -505,14 +505,26 @@ No settings changed. The [June record](MASTER_ISSUES_2026_06_04.md#L101) describ
 
 ### 21. Which tasks still need the count of identical feature values?
 
-The [census](tests/experiments/opig_shared_vectors_census.py) counts samples with identical feature values on up to 31 prediction tasks.
-Check the saved files against the current inputs and the outline before asking for the list of remaining tasks.
-This count is separate from the comparison in question 7.
+**25 December · Which counts can we reuse?** The earlier results are useful examples. None of the 31 tasks in the current [comparison](tests/experiments/opig_shared_vectors_census.py) has every check needed for reuse.
 
-The earlier AbAgym EGFR file records 432 of 659 antibodies with identical amino acid composition to at least one other antibody.
-The sequences were distinct. The first SVM and DNN hybrids had zero identical vectors on all five folds.
-The count measures exact matches. How well a model distinguishes similar antibodies with different vectors is a separate question.
-The source is `opig/shared_vectors_census/opig_shared_vectors_census.partial.jsonl` in the 10 October results.
+| Earlier records | Prediction tasks | What the files contain |
+|---|---:|---|
+| October | 8 | Five folds each for Caco-2, ADME HLM, RLM and MDR1, binding free energy, AbAgym EGFR and Ang2, and AbCoV KD |
+| October | 1 | Adams binding folds 0 and 1 |
+| September only | 2 | Single views for hERG Ki and LogD. The file also includes Caco-2, counted above. |
+| No earlier counts found | 20 | The files checked contained no counts for the other tasks. |
+
+None of the 42 earlier fold records identifies the ordered samples, labels, groups, feature values and splits for a comparison with December. The eight summaries lack the separate counts for repeated inputs, zero vectors and mixed groups required by the [current check](tests/experiments/papers/census_results.py).
+
+The names of the views and models in those eight summaries still match. Four tasks now calculate graph kernel features on each training fold. Five have donors for augmentation in the main search.
+
+**Do identical features occur outside molecular datasets?** On AbAgym EGFR, 432 of 659 antibodies shared an amino acid composition with another antibody. All sequences were distinct. For both SVM and DNN, the first hybrid distinguished all 659 on every fold. On Ang2, joining every view still left 38 of 397 samples with identical features. The Ang2 file also recorded 19 repeated inputs.
+
+Those counts alone cannot tell us whether distinguishing samples lowered the held-out prediction error. [Question 7](#7-paper-2-comparison-for-molecules-with-identical-feature-values) addresses that separately.
+
+**Proposal for Adelaide** · Count all 14 molecular and 17 antibody tasks again using their main searches. This adds no main searches. The time on ARC is unmeasured. The list remains open.
+
+The local files checked were `tests/results/comparisons/opig_shared_vectors_census.json` from 16 September and five copies of `opig/shared_vectors_census/opig_shared_vectors_census.partial.jsonl` from 8 to 10 October. Repeated copies of a fold count once. The records in the 9 October and both 10 October copies are identical.
 
 ### 23. How should we compare feature budgets across datasets?
 

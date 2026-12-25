@@ -7,6 +7,14 @@ Status words: not started / in progress / done. Done means the code was run and 
 brief, not only written.
 
 
+## 25 December 2026 · S01 after a restart
+
+A2 and E2 in progress. Two older examples failed on `1d4a0f10`. One expected S01 to wait for a hybrid. The other counted empty measurements as complete. In `tests/test_papers_task_guards.py` the S01 writer used synthetic data on five tasks. On restart the ledger accepted the two complete files. It rejected a wrong prediction task, a repeated fold and a missing measurement. Before the chosen search, the worker offered S01 once the representations were ready and withheld S02. No change to S01 or its verification.
+
+The separate Paper 2 count of identical vectors could start hERG blocking as well as hERG Ki from a single string. The same error occurred for QM9 and QM9 alpha. `paper2.py` now checks the exact list when scheduling and dispatching, while keeping finished counts readable. The [earlier counts](../PAPERS_LEDGER_QUESTIONS.md#21-which-tasks-still-need-the-count-of-identical-feature-values) inform the open setting. No tasks were selected.
+
+The 71 checks across task selection, restart, Paper 2 opening and Paper 3 inputs passed in 25.17 seconds. The 21 reduced-search checks passed in 51.67 seconds. ARC deployment and the first production results still need confirmation.
+
 ## 25 December 2026 · Repeat the December upgrade with the first experiments
 
 A2 and A3 in progress. The local rehearsal at `4792ace7` used the reported counts at 14:48 and artificial inputs. The first attempt wrongly marked the five pending QM9 pretraining comparisons complete. The count check stopped that rehearsal. The corrected example included 41 of 55 pretraining comparisons, 37 of 195 original searches and 31 of 39 builds. Opening only C01, C04 and S01 gave 179 ready including 73 independent calculations. Adding both methods gave 409 ready including 20 on Ginkgo folds with a failed original. The report and repeated settings checks confirmed all 3,876 earlier records unchanged. Seven timeout locations were artificial. No production change was made.
