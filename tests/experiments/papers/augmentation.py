@@ -95,6 +95,80 @@ def single_conditions(top_n, *, other_views_only=False):
             f'R_rand_n{top_n}', 'R_randaug')
 
 
+ENGINEERED = 'engineered features alone'
+TOP_FEATURES = 'top features from other views alone'
+BOTH = 'both sources together'
+
+
+def source_gaps(*, full_view, fixed_hybrid, other_views_only):
+    """Compare the two starting points independently against the Paper 2 outline."""
+    required = (TOP_FEATURES,) if other_views_only else (ENGINEERED, TOP_FEATURES, BOTH)
+    if all(source in full_view and source in fixed_hybrid for source in required):
+        return ''
+    scope = ('no engineered features registered | other views require an explicit choice'
+             if other_views_only else 'engineered features registered')
+    gaps = [scope]
+    for start, covered in (('full view', full_view), ('fixed hybrid', fixed_hybrid)):
+        missing = [source for source in required if source not in covered]
+        if missing:
+            gaps.append(f'{start} missing ' + ', '.join(missing))
+        else:
+            gaps.append(f'{start} covers ' + ', '.join(required))
+    return ' | '.join(gaps)
+
+
+def writer_gaps(*, other_views_only):
+    """Preview supported comparisons independently of settings and job status."""
+    return source_gaps(full_view={TOP_FEATURES} if other_views_only else {ENGINEERED, TOP_FEATURES, BOTH},
+                       fixed_hybrid=set() if other_views_only else {ENGINEERED},
+                       other_views_only=other_views_only)
+
+
+def _source_evidence(data):
+    """Match the writer's conditions and recorded offers, including zero additions."""
+    spec = data['paper2_comparison']
+    top_n = spec['top_n']
+    engineered = set(data['aug_reps']) - {spec['view']}
+    other = set(data['base_dims']) - {spec['view']}
+    # The writer records the real sources from _build_conditions before adding decoy donors.
+    # The baseline and random controls cannot supply any of these comparisons.
+    offers = {'B_aug': (ENGINEERED, engineered),
+              f'C_topreps_n{top_n}': (TOP_FEATURES, other),
+              f'D_both_n{top_n}': (BOTH, engineered | other)}
+    full_view = {}
+    for condition, (source, donors) in offers.items():
+        names = sorted(donors)
+        full_view[source] = {
+            (item['model'], item['augmentation_strategy']) for item in data['rep_results']
+            if item['condition'] == condition and item['aug_status'] == 'ok'
+            and names and item.get('aug_pool_reps') == names}
+
+    # H1 offers engineered features only. H0 is the unchanged hybrid, including
+    # when no engineered features are registered.
+    fixed_hybrid = {ENGINEERED: set()}
+    for item in data['hybrid_results']:
+        method = item['augmentation_strategy']
+        if (method in spec['methods'] and item['aug_status'] == 'ok'
+                and item.get('condition_family') == f'H1_hybrid_aug__{method}'
+                and data['aug_reps'] and item.get('aug_pool_reps') == data['aug_reps']):
+            fixed_hybrid[ENGINEERED].add((item['model'], method, item['budget']))
+    return full_view, fixed_hybrid
+
+
+def result_gaps(data):
+    """Check source coverage after _check_c21 has verified the comparisons and folds."""
+    spec = data['paper2_comparison']
+    full_view, fixed_hybrid = _source_evidence(data)
+    expected = {(model, method) for model in data['models'] for method in spec['methods']}
+    # A pruned winner records its selected budget inside each fold.
+    budgets = spec['hybrid_budgets'] if spec['hybrid'] == 'fixed' else [None]
+    hybrids = {(model, method, b) for model, method in expected for b in budgets}
+    return source_gaps(
+        full_view={source for source, seen in full_view.items() if expected <= seen},
+        fixed_hybrid={source for source, seen in fixed_hybrid.items() if hybrids <= seen},
+        other_views_only=spec.get('sources') == OTHER_VIEWS)
+
+
 def _source(root, task, fold):
     from experiments.papers import ledger, pruned_winners
 

@@ -85,23 +85,27 @@ def proposal(current, paper='paper3', *, only=None):
 
 def _paper2_choices(current, settings):
     """Count the first Paper 2 requirement independently of unfinished searches."""
-    from experiments.papers.augmentation import views_for
+    from experiments.papers.augmentation import views_for, writer_gaps
 
     counts = Counter()
+    c21_scopes = set()
     missing_donors = []
     augmented = 0
     without = 0
     for task in _tasks(current, 'paper2'):
         row = current.row(task)
         step = current.stage_of(row, 'paper2')
+        if 'c21' in step['units']:
+            other_views_only = not views_for(task).get('augmentation')
+            c21_scopes.add(other_views_only)
+            if step['units']['c21']['status'] == 'pending':
+                if other_views_only:
+                    missing_donors.append(task)
+                else:
+                    augmented += 1
         for key, work in step['units'].items():
             if work['status'] != 'pending':
                 continue
-            if key == 'c21':
-                if views_for(task).get('augmentation'):
-                    augmented += 1
-                else:
-                    missing_donors.append(task)
             why = paper2.hold(settings, row, step, key)
             if plan.META_UNIT_RE.fullmatch(key):
                 why = why or ledger.meta_learner_hold(settings, task)
@@ -123,6 +127,10 @@ def _paper2_choices(current, settings):
               f'{len(missing_donors)} without')
         if missing_donors:
             print('  No engineered augmentation features registered | ' + ', '.join(sorted(missing_donors)))
+    for other_views_only in sorted(c21_scopes):
+        gaps = writer_gaps(other_views_only=other_views_only)
+        if gaps:
+            print(f'Incomplete | C21 | current writer | {gaps}')
     print('See eligibility below for the searches and other requirements of each task.')
 
 

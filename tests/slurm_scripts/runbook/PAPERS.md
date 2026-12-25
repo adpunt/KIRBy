@@ -835,6 +835,8 @@ python3 -Bu tests/experiments/papers/ledger.py --run "$NEW_RUN" paper-results 3
 
 The counts come from the ledger. Use `audit --jobs` to check which jobs are still running. Add `--verify` to a `paper-results` command on an allocated CPU to read that paper’s completed result files. The verified count excludes files that fail the checks. A calculation missing from the saved plan despite being requested in the settings appears under `Missing`. The report changes no files and submits no jobs.
 
+For Paper 2, `paper-results 2 --verify` also checks which C21 comparisons the saved files can support. An offer of extra features can legitimately add zero. A missing comparison on the fixed hybrid still appears under `Incomplete` even when the recorded scores are valid. For pending work the report checks what the current code can measure without reading an unfinished file. Exit code 1 means there are findings to review. Code 2 means the report itself failed. These checks leave experiment eligibility unchanged.
+
 Use `search-report` for the searches, `pretraining-report` for pretraining and `sweep-report` for initial model fits. Each has separate results.
 
 ## One report for tonight

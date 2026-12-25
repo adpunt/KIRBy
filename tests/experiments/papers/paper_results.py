@@ -2,7 +2,7 @@
 from collections import Counter, defaultdict
 import sys
 
-from experiments.papers import audit, ledger, paper2_comparisons, plan
+from experiments.papers import audit, augmentation, ledger, paper2_comparisons, plan
 
 
 # Keep the outline independent of the saved run. A missing experiment must still
@@ -20,7 +20,7 @@ PAPER2 = {
     'c17': 'Comparing feature selection methods',
     'c18': 'More views or more features per view',
     'c19': 'Using feature importance during training',
-    'c21': 'Augmenting one view',
+    'c21': 'Augmenting a full view and a fixed hybrid',
     'c22': 'Which views contribute to a prediction',
     'c23': 'Choice of internal evaluator',
     'c24': 'Using a blueprint on another fold',
@@ -129,6 +129,7 @@ def gaps(state, settings):
 
 def _count(current, expected, recorded, verify, problems):
     counts = defaultdict(Counter)
+    c21 = defaultdict(list)
     for name, step, key in sorted(expected | recorded):
         group = counts[_group(step, key)]
         entry = name, step, key
@@ -143,13 +144,27 @@ def _count(current, expected, recorded, verify, problems):
         status = unit['status']
         if status not in ('ok', 'pending', 'running', 'failed', 'skipped'):
             raise ValueError(f'Unknown status for {name} {step} {key}')
+        check_sources = verify and step == 'paper2' and key == 'c21'
         if status == 'ok' and verify:
             try:
-                audit.checked_result(current, name, step, key)
+                if check_sources:
+                    gaps = augmentation.result_gaps(audit.checked_result(current, name, step, key))
+                    if gaps:
+                        status = 'incomplete'
+                        c21['verified files', gaps].append(name)
+                else:
+                    audit.checked_result(current, name, step, key)
             except Exception as exc:
                 status = 'invalid'
                 problems.append(f'Invalid | {name} {step} {key} | {exc}')
+        elif check_sources:
+            other_views_only = not augmentation.views_for(name).get('augmentation')
+            gaps = augmentation.writer_gaps(other_views_only=other_views_only)
+            if gaps:
+                c21['current writer', gaps].append(name)
         group[status] += 1
+    for (evidence, gaps), tasks in c21.items():
+        problems.append(f'Incomplete | C21 | {evidence} | {gaps} | ' + ', '.join(tasks))
     return counts
 
 
@@ -180,7 +195,7 @@ def _table(step, descriptions, counts, *, verify):
 
 def _line(name, group):
     planned = sum(group.values()) - group['missing']
-    extra = ''.join(f' | {group[k]} {k}' for k in ('missing', 'invalid') if group[k])
+    extra = ''.join(f' | {group[k]} {k}' for k in ('missing', 'invalid', 'incomplete') if group[k])
     print(f"{name} | {group['ok']}/{planned} | {group['running']} | "
           f"{group['failed']} | {group['skipped']} | {group['pending']}{extra}")
 
@@ -211,6 +226,8 @@ def report(current, paper, verify=False):
     print('Counts are calculations. One calculation can contain several scores.')
     _table(f'paper{paper}', PAPER2 if paper == 2 else PAPER3, counts, verify=verify)
     if paper == 2:
+        if counts.get(('paper2', 'c21'), {}).get('incomplete'):
+            print('C21 counts a scored source comparison even when it kept zero augmentation features.')
         print('Tentative in the outline | molecule generation and trastuzumab–HER2 ranking')
         print('See search-report for the four searches and pretraining-report for pretraining.')
     elif plan.NOISE_REST_STEP in steps:
