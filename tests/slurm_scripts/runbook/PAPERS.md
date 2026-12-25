@@ -342,7 +342,7 @@ The standard runs of `n43` to `n47` write fold 0 to `noise/`.
 The [16 December decision](../../../PAPER3_IMPLEMENTATION/02_her_decisions.md) replaces the earlier percentage with 4 representative prediction tasks.
 The ledger announces the review once every standard fold 0 result for those tasks passes verification.
 Other prediction tasks with the least progress on Paper 3 then take priority.
-Use [review_fold0.py](../../experiments/papers/review_fold0.py) with the [walkthrough](../../../NOISE_GRID_CUT_WALKTHROUGH.md).
+For the first review, use [review_fold0.py](../../experiments/papers/review_fold0.py) with the [walkthrough](../../../NOISE_GRID_CUT_WALKTHROUGH.md) and `--representative-only`. The four tasks supply 124 standard calculations on fold 0. Each calculation can contain many scores. The option keeps other finished tasks out of this report, even if they finish before Adelaide reads it. The report does not pause the queue or change the plan. Without the option the review still includes other tasks with complete fold 0 results.
 Neither isolated run supplies results for the review.
 Adelaide chooses the cuts.
 

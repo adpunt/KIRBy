@@ -18,6 +18,47 @@ TASK = 'logd'
 KEY = 'n43__gaussian'
 
 
+def test_representative_review_excludes_another_completed_task(run, monkeypatch, capsys):
+    from copy import deepcopy
+    assert _finish(run)['status'] == 'ok'
+    current = run.current
+    root = current.root
+    other = 'herg_ki'
+    monkeypatch.setattr(plan, 'PAPER3_DATASETS', (TASK, other))
+    # The other task is marked complete but its records cannot be verified.
+    # The four-task review must never inspect this unrelated result.
+    data = json.loads(current.path.read_text())
+    data['rows'][other] = deepcopy(data['rows'][TASK])
+    stage = next(s for s in data['rows'][other]['stages'] if s['name'] == 'paper3')
+    stage['units'][KEY]['reduced_search_id'] = 'other'
+    current.path.write_text(json.dumps(data))
+    before = current.path.read_bytes()
+    with pytest.raises(ValueError, match='changed reduced search'):
+        list(review_fold0.current_scores(root))
+    results = list(review_fold0.current_scores(root, representative_only=True))
+    assert len(results) == 4 and all(r['dataset'] == TASK for r in results)
+    with pytest.raises(ValueError, match='requires verified'):
+        list(review_fold0.current_scores(root, strict=False, representative_only=True))
+    capsys.readouterr()
+    monkeypatch.setattr(sys, 'argv', ['review_fold0.py', '--run', str(root), '--representative-only'])
+    review_fold0.main()
+    output = capsys.readouterr()
+    assert 'Representative fold 0 review | ' + TASK in output.err
+    assert output.out and all(json.loads(line)['dataset'] == TASK for line in output.out.splitlines())
+    assert current.path.read_bytes() == before
+    run.scores.unlink()
+    with pytest.raises((OSError, ValueError)):
+        review_fold0.main()
+    assert not capsys.readouterr().out
+
+
+def test_first_review_covers_standard_fold_zero_only():
+    assert set(plan.CHECKPOINT) == {'herg_ki', 'caco2', 'qm9', 'logd'}
+    per_task = {t: plan._paper3_noise_units(t, plan.PAPER3_FULL_GRID_NOISE) for t in plan.CHECKPOINT}
+    assert all(len(set(work)) == len(work) == 31 for work in per_task.values())
+    assert sum(k.startswith('n44__') for work in per_task.values() for k in work) == 24
+
+
 @pytest.mark.parametrize('key', ['n43__gaussian', 'n44__uniform', 'n45__censoring',
                                  'n46', 'n47__gaussian'])
 def test_worker_checks_later_noise_scores_before_lock(run, monkeypatch, key):
@@ -117,6 +158,8 @@ def run(tmp_path, monkeypatch):
     monkeypatch.setattr(worker.runner, 'run_unit', lambda *a, **kw: dict(
         status='ok', rc=0, seconds=1., error=None, log=None))
     current.init({TASK: row}, settings, pointer=False)
+    from _papers_search_fixture import write_views
+    write_views(settings, TASK)
 
     folder = current.root / 'noise' / 'n43_noise_aware_training'
     folder.mkdir()

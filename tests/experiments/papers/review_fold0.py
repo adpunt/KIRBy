@@ -267,7 +267,7 @@ def _records(path, ds, exp, condition, summary, keep_metrics=False, folds=(0,)):
             raise ValueError(f'{source}: missing noise levels or repetitions {sorted(missing)}')
 
 
-def _complete_results(root, state):
+def _complete_results(root, state, *, representative_only=False):
     """Check every checkpoint dataset before reporting any recommendation."""
     from experiments.papers import plan
     from experiments.papers.check_noise import STRUCTURE, training_identity, validate_result
@@ -281,7 +281,8 @@ def _complete_results(root, state):
     current_run.state = state
     current_run._settings = settings
     results = []
-    for ds in dict.fromkeys((*plan.CHECKPOINT, *plan.PAPER3_DATASETS)):
+    tasks = plan.CHECKPOINT if representative_only else dict.fromkeys((*plan.CHECKPOINT, *plan.PAPER3_DATASETS))
+    for ds in tasks:
         entry = state['rows'].get(ds, {})
         units = next((s['units'] for s in entry.get('stages', []) if s['name'] == 'paper3'), {})
         info = DATASET_REGISTRY_DATA[ds]
@@ -330,15 +331,17 @@ def _complete_results(root, state):
             raise ValueError(f'{part}: fold 0 files changed during review')
 
 
-def current_scores(root, *, strict=True):
+def current_scores(root, *, strict=True, representative_only=False):
     """Read individual scores for inspection. The review requires complete results."""
     from experiments.papers import plan
     state = json.loads((root / 'ledger.json').read_text())
     if not state.get('checkpoint'):
         raise ValueError('Fold 0 is incomplete')
     if strict:
-        yield from _complete_results(root, state)
+        yield from _complete_results(root, state, representative_only=representative_only)
         return
+    if representative_only:
+        raise ValueError('The representative review requires verified fold 0 results')
     for ds in plan.PAPER3_DATASETS:
         row = state['rows'].get(ds)
         if not row:
@@ -378,6 +381,8 @@ def main():
     from experiments.papers.ledger import resolve_run
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run')
+    parser.add_argument('--representative-only', action='store_true',
+                        help='Include only the four tasks named for the first review')
     parser.add_argument('--refit-spread', type=Path,
                         help='JSON by dataset, model and metric in the original metric')
     args = parser.parse_args()
@@ -388,12 +393,15 @@ def main():
     # Keep the temporary database for one condition only. A later validation
     # failure must never leave a partial set of recommendations on stdout.
     with tempfile.TemporaryFile(mode='w+', dir=scratch) as report:
-        records = current_scores(root)
+        records = current_scores(root, representative_only=args.representative_only)
         for _, batch in groupby(records, key=lambda r: (r['dataset'], r['_batch'])):
             with tempfile.TemporaryDirectory(dir=scratch) as folder:
                 for item in scores(batch, spread, Path(folder) / 'scores.db'):
                     print(json.dumps(item, allow_nan=False), file=report)
                     count += 1
+        if args.representative_only:
+            from experiments.papers import plan
+            print('Representative fold 0 review | ' + ', '.join(plan.CHECKPOINT), file=sys.stderr)
         report.seek(0)
         shutil.copyfileobj(report, sys.stdout)
     if not count:
