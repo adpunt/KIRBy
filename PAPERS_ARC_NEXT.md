@@ -1,6 +1,6 @@
 # Start the checked experiments on ARC
 
-**Use this block once on the ARC login node.** Leave any separate check running. The block updates the code that waiting jobs will use. It opens three experiments for the prediction tasks that have their inputs.
+**On the ARC login node, paste just this first block.** Leave any separate check running. The block updates the code that waiting jobs will use. It opens three experiments for the prediction tasks that have their inputs.
 
 - Paper 2 compares single views in C01 and checks the effect of feature importance on distances in C04.
 - Paper 3 measures how the distance between molecules relates to the difference in their labels in S01.
@@ -9,42 +9,19 @@ These three experiments passed their separate hERG Ki checks. The rest of each p
 
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy && (
-  set -o pipefail
-  REV=4792ace77c442b964fae3fe369019c4d58a51569
+  V=4ef2554fccea6c8d1e98032d51e16bb18be84823
   P=/data/stat-ecr/scat9264/papers
-  R="$P/run_2026_12_18_72fe9ec7"
-  L=tests/experiments/papers/ledger.py
-  test "$(git branch --show-current)" = similarity-metrics-study &&
-    git diff --quiet HEAD -- || { git --no-pager status --short --branch -uno ; exit 1 ; }
-  git fetch -q origin similarity-metrics-study &&
-    git merge-base --is-ancestor HEAD "$REV" &&
-    git merge --ff-only -q "$REV" &&
-    test "$(git rev-parse HEAD)" = "$REV" && git diff --quiet HEAD -- ||
-    { echo "Check the production revision" ; git rev-parse HEAD ; exit 1 ; }
-  export KIRBY_SKIP_INSTALLS=1
-  source ./setup.sh || exit 1
-  export PYTHONPATH="$PWD/src:$PWD/tests"
-  python3 -Bu "$L" --run "$R" paper2-start --only c01 c04 --apply &&
-  python3 -Bu "$L" --run "$R" paper3-start --only s01 --apply || exit 1
-  report=$(mktemp "$R/logs/first_experiments_XXXXXXXX") || exit 1
-  echo "Full report $report"
-  python3 -Bu tests/slurm_scripts/papers_tonight.py --run "$R" --worker-repo "$PWD" \
-    --check "$P/check_pruned_herg_ki_14327266" --fast-uncapped --scores --track |
-    tee "$report" | awk '
-      /^Failed \| / {task=$3; step=$5; next}
-      /^  Saved error \| / {
-        if (step != "search_pruned" || task !~ /^(ginkgo_acsins|ginkgo_hic|abcov_kd)$/)
-          print task, step, $0
-        next
-      }
-      /^Check [^ ]+ [^ ]+ \| .* \| TIMEOUT \| / {timeouts++; next}
-      /^(Code |Check \||Check active|Active jobs|Main searches recorded|Verified |Invalid |Incompatible |Now |First experiments after|Rebuild \||Production |With both searches|PRODUCTION_PREVIEW=|hERG Ki \||  Final comparison|The four hERG|Work changed|Private check|MoleculeACE \||MOLECULEACE_CHECK=|Check the (private|saved)|  Uncovered|Estimate after updating|Cannot |Progress \||  [^ ]+ \| (capped|uncapped) fold|Paused \|)/
-      END {if (timeouts) print "Earlier jobs at their time limit |", timeouts}
-    '
+  test "$(git branch --show-current)" = similarity-metrics-study && git diff --quiet HEAD -- &&
+    git fetch -q origin similarity-metrics-study && git merge --ff-only -q "$V" &&
+    git diff --quiet "$V" -- . ':(exclude)*.md' ||
+    { echo "Check the production checkout"; git --no-pager status --short --branch -uno; git rev-parse HEAD; exit 1; }
+  bash tests/slurm_scripts/papers_first_experiments.sh "$P/run_2026_12_18_72fe9ec7" "$P/check_pruned_herg_ki_14327266" --apply
 )
 ```
 
-**Send the short output here.** The short report includes new failures such as CDR H3 and identifies any proposed searches on folds that failed. The full report keeps every error, including Ginkgo and AbCoV KD. `Now` is the current queue. `With both searches` estimates what the queue would need after adding augmentation. The preview ID changes when the experiments open.
+**Send the short output here.** `Now` shows current coverage. `With both searches` estimates what the queue would need after adding augmentation. The preview ID changes when the experiments open.
+
+If the connection drops, repeat the same block. It keeps completed work and creates a separate log under `logs/first_experiments_*` on each call. The [command](tests/slurm_scripts/papers_first_experiments.sh) prints new errors such as CDR H3 and keeps all the Ginkgo and AbCoV KD details in the log. It stops if there are local edits to tracked files or the code differs from the checked revision.
 
 ## Check only the failed antibody fits
 

@@ -7,6 +7,12 @@ Status words: not started / in progress / done. Done means the code was run and 
 brief, not only written.
 
 
+## 25 December 2026 · Repeat the opening after a disconnect
+
+A2 and A3 in progress. The [first ARC command](../PAPERS_ARC_NEXT.md) opens C01, C04 and S01 with `tests/slurm_scripts/papers_first_experiments.sh`. It preserves the complete report in a new file each time. Without `--apply` it only runs the report. The five checks in `tests/test_papers_first_experiments.py` used simulated responses and passed, including interruptions during each command.
+
+The ledger code on `4ef2554f` was also checked with the 14:48 counts on synthetic data. A new ledger reader after the Paper 2 change found C01 and C04 open. Repetition opened S01. There were 179 ready calculations, including 73 independent ones. A separate application of both search methods preserved the 3,876 earlier records and brought the total to 4,186. The simulated preview counted 409 ready. The actual queue still requires the ARC report.
+
 ## 25 December 2026 · Paper 2 budget comparison
 
 C03 in progress. [The 39 prediction tasks](../PAPERS_LEDGER_QUESTIONS.md#23-how-should-we-compare-feature-budgets-across-datasets) cover 80 combinations of task and model. Groups and the minimum per model remain open. The December plan has no C03 result.
