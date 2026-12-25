@@ -2,7 +2,9 @@
 
 **Both papers still have work missing from the live ledger.** At the last ARC reading on 25 December, 43 of 195 original folds had verified search scores. Neither paper had a verified production experiment result. The separate hERG Ki checks passed. ARC still used `b0ea8b23` at 19:13 UK time.
 
-**One action on ARC** · [Run the first installation block](PAPERS_ARC_NEXT.md) for `b59491df`. It checks the saved scores before updating the code. It leaves settings, jobs, results and attempts in place. Read the report before correcting H3 or testing the other [15 antibody failures](PAPERS_LEDGER_REVIEW/antibodies.md).
+**One action on ARC** · [Run the first installation block](PAPERS_ARC_NEXT.md) for `b1e0d0b2`. If you already tried `b59491df`, check its report first. It checks the saved scores before updating the code. It leaves settings, jobs, results and attempts in place. Read the report before correcting H3 or testing the other [15 antibody failures](PAPERS_LEDGER_REVIEW/antibodies.md).
+
+**Before starting the final prediction fits** · [Which examples should the neural network use to decide when to stop training?](PAPERS_LEDGER_QUESTIONS.md#which-samples-stop-the-prediction-network-from-training) This affects single views and hybrids in Paper 2 and several comparisons in Paper 3. The current searches can continue.
 
 **Four chats have started** · [Antibodies](codex://threads/01a2aeb4-072b-7a23-9ebd-61a6b1a664a8) · [Searches](codex://threads/01a2aeb6-051a-7b23-89df-5ebae458883d) · [Paper 2](codex://threads/01a2aeb6-1bca-7171-a3eb-ecd13c08dc2c) · [Paper 3](codex://threads/01a2aebc-1397-7680-ad04-b1297dd1a60b). The [handoffs](PAPERS_LEDGER_REVIEW/chats.md) include the existing specialist chats. The main ledger chat checks that the work fits together before giving ARC instructions.
 
@@ -302,6 +304,8 @@ These dated reports preserve earlier readings. [Current actions](#where-to-resum
 <summary>Earlier readings, exact scores, job numbers and implementation checks</summary>
 
 ### Main ledger
+
+**25 December · Installation update.** `b1e0d0b2` fixes how the loader finds the dataset rules. It includes the QM9 split check. The 82 installation and progress checks passed on the reviewed code. The separate group support at `726ac0f0` passed 123 checks and is outside this installation. No experiment changed how it trains.
 
 **25 December · Local checks.** The reviewed revision `b59491df` includes the [C09 correction](PAPERS_LEDGER_REVIEW/paper2.md), a [fold-by-fold report](tests/experiments/papers/original_folds.py), an [installer](tests/slurm_scripts/papers_install.sh) and [stricter checks before antibody retries](PAPERS_LEDGER_REVIEW/antibodies.md). Local tests passed for all four. Installation remains unconfirmed. This revision also includes the four-task noise report at `6bac642c`, contributions by view at `140f28f2`, the extra N43 search check at `20fd5373` and the C21 coverage report. The 82 local installation and progress checks passed. None of these checks ran on ARC.
 

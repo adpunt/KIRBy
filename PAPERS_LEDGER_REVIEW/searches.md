@@ -12,6 +12,8 @@
 
 **Where ARC differs.** The last confirmed production settings selected Pruned and contained the 195 original searches. The additional 310 searches were previewed only. The 400 Full comparisons were closed. Check the live settings and the first saved winners together. Preserve existing results. The separate kNN and similarity searches do not acquire Full winners from the general prediction comparison.
 
+**How groups affect the searches.** The [thesis](../thesis.tex) describes a random early stopping split for the network scoring views. The downstream network used to predict a property receives groups in [the search](../src/kirby/find_best_hybrid.py). Keep these roles separate. The [question for the final prediction fits](../PAPERS_LEDGER_QUESTIONS.md#which-samples-stop-the-prediction-network-from-training) leaves existing searches intact. Changing the evaluator itself could change the selected features and winners. No such change is proposed.
+
 ## Why try capped and uncapped?
 
 At a request for 500 features, capped makes room for added features within 500. Uncapped can exceed 500. A hybrid can also use fewer features than requested. The following [earlier Ginkgo titer results](codex://threads/01a2aeb6-051a-7b23-89df-5ebae458883d) use random forest. Each entry is the highest inner Spearman correlation among 180 matched settings. Higher is better. A different choice won at each budget.

@@ -28,6 +28,8 @@ The [Paper 2 chat](codex://threads/01a2aeb6-1bca-7171-a3eb-ecd13c08dc2c) checked
 
 **Local fixes, 25 December.** The [single-view comparison](../tests/experiments/complexity/c21_single_rep_augmentation.py) now preserves the original features, verifies the score with zero additions and records displacement when a cap applies. It passed 24 local checks. The [census](../tests/experiments/opig_shared_vectors_census.py) now uses the training scores and [checks feature identities](../tests/experiments/papers/census_results.py) against the hybrid selection. These changes passed 52 local checks. Counts alone in earlier files cannot prove that the same features were selected. Verify a matching C02 fold on ARC before using the result.
 
+**Which views can offer more features?** [Two interpretations](../PAPERS_LEDGER_QUESTIONS.md#16-which-comparisons-belong-in-the-separate-paper-2-augmentation-experiment) differ when a hybrid already uses some features from a view. Check both the permitted views and the individual features already selected. The two missing comparisons need a separate restart to avoid repeating other fits.
+
 **How to read the C21 report.** The [preview](../tests/experiments/papers/paper_start.py) identifies the missing comparisons before fitting. The [result check](../tests/experiments/papers/paper_results.py) checks the starting view and the fixed hybrid separately. A scored offer that added zero features counts. A random control, an unchanged starting point or a missing record of the features offered cannot replace the comparison. With no engineered features, only the comparison with other views is possible and its use remains open. The report cannot supply either missing hybrid comparison.
 
 **C21 evidence.** In the earlier Ginkgo colloidal and HIC files all 500 comparisons offering extra features per task dropped original features. With zero additions, 138 comparisons changed score on colloidal and 86 on HIC. In the same files 326 colloidal and 314 HIC comparisons accepted a decoy. Check the decoy against the actual selected hybrid, and match the number of offered features in each random control.
@@ -49,6 +51,8 @@ Check the [search comparisons](../PAPER_2_OUTLINE.md) against the [December sett
 - **Methods.** Local C02 analysis (`tests/analysis/paper2/prediction.py`) supplies each chosen allocation method and best inner score per method. Check all five methods and spread across folds. Document all six search settings, augmentation, three levels of grouped splitting and the [comparison with other methods](../thesis.tex). Explain Jaccard on binary views and support for other pairwise distances.
 
 ## Which predictions need checking?
+
+**C01 and C02.** On QM9 the final DNN can use molecules from the same scaffold for fitting and early stopping. [The measured split comparison](../PAPERS_LEDGER_QUESTIONS.md#which-samples-stop-the-prediction-network-from-training) leaves outer folds unchanged. Decide this before starting the affected DNN predictions. Preserve results of other models.
 
 Use the local task, model, metric and fold list (`tests/analysis/paper2_figure_and_table_register.md`) for all 39 vector tasks. Verify the same ordered samples, labels, groups and training features throughout.
 

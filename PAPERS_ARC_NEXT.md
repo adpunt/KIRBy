@@ -1,10 +1,10 @@
 # Install the ledger corrections on ARC
 
-**Run only this first block on the ARC login node.** The installer checks the saved original folds on a separate copy. If the checks pass, the production checkout moves forward to the reviewed revision. The installer leaves results, settings, attempts and jobs in place. It writes a report under the run’s `logs` directory.
+**Run only this first block on the ARC login node.** If you already tried the earlier installation for `b59491df`, read its `Installed` or `Stopped` report first. The installer checks the saved original folds on a separate copy. If the checks pass, the production checkout moves forward to the reviewed revision. The installer leaves results, settings, attempts and jobs in place. It writes a report under the run’s `logs` directory.
 
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy && (
-  V=b59491df1052cb51b1ecf8dcb5a3a5e019bf21be
+  V=b1e0d0b2bbef92ee6c54bfdbe1d4980700d66d19
   R=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
   set -o pipefail
   git fetch -q origin similarity-metrics-study &&
@@ -22,7 +22,7 @@ The install report includes a preview when these summary errors are present. Use
 
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy && (
-  V=b59491df1052cb51b1ecf8dcb5a3a5e019bf21be
+  V=b1e0d0b2bbef92ee6c54bfdbe1d4980700d66d19
   P=/data/stat-ecr/scat9264/papers
   git diff --quiet "$V" -- . ':(exclude)*.md' || exit 1
   export KIRBY_SKIP_INSTALLS=1
@@ -51,7 +51,7 @@ srun --clusters=arc -p interactive --time=00:59:00 --cpus-per-task=8 --mem=64G -
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy && git fetch origin similarity-metrics-study && (
   P=/data/stat-ecr/scat9264/papers
-  REV=b59491df1052cb51b1ecf8dcb5a3a5e019bf21be
+  REV=b1e0d0b2bbef92ee6c54bfdbe1d4980700d66d19
   D="$P/preview_$REV"
   if ! test -d "$D"; then git worktree add --detach "$D" "$REV" || exit 1; fi
   cd "$D" && test "$(git rev-parse HEAD)" = "$REV" && git diff --quiet HEAD || exit 1
@@ -68,6 +68,8 @@ The check uses the saved training samples from Ginkgo AC-SINS, Ginkgo HIC and Ab
 
 ## Open the three checked experiments
 
+**C01 needs a decision before this combined command.** Review [which samples the prediction network uses to decide when to stop training](PAPERS_LEDGER_QUESTIONS.md#which-samples-stop-the-prediction-network-from-training). C04 and S01 do not need the C01 predictions. Installation leaves all three experiments closed if they were closed before.
+
 **Order of work still needs checking.** The code below permits S01 before Full. The instruction to finish the initial searches before Paper 3 would make S01 wait. Use the separate opening command only after confirming the timing of these three experiments. This does not affect the installation.
 
 **This changes the live settings.** Keep this separate from installation. First check which earlier workers are active. Only open the three experiments when the production version and scope are confirmed. The hERG Ki checks on ARC verified C01 and C04 for Paper 2 and S01 for Paper 3. They depend on the required views. The separate MoleculeACE check has its own requirements.
@@ -78,7 +80,7 @@ The check uses the saved training samples from Ginkgo AC-SINS, Ginkgo HIC and Ab
 
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy && (
-  V=b59491df1052cb51b1ecf8dcb5a3a5e019bf21be
+  V=b1e0d0b2bbef92ee6c54bfdbe1d4980700d66d19
   P=/data/stat-ecr/scat9264/papers
   test "$(git branch --show-current)" = similarity-metrics-study &&
     git diff --quiet HEAD -- && git diff --cached --quiet HEAD -- &&

@@ -2,6 +2,8 @@
 
 ## 25 December 2026 · Ledger and comparison checks
 
+**Training groups.** [The choice for prediction fits](../PAPERS_LEDGER_QUESTIONS.md#which-samples-stop-the-prediction-network-from-training) remains open. Shared code at `726ac0f0` can pass groups through removals and restorations. The 123 local checks passed. N43 to N47 still need [checks of each fit and the saved scores](../PAPERS_LEDGER_REVIEW/paper3.md#which-samples-stop-a-neural-network-from-training). The prediction fits on ARC have not changed.
+
 **In progress.** [Full list for Paper 3](../PAPERS_LEDGER_REVIEW/paper3.md) · [ARC instructions](../PAPERS_ARC_NEXT.md) · [Chat assignments](../PAPERS_LEDGER_REVIEW/chats.md). These are local implementation checks. The last confirmed production code was `b0ea8b23` at 19:13 UK time, with no Paper 3 production result verified.
 
 - **N43.** The regression comparisons still call the tuner on the original and damaged labels. The preview identifies the 24 regression tasks. Resolve this conflict with fixed settings before release. The extra DNN search can also have no importance method in common with Reduced. At `20fd5373` the worker and preview check the available methods before an attempt. The ordinary Reduced checks remain separate. The two groups of queue tests passed 24 and 21 checks. The combined worker and search checks passed 54.

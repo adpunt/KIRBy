@@ -23,6 +23,23 @@ Give the prediction task, the calculation affected, the options, the measured di
 - Question 17 follows the representative noise results on fold 0.
 - Question 18 is closed. Questions 19 to 21 concern Paper 2 only.
 
+## Which samples stop the prediction network from training?
+
+**Open on 25 December.** A neural network can use part of its training set to choose when to stop. Should the network that makes the final predictions keep related samples together at this step?
+
+The [thesis](thesis.tex) describes two different jobs for a neural network. The first scores views so the hybrid can allocate features. Its early stopping split is random. The second predicts the property. The [search](src/kirby/find_best_hybrid.py) gives that prediction model the training groups. The current Paper 2 [single-view](tests/experiments/complexity/c01_rep_characterization.py) and [hybrid](tests/experiments/complexity/c02_complexity_grid.py) prediction fits omit those groups. [Some Paper 3 fits](PAPERS_LEDGER_REVIEW/paper3.md#which-samples-stop-a-neural-network-from-training) do too.
+
+**Measured on the 4,992 corrected QM9 molecules.** The [local check](tests/test_papers_qm9_training_split.py) read the real splits and stopped before building a network. Zero of 4,992 outer test molecules shared a scaffold with training. This stays true with either choice below.
+
+| Early stopping within training | Stopping examples that share a scaffold with a fitting example |
+|---|---:|
+| Random split in the current final fits | 3,000 of 3,995 |
+| Keep scaffolds together, as for prediction during search | 0 of 3,861 |
+
+These counts sum appearances over the five training folds. One molecule can appear more than once. Group sizes change the number used to decide when to stop. The effect on RMSE and time is unmeasured.
+
+I recommend keeping groups together for the prediction fits, with the existing exception for the two Adams scans. The choice leaves the main searches and the separate network that ranks views unchanged. The DNN appears as a downstream model on 26 of 39 Paper 2 tasks and 20 of 30 Paper 3 tasks. Check which fits used the DNN before identifying any results to repeat.
+
 ## QM9 SELFIES conversion
 
 Adelaide wrote “QM9 is my MOST IMPORTANT dataset as it is computed molecular properties (free of noise)”.
@@ -358,6 +375,12 @@ Each task can contribute up to 90 fits per value. Five folds each have up to 16 
 **Verification.** All 48 proposed model, setting and task type combinations constructed locally, including the existing SVM and forest settings. This was a construction check. Tiny examples checked fixed selections, distinct feature counts for capped and uncapped, recovery after interruption and rejection of missing fits. No ARC C16 result was supplied.
 
 ### 16. Which comparisons belong in the separate Paper 2 augmentation experiment?
+
+**When can a view offer more features to a fixed hybrid?** A hybrid can already include features from several views. One option excludes every view that already contributed. The other lets each view offer its best unused features. Remove selected features before taking the requested number. I recommend the second option. The first can leave no candidates when every view contributed.
+
+The [Paper 2 chat](codex://threads/01a2aeb6-1bca-7171-a3eb-ecd13c08dc2c) found ten views and nine offered features per other view in an October Ginkgo colloidal comparison. That gives 81 candidates for one starting view. For illustration, a hybrid using all ten views could receive zero candidates under the first rule or up to 90 under the second. The effect on Spearman correlation and time is unmeasured. The example sets no budget for December.
+
+This affects top features on their own and together with engineered features. Preserve earlier comparisons with identical inputs. Check the chosen feature indices before reuse and allow the two missing fits to start separately. A capped fit can still displace earlier features when space runs out. Record those replacements.
 
 **Open.** [C21](AUGMENTATION.md#paper-2-augmentation-comparison) measures the change in prediction when the starting view stays the same. The hybrid also stays the same. Question 22 already settled how a hybrid wins the main search.
 

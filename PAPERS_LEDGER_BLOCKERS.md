@@ -86,7 +86,7 @@ Use the same samples, labels, groups and folds for that comparison. The sequence
 
 ## Paper 3 decisions and evidence
 
-**Before opening noise experiments**, [check groups within training](PAPERS_LEDGER_REVIEW/paper3.md#which-samples-stop-a-neural-network-from-training). Keep each scaffold or antibody group together when deciding when to stop training. The two Adams scans keep their random folds. Two cases need a separate rule if they occur. A C-Mixup sample has two parents. A cleanup can leave fewer than two groups. Do not change earlier scores on this evidence alone.
+**Before opening noise experiments**, [check groups within training](PAPERS_LEDGER_REVIEW/paper3.md#which-samples-stop-a-neural-network-from-training). [The decision for the prediction network is open](PAPERS_LEDGER_QUESTIONS.md#which-samples-stop-the-prediction-network-from-training). I recommend keeping each scaffold or antibody group together when deciding when to stop training. The two Adams scans keep their random folds. Two cases need a separate rule if they occur. A C-Mixup sample has two parents. A cleanup can leave fewer than two groups. Do not change earlier scores on this evidence alone.
 
 **Before releasing the noise experiments** · [N43 calls the tuner directly](tests/experiments/noise/n43_noise_aware_training.py) for two comparisons even with model tuning disabled. This conflicts with the [implementation brief](PAPER3_IMPLEMENTATION/09_brief_for_codex.md). The preview identifies the affected tasks. The warning alone leaves them eligible if other requirements are met. Resolve the conflict before opening N43. The [noise review](PAPERS_LEDGER_REVIEW/paper3.md#finding-and-handling-noise) also covers three-class HER2, N45 detector results and the fourth N47 comparison.
 

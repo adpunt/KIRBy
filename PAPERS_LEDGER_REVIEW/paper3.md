@@ -79,6 +79,8 @@ Use the [fold 0 review](../tests/experiments/papers/review_fold0.py) with `--rep
 
 ### Which samples stop a neural network from training?
 
+**[The choice is open](../PAPERS_LEDGER_QUESTIONS.md#which-samples-stop-the-prediction-network-from-training).** On QM9, 3,000 of the 3,995 examples used to decide when to stop shared a scaffold with a fitting example. Keeping groups together gave zero of 3,861 across the same five training folds. We have no comparison of the test errors.
+
 **The outer test samples remain separate.** Some [neural networks](../src/kirby/models/dnn.py) split the training samples again to choose when to stop. If the model receives no groups, two molecules from one scaffold can appear on different sides of that split. The same applies to a group of related antibodies. The choice of when to stop can change. Its effect on scores is unmeasured.
 
 The [registered models](../tests/experiments/decided_grid.json) include a DNN on 20 of the 30 tasks, including hERG Ki, Caco-2, QM9 and LogD. N43 also trains a separate network on all 30. Preserve the approved random folds on the two Adams tasks. The [Paper 2 meta-learner correction](paper2.md) does not fix the following fits.
@@ -89,6 +91,10 @@ The [registered models](../tests/experiments/decided_grid.json) include a DNN on
 | [N44](../tests/experiments/noise/n44_detect_and_clean.py) and [N45](../tests/experiments/noise/n45_detector_grading.py) | Match the groups to each retained sample, including restored molecules and shuffled controls. Check the two fits in [two-learner selection](../tests/experiments/noise/n32_iterative_and_dual_selection.py). Their choices can change which samples are flagged. |
 | [N46](../tests/experiments/noise/n46_structure_specific_fixes.py) | Check each training subset, censoring direction and repeated measurement. Keep the hERG IC50 SVM check separate. |
 | [N47](../tests/experiments/noise/n47_noise_measurements.py) | Verify each of the four comparisons, model error, SIMEX, removal and label changes on the correct ordered groups. |
+
+**What is ready locally.** At `726ac0f0` the shared prediction code can accept the training groups in sample order. It keeps them aligned when a cleanup removes molecules or puts them back. A group change prevents reuse of a prediction that used the earlier groups. [The local checks](../tests/test_paper3_training_groups.py) passed along with the existing noise checks, 123 in all. No experiment started passing groups as a result. The [first ARC installation](../PAPERS_ARC_NEXT.md) uses `b1e0d0b2`. It leaves the new option for a separate review.
+
+**Still to do.** If Adelaide chooses to keep groups together, check the order after each transformation in N43 to N47, supply the groups, and include them in every saved comparison and restart check. An experiment can reuse a saved score before it reads the prediction files. An input with two parent molecules or fewer than two groups after cleanup still needs a rule.
 
 **How to check a restart.** Save the training groups used in each affected fit, in order. Reuse requires matching evidence in [saved predictions](../tests/experiments/noise/noise_cache.py), [comparison records](../tests/experiments/noise/noise_identity.py), and [fold checks](../tests/experiments/papers/check_noise.py). A record of all groups in the dataset cannot prove which groups reached a fit. A split with fewer than two groups needs review. Keep earlier files, scores from unaffected fits and feature selections. Check vector feature selection separately before changing any main search.
 
