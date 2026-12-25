@@ -139,6 +139,29 @@ def experiment_folds(folds):
 TRAINING_EXPERIMENTS = frozenset(('s01', 's02', 's05', 's08', 's10'))
 
 
+def augmented_training_inputs(data, task):
+    """Record the actual representation and donor values once for all outer folds."""
+    if not (os.getenv('KIRBY_PAPERS_RUN') and os.getenv('KIRBY_PAPER3') == '1'):
+        return data
+    from experiments.papers import main_augmentation, selected_features, training_views
+    from experiments.papers.search_inputs import digest
+
+    methods = selected_features.conditions(task)[1:]
+    if not methods:
+        return data
+    reps = training_views.prepare(data, data['reps'])
+    # Both searches must use the same donors. The result records the methods
+    # separately, so one copy of the ordered values covers both comparisons.
+    donors = main_augmentation.inputs(
+        task, methods[0], data.get('augmentations'), len(data['labels']))['augmentation']
+    donors.pop('method')
+    inputs = dict(
+        augmentation=donors, view_order=list(reps),
+        views_sha256={k: digest(v) for k, v in reps.items() if k not in training_views.RULES},
+        labels_sha256=digest(data['labels']), groups_sha256=digest(data['groups']))
+    return dict(data, reps=reps, _similarity_inputs=inputs)
+
+
 def fold_training_inputs(data, train, held):
     """Use the same training features to select, rebuild and score each hybrid."""
     if not (os.getenv('KIRBY_PAPERS_RUN') and os.getenv('KIRBY_PAPER3') == '1'):
@@ -146,14 +169,17 @@ def fold_training_inputs(data, train, held):
     from experiments.papers import training_views
     from experiments.papers.search_inputs import digest
 
-    if not training_views.RULES.keys() & data['reps'].keys():
+    inputs = data.get('_similarity_inputs', {})
+    if not inputs and not training_views.RULES.keys() & data['reps'].keys():
         return data, {}
     prepared = training_views.prepare(data, data['reps'])
     current = training_views.for_fold(prepared, train)
     details = training_views.fold_details(current)
-    details['training_inputs'] = dict(
-        train_sha256=digest(train), heldout_sha256=digest(held),
-        sources={k: current[k].inputs.source for k in details['training_views']})
+    sources = {k: current[k].inputs.source for k in details.get('training_views', {})}
+    details['training_inputs'] = dict(inputs, train_sha256=digest(train),
+                                      heldout_sha256=digest(held), sources=sources)
+    if inputs:
+        details['training_inputs']['views_sha256'] = {**inputs['views_sha256'], **sources}
     return dict(data, reps=current), details
 
 

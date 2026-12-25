@@ -227,6 +227,27 @@ def _view_profile(X, labels):
     return rep_result
 
 
+def valid_profile(profile, width, samples):
+    """Check the same view statistics in partial and finished results."""
+    dims = profile['intrinsic_dim']
+    n = min(2000, samples)
+    components = 0 if n < 10 else min(width, 50, n // 5)
+    # An unavailable MI or MLE does not erase the other view measurements.
+    mi = profile['mutual_info']
+    rank = profile['effective_rank']
+    return (not profile.get('error') and not dims.get('error')
+            and dims['nominal_dim'] == width
+            and all(type(value) is int and value > 0
+                    for value in (dims['pca_90'], dims['pca_95'], dims['pca_99']))
+            and profile['mutual_info_n_rows'] == n
+            and profile['mutual_info_n_components_summed'] == components
+            and (mi is None or type(mi) in (int, float) and np.isfinite(mi))
+            and type(rank) in (int, float) and np.isfinite(rank)
+            and bool(profile['effective_rank_method'])
+            and type(profile['effective_rank_n_singular_values_max']) is int
+            and profile['effective_rank_n_singular_values_max'] > 0)
+
+
 def _profile_for_view(X, labels, view, checkpoint, view_hash):
     """Resume the same PCA estimates after a wall timeout."""
     if checkpoint is None:
@@ -235,15 +256,9 @@ def _profile_for_view(X, labels, view, checkpoint, view_hash):
     if checkpoint.done(**key):
         try:
             profile = checkpoint.get(**key)
-            dimensions = profile['intrinsic_dim']
-            if (not profile.get('error') and dimensions['nominal_dim'] == X.shape[1]
-                    and all(dimensions[f'pca_{level}'] > 0 for level in (90, 95, 99))
-                    and profile['mutual_info_n_rows'] == min(2000, X.shape[0])
-                    and profile['mutual_info_n_components_summed'] > 0
-                    and np.isfinite(profile['mutual_info'])
-                    and np.isfinite(profile['effective_rank'])
-                    and profile['effective_rank_method']
-                    and profile['effective_rank_n_singular_values_max'] > 0):
+            if (valid_profile(profile, X.shape[1], X.shape[0])
+                    and profile['mutual_info'] is not None
+                    and profile['mutual_info_n_components_summed'] > 0):
                 print(f"    c01 {view} view statistics resumed", flush=True)
                 return profile
         except (KeyError, TypeError, AttributeError, IndexError, ValueError, OverflowError):

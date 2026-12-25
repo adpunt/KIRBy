@@ -913,11 +913,11 @@ def _scores_in_order(stored, names):
 
 
 def _hybrid_key(rec):
-    """A selected hybrid as (recipe label, training-row score), from its
-    entry_record."""
+    """Compare the selected hybrid, its augmentation and its training score."""
     if not isinstance(rec, dict):
         return None
-    return (rec.get('label'), _score_key(rec.get('train_rows_score')))
+    return (rec.get('label'), rec.get('aug_condition') or 'none',
+            rec.get('budget_features'), _score_key(rec.get('train_rows_score')))
 
 
 def _fold_selection_of(input_id, r):
@@ -949,7 +949,7 @@ def _fold_selection_of(input_id, r):
                 base)
             if sc is not None:
                 d[f'{m} base training-row scores'] = sc
-            d[f'{m} hybrids (label, training-row score)'] = tuple(
+            d[f'{m} hybrids (label, augmentation, budget, training score)'] = tuple(
                 _hybrid_key(h) for h in (s.get('hybrids') or ()))
         kb = tuple(sel.get('knn_base') or ())
         d['knn base representations'] = kb
@@ -964,7 +964,7 @@ def _fold_selection_of(input_id, r):
             # A slot the selection left empty is a value too: one file with a
             # hybrid there and another without disagree.
             if slot in sel:
-                d[f'{slot} (label, training-row score)'] = (
+                d[f'{slot} (label, augmentation, budget, training score)'] = (
                     _hybrid_key(sel[slot]) or 'none selected')
         out[int(f)] = d
     return out
@@ -1138,6 +1138,13 @@ def run(all_dataset_results):
 
         agree = inputs_agreement(present)
         results['input_agreement'][ds_name] = agree
+        if os.getenv('KIRBY_PAPERS_RUN'):
+            missing = {_S02, _S05, _S08} - present.keys()
+            if missing:
+                raise ValueError(f'{ds_name} S09 needs per-fold results from {sorted(missing)}')
+            if agree['status'] != 'agree' or agree['folds_not_compared']:
+                raise ValueError(f"{ds_name} S09 needs matching folds and selections. "
+                                 f"{agree['disagreements']} {agree['folds_not_compared']}")
         if agree['status'] == 'disagree':
             print("    !! the input files disagree about the rows or folds "
                   "they were computed on:")
@@ -1160,6 +1167,8 @@ def run(all_dataset_results):
             try:
                 rows, extras, absent = _READERS[cid](r)
             except Exception as e:
+                if os.getenv('KIRBY_PAPERS_RUN') and cid in (_S02, _S05, _S08):
+                    raise ValueError(f'{ds_name} S09 could not read {cid}. {e}') from e
                 rows, extras = [], {}
                 absent = {_ROW_FIELD[cid]: f'reader raised {type(e).__name__}: {e}'}
             for row in rows:

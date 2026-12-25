@@ -109,6 +109,9 @@ def check_sources(data, dataset, key, count, directory):
     from experiments.orchestrate.plan import MOLECULE_MEAN_SEARCH_DATASETS
     from experiments.papers import ledger, main_augmentation, pruned_winners
 
+    if key in ('c01', 'c04'):
+        from experiments.papers import c01_c04_results
+        c01_c04_results.check_saved(data, dataset, key, count, directory)
     names = training_views.RULES.keys() & set(_views(dataset))
     if directory is None or not names:
         return

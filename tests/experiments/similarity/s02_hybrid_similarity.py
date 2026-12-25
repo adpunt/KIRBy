@@ -88,7 +88,7 @@ from experiments._shared import (
     get_domain_metric, get_model_factories,
 )
 from experiments.similarity.similarity_helpers import (
-    fold_training_inputs, saved_training_fold,
+    augmented_training_inputs, fold_training_inputs, saved_training_fold,
     similarity_activity_correlation, compute_sali,
     run_antibody_cliff_analysis,
     experiment_folds, sim_outer_folds, fold_spread_note, knn_axes, scale_fold,
@@ -777,6 +777,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
                      budgets_distance=budgets_distance, knn_axes=axes,
                      design=_RESULT_FORMAT, paper3=os.getenv("KIRBY_PAPER3")))
 
+    data = augmented_training_inputs(data, dataset_name)
     folds = list(sim_outer_folds(data, config))
     payloads, fold_errors = {}, {}
     papers = similarity_scores.papers()

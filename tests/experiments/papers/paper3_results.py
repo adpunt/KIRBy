@@ -648,28 +648,44 @@ def _similarity_details(key, data):
 def check_similarity_training(task, key, result, *, settings=None, data=None, splits=None):
     """Match each fold to its training features on resume, during audit and before S09."""
     from experiments.orchestrate.plan import MOLECULE_MEAN_SEARCH_DATASETS
-    from experiments.papers import augmentation, plan, training_views
+    from experiments.papers import augmentation, main_augmentation, plan, selected_features, training_views
 
     if task not in plan.PAPER3_DATASETS:
         return
     names = set(augmentation.views_for(task)['general'])
     fitted = names & training_views.RULES.keys()
-    if not fitted:
+    methods = selected_features.expected(settings or {}, task, 'paper3', key).get(selected_features.FIELD, ())
+    if not fitted and not methods:
         return
     try:
         records = _similarity_records(key, result)
+        if key == 's08' and methods:
+            from experiments.similarity.s08_optimal_dimension import check_summary
+            check_summary(result)
         if data is not None:
-            from experiments.similarity.similarity_helpers import fold_training_inputs
+            from experiments.similarity.similarity_helpers import augmented_training_inputs, fold_training_inputs
             prepared = dict(data, reps=training_views.prepare(data, data['reps']))
+            prepared = augmented_training_inputs(prepared, task)
             _require(len(records) == len(splits), f'Incomplete {key} folds for {task}')
         for k, record in enumerate(records):
             why = f'{task} {key} fold {k}'
             _require(record['fold'] == k, f'Different fold for {why}')
             training_views.check(record, names, why)
-            widths = record['training_view_widths']
+            widths = record.get('training_view_widths', {})
             inputs = record['training_inputs']
             sources = inputs['sources']
             hashes = [inputs['train_sha256'], inputs['heldout_sha256'], *sources.values()]
+            if methods:
+                order = inputs['view_order']
+                views = inputs['views_sha256']
+                _require(isinstance(order, list) and len(order) == len(names)
+                         and set(order) == set(views) == names
+                         and all(views[v] == sources[v] for v in fitted),
+                         f'Different representations for {why}')
+                hashes.extend([inputs['labels_sha256'], inputs['groups_sha256'], *views.values()])
+                for method in methods:
+                    main_augmentation.check_inputs(
+                        dict(augmentation=dict(inputs['augmentation'], method=method)), task, method)
             _require(set(widths) == set(sources) == fitted
                      and all(type(w) is int and w > 0 for w in widths.values())
                      and all(re.fullmatch('[a-f0-9]{64}', value) for value in hashes),
@@ -684,11 +700,18 @@ def check_similarity_training(task, key, result, *, settings=None, data=None, sp
                     and task not in MOLECULE_MEAN_SEARCH_DATASETS):
                 from experiments.papers import search_inputs
                 saved, _ = search_inputs._saved(settings, task, 'pruned', k)
-                _require(saved and saved.get('training_views') == record['training_views']
+                _require(saved and saved.get('training_views') == record.get('training_views')
                          and all(saved['widths'][v] == widths[v] and saved['views_sha256'][v] == sources[v]
                                  for v in fitted)
                          and all(saved[field] == inputs[field] for field in ('train_sha256', 'heldout_sha256')),
                          f'Different training inputs from the pruned search for {why}')
+                fields = ('labels_sha256', 'groups_sha256', 'view_order', 'views_sha256',
+                          'train_sha256', 'heldout_sha256')
+                for method in methods:
+                    other, _ = search_inputs._saved(settings, task, 'pruned', k, method)
+                    _require(other and all(saved[f] == other[f] == inputs[f] for f in fields)
+                             and other['augmentation'] == dict(inputs['augmentation'], method=method),
+                             f'Different inputs from the {method} search for {why}')
     except (KeyError, TypeError, AttributeError, IndexError) as exc:
         raise ValueError(f'Incomplete training inputs for {task} {key}') from exc
 
@@ -699,6 +722,13 @@ def _similarity(name, key, data, folds, settings):
         _require(data['per_dataset'].get(name) and not data.get('error')
                  and all(r['dataset'] == name for r in data['table']),
                  f'Missing similarity summary for {name}')
+        from experiments.papers import selected_features
+        if data.get(selected_features.FIELD):
+            agreement = data['input_agreement'][name]
+            _require(agreement['status'] == 'agree' and not agreement['folds_not_compared']
+                     and not agreement['disagreements'] and not data['inputs_not_read'][name]
+                     and set(_SUMMARY_INPUTS) <= set(data['per_dataset'][name]['rows_by_input']),
+                     f'Different similarity inputs for {name}')
         return
     scores = data['results'] if key == 's10' else data
     records = _similarity_records(key, data)
@@ -771,8 +801,8 @@ def validate_result(path, name, key, data, settings, *, reduced_search_ids=None)
                 from experiments.papers import augmentation, s05_distances, training_views
                 _require(data.get('s05_distances') == s05_distances.FORMULAS,
                          f'{name} s09 needs the S05 binary and count distance checks')
-                if (name in plan.PAPER3_DATASETS and
-                        training_views.RULES.keys() & set(augmentation.views_for(name)['general'])):
+                if (name in plan.PAPER3_DATASETS and (data.get(selected_features.FIELD) or
+                        training_views.RULES.keys() & set(augmentation.views_for(name)['general']))):
                     _, evidence = similarity_inputs(path.parent.parent, name, settings,
                                                     reduced_search_ids[name])
                     _require(data.get('similarity_training_views') == evidence['similarity_training_views'],

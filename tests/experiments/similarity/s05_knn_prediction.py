@@ -85,7 +85,7 @@ from experiments.decided_grid import decided_models, decided_search, is_decided
 from experiments.papers import s05_distances, similarity_scores
 from experiments.papers.model_limits import training_size
 from experiments.similarity.similarity_helpers import (
-    fold_training_inputs, saved_training_fold,
+    augmented_training_inputs, fold_training_inputs, saved_training_fold,
     experiment_folds, sim_outer_folds, fold_spread_note, knn_axes, scale_fold, knn_sweep,
     best_knn_setting, fold_similarity_selection, build_fold_entry,
     entry_record,
@@ -175,6 +175,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     models = [m for m in decided_models(dataset_name, 'general') if m != 'knn']
     imp_method, imp_tier, imp_decided = single_importance_method(dataset_name)
 
+    data = augmented_training_inputs(data, dataset_name)
     folds = sim_outer_folds(data, config)
     n_folds = len(folds)
     size = training_size(dataset_name, experiment_folds(folds), len(labels))

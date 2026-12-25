@@ -84,6 +84,7 @@ import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
+import json
 import time
 import numpy as np
 
@@ -101,7 +102,7 @@ from experiments.papers.additional_search import record_id, reduced
 from experiments.papers import similarity_scores
 from experiments.papers.model_limits import s08_fold_complete, training_size
 from experiments.similarity.similarity_helpers import (
-    fold_training_inputs, saved_training_fold,
+    augmented_training_inputs, fold_training_inputs, saved_training_fold,
     experiment_folds, sim_outer_folds, fold_spread_note, knn_axes, scale_fold, knn_lists,
     knn_from_lists, score_prediction, fold_similarity_selection,
     build_fold_entry, entry_record, sac_pair_sample, SIM_FOLD_SEED,
@@ -880,6 +881,22 @@ def _summarise(results, folds, *, models, axes, lower_is_better, gen_budgets,
     results['sac_reselected_distance'] = first
 
 
+def check_summary(result):
+    """Recalculate the budget comparisons read by S09 from the saved fold scores."""
+    expected = {}
+    try:
+        _summarise(expected, result['folds'], models=result['models'], axes=result['knn_axes'],
+                   lower_is_better=result['lower_is_better'], gen_budgets=result['general_budgets'],
+                   dist_budgets=result['distance_budgets'])
+        for field, values in expected.items():
+            # Undefined correlations can be NaN, which cannot compare equal directly.
+            if json.dumps(convert_numpy(values), sort_keys=True) != json.dumps(
+                    convert_numpy(result[field]), sort_keys=True):
+                raise ValueError(f'S08 {field} differs from the saved fold scores')
+    except (AttributeError, KeyError, IndexError, TypeError, OverflowError) as exc:
+        raise ValueError(f'Incomplete S08 budget comparison. {exc}') from exc
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 
 def run(data, config, output_dir, dataset_name, **kwargs):
@@ -895,6 +912,7 @@ def run(data, config, output_dir, dataset_name, **kwargs):
     task_type = data['task_type']
     is_clf = task_type == 'classification'
     n_sample = int(kwargs.get('n_sample', 5000))
+    data = augmented_training_inputs(data, dataset_name)
     folds = sim_outer_folds(data, config)
     n_folds = len(folds)
     size = training_size(dataset_name, experiment_folds(folds), n_mol)

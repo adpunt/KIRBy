@@ -347,17 +347,22 @@ def _check_c04(data, ds, count, settings):
     # the search space supplied to decided_config through the environment.
     grid = {'fast': fast_space_lists, 'full': full_space_lists}.get(space)
     methods = (grid(use_environment=False) if grid else decided_search(ds))['importance_methods']
-    if (not data.get('paper2_joined_views') or not methods or set(data.get('methods') or {}) != set(methods)
-            or sorted(data.get('importance_methods') or []) != sorted(methods)):
+    if (not data.get('paper2_joined_views') or not methods or not isinstance(data.get('methods'), dict)
+            or set(data['methods']) != set(methods) or not isinstance(data.get('importance_methods'), list)
+            or not all(isinstance(m, str) for m in data['importance_methods'])
+            or sorted(data['importance_methods']) != sorted(methods)):
         raise ValueError('Expected c04 on joined views for every importance method')
     for method in methods:
-        sim = data['methods'][method].get('similarity') or {}
-        shuffled = sim.get('shuffled_dataset_metric_per_shuffle_per_fold') or []
-        if len(shuffled) != 3:
+        result = data['methods'][method]
+        if not isinstance(result, dict) or not isinstance(result.get('similarity'), dict):
+            raise ValueError(f'Incomplete c04 scores for {method}')
+        sim = result['similarity']
+        shuffled = sim.get('shuffled_dataset_metric_per_shuffle_per_fold')
+        if not isinstance(shuffled, list) or len(shuffled) != 3:
             raise ValueError('Expected 3 weight permutations per fold')
         for scores in [sim.get('unweighted_dataset_metric_per_fold'),
                        sim.get('weighted_dataset_metric_per_fold'), *shuffled]:
-            if not scores or len(scores) != count or any(
+            if not isinstance(scores, list) or len(scores) != count or any(
                     type(v) not in (float, int) or not math.isfinite(v) for v in scores):
                 raise ValueError(f'Incomplete c04 scores for {method}')
 
