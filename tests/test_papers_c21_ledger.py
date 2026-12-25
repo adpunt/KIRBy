@@ -13,6 +13,23 @@ from experiments.complexity import c21_single_rep_augmentation as c21
 from experiments.papers import augmentation, paper2
 
 
+def test_c21_replacements_require_the_cap_and_each_donor_is_counted():
+    record = dict(base_heldout_score=.8, aug_heldout_score=.7, base_dim=4,
+                  n_base_kept=3, n_base_removed=1, n_base_displaced=1, n_added=1,
+                  final_dim=4, kept=['donor'], kept_detail={'donor': 1},
+                  decoys=dict(noise=0, echo=0))
+    paper2._check_c21_view(record, 'capped')
+    for method in ('uncapped', 'all'):
+        with pytest.raises(ValueError, match='starting view'):
+            paper2._check_c21_view(record, method)
+        added = dict(record, n_base_kept=4, n_base_removed=0, n_base_displaced=0, final_dim=5)
+        paper2._check_c21_view(added, method)
+        with pytest.raises(ValueError, match='starting view'):
+            paper2._check_c21_view(added, 'capped')
+        with pytest.raises(ValueError, match='donor'):
+            paper2._check_c21_view(dict(added, kept_detail={'wrong': 1}), method)
+
+
 def settings(hybrid):
     spec = dict(view='view', hybrid=hybrid, top_n=2, n_seeds=1,
                 candidate_ranking='residual_correlation', max_candidates=4)
@@ -159,6 +176,13 @@ def test_independent_augmentation(monkeypatch, task, hybrid, engineered):
         augmentation.check_sources(value, task, 'example/complexity')
 
     check(result)
+    for change in (dict(aug_heldout_score=.124),
+                   dict(n_base_kept=3, n_base_removed=2, final_dim=3),
+                   dict(n_added=1), dict(n_added=False), dict(n_base_displaced=1)):
+        broken = copy.deepcopy(result)
+        broken['rep_results'][-1]['per_fold'][0].update(change)
+        with pytest.raises(ValueError, match='c21'):
+            check(broken)
     altered = copy.deepcopy(result)
     altered['aug_reps'] = [] if engineered else ['phantom']
     with pytest.raises(ValueError, match='Incomplete c21'):

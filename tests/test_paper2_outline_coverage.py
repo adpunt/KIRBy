@@ -96,11 +96,14 @@ def test_c21_requires_both_comparisons_and_accepts_null_baseline_augmentation():
     settings = dict(paper2=dict(c21_admission={'logd': ['capped']},
                                 c21_comparison={'logd': example}))
     conditions = augmentation.single_conditions(example['top_n'])
+    views = augmentation.views_for('logd')
     result = dict(dataset='logd', metric_name='rmse', lower_is_better=True,
                   models=['svm', 'dnn'], admission_methods_run=['capped'], n_folds=5,
                   result_version=augmentation.VERSION, top_n=example['top_n'],
                   paper2_comparison=dict(example, methods=['capped']),
                   selection='fixed', selection_scope='fold_train_rows', base_reps=['ecfp4'],
+                  base_dims={v: 2048 for v in views['general']},
+                  aug_reps=sorted(views['augmentation']),
                   rep_results=[], hybrid_results=[],
                   summary=dict(n_tests=2 * len(conditions), n_skipped=0))
     for model in result['models']:
@@ -115,7 +118,12 @@ def test_c21_requires_both_comparisons_and_accepts_null_baseline_augmentation():
                 result['rep_results'].append(dict(
                     common, condition=condition, base_rep='ecfp4', aug_status='ok' if augmented else 'baseline',
                     per_fold=[dict(fold=i, base_heldout_score=.8, base_dim=2048,
-                                   aug_heldout_score=.7 if augmented else None, **controls) for i in range(5)]))
+                                   aug_heldout_score=.7 if augmented else None,
+                                   n_base_kept=2047 if augmented else 2048, final_dim=2048,
+                                   n_added=int(augmented), n_base_displaced=int(augmented),
+                                   n_base_removed=int(augmented), kept=['__echo__'] if augmented else [],
+                                   kept_detail={'__echo__': 1} if augmented else {},
+                                   **controls) for i in range(5)]))
             result['hybrid_results'].append(dict(common, aug_status='ok', budget=100,
                 per_fold=[dict(fold=i, heldout_score=.7, **controls) for i in range(5)]))
     paper2.validate(result, 'logd', 'c21', settings)

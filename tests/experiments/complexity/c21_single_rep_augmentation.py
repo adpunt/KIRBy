@@ -27,13 +27,10 @@ The methods themselves are compared against each other in the framework
 augmentation experiment, which sweeps the ranker, the per-donor cap, the size
 rule and the margin.
 
-NO SEARCH. Every non-baseline condition constructs the blueprint directly — one
-base rep gets 100% of the budget at its full native dimension. Allocation and
-internal-evaluator cannot change a single-rep selection. Importance can
-(corrected 2026-10-05, tracker C21a): base features with importance 0 are not
-kept, so it is taken from the decided grid. The H_* arms build a fixed
-multi-rep recipe rather than picking one by argmax over the same folds they
-are then scored on.
+For single views, the usual hybrid build chooses the donor features. For
+held-out scoring, uncapped and all append the chosen features to the full
+view in its original order. Capped keeps the builder's choice of replacements.
+With zero additions the comparison reuses the full view's score for the fold.
 
 Two decoy donors are planted into the same pool as the real ones, unless
 --no-decoys: a block of pure Gaussian noise as wide as the real donors
@@ -1304,13 +1301,8 @@ def run(data, config, output_dir, dataset_name, top_n=DEFAULT_TOP_N,
             is_baseline = aug_dict is None
             arm_name = cond_name if is_baseline else f'{cond_name}__{strategy}'
 
-            # No search. With one base rep the recipe is fully determined:
-            # 100% of the budget goes to that rep, and budget = its full native
-            # dimension. Allocation and internal_evaluator cannot change a
-            # single-rep selection. Importance CAN (corrected 2026-10-05,
-            # tracker C21a): base features with importance 0 are not kept, so
-            # it is taken from the decided grid (_single_rep_recipe). The
-            # admission method chooses which extra features to keep.
+            # The budget is the full width. The importance method can still
+            # omit or reorder original features during donor selection.
             bp = None
             if not is_baseline:
                 bp = Blueprint(
@@ -1318,7 +1310,7 @@ def run(data, config, output_dir, dataset_name, top_n=DEFAULT_TOP_N,
                     allocation_method=srec['allocation_methods'],  # 1 rep -> 100%
                     importance_method=srec['importance_methods'],
                     internal_evaluator=srec['internal_evaluators'],  # inert (no search)
-                    budget=base_dim,                           # keep all base features
+                    budget=base_dim,
                     step_size=5,
                     augmentation_strategy=strategy,
                     aug_per_source_budget=per_source,
@@ -1439,35 +1431,48 @@ def run(data, config, output_dir, dataset_name, top_n=DEFAULT_TOP_N,
                             # so they must measure it.
                             precomputed_alloc_scores={base_name: 1.0})
 
-                        # 0/1 features stay unscaled (2026-10-05, 2.3 item 17).
-                        scaler_h = FeatureScaler()
-                        Xtr_h = scaler_h.fit_transform(Xtr_h)
-                        Xva_h = scaler_h.transform(Xva_h)
-                        mean_h, _ = _fit_score_seeds(Xtr_h, y_train, Xva_h, y_val,
-                                                     model_factory, metric_fn, n_seeds)
-                        scores_aug.append(mean_h)
-
-                        aug_info = feature_info.get('augmentation_info', {})
-                        # Per-source detail: which rep donated how many columns.
+                        # Count admitted features directly. A donor can replace
+                        # an original feature without changing the total width.
+                        aug_info = feature_info.get('augmentation_info')
                         kept_detail = {
-                            k: int(v.get('n_features', 0))
+                            k: int(v['n_features'])
                             for k, v in (aug_info or {}).items()
                         }
-                        # 2026-10-05: counted from the recipe, not from the
-                        # width. n_added was max(0, final_dim - base_dim),
-                        # which read 0 whenever base features were removed:
-                        # the hybrid at budget=base_dim keeps only base
-                        # features with importance above zero (about 1300
-                        # base features removed on one dataset), before any
-                        # extra is admitted. n_base_removed counts every base
-                        # feature not in the final matrix, for either reason;
-                        # n_base_displaced is the part capped evicted to make
-                        # room for extras (phase_b_replaced, 0 for uncapped).
                         n_added = int(sum(kept_detail.values()))
-                        _bi = feature_info.get(base_name)
-                        n_base_kept = (int(_bi.get('n_features', 0))
-                                       if isinstance(_bi, dict)
+                        base_info = feature_info.get(base_name)
+                        n_base_kept = (int(base_info['n_features'])
+                                       if isinstance(base_info, dict)
                                        else int(Xtr_h.shape[1]) - n_added)
+                        # A build can record just the starting view. An empty
+                        # record alone cannot establish that no donor was used.
+                        fixed_view = (
+                            (base_info is not None or aug_info is not None)
+                            and (strategy in ('uncapped', 'all')
+                                 or (strategy == 'capped' and n_added == 0)))
+                        if fixed_view:
+                            built_width = n_base_kept + n_added
+                            if Xtr_h.shape[1] != built_width or Xva_h.shape[1] != built_width:
+                                raise ValueError('Inconsistent C21 single-view feature counts')
+                        if fixed_view and n_added == 0:
+                            # The same fold, model and seeds already scored the
+                            # whole ordered view, including zero-importance features.
+                            mean_h = scores_base[fold_idx]
+                            n_base_kept = final_dim = base_dim
+                        else:
+                            if fixed_view and n_added:
+                                # Both matrices end with the same admitted donor
+                                # features. Keep their order and restore the full
+                                # starting view before fitting the scaler.
+                                Xtr_h = np.hstack((train_base[base_name], Xtr_h[:, n_base_kept:]))
+                                Xva_h = np.hstack((val_base[base_name], Xva_h[:, n_base_kept:]))
+                                n_base_kept = base_dim
+                            final_dim = Xtr_h.shape[1]
+                            scaler_h = FeatureScaler()
+                            Xtr_h = scaler_h.fit_transform(Xtr_h)
+                            Xva_h = scaler_h.transform(Xva_h)
+                            mean_h, _ = _fit_score_seeds(Xtr_h, y_train, Xva_h, y_val,
+                                                         model_factory, metric_fn, n_seeds)
+                        scores_aug.append(mean_h)
                         fold_aug_info.append({
                             'kept': sorted(kept_detail),
                             'kept_detail': kept_detail,
@@ -1476,7 +1481,7 @@ def run(data, config, output_dir, dataset_name, top_n=DEFAULT_TOP_N,
                             'n_base_removed': int(base_dim - n_base_kept),
                             'n_base_displaced': int(
                                 feature_info.get('phase_b_replaced') or 0),
-                            'final_dim': Xtr_h.shape[1],
+                            'final_dim': final_dim,
                             # How many features this fold took from each decoy.
                             # Both should be 0. Anything above 0 says the rule
                             # admits pure noise, or admits near-copies of what

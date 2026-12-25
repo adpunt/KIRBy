@@ -456,6 +456,29 @@ def _check_c16(data, models, settings):
                                   budgets, families, sweeps)
 
 
+def _check_c21_view(fold, method):
+    """Verify the contribution of added features against the same full view."""
+    from experiments._shared import ECHO_DONOR, NOISE_DONOR
+
+    before = _score(fold, 'base_heldout_score')
+    after = _score(fold, 'aug_heldout_score')
+    names = ('base_dim', 'n_base_kept', 'n_base_removed', 'n_base_displaced', 'n_added', 'final_dim')
+    counts = [fold.get(key) for key in names]
+    if any(type(n) is not int or n < 0 for n in counts):
+        raise ValueError('Missing or invalid c21 feature count')
+    width, kept, removed, displaced, added, final = counts
+    details = fold.get('kept_detail')
+    if (not width or not final or kept + removed != width or kept + added != final
+            or not isinstance(details, dict)
+            or any(not isinstance(k, str) or type(v) is not int or v < 0 for k, v in details.items())
+            or sum(details.values()) != added or sorted(details) != fold.get('kept')
+            or fold.get('decoys') != {'noise': details.get(NOISE_DONOR, 0), 'echo': details.get(ECHO_DONOR, 0)}):
+        raise ValueError('Inconsistent c21 donor or starting feature counts')
+    if (displaced > min(added, removed) or (method == 'capped' and final > width)
+            or (method != 'capped' and removed) or (not added and (removed or before != after))):
+        raise ValueError('Inconsistent c21 starting view or zero-addition score')
+
+
 def _check_c21(data, ds, settings, count, models):
     from experiments.papers import augmentation
     comparison = augmentation.request(settings, ds)
@@ -512,7 +535,7 @@ def _check_c21(data, ds, settings, count, models):
                 if single:
                     original = (_score(fold, 'base_heldout_score'), fold['base_dim'])
                     if strategy != 'none':
-                        _score(fold, 'aug_heldout_score')
+                        _check_c21_view(fold, strategy)
                 else:
                     _score(fold)
                     if comparison['hybrid'] == 'fixed':
