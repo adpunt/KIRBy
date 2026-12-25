@@ -1,9 +1,9 @@
 # Papers 2 and 3 · decisions, work and ARC handoff
 
-**[Current counts and next actions](PAPERS_TONIGHT.md#where-to-resume)** · 25 December 2026. [Start the three checked experiments on ARC](PAPERS_ARC_NEXT.md). The December reports below are historical.
-[Copy the ARC handoff](#optional-handoff-for-a-second-chat) · [Preview augmentation](tests/slurm_scripts/runbook/PAPERS.md#augmentation-in-the-main-pruned-search) · [Decision record](PAPERS_LEDGER_QUESTIONS.md) · [Search scores and hours](AUGMENTATION.md#how-much-time-did-the-searches-take) · [Checks and failures](PAPERS_LEDGER_CHECKS.md) · [Run history](PAPERS_LEDGER_STATUS.md)
+**[Current counts and next actions](PAPERS_TONIGHT.md#where-to-resume)** · 25 December 2026. [Install the reviewed changes on ARC](PAPERS_ARC_NEXT.md). The December reports below are historical.
+[Continue the separate chats](PAPERS_LEDGER_REVIEW/chats.md) · [Preview augmentation](tests/slurm_scripts/runbook/PAPERS.md#augmentation-in-the-main-pruned-search) · [Decision record](PAPERS_LEDGER_QUESTIONS.md) · [Search scores and hours](AUGMENTATION.md#how-much-time-did-the-searches-take) · [Checks and failures](PAPERS_LEDGER_CHECKS.md) · [Run history](PAPERS_LEDGER_STATUS.md)
 
-**One shared master list is enough.** The main ledger chat maintains the [list and search options](PAPERS_TONIGHT.md#where-can-two-questions-share-a-search). The existing ARC chat checks job progress and saved scores. The handoff below is for replacing a chat. There is no need to start a third one.
+**Parallel work.** The [master list](PAPERS_TONIGHT.md#where-to-resume) links [the assignments and handoffs](PAPERS_LEDGER_REVIEW/chats.md), including separate reviews of the two outlines. The main ledger chat integrates verified work. The ARC progress chat checks jobs and saved scores. Adelaide decides open scientific settings.
 
 **25 December, 19:11 UK time.** The [H3 check](PAPERS_TONIGHT.md#arc-progress) brings the independent total to 43 verified original folds. The last ledger reading showed 39 complete. [Preview the correction](PAPERS_ARC_NEXT.md#recover-the-four-h3-results) before spending more time on those four folds. The Ginkgo AC-SINS, Ginkgo HIC and AbCoV KD failures have a different cause to investigate. Keep job estimates separate from the count of complete searches.
 
@@ -30,7 +30,7 @@ Uncapped augmentation can take the total above 500. The [ARC preview](tests/slur
 
 [The small fit](PAPERS_LEDGER_CHECKS.md) used artificial samples. It verified the SVM scores saved for all three methods and the features on held-out samples. The result gives no estimate of the benefit on any real prediction task.
 
-**Reading the results.** C02 keeps each condition separate when averaging training scores. At a given budget it records all tied conditions. The shared vector census counts the hybrid that actually won, including the added features. C08, C09, C17, C18, C19 and C22 keep the requested budget and check how many features were actually used. C11 records added features per fold. C24 counts added features when measuring how consistently the same features win across folds. It distinguishes the hybrid chosen by the main search from a separate search that leaves out two folds. C18 uses the actual views and feature count in its matched comparison. C22 still measures the effect of shuffling each original view while keeping added features fixed. S02 and S08 now compare conditions at each budget. Local examples for each change are in the [check record](PAPERS_LEDGER_CHECKS.md).
+**Reading the results.** C02 keeps each condition separate when averaging training scores. At a given budget it records all tied conditions. The shared vector census counts the hybrid that actually won, including the added features. C08, C09, C17, C18, C19 and C22 keep the requested budget and check how many features were actually used. C11 records added features per fold. C24 counts added features when measuring how consistently the same features win across folds. It distinguishes the hybrid chosen by the main search from a separate search that leaves out two folds. C18 uses the actual views and feature count in its matched comparison. Earlier C22 code could leave added features unmeasured. The change at `140f28f2` checks each contributing view including donors. Verify the result on ARC. S02 and S08 now compare conditions at each budget. Local examples for each change are in the [check record](PAPERS_LEDGER_CHECKS.md).
 
 **What remains on ARC.** The separate checkout at `6dd51f30` previewed 310 new searches for production and ten for the isolated check. Waiting jobs were still using `b0ea8b23`. The previews fit no models. Keep existing searches, original attempts and completed work. Verify that each condition uses the same samples, groups and inner splits.
 Check donor names, order and values on reuse. Check all models, budgets and exact ties against stored scores in the original metric.
@@ -39,9 +39,9 @@ Keep separate pretraining searches independent. No changes to November or shared
 
 ## Last report from ARC
 
-[Current ARC readings](PAPERS_TONIGHT.md#arc-progress) supersede the earlier figures below.
+The [19:13 reading on 25 December](PAPERS_TONIGHT.md#arc-progress) found 105 ready calculations and 148 waiting jobs. The ledger recorded 39 original folds complete. Independent checks verified another four H3 folds. Correct those records before further attempts. Each of the three other affected antibody tasks exhausted both attempts on five folds. The [antibody handoff](PAPERS_LEDGER_REVIEW/antibodies.md) covers all 15.
 
-Read [where to resume](PAPERS_TONIGHT.md#where-to-resume) for the current actions and [ARC progress](PAPERS_TONIGHT.md#arc-progress) for the scores and job numbers. On 25 December ARC verified all 17 completed original pruned folds. All five folds on each of AC-SINS, Ginkgo HIC and anti-coronavirus binding failed twice. These 15 folds cannot retry automatically. On 25 December at 02:04 UK time, 150 waiting ARC jobs covered all 123 ready calculations, including 11 retries after timeouts. No additional jobs were needed. Recheck coverage when more work opens.
+[Account for all 195 original folds](PAPERS_TONIGHT.md#where-are-all-195-folds) and recheck coverage after each change.
 The December plan does not yet include `reduced_check`. The preview would add 400 closed comparisons. It was never applied.
 All 31 completed builds passed the file and header checks. The loader checks the sample order and values before fitting.
 The older ARC preview showed no eligible Paper 2 experiment. With Question 18 closed the local preview counts 528 calculations with no further Paper 2 settings required and 349 awaiting a choice or an earlier experiment. Each still needs its inputs checked. The earlier preview counted the independent MoleculeACE check without its inputs. The corrected preview checks the 30 private files first. Neither preview opened a paper.
@@ -97,14 +97,14 @@ The first four items below were separate reasons for waiting in the settings pre
 | 17 · Noise experiments | Review the 31 standard calculations on fold 0 for each of hERG Ki, Caco-2, QM9 HLG and LogD. Review the 124 results before choosing any cuts for later folds. Check cutoff and alternative cleanup comparisons against the corresponding standard results. |
 | 8 and 9 · Separate MoleculeACE pair classifier | At a gap of at least 2.000 log units, two conversions changed 15 and 130 labels among 559,447 pairs relative to the recorded decimals. Separately, the 10,000-example SVM limit affects 6,093 of 115,010 fits. Resolve these for the classifier alone. It does not select a similarity coefficient. |
 
-Pretraining still needs verified locations and build records for the ChEMBL and combined ChEMBL and ZINC15 lists. Never use the 979-molecule check file as a corpus.
+[Pretraining](PAPERS_LEDGER_REVIEW/inputs.md#what-remains-before-pretraining) passed input checks for all four objectives on ARC. Recheck the exclusions against the corrected QM9 molecules before release. Never use the 979-molecule check file as a corpus.
 Keep the agreed matched learning rates 0.001 and 0.0001, 256 samples per batch, patience 20 and all layers trainable.
 Calculate the regression label mean and standard deviation using only the samples that update the weights. Average validation loss over every prediction scored.
 
 ## Optional handoff for a second chat
 
-The [ARC progress chat](codex://threads/01a2a861-b9d7-7ac3-8a2e-1e1546d9d7ed) has the handoff. On 25 December the report counted 38 of 55 completed pretraining searches. The [record of saved scores](PAPERS_TONIGHT.md#arc-progress) separates the main and pretraining searches for Factor Xa fold 1. The latest count including retries covered the 123 ready calculations with 150 waiting jobs. One chat is enough for ARC.
-The main chat owns augmentation and the decisions for Papers 2 and 3. Use the text below only if the ARC chat needs replacing.
+The [ARC progress chat](codex://threads/01a2a861-b9d7-7ac3-8a2e-1e1546d9d7ed) has the handoff. On 25 December ARC verified 41 of 55 pretraining comparisons. The [record of saved scores](PAPERS_TONIGHT.md#arc-progress) separates the main and pretraining searches for Factor Xa fold 1. The 19:13 reading showed 148 waiting jobs for 105 ready calculations, including retries.
+The main chat coordinates the [separate assignments](PAPERS_LEDGER_REVIEW/chats.md). Adelaide decides the settings. Use the text below only if the ARC chat needs replacing.
 
 ```text
 Read CLAUDE.md, VOCABULARY.md, AGENTS.md and PAPERS_LEDGER_BLOCKERS.md. Take over ARC progress reporting for run_2026_12_18_72fe9ec7. Give me one short command block at a time. Read PAPERS_TONIGHT.md and compare the latest ARC report with the listed timeouts. Report progress since that reading and which attempts actually resumed. Track QM9, hERG, FLAb, slow jobs and whether enough jobs are waiting. Leave code, settings, jobs and caches unchanged. Send each short report to the main Codex thread 01a27ea6-ed61-7941-8e52-e7602e6f134d using send_message_to_thread. If unavailable, give me the summary to paste there.

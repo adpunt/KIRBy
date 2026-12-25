@@ -1,41 +1,30 @@
-# Start the checked experiments on ARC
+# Install the ledger corrections on ARC
 
-For the [H3 preview](#recover-the-four-h3-results) alone, skip ahead. That preview leaves all experiments as they are.
-
-**To open just C01, C04 and S01, use this first block on the ARC login node.** Leave any separate check running. The block updates the code that waiting jobs will use. It opens three experiments for the prediction tasks that have their inputs.
-
-- Paper 2 compares single views in C01 and checks the effect of feature importance on distances in C04.
-- Paper 3 measures how the distance between molecules relates to the difference in their labels in S01.
-
-These three experiments passed their separate hERG Ki checks. The rest of each paper stays closed. This block preserves searches, leaves MoleculeACE alone and submits no jobs. The last command previews the capped and uncapped searches.
+**Run only this first block on the ARC login node.** The installer checks the saved original folds on a separate copy. If the checks pass, the production checkout moves forward to the reviewed revision. The installer leaves results, settings, attempts and jobs in place. It writes a report under the run’s `logs` directory.
 
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy && (
-  V=401779559552cb98e133c413e603d5f70ac79558
-  P=/data/stat-ecr/scat9264/papers
-  test "$(git branch --show-current)" = similarity-metrics-study && git diff --quiet HEAD -- &&
-    git fetch -q origin similarity-metrics-study && git merge --ff-only -q "$V" &&
-    git diff --quiet "$V" -- . ':(exclude)*.md' ||
-    { echo "Check the production checkout"; git --no-pager status --short --branch -uno; git rev-parse HEAD; exit 1; }
-  bash tests/slurm_scripts/papers_first_experiments.sh "$P/run_2026_12_18_72fe9ec7" "$P/check_pruned_herg_ki_14327266" --apply
+  V=4e458c4ce390198fe77185fe617be606fd8332bd
+  R=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
+  set -o pipefail
+  git fetch -q origin similarity-metrics-study &&
+  git show "$V:tests/slurm_scripts/papers_install.sh" | bash -s -- --install "$V" "$R"
 )
 ```
 
-**Send the short output here.** `Now` shows current coverage. `With both searches` estimates what the queue would need after adding augmentation. The preview ID changes when the experiments open.
+**Read the last line beginning with `Installed` or `Stopped`.** If installation stopped, keep any local edits and send the message and full report path to the ledger chat. If installation succeeded, confirm the installed revision, the count of verified original folds and the proposed H3 correction. A running worker can still use earlier code. Waiting jobs will read the checkout when they start.
 
-If the connection drops, repeat the same block. It keeps completed work and creates a separate log under `logs/first_experiments_*` on each call. The [command](tests/slurm_scripts/papers_first_experiments.sh) prints new errors such as CDR H3 and keeps all the Ginkgo and AbCoV KD details in the log. It stops if there are local edits to tracked files or the code differs from the checked revision.
+**After installation** · Review the four saved H3 results first. Use the [antibody check](#check-only-the-failed-antibody-fits) inside an allocation. Opening experiments is a [separate action](#open-the-three-checked-experiments). Save the full report and refresh coverage after changes.
 
 ## Recover the four H3 results
 
-**Preview on the ARC login node.** This block works independently of opening any experiments. It creates a separate copy of the reviewed code if needed. It reads the original scores without fitting a model, updating the production checkout or changing the ledger.
+The install report includes a preview when these summary errors are present. Use the following block on the login node only if you need a fresh preview. It reads the saved results with the installed code. Leave the ledger unchanged until the scores match the verified results.
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch -q origin similarity-metrics-study && (
+cd /data/stat-ecr/scat9264/KIRBy && (
+  V=4e458c4ce390198fe77185fe617be606fd8332bd
   P=/data/stat-ecr/scat9264/papers
-  V=401779559552cb98e133c413e603d5f70ac79558
-  D="$P/preview_$V"
-  if ! test -d "$D"; then git worktree add --detach "$D" "$V" || exit 1; fi
-  cd "$D" && test "$(git rev-parse HEAD)" = "$V" && git diff --quiet HEAD -- || exit 1
+  git diff --quiet "$V" -- . ':(exclude)*.md' || exit 1
   export KIRBY_SKIP_INSTALLS=1
   source ./setup.sh &&
   PYTHONPATH="$PWD/src:$PWD/tests" python3 -Bu tests/experiments/papers/recover_search_summary.py \
@@ -49,7 +38,7 @@ After reviewing the matching results, repeating the last Python command with the
 
 ## Check only the failed antibody fits
 
-If the corrected check has already run, send its output. Otherwise use the block below on an allocated CPU after any MoleculeACE retry finishes. The earlier code looked for the importance scores using the wrong training samples.
+If the corrected check has already run, review its log before repeating it. Otherwise use the block below on an allocated CPU when the session is free. The earlier code looked for the importance scores using the wrong training samples.
 
 **If the prompt says `arc-login`**, run this line on its own and wait for the prompt to change to `arc-c…`. Skip this line if you already have an interactive ARC CPU session with 8 CPUs and 64 GB.
 
@@ -62,7 +51,7 @@ srun --clusters=arc -p interactive --time=00:59:00 --cpus-per-task=8 --mem=64G -
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy && git fetch origin similarity-metrics-study && (
   P=/data/stat-ecr/scat9264/papers
-  REV=c96e3e592ec2581aac5803cce398572d9d8b8db6
+  REV=4e458c4ce390198fe77185fe617be606fd8332bd
   D="$P/preview_$REV"
   if ! test -d "$D"; then git worktree add --detach "$D" "$REV" || exit 1; fi
   cd "$D" && test "$(git rev-parse HEAD)" = "$REV" && git diff --quiet HEAD || exit 1
@@ -73,8 +62,31 @@ cd /data/stat-ecr/scat9264/KIRBy && git fetch origin similarity-metrics-study &&
 )
 ```
 
-**Send the terminal output here**, including any log locations. If the session ends early, send the last lines you have.
+**Send the terminal output to the antibody chat**, including any log locations. If the session ends early, send the last lines you have.
 
-The check uses the saved training samples from Ginkgo AC-SINS, Ginkgo HIC and AbCoV KD. A finite Spearman correlation for one fit cannot verify an entire search. Leave the failed attempts in place until the log shows which failures the correction explains.
+The check uses the saved training samples from Ginkgo AC-SINS, Ginkgo HIC and AbCoV KD. A finite Spearman correlation for one fit cannot verify an entire search. Leave the failed attempts in place until the log shows which failures the correction explains and the earlier saved scores have been checked. [Proof required for a retry](PAPERS_LEDGER_REVIEW/antibodies.md).
+
+## Open the three checked experiments
+
+**Order of work still needs checking.** The code below permits S01 before Full. The instruction to finish the initial searches before Paper 3 would make S01 wait. Use the separate opening command only after confirming the timing of these three experiments. This does not affect the installation.
+
+**This changes the live settings.** Keep this separate from installation. First check which earlier workers are active. Only open the three experiments when the production version and scope are confirmed. The hERG Ki checks on ARC verified C01 and C04 for Paper 2 and S01 for Paper 3. They depend on the required views. The separate MoleculeACE check has its own requirements.
+
+- C01 evaluates each single view.
+- C04 checks the effect of feature importance on distances.
+- S01 measures how distance relates to a difference in labels.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy && (
+  V=4e458c4ce390198fe77185fe617be606fd8332bd
+  P=/data/stat-ecr/scat9264/papers
+  test "$(git branch --show-current)" = similarity-metrics-study &&
+    git diff --quiet HEAD -- && git diff --cached --quiet HEAD -- &&
+    git diff --quiet "$V" -- . ':(exclude)*.md' || exit 1
+  bash tests/slurm_scripts/papers_first_experiments.sh "$P/run_2026_12_18_72fe9ec7" "$P/check_pruned_herg_ki_14327266" --apply
+)
+```
+
+The [command](tests/slurm_scripts/papers_first_experiments.sh) opens C01, C04 and S01. It leaves other experiment choices as they were, submits no jobs and only previews capped and uncapped searches. Read the full report if it stops partway through. Check which experiments actually opened. Review the new coverage before submitting any more jobs. The earlier estimate of 148 waiting jobs covers only the work ready at the time.
 
 [Master list and handoff](PAPERS_TONIGHT.md#where-to-resume)
