@@ -4,6 +4,8 @@
 
 ## Where to resume
 
+**[One check to run on ARC](PAPERS_ARC_NEXT.md)** covers the failed antibody searches, the first independent experiments and the four hERG Ki examples. If you have already run this at `7359cb53`, send the output before repeating anything.
+
 **25 December, 02:04 UK time · No additional ARC jobs needed for the current work.** The 150 waiting jobs cover all 123 ready calculations, including retries. Adelaide ran the [login report](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight) on a separate checkout. Keep the waiting jobs. Use an allocated ARC CPU for the independent checks and the three failed antibody searches. Check the queue again when more work opens.
 
 **25 December · ARC verified all 17 completed original searches across 195 planned folds.** Ginkgo titer and colloidal stability each have five [verified folds](#arc-progress). AC-SINS, Ginkgo HIC and anti-coronavirus binding (`abcov_kd`) each failed on all five folds. All 15 failures have exhausted both attempts. All 15 [logged configurations](#arc-progress) used a budget of ten features. The cause still needs checking on the saved inputs. The first independent experiments can proceed after their own checks.
