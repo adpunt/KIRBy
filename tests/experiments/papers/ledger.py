@@ -1204,9 +1204,10 @@ class PapersLedger(L_mod.Ledger):
                 if issue:
                     return f'waiting for {key} with {issue}'
             if unit_key == 'opig_moleculeace_cliff_check' and not self._settings.get('paper3_smoke'):
-                from experiments.papers.moleculeace_check import private_files
+                from experiments.papers.moleculeace_check import checked_sources
                 try:
-                    private_files(self.root / 'comparisons' / 'moleculeace_benchmark')
+                    checked_sources(self.root / 'comparisons' / 'moleculeace_benchmark',
+                                    self._settings.get('moleculeace_check'))
                 except (OSError, ValueError) as exc:
                     return str(exc)
             if unit_key == P.RECOVERY:

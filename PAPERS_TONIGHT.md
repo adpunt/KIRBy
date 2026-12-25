@@ -32,6 +32,8 @@
 
 The queue report and the independent S01 and MoleculeACE comparisons now accept the complete earlier plan while Paper 3 remains closed. Four local checks passed. A partial update still fails. The full audit still reports missing calculations. Preview `extend --all --dry-run` before opening all of Paper 3. No live settings changed.
 
+**MoleculeACE** · The queue used to accept 30 files with the expected names even if the separate check had never verified them. A local example reproduced this with one artificial molecule in each file. The ledger now requires the saved input record. The worker compares all 30 files with that record before fitting and the audit checks the result against it. [Use the separate check](tests/slurm_scripts/runbook/PAPERS.md#open-just-the-checked-experiments) to verify files already present without overwriting them. ARC confirmation remains outstanding.
+
 ### Rehearsal of the December upgrade
 
 **25 December · Local checks only.** The local copy used the plan from `6882e345`, artificial inputs and the counts from the 02:07 ARC report. It reproduced six ready builds and 117 ready searches. Opening C01, C04 and S01 on the copy added 73 calculations. Adding capped and uncapped searches preserved all 3,876 existing records, including attempts and errors. Of 310 additional searches, 230 had the inputs to start. With both changes the copy showed 426 calculations ready. Pausing the two Ginkgo searches with failed folds lowered that to 406. Resuming them restored 426. The separate preview for 400 reduced comparisons retired no work. These estimates describe the earlier snapshot. Check current coverage after a live change.

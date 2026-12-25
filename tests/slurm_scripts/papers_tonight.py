@@ -180,7 +180,7 @@ def _first(current, jobs, retries, waiting, prefix, *, combined=False):
         if moleculeace_check.NAME in current.state['rows'] and not counts[moleculeace_check.UNIT]:
             directory = current.root / 'comparisons' / 'moleculeace_benchmark'
             try:
-                moleculeace_check.private_files(directory)
+                moleculeace_check.checked_sources(directory, cfg.get('moleculeace_check'))
             except (ValueError, OSError) as exc:
                 print(f'MoleculeACE | {exc}')
     if issues:

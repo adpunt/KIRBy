@@ -157,6 +157,26 @@ def test_checked_inputs_only_no_results_or_network(source):
     assert '--no-fetch' in argv and str(production) in argv
     copied = check.verify_private(production, inputs)
     assert all(not p.samefile(shared / p.name) for p in copied)
+    # A production directory copied before the input record was introduced must be
+    # matched to the successful isolated check. Previewing it never adopts files.
+    from experiments.papers import paper3_results
+    marker = production / '_checked_sources.json'
+    identities = {p: (p.stat().st_ino, p.stat().st_mtime_ns) for p in copied}
+    marker.unlink()
+    assert not current.runnable_units(row, step)
+    with pytest.raises(ValueError, match='checked MoleculeACE input record'):
+        worker.command_for(check.NAME, row, 'paper3', check.UNIT, root)
+    with pytest.raises(ValueError, match='checked MoleculeACE input record'):
+        paper3_results._moleculeace(check.UNIT, json.loads(result.read_text()), list(range(5)),
+                                    directory=production.parent, settings=current.settings())
+    ledger.main(args)
+    assert not marker.exists()
+    ledger.main(args + ['--apply'])
+    assert json.loads(marker.read_text()) == inputs
+    assert identities == {p: (p.stat().st_ino, p.stat().st_mtime_ns) for p in copied}
+    assert current.runnable_units(row, step) == [check.UNIT]
+    paper3_results._moleculeace(check.UNIT, json.loads(result.read_text()), list(range(5)),
+                                directory=production.parent, settings=current.settings())
     saved = copied[0].read_bytes()
     copied[0].write_bytes(saved.replace(b'1.0', b'2.0', 1))
     with pytest.raises((ValueError, SystemExit), match='differ'):
@@ -168,6 +188,57 @@ def test_checked_inputs_only_no_results_or_network(source):
     assert not current.runnable_units(row, step)
     copied[0].symlink_to(shared / copied[0].name)
     assert not current.runnable_units(row, step)
+
+
+@pytest.mark.parametrize('problem', ['missing', 'incomplete', 'wrong_digest', 'linked', 'alias', 'different'])
+def test_keep_unverified_private_tables_out_of_the_queue(source, problem, monkeypatch):
+    import json
+    import shutil
+
+    root, _, data = source
+    current = ledger.PapersLedger(root)
+    current.load()
+    settings = current.settings()
+    settings['experiments_search'] = 'pruned'
+    settings['early_experiments'] = {'paper3': [check.UNIT]}
+    (root / ledger.SETTINGS_NAME).write_text(json.dumps(settings))
+    directory = root / 'comparisons' / 'moleculeace_benchmark'
+    shutil.copytree(data, directory)
+    marker = directory / '_checked_sources.json'
+    hashes = check.source_hashes(data)
+    filename = next(iter(hashes))
+    row = current.row(check.NAME)
+    step = current.stage_of(row, 'paper3')
+    if problem == 'different':
+        file = directory / filename
+        file.write_text('unexpected data')
+        with pytest.raises(ValueError, match='differ'):
+            check.copy_inputs(current, data, hashes)
+        assert file.read_text() == 'unexpected data' and not marker.exists()
+    elif problem != 'missing':
+        if problem == 'incomplete':
+            del hashes[filename]
+        elif problem == 'wrong_digest':
+            hashes[filename] = 'not a digest'
+        marker.write_text(json.dumps(hashes))
+        if problem == 'linked':
+            original = marker.rename(data / marker.name)
+            marker.symlink_to(original)
+        if problem == 'alias':
+            # Some file systems support symbolic links but cannot create hard links.
+            from unittest.mock import Mock
+            stat = Path.stat
+
+            def multiple_links(path, *args, **kwargs):
+                info = stat(path, *args, **kwargs)
+                if path == marker:
+                    return Mock(st_nlink=2, st_mode=info.st_mode, st_size=info.st_size)
+                return info
+
+            monkeypatch.setattr(Path, 'stat', multiple_links)
+    assert not current.runnable_units(row, step)
+    with pytest.raises(ValueError, match='MoleculeACE input record'):
+        worker.command_for(check.NAME, row, 'paper3', check.UNIT, root)
 
 
 def test_find_separate_check_after_disconnect_and_reject_changed_inputs(source, capsys):

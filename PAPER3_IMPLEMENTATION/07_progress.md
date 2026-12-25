@@ -7,6 +7,12 @@ Status words: not started / in progress / done. Done means the code was run and 
 brief, not only written.
 
 
+## 25 December 2026 · MoleculeACE input verification
+
+A2, A3 and D3 in progress. The ledger and the production command both accepted 30 unverified files containing one artificial molecule each. In `moleculeace_check.py` the ledger and queue preview now check the 30 recorded digests before offering the comparison. The worker checks the file contents outside the lock. `paper3_results.py` also checks the digests against the result. After a successful separate check, matching files in an older private directory can gain the missing record without replacing the CSVs.
+
+The original example now stays closed until its input record is present. A changed file stopped the worker. All 50 selected checks passed on the proposed files, including the two corrected ledger tests. The older Paper 2 test needed a completed view build with its files and properly closed search folds. The drive cannot create hard links, so one test uses a simulated link count and another uses a real symbolic link. Verify the separate five-fold comparison on ARC before opening it in production.
+
 ## 25 December 2026 · Reviewed retries and the earlier ledger
 
 A2 in progress. The synthetic copy of the December plan matched the 123 ready calculations from ARC. In the local copy the first three independent experiments and both augmentation methods raised the ready count to 426. All 3,876 earlier records survived. Pausing the two affected Ginkgo tasks left 406 ready and did not change the independent experiments. The reduced comparison preview added 400 and changed no earlier calculation.

@@ -807,7 +807,7 @@ python3 -Bu tests/experiments/papers/ledger.py --run "$NEW_RUN" paper3-start \
   --only opig_moleculeace_cliff_check --moleculeace-check "${MOLECULEACE_CHECK:?Use the path printed after FINISHED}"
 ```
 
-Look for `30 files checked`. The count of eligible calculations can still be zero before copying. Adding `--apply` verifies the isolated result again and copies just the 30 inputs. Existing files must match. The production run computes its own results. No download is needed.
+Look for `30 files checked`. The count of eligible calculations can still be zero before copying. Adding `--apply` verifies the isolated result again and copies just the 30 inputs. Existing files must match. For an earlier copy with no record, the command checks all 30 files against the successful separate check and records their identities. The original files remain in place. The worker checks the contents before fitting. Result verification compares the files and the saved result against the same record. The production run computes its own results. No download is needed.
 
 Check names and counts. Adding `--apply` to the reviewed command opens those calculations for general jobs on the updated code. Later uses of `--only` add to that list. Both full paper switches stay closed. Jobs already running older code still see closed papers. Opening an entire paper later removes its separate list. First check that no job using the old choice of winner can start that paper and that each planned output is ready to check.
 

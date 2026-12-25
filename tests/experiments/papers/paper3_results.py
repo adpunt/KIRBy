@@ -472,9 +472,17 @@ def _moleculeace(key, data, folds, *, directory=None, settings=None):
         _require(len(measured) == len(data['pooled']) and measured == summary(pool(targets)),
                  'Missing, duplicate or inconsistent MoleculeACE summary')
         from experiments.cliffs import pair_checkpoints
+        folder = directory / 'moleculeace_benchmark'
+        if settings and 'open' in settings and not settings.get('paper3_smoke'):
+            from experiments.papers.moleculeace_check import checked_sources
+            _, checked = checked_sources(folder, settings.get('moleculeace_check'))
+        else:
+            checked = None
         for t in targets:
-            path = directory / 'moleculeace_benchmark' / (t['target'] + '.csv')
-            _require(t.get('_moleculeace_input') == pair_checkpoints._file(path),
+            path = folder / (t['target'] + '.csv')
+            digest = pair_checkpoints._file(path)
+            _require(t.get('_moleculeace_input') == digest
+                     and (checked is None or checked[path.name] == digest),
                      f'Missing or changed MoleculeACE CSV for {t["target"]}')
     if key in ('moleculeace_agreement', 'moleculeace_cliff_model'):
         from experiments.papers.check_moleculeace_files import verify_build

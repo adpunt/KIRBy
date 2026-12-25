@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 from tempfile import TemporaryDirectory
 from pathlib import Path
 import shutil
@@ -55,17 +56,30 @@ def private_files(directory):
     return paths
 
 
-def verify_private(directory, expected=None):
+def checked_sources(directory, expected=None):
+    """Require evidence from the isolated check without reading all CSVs during allocation."""
     files = private_files(directory)
     marker = directory / '_checked_sources.json'
-    if marker.is_symlink():
-        raise ValueError(f'Linked MoleculeACE input record at {marker}')
+    if marker.is_symlink() or (marker.exists() and
+            (not marker.is_file() or marker.stat().st_nlink != 1 or marker.stat().st_size > 65536)):
+        raise ValueError(f'Expected a private MoleculeACE input record at {marker}')
     if marker.exists():
         record = json.loads(marker.read_text())
-        if not isinstance(record, dict) or (expected is not None and expected != record):
+        if expected is not None and expected != record:
             raise ValueError(f'Different MoleculeACE input record at {marker}')
         expected = record
-    if expected is not None and {p.name: pair_checkpoints._file(p) for p in files} != expected:
+    if expected is None:
+        raise ValueError('Waiting for the checked MoleculeACE input record. Use paper3-start --moleculeace-check.')
+    if (not isinstance(expected, dict) or set(expected) != {p.name for p in files}
+            or any(not isinstance(value, str) or not re.fullmatch('[0-9a-f]{64}', value)
+                   for value in expected.values())):
+        raise ValueError(f'Incomplete MoleculeACE input record at {directory}')
+    return files, expected
+
+
+def verify_private(directory, expected=None):
+    files, checked = checked_sources(directory, expected)
+    if {p.name: pair_checkpoints._file(p) for p in files} != checked:
         raise ValueError(f'MoleculeACE files differ from the checked inputs in {directory}')
     return files
 
@@ -100,11 +114,19 @@ def copy_inputs(current, origin, expected):
     directory = current.root / 'comparisons' / 'moleculeace_benchmark'
     if directory.parent.is_symlink() or directory.is_symlink():
         raise ValueError('Expected private production folders for MoleculeACE')
+    marker = directory / '_checked_sources.json'
     if directory.exists():
         verify_private(directory, expected)
-        return
+        if marker.exists():
+            return
     if row.get('claim') or step['units'][UNIT]['status'] != 'pending' or step['units'][UNIT]['attempts']:
         raise ValueError('Check earlier MoleculeACE work before adding inputs')
+    if directory.exists():
+        # An older copy can be used only after the completed check verifies every file.
+        # Publish the record under the ledger lock without replacing any supplied CSV.
+        from experiments.papers.representation_cache import _write_record
+        _write_record(marker, json.dumps(expected, sort_keys=True).encode())
+        return
     directory.parent.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=directory.parent, prefix='.moleculeace_') as tmp:
         pending = Path(tmp) / directory.name

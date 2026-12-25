@@ -385,9 +385,8 @@ def _ready_for_paper2(L, ds='herg_ki'):
     s['experiments_search'] = 'pruned'
     p.write_text(json.dumps(s))
     with L.locked():
-        stage(L, ds, 'reps')['status'] = 'done'
-        for u in stage(L, ds, 'search_pruned')['units'].values():
-            u['status'] = 'ok'
+        for name in ('reps', 'search_pruned'):
+            close_step(L, ds, name)
 
 
 META_KEYS = [f'meta_f{i}' for i in range(5)]
