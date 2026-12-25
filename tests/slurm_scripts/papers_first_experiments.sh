@@ -45,6 +45,7 @@ python3 -Bu tests/slurm_scripts/papers_tonight.py --run "$run" --worker-repo "$P
           next
       }
       /^  Saved error \| / {if (!known) print task, step, $0; next}
+      /^Paper [23] \| / && /calculations missing from this plan|outside the current plan/ {print; next}
       /^Check [^ ]+ [^ ]+ \| .* \| TIMEOUT \| / {timeouts++; next}
       /^(Code |Check |Active jobs|Main searches recorded|Verified |Invalid |Incompatible |Now |First experiments after|Rebuild \||Production |With both searches|PRODUCTION_PREVIEW=)/ {print; next}
       /^(hERG Ki \||  Final comparison|The four hERG|Work changed|Private check|MoleculeACE \||MOLECULEACE_CHECK=|  Uncovered|Estimate after updating|Cannot |Progress \||  [^ ]+ \| (capped|uncapped) fold|Paused \|)/ {print}

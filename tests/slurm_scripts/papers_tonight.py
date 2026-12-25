@@ -387,7 +387,7 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=Fa
     job_status.retry_history(live.state, checked, details=details)
     from experiments.papers import paper_results, search_report
     invalid = scores and search_report.completed_pruned(live, show_scores=not summary)
-    for line in paper_results.gaps(current.state):
+    for line in paper_results.gaps(current.state, cfg):
         print(line)
     if not summary:
         _coverage(live, ready, waiting, prefix + 'Now')

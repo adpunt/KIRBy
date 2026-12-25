@@ -95,14 +95,36 @@ def _group(step, key):
     return step, key.split('__', 1)[0]
 
 
-def gaps(state):
-    """List comparisons absent from the saved plan, even before other settings are made."""
-    entries = _entries(state['rows'].items(), {'paper2', 'paper3'})
-    present = {_group(step, key) for _, step, key in entries}
-    for step, titles in [('paper2', PAPER2), ('paper3', PAPER3)]:
-        missing = [title for key, title in titles.items() if (step, key) not in present]
-        if missing:
-            yield f"Paper {step[-1]} | absent from this plan | " + ' | '.join(missing)
+def gaps(state, settings):
+    """Compare task and fold identities, including experiments only partly present."""
+    rows = state['rows']
+    for paper, titles, tasks in ((2, PAPER2, plan.PAPER2_DATASETS), (3, PAPER3, plan.PAPER3_DATASETS)):
+        step = f'paper{paper}'
+        steps = {step}
+        if paper == 3:
+            steps.add(plan.NOISE_REST_STEP)
+        expected = set(_entries(_expected(settings, paper, sorted(tasks)), steps, settings))
+        saved = set(_entries(rows.items(), steps))
+        groups = defaultdict(set)
+        for name, label, key in expected:
+            groups[_group(label, key)].add((name, label, key))
+        absent = [title for key, title in titles.items() if not groups[step, key].intersection(saved)]
+        if absent:
+            yield f"Paper {paper} | absent from this plan | " + ' | '.join(absent)
+        for (label, key), wanted in sorted(groups.items()):
+            missing = wanted - saved
+            if not missing or (label == step and key in titles and missing == wanted):
+                continue
+            name, _, first = min(missing)
+            title = f'later noise folds {key}' if label == plan.NOISE_REST_STEP else key
+            yield (f"Paper {paper} | {title} | {len(missing)} of {len(wanted)} calculations missing "
+                   f"from this plan | first missing {name} {first}")
+        outside = saved - expected
+        if outside:
+            name, label, key = min(outside)
+            count = '1 saved calculation' if len(outside) == 1 else f'{len(outside)} saved calculations'
+            yield (f"Paper {paper} | {count} outside the current plan "
+                   f"| first {name} {label} {key}")
 
 
 def _count(current, expected, recorded, verify, problems):

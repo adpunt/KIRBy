@@ -32,6 +32,8 @@ python3() {
     echo '  Saved error | search_f1 | check these labels'
     echo 'Check arc 3 | logd search_pruned search_f0 | TIMEOUT | retry included in ready work'
     echo 'Check arc 7 | logd search_pruned search_f1 | CANCELLED | check saved work'
+    echo 'Paper 2 | c01 | 1 of 39 calculations missing from this plan | first missing qm9 c01'
+    echo 'Paper 3 | 1 saved calculation outside the current plan | first logd paper3 extra'
     echo 'Now | 14 ready | waiting ARC jobs 10 | 4 beyond waiting jobs'
     echo 'PRODUCTION_PREVIEW=example'
     echo 'full result details'
@@ -68,6 +70,8 @@ def test_only_checked_experiments_and_short_report(checkout):
     assert 'check these labels' in result.stdout
     assert 'Earlier jobs at their time limit | 1' in result.stdout
     assert 'CANCELLED' in result.stdout
+    assert 'first missing qm9 c01' in result.stdout
+    assert 'first logd paper3 extra' in result.stdout
     assert 'Now | 14 ready' in result.stdout
     assert 'PRODUCTION_PREVIEW=example' in result.stdout
     assert 'full result details' not in result.stdout
