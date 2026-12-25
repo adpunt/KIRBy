@@ -1,9 +1,14 @@
 """Check failed antibody fits against saved training data without retrying ledger calculations."""
 import argparse
+import io
 import os
 from pathlib import Path
+import pickle
+import pickletools
 import re
+import sqlite3
 import sys
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
@@ -121,6 +126,8 @@ def _scores(cache, namespace, reps, y, groups, tr, i, evaluator, importance):
     # The internal evaluator uses both parts of the split. Feature importance
     # uses only the samples kept for training, in the order used by _run_search.
     scores = load('alloc', evaluator, _fold_input_hash(train, y[tr], it, iv))['metric_scores']['spearman']
+    if importance is None:
+        return None, scores
     inputs = {name: x[it] for name, x in train.items()}
     imp = load('importance', importance, _fold_input_hash(inputs, y[tr][it]))
     if (set(scores) != set(reps) or set(imp) != set(reps)
@@ -146,18 +153,114 @@ def inner_count(saved, pruning):
     return min(n, int(schedule.get('vote_folds', 1)))
 
 
-def replay(cache, namespace, reps, labels, groups, saved, logged, pruning=True, *, expected=None):
-    """Only the outer training samples reach the original fit function."""
-    from kirby import _view_order
-    from kirby.find_best_hybrid import (BUILTIN_METRICS, DEFAULT_N_FOLDS,
-                                        _evaluate_hybrid_config, _make_cv_splitter,
-                                        get_model)
-    model, (alloc, budget, imp, ev), counts = logged
+def _inner_splits(labels, groups, saved):
+    from kirby.find_best_hybrid import DEFAULT_N_FOLDS, _make_cv_splitter
+
     splitter, grouped = _make_cv_splitter(groups, DEFAULT_N_FOLDS, saved['seed'],
                                          task_type='regression', shrink_to_fit=True)
     splits = list(splitter.split(np.empty((len(groups), 0)), labels, groups))
     if not grouped or len(splits) != saved['inner_folds'] or saved['metric'] != 'spearman':
         raise ValueError('Check inner folds and metric')
+    return splits
+
+
+class _BlueprintReader(pickle.Unpickler):
+    """Read the saved fields without importing classes named in the database."""
+    def find_class(self, module, name):
+        if (module, name) == ('kirby.find_best_hybrid', 'Blueprint'):
+            return SimpleNamespace
+        raise ValueError(f'Unexpected saved object {module}.{name}')
+
+
+def _blueprint(raw):
+    # Apply the restrictions used by pruning_progress for saved votes.
+    try:
+        for code, _, position in pickletools.genops(raw):
+            if code.name in {'EXT1', 'EXT2', 'EXT4', 'REDUCE', 'INST', 'OBJ', 'PERSID', 'BINPERSID'}:
+                raise ValueError(f'Unexpected instruction {code.name}')
+        if position + 1 != len(raw):
+            raise ValueError('Trailing data')
+        return _BlueprintReader(io.BytesIO(raw)).load()
+    except (pickle.UnpicklingError, ValueError, TypeError, EOFError, IndexError, OverflowError,
+            AttributeError) as exc:
+        raise ValueError(f'Cannot read saved blueprint. {exc}') from exc
+
+
+def _completed_views(path, reps, saved):
+    """Read only requested general search fits. A pruning vote has no blueprint."""
+    from experiments.papers import clean_read, full_search_audit as full
+    from experiments.reduced_search import clean_tier
+    from kirby.find_best_hybrid import _rep_pool_key
+    from kirby.result_cache import canon
+
+    task, grid, metric = saved['task'], saved['general'], saved['metric']
+    fixed = dict(full._constants(task), tier=clean_tier(task), objective='predictive',
+                 metric=metric, labels_hash=saved['labels_hash'], groups_hash=saved['groups_hash'],
+                 rep_pool=_rep_pool_key([(k, x.shape) for k, x in reps.items()]))
+    # Match the search's text keys, including rep_subset='all', step size
+    # and augmentation. Convert the representation count back for changes().
+    requested = {(m, a, canon(b), imp, ev, canon(n)): n for m in grid['models']
+                 for a, b, imp, ev, n in saved_search._order(grid, reps, m)}
+    where = ' AND '.join(f'{k}=?' for k in fixed)
+    query = f'SELECT *, length(blueprint)>0 AS has_blueprint FROM results WHERE {where}'
+    with clean_read._ReadOnly(path) as db:
+        for r in db.conn.execute(query, tuple(fixed.values())):
+            key = (r['model'], r['allocation_method'], r['budget'], r['importance_method'],
+                   r['internal_evaluator'], r['rep_count'])
+            if key not in requested:
+                continue
+            if full._scores(r, metric) != saved['inner_folds']:
+                raise ValueError(f'Incomplete inner scores for {key} at {path}')
+            bp = _blueprint(r['blueprint'])
+            if (getattr(bp, 'reps', None) != list(reps)
+                    or getattr(bp, 'internal_evaluator', None) != r['internal_evaluator']
+                    or getattr(bp, 'rep_count', ...) != requested[key]):
+                raise ValueError(f'Inconsistent saved views for {key} at {path}')
+            model, allocation, budget, importance, ev, count = key
+            yield (f'{path.name} {model}/{allocation}/{importance}/b={budget}/ev={ev} '
+                   f'with {count or "all"} views'), bp
+
+
+def _check_saved_views(path, reps, labels, groups, saved):
+    """Check completed fits that can supply votes before pruning chooses the remaining fits."""
+    from kirby import _view_order
+
+    cache = path.parent.parent
+    full_check._plain(cache, path)
+    if not path.exists():
+        return
+    if not path.is_file() or path.stat().st_nlink != 1:
+        raise ValueError(f'Check the original search database at {path}')
+    before = audit._search_stamp(path)
+    completed = list(_completed_views(path, reps, saved))
+    evaluators = {bp.internal_evaluator for _, bp in completed if bp.rep_count}
+    metric = saved['metric']
+    alloc = {}
+    if evaluators:
+        for i, (tr, _) in enumerate(_inner_splits(labels, groups, saved)):
+            for ev in sorted(evaluators):
+                _, alloc[i, ev, metric] = _scores(cache, path.stem, reps, labels, groups, tr, i, ev, None)
+    changed = _view_order.changes({'all': reps}, evaluators, saved['general']['rep_counts'],
+                                  saved['inner_folds'], alloc, metric)
+    for description, bp in completed:
+        expected = changed.get(('all', bp.internal_evaluator, bp.rep_count))
+        try:
+            _view_order.check(bp, expected, description)
+        except ValueError as exc:
+            recorded = getattr(bp, '_corrected_view_sets', None)
+            raise ValueError(f'{exc} Corrected views by inner fold | expected {expected} | '
+                             f'recorded {recorded}') from exc
+    if before != audit._search_stamp(path):
+        raise ValueError(f'Saved search changed during the check at {path}')
+
+
+def replay(cache, namespace, reps, labels, groups, saved, logged, pruning=True, *, expected=None):
+    """Only the outer training samples reach the original fit function."""
+    from kirby import _view_order
+    from kirby.find_best_hybrid import (BUILTIN_METRICS, DEFAULT_N_FOLDS,
+                                        _evaluate_hybrid_config, get_model)
+    model, (alloc, budget, imp, ev), counts = logged
+    splits = _inner_splits(labels, groups, saved)
     metric, lower = BUILTIN_METRICS['spearman']
     previous, current_failures, compared = {}, 0, 0
     selected = splits[:inner_count(saved, pruning)]
@@ -283,16 +386,17 @@ def check(root, task=TASK):
             which = 'pruning folds' if pruning else 'all inner folds'
             print(f'Outer fold {fold} | checked {len(tr)} training samples | '
                   f'{which} | {logged[0]} {logged[1]}', flush=True)
+            training = training_views.training_subset(sample['reps'], tr)
             current_errors, earlier_errors = replay(
-                cache, db.stem, training_views.training_subset(sample['reps'], tr),
-                y[tr], groups[tr], saved, logged, pruning, expected=expected)
+                cache, db.stem, training, y[tr], groups[tr], saved, logged, pruning, expected=expected)
             if current_errors:
                 unresolved.append(fold)
             elif expected and earlier_errors:
+                _check_saved_views(db, training, y[tr], groups[tr], saved)
                 proof = antibody_diagnostic.evidence(
                     root, task, fold, units[f'search_f{fold}'], saved)
                 print(f'{antibody_diagnostic.RECOVERED}{task} | {fold} | {proof}', flush=True)
-        except (OSError, ValueError, KeyError, TypeError) as exc:
+        except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as exc:
             print(f'Cannot check outer fold {fold} | {exc}', flush=True)
             unreadable.append(fold)
     print(f'{title} | checked {len(failed) - len(unreadable)} of {len(failed)} failed outer folds')
