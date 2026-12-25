@@ -154,18 +154,30 @@ def _first(current, paper, selected):
 def _noise_conditions(current):
     """Report incompatible label rules even before the searches finish."""
     held = {}
+    model_settings, tasks = Counter(), set()
     for task, row in current.state['rows'].items():
         for name in STEPS['paper3']:
             step = current.stage_of(row, name)
             if not step:
                 continue
             for key, work in step['units'].items():
+                if work['status'] not in ('pending', 'failed'):
+                    continue
+                if key.startswith('n43__') and plan.dataset_info(task)[1] == 'regression':
+                    model_settings[name] += 1
+                    tasks.add(task)
                 reason = plan.noise_condition_hold(task, key)
-                if reason and work['status'] in ('pending', 'failed'):
+                if reason:
                     held.setdefault(reason, Counter())[name] += 1
     for reason, counts in sorted(held.items()):
         print(f"Waiting | {reason} | {counts['paper3']} on fold 0 | "
               f"{counts[plan.NOISE_REST_STEP]} for folds 1–4")
+    if model_settings:
+        print(f"Review before opening N43 | {len(tasks)} regression tasks | "
+              f"{model_settings['paper3']} on fold 0 | "
+              f"{model_settings[plan.NOISE_REST_STEP]} for folds 1–4")
+        print('  Two comparisons can tune model settings on the original and damaged training labels '
+              'even when the worker disables tuning. Check both against the fixed model settings.')
 
 
 def describe(current, proposed, paper='paper3'):

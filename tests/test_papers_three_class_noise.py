@@ -69,4 +69,6 @@ def test_preview_reports_incompatible_conditions_without_changing_anything(produ
     text = capsys.readouterr().out
     assert 'tz_her2_multiclass has 3 classes' in text
     assert '3 on fold 0' in text and '3 for folds 1' in text
+    assert 'Review before opening N43 | 24 regression tasks | 133 on fold 0 | 133 for folds 1' in text
+    assert 'even when the worker disables tuning' in text
     assert [p.read_bytes() for p in files] == saved
