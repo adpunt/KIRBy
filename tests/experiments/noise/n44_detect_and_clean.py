@@ -146,6 +146,8 @@ from experiments.cliffs.required import n44_needs_definitions, n44_request_id
 from experiments.decided_grid import decided_models
 from experiments.dataset_policy import noise_groups_for
 from experiments.noise import noise_views
+from experiments.noise.d_vs_dprime import mutation_counts
+from experiments.papers import her2_results
 from experiments.noise.learner_exchange import TWO_LEARNER_DETECTOR
 from experiments.noise.noise_helpers import pass_configurations, paper3_layout
 from experiments.noise.noise_identity import expected_ids, unavailable_input
@@ -1212,6 +1214,8 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
     is_clf = task_type == 'classification'
     reps = data['reps']
     labels = np.asarray(data['labels'])
+    mutations = (mutation_counts(dataset_name, labels, data.get('edit_distances'))
+                 if os.environ.get('KIRBY_PAPERS_RUN') else None)
     groups = data.get('groups')
     augmentations = data.get('augmentations')
     metric = get_domain_metric(data)
@@ -1295,7 +1299,8 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
     if spec is not None:
         # its own rows and checkpoint: the first run's stay as they are
         file_cond += '__second_run'
-    sink = n07.RowSink(output_dir, EXP_ID, dataset_name, file_cond)
+    her2_held_out = her2_results.fold_groups(mutations, folds)
+    sink = n07.RowSink(output_dir, EXP_ID, dataset_name, file_cond, her2_held_out=her2_held_out)
     fingerprint = {'layout': RESULT_LAYOUT,
                    'input': input_fingerprint(data, config),
                    'settings': [s.name for s in settings], 'ks': list(ks),
@@ -1375,6 +1380,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
 
         y_clean = labels[train_idx]
         y_val = labels[val_idx]
+        mutations_val = None if mutations is None else mutations[val_idx]
         g_tr = None if groups is None else np.asarray(groups)[train_idx]
         smi_tr = None if smiles is None else [smiles[i] for i in train_idx]
         smi_va = None if smiles is None else [smiles[i] for i in val_idx]
@@ -1518,6 +1524,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                         draw=int(draw), fold=int(fold_i), model=m,
                         mi=f'{m}:{mi}', X_tr=X_tr, X_va=X_va, y0=y0,
                         y_clean=y_clean, y_val=y_val, g_tr=g_tr,
+                        mutations_val=mutations_val,
                         train_idx=train_idx, val_idx=val_idx, prov=prov,
                         cliff_train=cliff_train, rand_train=rand_train,
                         cliff_sets=(
@@ -1686,6 +1693,8 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
         'checkpoint': {'units': units.path, 'folds': fold_ckpt.path},
         'seconds': round(time.time() - t_start, 1),
     }
+    if her2_held_out is not None:
+        results[her2_results.FIELD] = her2_held_out
     print(f"\n  N44 {condition}: {n_units_done} units computed, "
           f"{n_units_resumed} resumed, {sink.n_written} rows written, "
           f"{len(errors.d)} distinct errors, {time.time() - t_start:.0f}s")

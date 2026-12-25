@@ -452,6 +452,7 @@ class _Unit:
                 y_clean=self.y_clean, models=self.row_models, identity=ident,
                 is_clf=self.is_clf, twins=getattr(self, 'twins', None),
                 rerun_shuffled=rerun_shuffled,
+                mutations_val=getattr(self, 'mutations_val', None),
                 no_random_twin=getattr(self, 'no_random_twin', False))
         except Exception as exc:
             self.errors.add(f'{family}/{method}|fit', exc)

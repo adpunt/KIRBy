@@ -1194,6 +1194,13 @@ def sweep_conditions(run_one, exp_id, data, config, output_dir,
                        else None if not fingerprint
                        else fingerprint_mismatch(prev.get('input_fingerprint'),
                                                  fingerprint))
+                if not why and ids and exp_id.split('_', 1)[0] in ('n43', 'n44'):
+                    from experiments.papers import her2_results, paper2
+                    if dataset_name in paper2.TZ:
+                        folds, _ = noise_outer_folds(data, config)
+                        mutation_groups = her2_results.fold_groups(data.get('edit_distances'), folds)
+                        if mutation_groups is None or prev.get(her2_results.FIELD) != mutation_groups:
+                            why = 'changed or missing held-out HER2 mutation groups'
                 if not why:
                     why = reuse_problem(dest, exp_id, dataset_name, cond, prev, ids)
             except (ValueError, OSError) as exc:

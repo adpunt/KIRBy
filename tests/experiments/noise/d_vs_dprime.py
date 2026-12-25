@@ -44,7 +44,8 @@ ROW_FIELDS = ('dataset', 'experiment', 'method', 'method_setting',
 # the method did run but its output could not be fitted (2026-10-07: a
 # weighting cleanup on a model whose fit takes no weight, noise_cache
 # WEIGHTS_NOT_RUN).
-OPTIONAL_ROW_FIELDS = ('dprime_not_run', 'all_D', 'all_Dprime', 'all_clean')
+OPTIONAL_ROW_FIELDS = ('dprime_not_run', 'all_D', 'all_Dprime', 'all_clean',
+                       'n_val', 'by_mutation_count', 'sample_mutations_sha256')
 
 # Every fit is also scored in these metrics, from the same held-out predictions
 # (no extra fit), and written as all_D / all_Dprime / all_clean, each
@@ -189,11 +190,21 @@ def append_rows(path, rows):
     return len(rows)
 
 
-def done_keys(path):
+def done_keys(path, *, her2_held_out=None):
     """Refuse a damaged row before a resumed run can append to the file."""
     if not os.path.exists(path):
         return set()
-    return {row_key(r) for r in jsonl_records(path)}
+    if her2_held_out is None:
+        return {row_key(r) for r in jsonl_records(path)}
+    from experiments.papers.her2_results import check_noise_record
+    keys = set()
+    for record in jsonl_records(path):
+        check_noise_record(record, her2_held_out)
+        key = row_key(record)
+        if key in keys:
+            raise ValueError('Repeated HER2 noise score in the saved results')
+        keys.add(key)
+    return keys
 
 
 def _all_scores(y_va, pred, metric_name, task_type):
@@ -224,13 +235,44 @@ def _all_scores(y_va, pred, metric_name, task_type):
     return out
 
 
+def mutation_counts(dataset, labels, edit_distances):
+    """HER2 changes from the parent sequence, in the same order as the labels."""
+    from experiments.papers import paper2
+    if dataset not in paper2.TZ:
+        return None
+    paper2.mutation_sizes(edit_distances, len(labels))
+    return np.asarray(edit_distances)
+
+
+def mutation_fields(dataset, y_va, metric_fn, mutations_val, *, untreated, treated=None, clean=None):
+    """Score the existing HER2 predictions on the same held-out molecules for each fit."""
+    if mutations_val is None:
+        return {}
+    from experiments.papers import paper2
+    if dataset not in paper2.TZ:
+        return {}
+    scores = {}
+    for role, pred in (('untreated', untreated), ('treated', treated), ('clean', clean)):
+        if pred is None:
+            scores[role] = None
+            continue
+        try:
+            result = paper2.task_metrics(dataset, y_va, pred, metric_fn, mutations_val)
+        except ValueError as exc:
+            raise ValueError(f'{dataset} {role} predictions: {exc}') from exc
+        scores[role] = result['by_mutation_count']
+    return {'n_val': len(y_va), 'by_mutation_count': scores}
+
+
 def _fit_score(dataset, model_name, factory, X_tr, y_tr, X_va, y_va, metric_name,
-               metric_fn, sample_weight=None, task_type=None, *, groups=None):
+               metric_fn, sample_weight=None, task_type=None, *, groups=None, report=None):
     """(score in metric_name, {metric: value} over ALL_METRICS[task_type])."""
     from experiments.noise.noise_cache import cached_fit_predict, predict_mode_for
     pred = cached_fit_predict(dataset, model_name, factory, X_tr, y_tr, X_va,
                               sample_weight=sample_weight, groups=groups,
                               predict_mode=predict_mode_for(metric_name))
+    if report is not None:
+        report(pred)
     return (float(metric_fn(y_va, pred)),
             _all_scores(y_va, pred, metric_name, task_type))
 
@@ -264,7 +306,8 @@ def _cleaned_groups(groups, X_tr, cleaned):
 
 
 def score_d_dprime(dataset, cleaned, X_tr, y_tr_D, X_va, y_va, *, metric,
-                   task_type, y_tr_clean=None, models=DEFAULT_MODELS, groups=None):
+                   task_type, y_tr_clean=None, models=DEFAULT_MODELS, groups=None,
+                   mutations_val=None):
     """score_D, score_Dprime and score_clean per downstream model.
 
     Args:
@@ -284,6 +327,7 @@ def score_d_dprime(dataset, cleaned, X_tr, y_tr_D, X_va, y_va, *, metric,
         groups: one group per molecule in X_tr order. D and the clean fit
             use all groups. D' preserves that order and may remove molecules
             using cleaned['keep'], a Boolean mask over X_tr.
+        mutations_val: HER2 mutation counts in held-out order, unchanged by cleanup.
 
     Every fit goes through noise_cache.cached_fit_predict, so the D fit and the
     clean fit are reused for the same features, labels, model and, where
@@ -311,8 +355,17 @@ def score_d_dprime(dataset, cleaned, X_tr, y_tr_D, X_va, y_va, *, metric,
             if os.environ.get('KIRBY_PAPERS_RUN'):
                 raise ValueError(f'{dataset}: no factory for {name} at {len(y_tr_D)} training samples')
             continue
-        s_D, a_D = _fit_score(dataset, name, f, X_tr, y_tr_D, X_va, y_va,
-                              metric_name, metric_fn, task_type=task_type, groups=groups)
+        predictions = {}
+
+        def fit(role, X, y, fit_groups, sample_weight=None):
+            def report(pred):
+                predictions[role] = pred
+
+            return _fit_score(dataset, name, f, X, y, X_va, y_va, metric_name, metric_fn,
+                              sample_weight=sample_weight, task_type=task_type, groups=fit_groups,
+                              report=report if mutations_val is not None else None)
+
+        s_D, a_D = fit('untreated', X_tr, y_tr_D, groups)
         not_run = None
         a_P = None
         if cleaned is None:
@@ -323,17 +376,16 @@ def score_d_dprime(dataset, cleaned, X_tr, y_tr_D, X_va, y_va, *, metric,
             # raised; before this the unit failed here.
             s_P, not_run = float('nan'), WEIGHTS_NOT_RUN
         else:
-            s_P, a_P = _fit_score(dataset, name, f, cleaned['X'], cleaned['y'],
-                                  X_va, y_va, metric_name, metric_fn,
-                                  sample_weight=cleaned.get('sample_weight'),
-                                  task_type=task_type, groups=groups_Dprime)
+            s_P, a_P = fit('treated', cleaned['X'], cleaned['y'], groups_Dprime,
+                           sample_weight=cleaned.get('sample_weight'))
         s_C, a_C = ((float('nan'), None) if y_tr_clean is None else
-                    _fit_score(dataset, name, f, X_tr, y_tr_clean, X_va, y_va,
-                               metric_name, metric_fn, task_type=task_type, groups=groups))
+                    fit('clean', X_tr, y_tr_clean, groups))
         out[name] = {'score_D': s_D, 'score_Dprime': s_P, 'score_clean': s_C,
                      'all_D': a_D, 'all_Dprime': a_P, 'all_clean': a_C}
         if not_run:
             out[name]['dprime_not_run'] = not_run
+        if mutations_val is not None:
+            out[name].update(mutation_fields(dataset, y_va, metric_fn, mutations_val, **predictions))
     return out
 
 

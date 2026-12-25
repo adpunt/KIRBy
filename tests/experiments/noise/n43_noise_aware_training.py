@@ -168,7 +168,8 @@ from experiments.noise import n32_iterative_and_dual_selection as n32
 from experiments.noise import n33_robust_training as n33
 from experiments.noise import n40_model_side_regularisation as n40
 from experiments.noise import n42_similarity_noise_sweep as n42
-from experiments.noise.d_vs_dprime import make_row, _all_scores
+from experiments.noise.d_vs_dprime import make_row, _all_scores, mutation_counts, mutation_fields
+from experiments.papers import her2_results
 
 EXP_ID = 'n43_noise_aware_training'
 RESULT_LAYOUT = 'na_2026-11-02'
@@ -311,7 +312,7 @@ class _Unit:
 
     def __init__(self, *, ds, sink, metric, task_type, condition, level,
                  draw, fold, y0, y_clean, y_val, g_tr, cmask, errors,
-                 unavailable, classes_=None):
+                 unavailable, classes_=None, mutations_val=None):
         self.ds, self.sink, self.metric = ds, sink, metric
         self.task_type = task_type
         self.is_clf = task_type == 'classification'
@@ -320,6 +321,7 @@ class _Unit:
         self.y0 = np.asarray(y0)
         self.y_clean = np.asarray(y_clean)
         self.y_val = np.asarray(y_val)
+        self.mutations_val = mutations_val
         self.g_tr = None if g_tr is None else np.asarray(g_tr)
         self.cmask = None if cmask is None else np.asarray(cmask, dtype=bool)
         self.errors, self.unavailable = errors, unavailable
@@ -377,7 +379,7 @@ class _Unit:
         if key not in self.record['base_scores']:
             self.record['base_scores'][key] = {'score_D': s_D,
                                                'score_clean': s_C}
-        s_P, a_P = float('nan'), None
+        s_P, a_P, pP = float('nan'), None, None
         if not_run is None:
             try:
                 pP = make_P()
@@ -391,11 +393,13 @@ class _Unit:
             except Exception as exc:
                 self.errors.add(f'{method}|{setting}|{model}', exc)
                 not_run = f'raised {type(exc).__name__}'
-        metric_name, _fn, lower_is_better = self.metric
+        metric_name, metric_fn, lower_is_better = self.metric
+        detail = mutation_fields(self.ds, self.y_val, metric_fn, self.mutations_val,
+                                 untreated=pD, treated=pP if not_run is None else None, clean=pC)
         row = make_row(**ident, model=model, metric=metric_name,
                        lower_is_better=lower_is_better, score_D=s_D,
                        score_Dprime=s_P, score_clean=s_C, all_D=a_D,
-                       all_Dprime=a_P, all_clean=a_C, dprime_not_run=not_run)
+                       all_Dprime=a_P, all_clean=a_C, dprime_not_run=not_run, **detail)
         if os.environ.get('KIRBY_PAPERS_RUN'):
             for path in _diagnostic_paths(row):
                 value = self.record
@@ -878,6 +882,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
     task_type = data['task_type']
     is_clf = task_type == 'classification'
     labels = np.asarray(data['labels'])
+    mutations = mutation_counts(dataset_name, labels, data.get('edit_distances')) if papers else None
     groups = data.get('groups')
     metric = get_domain_metric(data)
     metric_name, _fn, lower_is_better = metric
@@ -940,7 +945,8 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
     noise_groups = noise_groups_for(data)[0]
 
     file_cond = f'{condition}__{RESULT_LAYOUT}'
-    sink = n07.RowSink(output_dir, EXP_ID, dataset_name, file_cond)
+    her2_held_out = her2_results.fold_groups(mutations, folds)
+    sink = n07.RowSink(output_dir, EXP_ID, dataset_name, file_cond, her2_held_out=her2_held_out)
     fingerprint = {'layout': RESULT_LAYOUT,
                    'input': input_fingerprint(data, config),
                    'levels': list(levels), 'draws': list(draws),
@@ -968,6 +974,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
         val_idx = np.asarray(val_idx)
         y_clean = labels[train_idx]
         y_val = labels[val_idx]
+        mutations_val = None if mutations is None else mutations[val_idx]
         g_tr = None if groups is None else np.asarray(groups)[train_idx]
         print(f"\n  Fold {fold_i} of {n_folds}: {len(train_idx)} training, "
               f"{len(val_idx)} held-out rows")
@@ -1106,7 +1113,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                       task_type=task_type, condition=condition, level=level,
                       draw=draw, fold=fold_i, y0=y0, y_clean=y_clean,
                       y_val=y_val, g_tr=g_tr, cmask=cmask, errors=errors,
-                      unavailable=unit_unavailable, classes_=classes_)
+                      unavailable=unit_unavailable, classes_=classes_, mutations_val=mutations_val)
             previous = saved if completed else interrupted.get(units._k(ukey))
             if papers and previous:
                 # Only missing rows call their fit functions again. Preserve
@@ -1205,6 +1212,10 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
         'checkpoint': {'units': units.path},
         'seconds': round(time.time() - t_start, 1),
     }
+    if her2_held_out is not None:
+        results[her2_results.FIELD] = her2_held_out
+        results['folds'] = {str(f): {'n_train': len(train), 'n_val': len(held)}
+                            for f, train, held in folds}
     print(f"\n  N43 {condition}: {n_done} units computed, {n_resumed} resumed, "
           f"{sink.n_written} rows written, {len(errors.d)} distinct errors, "
           f"{time.time() - t_start:.0f}s")

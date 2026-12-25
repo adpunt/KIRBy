@@ -2305,7 +2305,8 @@ class RowSink:
     them; the caches are wiped the same way (locked rule).
     """
 
-    def __init__(self, output_dir, exp_full_name, dataset_name, condition=None):
+    def __init__(self, output_dir, exp_full_name, dataset_name, condition=None, *,
+                 her2_held_out=None):
         from experiments.noise.d_vs_dprime import done_keys
         from experiments.noise.noise_identity import bind_scores, expected_ids
         self.path = (None if output_dir is None else
@@ -2318,7 +2319,8 @@ class RowSink:
         self._next_progress = 0.0
         self._unit_keys = None
         self._saved_keys = None
-        self.done = done_keys(self.path) if self.path else set()
+        self._her2_held_out = her2_held_out
+        self.done = done_keys(self.path, her2_held_out=her2_held_out) if self.path else set()
         self.n_on_disk_at_start = len(self.done)
         self.n_written = 0
         self.n_twins_skipped = 0
@@ -2371,6 +2373,10 @@ class RowSink:
                 self._unit_keys.add(key)
         if not new or not self.enabled:
             return 0
+        if self._her2_held_out is not None:
+            from experiments.papers.her2_results import check_noise_record
+            for record in new:
+                check_noise_record(record, self._her2_held_out, writing=True)
         append_rows(self.path, new)
         self.done.update(keys)
         if self._unit_keys is not None:
@@ -2438,7 +2444,7 @@ SHUFFLED_SCORES_TWIN = 'shuffled_scores_twin'
 
 def dprime_rows(sink, *, dataset_name, cleaned, X_tr, y_D, X_va, y_va, metric,
                 task_type, y_clean, models, identity, is_clf=False, twins=None,
-                rerun_shuffled=None, no_random_twin=False, groups=None):
+                rerun_shuffled=None, no_random_twin=False, groups=None, mutations_val=None):
     """Score D and D' for every model in `models`, write the rows, and when
     controls_enabled() the random and shuffled twins of D' as two more
     methods ('<method>__random_twin', '<method>__shuffled_twin').
@@ -2464,7 +2470,8 @@ def dprime_rows(sink, *, dataset_name, cleaned, X_tr, y_D, X_va, y_va, metric,
     environment says, which is n44's first run.
 
     Pass groups in the full X_tr order. Each cleanup and control supplies
-    its own final keep mask, including any molecules put back.
+    its own final keep mask, including any molecules put back. HER2 mutation
+    counts stay in the original held-out order for every control.
 
     Every fit goes through noise_cache.cached_fit_predict, so the D fit and
     the clean fit are reused for the same features, labels, model and,
@@ -2485,7 +2492,7 @@ def dprime_rows(sink, *, dataset_name, cleaned, X_tr, y_D, X_va, y_va, metric,
     def score(result):
         return score_d_dprime(dataset_name, result, X_tr, y_D, X_va, y_va,
                               metric=metric, task_type=task_type, y_tr_clean=y_clean,
-                              models=models, groups=groups)
+                              models=models, groups=groups, mutations_val=mutations_val)
 
     scores = None
     _timing_id = dict(

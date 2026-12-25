@@ -261,10 +261,14 @@ def _check_variant_rows(path, dataset, summary, spec, passes):
     inputs = {f'{m}:{mi}': m for m in summary['models'] for mi in summary['model_inputs']}
     flags = {'': 1, 'shuffled_twin': 2, 'shuffled_scores_twin': 4}
     put_backs = {'cliff_exempt': 1, 'random_exempt': 2}
+    from experiments.papers.her2_results import check_noise_record, noise_groups
+    groups = noise_groups(dataset, 'n44', summary, summary['folds_run'])
     seen, refused = {}, set()
     count = 0
     for count, row in enumerate(jsonl_records(path), 1):
         try:
+            if groups is not None:
+                check_noise_record(row, groups)
             p = row['fold'], row['level'], row['draw']
             method, twin_marker, suffix = row['method'].partition('__')
             family, detector, cleanup = method.split('/')

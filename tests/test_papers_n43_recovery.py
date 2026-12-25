@@ -39,6 +39,7 @@ def trial(tmp_path, monkeypatch):
     n = 5000
     data = dict(dataset_name=TASK, task_type='classification', domain='antibody',
                 labels=np.arange(n) % 2, groups=np.arange(n) // 4,
+                edit_distances=np.arange(n) % 3,
                 reps={'synthetic': (np.arange(n) % 11 / 11.)[:, None]})
     path = tmp_path / n43.EXP_ID / f'{TASK}__uniform.json'
     scores = check_noise.score_file(path, {'result_layout': n43.RESULT_LAYOUT})

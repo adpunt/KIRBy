@@ -180,6 +180,8 @@ def _records(path, ds, exp, condition, summary, keep_metrics=False, folds=(0,)):
     from experiments.papers.check_noise import STRUCTURE, expected_passes, score_count, score_file
     if not score_count(summary):
         return
+    from experiments.papers.her2_results import check_noise_record, noise_groups
+    groups = noise_groups(ds, exp, summary, folds)
     source = score_file(path, summary)
     fp = summary['input_fingerprint']
     # All five experiments use inject_condition with the same base seed.
@@ -207,6 +209,8 @@ def _records(path, ds, exp, condition, summary, keep_metrics=False, folds=(0,)):
                     or any(k not in r or (r[k] is not None and (type(r[k]) not in (int, float) or math.isinf(r[k])))
                            for k in ('score_D', 'score_Dprime'))):
                 raise ValueError(f'{source} line {count}: invalid or missing setting or score')
+            if groups is not None:
+                check_noise_record(r, groups)
             if exp == 'n43' and str(r.get('dprime_not_run')).startswith('raised '):
                 raise ValueError(f'{source} line {count}: failed n43 fit')
             name = r['noise_condition']
