@@ -2,6 +2,8 @@
 
 ## 25 December 2026 · Ledger and comparison checks
 
+**HER2 by mutation count.** The [five comparisons](../PAPERS_LEDGER_REVIEW/paper3.md#her2-by-mutation-count) reuse the held-out predictions. N43 and N44 at `17c9bbdf` passed 223 local checks with the surrounding noise experiments. S05, S08 and S10 at `52d81a0f` passed 182 checks with the similarity experiments. Two separate checks of the local HER2 files found 43 test groups by fold and mutation count per task. Six binary groups held one class each and have no defined AUROC. The 25 binary inner folds all had both classes and many sequence groups. The existing exclusion cites a different grouping rule. Verify actual representation scores and resolve this discrepancy before changing the search. Match the saved results to the analysis and the first ARC examples.
+
 **Training groups.** [The choice for prediction fits](../PAPERS_LEDGER_QUESTIONS.md#which-samples-stop-the-prediction-network-from-training) remains open. Shared code at `726ac0f0` can pass groups through removals and restorations. The 123 local checks passed. N43 to N47 still need [checks of each fit and the saved scores](../PAPERS_LEDGER_REVIEW/paper3.md#which-samples-stop-a-neural-network-from-training). The prediction fits on ARC have not changed.
 
 **In progress.** [Full list for Paper 3](../PAPERS_LEDGER_REVIEW/paper3.md) · [ARC instructions](../PAPERS_ARC_NEXT.md) · [Chat assignments](../PAPERS_LEDGER_REVIEW/chats.md). These are local implementation checks. The last confirmed production code was `b0ea8b23` at 19:13 UK time, with no Paper 3 production result verified.
@@ -10,7 +12,7 @@
 - **N43 to N45.** The ledger keeps the six two-class noise calculations visible and waiting on three-class HER2 (`7737385f`). N45 saves detector decisions for the three two-learner settings and checks sample identity and grades (`cedee9ed`). Check the first real detector result and its restart.
 - **N47.** The fit on damaged labels with the original selected features completes the four combinations where all fits exist (`faa85991`). Local checks passed for the writer and Mac reader. Earlier results missing the fourth fit stay incomplete.
 - **Training groups.** The audit found neural network fits that can separate related training samples for early stopping. Trace each changed sample set and the [saved evidence](../PAPERS_LEDGER_REVIEW/paper3.md#which-samples-stop-a-neural-network-from-training) before opening the noise experiments. The effect on scores is unmeasured.
-- **Still separate.** HER2 by mutation count, similarity by model, the activity cliff decisions and three comparisons absent from the ARC plan remain open. Review the first 124 standard results during monitoring. The separate 800 calculations on folds 1 to 4 still wait for that review.
+- **Still separate.** HER2 reporting on ARC, similarity by model, the activity cliff decisions and three comparisons absent from the ARC plan remain open. Review the first 124 standard results during monitoring. The separate 800 calculations on folds 1 to 4 still wait for that review.
 
 The implementing chat's own record. Updated after each finished piece of code, so a summary of the
 chat loses nothing. One line per item of `06_brief_for_the_implementing_chat.md`.

@@ -10,7 +10,7 @@ Paths in backticks refer to the Mac checkout. Several of these files have yet to
 
 ## Independent assignments
 
-All four chats returned reviews on 25 December. The ledger chat tested their changes together with the relevant workers and reports. The local corrections keep the starting features in the single-view comparison, preserve sample groups in the Paper 2 meta-learner, verify the detector results in N45 and save the fourth comparison in N47. The fixed-hybrid comparisons in C21 and checks on the training groups in Paper 3 still need work. The antibody chat still needs [evidence from the corrected ARC check](antibodies.md). The individual assignments below identify the remaining checks.
+All four chats returned reviews on 25 December. The ledger chat tested their changes together with the relevant workers and reports. The local corrections keep the starting features in the single-view comparison, preserve sample groups in the Paper 2 meta-learner, verify the detector results in N45 and save the fourth comparison in N47. The five [HER2 comparisons](paper3.md#her2-by-mutation-count) now save the breakdown by number of mutations. The fixed-hybrid comparisons in C21 and checks on the training groups in Paper 3 still need work. The antibody chat still needs [evidence from the corrected ARC check](antibodies.md). The individual assignments below identify the remaining checks.
 
 ### [Antibody search failures](codex://threads/01a2aeb4-072b-7a23-9ebd-61a6b1a664a8)
 
@@ -40,7 +40,7 @@ All four chats returned reviews on 25 December. The ledger chat tested their cha
 
 **Why this matters** · The noise experiments need predictions, original and changed labels, and the identities of the selected features. A final score alone cannot reconstruct all the comparisons.
 
-**Work** · Trace the [training groups](paper3.md#which-samples-stop-a-neural-network-from-training) through ordinary fits, changed samples and restarts. Check the fourth N47 fit, HER2 mutation counts and three-class labels, and how to recover S05 results by model. Review [each similarity and noise comparison](paper3.md) with the analysis chat. Leave the cliff criteria with the activity cliff chat.
+**Work** · Trace the [training groups](paper3.md#which-samples-stop-a-neural-network-from-training) through ordinary fits, changed samples and restarts. Check the fourth N47 fit and the HER2 breakdown on the first ARC results. Verify the binary similarity exclusion against the changed grouping rule, the three-class exclusions and how to recover S05 results by model. Review [each similarity and noise comparison](paper3.md) with the analysis chat. Leave the cliff criteria with the activity cliff chat.
 
 > Trace each requested Paper 3 result to a saved field and a check on a small example. Identify changes needed before workers start. Verify what runs independently of cliff decisions. Keep the 124 first noise results and the later 800 separate.
 
@@ -54,7 +54,7 @@ All four chats returned reviews on 25 December. The ledger chat tested their cha
 | [Review F41 handoff](codex://threads/01a29802-c572-7ed0-bb45-cdd7941de271) | Verify the four lists of sequence models and the separate F44 work. Prefer ARC CPU when practical. | Report complete scores, timing, failure counts and which models still need HTC. Match approved choices to exact settings and code. |
 | [Review Paper 2 dataset workflow](codex://threads/01a2871d-8352-7d22-b5bd-093c060eec7f) | Keep promotions and new sweeps on hold. LSST, Crop, FI-2010 and RoBo6 specialists have preserved their checks. [New task requirements](inputs.md). | For each task released later, verify the research comparison, views, independent folds, exact fits for model selection, the two chosen models where applicable and all dependent experiments. Preserve the existing six nucleotide vector searches. |
 | [Prepare Paper 2 analysis handoff](codex://threads/01a2aa60-a36e-7582-b502-00caf14d869a) | Compare the Mac analysis register (`tests/analysis/paper2_figure_and_table_register.md`) to actual writer output. | Show each table or figure from checked results. Keep historical examples separate. List absent inputs and failed comparisons. |
-| [Prepare Paper 3 analysis handoff](codex://threads/01a2aa60-f5d5-7d53-85b6-7c3a197ecf21) | Match the Mac results register (`PAPER3_IMPLEMENTATION/26_paper_3_results_register.md`) to similarity, noise and cliff outputs. | Read the same task, fold, method and sample identities used by the worker. Report missing predictions before large runs start. |
+| [Prepare Paper 3 analysis handoff](codex://threads/01a2aa60-f5d5-7d53-85b6-7c3a197ecf21) | Match the Mac results register (`PAPER3_IMPLEMENTATION/26_paper_3_results_register.md`) to similarity, noise and cliff outputs. | Check the new HER2 breakdown for N43, N44, S05, S08 and S10. Match task, fold, method and sample identities to the worker. Report missing predictions before large runs start. |
 
 ## How the reports come together
 

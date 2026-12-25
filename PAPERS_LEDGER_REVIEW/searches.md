@@ -14,6 +14,8 @@
 
 **How groups affect the searches.** The [thesis](../thesis.tex) describes a random early stopping split for the network scoring views. The downstream network used to predict a property receives groups in [the search](../src/kirby/find_best_hybrid.py). Keep these roles separate. The [question for the final prediction fits](../PAPERS_LEDGER_QUESTIONS.md#which-samples-stop-the-prediction-network-from-training) leaves existing searches intact. Changing the evaluator itself could change the selected features and winners. No such change is proposed.
 
+**One search whose original reason for exclusion has changed.** The [binary HER2 similarity calculation](paper3.md#her2-by-mutation-count) was excluded because earlier validation folds could have a single group. All 25 current local validation folds contain both classes and hundreds of groups. Check representation scores on the actual folds. No additional search was authorised by this check. The three-class exclusion has a different reason.
+
 ## Why try capped and uncapped?
 
 At a request for 500 features, capped makes room for added features within 500. Uncapped can exceed 500. A hybrid can also use fewer features than requested. The following [earlier Ginkgo titer results](codex://threads/01a2aeb6-051a-7b23-89df-5ebae458883d) use random forest. Each entry is the highest inner Spearman correlation among 180 matched settings. Higher is better. A different choice won at each budget.

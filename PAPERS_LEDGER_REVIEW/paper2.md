@@ -52,6 +52,8 @@ Check the [search comparisons](../PAPER_2_OUTLINE.md) against the [December sett
 
 ## Which predictions need checking?
 
+**HER2 by mutation count.** [The checks in C02](../tests/test_papers_mutation_scores.py) at `1833950c` compare the number of test samples in each group across models, preserve the order in small examples and reject unexplained missing scores. Check the first production files against the [local counts for the two HER2 tasks](paper3.md#her2-by-mutation-count). A binary group containing only one class has no defined AUROC. Keep its sample count. The Mac and ARC samples still need matching.
+
 **C01 and C02.** On QM9 the final DNN can use molecules from the same scaffold for fitting and early stopping. [The measured split comparison](../PAPERS_LEDGER_QUESTIONS.md#which-samples-stop-the-prediction-network-from-training) leaves outer folds unchanged. Decide this before starting the affected DNN predictions. Preserve results of other models.
 
 Use the local task, model, metric and fold list (`tests/analysis/paper2_figure_and_table_register.md`) for all 39 vector tasks. Verify the same ordered samples, labels, groups and training features throughout.

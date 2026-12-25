@@ -27,22 +27,43 @@ The [Paper 3 chat](codex://threads/01a2aebc-1397-7680-ad04-b1297dd1a60b) compare
 | Comparison | Problem identified | Evidence and next action |
 |---|---|---|
 | N47 · separating label damage from feature selection | The original three comparisons could not isolate damage to the labels used in fitting. | [The new fit](../tests/experiments/noise/n47_noise_measurements.py) reuses the original features with damaged training labels. Verify all four combinations on the same held-out molecules. No new hybrid search is needed. |
-| Both HER2 tasks · performance by mutation count | N43, N44, S05, S08 and S10 can discard the predictions before calculating this breakdown. | Calculate the scores in the same fit. Verify the test group sizes sum to the test total. Check binary AUROC and three-class weighted F1 separately. Record why a score is undefined. |
+| Both HER2 tasks · performance by mutation count | The earlier five experiments could finish with only the overall score. | [Check each score by number of mutations](#her2-by-mutation-count) on the first real result from each experiment. Preserve the reason for an undefined score. |
 | N43 · model settings | Two comparisons call the tuner directly, even with tuning disabled. | The [preview](../tests/experiments/papers/paper_start.py) identifies the affected tasks. Resolve the conflict with fixed settings before opening N43. The warning leaves eligibility unchanged. |
 | N43 to N45 · three-class HER2 | A two-class label flip has no definition for three classes. | The [ledger](../tests/experiments/papers/plan.py) keeps all six calculations visible and holds them without spending attempts. The other HER2 calculations stay independent. Confirm the treatment of this undefined case before reporting. |
 | N45 · detector results | Earlier files could omit the molecules a method flagged. | The [writer](../tests/experiments/noise/n45_detector_grading.py) and [checks](../tests/experiments/papers/check_noise.py) now retain each affected detector result and check the counts, precision, recall and chance. Check a restart and a real result on ARC. |
 | N44 and N46 · completeness | The cutoff comparison and the clipping and repeat comparisons need checks for missing results. | Compare expected methods, settings and controls to the saved results. Check interruptions with one comparison absent. |
 | S05 · which model selected the hybrid | The analysis groups results by kNN, the predictor. The writer also records the model that chose the features. | Report each selecting model separately using existing results. Check whether the requested single representations also exist for each model. |
 | S10 · changing feature weights | Screening separately for each weighting can leave different settings on each side. | Identify matching settings and features. Show missing comparisons before using the paired scores. Verify the exponent and scaling. |
-| HER2 similarity hybrid | The dataset policy still refers to an earlier grouping rule for binary HER2. | Verify the current CDRH3 groups and the availability of the required similarity search before excluding a hybrid. |
+| HER2 similarity hybrid | The reason for excluding the binary search uses the earlier folds. All 25 local inner validation folds now have both classes and at least 399 sequence groups. | Check the representation scores on the production folds. Keep the exclusion unchanged pending review. |
 
 ## What Paper 2 supplies
 
 The papers share 14 small-molecule and 16 antibody tasks, covering 150 original pruned folds. Check matching molecules and folds, including random splits for both Adams scans and 80% CDRH3 grouping for both trastuzumab–HER2 tasks.
 
-- **Missing detail** · [C02](../tests/experiments/complexity/c02_complexity_grid.py) and the Paper 2 reader (`tests/analysis/paper2/prediction.py`) give HER2 scores by mutation count. I found no equivalent for Paper 3 treatments. Check which fits retain predictions and mutation counts for both tasks.
+- [C02](../tests/experiments/complexity/c02_complexity_grid.py) provides the reference group sizes and scores by mutation count. Match each Paper 3 fold to the same task, ordered test samples and counts. The binary and three-class tasks use different samples.
 - [Only S01 and the independent MoleculeACE comparison](../tests/experiments/papers/paper3_inputs.py) can precede the main searches. Check the task representations for S01 and the 30 private CSV files for MoleculeACE.
 - [Trace each hybrid](../PAPERS_TONIGHT.md#where-can-two-questions-share-a-search) to the five clean pruned folds, model, budget, search and augmentation setting. Check full winners where enabled and [reduced searches](../PAPER3_IMPLEMENTATION/clean_cutoffs.md) where inputs change. Separate hERG IC50 individual measurements from molecule means. Refer to Paper 2 for search costs and accuracy.
+
+### HER2 by mutation count
+
+The [outline](../PAPER_3_OUTLINE.md) uses two different groupings. Keep similar CDRH3 sequences together when splitting training and test samples. Within each test fold, report prediction performance separately for each number of mutations.
+
+| Local source check on 25 December | Binary binding | Three binding classes |
+|---|---:|---:|
+| Samples | 5,000 | 5,000 |
+| CDRH3 groups at 80% identity | 3,039 | 3,043 |
+| Test samples sharing a group with training, across five folds | 0 | 0 |
+| Test groups formed by fold and number of mutations | 43 | 43 |
+| Of those, groups with just one class | 6 | 3 |
+| Metric | AUROC | Weighted F1 |
+
+[Both checks](../tests/test_papers_her2_groups.py) used cached data on the Mac and scikit-learn 1.6.1. They made no predictions. Each of the six affected binary groups needs its sample count and the reason AUROC is undefined. Report weighted F1 separately for the three-class task. Match the ARC inputs before using the counts in the paper.
+
+The [binary search exclusion](../tests/experiments/dataset_policy.py) assumes folds grouped by mutation count. The [current loader](../tests/antibody_baseline_survey.py) uses sequence identity. Every binary validation fold inside the five training sets had both classes, at least 399 sequence groups and at least 436 potential neighbours for each prediction. This checks the split. A representation could still predict the same value for everyone. Verify the actual scores before considering any change to the earlier exclusion. The three-class similarity objective has a separate limitation.
+
+- **N43 and N44** · At `17c9bbdf`, keep scores for the untreated data, the treatment where available and the clean comparison. [Recovery checks](../tests/test_papers_her2_noise_recovery.py) reject a repeat score, a changed assignment or a missing group before appending to the file. The noise checks passed 223 local tests.
+- **S05, S08 and S10** · At `52d81a0f`, [the writer](../tests/experiments/papers/similarity_scores.py) uses the same held-out predictions, including class probabilities for binary AUROC. Training comparisons have no test breakdown. The 182 local checks include [restarts](../tests/test_paper3_similarity_mutations.py) and [score verification](../tests/test_papers_her2_similarity_scores.py). The two test sets overlap.
+- **Before release** · Match the saved groups in the analysis for each model, representation, budget and treatment. Check all five folds and the first restart on ARC. Files containing just the overall scores cannot establish performance by mutation count. Check for saved predictions first and identify any missing comparison separately. No production fits were started for these checks.
 
 ## Distance and prediction
 
