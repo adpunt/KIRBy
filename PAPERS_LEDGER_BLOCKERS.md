@@ -1,6 +1,6 @@
 # Papers 2 and 3 · decisions, work and ARC handoff
 
-**[Tonight’s shared list and next actions](PAPERS_TONIGHT.md)** · 24 December 2026.
+**[Current counts and next actions](PAPERS_TONIGHT.md#where-to-resume)** · 25 December 2026. [Start the three checked experiments on ARC](PAPERS_ARC_NEXT.md). The December reports below are historical.
 [Copy the ARC handoff](#optional-handoff-for-a-second-chat) · [Preview augmentation](tests/slurm_scripts/runbook/PAPERS.md#augmentation-in-the-main-pruned-search) · [Decision record](PAPERS_LEDGER_QUESTIONS.md) · [Search scores and hours](AUGMENTATION.md#how-much-time-did-the-searches-take) · [Checks and failures](PAPERS_LEDGER_CHECKS.md) · [Run history](PAPERS_LEDGER_STATUS.md)
 
 ## The main search comes first

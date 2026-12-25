@@ -16,6 +16,8 @@
 
 **Failures have different retry rules.** Ginkgo AC-SINS, Ginkgo HIC and AbCoV KD have used both attempts on all five folds. Four CDR flexibility H3 folds have used one attempt. A timeout has a separate limit of four attempts.
 
+**CDR H3 needs the saved errors for folds 0, 1, 3 and 4.** The [first ARC command](PAPERS_ARC_NEXT.md) includes the errors in the short output. Fold 2 finished with inner AUROC 0.76018 for XGBoost and 0.73039 for LightGBM, each at 250 features. The local data contained 175 flexible and 41 rigid sequences in 203 groups. Both classes appeared in every outer test fold, every inner validation fold and every separate validation set for feature allocation. The ARC cause remains unverified.
+
 **Keep the original searches.** The ledger can add capped and uncapped searches on the same folds. The approved search settings and the production preview must match before applying any change.
 
 **Check before adding augmentation.** In a local copy with the reported failures, the ledger offered 20 more searches on the affected folds. Ginkgo AC-SINS and HIC each had five capped and five uncapped searches ready. AbCoV KD has no donors. The [report](tests/slurm_scripts/runbook/PAPERS.md#pause-searches-for-one-prediction-task) now shows the work available if the affected tasks pause. The pause is optional. All searches stay planned. No pause has been applied by this check.

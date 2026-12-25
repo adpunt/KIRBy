@@ -10,7 +10,7 @@ These three experiments passed their separate hERG Ki checks. The rest of each p
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy && (
   set -o pipefail
-  REV=c96e3e592ec2581aac5803cce398572d9d8b8db6
+  REV=c25237fe099ed114383d7082e469535fdcb91a5d
   P=/data/stat-ecr/scat9264/papers
   R="$P/run_2026_12_18_72fe9ec7"
   L=tests/experiments/papers/ledger.py
@@ -30,11 +30,19 @@ cd /data/stat-ecr/scat9264/KIRBy && (
   echo "Full report $report"
   python3 -Bu tests/slurm_scripts/papers_tonight.py --run "$R" --worker-repo "$PWD" \
     --check "$P/check_pruned_herg_ki_14327266" --fast-uncapped --scores --track |
-    tee "$report" | awk '/^(Code |Check \||Active jobs|Main searches recorded|Verified |Now |First experiments after|Production |With both searches|PRODUCTION_PREVIEW=|hERG Ki \||  Final comparison|The four hERG|Work changed|Private checks recorded|Cannot )/'
+    tee "$report" | awk '
+      /^Failed \| / {task=$3; step=$5; next}
+      /^  Saved error \| / {
+        if (step != "search_pruned" || task !~ /^(ginkgo_acsins|ginkgo_hic|abcov_kd)$/)
+          print task, step, $0
+        next
+      }
+      /^(Code |Check \||Active jobs|Main searches recorded|Verified |Now |First experiments after|Rebuild \||Production |With both searches|PRODUCTION_PREVIEW=|hERG Ki \||  Final comparison|The four hERG|Work changed|Private checks recorded|MoleculeACE \||MOLECULEACE_CHECK=|Check the (private|saved)|  Uncovered|Estimate after updating|Cannot )/
+    '
 )
 ```
 
-**Send the short output here.** The full report stays in the printed file. `Now` is the current queue. `With both searches` estimates what the queue would need after adding augmentation. The preview ID changes when the experiments open.
+**Send the short output here.** The short report includes new failures such as CDR H3. The full report keeps every error, including Ginkgo and AbCoV KD. `Now` is the current queue. `With both searches` estimates what the queue would need after adding augmentation. The preview ID changes when the experiments open.
 
 ## Check only the failed antibody fits
 
