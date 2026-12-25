@@ -38,6 +38,8 @@ The queue report and the independent S01 and MoleculeACE comparisons now accept 
 
 **25 December · Local checks only.** The local copy used the plan from `6882e345`, artificial inputs and the counts from the 02:07 ARC report. It reproduced six ready builds and 117 ready searches. Opening C01, C04 and S01 on the copy added 73 calculations. Adding capped and uncapped searches preserved all 3,876 existing records, including attempts and errors. Of 310 additional searches, 230 had the inputs to start. With both changes the copy showed 426 calculations ready. Pausing the two Ginkgo searches with failed folds lowered that to 406. Resuming them restored 426. The separate preview for 400 reduced comparisons retired no work. These estimates describe the earlier snapshot. Check current coverage after a live change.
 
+The [queue report](tests/slurm_scripts/runbook/PAPERS.md#pause-searches-for-one-prediction-task) now shows both estimates when the first experiments and a pause are previewed together. On the same local copy, 150 waiting jobs left 276 calculations uncovered with both augmentation methods and the first experiments. Pausing new searches for AC-SINS and HIC left 256 uncovered. Both estimates included the independent experiments. These are examples from the earlier counts. Use the live report before submitting jobs.
+
 **Recovering the 15 failures.** The ordinary reset cleared the error and both attempts on the test copy. Use the [reviewed retry](tests/slurm_scripts/runbook/PAPERS.md#retry-a-corrected-antibody-search) for a confirmed correction. Keep the other failures closed. ARC has yet to confirm which failed fits the changed selection fixes.
 
 ## What still needs doing

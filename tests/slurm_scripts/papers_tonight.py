@@ -152,7 +152,7 @@ def _coverage(current, ready, waiting, title):
     return sum(left)
 
 
-def _first(current, jobs, retries, waiting, prefix, *, combined=False):
+def _first(current, jobs, retries, waiting, prefix, *, combined=False, paused=None):
     """Preview each paper independently. Recount priorities for each proposed plan."""
     cfg = current.settings(False)
     issues = []
@@ -191,6 +191,13 @@ def _first(current, jobs, retries, waiting, prefix, *, combined=False):
     else:
         title = 'Including those experiments' if combined else 'First experiments with current searches'
         _coverage(current, eligible, waiting, prefix + title)
+        if paused:
+            # A pause can also release lower-priority work. Recount with the same experiments.
+            held_cfg = search_start.change_tasks(current, cfg, paused)
+            held = _preview(current, held_cfg, retries)
+            available = list(queue.papers_candidates(held, held_cfg, jobs))
+            _coverage(held, available, waiting,
+                      prefix + title + ' with searches paused for ' + ', '.join(paused))
     return issues
 
 
@@ -249,6 +256,7 @@ def _pause_preview(current, ready, jobs, retries, waiting, prefix):
     print('No pause applied. Preview a pause on all folds of the named tasks with')
     print('python3 -Bu tests/experiments/papers/search_start.py --run '
           + shlex.join([str(current.root), '--pause-task', *names]))
+    return names
 
 
 def _apply_line(worker_repo, root, settings, token):
@@ -371,7 +379,7 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=Fa
     for line in paper_results.gaps(current.state):
         print(line)
     _coverage(live, ready, waiting, prefix + 'Now')
-    _pause_preview(live, ready, jobs, retries, waiting, prefix)
+    paused = _pause_preview(live, ready, jobs, retries, waiting, prefix)
     print(worker_queue.ready_breakdown(ready))
     ready_ids = {id(step['units'][key]) for _, step, key in ready}
     for cluster, step, task, key, unit, status, reason, _, _ in checked:
@@ -392,7 +400,7 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=Fa
     # C01, C04, S01 and MoleculeACE can start before any augmented hybrid wins.
     # Additional searches may change the priority of other work. Count each
     # alternative with the same live jobs instead of adding the totals.
-    problems = _first(live, jobs, retries, waiting, prefix)
+    problems = _first(live, jobs, retries, waiting, prefix, paused=paused)
     independent_ok = not problems
     checked_examples = None
     from slurm_scripts import papers_early_checks
@@ -420,9 +428,10 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=Fa
             print('After adding augmentation | ' + main_augmentation.progress(future.state, settings))
             after = list(queue.papers_candidates(future, settings, jobs))
             _coverage(future, after, waiting, prefix + 'With both searches')
-            _pause_preview(future, after, jobs, retries, waiting, prefix)
+            paused = _pause_preview(future, after, jobs, retries, waiting, prefix)
             if independent_ok:
-                problems.extend(_first(future, jobs, retries, waiting, prefix, combined=True))
+                problems.extend(_first(future, jobs, retries, waiting, prefix, combined=True,
+                                       paused=paused))
     except (OSError, ValueError, TypeError, KeyError) as exc:
         problems.append(f'Production search preview | {exc}')
         print(problems[-1])

@@ -158,6 +158,51 @@ def test_open_individual_experiments_while_older_jobs_finish(december, capsys):
     assert complete == run.settings()
 
 
+def test_first_experiments_and_a_search_pause_are_counted_together(december, monkeypatch, capsys):
+    from experiments.papers import enable_augmentation, job_status
+    from slurm_scripts import papers_tonight as tonight
+
+    run = december
+    path = run.root / ledger.SETTINGS_NAME
+    cfg = run.settings()
+    cfg['experiments_search'] = 'pruned'
+    cfg['open_search_tasks'] = sorted(plan.PAPER2_DATASETS)
+    path.write_text(json.dumps(cfg))
+    with run.locked():
+        for name in ('ginkgo_acsins', 'ginkgo_hic', 'abcov_kd', 'ginkgo_titer'):
+            write_views(cfg, name)
+            row = run.row(name)
+            reps = run.stage_of(row, 'reps')
+            reps['units']['reps']['status'] = 'ok'
+            run.close_stage_if_done(name, reps)
+            if name != 'ginkgo_titer':
+                step = run.stage_of(row, 'search_pruned')
+                for work in step['units'].values():
+                    work.update(status='failed', attempts=2)
+                run.close_stage_if_done(name, step)
+    monkeypatch.setattr(tonight.queue, 'my_jobs', lambda strict: [])
+    monkeypatch.setattr(job_status, '_checked_claims', lambda state: [])
+    for applied in (False, True):
+        if applied:
+            options = ['capped', 'uncapped']
+            preview = enable_augmentation.change(run.root, options)
+            enable_augmentation.change(run.root, options, apply=preview)
+        before = path.read_bytes(), run.path.read_bytes()
+        capsys.readouterr()
+        tonight.report(run.root)
+        out = capsys.readouterr().out.splitlines()
+        title = 'First experiments with current searches' if applied else 'Including those experiments'
+        forecasts = [line for line in out if line.startswith(title)]
+        assert len(forecasts) == 2
+        assert forecasts[1].startswith(title + ' with searches paused for ginkgo_acsins, ginkgo_hic | ')
+        totals = [int(line.split(' | ')[1].split()[0]) for line in forecasts]
+        # Both Ginkgo tasks have donors. AbCoV has none. All four keep their experiments.
+        assert totals[0] - totals[1] == 20
+        held = next(line for line in out if line.startswith('If new searches for these tasks pause'))
+        assert totals[1] > int(held.split(' | ')[1].split()[0])
+        assert before == (path.read_bytes(), run.path.read_bytes())
+
+
 def test_tonight_keeps_the_december_run_and_isolated_check_separate(december, monkeypatch, capsys):
     from experiments.papers import enable_augmentation, job_status, worker_queue
     from slurm_scripts import papers_tonight as tonight

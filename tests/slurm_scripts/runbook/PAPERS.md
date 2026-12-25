@@ -660,7 +660,7 @@ To apply the preview, repeat the Python command with `--apply`. This changes the
 
 Several names after `--pause-task` or `--resume-task` make one change. The command checks every name before writing. For example, `--pause-task ginkgo_acsins ginkgo_hic` previews both tasks together. A pause covers all folds of the named tasks. Other tasks and independent experiments keep their existing requirements.
 
-The ARC report checks each ready capped and uncapped search against the original search on the same fold. A failed original does not prove the augmented search would fail. The report lists affected folds and recounts available work if new searches for the named tasks pause. Each preview leaves the plan intact. Use a fresh preview of augmentation after applying a pause.
+The ARC report checks each ready capped and uncapped search against the original search on the same fold. A failed original does not prove the augmented search would fail. The report lists affected folds and recounts available work if new searches for the named tasks pause. If the first experiments are also being considered, the report shows the combined count with and without the proposed pause. Use the line matching the intended work. A pause leaves independent experiments available. Each preview leaves the plan intact. Use a fresh preview of augmentation after applying a pause.
 
 Once the failed fit is understood and corrected, replace `--pause-task` with `--resume-task`. Preview first and use `--apply` to lift the pause. All earlier prerequisites and attempt limits still apply. Lifting a pause cannot retry a fold that used both attempts.
 

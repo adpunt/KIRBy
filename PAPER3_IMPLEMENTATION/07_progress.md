@@ -7,6 +7,12 @@ Status words: not started / in progress / done. Done means the code was run and 
 brief, not only written.
 
 
+## 25 December 2026 · Queue coverage for S01 and the other independent experiments
+
+A2 in progress. The last estimate in `papers_tonight.py` used all new searches even when the previous estimate showed a pause. The report now recalculates both alternatives with the first experiments open. The 39-task example in `test_papers_paper2_start.py` checks both a proposed addition and an existing plan. All 105 local checks passed. On the simulated December run, both augmentation methods and the independent experiments gave 426 ready calculations. Pausing new searches on the two affected Ginkgo tasks gave 406. Both preserved the saved settings and ledger. The shared checkout separately preserved all 3,876 earlier records and previewed 400 reduced comparisons and 40 further cliff calculations.
+
+The three-worker check passed using one revision throughout. A previous run mixed the tracked parent with workers reading local edits. Two artificial reaction arrays also acquired new file identifiers on the external disk. Recreating those test arrays reproduced the expected 123 ready calculations. No ARC files, attempts or settings changed.
+
 ## 25 December 2026 · MoleculeACE input verification
 
 A2, A3 and D3 in progress. The ledger and the production command both accepted 30 unverified files containing one artificial molecule each. In `moleculeace_check.py` the ledger and queue preview now check the 30 recorded digests before offering the comparison. The worker checks the file contents outside the lock. `paper3_results.py` also checks the digests against the result. After a successful separate check, matching files in an older private directory can gain the missing record without replacing the CSVs.
