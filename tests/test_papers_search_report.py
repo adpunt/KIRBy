@@ -186,6 +186,12 @@ def test_scores_before_all_methods_finish(tmp_path, sample, monkeypatch, capsys)
     assert 'tz_her2_binary | fold 2 | original | AUROC, higher is better' in out
     assert '1024.5 seconds' in out and 'Verified 2 of 2' in out and '1 outer fold with' in out
     assert sorted(verified) == ['logd', 'tz_her2_binary']
+    verified.clear()
+    assert search_report.completed_pruned(run, show_scores=False) == 0
+    assert sorted(verified) == ['logd', 'tz_her2_binary']
+    totals = capsys.readouterr().out
+    assert 'Verified 2 of 2' in totals and '1 outer fold with' in totals
+    assert 'features' not in totals and 'seconds' not in totals
     units['search_f2']['status'] = 'running'
 
     def missing(*args):
@@ -195,3 +201,5 @@ def test_scores_before_all_methods_finish(tmp_path, sample, monkeypatch, capsys)
     assert search_report.completed_pruned(run) == 1
     out = capsys.readouterr().out
     assert 'missing kNN score' in out and 'features' not in out and 'Verified 0 of 1' in out
+    assert search_report.completed_pruned(run, show_scores=False) == 1
+    assert 'missing kNN score' in capsys.readouterr().out

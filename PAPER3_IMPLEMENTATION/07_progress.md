@@ -7,6 +7,12 @@ Status words: not started / in progress / done. Done means the code was run and 
 brief, not only written.
 
 
+## 25 December 2026 · Current queue and progress
+
+A2 in progress. `papers_tonight.py --summary` shows the present workload and queue gap, groups failures by task and retry status, and separates confirmed timeouts. `job_progress.py` saves the same progress when tracking and groups warnings by job. `search_report.py` still verifies each completed search with `--scores`, including compatibility between augmentation methods, and reports every verification error. The forecasts remain in the full report.
+
+Three initial checks and the 61 checks on the proposed revision passed. The December example used artificial Slurm replies. The short report reproduced 123 ready calculations, including 11 eligible timeouts, while four other timed-out calculations had outstanding requirements. The report left the run settings and ledger unchanged. No ARC reading was made locally.
+
 ## 25 December 2026 · Queue coverage for S01 and the other independent experiments
 
 A2 in progress. The last estimate in `papers_tonight.py` used all new searches even when the previous estimate showed a pause. The report now recalculates both alternatives with the first experiments open. The 39-task example in `test_papers_paper2_start.py` checks both a proposed addition and an existing plan. All 105 local checks passed. On the simulated December run, both augmentation methods and the independent experiments gave 426 ready calculations. Pausing new searches on the two affected Ginkgo tasks gave 406. Both preserved the saved settings and ledger. The shared checkout separately preserved all 3,876 earlier records and previewed 400 reduced comparisons and 40 further cliff calculations.

@@ -200,6 +200,12 @@ def test_first_experiments_and_a_search_pause_are_counted_together(december, mon
         assert totals[0] - totals[1] == 20
         held = next(line for line in out if line.startswith('If new searches for these tasks pause'))
         assert totals[1] > int(held.split(' | ')[1].split()[0])
+        tonight.report(run.root, summary=True)
+        brief = capsys.readouterr().out
+        for name in ('ginkgo_acsins', 'ginkgo_hic', 'abcov_kd'):
+            assert f'Failed | {name} | search_pruned | no automatic retry 5' in brief
+        assert 'search_f0' not in brief and 'Including those experiments' not in brief
+        assert 'With both searches' not in brief and '--pause-task' not in brief
         assert before == (path.read_bytes(), run.path.read_bytes())
 
 
@@ -270,6 +276,17 @@ def test_tonight_keeps_the_december_run_and_isolated_check_separate(december, mo
     assert f'first attempts {builds + 3} | returned to pending 0 | retries after timeout 1' in report
     assert 'Isolated check | prediction tasks 1 | 10 more' in report
     assert 'Production | prediction tasks 31 | 310 more' in report and token in report
+    tonight.main(['--run', str(run.root), '--summary', '--scores', '--track'])
+    brief = capsys.readouterr().out
+    assert 'Pruned, original | 0/195 | 1 | 0 | 4' in brief
+    assert 'Timed out | 1 still marked running | ready again 1' in brief
+    assert 'Verified 0 of 0 recorded pruned searches' in brief
+    assert f'Now | {builds + 4} ready | waiting ARC jobs 1' in brief
+    assert 'Progress | 1 active | 1 needing attention' in brief
+    assert 'CHECK JOB | 1 affected | arc:8' in brief
+    assert 'First progress check saved' in brief
+    assert 'With both searches' not in brief and 'PRODUCTION_PREVIEW' not in brief
+    assert '--apply' not in brief and 'First experiments after' not in brief
     assert 'prediction tasks 0/39 | outer folds 0/195 | searches 0/195' in report
     assert 'prediction tasks 0/39 | outer folds 0/195 | searches 0/505' in report
     assert 'c01 1 | c04 1 | s01 1 | opig_moleculeace_cliff_check 0' in report

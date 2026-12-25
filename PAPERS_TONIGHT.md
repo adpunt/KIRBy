@@ -131,6 +131,8 @@ The [ARC queue preview](tests/slurm_scripts/runbook/PAPERS.md#top-up-general-arc
 
 ## One ARC report
 
+**For a short update** use [the current work report](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight) with `--summary --track`. Read **Now** for the queue gap. Timeouts marked **ready again** are already included. A failed fold with **no automatic retry** needs a correction. Each warning names the Slurm jobs. Add `--scores` to check completed searches and see any errors. The full report below also shows proposed changes.
+
 The latest code separates the ready total into first attempts, calculations returned to pending, retries after timeouts and retries after failures. Count each once. A timeout with attempts left can still wait for other work. The report labels each timeout included in the total. On 24 December five local checks confirmed the counts and kept active jobs separate. Recheck on ARC before using the number beyond waiting jobs.
 
 Add `--scores` to [the ARC report](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight) to verify each completed pruned search separately. The report lists failed tasks and folds, the best inner validation scores for each model, all tied budgets and the time recorded for that attempt. Local examples with saved search databases showed two verified searches while the third was pending, then one complete fold once all three passed. On 25 December ARC verified all 17 original searches recorded complete.

@@ -223,13 +223,15 @@ def _unit(root, name, step, key, work, jobs, now, record):
     return list(dict.fromkeys(flags)), details
 
 
-def report(root, state, jobs=None, *, record=False, details=False, now=None, active_ids=None):
+def report(root, state, jobs=None, *, record=False, details=False, now=None, active_ids=None,
+           brief=False):
     """Show every warning by default. --details also lists the other running units."""
     now = int(time.time()) if now is None else now
     allocations = None
     if jobs is not None:
         allocations = {(job['cluster'], job['id']): job for job in jobs}
     issues, other = [], []
+    warnings = {}
     counts = Counter()
     for name, row in state['rows'].items():
         for step in row['stages']:
@@ -238,6 +240,9 @@ def report(root, state, jobs=None, *, record=False, details=False, now=None, act
                     continue
                 flags, values = _unit(root, name, step, key, work, allocations, now, record)
                 counts.update(flags)
+                if brief:
+                    for flag in flags:
+                        warnings.setdefault(flag, []).append(':'.join((work.get('job') or '?').split(':')[:2]))
                 if flags:
                     issues.append(' | '.join([', '.join(flags), *values]))
                 else:
@@ -257,6 +262,13 @@ def report(root, state, jobs=None, *, record=False, details=False, now=None, act
     if not issues and not other:
         return
     total = len(issues) + len(other)
+    if brief:
+        print(f'Progress | {total} active | {len(issues)} needing attention')
+        for label, ids in warnings.items():
+            print(f'{label} | {len(ids)} affected | ' + ', '.join(ids))
+        if issues:
+            print('Use --details in place of --summary for the task, speed and time left on each job.')
+        return
     noun = 'unit' if total == 1 else 'units'
     print(f'Progress | {total} running {noun} | {len(issues)} needing attention')
     if issues:

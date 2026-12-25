@@ -94,6 +94,20 @@ def test_moving_but_slow_and_wall_uses_slurm_time_left(live):
     assert 'QUIET' not in output and 'CHECK JOB' not in output
 
 
+def test_summary_saves_progress_and_shows_all_warnings_once_per_job(live, capsys):
+    live.check(100, score(90))
+    live.check(400, score(120))
+    live.jobs[0]['left'] = '00:40:00'
+    live.check(700, score(130), record=False)
+    progress.report(live.root, live.state, live.jobs, record=True, brief=True, now=START + 700)
+    report = capsys.readouterr().out
+    assert 'Change in completed' in report and '1 active | 1 needing attention' in report
+    assert 'WALL RISK | 1 affected | arc:123' in report
+    assert 'SLOW | 1 affected | arc:123' in report
+    assert 'configuration 130/' not in report
+    assert '130 to 150' in live.check(1000, score(150))
+
+
 def test_first_report_evidence_without_history(live):
     live.jobs[0]['left'] = '00:55:00'
     out = live.check(1000, score(3048) + score(3049), record=False)

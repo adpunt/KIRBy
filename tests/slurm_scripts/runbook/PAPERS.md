@@ -827,6 +827,10 @@ Use `search-report` for the searches, `pretraining-report` for pretraining and `
 
 ## One report for tonight
 
+For routine monitoring use the block below with `--summary` in place of `--fast-uncapped`. Keep `--track` to compare progress across readings. Keep `--scores` to verify completed searches and show the counts and any errors. Omit `--check` and its path if you only want production work.
+
+The short report shows current coverage first. **Ready again** counts confirmed timeouts that already contribute to ready work. **Waiting on other requirements** counts timeouts with another attempt available when prerequisites are met. **Check attempts** covers missing or exhausted attempt counts. A failed search that has used both attempts stays separate. Each warning lists the affected jobs. A job can have several warnings. Replace `--summary` with `--details` for the tasks, log positions and time remaining.
+
 This checks the December run and previews both approved searches on it and the separate hERG Ki check. It reads Slurm and reports the effect of opening C01, C04, S01 and the independent MoleculeACE experiment. It saves a progress reading under `logs/progress`. Settings, results and jobs stay unchanged.
 
 ```bash

@@ -12,14 +12,15 @@ def _time(seconds):
     return 'time unavailable' if seconds is None else f'{seconds:g} seconds'
 
 
-def completed_pruned(current):
+def completed_pruned(current, *, show_scores=True):
     """Check each recorded search independently, even while the other methods are running."""
     from experiments.papers import main_augmentation as aug
 
     settings = current.settings(False)
     recorded = verified = folds = errors = 0
-    print('General pruned searches | inner validation scores | requested feature budgets')
-    print('Time covers all models in the recorded attempt. Earlier attempts are excluded.')
+    if show_scores:
+        print('General pruned searches | inner validation scores | requested feature budgets')
+        print('Time covers all models in the recorded attempt. Earlier attempts are excluded.')
     for name, row in current.state['rows'].items():
         if row['kind'] != 'dataset':
             continue
@@ -54,6 +55,8 @@ def completed_pruned(current):
                     continue
                 source, unit = checks[method]
                 verified += 1
+                if not show_scores:
+                    continue
                 direction = 'lower' if source['lower_is_better'] else 'higher'
                 metric = 'AUROC' if source['metric'] == 'auc' else source['metric']
                 label = 'original' if method == 'none' else method

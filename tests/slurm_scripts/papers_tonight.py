@@ -72,7 +72,7 @@ def _failure_message(unit):
     return f'Exit code {rc}, no error saved' if rc is not None else 'No error saved'
 
 
-def _counts(current, checked, ready):
+def _counts(current, checked, ready, *, summary=False):
     progress = {}
     failed = {}
     for task, row in current.state['rows'].items():
@@ -100,19 +100,25 @@ def _counts(current, checked, ready):
         units = current.stage_of(current.row(task), step)['units']
         details = []
         messages = {}
+        states = Counter()
         for key in keys:
             unit = units[key]
-            messages.setdefault(_failure_message(unit), []).append(key)
+            if not summary:
+                messages.setdefault(_failure_message(unit), []).append(key)
             attempts = unit.get('attempts')
             if type(attempts) is not int or attempts < 1:
+                states['check attempt count'] += 1
                 details.append(f'{key} (check attempt count)')
                 continue
             state = ('no automatic retry' if attempts >= limit else
                      'eligible for retry' if id(unit) in ready_units else 'retry waiting')
             if 'reviewed_antibody_retry' in unit:
                 state = ('reviewed retry ready' if id(unit) in ready_units else 'reviewed retry held')
+            states[state] += 1
             count = f'{attempts} of {limit}' if attempts <= limit else str(attempts)
             details.append(f'{key} ({count} attempts, {state})')
+        if summary:
+            details = [f'{description} {n}' for description, n in states.items()]
         print(f'Failed | {task} | {step} | {", ".join(details)}')
         for message, names in messages.items():
             if len(message) > 240:
@@ -120,11 +126,11 @@ def _counts(current, checked, ready):
             print(f'  Saved error | {", ".join(names)} | {message}')
 
 
-def _warnings(live, checked, jobs, *, track=False, details=False):
-    if track or details:
+def _warnings(live, checked, jobs, *, track=False, details=False, summary=False):
+    if track or details or summary:
         active = {id(unit) for _, _, _, _, unit, status, *_ in checked if status == 'active'}
         job_progress.report(live.root, live.state, jobs, record=track, details=details,
-                            active_ids=active)
+                            active_ids=active, brief=summary)
         return
     allocations = {(job['cluster'], job['id']): job for job in jobs}
     now = int(time.time())
@@ -311,7 +317,7 @@ def _worker_code(worker_repo):
     return True
 
 
-def _active_code(root, worker_repo, checked, jobs):
+def _active_code(root, worker_repo, checked, jobs, *, summary=False):
     """A general job can take another calculation after it finishes the current one."""
     from experiments.papers import cache_history
 
@@ -346,7 +352,8 @@ def _active_code(root, worker_repo, checked, jobs):
         line = f'Active jobs | launch {version} | {len(identifiers)} | {state}'
         if state != 'job files match':
             review = True
-            line += ' | ' + ', '.join(identifiers)
+            if not summary:
+                line += ' | ' + ', '.join(identifiers)
         print(line)
     if review:
         print('Check active jobs before opening fast, full, reduced or the whole of either paper. '
@@ -354,7 +361,7 @@ def _active_code(root, worker_repo, checked, jobs):
 
 
 def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=False,
-           track=False, details=False):
+           track=False, details=False, summary=False):
     current = queue.papers_available(root, view_snapshot=True)
     cfg = current.settings()
     jobs = queue.my_jobs(strict=True)
@@ -370,56 +377,81 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=Fa
               'Check the production checkout before adding jobs.')
         prefix = 'Estimate after updating the code | '
     if worker_repo is not None:
-        _active_code(current.root, worker_repo, checked, jobs)
+        _active_code(current.root, worker_repo, checked, jobs, summary=summary)
     print(main_augmentation.progress(live.state, cfg))
-    _counts(live, checked, ready)
+    if summary:
+        _coverage(live, ready, waiting, prefix + 'Now')
+    _counts(live, checked, ready, summary=summary)
     job_status.retry_history(live.state, checked, details=details)
     from experiments.papers import paper_results, search_report
-    invalid = scores and search_report.completed_pruned(live)
+    invalid = scores and search_report.completed_pruned(live, show_scores=not summary)
     for line in paper_results.gaps(current.state):
         print(line)
-    _coverage(live, ready, waiting, prefix + 'Now')
-    paused = _pause_preview(live, ready, jobs, retries, waiting, prefix)
+    if not summary:
+        _coverage(live, ready, waiting, prefix + 'Now')
+        paused = _pause_preview(live, ready, jobs, retries, waiting, prefix)
     print(worker_queue.ready_breakdown(ready))
     ready_ids = {id(step['units'][key]) for _, step, key in ready}
+    timeouts = Counter()
     for cluster, step, task, key, unit, status, reason, _, _ in checked:
         if status != 'active':
             job = (unit.get('job') or '?').split(':')[:2]
+            retry = (task, step, key) in retries
+            if summary and status == 'timeout':
+                if not retry:
+                    timeouts['check attempts'] += 1
+                elif id(unit) in ready_ids:
+                    timeouts['ready again'] += 1
+                else:
+                    timeouts['waiting on other requirements'] += 1
+                continue
             note = 'check saved work'
-            if (task, step, key) in retries:
+            if retry:
                 note = ('retry included in ready work' if id(unit) in ready_ids
                         else 'attempts left, waiting for other requirements')
             elif status == 'timeout':
                 note = 'check attempts before retrying'
             print(f'Check {" ".join(job)} | {task} {step} {key} | {reason} | {note}')
-    _warnings(live, checked, jobs, track=track, details=details)
-    for job in jobs:
-        if job['partition'] == 'interactive':
-            print(f"Interactive | {job['cluster']} {job['id']} {job['state']} | {job.get('left')} left"
-                  f" | {job['mem_mb']} MiB")
-    # C01, C04, S01 and MoleculeACE can start before any augmented hybrid wins.
-    # Additional searches may change the priority of other work. Count each
-    # alternative with the same live jobs instead of adding the totals.
-    problems = _first(live, jobs, retries, waiting, prefix, paused=paused)
+    if timeouts:
+        print(f'Timed out | {sum(timeouts.values())} still marked running | '
+              + ' | '.join(f'{label} {timeouts[label]}' for label in
+                           ('ready again', 'waiting on other requirements', 'check attempts')
+                           if timeouts[label]))
+    _warnings(live, checked, jobs, track=track, details=details, summary=summary)
+    problems = []
+    if not summary:
+        for job in jobs:
+            if job['partition'] == 'interactive':
+                print(f"Interactive | {job['cluster']} {job['id']} {job['state']} | {job.get('left')} left"
+                      f" | {job['mem_mb']} MiB")
+        # The independent experiments can start before any augmented hybrid wins.
+        problems = _first(live, jobs, retries, waiting, prefix, paused=paused)
     independent_ok = not problems
     checked_examples = None
-    from slurm_scripts import papers_early_checks
-    try:
-        papers_early_checks.progress(current.root, cfg, state=current.state)
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        print(f'Private check history unavailable | {exc}')
+    if not summary or check is not None:
+        from slurm_scripts import papers_early_checks
+        try:
+            papers_early_checks.progress(current.root, cfg, state=current.state)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f'Private check history unavailable | {exc}')
     if check is not None:
         try:
             isolated = ledger.PapersLedger(check)
             isolated.load()
             if isolated.settings().get('worker_smoke') is not True:
                 raise ValueError('Expected a separate search check for --check')
-            _augment(isolated, 'Isolated check', fast_uncapped)
+            if not summary:
+                _augment(isolated, 'Isolated check', fast_uncapped)
             from experiments.papers.check_augmentation import progress
             checked_examples = progress(isolated.root)
         except (OSError, ValueError, TypeError, KeyError) as exc:
             problems.append(f'Isolated check | {exc}')
             print(problems[-1])
+    if summary:
+        _finish(current, live, cfg, invalid)
+        if problems:
+            raise ValueError('Check the isolated run above.')
+        return
     token = None
     try:
         settings, additions, token = _augment(current, 'Production', fast_uncapped)
@@ -435,13 +467,7 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=Fa
     except (OSError, ValueError, TypeError, KeyError) as exc:
         problems.append(f'Production search preview | {exc}')
         print(problems[-1])
-    if current.settings() != cfg:
-        raise ValueError('Settings changed. Repeat the report.')
-    if current.load() != live.state:
-        print('Work changed during this report. The counts describe the initial snapshot.')
-    print('Preview only. No settings, results or jobs changed.')
-    if invalid:
-        raise ValueError('Check the invalid search results above before changing the plan.')
+    _finish(current, live, cfg, invalid)
     if problems:
         raise ValueError('Check the incomplete previews above before changing the plan.')
     if token and checked_examples is False:
@@ -453,6 +479,16 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=Fa
     if token and worker_repo is not None and not prefix:
         print('After reviewing the ARC checks and this preview, add the searches with')
         print(_apply_line(worker_repo, current.root, settings, token))
+
+
+def _finish(current, live, cfg, invalid):
+    if current.settings() != cfg:
+        raise ValueError('Settings changed. Repeat the report.')
+    if current.load() != live.state:
+        print('Work changed during this report. The counts describe the initial snapshot.')
+    print('Preview only. No settings, results or jobs changed.')
+    if invalid:
+        raise ValueError('Check the invalid search results above before changing the plan.')
 
 
 def main(argv=None):
@@ -468,10 +504,15 @@ def main(argv=None):
                       help='save progress under logs/progress and compare with earlier checks')
     args.add_argument('--details', action='store_true',
                       help='show every active calculation and the saved details of earlier attempts')
+    args.add_argument('--summary', action='store_true',
+                      help='current work and job warnings only, without proposed changes. '
+                           'With --scores, verify completed searches and show totals and errors.')
     a = args.parse_args(argv)
+    if a.summary and (a.details or a.fast_uncapped):
+        args.error('Use --summary for current work. Omit it for --details or --fast-uncapped previews.')
     try:
         report(a.run, a.check, a.worker_repo, fast_uncapped=a.fast_uncapped, scores=a.scores,
-               track=a.track, details=a.details)
+               track=a.track, details=a.details, summary=a.summary)
     except (ValueError, OSError, TypeError, KeyError, ImportError, AttributeError) as exc:
         args.error(str(exc))
 
