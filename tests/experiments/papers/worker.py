@@ -495,14 +495,19 @@ def main(argv=None):
     if a.expected_smoke_retry is not None:
         import math
         import re
+        from experiments.papers import smoke_retry
+        search = (a.stage in P.ACTIVE_SEARCH_STEPS
+                  and (main_augmentation.UNIT_RE if a.stage == 'search_pruned' else
+                       P.SEARCH_UNIT_RE).fullmatch(a.unit or ''))
+        early = (os.environ.get('SLURM_CLUSTER_NAME') == 'arc'
+                 and os.environ.get('SLURM_JOB_PARTITION') == 'interactive'
+                 and smoke_retry.early_check(a.dataset, a.stage, a.unit))
         if (not os.environ.get('SLURM_JOB_ID') or not a.run or not a.dataset
-                or a.stage not in P.ACTIVE_SEARCH_STEPS
-                or not (main_augmentation.UNIT_RE if a.stage == 'search_pruned' else
-                        P.SEARCH_UNIT_RE).fullmatch(a.unit or '')
+                or not (search or early)
                 or a.max_units != 1 or not a.no_sync or a.dry_run or a.require_paper3_smoke
                 or not a.unit_timeout or not math.isfinite(a.unit_timeout)
                 or not re.fullmatch('[0-9a-f]{64}', a.expected_smoke_retry)):
-            ap.error('Expected one timed search in an isolated Slurm worker check')
+            ap.error('Expected one timed calculation in an isolated Slurm worker check')
         L.smoke_retry_id = a.expected_smoke_retry
     if not a.dry_run:
         from experiments.papers.resources import start_worker, view_claim_window

@@ -16,6 +16,8 @@
 
 **Do not repeat the December submissions or the QM9 and hERG rebuild requests.** The last queue count excluded timeout retries. The older estimates below describe earlier reports. Consider [pausing AC-SINS](tests/slurm_scripts/runbook/PAPERS.md#pause-searches-for-one-prediction-task) before another attempt. Other Ginkgo tasks can continue.
 
+**After a disconnect** the [ARC report](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight) also shows the private experiment checks recorded for these settings and the last Ginkgo diagnostic. [Continue a timed-out check](tests/slurm_scripts/runbook/PAPERS.md#continue-after-an-interrupted-session) separately. A successful private check does not count as a paper result. Small local checks on 25 December confirmed that changing an input, losing the timeout evidence or exhausting the attempts prevents a retry. No ARC retry has been requested by this change.
+
 **Separate work.** New dataset promotions and sweeps are on hold for the design review, including LSST. Keep existing work. [Current decisions](#choices-still-needed) and [each chat’s work](#work-the-other-chats-can-do-at-the-same-time) are listed below. The 124 first noise results are a later review during monitoring.
 
 **25 December · Keeping the December run usable.** The December plan has 1,040 initial Paper 3 calculations. Local work on activity cliffs adds 14 comparisons of coefficients, 13 substitution comparisons and 13 prediction interval comparisons. The expanded plan has 1,080 calculations before the later noise folds. Check the deployed revision before counting any addition on ARC.

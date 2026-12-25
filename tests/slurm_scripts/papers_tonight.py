@@ -323,6 +323,11 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=Fa
     independent_ok = not problems
     checked_examples = None
     if check is not None:
+        from slurm_scripts import papers_early_checks
+        try:
+            papers_early_checks.progress(current.root, cfg)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f'Private check history unavailable | {exc}')
         try:
             isolated = ledger.PapersLedger(check)
             isolated.load()

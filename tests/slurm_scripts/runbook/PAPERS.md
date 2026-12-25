@@ -669,6 +669,17 @@ The Ginkgo report compares the earlier choice of views with the highest finite s
 
 The next checks cover distances in each representation, feature importance and distances, the properties of each view, and the independent MoleculeACE comparison. A failure on Ginkgo leaves them free to run. Each check before augmentation has up to 600 seconds. Augmentation uses the remaining time apart from the final five minutes. If time runs out, use only the unfinished checks. Keep the revision and the printed `--resume-augmentation` argument when continuing a compatible check. Use `--use-remaining` only when the list includes augmentation. All example scores stay out of production.
 
+### Continue after an interrupted session
+
+The [login report](#one-report-for-tonight) with `--check` shows the private checks recorded for the current settings and the latest Ginkgo diagnostic. Check any calculation marked running against Slurm. A saved status is historical. The experiment command reads the saved result again before reporting FINISHED.
+
+- WAIT means the check did not start. Use `--only` with its name in the next session.
+- For a confirmed TIMEOUT, read the log. Where the report shows an attempt left, repeat the command above in an allocated session with just the indicated last line. For example, replace the entire line beginning with `--only` with `--only c01 --retry-timeout --use-remaining`. This allows one more attempt at C01 using the time left apart from five minutes. Any fit without reusable saved output can run again.
+- A different failure needs investigation. The retry checks the original time limit, log, settings and current inputs before using an attempt. It leaves successful calculations alone. Opening another of the four independent experiments does not start the checks over.
+- Augmentation has its own `--resume-augmentation` option. Ginkgo diagnostics and the saved work report have no ledger attempts.
+
+These commands only change the separate checks. Follow [the production instructions](#open-just-the-checked-experiments) for each one that passes.
+
 ## First experiments on ARC
 
 Use [the separate checkout below](#one-report-for-tonight). Check current interactive allocations and the queue on the ARC login node first.

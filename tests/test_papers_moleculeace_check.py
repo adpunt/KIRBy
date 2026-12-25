@@ -168,3 +168,45 @@ def test_checked_inputs_only_no_results_or_network(source):
     assert not current.runnable_units(row, step)
     copied[0].symlink_to(shared / copied[0].name)
     assert not current.runnable_units(row, step)
+
+
+def test_find_separate_check_after_disconnect_and_reject_changed_inputs(source, capsys):
+    import json
+    from experiments.orchestrate import runner
+    from experiments.papers import smoke_retry
+    from slurm_scripts import papers_early_checks as early
+
+    root, _, shared = source
+    cfg = ledger.read_settings(root)
+    cfg['experiments_search'] = 'pruned'
+    (root / ledger.SETTINGS_NAME).write_text(json.dumps(cfg))
+    folder = early.prepare(root, shared)
+    current = see_every_kind.papers_ledger(folder)
+    work = current.stage_of(current.row(check.NAME), 'paper3')['units'][check.UNIT]
+    log = runner.log_path(folder, *early.BENCHMARK)
+    log.parent.mkdir(exist_ok=True)
+    reason = 'Timed check ended after 600 seconds'
+    log.write_text(reason + '\n')
+    work.update(status='failed', attempts=1, job='arc:7', started='start', ended='end',
+                error=reason, log=str(log), seconds=600, rc=124)
+    current.save()
+    record = current.path.read_bytes()
+    early.progress(root, cfg)
+    text = capsys.readouterr().out
+    assert folder.name in text and '--only moleculeace --retry-timeout' in text
+    assert current.path.read_bytes() == record
+    token = smoke_retry.attempt_id(folder, current.settings(), *early.BENCHMARK, work)
+    assert len(token) == 64
+    f = check.benchmark.sources(shared)[0]
+    f.write_bytes(f.read_bytes().replace(b'1.0', b'2.0', 1))
+    with pytest.raises(ValueError, match='No earlier'):
+        early.prepare(root, shared, existing=True)
+    private = folder / 'comparisons' / 'moleculeace_benchmark' / f.name
+    private.write_bytes(f.read_bytes())
+    with pytest.raises(ValueError, match='differ'):
+        smoke_retry.attempt_id(folder, current.settings(), *early.BENCHMARK, work)
+    work.update(status='ok', rc=0)
+    current.save()
+    early.progress(root, cfg)
+    text = capsys.readouterr().out
+    assert 'check saved result' in text and 'MOLECULEACE_CHECK=' not in text

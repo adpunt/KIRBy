@@ -43,23 +43,31 @@ def session(source=None):
         raise ValueError('Cannot confirm the remaining allocation time')
 
 
-def prepare(source, data=None):
+def _check_root(source, settings, data=None, digests=None):
+    # The production list of separately opened experiments is removed when
+    # making the private copy. Opening S01 must not restart C01 or C04.
+    key = [str(source), {k: v for k, v in settings.items() if k != 'early_experiments'},
+           str(data) if data else TASK]
+    if data:
+        key.append(digests)
+    token = hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:16]
+    label = 'moleculeace' if data else TASK
+    return source.parent / f'check_early_{label}_{token}'
+
+
+def prepare(source, data=None, *, existing=False):
     """The same source and settings can resume a check on a later allocation."""
     settings = ledger.read_settings(source)
     if (source.name == 'run_2026_11_03' or settings.get('worker_smoke')
             or settings.get('paper3_smoke') or settings.get('experiments_search') != 'pruned'):
         raise ValueError('Supply the December or later production run with pruned searches')
-    key = [str(source), settings, str(data) if data else TASK]
-    if data:
-        # A change in even one target at the same path needs a separate check.
-        digests = moleculeace_check.source_hashes(data)
-        key.append(digests)
-    token = hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:16]
-    label = 'moleculeace' if data else TASK
-    root = source.parent / f'check_early_{label}_{token}'
+    digests = moleculeace_check.source_hashes(data) if data else None
+    root = _check_root(source, settings, data, digests)
+    if existing and not root.is_dir():
+        raise ValueError('No earlier separate check matches the requested inputs and settings')
     if root.is_symlink():
         raise ValueError(f'Expected a private check directory at {root}')
-    if not root.exists():
+    if not existing and not root.exists():
         if data:
             moleculeace_check.prepare(source, root, data)
         else:
@@ -70,6 +78,17 @@ def prepare(source, data=None):
         moleculeace_check.check_plan(current, saved)
         if saved['moleculeace_check'] != digests:
             raise ValueError('MoleculeACE inputs changed while preparing the check')
+        # The input directory is part of this check's name. Record it here so
+        # a login report can find the check without loading the benchmark.
+        marker = root / 'early_source.json'
+        if marker.is_symlink():
+            raise ValueError('Expected a private check record')
+        inputs = dict(source=str(source), directory=str(data))
+        if not marker.exists():
+            with marker.open('x') as stream:
+                json.dump(inputs, stream)
+        elif json.loads(marker.read_text()) != inputs:
+            raise ValueError(f'Check the source recorded in {marker}')
     elif (saved.get('worker_smoke') is not True or saved.get('paper3_smoke')
           or set(current.state['rows']) != {TASK}
           or {k for k, v in saved['open'].items() if v} != {'paper2', 'paper3'}
@@ -78,21 +97,121 @@ def prepare(source, data=None):
     return root
 
 
-def run_one(root, job, limit):
+def _recorded(root, jobs):
+    """Read the private ledger after a disconnect. Do not run the result loaders here."""
+    from experiments.orchestrate import ledger as base
+    from experiments.papers import plan, smoke_retry
+    current = see_every_kind.papers_ledger(root)
+    examples = []
+    retry = []
+    for job in jobs:
+        name, step, key = job
+        label = key if name == TASK else 'moleculeace'
+        work = current.stage_of(current.row(name), step)['units'][key]
+        status = work['status']
+        if status == 'ok' and step in plan.RESULT_STEPS:
+            result = plan.result_file(root, step, name, key)
+            if not result or result.is_symlink() or not result.is_file() or work.get('rc') not in (0, None):
+                status = 'check saved result'
+        if status == 'failed' and work.get('rc') == 124:
+            try:
+                smoke_retry.timeout_log(root, name, step, key, work)
+            except (OSError, ValueError):
+                status = 'failed, unconfirmed timeout'
+            else:
+                status = 'timed out'
+                if 0 < work['attempts'] < base.MAX_ATTEMPTS_FAILED:
+                    retry.append(label)
+                else:
+                    status += ', no attempts left'
+        if status == 'running':
+            status = f"marked running on {work.get('job')}"
+        examples.append(f'{label} {status}')
+    print(f'Private checks recorded | {root.name} | ' + ' | '.join(examples))
+    for label in retry:
+        print(f'  To retry this check only, use --only {label} --retry-timeout --use-remaining')
+    return jobs == (BENCHMARK,) and status == 'ok'
+
+
+def progress(source, settings):
+    """Report the checks for these settings, separately from paper results."""
+    source = source.resolve()
+    root = _check_root(source, settings)
+    if root.exists():
+        try:
+            if root.is_symlink():
+                raise ValueError('Linked check directory')
+            _recorded(root, CASES)
+        except (OSError, KeyError, ValueError, TypeError) as exc:
+            print(f'Check the private hERG Ki report | {exc}')
+    matches = []
+    for folder in sorted(source.parent.glob('check_early_moleculeace_*')):
+        record = folder / 'early_source.json'
+        if folder.is_symlink() or record.is_symlink() or not record.is_file():
+            continue
+        try:
+            inputs = json.loads(record.read_text())
+            if inputs['source'] != str(source):
+                continue
+            if (folder / ledger.SETTINGS_NAME).is_symlink():
+                raise ValueError('Linked check settings')
+            digests = ledger.read_settings(folder)['moleculeace_check']
+            if _check_root(source, settings, inputs['directory'], digests) == folder:
+                matches.append(folder)
+        except (OSError, KeyError, ValueError, TypeError) as exc:
+            print(f'Check the private MoleculeACE report | {folder.name} | {exc}')
+    for folder in matches:
+        try:
+            if _recorded(folder, (BENCHMARK,)) and len(matches) == 1:
+                print(f'MOLECULEACE_CHECK={shlex.quote(str(folder))}')
+        except (OSError, KeyError, ValueError, TypeError) as exc:
+            print(f'Check the private MoleculeACE report | {folder.name} | {exc}')
+    if len(matches) > 1:
+        print('Multiple MoleculeACE checks exist. Confirm the input files before choosing one.')
+    logs = source / 'logs'
+    if not logs.is_symlink():
+        files = [p for p in logs.glob('check_ginkgo_*/check.log')
+                 if not p.parent.is_symlink() and not p.is_symlink() and p.is_file()]
+        if files:
+            log = max(files, key=lambda p: p.stat().st_mtime_ns)
+            with log.open(errors='replace') as stream:
+                summary = [line.rstrip() for line in stream
+                           if line.startswith(('Ginkgo AC-SINS |', 'No failed original Ginkgo'))]
+            print('\n'.join(summary) or f'Ginkgo AC-SINS | no final diagnostic report yet | {log}')
+
+
+def run_one(root, job, limit, *, retry=False):
     label = ' '.join(job)
     start = time.monotonic()
+    options = {}
+    if retry:
+        from experiments.papers import smoke_retry
+        current = see_every_kind.papers_ledger(root)
+        name, step, key = job
+        if not smoke_retry.early_check(*job):
+            raise ValueError('Choose one of the first experiment checks')
+        if name == TASK and step != 'reps':
+            word, info = see_every_kind.paper_status(current, TASK, 'reps', 'reps')
+            if word != 'FINISHED':
+                raise ValueError(f'Check the hERG Ki views first. {info}')
+        work = current.stage_of(current.row(name), step)['units'][key]
+        options['expected_retry'] = smoke_retry.attempt_id(root, current.settings(), *job, work)
     left = remaining_wall_s()
-    if left is None or left <= limit + RESERVE:
-        print(f'WAIT | {label} | need more than {limit + RESERVE} seconds on this allocation')
+    if limit is None and left is not None:
+        limit = int(left) - RESERVE - 1
+    if left is None or limit <= 0 or left <= limit + RESERVE:
+        print(f'WAIT | {label} | not enough time left on this allocation')
         return False
     print(f'Checking {label} | {int(left)} seconds left on ARC', flush=True)
-    word, info = see_every_kind.check_paper_unit(root, job, limit)
+    word, info = see_every_kind.check_paper_unit(root, job, limit, **options)
     seconds = time.monotonic() - start
     record = dict(kind=label, word=word, detail=info, seconds=seconds,
                   time=time.ctime(), job=os.environ['SLURM_JOB_ID'])
     with (root / 'early_checks.jsonl').open('a') as stream:
         stream.write(json.dumps(record) + '\n')
     print(f'{word} | {label} | {seconds:.1f} seconds | {info}', flush=True)
+    if word == 'TIMEOUT':
+        _recorded(root, (job,))
     return word == 'FINISHED'
 
 
@@ -210,7 +329,7 @@ def ginkgo(source, limit):
     return True
 
 
-def run(source, data, limit, check=None, saved_work=False, only=None, resume=None):
+def run(source, data, limit, check=None, saved_work=False, only=None, resume=None, retry=False):
     session(source)
     selected = set(only) if only else set(HERG)
     if not only:
@@ -226,6 +345,18 @@ def run(source, data, limit, check=None, saved_work=False, only=None, resume=Non
         raise ValueError('Use --check with the separate hERG Ki run for augmentation')
     if 'moleculeace' in selected and data is None:
         raise ValueError('Use --moleculeace-dir with the 30 checked CSV files')
+    if retry:
+        choices = {task[2]: task for task in CASES}
+        choices['moleculeace'] = BENCHMARK
+        if not only or len(only) != 1 or only[0] not in choices or saved_work:
+            raise ValueError('Use --retry-timeout with --only and one named experiment or reps')
+        job = choices[only[0]]
+        root = prepare(source, data.resolve(strict=True) if job == BENCHMARK else None, existing=True)
+        passed = run_one(root, job, limit, retry=True)
+        if passed and job == BENCHMARK:
+            print(f'MOLECULEACE_CHECK={shlex.quote(str(root))}')
+        return int(not passed)
+
     def augmentation(seconds):
         try:
             return run_augmentation(check.resolve(strict=True), seconds, resume)
@@ -291,22 +422,24 @@ def main(argv=None):
     parser.add_argument('--check', type=Path, help='separate hERG Ki run with finished pruned fold 0')
     parser.add_argument('--resume-augmentation', metavar='NAME',
                         help='continue an earlier check_augmentation_ directory under --check/logs')
+    parser.add_argument('--retry-timeout', action='store_true',
+                        help='retry one named experiment or view check after a confirmed time limit')
     parser.add_argument('--saved-work', action='store_true', help='check saved work after time limits')
     parser.add_argument('--only', choices=CHECKS, nargs='+',
                         help='run just the selected checks, including the views each experiment needs')
     times = parser.add_mutually_exclusive_group()
     times.add_argument('--unit-timeout', type=int, default=DEFAULT_LIMIT, help='seconds per check')
     times.add_argument('--use-remaining', action='store_true',
-                       help='Run augmentation last with the time left, reserving five minutes')
+                       help='Use the time left for augmentation or one retry, reserving five minutes')
     args = parser.parse_args(argv)
-    if args.use_remaining and 'augmentation' not in (args.only or []):
+    if args.use_remaining and not args.retry_timeout and 'augmentation' not in (args.only or []):
         parser.error('Include augmentation in --only when using --use-remaining')
     if args.unit_timeout <= 0:
         parser.error('Use a positive number of seconds')
     try:
         limit = None if args.use_remaining else args.unit_timeout
         return run(args.run.resolve(strict=True), args.moleculeace_dir, limit, args.check,
-                   args.saved_work, args.only, args.resume_augmentation)
+                   args.saved_work, args.only, args.resume_augmentation, args.retry_timeout)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         parser.error(str(exc))
 

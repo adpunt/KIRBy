@@ -337,3 +337,98 @@ def test_augmentation_gets_remaining_time_after_independent_checks(
     with pytest.raises(SystemExit):
         early.main(['--run', str(root), '--only', 'ginkgo', '--use-remaining'])
     assert calls == []
+
+
+@pytest.mark.parametrize('change', [None, 'views', 'log', 'exhausted'])
+def test_one_paper_check_can_retry_a_confirmed_timeout(tmp_path, monkeypatch, capsys, change):
+    """Use the normal claim and attempt checks with a synthetic fit. No Slurm calls."""
+    import json
+    import os
+    from _papers_search_fixture import write_views
+    from experiments.orchestrate import ledger as base, runner
+    from experiments.papers import worker
+
+    monkeypatch.setattr(os, 'environ', {k: v for k, v in os.environ.items()
+                                       if not k.startswith(('SLURM_', 'KIRBY_', 'KW_'))})
+    monkeypatch.setenv('SLURM_JOB_ID', '456')
+    monkeypatch.setenv('SLURM_CLUSTER_NAME', 'arc')
+    monkeypatch.setenv('SLURM_JOB_PARTITION', 'interactive')
+    monkeypatch.setattr(ledger, 'CURRENT_PAPERS_FILE', tmp_path / 'pointer')
+    monkeypatch.setattr(worker.exp_worker, '_DONE', [0])
+    monkeypatch.setattr(worker.exp_worker, 'remaining_wall_s', lambda: 3600)
+    monkeypatch.setattr(early, 'remaining_wall_s', lambda: 3000)
+    monkeypatch.setattr(base, 'queued_view_jobs', lambda: set())
+    monkeypatch.setattr(base, 'refresh_live_jobs', lambda **kw: {'arc': {'456'}, 'htc': set()})
+    monkeypatch.setattr(base, 'job_alive', lambda *args: False)
+    monkeypatch.setattr(early, 'session', lambda source: None)
+    root = tmp_path / 'live'
+    cfg = ledger.default_settings(root / 'cache', None)
+    cfg.update(experiments_search='pruned')
+    live = ledger.PapersLedger(root)
+    live.init(plan.build_rows([early.TASK]), cfg, pointer=False)
+    isolated = early.prepare(root)
+    current = early.see_every_kind.papers_ledger(isolated)
+    folder = write_views(current.settings(), early.TASK)
+    row = current.row(early.TASK)
+    stage = current.stage_of(row, 'reps')
+    stage['status'] = 'done'
+    reps = runner.log_path(isolated, *early.CASES[0])
+    reps.parent.mkdir(exist_ok=True)
+    reps.write_text('herg_ki 15/15 COMPLETE\n')
+    stage['units']['reps'].update(status='ok', rc=0, attempts=1, log=str(reps))
+    job = (early.TASK, 'paper2', 'c01')
+    timed = runner.log_path(isolated, *job)
+    reason = 'Timed check ended after 600 seconds'
+    timed.write_text('different exit\n' if change == 'log' else reason + '\n')
+    previous = base.MAX_ATTEMPTS_FAILED if change == 'exhausted' else 1
+    current.stage_of(row, 'paper2')['units']['c01'].update(
+        status='failed', attempts=previous, job='arc:123', started='start', ended='end',
+        error=reason, log=str(timed), seconds=600, rc=124)
+    current.save()
+    # Opening the unrelated S01 in production must not hide the private check.
+    cfg['early_experiments'] = {'paper3': ['s01']}
+    (root / ledger.SETTINGS_NAME).write_text(json.dumps(cfg))
+    assert early.prepare(root) == isolated
+    saved = {p: p.read_bytes() for p in (live.path, root / ledger.SETTINGS_NAME)}
+    diagnostic = root / 'logs' / 'check_ginkgo_123'
+    diagnostic.mkdir(parents=True)
+    diagnostic.joinpath('check.log').write_text('Ginkgo AC-SINS | incomplete check on outer folds 2\n')
+    early.progress(root, cfg)
+    report = capsys.readouterr().out
+    assert 'incomplete check on outer folds 2' in report
+    assert ('--only c01 --retry-timeout --use-remaining' in report) == (change not in ('log', 'exhausted'))
+    calls = []
+
+    def run(name, row, step, key, path, **kwargs):
+        assert path == isolated and timed.read_text().endswith(reason + '\n')
+        calls.append((name, step, key))
+        # A real error on the second fit must stay visible.
+        return dict(status='failed', rc=1, error='fit error', log=str(timed), seconds=2)
+
+    def dispatch(path, program, request, seconds, log, *, expected_retry):
+        assert request == job and seconds == 2699
+        if change == 'views':
+            (folder / '_identity.json').touch()
+        return worker.main(['--run', str(path), '--dataset', request[0], '--stage', request[1],
+                            '--unit', request[2], '--max-units', '1', '--no-sync', '--mem-gb', '64',
+                            '--unit-timeout', str(seconds), '--expected-smoke-retry', expected_retry])
+
+    monkeypatch.setattr(worker.runner, 'run_unit', run)
+    monkeypatch.setattr(early.see_every_kind, 'worker_call', dispatch)
+    flags = ['--run', str(root), '--only', 'c01']
+    assert early.main(flags) == 1 and not calls
+    with pytest.raises(SystemExit):
+        early.main(flags + ['s01', '--retry-timeout'])
+    if change in ('log', 'exhausted'):
+        with pytest.raises(SystemExit):
+            early.main(flags + ['--retry-timeout', '--use-remaining'])
+    else:
+        assert early.main(flags + ['--retry-timeout', '--use-remaining']) == 1
+    assert calls == ([] if change else [job])
+    current.load()
+    row = current.row(early.TASK)
+    tried = current.stage_of(row, 'paper2')['units']['c01']
+    assert tried['attempts'] == previous + len(calls) and row['claim'] is None
+    assert all(work['attempts'] == 0 for stage in row['stages'] for key, work in stage['units'].items()
+               if key not in ('c01', 'reps'))
+    assert all(p.read_bytes() == content for p, content in saved.items())

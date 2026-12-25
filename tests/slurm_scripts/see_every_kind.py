@@ -285,6 +285,12 @@ def check_paper_unit(run, job, seconds, *, retry_timeout=False, expected_retry=N
             if remaining is None or remaining <= required:
                 raise ValueError(f'Cannot verify more than {required:g} seconds remaining')
             word = 'READY'
+        elif expected_retry is not None:
+            from experiments.papers import smoke_retry
+            if word != 'TIMEOUT' or not smoke_retry.early_check(*job):
+                raise ValueError(f'Expected a timed-out experiment check. Found {word}')
+            options['expected_retry'] = expected_retry
+            word = 'READY'
         if word == 'READY':
             rc = worker_call(run, worker, job, seconds, log, **options)
             current = papers_ledger(run)
