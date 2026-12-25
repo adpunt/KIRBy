@@ -180,13 +180,15 @@ class _Sklearn:
     def __init__(self, make, n_classes=None, scale=False):
         self.make, self.k, self.scale = make, n_classes, scale
 
-    def fit(self, X, y):
+    def fit(self, X, y, groups=None):
+        from kirby.find_best_hybrid import _fit_model
+
         self.m = self.make()
         if self.scale:
             from sklearn.preprocessing import StandardScaler
             self.s = StandardScaler().fit(X)
             X = self.s.transform(X)
-        self.m.fit(X, y)
+        _fit_model(self.m, X, y, groups=groups)
         return self
 
     def predict(self, X, *, auroc=False):
@@ -285,12 +287,18 @@ def to_metric_space(pred, classes, needs_proba):
 
 
 def score_meta_learners(X_tr, y_tr, X_te, y_te, inner_splits, *, metric_fn,
-                        classes=None, needs_proba=False, learners=None):
+                        classes=None, needs_proba=False, learners=None, groups=None):
     """{name: {'heldout_score', 'train_rows_cv_score', 'fit_s', 'error'}}.
 
     y_tr and y_te are the labels as they are. For classification the fit uses
-    each label's position in `classes`. inner_splits is positions into X_tr.
+    each label's position in `classes`. Both groups and inner_splits follow X_tr.
     """
+    from kirby.find_best_hybrid import _fit_model
+
+    if groups is not None:
+        groups = np.asarray(groups)
+        if groups.shape != (len(X_tr),):
+            raise ValueError('Expected one group per meta-learner training sample')
     k = None if classes is None else len(classes)
     y_fit = y_tr if classes is None else np.searchsorted(classes, y_tr)
     auroc = bool(needs_proba and os.environ.get('KIRBY_PAPERS_RUN'))
@@ -311,12 +319,13 @@ def score_meta_learners(X_tr, y_tr, X_te, y_te, inner_splits, *, metric_fn,
                'error': None}
         try:
             t0 = time.time()
-            m = make(k).fit(X_tr, y_fit)
+            m = _fit_model(make(k), X_tr, y_fit, groups=groups)
             rec['heldout_score'] = score(m, X_te, y_te)
             rec['fit_s'] = round(time.time() - t0, 3)
             cv = []
             for itr, iva in inner_splits:
-                mi = make(k).fit(X_tr[itr], y_fit[itr])
+                mi = _fit_model(make(k), X_tr[itr], y_fit[itr],
+                                groups=groups[itr] if groups is not None else None)
                 cv.append(score(mi, X_tr[iva], y_tr[iva]))
             rec['train_rows_cv_score'] = float(np.mean(cv)) if cv else None
         except AUROCError:
@@ -558,9 +567,10 @@ def fixed_feature_set(reps, labels, groups, tr, te, blueprint, factory, *,
     return np.asarray(X_tr), np.asarray(X_te)
 
 
-def fit_predict_fixed(X_fit, y_fit, X_pred, factory, classes, *, needs_proba=False):
+def fit_predict_fixed(X_fit, y_fit, X_pred, factory, classes, *, needs_proba=False, groups=None):
     """Fit on these fixed features, scaled on the fitting folds only, and predict.
     Returns n values, or n x K probabilities."""
+    from kirby.find_best_hybrid import _fit_model
     from kirby.scaling import FeatureScaler
     auroc = bool(needs_proba and os.environ.get('KIRBY_PAPERS_RUN'))
     if auroc:
@@ -569,7 +579,7 @@ def fit_predict_fixed(X_fit, y_fit, X_pred, factory, classes, *, needs_proba=Fal
     X_fit_s = sc.fit_transform(X_fit)
     X_pred_s = sc.transform(X_pred)
     model = factory()
-    model.fit(X_fit_s, y_fit)
+    _fit_model(model, X_fit_s, y_fit, groups=groups)
     if auroc:
         return binary_probabilities(model, X_pred_s, classes=classes)
     hard = np.asarray(model.predict(X_pred_s))
@@ -600,7 +610,7 @@ def base_pair_tag(model, representation, values):
     return f'base_pair__{recipe_tag(model, representation)}__{digest.hexdigest()}'
 
 
-def cached_predict(path, compute, *, auroc_rows=None, expected_shape=None):
+def cached_predict(path, compute, *, auroc_rows=None, expected_shape=None, fit_groups=None):
     """A saved prediction, or compute and save it. np.savez through a temporary
     name, so a job killed mid-write leaves nothing half-read."""
     def check(pred):
@@ -610,8 +620,22 @@ def cached_predict(path, compute, *, auroc_rows=None, expected_shape=None):
             _check_auroc_matrix(pred, auroc_rows)
 
     path = Path(path)
+    metadata = {}
+    if fit_groups is not None:
+        from experiments.papers.meta_learner_summary import GROUPED_EARLY_STOPPING
+        from experiments.papers.search_inputs import digest
+
+        # The original directory already identified the grouped folds, even
+        # when DNN early stopping ignored the groups. Keep old files intact.
+        inputs = [GROUPED_EARLY_STOPPING, path.parent.name, path.name, digest(fit_groups)]
+        fit_id = hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
+        path = path.with_name(f'{path.stem}__{fit_id}.npz')
+        metadata['fit_id'] = fit_id
     if path.exists():
         with np.load(path) as z:
+            saved_id = z['fit_id'].item() if 'fit_id' in z else None
+            if saved_id != metadata.get('fit_id'):
+                raise ValueError(f'Different DNN early stopping inputs for {path}')
             pred = z['pred']
             check(pred)
             return pred, float(z['seconds'])
@@ -620,7 +644,7 @@ def cached_predict(path, compute, *, auroc_rows=None, expected_shape=None):
     check(pred)
     secs = time.time() - t0
     tmp = path.with_name(path.name + f'.{os.getpid()}.tmp.npz')
-    np.savez(tmp, pred=pred, seconds=secs)
+    np.savez(tmp, pred=pred, seconds=secs, **metadata)
     os.replace(tmp, path)
     return pred, secs
 
@@ -647,6 +671,7 @@ def run(a):
     from experiments.orchestrate.plan import MOLECULE_MEAN_SEARCH_DATASETS
     from experiments.papers.additional_search import record_id
     from experiments.papers import selected_features, training_views
+    from experiments.papers.meta_learner_summary import DNN_MODELS, early_stopping_identity
 
     ds, fold = a.dataset, a.fold
     n_outer = int(a.n_folds or DEFAULT_N_FOLDS)
@@ -708,7 +733,8 @@ def run(a):
 
     if a.inner_folds != 5 or a.min_rows != 500:
         raise ValueError('Expected 5 inner folds and a minimum of 500 samples')
-    if groups is None or len(np.unique(groups[tr])) < a.inner_folds:
+    train_groups = groups[tr] if groups is not None else None
+    if train_groups is None or len(np.unique(train_groups)) < a.inner_folds:
         write_result(out_file, dict(base, result_status='skipped',
                                     reason='Fewer than 5 training groups for 5 inner folds'))
         return
@@ -762,9 +788,8 @@ def run(a):
 
     # Step 4's inner folds. Positions into tr.
     sample_X = next(iter(reps.values()))[tr]
-    inner_groups = groups[tr] if groups is not None else None
     inner = [(np.asarray(i), np.asarray(j)) for i, j in
-             cv_split(inner_groups, a.inner_folds, sample_X, labels[tr], mode='full',
+             cv_split(train_groups, a.inner_folds, sample_X, labels[tr], mode='full',
                       task_type=task_type)]
     # Neither timings nor the list of downstream meta-learners changes a
     # candidate's predictions. The feature values and blueprint are bound below.
@@ -776,11 +801,13 @@ def run(a):
     ck = Path(a.output) / f'{ds}__{unit}.predictions' / identity.hexdigest()
     ck.mkdir(parents=True, exist_ok=True)
 
-    def predict(path, x, y, test, factory):
+    def predict(path, x, y, test, model, fit_groups):
         shape = (len(test),) if classes is None else (len(test), len(classes))
         return cached_predict(
-            path, lambda: fit_predict_fixed(x, y, test, factory, classes, needs_proba=needs_proba),
-            auroc_rows=len(test) if auroc else None, expected_shape=shape if papers else None)
+            path, lambda: fit_predict_fixed(x, y, test, factories[model], classes,
+                                            needs_proba=needs_proba, groups=fit_groups),
+            auroc_rows=len(test) if auroc else None, expected_shape=shape if papers else None,
+            fit_groups=fit_groups if model in DNN_MODELS else None)
 
     train_pred, test_pred, per_model = {}, {}, {}
     for m in chosen:
@@ -807,11 +834,11 @@ def run(a):
         for j, (itr, iva) in enumerate(inner):
             pred, s = predict(
                 ck / f'{tag}__inner{j}of{len(inner)}.npz',
-                X_fixed_tr[itr], y_tr[itr], X_fixed_tr[iva], fac)
+                X_fixed_tr[itr], y_tr[itr], X_fixed_tr[iva], m, train_groups[itr])
             oof[iva] = pred
             secs += s
         # Step 5: the same fixed features, every training fold.
-        pred, s = predict(ck / f'{tag}__heldout.npz', X_fixed_tr, y_tr, X_fixed_te, fac)
+        pred, s = predict(ck / f'{tag}__heldout.npz', X_fixed_tr, y_tr, X_fixed_te, m, train_groups)
         train_pred[m], test_pred[m] = oof, pred
         per_model[m] = {
             **details,
@@ -832,14 +859,15 @@ def run(a):
     if bad.any():
         raise RuntimeError(f'{int(bad.sum())} training rows have no prediction from a model')
     meta = score_meta_learners(X_tr, labels[tr], X_te, labels[te], inner, metric_fn=metric_fn,
-                               classes=classes, needs_proba=needs_proba, learners=learners)
+                               classes=classes, needs_proba=needs_proba, learners=learners,
+                               groups=train_groups)
     pair = best_base_pair(searches, lower)
     if pair is not None:
         rep = pair['representation']
         tag = base_pair_tag(pair['model'], rep, reps[rep])
         pred, _s = predict(
             ck / f'{tag}__heldout.npz',
-            reps[rep][tr], labels[tr], reps[rep][te], factories[pair['model']])
+            reps[rep][tr], labels[tr], reps[rep][te], pair['model'], train_groups)
         pair['heldout_score'] = float(metric_fn(labels[te], to_metric_space(pred, classes, needs_proba)))
     failed = {name: r.get('error') for name, r in meta.items()
               if r.get('error') or not all(r.get(k) is not None and np.isfinite(r[k])
@@ -862,6 +890,9 @@ def run(a):
                    'held-out fold was seen only for the final score.'),
         seconds=round(time.time() - t_start, 1),
         timestamp=time.strftime('%Y-%m-%dT%H:%M:%S'))
+    stopping = early_stopping_identity(result)
+    if stopping:
+        result['early_stopping'] = stopping
     if papers:
         from experiments.papers.meta_learner_summary import verify_augmentation
         verify_augmentation(result, lower)

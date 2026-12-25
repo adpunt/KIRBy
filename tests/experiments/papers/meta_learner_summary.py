@@ -21,6 +21,38 @@ for p in (REPO / 'src', TESTS, TESTS / 'experiments'):
         sys.path.insert(0, str(p))
 
 
+DNN_MODELS = frozenset(('dnn', 'dnn_small', 'dnn_wide'))
+DNN_META_LEARNERS = frozenset(('net_8', 'net_16_8'))
+GROUPED_EARLY_STOPPING = 'dnn_training_groups_v1'
+
+
+def early_stopping_identity(data):
+    """Only fitted DNNs need new predictions. A candidate search alone is unchanged."""
+    comparison = data.get('comparison') or {}
+    models = set(data.get('top_models') or data.get('models') or ())
+    learners = set(data.get('meta_learners') or data.get('learners_requested') or ())
+    # Earlier summaries can name a winner without listing every fit.
+    models.add((comparison.get('best_model_hybrid') or {}).get('model'))
+    learners.add((comparison.get('meta_learner_that_counts') or {}).get('name'))
+    models = sorted(DNN_MODELS.intersection(models))
+    learners = sorted(DNN_META_LEARNERS.intersection(learners))
+    pair = (comparison.get('best_model_base_pair') or {}).get('model')
+    if pair not in DNN_MODELS:
+        pair = None
+    if not (models or learners or pair):
+        return None
+    groups_hash = (data.get('input_fingerprint') or {}).get('groups_hash')
+    if type(groups_hash) is not int:
+        raise ValueError('Missing sample groups for DNN early stopping')
+    return dict(method=GROUPED_EARLY_STOPPING, fold=data['fold'], groups_hash=groups_hash,
+                models=models, meta_learners=learners, best_model_base_pair=pair)
+
+
+def verify_early_stopping(data):
+    if data.get('early_stopping') != early_stopping_identity(data):
+        raise ValueError('Missing or different training groups for DNN early stopping')
+
+
 def _finite(value):
     return type(value) in (float, int) and math.isfinite(value)
 
@@ -48,6 +80,10 @@ def verify_augmentation(data, lower):
     methods = selected_features.conditions(task)
     fp = data.get('input_fingerprint') or {}
     searches = data['candidate_searches']
+    # A saved fold identifies its inputs even before augmentation was introduced.
+    if any(k in data for k in ('input_fingerprint', 'result_schema', 'cache_namespace',
+                               'n_train', 'early_stopping')):
+        verify_early_stopping(data)
     if fp.get(selected_features.FIELD, []) != list(methods[1:]):
         raise ValueError('Different meta-learner augmentation conditions')
     try:
@@ -208,6 +244,7 @@ def table(run_root):
             c11_status = units[ds].get('c11', {}).get('status', 'absent')
         if d.get('result_status') != 'ok':
             continue
+        verify_early_stopping(d)
         if f.name != f"{d['dataset']}__meta_f{d['fold']}.json":
             raise ValueError(f'Wrong prediction task or fold in {f}')
         if 'top_models' in d and len(set(d['top_models'])) != 5:
