@@ -1,6 +1,6 @@
 # The next ARC check for the December run
 
-Use this once for `run_2026_12_18_72fe9ec7`. If you already ran the check at `7359cb53`, send the output you have. A second run can repeat work.
+**Check only the failed antibody fits.** The hERG Ki checks passed. Leave any MoleculeACE retry running. Use the following block after the prompt returns. The earlier code looked for the importance scores using the wrong training samples.
 
 **If the prompt says `arc-login`**, run this line on its own and wait for the prompt to change to `arc-c…`. Skip this line if you already have an interactive ARC CPU session with 8 CPUs and 64 GB.
 
@@ -13,21 +13,19 @@ srun --clusters=arc -p interactive --time=00:59:00 --cpus-per-task=8 --mem=64G -
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy && git fetch origin similarity-metrics-study && (
   P=/data/stat-ecr/scat9264/papers
-  REV=7359cb5328b3a8ae93b691d7ff70d6ab22550243
+  REV=11f124f1e71c52e1ccf0a90b31b0796960e6ae9e
   D="$P/preview_$REV"
   if ! test -d "$D"; then git worktree add --detach "$D" "$REV" || exit 1; fi
   cd "$D" && test "$(git rev-parse HEAD)" = "$REV" && git diff --quiet HEAD || exit 1
   export KIRBY_SKIP_INSTALLS=1
   source ./setup.sh &&
   PYTHONPATH="$PWD/src:$PWD/tests" python3 -Bu tests/slurm_scripts/papers_early_checks.py \
-    --run "$P/run_2026_12_18_72fe9ec7" --check "$P/check_pruned_herg_ki_14327266" \
-    --moleculeace-dir /data/stat-ecr/scat9264/moleculeace_benchmark \
-    --only failed-searches s01 c04 c01 moleculeace augmentation --use-remaining
+    --run "$P/run_2026_12_18_72fe9ec7" --only failed-searches --use-remaining
 )
 ```
 
 **Send the terminal output here**, including any log locations. If the session ends early, send the last lines you have.
 
-The first check repeats the fits behind the 15 failed antibody searches on the saved training samples. The checks for the first Paper 2 and 3 experiments can continue even if those fits fail. The hERG Ki comparison uses the time left to check capped and uncapped augmentation with the DNN and SVM. A timeout leaves that check unfinished.
+The check uses the saved training samples from Ginkgo AC-SINS, Ginkgo HIC and AbCoV KD. A finite Spearman correlation for one fit cannot verify an entire search. Leave the failed attempts in place until the log shows which failures the correction explains.
 
 [Master list and handoff](PAPERS_TONIGHT.md#where-to-resume)

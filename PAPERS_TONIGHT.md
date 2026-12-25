@@ -4,20 +4,24 @@
 
 ## Where to resume
 
-**[One check to run on ARC](PAPERS_ARC_NEXT.md)** covers the failed antibody searches, the first independent experiments and the four hERG Ki examples. If you have already run this at `7359cb53`, send the output before repeating anything.
+**25 December, 14:48 UK time · ARC verified 37 of 195 original search folds.** Five prediction tasks have all five folds. Pretraining searches have 41 of 55 recorded complete. The preview counted 106 ready calculations and 148 waiting jobs. No additional jobs were needed on that estimate. Current coverage needs checking after each change.
+
+**hERG Ki passed.** The separate ARC run verified the views, two Paper 2 experiments and one Paper 3 experiment. The three experiments can open independently on the updated code. The live settings have not changed. [Scores and times for all four augmentation examples](#herg-ki-checks-on-25-december).
+
+**[Next ARC check](PAPERS_ARC_NEXT.md)** · Check only the 15 failed antibody folds with the corrected reader. The earlier attempt checked no fits. The separate MoleculeACE comparison still needs the result of its own retry. No earlier hERG Ki calculation needs repeating.
 
 **25 December, 14:40 UK time · Keep the existing rebuild requests.** The ARC progress chat confirmed all three QM9 properties and hERG blocking were pending with two earlier attempts each. The production code at `b0ea8b23` accepted all four order records. No new attempt appeared. [Why four requests can mean two builds](#qm9-and-herg-blocking).
 
-**Queue coverage needs a fresh reading.** At 02:04 UK time, 150 waiting ARC jobs covered 123 ready calculations, including retries. The 14:40 check covered only the four rebuild requests. Check the [login report](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight) before deciding whether to submit more jobs.
+**Failures have different retry rules.** Ginkgo AC-SINS, Ginkgo HIC and AbCoV KD have used both attempts on all five folds. Four CDR flexibility H3 folds have used one attempt. A timeout has a separate limit of four attempts.
 
-**25 December · ARC verified all 17 completed original searches across 195 planned folds.** Ginkgo titer and colloidal stability each have five [verified folds](#arc-progress). AC-SINS, Ginkgo HIC and anti-coronavirus binding (`abcov_kd`) each failed on all five folds. All 15 failures have exhausted both attempts. All 15 [logged configurations](#arc-progress) used a budget of ten features. The cause still needs checking on the saved inputs. The first independent experiments can proceed after their own checks.
+**Keep the original searches.** The ledger can add capped and uncapped searches on the same folds. The approved search settings and the production preview must match before applying any change.
 
 **Check before adding augmentation.** In a local copy with the reported failures, the ledger offered 20 more searches on the affected folds. Ginkgo AC-SINS and HIC each had five capped and five uncapped searches ready. AbCoV KD has no donors. The [report](tests/slurm_scripts/runbook/PAPERS.md#pause-searches-for-one-prediction-task) now shows the work available if the affected tasks pause. The pause is optional. All searches stay planned. No pause has been applied by this check.
 
 | What happens next | Who can do it | What confirms it worked |
 |---|---|---|
 | [Read the ARC report](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight) on the login node | ARC progress chat with Adelaide | Verified scores, retries, running job versions and how many ready calculations still need jobs |
-| [Check the three antibody searches and the first experiments](tests/slurm_scripts/runbook/PAPERS.md#check-ginkgo-and-the-first-experiments-in-one-arc-session) on an allocated CPU | Main ledger chat with Adelaide | The failing fit is identified. Each independent check reports its own outcome. The four hERG Ki augmentation examples have saved scores and rebuilt features. |
+| [Check the three antibody searches](PAPERS_ARC_NEXT.md) on an allocated CPU | Main ledger chat with Adelaide | The log records the previous and current fit on the same samples when the selected views change. |
 | [Open the checked experiments](tests/slurm_scripts/runbook/PAPERS.md#open-just-the-checked-experiments) independently | Main ledger chat with Adelaide | Paper 2 can start C01 and C04. Paper 3 can start S01 and the separate MoleculeACE comparison as their own checks pass. |
 | [Add capped and uncapped](tests/slurm_scripts/runbook/PAPERS.md#use-the-checked-revision-for-the-waiting-jobs) after the separate search check | Main ledger chat with Adelaide | 505 pruned searches across the same 195 folds, with the 195 originals preserved. Check the first verified winner before opening dependent experiments. |
 | [Count the jobs needed](tests/slurm_scripts/runbook/PAPERS.md#top-up-general-arc-jobs) after each change | ARC progress chat with Adelaide | Every ready calculation has a suitable job or a recorded reason it must wait. |
@@ -50,14 +54,14 @@ The [queue report](tests/slurm_scripts/runbook/PAPERS.md#pause-searches-for-one-
 
 | Work | What we have | What the ledger chat must deliver next |
 |---|---|---|
-| [The existing vector tasks](#arc-report-at-2032-uk-time) | ARC recorded 31 of 39 completed builds. ARC verified 17 completed original pruned folds. Three antibody tasks account for all 15 failed folds. | Verify the resumed FLAb work, all three QM9 properties and hERG blocking. Verify recovered scores and pruning records on the interrupted folds. |
-| [Hybrid searches](#four-ways-of-finding-a-hybrid) | The December run contains the original searches. Two previews succeeded. | Check both augmentation methods and the winners on ARC. Preserve the original searches. Add both methods to the main search. Check full, fast, reduced and searches inside experiments separately. |
+| [The existing vector tasks](#arc-progress) | ARC recorded 31 of 39 completed builds and verified 37 of 195 original folds. Four of the 19 failed folds can retry automatically. | Verify the resumed FLAb work, all three QM9 properties and hERG blocking. Verify recovered scores and pruning records on the interrupted folds. |
+| [Hybrid searches](#four-ways-of-finding-a-hybrid) | The December run contains the original searches. Four hERG Ki augmentation examples passed. | Verify production winners on ARC. Preserve the original searches. Add both methods to the main search. Check full, fast, reduced and searches inside experiments separately. |
 | [Paper 2](#paper-2) | The ledger lists 877 calculations for the existing tasks. It has no completed experiment results in the latest report. | Check each experiment against the [outline](PAPER_2_OUTLINE.md#experiments-to-run), including six comparisons outside that total. Start C01 and C04 from checked views. Open each other calculation as its own requirements are met. |
 | [Paper 3 similarity and noise](#paper-3-similarity-and-noise) | 30 tasks. The 1,040 calculations include cliff work. Another 800 cover later noise folds. | Start S01 from checked representations. Check the six similarity and five noise experiments and both comparisons of hybrid metrics. Monitor the first 124 noise results when they appear. |
 | [Activity cliffs](#activity-cliffs) | The [revised outline](PAPER_3_OUTLINE.md#methods) describes six uses. The December plan has four cliff calculations per small-molecule task. | Match each result to the settings Adelaide is reviewing. Check the independent MoleculeACE result, the pair classifier and the ChEMBL comparison separately. Record any missing calculation before counting coverage. |
 | [New datasets](#new-datasets) | The intake list covers 19 entries, often with several targets and inputs. No initial model fits are in the December plan. | Check each research-specific view and model, complete the initial single-view fits and show Adelaide the scores. Transfer her choice of two models and up to ten views for each retained task into its searches and experiments. |
 | [Four lists of sequence models](#sequence-models-and-importance-methods) | F41 and F44 are separate framework experiments. Their results inform the models and importance methods to use on sequences. | Check the outstanding F41 results. Review the four lists with Adelaide, test the selected settings through KIRBy, then check F44. A default list and the two models for a particular dataset are separate choices. |
-| [Pretraining](#pretraining) | 38 of 55 search comparisons recorded complete. Four objectives passed a small ARC check. No production training result yet. | Finish the input builds, confirm storage and restart, read the full DNN winner for each fold, then verify training and the comparison with training from scratch. |
+| [Pretraining](#pretraining) | 41 of 55 search comparisons recorded complete. Four objectives passed a small ARC check. No production training result yet. | Finish the input builds, confirm storage and restart, read the full DNN winner for each fold, then verify training and the comparison with training from scratch. |
 | [Production and monitoring](#what-has-to-be-true-before-only-monitoring-remains) | The separate preview and the checkout used by waiting jobs differed. | Check the deployed code and run settings. Count genuinely available work, cover it with appropriate jobs, read the first saved results and report omissions, delays and failures. |
 
 **The hERG Ki check on ARC** reached the ten-minute limit during the capped DNN example. The file size alone cannot confirm a saved score. The first check lacks the input record required for a restart. The updated check reports the saved score and feature count for each model and method and can resume with the same code and inputs.
@@ -104,7 +108,7 @@ Use [`search-report logd --summary`](tests/slurm_scripts/runbook/PAPERS.md#compa
 
 The pruned and fast searches also include the kNN search and the similarity search where defined. The full and reduced comparisons concern the general search only. The pretraining comparisons have their own search. [Which searches run inside experiments](#which-searches-do-the-experiments-need) is a separate question.
 
-### ARC report at 20:32 UK time
+### Earlier ARC report on 24 December at 20:32 UK time
 
 | Work in the December run | Finished | What still needs to happen |
 |---|---:|---|
@@ -153,7 +157,8 @@ On the login node use the [progress report](tests/slurm_scripts/runbook/PAPERS.m
 
 - [x] **ARC progress chat** · Read saved work after twelve timeouts. The counts are under ARC progress. Factor Xa folds 2 and 3 have pruning files. The updated `--only saved-work` check reports early scores separately. Their counts on ARC are still unknown.
 - [ ] **ARC progress chat** · Check which calculations resumed, FLAb progress, hERG IC50 and the two private rebuilds. Report the new queue count here.
-- [ ] **Main ledger chat** · The earlier previews covered the two additional pruned searches. A new preview with `--fast-uncapped` includes the fast comparison. Read the [augmentation checks](tests/slurm_scripts/runbook/PAPERS.md#augmentation-in-the-main-pruned-search) on the separate hERG Ki check and on the December run. Check the new searches and score reading on ARC. Add both to the December run, then confirm 505 searches across 195 outer folds. Preserve the original scores and attempts.
+- [x] **Main ledger chat** · ARC verified the four [hERG Ki examples](#herg-ki-checks-on-25-december), the views and the independent C01, C04 and S01 results.
+- [ ] **Main ledger chat** · Check that queued jobs will use the reviewed code. Preview C01, C04 and S01 separately from MoleculeACE. Preview the 310 added searches on 31 tasks. After opening, confirm 505 pruned searches across 195 folds, preserving all original scores and attempts.
 - [x] **Local check** · A synthetic fold selected capped for DNN and uncapped for SVM. Both used the full result at the selected budget and kept scores at all eight budgets. A separate test confirmed that Paper 2 and Paper 3 can start on hERG Ki while LogD is still waiting. These checks provide no estimate of accuracy or ARC time.
 - [ ] **Main ledger chat** · [Check the experiments against the searches they need](#which-searches-do-the-experiments-need). The full and reduced comparisons stay in the plan. ARC verification is separate.
 - [ ] **Main ledger chat** · Check that the existing jobs can still take work after each change. Preview the extra calculations. Compare each job's remaining time and memory with the work available. Use ARC for CPU work and HTC for GPU work. Submit general jobs to the ledger for any uncovered work.
@@ -281,9 +286,36 @@ On 25 December, a local copy of the earlier plan gave three simulated CPU jobs o
 
 The [queue reports](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight) now name pending rebuilds, previous attempts and which tasks share the files. Check the launch version of active jobs separately from the code waiting jobs will read.
 
+### hERG Ki checks on 25 December
+
+ARC ran revision `7359cb53` in a separate checkout. Each line compares one model at one requested budget on the same 1,129 training molecules. The 283 held-out molecules did not choose features. Five donor views were available.
+
+| Model | Requested features | Features kept in each fit | Capped inner RMSE | Uncapped inner RMSE | Capped seconds | Uncapped seconds |
+|---|---:|---:|---:|---:|---:|---:|
+| DNN | 2,000 | 1,752 | 0.56837 | 0.56837 | 388.43 | 309.54 |
+| SVM | 500 | 375 | 0.566121 | 0.566121 | 174.56 | 168.37 |
+
+No example kept augmentation features. Equal scores here cannot answer whether capping helps when a donor contributes features. The times include checking scores and rebuilding features. The complete check took 1,058.3 seconds. The order was capped then uncapped for each model. A full search time and held-out RMSE remain unmeasured.
+
+The four saved scores, four rebuilt feature sets and final comparison with the original search passed in `check_pruned_herg_ki_14327266/logs/check_augmentation_s_29utr1`. The isolated run `check_early_herg_ki_9c1f8ced1d448aab` verified C01 for single views, C04 for distances using feature importance and S01 for distance against absolute label difference. The verification times were 0.0, 0.1 and 1.7 seconds respectively. The views took 2.1 seconds to check. No paper result was added.
+
+The isolated run `check_early_moleculeace_146f779549db216b` read a previous 600 second timeout in 0.7 seconds. No new calculation started during the read. Use only the separate retry for this comparison. Never repeat the whole block to recover a timeout.
+
 ### ARC progress
 
-**25 December · Verified inner validation scores.** The report from `1cfca0d2` verified all 17 original searches recorded complete. Ginkgo titer had a five-fold mean Spearman correlation of 0.4150 for random forest and 0.3974 for DNN. For colloidal stability, DNN gave 0.4119 and SVM gave 0.4011. The other three tasks have only two or three finished folds. Outer test scores are still needed.
+**25 December, 14:48 UK time · The latest verified inner scores.** Five tasks had five complete original folds. Three more tasks had finished since the earlier report. Each mean below covers all five outer training folds for one model.
+
+- Binding free energy had mean Spearman 0.39064 for SVM and 0.37099 for DNN.
+- CDR flexibility L3 had mean AUROC 0.83573 for XGBoost and 0.82846 for LightGBM. Recorded attempts lasted 11.7 to 20 seconds, excluding earlier attempts.
+- Therapeutic humanness had mean AUROC 0.96778 for random forest and 0.96753 for XGBoost.
+
+hERG Ki fold 0 had inner RMSE 0.56454815 for DNN at 2,000 features and 0.56546173 for SVM at 500 features. AbAgym EGFR folds 0 to 2 and Ang2 folds 0 and 1 passed. CDR flexibility H3 fold 2 had AUROC 0.76018 for XGBoost and 0.73039 for LightGBM, both at 250 features. H3 folds 0, 1, 3 and 4 failed once. Their cause is unverified.
+
+The 15 other failed folds had exhausted both attempts. On the earlier diagnostic `check_ginkgo_6lv931ci`, no fold reached the fit. The reader used all inner training samples for importance. The search had set aside internal validation samples first. Revision `11f124f1` reproduced and corrected the file lookup on a small local example. The production failures still need checking. Keep the saved searches and attempt counts.
+
+Three active jobs were confirmed. LogD fold 1 was on job 14323516 from `6882e345`. hERG Ki fold 1 and Ang2 fold 2 were on 14381176 and 14381211 from `b0ea8b23`. No builds were active. Four FLAb builds could retry. There were 27 records of jobs that reached their time limit, 18 ready to retry. The nine waiting pretraining comparisons were hERG IC50 folds 0 to 4, LogD folds 2 and 3, D2 fold 4 and Factor Xa fold 1. Factor Xa main fold 0 reached a second time limit on job 14323503. The queue estimate came from the separate checkout `1cfca0d2`.
+
+**25 December, earlier report · Verified inner validation scores.** The report from `1cfca0d2` verified all 17 original searches recorded complete. Ginkgo titer had a five-fold mean Spearman correlation of 0.4150 for random forest and 0.3974 for DNN. For colloidal stability, DNN gave 0.4119 and SVM gave 0.4011. The other three tasks have only two or three finished folds. Outer test scores are still needed.
 
 Each line gives the best inner score for each model on one outer training fold. The numbers after “at” are requested feature budgets. The final time covers the recorded attempt for all models together. Earlier attempts are excluded.
 
