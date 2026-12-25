@@ -1,4 +1,6 @@
-# Papers 2 and 3 ledger · 24 December 2026
+# Papers 2 and 3 ledger · earlier reports
+
+**Start with the [master list](PAPERS_TONIGHT.md#where-to-resume).** The reports below record earlier ARC checks. By 23:24 UK time on 24 December the [first eight original pruned folds](PAPERS_TONIGHT.md#arc-progress) had saved scores awaiting verification. All five Ginkgo AC-SINS folds had failed. Use the [current ARC report](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight) before changing jobs or settings.
 
 [Tonight’s shared list](PAPERS_TONIGHT.md) · [Questions and evidence](PAPERS_LEDGER_BLOCKERS.md) · [Numbered questions and decisions](PAPERS_LEDGER_QUESTIONS.md) · [Local checks](PAPERS_LEDGER_CHECKS.md)
 

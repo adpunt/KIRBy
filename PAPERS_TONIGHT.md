@@ -387,7 +387,7 @@ The independent MoleculeACE check reads 30 source files. The pair classifier is 
 
 ### New datasets
 
-**New dataset additions and sweeps are on hold.** The LSST chat reported the hold on 24 December during the hybrid search review. No new single-view fit has been confirmed in the live December ledger. The source notes and handoffs in this section are local to the shared Mac checkout. They document work that still needs deployment. The [intake tracker](PAPER2_DATASETS/README.md) and [task names](PAPER2_DATASETS/tasks.md) cover the work being prepared in the shared Mac checkout. On 24 December at 20:52, all 52 files of the LSST implementation and all 128 evidence files matched the review record before the shared registration changes. Those checks cover the reviewed revision. The new registration needs its own check.
+**New dataset additions and sweeps are on hold.** The LSST chat reported the hold on 24 December during the hybrid search review. No new single-view fit has been confirmed in the live December ledger. The files named below are in `PAPER2_DATASETS/` on the Mac. The December ARC checkout does not need those files for the existing 39 vector tasks. The intake tracker (`README.md`) and task names (`tasks.md`) cover the work being prepared in the shared Mac checkout. On 24 December at 20:52, all 52 files of the LSST implementation and all 128 evidence files matched the review record before the shared registration changes. Those checks cover the reviewed revision. The new registration needs its own check.
 
 For **each prediction task**, follow the same sequence.
 
@@ -399,27 +399,27 @@ For **each prediction task**, follow the same sequence.
 
 | Dataset or set of tasks | Evidence or next check specific to this dataset |
 |---|---|
-| [LSST](PAPER2_DATASETS/lsst_handoff.md) | Direct light curves and transformed vectors passed isolated fits. Reconcile the older flattened forest with the separate sequence and transformed implementations. Check scaling for the earlier Transformer results. |
-| [Crop](PAPER2_DATASETS/crop_handoff.md) | Both inputs passed isolated fits. Check the published split and the grouped comparison separately. 2,753 test samples match training samples in the archive. |
-| [RoBo6](PAPER2_DATASETS/robo6_deployment.md) | Separate direct and transformed CPU checks passed. Verify source models and GPU requirements. Keep accuracy and the source macro F1 distinct. |
-| [FI-2010](PAPER2_DATASETS/fi2010_deployment.md) | Five horizons with two inputs each passed isolated CPU checks. Verify model and view coverage, CUDA and memory on the approved requests. The diagnostic fits do not supply the paper scores. |
-| [BEANS bats](PAPER2_DATASETS/beans.md) | Check shared recording groups and distinguish the encoder from the classifier. |
-| [WiSig](PAPER2_DATASETS/wisig.md) | Check the receiver split and polar feature pairing. |
-| [RML22](PAPER2_DATASETS/rml22.md) | Verify the release and class definitions before comparing ten-class and eleven-class results. |
-| [Speck](PAPER2_DATASETS/speck.md) | Treat each depth as a separate task. Check validation reuse and classification of individual pairs. |
-| [DroneRF](PAPER2_DATASETS/dronerf.md) | Check recording groups and frame alignment for the three targets. |
-| [LOBench](PAPER2_DATASETS/lobench.md) | Verify the source stock split, feature order, class labels and separate fits per stock. |
-| [Qlib CSI300](PAPER2_DATASETS/qlib.md) | Align dates and stocks, verify the history used by each model and report daily Rank IC. |
-| [MASTER](PAPER2_DATASETS/master.md) | Check the universes and horizons separately. Dropping unlabelled stocks changes attention inputs. |
-| [Corporate bonds](PAPER2_DATASETS/bonds.md) | Check the source feature order, weights, date split, missing values and uncentred R². |
-| [Option returns](PAPER2_DATASETS/options.md) | Keep the ten targets separate. Check the monthly refits and the return units for each. |
-| [VOLARE](PAPER2_DATASETS/volare.md) | Distinguish a point forecast from an average over future dates. Check the source panel. |
-| [Daily yfinance](PAPER2_DATASETS/yfinance.md) | Specify the universe, dates and prediction target before comparing models. |
-| [Nucleotides](PAPER2_DATASETS/nucleotide.md) | Retain all six vector tasks, including LightGBM and DNN for vector TATA. Check the proposed sequence tasks and transformed vectors separately. Sequence subset and sample count still need Adelaide. |
-| [Matbench](PAPER2_DATASETS/matbench.md) | Check the six vector regression tasks and supplied folds. Distinguish models needing structures. MODNet needs the matching C02 results. |
-| [ProteinGym](PAPER2_DATASETS/proteingym.md) | Check mutation identities and supplied folds. Residue features need a distinct input for convolution. |
+| LSST (`lsst_handoff.md`) | Direct light curves and transformed vectors passed isolated fits. Reconcile the older flattened forest with the separate sequence and transformed implementations. Check scaling for the earlier Transformer results. |
+| Crop (`crop_handoff.md`) | Both inputs passed isolated fits. Check the published split and the grouped comparison separately. 2,753 test samples match training samples in the archive. |
+| RoBo6 (`robo6_deployment.md`) | Separate direct and transformed CPU checks passed. Verify source models and GPU requirements. Keep accuracy and the source macro F1 distinct. |
+| FI-2010 (`fi2010_deployment.md`) | Five horizons with two inputs each passed isolated CPU checks. Verify model and view coverage, CUDA and memory on the approved requests. The diagnostic fits do not supply the paper scores. |
+| BEANS bats (`beans.md`) | Check shared recording groups and distinguish the encoder from the classifier. |
+| WiSig (`wisig.md`) | Check the receiver split and polar feature pairing. |
+| RML22 (`rml22.md`) | Verify the release and class definitions before comparing ten-class and eleven-class results. |
+| Speck (`speck.md`) | Treat each depth as a separate task. Check validation reuse and classification of individual pairs. |
+| DroneRF (`dronerf.md`) | Check recording groups and frame alignment for the three targets. |
+| LOBench (`lobench.md`) | Verify the source stock split, feature order, class labels and separate fits per stock. |
+| Qlib CSI300 (`qlib.md`) | Align dates and stocks, verify the history used by each model and report daily Rank IC. |
+| MASTER (`master.md`) | Check the universes and horizons separately. Dropping unlabelled stocks changes attention inputs. |
+| Corporate bonds (`bonds.md`) | Check the source feature order, weights, date split, missing values and uncentred R². |
+| Option returns (`options.md`) | Keep the ten targets separate. Check the monthly refits and the return units for each. |
+| VOLARE (`volare.md`) | Distinguish a point forecast from an average over future dates. Check the source panel. |
+| Daily yfinance (`yfinance.md`) | Specify the universe, dates and prediction target before comparing models. |
+| Nucleotides (`nucleotide.md`) | Retain all six vector tasks, including LightGBM and DNN for vector TATA. Check the proposed sequence tasks and transformed vectors separately. Sequence subset and sample count still need Adelaide. |
+| Matbench (`matbench.md`) | Check the six vector regression tasks and supplied folds. Distinguish models needing structures. MODNet needs the matching C02 results. |
+| ProteinGym (`proteingym.md`) | Check mutation identities and supplied folds. Residue features need a distinct input for convolution. |
 
-The local queue serialises heavy checks. On 24 December at 20:48, LSST was running and FI-2010, RoBo6 and Crop were waiting. That snapshot covers four implementation chats. Each dataset handoff must identify which fits actually passed. [Registration and handoff](PAPER2_DATASETS/before_the_sweep.md).
+The local queue runs one heavy check at a time. On 24 December at 20:48, LSST was running and FI-2010, RoBo6 and Crop were waiting. That snapshot covers four implementation chats. Each dataset handoff must identify which fits actually passed. Registration and handoff (`before_the_sweep.md`).
 
 ### Sequence models and importance methods
 
@@ -430,20 +430,22 @@ The local queue serialises heavy checks. On 24 December at 20:48, LSST was runni
 | One label for a whole sequence | Review the per-series scores and time for the shorter list | Review the complete per-series candidates and their settings |
 | One label at an ordered endpoint | Review the per-time-step scores and time for the shorter list | Review the complete per-time-step candidates and their settings |
 
-The local [F41 snapshot](tests/experiments/framework/F41_VERIFICATION.md#coverage-and-queue-reconciliation-on-24-december) contains 9,463 scored configurations. It also records 7,094 missing, 5,425 timed out, 229 errors and 142 LSST Transformer results needing verification. Reconcile the jobs and saved evidence before repeating work. F41 covers a subset of the new tasks. Transformed vectors use the vector defaults.
+The 24 December F41 snapshot on the Mac in `tests/experiments/framework/F41_VERIFICATION.md` contains 9,463 scored configurations. It also records 7,094 missing, 5,425 timed out, 229 errors and 142 LSST Transformer results needing verification. Reconcile the jobs and saved evidence before repeating work. F41 covers a subset of the new tasks. Transformed vectors use the vector defaults.
+
+**What still needs checking in F41.** The 24 December HTC report for job `9758496` recorded different AUROCs on two uninterrupted FCN fits, 0.5531716554 and 0.5514075754. The CPU repeat and restart matched. The corresponding GPU check remains open. The Qlib report recorded 47 memory errors despite a completion message. Check individual saved scores before using either comparison to select default models.
 
 [F44](tests/experiments/framework/F44.md) compares importance methods. It needs the selected fast models, tasks, endpoints, views and search settings. Check the paired held-out scores, agreement, timeouts and time per method. Carry only Adelaide’s choices into the sequence searches. Neither F41 nor F44 counts as a completed initial fit in the Papers run.
 
 ### Pretraining
 
-[Pretraining checks](PRETRAINING_CHECKS_2026-12-23.md) cover 11 prediction tasks. For each task and outer fold, the selected DNN blueprint comes from the **full** search at the best pruned budget for that training set. This is independent of the main augmentation decision. Do not add the 55 searches with views left out to the completed comparison count.
+The pretraining checks cover 11 prediction tasks. The Mac has the detailed log in `PRETRAINING_CHECKS_2026-12-23.md`. For each task and outer fold, the selected DNN blueprint comes from the **full** search at the best pruned budget for that training set. This is independent of the main augmentation decision. Do not add the 55 searches with views left out to the completed comparison count.
 
 | Work | Evidence and next action |
 |---|---|
 | Molecule lists | ARC checked 35,734 exclusions, 1,059,058 ChEMBL molecules and 11,000,000 molecules in the combined list. Confirm the deployed paths, repeated measurement rule, labels, order and exclusions when production reads them. |
 | Feature builds | Check quota, persistent storage, scratch matrices and the full 8,192-molecule GROVER block. Verify interruption and restart without losing completed blocks. Match the deployed builder and encoder files. |
 | Search results | 37 of 55 comparisons recorded complete. The supplied verification covered 34. Check the remaining scores, including the interrupted hERG IC50, LogD and Factor Xa comparisons, before reusing them. |
-| Training | 11 tasks × 5 folds × 4 objectives give 220 calculations. Activity and hidden features use ChEMBL. Descriptors and functional groups use the combined list. Each objective passed a separate check on 512 molecules per list. Verify full-size inputs and the first production fit. |
+| Training | 11 tasks × 5 folds × 4 objectives give 220 calculations. Activity and hidden features use ChEMBL. Descriptors and functional groups use the combined list. ARC job `14387563` checked the four objectives on 512 molecules per list with 998 selected features. Verify full-size inputs and the first production fit. |
 | Paper 2 result | Compare further training with training from scratch on the same downstream folds. Check the training-only scaling, validation loss, checkpoint and test scores. Follow the [conditional section](PAPER_2_OUTLINE.md#if-the-hybrid-pretraining-works--conditional-nothing-assumed) for published checkpoints and any later retraining. |
 
 ### Opening experiments as they become ready
