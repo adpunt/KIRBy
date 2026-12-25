@@ -27,6 +27,8 @@ Give the prediction task, the calculation affected, the options, the measured di
 
 **Open on 25 December.** When a neural network makes the final predictions, should it use the same rule for keeping related samples together as it used during search?
 
+**Where it matters.** The search helps choose a hybrid using the training data. The paper then trains a fresh prediction model to compare that hybrid with individual views. If a molecule has a close relative in training, its error can improve even while the error on unfamiliar scaffolds gets worse. The two ways of checking progress can therefore pick different versions of the network. We have not measured that difference on QM9.
+
 **Take the first QM9 fold.** We set aside 999 molecules for the final test. That leaves 3,993 molecules for training. During training the network updates its weights on some molecules and measures its error on the others. That error helps it adjust its learning rate and choose which set of weights to keep.
 
 - In the current final fit, 3,194 molecules update the weights. Of the 799 used to decide when to stop, 608 share their core structure, or scaffold, with a molecule used to update the weights.
@@ -34,7 +36,7 @@ Give the prediction task, the calculation affected, the options, the measured di
 
 [Compare the five QM9 folds in a browser](PAPERS_LEDGER_REVIEW/qm9_training.html). The random split sets aside about a fifth of the molecules. The grouped split sets aside about a fifth of the scaffolds. Some scaffolds cover many more molecules than others. Grouping gives the network 271 fewer molecules to learn from on the first fold and more on each of the other four. Across the five folds, molecules contribute to weight updates 134 more times in total.
 
-The [prediction network](src/kirby/models/dnn.py) currently uses all the outer training labels to scale the property and set the prediction limits in both cases. Neither choice gives it any final test labels.
+The [prediction network](src/kirby/models/dnn.py) currently uses all the outer training labels to scale the property and set the prediction limits in both cases. Neither choice gives it any final test labels. [The LogD decision](#2-which-labels-determine-the-mean-and-standard-deviation-for-fine-tuning-and-training-from-scratch-decided-on-22-december) already restricts the calculation of the mean and standard deviation for the separate pretraining comparison. That decision stands.
 
 The [thesis](thesis.tex) describes two different jobs for a neural network. The first scores views so the hybrid can allocate features. Its early stopping split is random. The second predicts the property. The [search](src/kirby/find_best_hybrid.py) gives that prediction model the training groups. The current Paper 2 [single-view](tests/experiments/complexity/c01_rep_characterization.py) and [hybrid](tests/experiments/complexity/c02_complexity_grid.py) prediction fits omit those groups. [Some Paper 3 fits](PAPERS_LEDGER_REVIEW/paper3.md#which-samples-stop-a-neural-network-from-training) do too.
 

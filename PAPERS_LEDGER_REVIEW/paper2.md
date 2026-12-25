@@ -11,7 +11,7 @@ Paths in backticks refer to the Mac checkout. Several of these files have yet to
 ARC used `b0ea8b23` for `run_2026_12_18_72fe9ec7` at [19:13 UTC on 25 December 2026](../PAPERS_TONIGHT.md). Deployment of later changes to production remains unverified.
 
 - **Production at 18:54 UTC.** [All 877 Paper 2 calculations were pending](../PAPERS_TONIGHT.md#paper-2). The local preview (`PAPER_2_ANALYSIS_HANDOFF.md`) includes 195 possible meta-learner fits. Its task list selected none.
-- **Separate hERG Ki check.** [C01 and C04 passed](../PAPERS_TONIGHT.md#herg-ki-checks-on-25-december). Both can start from verified views. Opening either in production remains unconfirmed. The four augmentation fits kept no donor features.
+- **Separate hERG Ki check.** [C01 and C04 passed](../PAPERS_TONIGHT.md#herg-ki-checks-on-25-december). Both read verified views. C01 trains individual prediction models, so [the training split](../PAPERS_LEDGER_QUESTIONS.md#which-samples-stop-the-prediction-network-from-training) needs settling first. Opening either in production remains unconfirmed. The four augmentation fits kept no donor features.
 - **Searches at 19:11 UTC.** [43 of 195 original folds had verified inner scores](../PAPERS_TONIGHT.md#where-to-resume). The ledger counted 39. [Recover four CDR H3 records](../PAPERS_ARC_NEXT.md#recover-the-four-h3-results) without refitting. Ginkgo AC-SINS, Ginkgo HIC and AbCoV KD each have five separate failures to diagnose.
 - **Plan gaps.** [Four comparisons were absent](../PAPERS_TONIGHT.md#which-results-are-missing). [The worker needs separate settings](../tests/experiments/papers/paper2_comparisons.py) for C03, transfer between tasks, reaction fingerprints and MODNet. Two tentative studies have input checks only.
 

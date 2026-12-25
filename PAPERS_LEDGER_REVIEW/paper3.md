@@ -2,7 +2,7 @@
 
 **25 December 2026. Three missing comparisons account for 40 calculations in the Mac plan.** The last confirmed ARC plan lacked these calculations. The missing results inside other planned comparisons need separate checks. The fourth comparison of [selection and training labels](../PAPER_3_OUTLINE.md) is now implemented and tested locally. No ARC result for it has been verified. [ARC recorded zero Paper 3 experiment results at 18:54 UK time](../PAPERS_TONIGHT.md) in `run_2026_12_18_72fe9ec7`. Production still used `b0ea8b23` at 19:13.
 
-The results register (`PAPER3_IMPLEMENTATION/26_paper_3_results_register.md`) links all 11 questions to their measurements, checks and captions. The [implementation record](../PAPER3_IMPLEMENTATION/07_progress.md) separates local checks from server work.
+The results register (`PAPER3_IMPLEMENTATION/26_paper_3_results_register.md`) links the original 11 questions to their measurements, checks and captions. It now adds HER2 performance by mutation count. The [implementation record](../PAPER3_IMPLEMENTATION/07_progress.md) separates local checks from server work.
 
 ### Only on the Mac
 
@@ -63,6 +63,7 @@ The [binary search exclusion](../tests/experiments/dataset_policy.py) assumes fo
 
 - **N43 and N44** · At `17c9bbdf`, keep scores for the untreated data, the treatment where available and the clean comparison. [Recovery checks](../tests/test_papers_her2_noise_recovery.py) reject a repeat score, a changed assignment or a missing group before appending to the file. The noise checks passed 223 local tests.
 - **S05, S08 and S10** · At `52d81a0f`, [the writer](../tests/experiments/papers/similarity_scores.py) uses the same held-out predictions, including class probabilities for binary AUROC. Training comparisons have no test breakdown. The 182 local checks include [restarts](../tests/test_paper3_similarity_mutations.py) and [score verification](../tests/test_papers_her2_similarity_scores.py). The two test sets overlap.
+- **Reading the results on the Mac** · On 25 December, 23 checks with artificial HER2 results passed in `tests/test_paper3_report_her2.py`. The report separates S05, S08, S10, N43 and N44. It keeps the number of test samples for each mutation count and distinguishes undefined AUROC from an unavailable prediction. The checks cover saved scores, missing comparisons, changed sample identities, fold 0 and a later fold, the report and exports. A small preview can now show examples of successful predictions, missing predictions and undefined scores together. The full analysis check passed 144 tests including these 23. There were 13 warnings about convergence and feature names in example fits. The example workbook and SQLite database contained all five tables. The analysis files are separate from the first ARC installation.
 - **Before release** · Match the saved groups in the analysis for each model, representation, budget and treatment. Check all five folds and the first restart on ARC. Files containing just the overall scores cannot establish performance by mutation count. Check for saved predictions first and identify any missing comparison separately. No production fits were started for these checks.
 
 ## Distance and prediction

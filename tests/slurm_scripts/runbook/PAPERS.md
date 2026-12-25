@@ -798,6 +798,8 @@ The ledger keeps the fold marked failed until a worker takes the reviewed retry.
 
 ## Open just the checked experiments
 
+**For the December run**, the checks on hERG Ki established that the three experiments ran. Before opening C01, settle [which training examples tell the prediction network when to stop](../../../PAPERS_LEDGER_QUESTIONS.md#which-samples-stop-the-prediction-network-from-training) and verify the chosen split. C04 and S01 do not use that network. Confirm the order of work with Adelaide first. [The installation](../../../PAPERS_ARC_NEXT.md) leaves the experiments closed if they were closed before.
+
 Use these previews in the production checkout after checking the private runs above. Leave off any name that still needs checking. C01 and C04 use the views for a prediction task. S01 uses its representations. MoleculeACE uses separate source files. These experiments do not need a main search.
 
 ```bash

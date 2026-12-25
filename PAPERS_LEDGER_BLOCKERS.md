@@ -7,6 +7,8 @@
 
 **25 December, 19:11 UK time.** The [H3 check](PAPERS_TONIGHT.md#arc-progress) brings the independent total to 43 verified original folds. The last ledger reading showed 39 complete. [Preview the correction](PAPERS_ARC_NEXT.md#recover-the-four-h3-results) before spending more time on those four folds. The Ginkgo AC-SINS, Ginkgo HIC and AbCoV KD failures have a different cause to investigate. Keep job estimates separate from the count of complete searches.
 
+**Before C01 and other final neural network predictions.** [Which molecules tell the network when to stop?](PAPERS_LEDGER_QUESTIONS.md#which-samples-stop-the-prediction-network-from-training) The [QM9 example](PAPERS_LEDGER_REVIEW/qm9_training.html) shows how the two choices affect training. The decision can wait while ARC installs the fixes, verifies H3, checks the antibody failures and runs the existing searches. C04 and S01 do not use this training split.
+
 ## The main search comes first
 
 Adelaide chose to let **augmentation compete during the main pruned search for Papers 2 and 3**.
