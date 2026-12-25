@@ -20,6 +20,8 @@
 
 **Do not repeat the December submissions or the QM9 and hERG rebuild requests.** Earlier queue estimates below predate the check that included retries. The 15 failed folds will not automatically restart. Review [how to pause one task](tests/slurm_scripts/runbook/PAPERS.md#pause-searches-for-one-prediction-task) before adding new searches for a task with an unresolved error.
 
+**After a retry** the [queue report](tests/slurm_scripts/runbook/PAPERS.md#what-happened-after-a-retry) keeps previous timeouts and errors separate from the current outcome. A completed retry counts once. Earlier jobs may have kept only the attempt count. New workers must be running the updated code to save these details.
+
 **After a disconnect** the [ARC report](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight) also shows the private experiment checks recorded for these settings and the last Ginkgo diagnostic. [Continue a timed-out check](tests/slurm_scripts/runbook/PAPERS.md#continue-after-an-interrupted-session) separately. A successful private check does not count as a paper result. Small local checks on 25 December confirmed that changing an input, losing the timeout evidence or exhausting the attempts prevents a retry. No ARC retry has been requested by this change.
 
 **Separate work.** New dataset promotions and sweeps are on hold for the design review, including LSST. Keep existing work. [Current decisions](#choices-still-needed) and [each chat’s work](#work-the-other-chats-can-do-at-the-same-time) are listed below. The 124 first noise results are a later review during monitoring.

@@ -122,6 +122,63 @@ def ended_workers(state, listed, *, elapsed=None):
     return ended
 
 
+def earlier_attempts(unit):
+    """Distinguish earlier job records from an attempt count in an older run."""
+    attempts = unit.get('attempts')
+    if type(attempts) is not int or attempts < 1 or unit.get('status') == 'skipped':
+        return [], 0
+    count = attempts if unit['status'] == 'pending' else attempts - 1
+    saved = {}
+    for attempt in unit.get('previous_failures') or ():
+        number = attempt.get('attempts') if isinstance(attempt, dict) else None
+        if type(number) is int and 1 <= number <= count:
+            saved[number] = attempt
+    return [saved[i] for i in sorted(saved)], count - len(saved)
+
+
+def attempt_summary(attempt):
+    seconds = attempt.get('seconds')
+    duration = f' | {seconds:g} seconds' if type(seconds) in (int, float) else ''
+    reason = ' '.join(str(attempt.get('error') or '').split())
+    if reason:
+        reason = ' | ' + (reason if len(reason) <= 180 else reason[:88] + ' ... ' + reason[-87:])
+    elif attempt.get('rc') is not None:
+        reason = f" | exit code {attempt['rc']}"
+    return (f"attempt {attempt['attempts']} | {attempt.get('job') or 'unknown job'}"
+            f" | {attempt.get('status') or 'unknown outcome'}{duration}{reason}")
+
+
+def retry_history(state, checked, *, details=False):
+    """Count calculations once and keep historical outcomes separate from live jobs."""
+    active = {id(u) for _, _, _, _, u, status, *_ in checked if status == 'active'}
+    outcomes, earlier = Counter(), Counter()
+    for task, row in state['rows'].items():
+        for step in row['stages']:
+            for key, unit in step['units'].items():
+                records, missing = earlier_attempts(unit)
+                if not records and not missing:
+                    continue
+                outcome = unit['status']
+                if outcome == 'running':
+                    outcome = 'active' if id(unit) in active else 'check job'
+                outcomes[outcome] += 1
+                earlier.update(a.get('status') for a in records)
+                earlier['missing'] += missing
+                if details:
+                    prefix = f"Earlier | {task} {step['name']} {key}"
+                    for saved in records:
+                        print(f'{prefix} | {attempt_summary(saved)}')
+                    if missing:
+                        print(f'{prefix} | attempts without details | {missing}')
+    if outcomes:
+        print(f"After an earlier attempt | {outcomes['ok']} recorded complete"
+              f" | {outcomes['active']} confirmed active | {outcomes['pending']} pending"
+              f" | {outcomes['failed']} failed | {outcomes['check job']} to check")
+        print(f"Earlier attempts | {earlier['timeout']} reached the time limit"
+              f" | {earlier['failed']} failed | {earlier['interrupted']} interrupted"
+              f" | {earlier['missing']} without details")
+
+
 def report(state):
     """Return 1 for an ended or unconfirmed allocation, otherwise 0."""
     totals = defaultdict(Counter)

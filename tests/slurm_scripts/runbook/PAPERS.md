@@ -854,6 +854,12 @@ For example, on `b0ea8b23`, only names such as `search_f0` can start a pruned se
 
 Only confirmed active work counts as running. The report checks known time limits and the 64G request. Jobs can end before a long calculation finishes, especially when there are no previous timings. Add `--details` to `papers_tonight.py` to read each running job’s progress and time left. The `--track` option saves counts under `logs/progress` and shows what changed since the previous check. These records also work with `queue_ledgers.py status --track`. Only jobs confirmed active by Slurm contribute to the progress warnings. Recheck the files in `audit --verify` before treating a result as verified.
 
+### What happened after a retry?
+
+`queue_ledgers.py status` and `papers_tonight.py` count each calculation once under its latest outcome. The line beginning `After an earlier attempt` shows how many are now complete, active, pending, failed or awaiting a check. The line beginning `Earlier attempts` counts the previous jobs separately. A retry can therefore finish successfully while the earlier timeout remains visible.
+
+Use `--details` on either report, or `ledger.py --run "$NEW_RUN" show logd --step search_pruned` for one task. The worker saves the previous job number, error and elapsed seconds when a new attempt starts. For timeouts only Slurm can confirm the elapsed seconds, measured from the start of the calculation. A replacement using older code may have kept only the attempt count. Those earlier attempts appear as `without details`. An interrupted job with no confirmed time limit stays separate from a timeout. The job log can contain several attempts.
+
 ## Use the checked revision for the waiting jobs
 
 After the [interactive checks](#first-experiments-on-arc), return to the login node. Use the `REV=...` line printed for the checkout that passed. This fast-forwards the production checkout to that revision and previews the two searches again. It leaves the settings and jobs alone. If Git reports local edits or the checkout has advanced, inspect the difference before proceeding.

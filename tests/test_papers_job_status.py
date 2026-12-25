@@ -187,6 +187,83 @@ def test_short_job_prefers_other_work_before_a_long_timeout(claims, monkeypatch,
         assert saved_view(claims)['attempts'] == (1 if expected == 'logd' else 2)
 
 
+def test_timeout_history_uses_confirmed_job_elapsed_once_after_reload(claims, monkeypatch, capsys):
+    check_missing(claims, monkeypatch, 'TIMEOUT')
+    with claims.locked():
+        assert claims.claim('arc:22', 'host', mem_gb=64) == 'caco2'
+        assert claims.start_unit('caco2', 'reps', 'reps', 'arc:22', 'host')
+        assert not claims.start_unit('caco2', 'reps', 'reps', 'arc:23', 'host')
+    with claims.locked():
+        current = saved_view(claims)
+        assert current['seconds'] is None
+        earlier, = current['previous_failures']
+        assert (earlier['job'], earlier['attempts'], earlier['status'], earlier['seconds']) == (
+            'htc:11:node:17', 1, 'timeout', 4 * 3600)
+        checked = [('arc', 'reps', 'caco2', 'reps', current, 'active')]
+        before = deepcopy(claims.state)
+        jobs.retry_history(claims.state, checked, details=True)
+        assert claims.state == before
+        text = capsys.readouterr().out
+        assert 'attempt 1 | htc:11:node:17 | timeout | 14400 seconds' in text
+        assert '1 confirmed active' in text and '1 reached the time limit' in text
+        claims.finish_unit('caco2', 'reps', 'reps', 'ok', rc=0, seconds=520)
+    with claims.locked():
+        assert saved_view(claims)['seconds'] == 520
+        assert saved_view(claims)['previous_failures'] == [earlier]
+        jobs.retry_history(claims.state, [])
+        output = capsys.readouterr().out
+        assert '1 recorded complete' in output and '0 confirmed active' in output
+        assert 'htc:11:node:17' not in output
+
+
+def test_failed_retry_clears_old_seconds_and_records_previous_error(claims):
+    with claims.locked():
+        current = saved_view(claims)
+        current.update(status='failed', error='all fits failed', seconds=23, rc=1, ended=END,
+                       log='caco2.log')
+        original = deepcopy(current)
+        assert claims.start_unit('caco2', 'reps', 'reps', 'arc:22', 'host')
+        assert current['previous_failures'] == [original]
+        assert current['seconds'] is None and current['error'] is None and current['rc'] is None
+        claims.finish_unit('caco2', 'reps', 'reps', 'failed', rc=1, error='again', seconds=3)
+        unchanged = deepcopy(current)
+        assert not claims.start_unit('caco2', 'reps', 'reps', 'arc:23', 'host')
+        assert current == unchanged and current['attempts'] == 2
+
+
+def test_retry_history_does_not_duplicate_private_build_or_infer_older_jobs(claims, capsys):
+    from experiments.papers import retry_failed_views
+
+    with claims.locked():
+        current = saved_view(claims)
+        current.update(status='failed', attempts=2, error='saved sample order differs', rc=1)
+        retry_failed_views._pending(claims, 'caco2')
+        previous = deepcopy(current['previous_failures'])
+        jobs.retry_history(claims.state, [])
+        text = capsys.readouterr().out
+        assert '1 pending' in text and '1 without details' in text
+        assert claims.start_unit('caco2', 'reps', 'reps', 'arc:22', 'host')
+        assert current['previous_failures'] == previous
+        jobs.retry_history(claims.state, [], details=True)
+        text = capsys.readouterr().out
+        assert '1 to check' in text and '0 confirmed active' in text
+        assert 'attempt 2 | htc:11:node:17 | failed | saved sample order differs' in text
+        assert '1 without details' in text and 'attempt 1 |' not in text
+
+
+def test_old_unconfirmed_claim_does_not_acquire_timeout_evidence(claims):
+    with claims.locked():
+        current = saved_view(claims)
+        original = deepcopy(current)
+        assert not claims.start_unit('caco2', 'reps', 'reps', 'arc:22', 'host')
+        assert current == original
+        claims.worker_device = None
+        current['seconds'] = 17
+        assert claims.start_unit('caco2', 'reps', 'reps', 'arc:22', 'host')
+        saved, = current['previous_failures']
+        assert saved['status'] == 'interrupted' and saved['seconds'] is None
+
+
 def test_timeout_retry_preserves_attempts_and_cannot_be_taken_twice(claims, monkeypatch):
     check_missing(claims, monkeypatch, 'TIMEOUT')
     with claims.locked():

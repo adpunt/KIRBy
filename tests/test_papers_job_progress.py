@@ -320,7 +320,23 @@ def test_torn_observation_large_log_and_duplicate_check(live):
 
 
 def test_queue_command_includes_warnings_without_extra_requests(live, monkeypatch):
-    snapshot = SimpleNamespace(root=live.root, state=live.state, settings=lambda: {})
+    from experiments.papers import job_status, ledger
+
+    def check_claims(checked):
+        assert len(checked) == 1 and checked[0][5] == 'active'
+        assert checked[0][4] is live.unit
+
+    def allocation(cluster, ids, *, accounting=False):
+        assert cluster == 'arc'
+        if accounting:
+            assert not ids
+            return {}
+        assert ids == {'123'}
+        return {'123': {('RUNNING', 'medium', stamp(-1200), '')}}
+
+    monkeypatch.setattr(job_status, '_read', allocation)
+    snapshot = SimpleNamespace(root=live.root, state=live.state, confirm_timeouts=check_claims,
+                               settings=lambda reload=True: ledger.default_settings(live.root / 'cache', None))
     monkeypatch.setattr(queue, 'papers_available', lambda root, view_snapshot: snapshot)
     monkeypatch.setattr(queue, 'papers_candidates', lambda *args: [])
     monkeypatch.setattr(queue, 'print_closed', lambda *args: None)
@@ -336,6 +352,7 @@ def test_queue_command_includes_warnings_without_extra_requests(live, monkeypatc
     live.check(12, score(300), record=False)
     queue.main(['status', '--run', str(live.root), '--track'])
     out = live.capsys.readouterr().out
+    assert '1 recorded running | 1 active in Slurm' in out
     assert 'QUIET' in out and 'WALL RISK' in out
     assert 'wall left 4 min' in out and 'CHECK JOB' in out
     assert calls == ['--clusters=arc', '--clusters=htc']

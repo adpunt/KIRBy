@@ -43,7 +43,8 @@ def test_status_separates_general_jobs_and_future_work(tmp_path, monkeypatch, ca
         tasks[str(i)] = row
         if i < 34:
             available.append((row, step, 'reps'))
-    snapshot = SimpleNamespace(root=tmp_path, state={'rows': tasks}, settings=lambda: {},
+    snapshot = SimpleNamespace(root=tmp_path, state={'rows': tasks},
+                               settings=lambda reload=True: ledger.default_settings(tmp_path / 'cache', None),
                                required_wall=lambda *args: 0)
     jobs = [waiting(tmp_path, n, seconds=172740, partition='medium') for n in range(100)]
     jobs.extend([jobs[1], waiting(tmp_path / 'other', 105, partition='medium'),
@@ -56,6 +57,7 @@ def test_status_separates_general_jobs_and_future_work(tmp_path, monkeypatch, ca
     monkeypatch.setattr(queue, 'run', lambda *a, **k: pytest.fail('Unexpected Slurm request'))
     queue.main(['status', '--run', str(tmp_path)])
     output = capsys.readouterr().out
+    assert 'prediction tasks 0/39 | outer folds 0/195 | searches 0/195' in output
     assert 'reps | 0 | 0 | 0 | 0 | 39 | 34' in output
     assert 'search_pruned | 0 | 0 | 0 | 0 | 195 | 0' in output
     assert 'general | arc | medium | PD | Priority | 100' in output
@@ -109,6 +111,8 @@ def test_status_separates_retries_from_running_jobs(tmp_path, monkeypatch, capsy
     queue.main(['status', '--run', str(root)])
     out = capsys.readouterr().out
     assert 'Claims | 5 recorded running | 1 active in Slurm | 1 eligible retry | 3 other or unconfirmed' in out
+    assert '0 confirmed active | 0 pending | 0 failed | 1 to check' in out
+    assert '3 without details' in out
     assert 'retries after timeout 1 | retries after failure 0' in out
     assert 'arc job 2 | TIMEOUT | eligible retry' in out
     assert 'arc job 4 | TIMEOUT | excluded from ready work' in out

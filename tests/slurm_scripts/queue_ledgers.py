@@ -518,6 +518,7 @@ def cmd_status(a):
             raise ValueError('Settings changed during the check. Repeat the status command.')
         worker_queue.report(current, jobs, candidates)
         active = worker_queue.claims_report(checked, candidates)
+        job_status.retry_history(current.state, checked, details=a.details)
         from experiments.papers import job_progress
         job_progress.report(current.root, current.state, jobs, record=a.track, details=a.details,
                             active_ids=active)
@@ -1064,7 +1065,8 @@ def main(argv=None):
     status = sub.add_parser('status', help='count current Papers units and jobs without probing starts')
     status.add_argument('--run', required=True, type=named_run)
     status.add_argument('--track', action='store_true', help='save current counts under logs/progress')
-    status.add_argument('--details', action='store_true', help='show all running units and their time left')
+    status.add_argument('--details', action='store_true',
+                        help='show active jobs, time left and the saved details of earlier attempts')
     status.set_defaults(fn=cmd_status)
     smoke = sub.add_parser('smoke', help='check one isolated Papers worker unit on a batch partition')
     smoke.add_argument('--run', required=True, type=Path, help='existing worker-smoke run')

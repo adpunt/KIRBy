@@ -495,17 +495,34 @@ class PapersLedger(L_mod.Ledger):
     def start_unit(self, name, stage_name, unit_key, job, host, log=None):
         if self.smoke_retry_id is not None:
             self._check_smoke_retry(name, stage_name, unit_key, job=job)
+        stage = self.stage_of(self.row(name), stage_name)
+        unit = stage and stage['units'].get(unit_key)
         if self.worker_device:
             if (name, stage_name, unit_key) in self.worker_failures:
                 return False
-            stage = self.stage_of(self.row(name), stage_name)
-            unit = stage and stage['units'].get(unit_key)
             if not unit or not self.unit_runnable(unit):
                 return False
             # Listing the other units can consume time inside the lock.
             if not self.fits_wall(stage_name, unit_key, row=self.row(name)):
                 return False
-        return super().start_unit(name, stage_name, unit_key, job, host, log)
+        # A private rebuild already saved its failure when it returned to pending.
+        # A replacement for a dead worker still says running here. Only matching
+        # Slurm accounting can identify a timeout or supply its elapsed seconds.
+        previous = None
+        if unit and unit['status'] in ('failed', 'running'):
+            previous = {k: v for k, v in unit.items() if k != 'previous_failures'}
+            if unit['status'] == 'running':
+                timed_out = self._confirmed_end(unit) == 'TIMEOUT'
+                duration = self._timeout_seconds.get((unit.get('job'), stage_name, unit_key))
+                previous.update(status='timeout' if timed_out else 'interrupted',
+                                seconds=duration if timed_out else None)
+        if not super().start_unit(name, stage_name, unit_key, job, host, log):
+            return False
+        current = stage['units'][unit_key]
+        current['seconds'] = None
+        if previous is not None:
+            current.setdefault('previous_failures', []).append(previous)
+        return True
 
     def set_remaining_wall(self, seconds):
         # A missing Slurm reply cannot extend a known deadline.
@@ -2309,6 +2326,8 @@ def main(argv=None):
             except ValueError as exc:      # a setting with no value from her
                 print(f'search_{t} environment: {exc}')
     elif a.cmd == 'show':
+        from experiments.papers.job_status import attempt_summary, earlier_attempts
+
         L.load()
         r = L.row(a.dataset)
         steps = [s for s in r['stages'] if a.step is None or s['name'] == a.step]
@@ -2321,6 +2340,10 @@ def main(argv=None):
             for k, u in s['units'].items():
                 extra = f" {u['error'][:120]}" if u.get('error') else ''
                 lines.append(f"   {k:32s} {u['status']:8s} att {u['attempts']} {_h(u.get('seconds'))}{extra}")
+                records, missing = earlier_attempts(u)
+                lines.extend('       ' + attempt_summary(a) for a in records)
+                if missing:
+                    lines.append(f'       Earlier attempts without details | {missing}')
         try:
             print('\n'.join(lines), flush=True)
         except BrokenPipeError:

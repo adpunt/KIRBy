@@ -407,6 +407,12 @@ There are 155 folds with augmentation features and 40 without them. The search s
 These numbers test the code. No prediction task was measured.
 Check individual experiments that rebuild the winner and check a fit on ARC before using the new conditions for results. The [handoff](../PAPERS_LEDGER_BLOCKERS.md) records the last ARC counts and the remaining decisions.
 
+### 25 December 2026 · Attempts and time limits
+
+In a small Caco-2 ledger a second attempt inherited the previous 23 seconds and lost the first error. `PapersLedger.start_unit` now saves the previous job and clears the new time only on a successful start. A confirmed Slurm timeout uses elapsed time from the start of the calculation. The queue and task reports distinguish missing older information from saved attempts. This preserves the existing limits, completed results and the separate pending QM9 and hERG records. The production workers need the new revision to retain future attempts.
+
+Two queue tests used older examples without the settings and job checks used for the December report. Both failed on the previous revision. The updated examples use the ledger settings and simulated Slurm replies. The 124 local queue checks passed. After putting the retry counts in both reports, all 47 focused checks passed. No ARC settings or jobs changed.
+
 ### 25 December 2026 · Checking failed searches before opening augmentation
 
 In a local test with all 15 reported original failures, 20 new Ginkgo searches were still available on the failed folds. The queue report now identifies these by task, method and fold. The optional pause command checks all named tasks before writing. The test preserved attempts, restored the original settings and kept all 15 Ginkgo titer searches available. The 56 local checks passed in 22.71 seconds. The [ARC record](../PAPERS_TONIGHT.md#arc-progress) includes the separate LogD pruning and comparison files. Production fits, saved pruning counts and recovery remain to be checked.

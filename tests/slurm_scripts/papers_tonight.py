@@ -109,7 +109,8 @@ def _counts(current, checked, ready):
                 continue
             state = ('no automatic retry' if attempts >= limit else
                      'eligible for retry' if id(unit) in ready_units else 'retry waiting')
-            details.append(f'{key} ({attempts} of {limit} attempts, {state})')
+            count = f'{attempts} of {limit}' if attempts <= limit else str(attempts)
+            details.append(f'{key} ({count} attempts, {state})')
         print(f'Failed | {task} | {step} | {", ".join(details)}')
         for message, names in messages.items():
             if len(message) > 240:
@@ -362,6 +363,7 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=Fa
         _active_code(current.root, worker_repo, checked, jobs)
     print(main_augmentation.progress(live.state, cfg))
     _counts(live, checked, ready)
+    job_status.retry_history(live.state, checked, details=details)
     from experiments.papers import paper_results, search_report
     invalid = scores and search_report.completed_pruned(live)
     for line in paper_results.gaps(current.state):
@@ -454,7 +456,7 @@ def main(argv=None):
     args.add_argument('--track', action='store_true',
                       help='save progress under logs/progress and compare with earlier checks')
     args.add_argument('--details', action='store_true',
-                      help='show progress and remaining time for every confirmed running calculation')
+                      help='show every active calculation and the saved details of earlier attempts')
     a = args.parse_args(argv)
     try:
         report(a.run, a.check, a.worker_repo, fast_uncapped=a.fast_uncapped, scores=a.scores,
