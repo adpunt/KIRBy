@@ -1,11 +1,13 @@
 """Match n47's individual held-out fits to the per-fold measurements.
 
-The summary has the scores of successful fits. A configuration can be
-unavailable on one fold or one draw. Matching on the whole row identity keeps
-another model, draw or treatment from standing in for a missing score.
+A configuration can be unavailable on one fold or one repetition. Match the
+saved scores to the exact fits and check the separate comparisons using
+features selected on the original training labels.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 
 
@@ -73,14 +75,157 @@ def check_inputs(configs, models, spaces):
             raise ValueError(f'Incomplete n47 configurations for {model}')
 
 
-def _condition_fits(summary, condition, folds):
+def _digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def fold_identity(dataset, fold, info):
+    """Both selections must use the same ordered molecules and held-out labels."""
+    return _digest([dataset, fold, info['n_train'], info['n_held_out'],
+                    info['training_samples_id'], info['heldout_samples_id'],
+                    info['original_labels_id'], info['heldout_labels_id']])
+
+
+def fit_identity(record):
+    """Keep a measurement with its model, selection, training labels and scores."""
+    return _digest({k: v for k, v in record.items() if k != 'fit_id'})
+
+
+def fit_context(fold, model, condition, info, labels):
+    return dict(fold=fold, model=model, condition=condition, level=labels['level'],
+                draw=labels['draw'], fold_id=info['fold_id'],
+                fit_labels_id=labels['labels_id'], n_corrupted_train=labels['n_corrupted_train'],
+                injected_variance=labels['injected_variance'])
+
+
+def original_context(context, reference):
+    """Match the selection and exact reference fit from level zero."""
+    return dict(context, reference_fit_id=reference['fit_id'], **{k: reference[k] for k in (
+        'space', 'configuration', 'n_features', 'features_id', 'selection_labels_id')})
+
+
+def _array_id(value):
+    # noise_cache.array_hash covers the dtype, shape and every value in order.
+    return isinstance(value, str) and len(value) == 40 and all(c in '0123456789abcdef' for c in value)
+
+
+def check_fit(record, expected, metric):
+    """Also used at restart, before accepting a separate original-selection fit."""
+    from experiments.noise.d_vs_dprime import ALL_METRICS
+    if (type(record['fold']) is not int or type(record['draw']) is not int
+            or type(record['level']) not in (float, int)
+            or any(record[k] != v for k, v in expected.items())
+            or record['fit_id'] != fit_identity(record)
+            or not _array_id(record['features_id'])
+            or type(record['n_features']) is not int or record['n_features'] < 1
+            or record['metric'] != metric):
+        raise ValueError('Wrong n47 fit, labels or selected features')
+    metrics = record['heldout_metrics']
+    if set(metrics) != set(ALL_METRICS['regression']):
+        raise ValueError('Incomplete n47 held-out metrics')
+    for value in metrics.values():
+        _number(value)
+    _number(record['heldout_score_clean_labels_same_features'])
+    _number(record['heldout_score'])
+    if metric in metrics:
+        _same(record['heldout_score'], metrics[metric], 'held-out score')
+    rmse = _number(metrics['rmse'])
+    if rmse is None or rmse < 0:
+        raise ValueError('Missing or invalid n47 held-out RMSE')
+    _same(record['heldout_mse'], rmse ** 2, 'held-out MSE')
+    if _number(record['heldout_mse_clean_labels_same_features']) is None:
+        raise ValueError('Missing n47 original fit MSE')
+
+
+def _same_metrics(measured, expected):
+    if set(measured) != set(expected):
+        raise ValueError('Different n47 held-out metrics')
+    for name, value in expected.items():
+        _same(measured[name], value, name)
+
+
+def same_fit(context, reference, current):
+    """The requested predictions already exist in either of these cases."""
+    if context['fit_labels_id'] == reference['fit_labels_id']:
+        return reference
+    if current is not None and current['features_id'] == reference['features_id']:
+        return current
+    return None
+
+
+def check_original_fit(extra, context, reference, current, metric):
+    check_fit(extra, original_context(context, reference), metric)
+    _same(extra['heldout_score_clean_labels_same_features'], reference['heldout_score'], 'original fit')
+    _same(extra['heldout_mse_clean_labels_same_features'], reference['heldout_mse'], 'original fit MSE')
+    same = same_fit(context, reference, current)
+    if same is not None:
+        _same(extra['heldout_score'], same['heldout_score'], 'identical fit')
+        _same_metrics(extra['heldout_metrics'], same['heldout_metrics'])
+
+
+def _check_combinations(summary, dataset, condition, folds, by_pass, index):
+    """Require exactly one damaged fit for each available level-zero selection.
+
+    A later selection can lose or gain a hybrid. Only the original selection
+    determines whether fitting that hybrid on the damaged labels is possible.
+    """
+    metric = summary['metric']
+    original = {}
+    for r in summary['c10']['original_selection_fits']:
+        key = r['fold'], r['model'], r['space'], r['level'], r['draw']
+        if key in original:
+            raise ValueError(f'Duplicate n47 original selection fit {key}')
+        original[key] = r
+    if set(summary['folds']) != {str(f) for f in folds}:
+        raise ValueError('Missing or unexpected n47 selection fold')
+    for f in folds:
+        info = summary['folds'][str(f)]
+        if (info['fold_id'] != fold_identity(dataset, f, info)
+                or type(info['n_train']) is not int or type(info['n_held_out']) is not int
+                or min(info['n_train'], info['n_held_out']) < 1
+                or not all(_array_id(info[k]) for k in (
+                    'training_samples_id', 'heldout_samples_id', 'original_labels_id',
+                    'heldout_labels_id'))):
+            raise ValueError(f'Wrong n47 molecules or labels on fold {f}')
+        labels = {(item['level'], item['draw']): item for item in info['label_sets']}
+        if (set(labels) != by_pass or len(labels) != len(info['label_sets'])
+                or labels[0., 0]['labels_id'] != info['original_labels_id']
+                or labels[0., 0]['n_corrupted_train'] or labels[0., 0]['injected_variance']):
+            raise ValueError(f'Wrong n47 training labels on fold {f}')
+        for (level, rep), target in labels.items():
+            if (type(level) not in (int, float) or type(rep) is not int
+                    or not _array_id(target['labels_id'])
+                    or type(target['n_corrupted_train']) is not int
+                    or not 0 <= target['n_corrupted_train'] <= info['n_train']
+                    or not math.isfinite(target['injected_variance']) or target['injected_variance'] < 0):
+                raise ValueError(f'Invalid n47 training labels on fold {f}')
+            for model in summary['models']:
+                context = fit_context(f, model, condition, info, target)
+                for space in summary['configuration_spaces']:
+                    key = f, model, space, level, rep
+                    current = index.get(key)
+                    if current is not None:
+                        check_fit(current, dict(context, space=space,
+                                                selection_labels_id=target['labels_id']), metric)
+                    ref = index.get((f, model, space, 0., 0))
+                    if not level or ref is None:
+                        continue
+                    extra = original.pop(key, None)
+                    if extra is None:
+                        raise ValueError(f'Missing n47 original selection fit {key}')
+                    check_original_fit(extra, context, ref, current, metric)
+    if original:
+        raise ValueError(f'Unexpected n47 original selection fit {next(iter(original))}')
+
+
+def _condition_fits(summary, dataset, condition, folds):
     """Index c10's successful fits. The Gaussian n27 section reuses them."""
     by_pass = {(0., 0)} | {(level, draw) for level in summary['levels'] if level
                            for draw in range(summary['draws_per_nonzero_level'])}
     models = summary['models']
     spaces = summary['configuration_spaces']
     missing = summary['unavailable']
-    seen = set()
+    seen = {}
     gaussian = condition == 'gaussian'
     if gaussian:
         injected = summary['n27_injected']['per_fold']
@@ -91,9 +236,13 @@ def _condition_fits(summary, condition, folds):
         if (record['condition'] != condition or fold not in folds or model not in models
                 or space not in spaces or (level, draw) not in by_pass):
             raise ValueError('Unexpected n47 c10 configuration, fold or draw')
-        seen.add((fold, model, space, level, draw))
-        measured = record['heldout_score'], record['heldout_mse']
-        clean = record['heldout_score_clean_labels_same_features'], _UNRECORDED
+        fit = fold, model, space, level, draw
+        if fit in seen:
+            raise ValueError(f'Duplicate n47 summary fit {fit}')
+        seen[fit] = record
+        measured = record['heldout_score'], record['heldout_mse'], record.get('heldout_metrics')
+        clean = (record['heldout_score_clean_labels_same_features'],
+                 record.get('heldout_mse_clean_labels_same_features', _UNRECORDED))
         if gaussian and record['heldout_mse'] is not None:
             f = f'f{fold}'
             if level == 0:
@@ -115,7 +264,9 @@ def _condition_fits(summary, condition, folds):
                      or _count_fits(injected['injected'], 4) != damaged):
         raise ValueError('Unmatched n47 Gaussian scores')
 
-    if summary.get('input_fingerprint', {}).get('reduced_search_ids'):
+    if (summary.get('input_fingerprint', {}).get('reduced_search_ids')
+            or 'original_selection_fits' in summary['c10']
+            or any('fit_id' in r for r in seen.values())):
         from experiments.noise.noise_identity import unavailable_input
         requested = {(f, m, sp, lv, d) for f in folds for m in models for sp in spaces
                      for lv, d in by_pass}
@@ -124,10 +275,11 @@ def _condition_fits(summary, condition, folds):
             if key not in requested or key in seen or not unavailable_input(key[2], item['reason']):
                 raise ValueError(f'Invalid n47 exclusion {key}')
             requested.remove(key)
-        if requested != seen:
+        if requested != set(seen):
             raise ValueError('Missing n47 scores for a model, input or repetition')
+        _check_combinations(summary, dataset, condition, folds, by_pass, seen)
         return
-    # Older standalone reports collected unavailable spaces across draws.
+    # Older standalone reports collected unavailable spaces across repetitions.
     for fold in folds:
         for model in models:
             prefix = f'f{fold}|{model}'
@@ -136,6 +288,16 @@ def _condition_fits(summary, condition, folds):
                     continue
                 if any((fold, model, space, lv, d) not in seen for lv, d in by_pass):
                     raise ValueError(f'Missing n47 c10 fit for {prefix}|{space}')
+
+
+def check_condition_summary(summary, dataset, condition, folds):
+    """Check the original scores as well as the new fits before replacing a summary."""
+    from experiments.noise.d_vs_dprime import jsonl_records
+    path = summary['rows']['rows_file']
+    fits = (_condition_fits(summary, dataset, condition, folds) if path is None else
+            check_measurement_scores(jsonl_records(path), summary, dataset, condition, folds))
+    for _ in fits:
+        pass
 
 
 def _removal_fits(part, folds):
@@ -257,7 +419,7 @@ def check_measurement_scores(rows, summary, dataset, condition, folds):
         if clean:
             fits = (_removal_fits(summary['n27'], folds), _error_fits(summary['n37'], folds, curves))
         else:
-            fits = (_condition_fits(summary, condition, folds),)
+            fits = (_condition_fits(summary, dataset, condition, folds),)
         for section in fits:
             for key, scores in section:
                 if key in pending:
@@ -282,6 +444,8 @@ def check_measurement_scores(rows, summary, dataset, condition, folds):
                 curves[key[:-1]][1][key[-1]] = measured
             else:
                 _match(measured, expected, 'D')
+                if len(expected) == 3 and expected[2] is not None:
+                    _same_metrics(row['all_D'], expected[2])
             _match(_score(row, 'clean'), reference, 'clean')
             if treated is None:
                 if _number(row['score_Dprime']) is not None or row.get('all_Dprime') is not None:

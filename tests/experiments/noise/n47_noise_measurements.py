@@ -26,9 +26,8 @@ TWO KINDS OF RESULT FILE PER DATASET.
   <dataset>__<condition>.json
       Measurements that read one damage kind. One file per kind, through
       noise_helpers.sweep_conditions.
-        c10  each configuration's held-out score under damaged labels (the
-             score drop), feature stability under the first kind swept, and
-             whether the searched recipe moves under damage.
+        c10  held-out scores for both feature selections and both fitting
+             label sets, feature stability and changes to the blueprint.
         n27  the injected part, under gaussian only: how much of the injected
              label variance reaches the held-out error. Read from the c10 fits
              under gaussian, which are the same fits (same labels, same
@@ -36,12 +35,16 @@ TWO KINDS OF RESULT FILE PER DATASET.
         n16  rank agreement of feature importance against level 0, the two
              level-0 floors, turnover in the top set.
 
-ROWS (handoff section 11). Every part that scores a downstream fit writes
-d_vs_dprime rows through n07.RowSink, so all of ALL_METRICS are saved:
+HELD-OUT SCORES (handoff section 11). The original comparisons use
+d_vs_dprime through n07.RowSink. Each comparison saves all of ALL_METRICS.
   c10_score_drop      D = the damaged training labels, nothing cleaned, so
                       score_Dprime is nan by design. score_D is the fit on
                       the damaged labels, score_clean the fit on the correct
                       labels in the same features.
+  c10.original_selection_fits keeps all metrics of the damaged fit on
+  level-zero features in the condition file and the fit checkpoint. These
+  comparisons have access to the original labels for selection. They stay
+  outside the untreated scores used to rank methods in the fold 0 review.
   n27_removal_cost    D = every training molecule at its correct label; D' =
                       a random share of them. score_D equals score_clean.
   n27_move_toward_oof D' = the correct labels moved toward the out-of-fold
@@ -51,9 +54,8 @@ d_vs_dprime rows through n07.RowSink, so all of ALL_METRICS are saved:
   n37_simex           D = the labels as delivered plus N(0, v) extra noise,
                       nothing cleaned; score_clean is the fit on the labels as
                       delivered.
-The pure measurements (Gamma intercepts, rank agreement, tails)
-go in the result json per unit. One fitted part writes no rows, and why:
-  c10's recipe-movement part runs searches, not fits.
+The pure measurements (Gamma intercepts, rank agreement, tails) and c10's
+comparison of the blueprints go in the result JSON.
 
 THE NOISE AXIS. noise_helpers.decided_conditions, decided_levels,
 inject_condition and draws_for: level 0 first and once, 3 draws per non-zero
@@ -124,7 +126,10 @@ from kirby.noise_spec import GROUPED_STRATEGIES
 from experiments.noise import noise_cache as nc
 from experiments.noise import n07_remediation as n07
 from experiments.noise import noise_timing
-from experiments.noise.measurement_scores import check_inputs
+from experiments.noise.measurement_scores import (
+    check_condition_summary, check_fit, check_inputs, check_original_fit,
+    fit_context, fit_identity, fold_identity, original_context, same_fit,
+)
 from experiments.noise.d_vs_dprime import score_d_dprime, rows_for
 
 # Adelaide kept base_1 on 4 November and both distinct hybrids on 1 December.
@@ -801,6 +806,10 @@ def score_drop_unit(sink, *, dataset_name, condition, level, draw, fold,
     injected_var = float(np.mean((y_D - y_clean) ** 2))
     out = {}
     for space, (X_tr, X_va) in inputs.items():
+        if (np.ndim(X_tr) != 2 or np.shape(X_tr)[0] != len(y_D)
+                or np.shape(X_va) != (len(y_va), np.shape(X_tr)[1])):
+            raise ValueError(f'n47 feature dimensions disagree with the fold for {model} {space}')
+        features_id = nc.array_hash(X_tr, X_va)
         s = score_and_write(
             sink, dataset_name=dataset_name, cleaned=None, X_tr=X_tr, y_D=y_D,
             X_va=X_va, y_va=y_va, y_clean=y_clean, model=model, metric=metric,
@@ -820,13 +829,70 @@ def score_drop_unit(sink, *, dataset_name, condition, level, draw, fold,
             'configuration': names.get(space), 'condition': condition,
             'level': float(level), 'draw': int(draw),
             'n_features': int(np.shape(X_tr)[1]),
+            'features_id': features_id, 'metric': metric_name,
             'n_corrupted_train': int(n_corrupted),
             'train_score': train,
             'heldout_score': s['score_D'],
             'heldout_score_clean_labels_same_features': s['score_clean'],
+            'heldout_mse_clean_labels_same_features': _mse(s.get('all_clean')),
+            'heldout_metrics': s['all_D'],
             'heldout_mse': _mse(s.get('all_D')),
             'injected_variance': injected_var}
     return out
+
+
+def _saved_score_unit(got, sink, context, metric):
+    """A previous c10 fit must still describe these molecules and training labels."""
+    if not isinstance(got, dict) or not sink.unit_saved(got):
+        return False
+    try:
+        records = got['records']
+        built = {r['space'] for r in records}
+        if len(built) != len(records) or (
+                'saved_score_keys' in got and len(got['saved_score_keys']) != len(records)):
+            return False
+        model = context['model']
+        check_inputs({model: dict(n_features=built, configurations_unavailable=got['unavailable'])},
+                     [model], CONFIGURATION_SPACES)
+        for record in records:
+            check_fit(record, dict(context, selection_labels_id=context['fit_labels_id']), metric)
+        return True
+    except (KeyError, AttributeError, ValueError, TypeError, OverflowError):
+        return False
+
+
+def _original_fit(units, dataset_name, context, reference, current, matrices,
+                  y_tr, y_va, metric, task_type):
+    """Fit on this repetition's labels in exactly the space used at level zero."""
+    expected = original_context(context, reference)
+    model, space = expected['model'], expected['space']
+    key = ['original_selection', expected['fold'], model, space, expected['level'], expected['draw']]
+    saved = units.get(key)
+    if saved is not None:
+        try:
+            check_original_fit(saved, context, reference, current, metric[0])
+            return saved
+        except (KeyError, AttributeError, ValueError, TypeError, OverflowError):
+            pass
+    same = same_fit(context, reference, current)
+    if same is not None:
+        score, metrics = same['heldout_score'], same['heldout_metrics']
+    else:
+        X_tr, X_va = matrices(model, space)
+        if nc.array_hash(X_tr, X_va) != reference['features_id']:
+            raise ValueError(f'n47 level-zero features changed for {key}')
+        # The original fit already exists at level zero. Request only the missing fit.
+        result = score_d_dprime(dataset_name, None, X_tr, y_tr, X_va, y_va,
+                                metric=metric, task_type=task_type, models=(model,))[model]
+        score, metrics = result['score_D'], result['all_D']
+    fit = dict(expected, metric=metric[0], heldout_score=score,
+               heldout_score_clean_labels_same_features=reference['heldout_score'],
+               heldout_mse_clean_labels_same_features=reference['heldout_mse'],
+               heldout_mse=_mse(metrics), heldout_metrics=metrics)
+    fit['fit_id'] = fit_identity(fit)
+    check_original_fit(fit, context, reference, current, metric[0])
+    units.put(key, fit)
+    return fit
 
 
 def robustness_summary(records, condition, levels, draws, lower_is_better):
@@ -1370,7 +1436,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
           f"({level_unit(condition)}); {len(cells)} label sets per fold; "
           f"{n_folds} outer folds; models {models}; rows -> {sink.path}")
 
-    records, stab_rows, recipe_rows = [], [], []
+    records, original_fits, stab_rows, recipe_rows = [], [], [], []
     recipe_skipped, fold_records, unavailable, errors = {}, {}, {}, {}
     entries_by_fold = {}
     widths = {k: int(v.shape[1]) for k, v in data['reps'].items()}
@@ -1382,26 +1448,50 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
 
     for fold_i, tr, va, fold_data in noise_views.fitted_folds(data, folds):
         tr, va = np.asarray(tr), np.asarray(va)
+        if np.intersect1d(tr, va).size:
+            raise ValueError(f'n47 training and held-out molecules overlap on fold {fold_i}')
         print(f"\n  fold {fold_i}: {len(tr)} training, {len(va)} held out")
+        y_clean, y_va = labels[tr], labels[va]
+        original_labels = np.asarray(fold_data['labels'])[tr]
+        if not np.array_equal(original_labels, y_clean):
+            raise ValueError(f'n47 original training labels changed on fold {fold_i}')
         try:
-            entries = fold_configurations(fold_data, dataset_name, fold_i=fold_i,
-                                          train_idx=tr, n_folds=n_folds)
+            # The level-zero selection also supplies the reference for blueprint changes.
+            original_entries, original_reps = pass_configurations(
+                fold_data, dataset_name, fold_i, tr, n_folds, original_labels)
         except Exception as exc:
+            if papers:
+                raise
             why = f'per-fold searches failed: {type(exc).__name__}: {exc}'
             fold_records[str(fold_i)] = {'error': why}
             print(f"    {why}")
             continue
-        entries_by_fold[fold_i] = entries
+        entries_by_fold[fold_i] = original_entries
+        original_data = dict(fold_data, reps=original_reps)
         names = noise_views.feature_lists(fold_data['reps'])
         if names:
             names_by_fold[str(fold_i)] = names
-        fold_records[str(fold_i)] = {
+        info = fold_records[str(fold_i)] = {
             **({'training_feature_names': names} if names else {}),
             'n_train': int(len(tr)), 'n_held_out': int(len(va)),
-            'configurations': {m: configuration_record(entries.get(m))
+            'training_samples_id': nc.array_hash(tr), 'heldout_samples_id': nc.array_hash(va),
+            'original_labels_id': nc.array_hash(y_clean), 'heldout_labels_id': nc.array_hash(y_va),
+            'label_sets': [],
+            'configurations': {m: configuration_record(original_entries.get(m))
                                for m in models}}
-        y_clean = labels[tr]
-        y_va = labels[va]
+        info['fold_id'] = fold_identity(dataset_name, int(fold_i), info)
+        originals, original_inputs = {}, {}
+
+        def original_matrices(model, space):
+            # On a partial restart the level-zero scores may already be complete.
+            # Rebuild from the same blueprint only if a missing fit needs the matrices.
+            if model not in original_inputs:
+                original_inputs[model], _, _ = fold_model_inputs(
+                    original_data, dataset_name, model, original_entries[model],
+                    train_idx=tr, val_idx=va, y_train=y_clean, factory=factories[model],
+                    metric=metric, spaces=CONFIGURATION_SPACES)
+            return original_inputs[model][space]
+
         for cond, lv, d in cells:
             try:
                 y_tr, mask, _prov = inject_condition(
@@ -1410,31 +1500,57 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
             except Exception as exc:
                 errors[f'f{fold_i}|inject|{lv:g}|d{d}'] = f'{type(exc).__name__}: {exc}'
                 continue
-            entries, pass_reps = pass_configurations(
-                fold_data, dataset_name, fold_i, tr, n_folds, y_tr)
+            if np.shape(y_tr) != y_clean.shape or (not lv and not np.array_equal(y_tr, y_clean)):
+                raise ValueError(f'n47 wrong training labels on fold {fold_i} at level {lv}')
+            selection_labels = y_tr
             y_tr = np.asarray(y_tr, dtype=float)
+            target = dict(level=float(lv), draw=int(d), labels_id=nc.array_hash(y_tr),
+                          n_corrupted_train=int(np.asarray(mask).sum()),
+                          injected_variance=float(np.mean((y_tr - y_clean) ** 2)))
+            info['label_sets'].append(target)
+            contexts = {m: fit_context(int(fold_i), m, condition, info, target) for m in models}
+            saved = {}
+            for m in models:
+                record = units.get(['score', int(fold_i), m, float(lv), int(d)])
+                if _saved_score_unit(record, sink, contexts[m], metric_name):
+                    saved[m] = record
+            if not lv:
+                pass_data, entries = original_data, original_entries
+            elif stability_here or len(saved) != len(models):
+                entries, pass_reps = pass_configurations(
+                    fold_data, dataset_name, fold_i, tr, n_folds, selection_labels)
+                pass_data = dict(fold_data, reps=pass_reps)
+            else:
+                # Only the level-zero features can be needed for the remaining fits.
+                pass_data, entries = None, {}
             for m in models:
                 key = ['score', int(fold_i), m, float(lv), int(d)]
-                got = units.get(key)
-                if got is None or not sink.unit_saved(got):
+                got, context = saved.get(m), contexts[m]
+                noise_timing.set_context(fold=int(fold_i), level=float(lv), draw=int(d), model=m)
+                if got is None:
                     entry = entries.get(m)
                     if entry is None:
                         unavailable[f'f{fold_i}|{m}'] = 'the per-fold search failed'
                         continue
                     try:
                         ins, unav, names = fold_model_inputs(
-                            dict(fold_data, reps=pass_reps), dataset_name, m, entry, train_idx=tr,
-                            val_idx=va, y_train=y_tr, factory=factories[m],
-                            metric=metric, spaces=CONFIGURATION_SPACES)
-                        noise_timing.set_context(fold=int(fold_i), level=float(lv),
-                                                 draw=int(d), model=m)
+                            pass_data, dataset_name, m, entry, train_idx=tr, val_idx=va,
+                            y_train=y_tr, factory=factories[m], metric=metric,
+                            spaces=CONFIGURATION_SPACES)
+                        if not lv:
+                            original_inputs[m] = ins
                         sink.begin_unit()
                         recs = score_drop_unit(
                             sink, dataset_name=dataset_name, condition=condition,
                             level=lv, draw=d, fold=int(fold_i), model=m,
                             inputs=ins, names=names, y_D=y_tr, y_clean=y_clean,
                             y_va=y_va, metric=metric, task_type=task_type,
-                            n_corrupted=int(np.asarray(mask).sum()))
+                            n_corrupted=target['n_corrupted_train'])
+                        for record in recs.values():
+                            record.update(fold_id=info['fold_id'], selection_labels_id=target['labels_id'],
+                                          fit_labels_id=target['labels_id'])
+                            record['fit_id'] = fit_identity(record)
+                            check_fit(record, context, metric_name)
                     except Exception as exc:
                         errors[f'f{fold_i}|{m}|{lv:g}|d{d}'] = f'{type(exc).__name__}: {exc}'
                         continue
@@ -1446,11 +1562,20 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                     sink.finish_unit(got)
                     units.put(key, got)
                 records.extend(got['records'])
+                current = {r['space']: r for r in got['records']}
+                if not lv:
+                    originals[m] = current
+                else:
+                    if m not in originals:
+                        raise ValueError(f'n47 missing level-zero scores on fold {fold_i} for {m}')
+                    for space, ref in originals[m].items():
+                        original_fits.append(_original_fit(
+                            units, dataset_name, context, ref, current.get(space),
+                            original_matrices, y_tr, y_va, metric, task_type))
                 for sp, why in (got.get('unavailable') or {}).items():
                     unavailable.setdefault(f'f{fold_i}|{m}|{sp}', why)
-                    if papers:
-                        unavailable_by_pass.append(dict(key=[int(fold_i), m, sp, float(lv), int(d)],
-                                                         reason=why))
+                    unavailable_by_pass.append(dict(key=[int(fold_i), m, sp, float(lv), int(d)],
+                                                     reason=why))
 
             # c10 Part 2: selected features of each hybrid slot.
             if not stability_here:
@@ -1482,6 +1607,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
                                       'slot': slot, 'level': float(lv),
                                       'draw': int(d),
                                       'features': sel['features']})
+        original_inputs.clear()
 
     # c10 Part 3: does the recipe move under damage. One search per
     # (non-zero level, draw) and fold (c10.recipe_movement_fold).
@@ -1514,13 +1640,14 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
         'largest_noise_group_share': largest_share,
         'folds': fold_records,
         'c10': {
-            'source': 'c10_noise_robustness; fits written as rows '
-                      '(c10_score_drop, no_treatment)',
-            'design': ('Each model uses the first base representation and both distinct '
-                       'hybrids from the search on the original training labels. '
-                       'Each fit rebuilds the hybrids on the damaged training labels '
-                       'and uses the original held-out labels for scoring.'),
+            'source': 'c10_noise_robustness (c10_score_drop, no_treatment) and '
+                      'original_selection_fits in this summary',
+            'design': ('Select features on original and damaged training labels. '
+                       'Fit each selection on both training label sets and score on '
+                       'the same held-out labels as delivered. Level zero supplies '
+                       'the original selection and original fit.'),
             'records': records,
+            'original_selection_fits': original_fits,
             'robustness': robustness_summary(records, condition, levels, draws,
                                              lower_is_better),
             'feature_stability': (
@@ -1536,7 +1663,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
             'recipe_movement_scoring': c10.RECIPE_SEARCH_SCORING,
             'recipe_movement_fields': list(c10.RECIPE_FIELDS)},
         'unavailable': unavailable,
-        **({'unavailable_by_pass': unavailable_by_pass} if papers else {}),
+        'unavailable_by_pass': unavailable_by_pass,
     }
 
     # n27's injected part, gaussian only (decided 2026-10-06): the same fits
@@ -1574,6 +1701,10 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
             'per_fold': {'reference': ref, 'injected': injected},
             'propagation': (summ or {}).get('propagation', summ)})
 
+    out['rows'] = sink.summary()
+    if papers:
+        check_condition_summary(out, dataset_name, condition, out['folds_run'])
+
     # n16 whole: no fit, no rows; its result goes in this file.
     print("\n  n16: feature importance against level 0")
     try:
@@ -1587,8 +1718,7 @@ def _run_one_condition(data, config, output_dir, dataset_name, **kwargs):
             raise
         out['n16'] = {'error': f'{type(exc).__name__}: {exc}'}
 
-    out.update({'rows': sink.summary(), 'errors': errors,
-                'checkpoint': units.path,
+    out.update({'errors': errors, 'checkpoint': units.path,
                 'seconds': round(time.time() - t_start, 1)})
     print(f"\n  N47 {condition}: {len(records)} configuration fits read, "
           f"{sink.n_written} rows written, {len(errors)} errors, "
