@@ -183,6 +183,8 @@ Check these separately for each group of experiments. Report the entire study as
 
 **24 December, 22:13 UK time.** ARC loaded the separate copy at `f51810ef` on `arc-login02`. No fit started there. Production jobs and settings are unchanged by that command. The next check needs an [interactive ARC CPU](tests/slurm_scripts/runbook/PAPERS.md#first-experiments-on-arc). There is no reason to repeat the original pruned hERG Ki search.
 
+**25 December · Checking the original fold.** Four saved hERG Ki scores could give a pass even if the final comparison with the original search failed. A local example reproduced the error after the original fold changed. The check now records the final comparison only after reading the original search again. The login report verifies the original fold, the four results and the recorded attempts. Three small restart checks passed. The ARC report will name the revision that ran the check. The four fits on ARC still need verification.
+
 **25 December · hERG Ki restart.** The check now reports how many of the four scores it saved and how many corresponding feature checks still match. It reads the exact attempt that ran out of time. It suggests resuming only when it finds the original environment and a record for each started fit. An unfinished fit can still need repeating.
 
 Four small local checks passed. The SVM example reused the score after interruption and rebuilt the missing features. A changed result failed verification even when the command reported success. An active check and an attempt without the required files gave no restart command. The synthetic data produced equal weights in some fits and some selected fewer features than requested. These are diagnostics. The ARC examples are outstanding.

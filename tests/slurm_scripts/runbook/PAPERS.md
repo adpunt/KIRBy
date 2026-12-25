@@ -823,7 +823,7 @@ The report gives alternative totals, each using the same waiting jobs. Read **No
 
 An invalid search preview leaves the independent estimates visible and ends the report with an error. When `--check` points to an incomplete hERG Ki example, the report omits the command to change the search settings. The first experiments can still proceed after their own checks.
 
-The isolated check reports how many of the four scores were saved and how many have a matching record of the rebuilt features. An empty score database contributes zero. An interrupted check with a matching input record can continue on the indicated revision.
+The isolated check reports how many of the four scores were saved and how many have a matching record of the rebuilt features. Look for `Final comparison with the original hERG Ki fold verified` and the revision that ran the check. Four saved scores alone cannot establish that the original search stayed unchanged. An empty score database contributes zero. An interrupted check with a matching input record can continue on the indicated revision.
 
 The preview ID covers the exact settings in the report, including `--fast-uncapped`. If the report shows an earlier fast search has run, preserve the earlier scores and review the separate comparison before making any change.
 

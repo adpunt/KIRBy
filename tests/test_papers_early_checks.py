@@ -116,6 +116,9 @@ def test_only_the_isolated_search_can_be_used_for_augmentation(tmp_path, monkeyp
     current.save()
     before = {p: p.read_bytes() for p in (current.path, root / ledger.SETTINGS_NAME)}
 
+    source = {'fold': 0, 'metric': 'rmse'}
+    monkeypatch.setattr(check.pruned_winners, 'load', lambda *a, **k: source)
+
     def examples(name, seconds, args, log, env):
         assert name == 'check_augmentation' and seconds == 600
         assert env['KIRBY_PAPERS_RUN'] == str(root)
@@ -124,6 +127,7 @@ def test_only_the_isolated_search_can_be_used_for_augmentation(tmp_path, monkeyp
         assert log.parent.parent == root / 'logs'
         log.write_text('completed\n')
         _environment(log.parent)
+        results = []
         for model in ('svm', 'dnn'):
             for method in check.aug.METHODS:
                 folder = log.parent / f'{model}_{method}'
@@ -138,6 +142,13 @@ def test_only_the_isolated_search_can_be_used_for_augmentation(tmp_path, monkeyp
                             metric='rmse', features=10, added=3)
                 data['verified_sha256'] = check._digest([digest, data, hashlib.sha256(db.read_bytes()).hexdigest()])
                 (folder / 'check.json').write_text(json.dumps(data))
+                results.append(data)
+        with pytest.raises(ValueError, match='changed original scores'):
+            check._verify_final(root, log.parent, settings, dict(source, fold=1), results)
+        assert not (log.parent / 'comparison.json').exists()
+        assert not check.progress(root, log.parent)
+        assert 'Missing final comparison' in capsys.readouterr().out
+        check._verify_final(root, log.parent, settings, source, results)
         return 0
 
     def timeout(name, seconds, args, log, env):
@@ -147,6 +158,15 @@ def test_only_the_isolated_search_can_be_used_for_augmentation(tmp_path, monkeyp
     monkeypatch.setattr(early.papers_first_checks, '_run', examples)
     assert early.run_augmentation(root, 600)
     assert '4/4 feature checks' in capsys.readouterr().out
+    finished, = (root / 'logs').glob('check_augmentation_*')
+    source['fold'] = 1
+    assert not check.progress(root, finished)
+    assert 'original search' in capsys.readouterr().out
+    source['fold'] = 0
+    assert check.progress(root, finished)
+    (finished / 'environment_2.json').write_text((finished / 'environment.json').read_text())
+    assert not check.progress(root, finished)
+    assert 'final comparison' in capsys.readouterr().out
     monkeypatch.setattr(early.papers_first_checks, '_run', timeout)
     assert not early.run_augmentation(root, 600)
     message = capsys.readouterr().out

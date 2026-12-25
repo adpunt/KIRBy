@@ -130,6 +130,22 @@ def _finished(output, request, file, model, method, metric, score):
     return dict(result, verified_sha256=recorded)
 
 
+def _comparison(directory, original, results):
+    """Identify the four examples and the original search at the end of this attempt."""
+    scores = {r['model'] + '_' + r['method']: r['verified_sha256'] for r in results}
+    if set(scores) != {f'{model}_{method}' for model in ('dnn', 'svm') for method in aug.METHODS}:
+        raise ValueError('Expected one capped and one uncapped result per model')
+    sessions = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in directory.glob('environment*.json')}
+    return dict(original_sha256=_digest(original), examples=scores, sessions=sessions)
+
+
+def _verify_final(root, directory, settings, original, results):
+    if len(results) != 4 or original != pruned_winners.load(root, settings, TASK, 0, method='none'):
+        raise ValueError('Missing fits or changed original scores')
+    _publish(directory / 'comparison.json', _comparison(directory, original, results))
+
+
 def _read_attempt(root, directory):
     """Read only after the writer releases its lock. Old checks had no lock."""
     lock = directory / '.lock'
@@ -166,7 +182,16 @@ def _read_attempt(root, directory):
                     if score is None or not request.is_file():
                         raise ValueError(f'Missing score or original inputs for {result}')
                     done.append(_finished(result, _digest(inputs), db, model, method, 'rmse', score))
-        return info['revision'] if resumable else None, saved, done
+        # A disconnect or changed winner can stop the check after all four files exist.
+        comparison = directory / 'comparison.json'
+        verified = False
+        if len(done) == 4 and resumable and comparison.is_file():
+            current = pruned_winners.load(root, ledger.read_settings(root), TASK, 0, method='none')
+            if json.loads(comparison.read_text()) != _comparison(directory, current, done):
+                raise ValueError('The final comparison with the original search changed. '
+                                 'Check the hERG Ki fold and the last attempt.')
+            verified = True
+        return info['revision'] if resumable else None, saved, done, verified
 
 
 def progress(root, directory=None, *, interrupted=False):
@@ -181,7 +206,7 @@ def progress(root, directory=None, *, interrupted=False):
                 print('hERG Ki | no isolated augmentation check found')
                 return False
             directory = max(attempts, key=lambda p: p.stat().st_mtime_ns)
-        revision, saved, done = _read_attempt(root, directory)
+        revision, saved, done, verified = _read_attempt(root, directory)
         print(f'hERG Ki | {directory.name} | {saved}/4 scores saved | '
               f'{len(done)}/4 feature checks recorded and unchanged')
         for fit_record in done:
@@ -192,14 +217,17 @@ def progress(root, directory=None, *, interrupted=False):
             print('  This check cannot resume without the original inputs and environment. '
                   'Start a separate check using --only augmentation --use-remaining.')
             return False
-        if interrupted or len(done) < 4:
+        if len(done) == 4 and not verified:
+            print('  Missing final comparison with the original hERG Ki search. Check the last log.')
+        if interrupted or not verified:
             print(f"  If interrupted, use revision {revision[:8]} and "
                   f"add --resume-augmentation {directory.name}")
             return False
+        print(f'  Final comparison with the original hERG Ki fold verified on revision {revision[:8]}.')
         return True
     except BlockingIOError:
         print(f'hERG Ki | {directory.name} is in use. Check its progress after the current fit finishes.')
-    except (OSError, ValueError, TypeError, KeyError, sqlite3.Error) as exc:
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, ImportError, sqlite3.Error) as exc:
         print(f'hERG Ki | could not verify the isolated augmentation check | {exc}')
     return False
 
@@ -387,8 +415,7 @@ def _examples(root, directory, settings):
                   f"{saved_fit['features']} features including {saved_fit['added']} added | "
                   f"inner {saved_fit['metric']} {saved_fit['score']:.6g} | {saved_fit['seconds']} s",
                   flush=True)
-    if len(results) != 4 or original != pruned_winners.load(root, settings, TASK, 0, method='none'):
-        raise ValueError('Missing fits or changed original scores')
+    _verify_final(root, directory, settings, original, results)
     print(f'Checked {len(results)} example fits. The main searches retain every configuration.')
 
 
