@@ -23,6 +23,7 @@ pruning mode, the representations left out), read when the unit starts.
 import argparse
 import json
 import os
+import re
 import socket
 import sys
 import time
@@ -44,6 +45,35 @@ from experiments.papers.ledger import (PapersLedger, resolve_run,   # noqa: E402
                                        experiment_search_hold, independent_of_search, search_cache)
 
 
+def _latest_summary(log, marker):
+    """Look back to the latest attempt, even if a library flushed a large log at exit."""
+    token = marker.encode()
+    # A killed process can leave a partial line immediately before the next
+    # timestamp. The other separator also covers old logs with a plain heading.
+    boundary = re.compile(rb'[\r\n](' + re.escape(token) + rb')|[\r\n]=== |=== \d{4}-\d\d-\d\d ')
+    with Path(log).open('rb') as stream:
+        end = stream.seek(0, 2)
+        overlap = b''
+        while end:
+            start = max(0, end - 65536)
+            stream.seek(start)
+            data = stream.read(end - start) + overlap
+            if not start:
+                data = b'\n' + data
+            last = None
+            for match in boundary.finditer(data):
+                last = match
+            if last is not None:
+                if not last[1]:
+                    return None
+                stream.seek(start + last.start(1) - int(not start))
+                return stream.readline(4096).decode(errors='replace').splitlines()[0]
+            # A marker or attempt header may span two reads.
+            overlap = data[:max(len(token), 16)]
+            end = start
+    return None
+
+
 def verify_search(run_root, name, step, unit, log):
     """Check large outputs before the worker takes the shared ledger lock."""
     if PapersLedger.first_noise(step, unit) or step == P.NOISE_REST_STEP:
@@ -62,28 +92,22 @@ def verify_search(run_root, name, step, unit, log):
     # search_unit.py prints the sorted model names followed by any failures.
     marker = f'{name} fold {int(match[1])}: searches stored in '
     expected = sorted(decided_models(name))
-    with Path(log).open('rb') as stream:
-        stream.seek(max(0, stream.seek(0, 2) - 65536))
-        lines = stream.read().decode(errors='replace').splitlines()
-    for line in reversed(lines):
-        if line.startswith('=== '):
-            break
-        if line.startswith(marker):
-            if not expected or not line.endswith(f'; models {expected}; failed []'):
-                raise ValueError(f'Incomplete search for {expected}. {line}')
-            if step == f'search_{P.REPS_EXCLUDED_SEARCH}':
-                from experiments.papers.pretraining_ready import inspect_fold
-                inspect_fold(read_settings(run_root), name, int(match[1]))
-            elif step == 'search_full':
-                audit.complete_general(read_settings(run_root), name, step, unit)
-            else:
-                audit.verify_search_scores(read_settings(run_root), name, step, unit)
-                if step == 'search_pruned':
-                    from experiments.papers import pruned_winners
-                    pruned_winners.bound_inputs(run_root, read_settings(run_root), name, int(match[1]),
-                                                method=match[2] or 'none')
-            return
-    raise ValueError(f'Missing search summary for {name} {step} {unit} in the latest attempt')
+    line = _latest_summary(log, marker)
+    if line is None:
+        raise ValueError(f'Missing search summary for {name} {step} {unit} in the latest attempt')
+    if not expected or not line.endswith(f'; models {expected}; failed []'):
+        raise ValueError(f'Incomplete search for {expected}. {line}')
+    if step == f'search_{P.REPS_EXCLUDED_SEARCH}':
+        from experiments.papers.pretraining_ready import inspect_fold
+        inspect_fold(read_settings(run_root), name, int(match[1]))
+    elif step == 'search_full':
+        audit.complete_general(read_settings(run_root), name, step, unit)
+    else:
+        audit.verify_search_scores(read_settings(run_root), name, step, unit)
+        if step == 'search_pruned':
+            from experiments.papers import pruned_winners
+            pruned_winners.bound_inputs(run_root, read_settings(run_root), name, int(match[1]),
+                                        method=match[2] or 'none')
 
 
 def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=False):

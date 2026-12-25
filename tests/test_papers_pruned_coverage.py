@@ -21,6 +21,39 @@ def _fold(root, name='logd', **kwargs):
     return path, (settings, name, 'search_pruned', 'search_f0')
 
 
+def test_summary_may_precede_final_output_but_never_the_last_attempt(tmp_path):
+    log = tmp_path / 'log'
+    marker = 'cdr_flexibility_h3 fold 0: searches stored in '
+    line = marker + "12s; models ['lightgbm', 'xgboost']; failed []"
+    header = '=== 2026-12-25 11:22:33 python search_unit.py cdr_flexibility_h3 --fold 0\n'
+    for n in (0, 65536 - len(line) - 1, 65536 - len(line) + 10, 200000):
+        # Exercise the start and middle of a marker at a read boundary.
+        log.write_text(header + line + '\n' + 'x' * n)
+        assert worker._latest_summary(log, marker) == line
+    for separator in (header, '=== next attempt\n', 'unfinished' + header):
+        for n in (1, 65536 - len(header) + 5, 150000):
+            log.write_text(line + '\n' + separator + 'x' * n)
+            assert worker._latest_summary(log, marker) is None
+    log.write_text(line + '\n' + header + line.replace('[]', "['xgboost']") + '\n')
+    assert worker._latest_summary(log, marker).endswith("failed ['xgboost']")
+    log.write_text('no newline' + line + '\n')
+    assert worker._latest_summary(log, marker) is None
+
+
+def test_h3_search_checks_the_scores_after_locating_an_earlier_summary(tmp_path):
+    name = 'cdr_flexibility_h3'
+    db, (_, _, step, key) = _fold(tmp_path, name, winners=True)
+    log = tmp_path / 'search.log'
+    log.write_text(f"{name} fold 0: searches stored in 1s; models ['lightgbm', 'xgboost']; failed []\n"
+                   + "more output\n" * 6000)
+    worker.verify_search(tmp_path, name, step, key, log)
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("UPDATE results SET score_std=1.0 WHERE rowid=(SELECT max(rowid) FROM results)")
+        conn.commit()
+    with pytest.raises(ValueError, match='invalid scores or blueprint'):
+        worker.verify_search(tmp_path, name, step, key, log)
+
+
 @pytest.mark.parametrize('tier', ['general', 'general_distance', 'general__obj-similarity'])
 @pytest.mark.parametrize('field,value,reason', [
     ('blueprint', None, 'invalid scores or blueprint'),
