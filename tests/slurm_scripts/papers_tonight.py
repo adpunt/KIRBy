@@ -361,7 +361,7 @@ def _active_code(root, worker_repo, checked, jobs, *, summary=False):
 
 
 def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=False,
-           track=False, details=False, summary=False):
+           track=False, details=False, summary=False, original_folds=False):
     current = queue.papers_available(root, view_snapshot=True)
     cfg = current.settings()
     jobs = queue.my_jobs(strict=True)
@@ -378,7 +378,13 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=Fa
               'Check the production checkout before adding jobs.')
         prefix = 'Estimate after updating the code | '
     if worker_repo is not None:
-        _active_code(current.root, worker_repo, checked, jobs, summary=summary)
+        _active_code(current.root, worker_repo, checked, jobs, summary=summary or original_folds)
+    if original_folds:
+        from experiments.papers import original_folds as originals
+        invalid = originals.report(live, checked, ready, details=details)
+        _coverage(live, ready, waiting, prefix + 'All currently open work')
+        _finish(current, live, cfg, invalid)
+        return
     print(main_augmentation.progress(live.state, cfg))
     if summary:
         _coverage(live, ready, waiting, prefix + 'Now')
@@ -506,15 +512,20 @@ def main(argv=None):
                       help='save progress under logs/progress and compare with earlier checks')
     args.add_argument('--details', action='store_true',
                       help='show every active calculation and the saved details of earlier attempts')
+    args.add_argument('--original-folds', action='store_true',
+                      help='verify and account for every original pruned fold once, including '
+                           'saved results awaiting correction. Add --details for task and fold names.')
     args.add_argument('--summary', action='store_true',
                       help='current work and job warnings only, without proposed changes. '
                            'With --scores, verify completed searches and show totals and errors.')
     a = args.parse_args(argv)
+    if a.original_folds and (a.track or a.check or a.scores or a.fast_uncapped or a.summary):
+        args.error('Use --original-folds with --run, optional --worker-repo and --details only.')
     if a.summary and (a.details or a.fast_uncapped):
         args.error('Use --summary for current work. Omit it for --details or --fast-uncapped previews.')
     try:
         report(a.run, a.check, a.worker_repo, fast_uncapped=a.fast_uncapped, scores=a.scores,
-               track=a.track, details=a.details, summary=a.summary)
+               track=a.track, details=a.details, summary=a.summary, original_folds=a.original_folds)
     except (ValueError, OSError, TypeError, KeyError, ImportError, AttributeError) as exc:
         args.error(str(exc))
 

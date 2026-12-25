@@ -1141,6 +1141,12 @@ class PapersLedger(L_mod.Ledger):
             except ValueError as exc:
                 return str(exc)
             work = stage['units'][unit_key]
+            if (stage['name'] == 'search_pruned' and method == 'none'
+                    and work['status'] == 'failed' and not self._settings.get('worker_smoke')
+                    and not self._settings.get('paper3_smoke')):
+                from experiments.papers.recover_search_summary import pending
+                if pending(self.root, row['dataset'], fold, work):
+                    return 'Check the saved result with recover_search_summary.py before repeating this fold'
             if 'reviewed_antibody_retry' in work:
                 from experiments.papers.retry_failed_searches import hold
                 return hold(self.root, self._settings, row['dataset'], stage['name'], unit_key, work)

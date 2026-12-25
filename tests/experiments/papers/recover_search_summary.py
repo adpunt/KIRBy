@@ -23,6 +23,15 @@ def _error(task, key):
     return f'ValueError: Missing search summary for {task} {STEP} {key} in the latest attempt'
 
 
+def pending(root, task, fold, work):
+    """Protect a successful process and its saved result while the summary is checked."""
+    key = f'search_f{fold}'
+    return (work.get('status') == 'failed' and work.get('error') == _error(task, key)
+            and type(work.get('rc')) is int and work['rc'] == 0
+            and work.get('log') == str(runner.log_path(root, task, STEP, key))
+            and pruned_winners._file(root, task, fold).is_file())
+
+
 def _private(root, path):
     full_check._plain(root, path)
     if not path.is_file() or path.stat().st_nlink != 1:
