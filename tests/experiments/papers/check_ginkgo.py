@@ -1,4 +1,4 @@
-"""Diagnose the failed Ginkgo AC-SINS pruning fits on ARC without retrying a ledger calculation."""
+"""Check failed antibody fits against saved training data without retrying ledger calculations."""
 import argparse
 import os
 from pathlib import Path
@@ -15,15 +15,34 @@ from experiments.papers import (audit, full_check, ledger, representation_cache,
                                 saved_search, search_inputs, training_views)
 
 TASK = 'ginkgo_acsins'
-FAILED = re.compile(r'fold-0 eval FAILED \[([\w.-]+)/([\w.-]+)/([\w.-]+)/b=(\d+)/ev=([\w.-]+)\]')
+TASKS = {TASK: 'Ginkgo AC-SINS', 'ginkgo_hic': 'Ginkgo HIC', 'abcov_kd': 'AbCoV KD'}
+_CONFIG = r'([\w.-]+)/([\w.-]+)/([\w.-]+)/b=(\d+)/ev=([\w.-]+)'
+FAILED = re.compile(r'fold-0 eval FAILED \[' + _CONFIG + r'\]')
+INCOMPLETE = re.compile(r'Incomplete search at ' + _CONFIG + r':')
+UNDEFINED = re.compile(r'No finite score for ' + _CONFIG)
+
+
+def failure(log):
+    """Only a recorded pruning error restricts the check to the folds used for pruning."""
+    latest = re.split(r'(?m)^=== \d{4}-\d\d-\d\d ', log)[-1]
+    events = [(m.start(), m.groups(), early) for pattern, early in
+              ((FAILED, True), (INCOMPLETE, False)) for m in pattern.finditer(latest)]
+    if events:
+        _, details, pruning = max(events)
+        return details, pruning
+    errors = UNDEFINED.findall(latest)
+    if errors:
+        return errors[-1], False
+    raise ValueError('No recorded configuration for the latest failed search')
 
 
 def failed_settings(log, grid, names):
     """The older log omits representation count. Check every matching count in order."""
-    matches = FAILED.findall(log)
-    if not matches:
-        raise ValueError('No recorded pruning error in the search log')
-    model, allocation, importance, budget, evaluator = matches[-1]
+    return _configuration(failure(log)[0], grid, names)
+
+
+def _configuration(details, grid, names):
+    model, allocation, importance, budget, evaluator = details
     choice = (allocation, int(budget), importance, evaluator)
     if model not in grid['models']:
         raise ValueError(f'Unexpected model {model}')
@@ -66,7 +85,7 @@ def _scores(cache, namespace, reps, y, groups, tr, i, evaluator, importance):
         raise ValueError('Check saved view names and importance scores')
     if any(v is None or not np.isscalar(v) or not isinstance(v, (int, float, np.number))
            for v in scores.values()):
-        raise ValueError('Expected one numeric DNN validation score per view')
+        raise ValueError(f'Expected one numeric {evaluator} validation score per view')
     missing = [k for k, v in scores.items() if not np.isfinite(v)]
     print(f'  {evaluator} | {len(np.unique(y[tr[iv]]))} distinct validation labels | '
           f'{len(missing)} of {len(scores)} views without Spearman'
@@ -74,7 +93,7 @@ def _scores(cache, namespace, reps, y, groups, tr, i, evaluator, importance):
     return imp, scores
 
 
-def replay(cache, namespace, reps, labels, groups, saved, logged):
+def replay(cache, namespace, reps, labels, groups, saved, logged, pruning=True):
     """Only the outer training samples reach the original fit function."""
     from experiments._shared import resolve_pruning_mode
     from kirby import _view_order
@@ -91,7 +110,8 @@ def replay(cache, namespace, reps, labels, groups, saved, logged):
         raise ValueError('Check inner folds and metric')
     metric, lower = BUILTIN_METRICS['spearman']
     previous_failures = current_failures = compared = 0
-    for i, (tr, va) in enumerate(splits[:schedule.get('vote_folds', 1)]):
+    selected = splits[:schedule.get('vote_folds', 1)] if pruning else splits
+    for i, (tr, va) in enumerate(selected):
         print(f'  Inner fold {i} | {len(tr)} training samples | {len(va)} validation samples | '
               f'{np.unique(labels[va]).size} distinct validation labels', flush=True)
         ranks, scores = _scores(cache, namespace, reps, labels, groups, tr, i, ev, imp)
@@ -137,7 +157,7 @@ def replay(cache, namespace, reps, labels, groups, saved, logged):
                 print(f'  Representation count {count} | only the earlier selection failed '
                       f'on inner fold {i}. Check the other folds before retrying.', flush=True)
     if not compared:
-        raise ValueError('No matching Ginkgo fits checked')
+        raise ValueError('No matching antibody fits checked')
     print(f'  Current selection | {compared - current_failures}/{compared} fits with finite Spearman',
           flush=True)
     if not current_failures and not previous_failures:
@@ -145,12 +165,13 @@ def replay(cache, namespace, reps, labels, groups, saved, logged):
     return current_failures
 
 
-def check(root):
+def check(root, task=TASK):
     import requests
     from experiments import _shared
     from experiments.noise.noise_helpers import load_noise_data
     from kirby.find_best_hybrid import nested_cv_outer_folds
 
+    title = TASKS[task]
     current = audit.Snapshot(root)
     current.load()
     settings = current.settings()
@@ -159,10 +180,10 @@ def check(root):
             or Path(settings['cache_dir']) != views or views.is_symlink()
             or settings.get('n_outer_folds') != 5 or settings.get('worker_smoke')):
         raise ValueError('Use the Papers production run with its private cache')
-    units = current.stage_of(current.row(TASK), 'search_pruned')['units']
+    units = current.stage_of(current.row(task), 'search_pruned')['units']
     failed = [f for f in range(5) if units[f'search_f{f}']['status'] == 'failed']
     if not failed:
-        print('No failed original Ginkgo AC-SINS folds to inspect.')
+        print(f'No failed original {title} folds to inspect.')
         return 0
     env = ledger.settings_env(settings, 'pruned')
     env.update(KIRBY_PAPERS_RUN=str(root), KIRBY_STANDARD_PRUNED='1',
@@ -173,52 +194,70 @@ def check(root):
     for key in ('KIRBY_SEARCH_BUDGETS', 'KIRBY_SEARCH_REPS_EXCLUDE', 'KIRBY_REDUCED_SEARCH'):
         os.environ.pop(key, None)
     os.environ.update(env)
-    representation_cache.check_complete(views, TASK, cache)
+    representation_cache.check_complete(views, task, cache)
     with patch.object(requests.Session, 'request', side_effect=ValueError('No downloads')), \
             patch.object(_shared, '_publish_papers_view', side_effect=ValueError('No builds')):
-        data, _ = load_noise_data(TASK)
+        data, _ = load_noise_data(task)
     y, groups = np.asarray(data['labels']), np.asarray(data['groups'])
     splits = nested_cv_outer_folds(data['reps'], y, groups, 5, 42, 'regression')
     unresolved, unreadable = [], []
     for fold in failed:
         try:
-            db, _ = search_inputs._paths(settings, TASK, 'pruned', fold)
-            saved, _ = search_inputs._saved(settings, TASK, 'pruned', fold)
+            db, _ = search_inputs._paths(settings, task, 'pruned', fold)
+            saved, _ = search_inputs._saved(settings, task, 'pruned', fold)
             tr, held = splits[fold]
             sample = dict(data, reps=dict(data['reps']))
-            actual = search_inputs.record(TASK, sample, tr, held, fold=fold, n=5, seed=42, suffix=None)
+            actual = search_inputs.record(task, sample, tr, held, fold=fold, n=5, seed=42, suffix=None)
             if saved != actual or set(groups[tr]) & set(groups[held]):
                 raise ValueError('Check the training samples, groups, labels, views and settings')
-            log = root / 'logs' / f'{TASK}__search_pruned__search_f{fold}.log'
+            log = root / 'logs' / f'{task}__search_pruned__search_f{fold}.log'
             full_check._plain(root, log)
             with log.open('rb') as stream:
                 stream.seek(max(0, log.stat().st_size - 65536))
-                logged = failed_settings(stream.read().decode(errors='replace'),
-                                         saved['general'], saved['view_order'])
+                text = stream.read().decode(errors='replace')
+            details, pruning = failure(text)
+            logged = _configuration(details, saved['general'], saved['view_order'])
+            which = 'pruning folds' if pruning else 'all inner folds'
             print(f'Outer fold {fold} | checked {len(tr)} training samples | '
-                  f'{logged[0]} {logged[1]}', flush=True)
+                  f'{which} | {logged[0]} {logged[1]}', flush=True)
             if replay(cache, db.stem, training_views.training_subset(sample['reps'], tr),
-                      y[tr], groups[tr], saved, logged):
+                      y[tr], groups[tr], saved, logged, pruning):
                 unresolved.append(fold)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             print(f'Cannot check outer fold {fold} | {exc}', flush=True)
             unreadable.append(fold)
-    print(f'Ginkgo AC-SINS | checked {len(failed) - len(unreadable)} of {len(failed)} failed outer folds')
+    print(f'{title} | checked {len(failed) - len(unreadable)} of {len(failed)} failed outer folds')
     if unresolved:
-        print('Ginkgo AC-SINS | current fit still fails on outer folds ' + ', '.join(map(str, unresolved)))
+        print(f'{title} | current fit still fails on outer folds ' + ', '.join(map(str, unresolved)))
     if unreadable:
-        print('Ginkgo AC-SINS | incomplete check on outer folds ' + ', '.join(map(str, unreadable)))
-    print('Diagnostic fits only. No changes to ledger attempts, saved scores or settings.')
+        print(f'{title} | incomplete check on outer folds ' + ', '.join(map(str, unreadable)))
     return int(bool(unresolved or unreadable))
+
+
+def check_tasks(root, tasks):
+    """Keep one unreadable task from hiding the others in the same allocation."""
+    failed = False
+    for task in dict.fromkeys(tasks):
+        title = TASKS[task]
+        print(f'Checking failed searches | {title}', flush=True)
+        try:
+            with patch.dict(os.environ):
+                failed |= bool(check(root, task))
+        except Exception as error:
+            print(f'{title} | incomplete check | {type(error).__name__} | {error}', flush=True)
+            failed = True
+    print('Diagnostic fits only. No changes to ledger attempts, saved scores or settings.', flush=True)
+    return int(failed)
 
 
 if __name__ == '__main__':
     from slurm_scripts.papers_early_checks import session
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run', type=Path, required=True)
+    parser.add_argument('--datasets', nargs='+', choices=tuple(TASKS), default=[TASK])
     args = parser.parse_args()
     try:
         session(args.run)
-        raise SystemExit(check(args.run.resolve()))
+        raise SystemExit(check_tasks(args.run.resolve(), args.datasets))
     except (OSError, ValueError, KeyError) as error:
         parser.error(str(error))

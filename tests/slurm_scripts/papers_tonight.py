@@ -54,6 +54,24 @@ def _name(title, key):
     }.get(title, title)
 
 
+def _failure_message(unit):
+    """Use the failed attempt in the ledger even if a later job has reused its log."""
+    error = unit.get('error')
+    lines = []
+    if isinstance(error, str):
+        for line in error.splitlines():
+            line = ' '.join(''.join(c if c.isprintable() else ' ' for c in line).split())
+            if line and not line.startswith(('Traceback (', 'File "')):
+                lines.append(line)
+    for line in reversed(lines):
+        if 'FAILED [' in line:
+            return line
+    if lines:
+        return lines[-1]
+    rc = unit.get('rc')
+    return f'Exit code {rc}, no error saved' if rc is not None else 'No error saved'
+
+
 def _counts(current, checked, ready):
     progress = {}
     failed = {}
@@ -81,8 +99,10 @@ def _counts(current, checked, ready):
     for (task, step), keys in failed.items():
         units = current.stage_of(current.row(task), step)['units']
         details = []
+        messages = {}
         for key in keys:
             unit = units[key]
+            messages.setdefault(_failure_message(unit), []).append(key)
             attempts = unit.get('attempts')
             if type(attempts) is not int or attempts < 1:
                 details.append(f'{key} (check attempt count)')
@@ -91,6 +111,10 @@ def _counts(current, checked, ready):
                      'eligible for retry' if id(unit) in ready_units else 'retry waiting')
             details.append(f'{key} ({attempts} of {limit} attempts, {state})')
         print(f'Failed | {task} | {step} | {", ".join(details)}')
+        for message, names in messages.items():
+            if len(message) > 240:
+                message = message[:150] + ' ... ' + message[-85:]
+            print(f'  Saved error | {", ".join(names)} | {message}')
 
 
 def _warnings(live, checked, jobs, *, track=False, details=False):

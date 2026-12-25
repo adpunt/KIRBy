@@ -316,6 +316,41 @@ def test_no_donor_chosen_needs_real_validation_scores():
         assert not check.checked_choice(dict(added=0, admission_scores=scores))
 
 
+def test_failed_searches_report_keeps_independent_checks(tmp_path, monkeypatch, capsys):
+    root = tmp_path / 'production'
+    (root / 'logs').mkdir(parents=True)
+    calls = []
+    monkeypatch.setattr(early, 'remaining_wall_s', lambda: 3300)
+    monkeypatch.setattr(early, 'session', lambda source: None)
+    monkeypatch.setattr(early, 'prepare', lambda source: tmp_path)
+    monkeypatch.setattr(early, 'run_one', lambda root, job, t: not calls.append(job[-1]))
+
+    def diagnostic(name, seconds, args, log, env):
+        assert name == 'check_ginkgo'
+        assert args == ['--run', str(root.resolve()), '--datasets',
+                        'ginkgo_acsins', 'ginkgo_hic', 'abcov_kd']
+        log.write_text('Checking failed searches | Ginkgo HIC\n'
+                       'Outer fold 2 | training samples\n  Inner fold 1 | groups\n'
+                       '  Check | same views | No finite score for gp | constant predictions\n'
+                       '  Check | same views | No finite score for gp | constant predictions\n'
+                       'Ginkgo HIC | checked 5 of 5 failed outer folds\n'
+                       'Checking failed searches | AbCoV KD\n'
+                       'Cannot check outer fold 0 | invalid scores\n'
+                       'AbCoV KD | incomplete check on outer folds 0\n'
+                       'Diagnostic fits only. No changes to ledger attempts, saved scores or settings.\n')
+        calls.append(name)
+        return 1
+
+    monkeypatch.setattr(early.papers_first_checks, '_run', diagnostic)
+    assert early.main(['--run', str(root), '--only', 'failed-searches', 's01']) == 1
+    assert calls == ['check_ginkgo', 'reps', 's01']
+    lines = capsys.readouterr().out
+    assert lines.count('constant predictions') == 1
+    assert 'Ginkgo HIC | Outer fold 2 | Inner fold 1' in lines
+    assert 'AbCoV KD | Cannot check outer fold 0 | invalid scores' in lines
+    assert 'AbCoV KD | incomplete check' in lines
+
+
 @pytest.mark.parametrize('exit_code', [0, 1, None])
 def test_augmentation_gets_remaining_time_after_independent_checks(
         tmp_path, monkeypatch, capsys, exit_code):

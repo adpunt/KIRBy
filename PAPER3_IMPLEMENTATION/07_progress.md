@@ -422,6 +422,10 @@ The 49 local checks include the saved similarity inputs and their summary. The A
 
 S02 checks the best single representation against the training scores. S05 checks each comparison against its saved scores. Failed fits keep a fold incomplete. S09 reads S02, S05 and S08 and runs last as requested in E6. Five artificial examples passed in 10.64 seconds. They do not determine which further S05 comparison to use. Checking the saved scores on ARC is still outstanding.
 
+### 25 December 2026 · Failed antibody searches shared by Papers 2 and 3
+
+The [saved errors](../PAPERS_TONIGHT.md#arc-progress) cover the 15 original pruned folds on AC-SINS, Ginkgo HIC and AbCoV KD. All 15 used ten features. Twelve stopped during pruning. The other three AbCoV folds need checks across all inner folds. The training-only check compares the recorded and current selections and counts predictions without replacing an undefined Spearman correlation. The ledger report groups saved errors by fold. All 48 local checks passed in 15.90 seconds on synthetic inputs and saved examples. The ARC diagnostic and a verified search on each task are outstanding.
+
 ### 24 December 2026 · Neighbour distances on binary and count features
 
 S05 uses Tanimoto and Dice on binary inputs and also Soergel on counts. Each training split determines which distances apply before scaling or weighting. The definitions match F18. For counts [2, 0] and [1, 0], the three distances are 1/3, 1/5 and 1/2 respectively. The added distances use the selected features and require no extra searches. S09 reports the observed option counts. Asking for equal numbers of settings when the counts differ gives an explicit reason the comparison is unavailable. Neither this change nor the five local examples selects the further S05 comparison.

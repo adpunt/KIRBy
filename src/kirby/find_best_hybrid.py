@@ -6051,6 +6051,10 @@ def _prediction_failure(model, X, labels, predictions):
                 f'({len(finite)} of {len(values)} finite)')
 
     detail = [counts(labels, 'labels'), counts(predictions, 'predictions')]
+    if type(model).__name__ == 'LGBMRegressor' and hasattr(model, 'booster_'):
+        splits = model.booster_.feature_importance(importance_type='split')
+        detail.append(f'{int(splits.sum())} LightGBM splits using '
+                      f'{np.count_nonzero(splits)} of {len(splits)} features')
     if isinstance(model, _SkGPR) and hasattr(model, 'kernel_'):
         detail.append(f'fitted kernel {model.kernel_}')
         # A very small difference can disappear when adding the training mean.

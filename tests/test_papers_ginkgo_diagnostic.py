@@ -23,7 +23,8 @@ def test_use_logged_error_and_every_possible_representation_count():
         check.failed_settings('only a log line about successful fits', grid, list('abcdef'))
 
 
-def test_only_saved_validation_scores_are_replayed(tmp_path, capsys, monkeypatch):
+@pytest.mark.parametrize('pruning', [True, False])
+def test_only_saved_validation_scores_are_replayed(tmp_path, capsys, monkeypatch, pruning):
     from kirby.hybrid import internal_holdout_split
 
     monkeypatch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
@@ -51,9 +52,10 @@ def test_only_saved_validation_scores_are_replayed(tmp_path, capsys, monkeypatch
     logged = ('gp', ('performance_weighted', 10, 'deeplift', 'dnn'), [None])
     with monkeypatch.context() as patch:
         patch.setattr(engine, '_predict_for_metric', lambda m, x, fn: np.full(len(x), 1.))
-        assert check.replay(tmp_path, namespace, views, labels, groups, request, logged) > 0
+        assert check.replay(tmp_path, namespace, views, labels, groups, request, logged, pruning) > 0
     report = capsys.readouterr().out
     assert 'inner fold 0' in report and '12 distinct finite labels' in report, report
+    assert report.count('  Inner fold ') == (2 if pruning else 4)
     assert 'Current selection | 0/' in report
     assert '1 distinct finite predictions' in report and 'fitted kernel' in report
     assert {p: p.read_bytes() for p in tmp_path.rglob('*') if p.is_file()} == before
@@ -70,7 +72,17 @@ def test_absent_allocation_scores_do_not_blame_groups(monkeypatch):
     assert 'GET BETTER GROUPS' not in str(exc.value)
 
 
-def test_diagnosis_matches_saved_fold_and_leaves_pending_folds_alone(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize('task,error,pruning', [
+    ('ginkgo_acsins', '!! fold-0 eval FAILED [gp/softmax_T1/deeplift/b=10/ev=dnn]: ValueError', True),
+    ('ginkgo_acsins', '!! fold-0 eval FAILED [gp/performance_weighted/deeplift/b=10/ev=gp]: '
+                      'ValueError: All folds failed', True),
+    ('ginkgo_hic', '!! fold-0 eval FAILED [gp/power_2/lightgbm_gain/b=10/ev=dnn]: ValueError', True),
+    ('abcov_kd', 'RuntimeError: Incomplete search at lightgbm/wglobal_power2/deeplift/b=10/ev=rf: '
+                 'No finite score for lightgbm/wglobal_power2/deeplift/b=10/ev=rf', False),
+    ('abcov_kd', 'ValueError: No finite score for lightgbm/wglobal_power2/deeplift/b=10/ev=dnn', False),
+])
+def test_diagnosis_matches_saved_fold_and_leaves_pending_folds_alone(
+        tmp_path, monkeypatch, capsys, task, error, pruning):
     import json
     import os
     from types import SimpleNamespace
@@ -78,7 +90,6 @@ def test_diagnosis_matches_saved_fold_and_leaves_pending_folds_alone(tmp_path, m
     from experiments.noise import noise_helpers
     from experiments.papers import ledger, search_inputs
 
-    task = check.TASK
     root = tmp_path.resolve()
     base = root / 'cache'
     cache = root / 'cache_pruned'
@@ -95,12 +106,17 @@ def test_diagnosis_matches_saved_fold_and_leaves_pending_folds_alone(tmp_path, m
     groups = np.repeat(np.arange(5), 16)
     data = dict(reps={k: labels.reshape(-1, 1) for k in names}, labels=labels,
                 task_type='regression', groups=groups)
+    entropy = 'esm2_entropy_top20'
+    if entropy in names:
+        features = np.arange(80.).reshape(-1, 1)
+        table = SimpleNamespace(view=lambda train: features, vocabulary=lambda train: train.tolist())
+        data['reps'][entropy] = check.training_views.TrainingView(
+            entropy, table, ['synthetic'], features.shape)
     monkeypatch.setattr(noise_helpers, 'load_noise_data', lambda _: (data, names))
     seen = []
     monkeypatch.setattr(check.representation_cache, 'check_complete', lambda *args: seen.append(args))
     (root / 'logs').mkdir()
-    (root / 'logs' / f'{task}__search_pruned__search_f1.log').write_text(
-        '!! fold-0 eval FAILED [gp/softmax_T1/deeplift/b=10/ev=dnn]: ValueError')
+    (root / 'logs' / f'{task}__search_pruned__search_f1.log').write_text(error)
     tr, te = engine.nested_cv_outer_folds(data['reps'], labels, groups, 5, 42, 'regression')[1]
     with patch.dict(os.environ, ledger.settings_env(settings, 'pruned'), KIRBY_PAPERS_RUN=str(root)):
         actual = search_inputs.record(task, data, tr, te, fold=1, n=5, seed=42, suffix=None)
@@ -108,17 +124,61 @@ def test_diagnosis_matches_saved_fold_and_leaves_pending_folds_alone(tmp_path, m
         path.parent.mkdir(parents=True)
         path.write_text(json.dumps(actual))
         monkeypatch.setattr(check, 'replay', lambda *args: seen.append(args))
-        assert check.check(root) == 0
+        assert check.check(root, task) == 0
         assert len(seen) == 2 and seen[0] == (base, task, cache)
-        assert seen[1][:2] == (cache, 'ginkgo_acsins__ocv5f1s42')
+        assert seen[1][:2] == (cache, f'{task}__ocv5f1s42')
+        assert seen[1][-1] is pruning
         np.testing.assert_array_equal(seen[1][3], labels[tr])
+        if entropy in names:
+            np.testing.assert_array_equal(seen[1][2][entropy].outer.train, tr)
         monkeypatch.setattr(check, 'replay', lambda *args: 1)
-        assert check.check(root) == 1
+        assert check.check(root, task) == 1
         assert 'current fit still fails on outer folds 1' in capsys.readouterr().out
         labels[0] += 1
-        assert check.check(root) == 1
+        assert check.check(root, task) == 1
         assert 'incomplete check on outer folds 1' in capsys.readouterr().out
         assert len(seen) == 4
+
+
+def test_only_latest_failed_attempt_is_used():
+    log = ('=== 2026-12-24 23:00:00 first attempt\n'
+           '!! fold-0 eval FAILED [gp/softmax_T1/deeplift/b=10/ev=dnn]: ValueError\n'
+           '=== 2026-12-25 00:30:00 second attempt\n')
+    with pytest.raises(ValueError, match='latest failed search'):
+        check.failure(log + 'ValueError: invalid inputs')
+    detail, pruning = check.failure(log + 'RuntimeError: Incomplete search at '
+                                   'lightgbm/wglobal_power2/deeplift/b=10/ev=rf: no score')
+    assert detail[0] == 'lightgbm' and not pruning
+
+
+def test_lightgbm_constant_fit_reports_splits():
+    pytest.importorskip('lightgbm')
+    model = engine.get_model('lightgbm', 'regression')
+    x = np.arange(24.).reshape(12, 2)
+    y = np.arange(12.)
+    model.fit(x, y)
+    detail = engine._prediction_failure(model, x, y, model.predict(x))
+    assert '1 distinct finite predictions' in detail
+    assert '0 LightGBM splits using 0 of 2 features' in detail
+
+
+def test_input_error_isolated_to_one_task(tmp_path, monkeypatch, capsys):
+    import os
+    seen = []
+
+    def diagnose(root, task):
+        assert root == tmp_path and 'KIRBY_DIAG_EXAMPLE' not in os.environ
+        seen.append(task)
+        os.environ['KIRBY_DIAG_EXAMPLE'] = '1'
+        if task == 'ginkgo_acsins':
+            raise ValueError('no saved settings')
+        return 0
+
+    monkeypatch.setattr(check, 'check', diagnose)
+    assert check.check_tasks(tmp_path, [*check.TASKS, 'abcov_kd']) == 1
+    assert seen == list(check.TASKS)
+    assert 'Ginkgo AC-SINS | incomplete check' in capsys.readouterr().out
+    assert 'KIRBY_DIAG_EXAMPLE' not in os.environ
 
 
 def test_changed_selection_checks_old_failure_and_new_score_with_same_fold(tmp_path, monkeypatch, capsys):

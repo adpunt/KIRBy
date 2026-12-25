@@ -29,7 +29,8 @@ CASES = ((TASK, 'reps', 'reps'), (TASK, 'paper3', 's01'),
 BENCHMARK = (moleculeace_check.NAME, 'paper3', moleculeace_check.UNIT)
 RESERVE = 300
 HERG = tuple(job[2] for job in CASES)
-CHECKS = ('augmentation', 'saved-work', 'ginkgo', *HERG, 'moleculeace')
+CHECKS = ('augmentation', 'saved-work', 'ginkgo', 'failed-searches', *HERG, 'moleculeace')
+ANTIBODY_REPORT = ('Ginkgo AC-SINS |', 'Ginkgo HIC |', 'AbCoV KD |', 'No failed original ')
 DEFAULT_LIMIT = 600
 
 
@@ -176,8 +177,8 @@ def progress(source, settings):
             log = max(files, key=lambda p: p.stat().st_mtime_ns)
             with log.open(errors='replace') as stream:
                 summary = [line.rstrip() for line in stream
-                           if line.startswith(('Ginkgo AC-SINS |', 'No failed original Ginkgo'))]
-            print('\n'.join(summary) or f'Ginkgo AC-SINS | no final diagnostic report yet | {log}')
+                           if line.startswith(ANTIBODY_REPORT)]
+            print('\n'.join(summary) or f'Antibody searches | no final diagnostic report yet | {log}')
 
 
 def run_one(root, job, limit, *, retry=False):
@@ -297,36 +298,81 @@ def timed_out(source, limit):
     return code == 0
 
 
-def ginkgo(source, limit):
+def _failure_summary(stream):
+    """Keep one example of each failure per task. All fits remain in the log."""
+    seen = set()
+    task = outer = inner = ''
+    finished = False
+    for line in stream:
+        line = line.rstrip()
+        if line.startswith('Diagnostic fits only.'):
+            finished = True
+        elif line.startswith('Checking failed searches | '):
+            task = line.split(' | ', 1)[1]
+            outer = inner = ''
+            seen.clear()
+        elif line.startswith('Outer fold '):
+            outer = line.split(' | ', 1)[0]
+            inner = ''
+        elif line.startswith('  Inner fold '):
+            inner = line.strip().split(' | ', 1)[0]
+        elif line.startswith(ANTIBODY_REPORT):
+            print(line, flush=True)
+        elif line.startswith(('  Check |', 'Cannot check ')) or 'only the earlier selection failed' in line:
+            reason = ('input' if line.startswith('Cannot check ') else
+                      'earlier' if 'only the earlier selection failed' in line else
+                      'prediction' if 'No finite score for' in line else 'fit')
+            if reason not in seen:
+                seen.add(reason)
+                parts = [task] if reason == 'input' else [task, outer, inner]
+                print(' | '.join([s for s in parts if s] + [line.strip()]), flush=True)
+    return finished
+
+
+def ginkgo(source, limit, *, all_failed=False):
     """Read only the failed searches and keep the diagnostic fits out of the ledger."""
+    label = 'antibody searches' if all_failed else 'Ginkgo AC-SINS'
     left = remaining_wall_s()
     if left is None or left <= limit + RESERVE:
-        print(f'WAIT | Ginkgo AC-SINS | need more than {limit + RESERVE} seconds on this allocation')
+        print(f'WAIT | {label} | need more than {limit + RESERVE} seconds on this allocation')
         return False
     logs = source / 'logs'
     if logs.is_symlink() or not logs.is_dir():
         raise ValueError('Expected the private Papers log directory')
     folder = Path(tempfile.mkdtemp(prefix='check_ginkgo_', dir=logs))
     log = folder / 'check.log'
-    print(f'Checking failed Ginkgo AC-SINS searches | {log}', flush=True)
+    print(f'Checking failed fits | {label} | {log}', flush=True)
     tests = papers_first_checks.TESTS
     env = dict(os.environ, CUDA_VISIBLE_DEVICES='', KIRBY_PAPERS_GPU='0')
     env['PYTHONPATH'] = os.pathsep.join(filter(None, (str(tests.parent / 'src'), str(tests),
                                                      env.get('PYTHONPATH'))))
-    code = papers_first_checks._run('check_ginkgo', limit, ['--run', str(source)], log, env)
+    args = ['--run', str(source)]
+    if all_failed:
+        from experiments.papers.check_ginkgo import TASKS
+        args += ['--datasets', *TASKS]
+    code = papers_first_checks._run('check_ginkgo', limit, args, log, env)
     with log.open(errors='replace') as stream:
-        for line in stream:
-            if line.startswith(('Outer fold ', 'Cannot check ', 'No failed ', '  Inner fold ',
-                                '  Check |', '  Representation count ', '  The error ',
-                                '  Current selection |', 'Ginkgo AC-SINS |')) or (
-                    'views without Spearman' in line or 'previous selection' in line):
-                print(line.rstrip(), flush=True)
+        if all_failed:
+            finished = _failure_summary(stream)
+        else:
+            _ginkgo_detail(stream)
+            finished = False
     if code != 0:
-        print('TIMEOUT | Ginkgo AC-SINS' if code is None else f'Check Ginkgo AC-SINS | exit {code}')
-        papers_first_checks._summary('check_ginkgo', log, True, crashed=code is not None and code < 0)
+        print(f'TIMEOUT | {label}' if code is None else f'Check {label} | exit {code}')
+        if not finished or code != 1:
+            papers_first_checks._summary('check_ginkgo', log, True, crashed=code is not None and code < 0)
         return False
-    print('Ginkgo AC-SINS report saved. No failed search was retried or marked complete.')
+    print(f'{label} report saved. No failed search was retried or marked complete.')
     return True
+
+
+def _ginkgo_detail(stream):
+    for line in stream:
+        if line.startswith(('Outer fold ', 'Cannot check ', 'No failed ', '  Inner fold ',
+                            '  Check |', '  Representation count ', '  The error ',
+                            '  Current selection |', 'Ginkgo AC-SINS |')) or (
+                'views without Spearman' in line or 'previous selection' in line):
+            print(line.rstrip(), flush=True)
 
 
 def run(source, data, limit, check=None, saved_work=False, only=None, resume=None, retry=False):
@@ -368,11 +414,11 @@ def run(source, data, limit, check=None, saved_work=False, only=None, resume=Non
     augmentation_last = limit is None and 'augmentation' in selected
     if limit is None:
         limit = DEFAULT_LIMIT
-    if 'ginkgo' in selected:
+    if selected.intersection({'ginkgo', 'failed-searches'}):
         try:
-            ok &= ginkgo(source, limit)
+            ok &= ginkgo(source, limit, all_failed='failed-searches' in selected)
         except (OSError, ValueError, KeyError, TypeError) as exc:
-            print(f'Check Ginkgo AC-SINS | {exc}')
+            print(f'Check failed antibody searches | {exc}')
             ok = False
     if 'augmentation' in selected and not augmentation_last:
         ok &= augmentation(limit)

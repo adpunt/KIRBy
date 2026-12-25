@@ -673,21 +673,25 @@ source ./setup.sh &&
 PYTHONPATH="$PWD/src:$PWD/tests" python3 -Bu tests/slurm_scripts/papers_early_checks.py \
   --run "$P/run_2026_12_18_72fe9ec7" --check "$P/check_pruned_herg_ki_14327266" \
   --moleculeace-dir /data/stat-ecr/scat9264/moleculeace_benchmark \
-  --only ginkgo s01 c04 c01 moleculeace augmentation --use-remaining
+  --only failed-searches s01 c04 c01 moleculeace augmentation --use-remaining
 ```
 
-The Ginkgo report compares the earlier choice of views with the highest finite scores. When the choices differ, it tries each on the same training samples and prints the Spearman correlation or the reason the fit failed. If both fail, the change in selection alone cannot explain the error. The report names the outer folds with a failed fit under the current selection and lists incomplete checks separately. Either outcome gives a nonzero exit code. The other independent checks still run. A finite score on these examples does not verify the whole search. The report records the predictions and labels as counts. The diagnostic leaves production unchanged. To stop an automatic retry while checking a failure, [pause the affected task](#pause-searches-for-one-prediction-task).
+Use `--only failed-searches` to check the failed original folds of AC-SINS, Ginkgo HIC and AbCoV KD together. The earlier `--only ginkgo` still checks AC-SINS alone. The command checks the latest attempt against saved training samples and scores. A failure during pruning needs the inner folds used for pruning. A later failure needs all inner folds. The earlier logs omit the representation count, so the check tries every matching count.
 
-The next checks cover distances in each representation, feature importance and distances, the properties of each view, and the independent MoleculeACE comparison. A failure on Ginkgo leaves them free to run. Each check before augmentation has up to 600 seconds. Augmentation uses the remaining time apart from the final five minutes. If time runs out, use only the unfinished checks. Keep the revision and the printed `--resume-augmentation` argument when continuing a compatible check. Use `--use-remaining` when the list includes augmentation or when retrying one timed-out check. All example scores stay out of production.
+The printed summary gives examples. Each fit stays in the printed log directory. The report counts distinct validation labels and predictions. A Gaussian process reports the fitted kernel. LightGBM reports how many times the trees split and how many features the splits used.
+
+The report compares the earlier choice of views with the highest finite scores. When the choices differ, it tries each on the same training samples and prints the Spearman correlation or the reason the fit failed. If both fail, the change in selection alone cannot explain the error. The report names the outer folds with a failed fit under the current selection and lists incomplete checks separately. Either outcome gives a nonzero exit code. The other independent checks still run. A finite score on these examples does not verify the whole search. The report records the predictions and labels as counts. The diagnostic leaves production unchanged. To stop an automatic retry while checking a failure, [pause the affected task](#pause-searches-for-one-prediction-task).
+
+The next checks cover distances in each representation, feature importance and distances, the properties of each view, and the independent MoleculeACE comparison. A failure on any of the three antibody searches leaves the other checks free to run. Each check before augmentation has up to 600 seconds. Augmentation uses the remaining time apart from the final five minutes. If time runs out, use only the unfinished checks. Keep the revision and the printed `--resume-augmentation` argument when continuing a compatible check. Use `--use-remaining` when the list includes augmentation or when retrying one timed-out check. All example scores stay out of production.
 
 ### Continue after an interrupted session
 
-The [login report](#one-report-for-tonight) with `--check` shows the private checks recorded for the current settings and the latest Ginkgo diagnostic. Check any calculation marked running against Slurm. A saved status is historical. The experiment command reads the saved result again before reporting FINISHED.
+The [login report](#one-report-for-tonight) with `--check` shows the private checks recorded for the current settings and the latest antibody checks. Check any calculation marked running against Slurm. A saved status is historical. The experiment command reads the saved result again before reporting FINISHED.
 
 - WAIT means the check did not start. Use `--only` with its name in the next session.
 - For a confirmed TIMEOUT, read the log. Where the report shows an attempt left, repeat the command above in an allocated session with just the indicated last line. For example, replace the entire line beginning with `--only` with `--only c01 --retry-timeout --use-remaining`. This allows one more attempt at C01 using the time left apart from five minutes. Any fit without reusable saved output can run again.
 - A different failure needs investigation. The retry checks the original time limit, log, settings and current inputs before using an attempt. It leaves successful calculations alone. Opening another of the four independent experiments does not start the checks over.
-- Augmentation has its own `--resume-augmentation` option. Ginkgo diagnostics and the saved work report have no ledger attempts.
+- Augmentation has its own `--resume-augmentation` option. Antibody checks and the saved work report have no ledger attempts.
 
 These commands only change the separate checks. Follow [the production instructions](#open-just-the-checked-experiments) for each one that passes.
 
@@ -828,7 +832,7 @@ export REV="$(git rev-parse FETCH_HEAD)" && (
 )
 ```
 
-The `--scores` option verifies the completed pruned searches against the saved inputs, pruning records and score databases. A completed original search can appear while capped and uncapped are pending. An outer fold counts as verified only once the requested methods all pass and use matching samples. Scores are from inner validation. The budgets are requested feature counts. Uncapped hybrids can use more features. Each time covers the recorded attempt across all models, excluding earlier attempts. The report always names the failed calculations.
+The `--scores` option verifies the completed pruned searches against the saved inputs, pruning records and score databases. A completed original search can appear while capped and uncapped are pending. An outer fold counts as verified only once the requested methods all pass and use matching samples. Scores are from inner validation. The budgets are requested feature counts. Uncapped hybrids can use more features. Each time covers the recorded attempt across all models, excluding earlier attempts. The report shows failed calculations and whether any attempts remain. A saved error is printed once for each group of folds with that message on the same task and step. Read the individual log if an error is missing or shortened. A timeout and a failed calculation have separate retry rules.
 
 The report gives alternative totals, each using the same waiting jobs. Read **Now** for the current plan. **First experiments with current searches** estimates coverage after opening C01, C04, S01 and the independent MoleculeACE comparison wherever their inputs are ready. It requires no change to the searches. **With both searches** adds the missing capped and uncapped searches to the current plan. **Including those experiments** shows the two changes together. Never add these totals.
 

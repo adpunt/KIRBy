@@ -56,6 +56,37 @@ def sample(tmp_path, monkeypatch):
     return rows, calls
 
 
+def test_queue_groups_the_saved_errors_without_reading_logs(tmp_path, sample, capsys):
+    from slurm_scripts import papers_tonight
+
+    run = ledger.PapersLedger(tmp_path)
+    run.load()
+    run.settings()
+    step = run.stage_of(run.row('logd'), 'search_pruned')
+    message = '!! fold-0 eval FAILED [gp/power_2/deeplift/b=10/ev=dnn]: ValueError: No finite score'
+    for k in (0, 1):
+        step['units'][f'search_f{k}'] = dict(status='failed', attempts=1, error=(
+            f'Traceback (most recent call last):\nFile "fold{k}.py"\n'
+            f'{message}\nRuntimeError: search aborted'), log='missing.log')
+    step['units']['search_f2']['error'] = 'old error after a successful retry'
+    step['units']['search_f3']['error'] = 'old error on a running attempt'
+    step['units']['search_f1__capped'] = dict(status='failed', attempts=2,
+                                             error='Traceback (most recent call last):\nMemoryError: no memory')
+    step['units']['search_f1__uncapped'] = dict(status='failed', attempts=1, rc=-9)
+    before = json.dumps(run.state)
+    papers_tonight._counts(run, [], [(run.row('logd'), step, 'search_f0')])
+    out = capsys.readouterr().out
+    assert 'Failed | logd | search_pruned' in out
+    assert 'search_f0 (1 of 2 attempts, eligible for retry)' in out
+    assert 'search_f1 (1 of 2 attempts, retry waiting)' in out
+    assert 'search_f1__capped (2 of 2 attempts, no automatic retry)' in out
+    assert 'search_f0, search_f1 | ' + message in out and out.count(message) == 1
+    assert 'search_f1__capped | MemoryError: no memory' in out
+    assert 'search_f1__uncapped | Exit code -9, no error saved' in out
+    assert 'old error' not in out and 'Traceback' not in out
+    assert json.dumps(run.state) == before
+
+
 def test_single_task_reports_exact_ties_scores_times_and_warning(tmp_path, sample, capsys):
     _, calls = sample
     before = {p: p.stat().st_mtime_ns for p in tmp_path.rglob('*')}
