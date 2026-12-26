@@ -2,7 +2,7 @@
 
 **Both papers still have work missing from the live ledger.** At the last ARC reading on 25 December, 43 of 195 original folds had verified search scores. Neither paper had a verified production experiment result. The separate hERG Ki checks passed. ARC still used `b0ea8b23` at 19:13 UK time.
 
-**One action on ARC** · [Run the first installation block](PAPERS_ARC_NEXT.md) for `b1e0d0b2`. If you already tried `b59491df`, check its report first. It checks the saved scores before updating the code. It leaves settings, jobs, results and attempts in place. Read the report before correcting H3 or testing the other [15 antibody failures](PAPERS_LEDGER_REVIEW/antibodies.md).
+**One action on ARC** · [Run the first installation block](PAPERS_ARC_NEXT.md) for `c37b1ad0` on the login node. The previous attempt stopped because of local edits. This version keeps them and checks the saved scores. Confirm `Installed`, the four H3 results and current queue coverage from the report. The [15 antibody failures](PAPERS_LEDGER_REVIEW/antibodies.md) have a separate check in the antibody chat.
 
 **Before starting the final prediction fits** · [Which examples should the neural network use to decide when to stop training?](PAPERS_LEDGER_QUESTIONS.md#which-samples-stop-the-prediction-network-from-training) This affects single views and hybrids in Paper 2 and several comparisons in Paper 3. The current searches can continue. [Compare the five QM9 folds in a browser](PAPERS_LEDGER_REVIEW/qm9_training.html).
 
@@ -307,7 +307,9 @@ These dated reports preserve earlier readings. [Current actions](#where-to-resum
 
 **25 December · Work after the first installation.** The [HER2 checks](PAPERS_LEDGER_REVIEW/paper3.md#her2-by-mutation-count) found that the binary similarity search is excluded under the old grouping rule. All 25 inner validation folds in the local data now contain both classes and at least 399 sequence groups. Check whether the representations give usable scores before revisiting that choice. No search changed.
 
-The current [first ARC installation](PAPERS_ARC_NEXT.md) still targets `b1e0d0b2` to verify the December work. It predates the later changes to [prediction fits](PAPERS_LEDGER_QUESTIONS.md#which-samples-stop-the-prediction-network-from-training) and HER2 results. Before opening C01, C02 or the affected Paper 3 experiments, settle the relevant choices, check the later code together and confirm which revision ARC will use.
+**26 December · Installation stopped on ARC.** Six local pretraining files had edits and 122 tracked Slurm logs had been deleted. None overlaps the change from `b0ea8b23` to [the new installer](PAPERS_ARC_NEXT.md) at `c37b1ad0`. It preserves those edits and checks the original folds before updating the checkout. All 121 local checks passed for installation, H3 recovery, interrupted searches, opening Paper 2 and queue coverage. The installation and the four H3 corrections still need confirmation on ARC.
+
+This revision includes the [prediction fit support](PAPERS_LEDGER_QUESTIONS.md#which-samples-stop-the-prediction-network-from-training) and HER2 changes. It leaves experiment choices unchanged. Before opening C01, C02 or the affected Paper 3 experiments, settle the choices they require and check the installed revision.
 
 **25 December · Installation update.** `b1e0d0b2` fixes how the loader finds the dataset rules. It includes the QM9 split check. The 82 installation and progress checks passed on the reviewed code. The separate group support at `726ac0f0` passed 123 checks and is outside this installation. No experiment changed how it trains.
 

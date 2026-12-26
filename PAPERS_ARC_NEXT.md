@@ -1,10 +1,12 @@
 # Install the ledger corrections on ARC
 
-**Run only this first block on the ARC login node.** If you already tried the earlier installation for `b59491df`, read its `Installed` or `Stopped` report first. The installer checks the saved original folds on a separate copy. If the checks pass, the production checkout moves forward to the reviewed revision. The installer leaves results, settings, attempts and jobs in place. It writes a report under the run’s `logs` directory.
+**Run only this first block on the ARC login node.** The earlier installation stopped because ARC has six edited pretraining files and 122 deleted Slurm logs. Leave those changes in place. The update at `c37b1ad0` does not change any of those files.
+
+The installer saves the edited files under `logs/install_check_…/preserved` in this run. It checks the original folds on a separate copy with your edits included. It stops if a file would be overwritten, another edit arrives during the checks or the report fails. A successful installation keeps all six edits, leaves the logs deleted and records the installed revision in `installed.json`. Results, settings, attempts and jobs stay in place.
 
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy && (
-  V=b1e0d0b2bbef92ee6c54bfdbe1d4980700d66d19
+  V=c37b1ad0ce3c08b3c8cf8593bc8704f58eb6ecb8
   R=/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
   set -o pipefail
   git fetch -q origin similarity-metrics-study &&
@@ -14,7 +16,7 @@ cd /data/stat-ecr/scat9264/KIRBy && (
 
 **Read the last line beginning with `Installed` or `Stopped`.** If installation stopped, keep any local edits and send the message and full report path to the ledger chat. If installation succeeded, confirm the installed revision, the count of verified original folds and the proposed H3 correction. A running worker can still use earlier code. Waiting jobs will read the checkout when they start.
 
-**After installation** · Review the four saved H3 results first. Use the [antibody check](#check-only-the-failed-antibody-fits) inside an allocation. Opening experiments is a [separate action](#open-the-three-checked-experiments). Save the full report and refresh coverage after changes.
+**After installation** · Review the four saved H3 results first. The [antibody chat](codex://threads/01a2aeb4-072b-7a23-9ebd-61a6b1a664a8) is handling the separate [antibody check](#check-only-the-failed-antibody-fits). Check there before repeating it. Opening experiments is a [separate action](#open-the-three-checked-experiments). Save the full report and refresh coverage after changes.
 
 ## Recover the four H3 results
 
@@ -22,9 +24,11 @@ The install report includes a preview when these summary errors are present. Use
 
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy && (
-  V=b1e0d0b2bbef92ee6c54bfdbe1d4980700d66d19
+  V=c37b1ad0ce3c08b3c8cf8593bc8704f58eb6ecb8
   P=/data/stat-ecr/scat9264/papers
-  git diff --quiet "$V" -- . ':(exclude)*.md' || exit 1
+  set -o pipefail
+  git show "$V:tests/slurm_scripts/papers_install.py" |
+    python3 -I -B - --verify "$V" "$P/run_2026_12_18_72fe9ec7" || exit 1
   export KIRBY_SKIP_INSTALLS=1
   source ./setup.sh &&
   PYTHONPATH="$PWD/src:$PWD/tests" python3 -Bu tests/experiments/papers/recover_search_summary.py \
@@ -51,7 +55,7 @@ srun --clusters=arc -p interactive --time=00:59:00 --cpus-per-task=8 --mem=64G -
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy && git fetch origin similarity-metrics-study && (
   P=/data/stat-ecr/scat9264/papers
-  REV=b1e0d0b2bbef92ee6c54bfdbe1d4980700d66d19
+  REV=c37b1ad0ce3c08b3c8cf8593bc8704f58eb6ecb8
   D="$P/preview_$REV"
   if ! test -d "$D"; then git worktree add --detach "$D" "$REV" || exit 1; fi
   cd "$D" && test "$(git rev-parse HEAD)" = "$REV" && git diff --quiet HEAD || exit 1
@@ -80,11 +84,11 @@ The check uses the saved training samples from Ginkgo AC-SINS, Ginkgo HIC and Ab
 
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy && (
-  V=b1e0d0b2bbef92ee6c54bfdbe1d4980700d66d19
+  V=c37b1ad0ce3c08b3c8cf8593bc8704f58eb6ecb8
   P=/data/stat-ecr/scat9264/papers
-  test "$(git branch --show-current)" = similarity-metrics-study &&
-    git diff --quiet HEAD -- && git diff --cached --quiet HEAD -- &&
-    git diff --quiet "$V" -- . ':(exclude)*.md' || exit 1
+  set -o pipefail
+  git show "$V:tests/slurm_scripts/papers_install.py" |
+    python3 -I -B - --verify "$V" "$P/run_2026_12_18_72fe9ec7" || exit 1
   bash tests/slurm_scripts/papers_first_experiments.sh "$P/run_2026_12_18_72fe9ec7" "$P/check_pruned_herg_ki_14327266" --apply
 )
 ```
