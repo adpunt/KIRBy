@@ -105,6 +105,53 @@ def test_paper2_preserves_an_edit_during_preview(december, monkeypatch):
     assert run.settings() == changed
 
 
+def test_c04_alone_preserves_original_and_later_search_choices(december, capsys):
+    from experiments.papers import enable_augmentation, search_start
+
+    run = december
+    path = run.root / ledger.SETTINGS_NAME
+    cfg = run.settings()
+    cfg['open']['search_pruned'] = False
+    path.write_text(json.dumps(cfg))
+    search_start.start(run.root, ['search_pruned'], apply=True)
+    initial = run.settings()
+    assert initial['experiments_search'] == 'pruned'
+    task = 'herg_ki'
+    write_views(initial, task)
+    with run.locked():
+        row = run.row(task)
+        builds = run.stage_of(row, 'reps')
+        builds['units']['reps']['status'] = 'ok'
+        run.close_stage_if_done(task, builds)
+    before = run.path.read_bytes()
+    args = ['--run', str(run.root), 'paper2-start', '--only', 'c04']
+    ledger.main(args)
+    preview = capsys.readouterr().out
+    assert 'only these experiments will be open | c04' in preview
+    counts, = (s.split(' | ') for s in preview.splitlines() if s.startswith('c04 |'))
+    assert counts[-1] == '1'
+    assert run.settings() == initial
+    ledger.main([*args, '--apply'])
+    assert run.settings() == dict(initial, early_experiments={'paper2': ['c04']})
+    assert run.path.read_bytes() == before
+    with run.locked():
+        row = run.row(task)
+        paper = run.stage_of(row, 'paper2')
+        assert run.runnable_units(row, paper) == ['c04']
+        assert not run.runnable_units(row, run.stage_of(row, 'paper3'))
+        worker.prepared_command(task, row, 'paper2', 'c04', run.root)
+        with pytest.raises(ValueError, match='outside'):
+            worker.prepared_command(task, row, 'paper2', 'c01', run.root)
+        paper['units']['c04'].update(status='running', attempts=1)
+    before = run.path.read_bytes()
+    capsys.readouterr()
+    enable_augmentation.change(run.root, ['capped', 'uncapped'])
+    assert 'Additional searches | 310 |' in capsys.readouterr().out
+    search_start.start(run.root, ['full_check'], use_full_winners=True)
+    assert run.path.read_bytes() == before
+    assert run.settings() == dict(initial, early_experiments={'paper2': ['c04']})
+
+
 def test_open_individual_experiments_while_older_jobs_finish(december, capsys):
     from experiments.papers import early_experiments
     from slurm_scripts import queue_ledgers
