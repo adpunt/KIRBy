@@ -67,7 +67,7 @@ The ledger reported 120 pending. Subtracting the 40 waiting for views leaves 80.
 
 **Failures have different retry rules.** Ginkgo AC-SINS, Ginkgo HIC and AbCoV KD have used both attempts on all five folds. Four CDR flexibility H3 folds have used one attempt. A timeout has a separate limit of four attempts.
 
-**All five CDR H3 folds passed on ARC.** The older worker looked only at the final 65,536 bytes. Before each traceback the four missed summaries were 68,585, 72,744, 68,036 and 72,666 bytes from the end. Only fold 2 fitted. [Check and recover the saved folds](PAPERS_ARC_NEXT.md#recover-the-four-h3-results) without repeating 15,027 seconds of work. The local recovery check passed 11 cases, including a copy of those log distances. It kept fold 2 unchanged.
+**All five CDR H3 folds passed on ARC.** The older worker looked only at the final 65,536 bytes. Before each traceback the four missed summaries were 68,585, 72,744, 68,036 and 72,666 bytes from the end. Only the summary for fold 2 appeared in the part of the log the worker read. [Check and recover the saved folds](PAPERS_ARC_NEXT.md#recover-the-four-h3-results) without repeating 15,027 seconds of work. The local recovery check passed 11 cases, including a copy of those log distances. It kept fold 2 unchanged.
 
 **Keep the original searches.** The ledger can add capped and uncapped searches on the same folds. The approved search settings and the production preview must match before applying any change.
 
@@ -76,7 +76,7 @@ The ledger reported 120 pending. Subtracting the 40 waiting for views leaves 80.
 | What happens next | Who can do it | What confirms it worked |
 |---|---|---|
 | [Read the ARC report](tests/slurm_scripts/runbook/PAPERS.md#one-report-for-tonight) on the login node | ARC progress chat with Adelaide | Verified scores, retries, running job versions and how many ready calculations still need jobs |
-| [Check the three other antibody searches](PAPERS_ARC_NEXT.md#check-only-the-failed-antibody-fits) on an allocated CPU | Main ledger chat with Adelaide | The log records the previous and current fit on the same samples when the selected views change. |
+| [Check the 15 antibody failures](PAPERS_ARC_NEXT.md#check-only-the-failed-antibody-fits) on an allocated CPU | [Antibody chat](codex://threads/01a2aeb4-072b-7a23-9ebd-61a6b1a664a8) with Adelaide | The log records the previous and current fit on the same samples when the selected views change. |
 | [Open the checked experiments](tests/slurm_scripts/runbook/PAPERS.md#open-just-the-checked-experiments) independently | Main ledger chat with Adelaide | Confirm the order of work. Check C04 and S01 separately. Settle early stopping before C01. Verify the MoleculeACE result against its 30 source files before releasing that comparison. |
 | [Add capped and uncapped](tests/slurm_scripts/runbook/PAPERS.md#use-the-checked-revision-for-the-waiting-jobs) after the separate search check | Main ledger chat with Adelaide | 505 pruned searches across the same 195 folds, with the 195 originals preserved. Check the first verified winner before opening dependent experiments. |
 | [Count the jobs needed](tests/slurm_scripts/runbook/PAPERS.md#top-up-general-arc-jobs) after each change | ARC progress chat with Adelaide | Every ready calculation has a suitable job or a recorded reason it must wait. |
@@ -306,6 +306,8 @@ These dated reports preserve earlier readings. [Current actions](#where-to-resum
 ### Main ledger
 
 **25 December · Work after the first installation.** The [HER2 checks](PAPERS_LEDGER_REVIEW/paper3.md#her2-by-mutation-count) found that the binary similarity search is excluded under the old grouping rule. All 25 inner validation folds in the local data now contain both classes and at least 399 sequence groups. Check whether the representations give usable scores before revisiting that choice. No search changed.
+
+**26 December · Installation and H3 together.** The local rehearsal used the code at `1e8bd145`, the six edited pretraining files from the Mac, 122 deleted test logs, simulated Slurm responses and artificial H3 scores. The report found five verified folds. The test ledger had recorded only fold 2 as complete. Applying the report’s preview to the test ledger corrected folds 0, 1, 3 and 4. The next report counted all five as complete. The original attempts, times, settings and 25 checked files were unchanged. No fit ran. The ARC result still needs the [installation report](PAPERS_ARC_NEXT.md).
 
 **26 December · Opening C04 independently.** The [check on the December plan](tests/test_papers_paper2_start.py) opened only C04 on artificial inputs. The worker accepted C04 and rejected C01. The full Paper 2 and Paper 3 switches stayed closed. With C04 marked running, both the preview of 310 capped and uncapped searches and the preview of Full still passed. All 45 installation, recovery and experiment checks passed. Three separate checks on the current Mac draft confirmed that the independent experiments can still use their own inputs. The earlier note saying all three have to wait for Full was incorrect. No ARC setting changed.
 
