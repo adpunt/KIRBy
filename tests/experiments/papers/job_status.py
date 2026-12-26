@@ -170,6 +170,17 @@ def retry_history(state, checked, *, details=False):
                         print(f'{prefix} | {attempt_summary(saved)}')
                     if missing:
                         print(f'{prefix} | attempts without details | {missing}')
+                    if (unit['status'] in ('running', 'failed', 'ok') and step['name'] in
+                            ('search_pruned', 'search_fast', 'search_reps_excluded',
+                             'full_check', 'reduced_check', 'pretraining_searches')):
+                        from experiments.papers.progress_log import retry_scores
+                        try:
+                            notes = retry_scores(state.get('root'), task, step['name'], key, unit)
+                        except (OSError, ValueError) as exc:
+                            notes = [f'Check the retry log. {exc}']
+                        if notes:
+                            print(f"Retry | {task} {step['name']} {key} | attempt {unit['attempts']} | "
+                                  + ' | '.join(notes))
     if outcomes:
         print(f"After an earlier attempt | {outcomes['ok']} recorded complete"
               f" | {outcomes['active']} confirmed active | {outcomes['pending']} pending"

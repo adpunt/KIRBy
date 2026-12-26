@@ -15,6 +15,7 @@ from experiments.orchestrate import runner
 # Cap the work per running unit on login and compute nodes.
 TAIL = 65536
 _HEADER = re.compile(r'^=== (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) ')
+_HEADER_LENGTH = len(b'=== YYYY-MM-DD HH:MM:SS ')
 _PASS = re.compile(r'^(?:Models: \[|\[dedup\] |Loading \S+ \()')
 _BASELINE = re.compile(r'^([\w.+-]{1,128}) \(dim=\d+(?:, (?:geometry|fine-tuned))?\): \S')
 _SEARCH_MESSAGES = {
@@ -26,7 +27,11 @@ _SEARCH_MESSAGES = {
 }
 _ACROSS_FOLDS = re.compile(r'^Evaluating \d+ configs \(all ')
 _SCORE = re.compile(r'^\[(\d{1,10})/(\d{1,10})\] ([^\s/]+)/.*?/b=(\d+)/ev=\S+: (score=|FAILED)')
-_PRUNE = re.compile(r'^fold 0: (\d{1,10})/(\d{1,10})\b')
+_PRUNE = re.compile(r'^fold 0: (\d{1,10})/(\d{1,10})$')
+_RESTORED = re.compile(r'^fold 0: RESUMED from checkpoint -- (\d+)/(\d+) already scored\b')
+_SEEDED = re.compile(r'^fold 0: (\d+)/(\d+) read from the result database\b')
+_REPLAYED = re.compile(r'^Pruning restart \| (\d+) scores reused$')
+_REUSED = re.compile(r'^ResultCache: (\d+) stored configs reused; computing only the remainder of (\d+)\b')
 _VIEW = re.compile(r'^(?:([\w.+-]+) )?[Pp]rogress: (\d{1,10})/(\d{1,10})\b')
 _VIEW_START = re.compile(r'^(?:\[dedup\] (?:embed_)?([\w.+-]+):|([\w.+-]+) \| .+\. Rebuilding in |Loading ([\w.+-]+) \()')
 NOISE_RECORDS = 'noise records saved'
@@ -189,6 +194,12 @@ def step_counts(root, state, now):
 
 def _search_part(line):
     """Describe the latest message without treating a printed score as a verified result."""
+    if match := _RESTORED.match(line):
+        return f'{match[1]} pruning scores found in the progress file'
+    if match := _SEEDED.match(line):
+        return f'{match[1]} pruning scores read from the database'
+    if match := _REPLAYED.match(line):
+        return f'{match[1]} pruning scores reused'
     if baseline := _BASELINE.match(line):
         return f'last baseline reported for {baseline[1]}'
     if _ACROSS_FOLDS.match(line):
@@ -197,6 +208,46 @@ def _search_part(line):
         if line.startswith(prefix):
             return description
     return ''
+
+
+def retry_scores(root, name, step, key, work):
+    """Read the latest attempt only. Keep counts from successive searches separate."""
+    started = timestamp(work.get('started'))
+    ended = timestamp(work.get('ended'))
+    if not root or started is None or not work.get('log'):
+        return []
+    path = runner.log_path(root, name, step, key)
+    if (path.parent != _directory(root).parent or str(path) != work['log']
+            or not stat.S_ISREG(path.lstat().st_mode)):
+        raise ValueError('unexpected retry log')
+    notes = []
+    current = False
+    # Reuse is printed near the start, often well outside the last 64 KiB.
+    # Limit each read even when an interrupted process left a very long line.
+    with path.open('rb') as stream:
+        info = os.fstat(stream.fileno())
+        carry = b''
+        while raw := stream.readline(TAIL):
+            raw = carry + raw
+            carry = b'' if raw.endswith(b'\n') else raw[-_HEADER_LENGTH:]
+            if b'=== ' in raw:
+                header = _HEADER.match(raw[raw.rfind(b'=== '):].decode(errors='replace'))
+                if header:
+                    at = timestamp(header[1])
+                    current = at is not None and started <= at and (ended is None or at <= ended)
+                    notes.clear()
+            if (not current or carry or not raw.lstrip().startswith(
+                    (b'fold 0:', b'Pruning restart |', b'ResultCache:'))):
+                continue
+            line = raw.decode(errors='replace').strip()
+            if match := _REUSED.match(line):
+                notes.append(f'{match[1]}/{match[2]} scores reused across all inner folds')
+            elif _RESTORED.match(line) or _SEEDED.match(line) or _REPLAYED.match(line):
+                notes.append(_search_part(line))
+    after = path.lstat()
+    if (info.st_ino, info.st_size, info.st_mtime_ns) != (after.st_ino, after.st_size, after.st_mtime_ns):
+        raise ValueError('retry log changed during this check')
+    return notes
 
 
 def _measure(info, offset, data, started, now, history):
@@ -215,7 +266,8 @@ def _measure(info, offset, data, started, now, history):
     for raw in data.splitlines(keepends=True):
         end = offset + len(raw)
         line = raw.decode(errors='replace').strip()
-        header = _HEADER.match(line)
+        # A killed worker may have left a partial line before the next command.
+        header = _HEADER.match(line[line.rfind('=== '):]) if '=== ' in line else None
         if header:
             # The command is appended to the same log on every retry.
             current = (timestamp(header[1]) or 0) >= started

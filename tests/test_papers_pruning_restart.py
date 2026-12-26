@@ -2,6 +2,7 @@
 from importlib import import_module
 import json
 import pickle
+import re
 from types import SimpleNamespace
 
 import numpy as np
@@ -18,7 +19,7 @@ class InterruptedVote(BaseException):
 
 
 def _vote(tmp_path, monkeypatch, name, *, saved=(), partial=None, lower=True, interrupt=False,
-          seconds_per_fit=0):
+          seconds_per_fit=0, verbose=False):
     checkpoint = tmp_path / (name + '.ckpt.pkl')
     if partial is not None:
         checkpoint.write_bytes(pickle.dumps({'_cache_meta': {}, 'payload': partial}))
@@ -80,7 +81,7 @@ def _vote(tmp_path, monkeypatch, name, *, saved=(), partial=None, lower=True, in
                 base_reps={str(i): np.ones((10, 2)) for i in range(6)},
                 labels=np.arange(10.), groups=None, models={'dnn': object(), 'svm': object()},
                 metric_fn=None, n_folds=5, precomputed_folds=[], require_complete_search=True,
-                lower_is_better=lower, importance_cache_override={'supplied': True}, verbose=False,
+                lower_is_better=lower, importance_cache_override={'supplied': True}, verbose=verbose,
                 adaptive_pruning_schedule=engine.DEFAULT_PRUNING_SCHEDULE,
                 checkpoint_path=checkpoint, result_db_dataset='synthetic', result_db_identity={},
                 result_db_cache_dir=tmp_path,
@@ -198,6 +199,27 @@ def test_second_interruption_keeps_later_scores_and_replays_checkpoint_drops(tmp
     assert kept == survivors
     assert len(repeated) + len(recovered['fold0_results']) == len(calls)
     assert resumed['fold0_results'] == original['fold0_results']
+
+
+def test_pruning_reuse_reports_only_scores_that_enter_the_decision(tmp_path, monkeypatch, capsys):
+    original, _, calls, _ = _vote(tmp_path, monkeypatch, 'original')
+    original['fold0_results'][0][1]['score_mean'] = np.nan
+    original['fold0_results'].append(original['fold0_results'][1])
+    _, _, refitted, _ = _vote(tmp_path, monkeypatch, 'restart', partial=original, verbose=True)
+    assert len(refitted) == 2
+    report = capsys.readouterr().out
+    assert report.count('Pruning restart |') == 1
+    assert f'Pruning restart | {len(calls) - len(refitted)} scores reused' in report
+
+
+def test_pruning_replay_does_not_look_like_new_fits(tmp_path, monkeypatch, capsys):
+    original, _, _, _ = _vote(tmp_path, monkeypatch, 'original', verbose=True)
+    assert 'fold 0: 200/' in capsys.readouterr().out
+    _, _, refitted, _ = _vote(tmp_path, monkeypatch, 'restart', partial=original, verbose=True)
+    assert not refitted
+    report = capsys.readouterr().out
+    assert 'Pruning restart |' in report
+    assert not re.search(r'^\s*fold 0: \d+/\d+$', report, re.MULTILINE)
 
 
 def test_older_completed_vote_is_replayed_once_and_invalid_scores_do_not_vote(tmp_path, monkeypatch):

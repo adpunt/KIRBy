@@ -515,3 +515,73 @@ def test_real_runner_updates_outside_lock_and_keeps_working(live, monkeypatch, b
         saved = json.loads(path.read_text())
         assert saved['size'] == live.log.stat().st_size
         assert saved['pid'] == Child.pid and saved['cpu_ms'] == 1450
+
+
+def test_database_scores_are_not_fresh_pruning_configs(live):
+    live.check(10, '  fold 0: 200/3360\n')
+    result = live.check(700, '  fold 0: 3000/3360 read from the result database instead of re-fitted\n')
+    assert '3000 pruning scores read from the database' in result
+    assert 'pruning configuration 3000' not in result and 's per configuration' not in result
+    result = live.check(730, '    Pruning restart | 2998 scores reused\n')
+    assert '2998 pruning scores reused' in result
+    result = live.check(950, '    fold 0: 3200/3360\n')
+    assert 'pruning configuration 3200/3360' in result and '2998 to 3200' not in result
+
+
+@pytest.mark.parametrize('pad', [0, logs.TAIL - 7])
+def test_detailed_retry_report_reads_only_latest_attempt_and_no_old_counts(live, capsys, pad):
+    from experiments.papers import job_status
+
+    def heading(after):
+        return f'=== {stamp(after).replace("T", " ")} search_unit.py\n'
+
+    live.state.update(root=str(live.root))
+    live.unit.update(status='ok', attempts=2, started=stamp(60), ended=stamp(1200))
+    live.log.write_text(heading(0)
+        + '    Pruning restart | 24 scores reused\n'
+        + '  ResultCache: 32 stored configs reused; computing only the remainder of 180\n'
+        + 'x' * pad + heading(60)
+        + '    fold 0: RESUMED from checkpoint -- 3000/3360 already scored (path)\n'
+        + '    Resuming fold 0: 3000/3360 already done\n'
+        + '    Pruning restart | 2998 scores reused\n'
+        + '  ResultCache: 1700 stored configs reused; computing only the remainder of 3352 (more)\n'
+        + '  ResultCache: 5 stored configs reused; computing only the remainder of 180\n'
+        + 'x' * (2 * logs.TAIL) + '\n')
+    before = deepcopy(live.state), live.log.read_bytes()
+    job_status.retry_history(live.state, [], details=False)
+    assert 'Retry |' not in capsys.readouterr().out
+    job_status.retry_history(live.state, [], details=True)
+    text = capsys.readouterr().out
+    assert 'Retry | herg_ki search_pruned search_f0 | attempt 2' in text
+    assert '3000 pruning scores found' in text and '2998 pruning scores reused' in text
+    assert '1700/3352 scores reused' in text and '5/180 scores reused' in text
+    assert '32/180' not in text and '24 pruning scores' not in text
+    assert (live.state, live.log.read_bytes()) == before
+    live.log.write_text(live.log.read_text() + heading(1250) + '    Pruning restart | 2 scores reused\n')
+    job_status.retry_history(live.state, [], details=True)
+    assert 'Retry |' not in capsys.readouterr().out
+
+
+def test_old_worker_checkpoint_count_is_not_reuse(live):
+    live.check(60, '    fold 0: RESUMED from checkpoint -- 3000/3360 already scored (path)\n')
+    evidence = logs.retry_scores(live.root, 'herg_ki', 'search_pruned', 'search_f0', live.unit)
+    assert evidence == ['3000 pruning scores found in the progress file']
+    live.unit.update(started=stamp(500))
+    assert not logs.retry_scores(live.root, 'herg_ki', 'search_pruned', 'search_f0', live.unit)
+
+
+def test_new_attempt_after_cut_line_does_not_inherit_last_count(live):
+    live.check(10, '    fold 0: 200/3360\npartial message')
+    live.unit.update(started=stamp(300), attempts=2)
+    text = live.check(305, f'=== {stamp(300).replace("T", " ")} search_unit.py\n')
+    assert 'no count' in text and '200/3360' not in text
+
+
+def test_retry_log_must_belong_to_this_attempt_and_task(live):
+    target = live.log.with_suffix('.old')
+    live.log.rename(target)
+    live.log.symlink_to(target)
+    with pytest.raises(ValueError, match='unexpected retry log'):
+        logs.retry_scores(live.root, 'herg_ki', 'search_pruned', 'search_f0', live.unit)
+    with pytest.raises(ValueError, match='unexpected retry log'):
+        logs.retry_scores(live.root, 'herg_ki', 'search_pruned', 'search_f1', live.unit)

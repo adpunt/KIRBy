@@ -892,6 +892,16 @@ Only confirmed active work counts as running. The report checks known time limit
 
 Use `--details` on either report, or `ledger.py --run "$NEW_RUN" show logd --step search_pruned` for one task. The worker saves the previous job number, error and elapsed seconds when a new attempt starts. For timeouts only Slurm can confirm the elapsed seconds, measured from the start of the calculation. A replacement using older code may have kept only the attempt count. Those earlier attempts appear as `without details`. An interrupted job with no confirmed time limit stays separate from a timeout. The job log can contain several attempts.
 
+### Reading a retry
+
+Use `queue_ledgers.py status --run "$NEW_RUN" --track --details` to see which calculations resumed. `Earlier` gives the previous job, time and outcome where available. Read `Retry` for the latest attempt.
+
+- **Found** counts pruning scores in the progress file. **Read** counts scores loaded from the database. The new job still checks which ones can be used.
+- **Pruning scores reused** counts scores actually used while pruning. The job does not count skipped settings or rejected duplicate scores as new fits.
+- **Scores reused across all inner folds** refers to the later evaluation. Keep the counts for separate searches separate. A configuration can contribute to both pruning and evaluation.
+
+An older job can report a saved file without saying how many scores it reused. An absent count means reuse is unknown. Only count a fold as complete after its scores and saved inputs pass verification.
+
 ## Use the checked revision for the waiting jobs
 
 After the [interactive checks](#first-experiments-on-arc), return to the login node. Use the `REV=...` line printed for the checkout that passed. This fast-forwards the production checkout to that revision and previews the two searches again. It leaves the settings and jobs alone. If Git reports local edits or the checkout has advanced, inspect the difference before proceeding.

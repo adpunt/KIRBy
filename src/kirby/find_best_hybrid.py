@@ -9211,6 +9211,10 @@ def _run_search(
             _f0_failures = []
             _timed_votes = bool(checkpoint_path is not None and os.environ.get('KIRBY_PAPERS_RUN'))
             _last_vote_save = time.monotonic() if _timed_votes else None
+            # Only count a saved score when it actually enters this pruning decision.
+            _report_reuse = bool(verbose and _verify_pruning and fold0_done_keys
+                                 and os.environ.get('KIRBY_PAPERS_RUN'))
+            _reused_votes = 0
             for idx, cfg in enumerate(_iter_configs, 1):
                 ck = _cfg_key(cfg)
                 # A config already scored (resume) or already dropped is not
@@ -9225,7 +9229,11 @@ def _run_search(
                     _saved_vote = _votes_to_replay.pop(ck, None)
                     if not _skip and _valid_pruning_score(_saved_vote, len(_vote_fold_idx)):
                         fold0_results.append((ck, _saved_vote))
+                        _reused_votes += 1
                         _skip = True
+                    if _report_reuse and (not _votes_to_replay or idx == n_iter):
+                        print(f"    Pruning restart | {_reused_votes} scores reused")
+                        _report_reuse = False
                 elif ck in fold0_done_keys:
                     _skip = True
                 if not _skip:
@@ -9290,7 +9298,8 @@ def _run_search(
 
                 _vote_due = (_timed_votes and not _skip
                              and time.monotonic() - _last_vote_save >= _PAPERS_SAVE_SECONDS)
-                if verbose and (idx % 200 == 0 or _vote_due):
+                # A retry can traverse thousands of saved scores before the first new fit.
+                if verbose and (_vote_due or (idx % 200 == 0 and not (_verify_pruning and _skip))):
                     print(f"    fold 0: {idx}/{total}")
                 if idx % _CHECKPOINT_INTERVAL == 0 or _vote_due:
                     _save_checkpoint({
