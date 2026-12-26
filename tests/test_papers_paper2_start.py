@@ -255,7 +255,7 @@ def test_tonight_keeps_the_december_run_and_isolated_check_separate(december, mo
     sources = [path, run.path, check.path, check.root / ledger.SETTINGS_NAME]
     before = [p.read_bytes() for p in sources]
     capsys.readouterr()
-    monkeypatch.setattr(tonight, '_worker_code', lambda repo: False)
+    monkeypatch.setattr(tonight, '_worker_code', lambda repo, run: False)
     tonight.report(run.root, check.root, run.root.parent)
     report = capsys.readouterr().out
     assert 'Estimate after updating the code | With both searches' in report
@@ -304,7 +304,7 @@ def test_tonight_keeps_the_december_run_and_isolated_check_separate(december, mo
     fast = enable_augmentation.change(run.root, ['capped', 'uncapped'], fast_uncapped=True)
     assert fast != token
     capsys.readouterr()
-    monkeypatch.setattr(tonight, '_worker_code', lambda folder: True)
+    monkeypatch.setattr(tonight, '_worker_code', lambda folder, run: True)
     tonight.report(run.root, worker_repo=run.root.parent, fast_uncapped=True)
     preview = capsys.readouterr().out
     assert f'--methods capped uncapped --fast-uncapped --apply {fast}' in preview
@@ -334,7 +334,7 @@ def test_first_experiments_remain_visible_when_a_search_preview_fails(december, 
         run.close_stage_if_done('herg_ki', reps)
     before = [p.read_bytes() for p in (run.path, path)]
     monkeypatch.setattr(tonight.queue, 'my_jobs', lambda strict: [])
-    monkeypatch.setattr(tonight, '_worker_code', lambda repo: True)
+    monkeypatch.setattr(tonight, '_worker_code', lambda repo, run: True)
     with pytest.raises(ValueError, match='incomplete previews'):
         tonight.report(run.root, check=run.root, worker_repo=run.root.parent)
     report = capsys.readouterr().out

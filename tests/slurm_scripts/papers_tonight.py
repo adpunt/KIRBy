@@ -278,7 +278,7 @@ def _apply_line(worker_repo, root, settings, token):
 
 def _worker_paths():
     """Include the shared launch scripts, experiment entry points and model code."""
-    return ('setup.sh', 'tests/precompute_reps.py',
+    return ('setup.sh', 'tests/precompute_reps.py', 'scripts/build_pretraining_molecule_list.py',
              'tests/slurm_scripts/papers_worker.sh', 'tests/slurm_scripts/ledgers_worker.sh',
              'tests/slurm_scripts/papers_views.py', 'tests/slurm_scripts/queue_ledgers.py',
              'tests/experiments/decided_grid.json', ':(glob)tests/experiments/*.py',
@@ -295,7 +295,7 @@ def _git(directory, *args):
                           capture_output=True, text=True, timeout=10, check=True).stdout.strip()
 
 
-def _worker_code(worker_repo):
+def _worker_code(worker_repo, run=None):
     """Waiting general jobs read their original checkout only when they start."""
     paths = _worker_paths()
     try:
@@ -309,6 +309,18 @@ def _worker_code(worker_repo):
         print('Check | Could not compare the report with the checkout used by waiting jobs.')
         return False
     different = set(changes.splitlines() + local.splitlines())
+    if (different and run is not None and preview == actual
+            and Path(worker_repo).resolve() == here.resolve()):
+        from slurm_scripts import papers_install
+        if different <= papers_install.PRETRAINING:
+            try:
+                count = papers_install.verify(here.resolve(), Path(run).resolve(), actual)
+            except (ValueError, OSError, subprocess.SubprocessError):
+                pass
+            else:
+                if count == len(different):
+                    print(f'Code matches the installation report with {count} preserved pretraining files.')
+                    return True
     if different:
         print(f'Check | {len(different)} files differ from the reviewed code. '
               f'Check {", ".join(sorted(different)[:3])}.')
@@ -373,7 +385,7 @@ def report(root, check=None, worker_repo=None, *, fast_uncapped=False, scores=Fa
     ready = list(queue.papers_candidates(live, cfg, jobs, build_holds))
     print(f'Papers run {current.root}')
     prefix = ''
-    if worker_repo is not None and not _worker_code(worker_repo):
+    if worker_repo is not None and not _worker_code(worker_repo, current.root):
         print('Queue estimates assume the checked code is installed before waiting jobs start. '
               'Check the production checkout before adding jobs.')
         prefix = 'Estimate after updating the code | '
