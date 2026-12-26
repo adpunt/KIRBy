@@ -800,6 +800,8 @@ The ledger keeps the fold marked failed until a worker takes the reviewed retry.
 
 **For the December run**, the checks on hERG Ki established that the three experiments ran. Before opening C01, settle [which training examples tell the prediction network when to stop](../../../PAPERS_LEDGER_QUESTIONS.md#which-samples-stop-the-prediction-network-from-training) and verify the chosen split. C04 and S01 do not use that network. Confirm the order of work with Adelaide first. [The installation](../../../PAPERS_ARC_NEXT.md) leaves the experiments closed if they were closed before.
 
+For the December run, the [C04 preview](../../../PAPERS_ARC_NEXT.md#preview-c04-alone) checks which tasks can run the distance comparison while C01 and both papers remain closed to other work.
+
 Use these previews in the production checkout after checking the private runs above. Leave off any name that still needs checking. C01 and C04 use the views for a prediction task. S01 uses its representations. MoleculeACE uses separate source files. These experiments do not need a main search.
 
 ```bash
@@ -904,7 +906,9 @@ An older job can report a saved file without saying how many scores it reused. A
 
 ## Use the checked revision for the waiting jobs
 
-After the [interactive checks](#first-experiments-on-arc), return to the login node. Use the `REV=...` line printed for the checkout that passed. This fast-forwards the production checkout to that revision and previews the two searches again. It leaves the settings and jobs alone. If Git reports local edits or the checkout has advanced, inspect the difference before proceeding.
+**December ARC checkout with local edits** · Follow the [installation instructions](../../../PAPERS_ARC_NEXT.md) to preserve and check the six pretraining files. Skip the direct Git merge below. Review the four H3 results before changing experiment settings.
+
+For a clean checkout, after the [interactive checks](#first-experiments-on-arc), return to the login node. Use the `REV=...` line printed for the checkout that passed. This fast-forwards the production checkout to that revision and previews the two searches again. It leaves the settings and jobs alone. If Git reports local edits or the checkout has advanced, inspect the difference before proceeding.
 
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy &&
