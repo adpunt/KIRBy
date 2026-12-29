@@ -46,6 +46,8 @@ def test_portable_reader_works_in_a_separate_directory(tmp_path):
             (['--budget-winners', 'abagym_EGFR'], '0.4442 0.4451 svm 8,000 7,987'),
             (['--intake', 'Crop'], '4,899 validation samples'), (['--intake'], 'LSST held'),
             (['--intake', 'RML22'], '3 diagnostic fits in 26.97 seconds'),
+            (['--intake', 'RML22'], '8bb35dec still needs ARC verification'),
+            (['--intake', 'nucleotide'], '47 test samples sharing bases with training'),
             (['--intake', 'nucleotide'], '2 diagnostic fits in 14.47 seconds'),
             (['--intake', 'DroneRF'], '14 diagnostic fits and 2 saved-result checks'),
             (['--next', 'live'], '--no-sync --max-units 1')]:
@@ -63,6 +65,7 @@ def test_c33_decisions_cover_every_task_once(capsys):
     assert master.main(['--c33']) == 0
     text = capsys.readouterr().out
     assert '54 folds' in text and 'No dataset selected' in text
+    assert 'No C33 search opened on ARC' in text and 'same training fold' in text
     entries = [line.split() for line in text.splitlines() if line.split()[0] in tasks]
     assert [entry[0] for entry in entries] == list(tasks)
     assert ['herg', '0/5', '3/5', '3/5*', '78,262.5', 'yes'] in entries

@@ -48,6 +48,10 @@ Paths in backticks refer to the Mac checkout. Several of these files have yet to
 
 Before selection, check each addition with the matching starting fit and the added view alone. A conversion of another view cannot supply that score. Keep the six existing nucleotide vector tasks unchanged. Ten further nucleotide checks are pending. The [shared record](../PAPER2_DATASETS/interactive.md#rml22-and-tata) lists the revisions, times, memory and evidence directories under `checks.r8jbRuWw`.
 
+The [ARC archive](../PAPER2_DATASETS/interactive.md#shared-dependency-change-on-29-december-at-2052-utc) was `p2cpu.V4KvHhVF`. The five passes cover RML22 `6dc812d5` and nucleotide `97896d2a` only. RML22 `8bb35dec` and the later nucleotide fit keys still need verification on ARC. The change to `nested_cv_evaluate` on the Mac falls outside these five fits.
+
+**Cohn grouping remains open.** [Local checks](../PAPER2_DATASETS/interactive.md#cohn-grouping--29-december-2026) found 54 overlapping pairs across three diagnostic folds, involving 107 of 27,791 samples. In the released split, 47 test samples share bases with training samples. The small diagnostic worker samples do not contain this overlap. The full split still needs a decision.
+
 ### DroneRF on ARC
 
 **29 December 2026 · 20:19 UTC · Step 4 review only.** The [interactive report](../PAPER2_DATASETS/interactive.md#dronerf-arc-completion) records 14 CPU fits and two saved-result checks on ARC job `14433229`. The two commands took 59.21 and 46.54 seconds. The 64 GiB allocation and job identifier matched the worker and saved records. All fits used temporary registration and diagnostic samples.

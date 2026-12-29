@@ -1,6 +1,6 @@
 # Would 5,000 features help?
 
-**29 December · “if those are winning I want the winning combinations used”.** Paper 2’s overfitting experiment (C33) uses its own selection. The usual predictions in Papers 2 and 3 cannot yet read a larger winner from C33. An exact 5,000-feature search has no score or time in the records below.
+**29 December · “if those are winning I want the winning combinations used”.** The proposed worker can use the best eligible hybrid from Pruned or the Paper 2 overfitting experiment (C33). ARC still uses the earlier worker. No dataset has been selected. An exact 5,000-feature search has no score or time in the records below.
 
 ## Which datasets should run C33 upfront?
 
@@ -8,7 +8,9 @@ Adelaide, 29 December, on letting every eligible C33 budget compete · “sure b
 
 For each selected task, schedule C33 with Pruned. The order within a task matters. Pruned supplies the shorter list of settings used in C33. Experiments asking for the best hybrid must wait for the eligible comparisons on the same training fold. Independent experiments can proceed. Keep C33’s existing overfitting comparison and the current Pruned scores. Testing exactly 5,000 is a separate decision.
 
-The [current worker](../tests/experiments/papers/ledger.py#L866) waits for the required Pruned results on all five folds. [Reduced](../tests/experiments/reduction_record.py) currently combines them into one list. A held-out label can influence that list through a different training fold. Resolve [which training samples determine the list](../PAPERS_LEDGER_QUESTIONS.md#reduced--which-training-samples-should-determine-the-shorter-list) before using these results for prediction.
+**Proposed order on each selected task.** The [ledger](../tests/experiments/papers/budget_schedule.py) waits for all five required Pruned folds on that task. C33 can then start while Pruned continues on other datasets. C04 and S01 have separate requirements. Opening C33 alone cannot release either paper.
+
+**Where the settings come from.** [Reduced](../tests/experiments/reduction_record.py) normally combines five folds into one list. A held-out label can influence the list through a different training fold. The [proposal for C33](../tests/experiments/papers/budget_training.py) builds five separate lists. Fold 0 uses only Pruned settings from the training samples of fold 0. The same rule applies to every other fold. [Adelaide’s choice of Reduced settings](../PAPERS_LEDGER_QUESTIONS.md#reduced--which-training-samples-should-determine-the-shorter-list) remains open.
 
 The terminal reader’s `--c33` lists each task with verified original Pruned folds, planned C33 folds, earlier larger wins, whole-attempt seconds and whether donors exist. `--c33 logd` adds the winning combinations. Of the nine tasks with five verified original Pruned folds, seven also have all five C33 folds planned. ADME MDR1 and therapeutic humanness have only three planned. No dataset is selected by this report. [Step 5](../PAPER2_DATASETS/step5.md#should-c33-run-upfront) covers new tasks.
 
@@ -80,7 +82,11 @@ C33 evaluates the original views. It cannot by itself establish which larger cap
 
 Revision `1b96049c` saves the [blueprint and feature checks](../tests/experiments/papers/budget_blueprints.py) for each model’s first hybrid. In the test, two settings tied. The summary gave 25 features. The first hybrid requested 100 and used 14. Choosing 25 from the summary would have identified the wrong request. Rebuilding from the saved blueprint reproduced all 48 individual SVM predictions on three artificial folds, including after a restart. The 30 recorded durations were unchanged. All four comparisons of the earlier and revised outputs agreed. The 138 checks in `winner196a.log` passed. `comparison196a.log` records the separate prediction check.
 
-Ordinary predictions still need a comparison against the best eligible Pruned or Reduced hybrid. An earlier C33 record without the feature checks can describe the result but cannot supply a verified hybrid. A changed training label, split, view or selection also requires a fresh comparison. The Mac checks used artificial data. The effect of 5,000 on real data remains unknown.
+**Five-fold check in two Python processes.** A real SVM on 80 artificial samples used two views and alternating Pruned allocation methods. The first process evaluated 50 configurations. A fresh process evaluated zero and reproduced all 80 predictions and all 50 saved durations. The selected requests were 100, 100, 100, 10 and 10. The [selection tests](../tests/test_papers_budget_prediction.py) separately use an artificial result where 8,000 wins. The tests check both papers, including C02, C03, C08 and C24. The isolated checkout of `e53266e6` passed 387 tests and another 267 checks of existing behaviour. The Mac logs are `fresh228.log`, `clean228.log` and `compat229.log`.
+
+The [reader](../tests/experiments/papers/budget_prediction.py) checks the winning blueprint, the inner scores and the selected features. Earlier C33 results without the feature checks cannot supply a prediction. The two best distinct hybrids per model can enter comparisons asking for two. The eight fixed C02 budgets stay in the original table. When another budget wins, the C02 proposal also measures PCA at the winning budget for the affected model. Held-out scores cannot choose a winner. Changed training labels require a separate search.
+
+The [private preview](../tests/experiments/papers/preview_c33.py) checks a named task against its saved Pruned searches. The preview reports the number of configurations per budget on each planned fold. The preview cannot open work. If C33 covers only folds 0–2, the proposed worker holds predictions until the treatment of folds 3 and 4 is settled. The current ARC worker has no change to its settings or search results.
 
 ## What is available now?
 
@@ -143,7 +149,7 @@ For each task the wins compare 2,000 with all smaller budgets across models. For
 
 C33 deliberately studies overfitting. A feature count above the training sample count belongs in that comparison. Check how training and held-out performance separate, using the same folds and models. Show the features actually used, including when two requests yield the same features. A request the data cannot supply cannot support a claim about performance at exactly 5,000. The comparison includes every task for which the experiment is defined. It does not require a separate 5,000 request.
 
-The [C33 implementation](../tests/experiments/complexity/c33_budget_overfitting.py) runs a separate Reduced search using settings from Pruned. It already requests 4,000 and 8,000 and derives other budgets from the smallest training set. The general Pruned search stops at 2,000. The current prediction code still reads the smaller search. Preserve the eight existing budgets and completed results. Confirm how Reduced settings are chosen for each training fold before interpreting held-out results. A list learned across all five folds can use information from another fold’s held-out samples.
+The [C33 implementation](../tests/experiments/complexity/c33_budget_overfitting.py) runs a separate Reduced search using settings from Pruned. It already requests 4,000 and 8,000 and derives other budgets from the smallest training set. The Pruned search used for prediction on ARC stops at 2,000 requested features. The proposed worker can compare both searches for a selected task. Preserve the eight existing budgets and completed results. Confirm how Reduced settings are chosen for each training fold before interpreting held-out results. A list learned across all five folds can use information from another fold’s held-out samples.
 
 If the existing comparison leaves a gap, discuss a separate 5,000 request on the same training folds, matching the models, inputs and settings. Record elapsed seconds, used features, training and inner validation scores before looking at held-out scores. A task chosen after seeing earlier held-out results is an exploratory comparison. A winner for prediction requires a comparable inner validation score and the full blueprint.
 

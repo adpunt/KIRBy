@@ -451,8 +451,9 @@ def show_c33(tasks, snapshot, earlier, only):
     date, states = snapshot
     folds = read_budget_choices(earlier)
     names = [only] if only != 'all' else list(tasks)
-    print('C33 · decide per dataset before hybrid searches. All eligible budgets can win.')
-    print('Pruned settings → C33 on the same training fold → compare by inner validation → predict.')
+    print('C33 · proposed for selected datasets. No C33 search opened on ARC.')
+    print('After all five Pruned folds on a task, C33 can run while other tasks continue.')
+    print('Compare all eligible budgets by inner validation on the same training fold before prediction.')
     print(f'Original Pruned folds verified on ARC · {date}. C33 folds are planned only.')
     print('October wins above 2,000 compare inner scores. Time covers the whole October attempt.')
     print(f"{'Task':24} {'Pruned':>7} {'C33 plan':>9} {'Oct wins':>9} {'Oct seconds':>12} {'Donors':>7}")
