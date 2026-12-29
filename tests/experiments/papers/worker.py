@@ -417,7 +417,8 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
     raise ValueError(f'no command for step {stage_name!r} yet')
 
 
-def prepared_command(row_name, row, stage_name, unit_key, run_root, *, verify_only=False, n43_checks=None):
+def prepared_command(row_name, row, stage_name, unit_key, run_root, *, verify_only=False,
+                     n43_checks=None, job_end=None):
     """Validate the actual clean scores outside the claim lock, before launch."""
     argv, env, directory = command_for(row_name, row, stage_name, unit_key, run_root,
                                        verify_only=verify_only)
@@ -479,6 +480,8 @@ def prepared_command(row_name, row, stage_name, unit_key, run_root, *, verify_on
                 raise ValueError(why)
             path = P.result_file(run_root, 'paper3', f'cross:{P.METRICS}', P.METRICS)
             ledger.read_result(path, f'cross:{P.METRICS}', 'paper3', P.METRICS)
+    if job_end is not None and not verify_only:
+        env = runner.papers_save_deadline(env, job_end())
     return argv, env, directory
 
 
@@ -627,7 +630,8 @@ def main(argv=None):
 
     from functools import partial
     wa = argparse.Namespace(dataset=a.dataset, stage=a.stage, experiment=a.unit,
-                            command_builder=partial(prepared_command, n43_checks=L.n43_checks),
+                            command_builder=partial(prepared_command, n43_checks=L.n43_checks,
+                                                    job_end=L.job_end_time),
                             result_verifier=verify_search,
                             failed_units=L.worker_failures,
                             max_units=a.max_units, one_stage=False, unit_timeout=a.unit_timeout)

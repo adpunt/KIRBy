@@ -9,6 +9,7 @@ submit_dataset.sh's.
 """
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -127,9 +128,18 @@ def _error_text(result_dir, row, unit_key, started_at, log):
                 return json.dumps(d)[:600]
             except Exception:
                 pass
-    tail = _tail(log, 40)
-    lines = [ln for ln in tail.splitlines() if 'Error' in ln or 'error' in ln or 'Traceback' in ln]
-    return ('\n'.join(lines[-5:]) or tail.splitlines()[-1] if tail else '')[:600]
+    # Long warnings before a traceback used to displace the exception.
+    recent = []
+    for line in _tail(log, 40).splitlines():
+        if re.match(r'^=== \d{4}-\d{2}-\d{2} ', line):
+            recent.clear()
+        elif line.strip():
+            recent.append(line)
+    for line in reversed(recent):
+        if re.match(r'^(?:[\w.]*?(?:Error|Exception)|KeyboardInterrupt|SystemExit):', line):
+            return line[:600]
+    lines = [ln for ln in recent if 'Error' in ln or 'error' in ln or 'Traceback' in ln]
+    return ('\n'.join(lines[-5:]) or (recent[-1] if recent else ''))[-600:]
 
 
 def _stop_child(proc, private_group):
@@ -154,6 +164,16 @@ def _stop_child(proc, private_group):
     proc.wait()
 
 
+def papers_save_deadline(env, end):
+    """Pass the earliest known end to the search without changing its time limit."""
+    if end is None or not env.get('KIRBY_PAPERS_RUN'):
+        return env
+    old = env.get('KIRBY_PAPERS_TIMEOUT_AT', '')
+    if old.isascii() and old.isdigit() and len(old) <= 16 and 0 < int(old) <= end:
+        return env
+    return dict(env, KIRBY_PAPERS_TIMEOUT_AT=str(int(end)))
+
+
 def run_unit(row_name, row, stage_name, unit_key, run_root, heartbeat=None,
              timeout_s=None, command_builder=None):
     """Run the unit; returns dict(rc, status, seconds, error, log).
@@ -176,6 +196,8 @@ def run_unit(row_name, row, stage_name, unit_key, run_root, heartbeat=None,
         fh.flush()
         timed_out = False
         private_group = bool(timeout_s)
+        if timeout_s:
+            env = papers_save_deadline(env, time.time() + timeout_s)
         proc = subprocess.Popen(argv, env=env, stdout=fh, stderr=subprocess.STDOUT,
                                 stdin=subprocess.DEVNULL, cwd=str(plan.REPO),
                                 start_new_session=private_group)

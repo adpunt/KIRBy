@@ -19,7 +19,7 @@ class InterruptedVote(BaseException):
 
 
 def _vote(tmp_path, monkeypatch, name, *, saved=(), partial=None, lower=True, interrupt=False,
-          seconds_per_fit=0, verbose=False):
+          seconds_per_fit=0, verbose=False, clock_start=None):
     checkpoint = tmp_path / (name + '.ckpt.pkl')
     if partial is not None:
         checkpoint.write_bytes(pickle.dumps({'_cache_meta': {}, 'payload': partial}))
@@ -69,8 +69,10 @@ def _vote(tmp_path, monkeypatch, name, *, saved=(), partial=None, lower=True, in
         patch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
         patch.setenv('KIRBY_STANDARD_PRUNED', '1')
         if seconds_per_fit:
-            patch.setattr(engine, 'time', SimpleNamespace(
-                time=engine.time.time, monotonic=lambda: seconds_per_fit * len(visited)))
+            def elapsed():
+                return seconds_per_fit * len(visited)
+            now = engine.time.time if clock_start is None else lambda: clock_start + elapsed()
+            patch.setattr(engine, 'time', SimpleNamespace(time=now, monotonic=elapsed))
         patch.setattr(import_module('kirby.result_cache'), 'ResultCache', Store)
         patch.setattr(engine, '_model_cache_name', lambda name, *args: name)
         patch.setattr(engine, '_evaluate_hybrid_config', evaluate)
@@ -91,6 +93,39 @@ def _vote(tmp_path, monkeypatch, name, *, saved=(), partial=None, lower=True, in
     return pickle.loads(checkpoint.read_bytes())['payload'], survivors, visited, report
 
 
+@pytest.mark.parametrize('deadline', ['SLURM_JOB_END_TIME', 'KIRBY_PAPERS_TIMEOUT_AT'])
+def test_pruning_saves_before_the_allocation_ends(tmp_path, monkeypatch, deadline):
+    # After 100 evaluations the usual next save would fall outside the job.
+    # A later limit from the other clock must not mask the earlier deadline.
+    monkeypatch.delenv('KIRBY_PAPERS_TIMEOUT_AT', raising=False)
+    monkeypatch.delenv('SLURM_JOB_END_TIME', raising=False)
+    original, survivors, calls, _ = _vote(tmp_path, monkeypatch, 'uninterrupted')
+    writes = []
+    replace = engine.os.replace
+
+    def record(path, dest):
+        replace(path, dest)
+        target = tmp_path / 'deadline.ckpt.pkl'
+        if str(dest) == str(target):
+            payload = pickle.loads(target.read_bytes())['payload']
+            writes.append(len(payload['fold0_results']))
+
+    with monkeypatch.context() as patch:
+        patch.setenv('KIRBY_PAPERS_TIMEOUT_AT', '30000')
+        patch.setenv('SLURM_JOB_END_TIME', '30000')
+        patch.setenv(deadline, '14400')
+        patch.setattr(engine.os, 'replace', record)
+        with pytest.raises(InterruptedVote):
+            _vote(tmp_path, patch, 'deadline', interrupt=True,
+                  seconds_per_fit=1, clock_start=14400 - 126)
+    partial = pickle.loads((tmp_path / 'deadline.ckpt.pkl').read_bytes())['payload']
+    assert writes[-1] == len(partial['fold0_results']) == 125
+    assert len(writes) < 10
+    resumed, kept, repeated, _ = _vote(tmp_path, monkeypatch, 'resumed', partial=partial)
+    assert resumed['fold0_results'] == original['fold0_results']
+    assert kept == survivors and len(repeated) == len(calls) - 125
+
+
 def test_slow_pruning_saves_between_normal_checkpoints(tmp_path, monkeypatch):
     with pytest.raises(InterruptedVote):
         _vote(tmp_path, monkeypatch, 'slow', interrupt=True, seconds_per_fit=30)
@@ -106,8 +141,11 @@ def test_slow_pruning_saves_between_normal_checkpoints(tmp_path, monkeypatch):
     assert kept == survivors and resumed['fold0_results'] == original['fold0_results']
 
 
-@pytest.mark.parametrize('papers', [True, False])
-def test_slow_search_saves_before_kill_without_extra_database_scans(tmp_path, monkeypatch, papers):
+@pytest.mark.parametrize('papers,deadline', [
+    (True, None), (False, None), (True, 'SLURM_JOB_END_TIME'),
+    (True, 'KIRBY_PAPERS_TIMEOUT_AT'), (False, 'SLURM_JOB_END_TIME'),
+])
+def test_slow_search_saves_before_kill_without_extra_database_scans(tmp_path, monkeypatch, papers, deadline):
     writes, reads = [], []
     fits = 0
 
@@ -133,8 +171,16 @@ def test_slow_search_saves_before_kill_without_extra_database_scans(tmp_path, mo
         monkeypatch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
     else:
         monkeypatch.delenv('KIRBY_PAPERS_RUN', raising=False)
+    monkeypatch.delenv('KIRBY_PAPERS_TIMEOUT_AT', raising=False)
+    monkeypatch.delenv('SLURM_JOB_END_TIME', raising=False)
+    if deadline:
+        # The next scheduled save falls after the job would end.
+        monkeypatch.setenv(deadline, '500')
+        monkeypatch.setenv('SLURM_JOB_END_TIME' if deadline != 'SLURM_JOB_END_TIME'
+                           else 'KIRBY_PAPERS_TIMEOUT_AT', '5000')
     monkeypatch.setattr(engine, 'time', SimpleNamespace(
-        time=engine.time.time, monotonic=lambda: min(fits, 2) * 165))
+        time=lambda: 100 + min(fits, 2) * 165,
+        monotonic=lambda: min(fits, 2) * 165))
     monkeypatch.setattr(import_module('kirby.result_cache'), 'ResultCache', Store)
     monkeypatch.setattr(engine, '_evaluate_hybrid_config', evaluate)
     monkeypatch.setattr(engine, '_result_to_db_row', lambda identity, r, *a: r['score_mean'])
@@ -149,8 +195,11 @@ def test_slow_search_saves_before_kill_without_extra_database_scans(tmp_path, mo
             **{k: grid[k] for k in ('budgets', 'importance_methods', 'allocation_methods',
                                     'internal_evaluators', 'rep_counts')})
     assert reads == [0, 25]
-    assert [len(batch) for batch in writes] == ([2, 23] if papers else [25])
-    assert [score for batch in writes for score in batch] == list(range(1, 26))
+    if papers and deadline:
+        assert [score for batch in writes for score in batch] == list(range(1, 28))
+    else:
+        assert [len(batch) for batch in writes] == ([2, 23] if papers else [25])
+        assert [score for batch in writes for score in batch] == list(range(1, 26))
 
 
 @pytest.mark.parametrize('lower', [True, False])
@@ -300,3 +349,13 @@ def test_model_settings_match_for_pruning_and_restart(tmp_path, monkeypatch):
     # With the last checkpoint for a different model, recover this model's
     # eliminated configurations from its own saved scores.
     assert search(first) == len(allocations) - len(saved) // 3
+
+
+@pytest.mark.parametrize('value', ['0', '-1', '0.5', 'Unknown', '999999999999999999999999', '400.0'])
+def test_save_window_ignores_unknown_or_invalid_limits(monkeypatch, value):
+    monkeypatch.setattr(engine, 'time', SimpleNamespace(time=lambda: 100))
+    monkeypatch.setenv('KIRBY_PAPERS_TIMEOUT_AT', value)
+    monkeypatch.setenv('SLURM_JOB_END_TIME', '401')
+    assert not engine._papers_final_save_window()
+    monkeypatch.setenv('SLURM_JOB_END_TIME', '400')
+    assert engine._papers_final_save_window()

@@ -7521,6 +7521,18 @@ _DB_FLUSH_INTERVAL = 25
 # progress interval. The next save still waits for the current fit to finish.
 _PAPERS_SAVE_SECONDS = 5 * 60
 
+
+def _papers_final_save_window(*, within_seconds=_PAPERS_SAVE_SECONDS):
+    """Keep finished scores when the next timed write may fall after the job ends."""
+    for key in ('SLURM_JOB_END_TIME', 'KIRBY_PAPERS_TIMEOUT_AT'):
+        value = os.environ.get(key)
+        if value and value.isascii() and value.isdigit() and len(value) <= 16:
+            end = int(value)
+            if 0 < end <= time.time() + within_seconds:
+                return True
+    return False
+
+
 # The step_size the main search loop uses (it does not pass step_size into
 # _evaluate_hybrid_config, so the default applies). MUST match that default;
 # two-phase refinement is the only path that varies step_size per result.
@@ -9296,8 +9308,14 @@ def _run_search(
                                       f"{len(new_drops_total)} (model, eval) groups "
                                       f"[active models: {sorted(active_models)}]")
 
-                _vote_due = (_timed_votes and not _skip
-                             and time.monotonic() - _last_vote_save >= _PAPERS_SAVE_SECONDS)
+                _vote_due = False
+                if _timed_votes and not _skip:
+                    # Each pruning checkpoint rewrites all the scores. As the job
+                    # ends, save when the time left is shorter than the work
+                    # since the last save, without rewriting after every fit.
+                    elapsed = time.monotonic() - _last_vote_save
+                    _vote_due = (elapsed >= _PAPERS_SAVE_SECONDS
+                                 or _papers_final_save_window(within_seconds=elapsed))
                 # A retry can traverse thousands of saved scores before the first new fit.
                 if verbose and (_vote_due or (idx % 200 == 0 and not (_verify_pruning and _skip))):
                     print(f"    fold 0: {idx}/{total}")
@@ -9638,7 +9656,8 @@ def _run_search(
                     result.get('step_size', _DEFAULT_STEP_SIZE), cfg[8])))
                 _since_db_read += 1
                 if (_since_db_read >= _DB_FLUSH_INTERVAL
-                        or (_timed_writes and time.monotonic() - _last_db_write >= _PAPERS_SAVE_SECONDS)):
+                        or (_timed_writes and (time.monotonic() - _last_db_write >= _PAPERS_SAVE_SECONDS
+                                               or _papers_final_save_window()))):
                     _rc.upsert_rows(_rc_new_rows)
                     _rc_new_rows.clear()
                     if _timed_writes:

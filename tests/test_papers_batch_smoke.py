@@ -42,7 +42,11 @@ def root(tmp_path, monkeypatch):
     monkeypatch.delenv('KW_RUNNER_CMD', raising=False)
     monkeypatch.setattr(plan, 'model_hold', lambda ds: None)
     monkeypatch.setattr(plan, '_registered_models', lambda ds: ['dnn'])
-    monkeypatch.setattr(search_inputs, 'resume_hold', lambda *args: None)
+    def resume(settings, task, search, fold, *, method='none'):
+        assert method == 'none'
+        return None
+
+    monkeypatch.setattr(search_inputs, 'resume_hold', resume)
     monkeypatch.setattr(smoke.checks, 'verify_cached', lambda *args: None)
     monkeypatch.setattr(smoke.checks, 'worker_call', lambda *args: pytest.fail('Unexpected worker'))
     settings = ledger.default_settings(path / 'cache', None)
@@ -259,7 +263,11 @@ def test_generic_batch_stops_on_the_first_unknown_job(tmp_path, monkeypatch, cap
 
     attempts = []
     monkeypatch.setattr(queue, 'REPO', tmp_path)
-    monkeypatch.setattr(queue, 'papers_available', lambda path: ([0, 0, 0], 0))
+    def available(path, *, large=False):
+        assert not large and path == tmp_path / 'new'
+        return [0, 0, 0], 0
+
+    monkeypatch.setattr(queue, 'papers_available', available)
     monkeypatch.setattr(queue, 'my_jobs', lambda **kwargs: [])
     (tmp_path / 'new').mkdir()
     monkeypatch.setattr(queue, 'probe', lambda **kwargs: [

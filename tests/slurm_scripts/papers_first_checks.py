@@ -74,6 +74,8 @@ def _commands(root, record, moleculeace):
 
 def _run(name, seconds, args, log, env):
     command = [sys.executable, '-Bu', str(PAPERS / f'{name}.py'), *args]
+    if seconds and env.get('KIRBY_PAPERS_RUN'):
+        env = dict(env, KIRBY_PAPERS_TIMEOUT_AT=str(int(time.time() + seconds)))
     with log.open('xb') as output:
         child = subprocess.Popen(command, cwd=TESTS.parent, env=env, stdin=subprocess.DEVNULL,
                                  stdout=output, stderr=subprocess.STDOUT, start_new_session=True)

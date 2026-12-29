@@ -549,6 +549,13 @@ class PapersLedger(L_mod.Ledger):
         # A missing Slurm reply cannot extend a known deadline.
         if seconds is not None:
             self._wall_end = time.monotonic() + seconds
+        return self._wall_end is not None
+
+    def job_end_time(self):
+        """Unix time for checkpointing, including when only squeue gave the time left."""
+        if self._wall_end is None:
+            return None
+        return time.time() + (self._wall_end - time.monotonic())
 
     def required_wall(self, row, step, unit):
         """Seconds required by the existing worker rule for this task and unit."""

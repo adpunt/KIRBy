@@ -212,6 +212,45 @@ def test_preview_refuses_a_changed_plan(current, monkeypatch):
         preview_c33.preview(current.root, TASK)
 
 
+@pytest.mark.parametrize('hours', [4, 48])
+def test_general_cpu_workers_take_c33_alongside_other_pruned_searches(current, monkeypatch, hours):
+    settings = schedule.proposal(current, choices={TASK: choice(TASK)})
+    install_for_test(current, settings)
+    monkeypatch.setattr(ledger.L_mod, 'job_alive', lambda job, heartbeat=None: True)
+    for fold in range(5):
+        write_scores(current.root, TASK, 'pruned', fold, winners=True)
+    with current.locked():
+        stage = current.stage_of(current.row(TASK), 'search_pruned')
+        for work in stage['units'].values():
+            work.update(status='ok', attempts=1)
+        current.close_stage_if_done(TASK, stage)
+    # With no matching timings a worker still needs the setup allowance.
+    from experiments.papers.worker_queue import SETUP_SECONDS
+
+    ending = ledger.PapersLedger(current.root)
+    ending.worker_device = 'cpu'
+    ending.set_remaining_wall(SETUP_SECONDS - 1)
+    with ending.locked():
+        assert ending.claim('ending', 'local', mem_gb=64) is None
+    claims = {}
+    for job in ('first', 'second', 'third'):
+        run = ledger.PapersLedger(current.root)
+        run.worker_device = 'cpu'
+        run.set_remaining_wall(hours * 3600)
+        with run.locked():
+            # The general queue supplies no name, experiment or specific fold.
+            name = run.claim(job, 'local', mem_gb=64)
+            assert name and name not in claims
+            step, choices = run.work_stage(run.row(name), 64)
+            assert run.start_unit(name, step['name'], choices[0], job, 'local')
+            claims[name] = step['name'], choices[0]
+    assert claims == {TASK: ('paper2', 'c33'), OTHER: ('search_pruned', 'search_f0'),
+                      'logd': ('search_pruned', 'search_f0')}
+    with current.locked():
+        assert current.stage_of(current.row(TASK), 'paper2')['units']['c33']['attempts'] == 1
+        assert current.settings() == settings
+
+
 def test_two_workers_share_the_ledger_but_only_one_can_start_c33(current, monkeypatch):
     # A second worker can inspect the same task between claim() and start_unit().
     # Both must select their work again under the lock.

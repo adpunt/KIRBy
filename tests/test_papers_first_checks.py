@@ -211,3 +211,17 @@ def test_summary_retains_missing_view_counts_and_ignores_progress(tmp_path, caps
     log.write_text('rxnfp: 0% | progress\nRXNFP | 3 control reactions | 256 finite features\n')
     checks._summary('check_reaction', log, False)
     assert capsys.readouterr().out.strip() == 'RXNFP | 3 control reactions | 256 finite features'
+
+
+def test_augmentation_child_gets_a_deadline_without_changing_the_parent(tmp_path, monkeypatch):
+    import time
+
+    monkeypatch.setattr(checks, 'PAPERS', tmp_path)
+    (tmp_path / 'one.py').write_text("import os\nprint(os.environ['KIRBY_PAPERS_TIMEOUT_AT'])\n")
+    log = tmp_path / 'one.log'
+    env = dict(os.environ, KIRBY_PAPERS_RUN=str(tmp_path))
+    env.pop('KIRBY_PAPERS_TIMEOUT_AT', None)
+    start = time.time()
+    assert checks._run('one', 10, [], log, env) == 0
+    assert int(start + 10) <= int(log.read_text()) <= int(time.time() + 10)
+    assert 'KIRBY_PAPERS_TIMEOUT_AT' not in env

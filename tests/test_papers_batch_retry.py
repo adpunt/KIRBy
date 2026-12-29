@@ -221,6 +221,12 @@ def test_only_the_original_failed_attempt_can_start(timed_out, monkeypatch, chan
         checked.append((name, step, key))
         assert (name, step, key) == SEARCH
         assert log_path.read_text().endswith(TIMEOUT + '\n')
+        # The worker got the time left from Slurm, with no end time in the shell.
+        import time
+        before = time.time()
+        _, env, _ = kwargs['command_builder'](name, row, step, key, root)
+        assert int(before) < int(env['KIRBY_PAPERS_TIMEOUT_AT']) <= int(time.time() + 3600)
+        assert 'SLURM_JOB_END_TIME' not in env
         return dict(status='ok', rc=0, error=None, log=str(log_path), seconds=750)
 
     monkeypatch.setattr(worker.runner, 'run_unit', run)
@@ -318,3 +324,74 @@ def test_batch_script_forwards_only_the_requested_check(tmp_path, extra, allowed
         assert received.read_text().splitlines() == ['-u', 'tests/slurm_scripts/papers_smoke.py', *args]
     else:
         assert not received.exists()
+
+
+def test_report_latest_exception_after_long_budget_warning(tmp_path):
+    log = tmp_path / 'fold3.log'
+    message = 'TypeError: pruning_revisions() takes 2 positional arguments but 3 were given'
+    log.write_text('=== 2026-12-26 00:00:00 earlier\nValueError: old failure\n'
+                   '=== 2026-12-26 01:00:00 current\n'
+                   'warning: error in fit ' + 'x' * 900 + '\n'
+                   'Traceback (most recent call last):\n  report()\n' + message + '\n')
+    assert smoke.runner._error_text(None, {}, 'search_f3', 0, log) == message
+    with log.open('a') as stream:
+        stream.write('=== 2026-12-26 02:00:00 retry\njob ended\n')
+    assert smoke.runner._error_text(None, {}, 'search_f3', 0, log) == 'job ended'
+
+
+@pytest.mark.parametrize('papers', [True, False])
+def test_timed_worker_child_knows_its_own_deadline_only_for_papers(tmp_path, monkeypatch, papers):
+    import os
+    import time
+    from experiments import _checkpoint
+
+    monkeypatch.delenv('KW_RUNNER_CMD', raising=False)
+    env = dict(os.environ)
+    env.pop('KIRBY_PAPERS_TIMEOUT_AT', None)
+    env.pop('KIRBY_PAPERS_RUN', None)
+    if papers:
+        env['KIRBY_PAPERS_RUN'] = str(tmp_path)
+    command = [sys.executable, '-B', '-c',
+               "import os; print(os.environ.get('KIRBY_PAPERS_TIMEOUT_AT', 'absent'))"]
+    start = time.time()
+    report = smoke.runner.run_unit('herg_ki', {}, 'search_pruned', 'search_f3', tmp_path, timeout_s=10,
+                                   command_builder=lambda *_: (command, env, None))
+    assert report['rc'] == 0 and 'KIRBY_PAPERS_TIMEOUT_AT' not in env
+    value = Path(report['log']).read_text().splitlines()[-1]
+    if papers:
+        assert int(start + 10) <= int(value) <= int(time.time() + 10)
+        monkeypatch.setenv('KIRBY_PAPERS_TIMEOUT_AT', value)
+        assert 'KIRBY_PAPERS_TIMEOUT_AT' not in _checkpoint.env_identity()
+    else:
+        assert value == 'absent'
+
+
+@pytest.mark.parametrize('timeout', [None, 20, 120])
+def test_worker_keeps_the_earliest_end_time_for_saving(tmp_path, monkeypatch, timeout):
+    import os
+    import time
+    from experiments.papers import worker
+
+    monkeypatch.delenv('KW_RUNNER_CMD', raising=False)
+    monkeypatch.delenv('SLURM_JOB_END_TIME', raising=False)
+    monkeypatch.delenv('KIRBY_PAPERS_TIMEOUT_AT', raising=False)
+    current = ledger.PapersLedger(tmp_path)
+    assert current.job_end_time() is None
+    start = time.time()
+    current.set_remaining_wall(60)
+    assert current.set_remaining_wall(None)  # a later time check failed
+    env = dict(os.environ, KIRBY_PAPERS_RUN=str(tmp_path))
+    command = [sys.executable, '-B', '-c',
+               "import os; print(os.environ['KIRBY_PAPERS_TIMEOUT_AT'])"]
+    monkeypatch.setattr(worker, 'command_for', lambda *a, **kw: (command, env, None))
+
+    def build(*args):
+        return worker.prepared_command(*args, job_end=current.job_end_time)
+
+    report = smoke.runner.run_unit('herg_ki', {}, 'search_pruned', 'search_f1', tmp_path,
+                                   timeout_s=timeout, command_builder=build)
+    assert report['rc'] == 0 and 'KIRBY_PAPERS_TIMEOUT_AT' not in env
+    value = int(Path(report['log']).read_text().splitlines()[-1])
+    seconds = min(timeout or 60, 60)
+    assert int(start + seconds) <= value <= int(time.time() + seconds)
+    assert 'KIRBY_PAPERS_TIMEOUT_AT' not in os.environ
