@@ -86,7 +86,9 @@ Revision `1b96049c` saves the [blueprint and feature checks](../tests/experiment
 
 The [reader](../tests/experiments/papers/budget_prediction.py) checks the winning blueprint, the inner scores and the selected features. Earlier C33 results without the feature checks cannot supply a prediction. The two best distinct hybrids per model can enter comparisons asking for two. The eight fixed C02 budgets stay in the original table. When another budget wins, the C02 proposal also measures PCA at the winning budget for the affected model. Held-out scores cannot choose a winner. Changed training labels require a separate search.
 
-The [private preview](../tests/experiments/papers/preview_c33.py) checks a named task against its saved Pruned searches. The preview reports the number of configurations per budget on each planned fold. The preview cannot open work. If C33 covers only folds 0–2, the proposed worker holds predictions until the treatment of folds 3 and 4 is settled. The current ARC worker has no change to its settings or search results.
+The [ARC command](../PAPERS_ARC_NEXT.md#preview-c33-before-prediction) from `--next c33` checks [all 39 tasks or named tasks](../tests/experiments/papers/preview_c33.py) against their saved Pruned searches. It shows configurations per budget and fold. With matching training counts in the logs, it also shows the larger budgets and their configuration counts. The seconds compare matching settings at 1,000 and 2,000 in Pruned. These times cannot establish how long the proposed C33 search would take.
+
+For 27 tasks the plan covers only folds 0–2. Adding folds 3 and 4 can lower the smallest training sample count. Budgets proportional to that count could then change even on the first three folds. Check both lists before starting C33. The proposed worker holds experiments asking for the best hybrid while any comparison fold is missing. The preview opens no work.
 
 ## What is available now?
 

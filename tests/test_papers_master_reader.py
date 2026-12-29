@@ -50,6 +50,7 @@ def test_portable_reader_works_in_a_separate_directory(tmp_path):
             (['--intake', 'nucleotide'], '47 test samples sharing bases with training'),
             (['--intake', 'nucleotide'], '2 diagnostic fits in 14.47 seconds'),
             (['--intake', 'DroneRF'], '14 diagnostic fits and 2 saved-result checks'),
+            (['--next', 'c33'], 'cc85b84b9ee0:tests/slurm_scripts/papers_c33.sh | bash -s -- cc85b84b9ee0'),
             (['--next', 'live'], '--no-sync --max-units 1')]:
         result = subprocess.run([sys.executable, '-I', '-S', '-B', str(guide), *args],
                                 cwd=tmp_path, check=True, capture_output=True, text=True, timeout=10)
@@ -58,6 +59,22 @@ def test_portable_reader_works_in_a_separate_directory(tmp_path):
         display = result.stdout.replace(str(guide), '<reader>')
         assert '/Users/apunt/' not in display and '/Volumes/' not in display
     assert list(tmp_path.iterdir()) == [guide]
+
+
+def test_c33_preview_checks_the_command_and_run(tmp_path, monkeypatch):
+    guide = tmp_path / 'guide.md'
+    source = master.ARC.read_text(encoding='utf-8')
+    monkeypatch.setattr(master, 'ARC', guide)
+    for change in ('bad-revision', 'other-run', 'duplicate'):
+        if change == 'duplicate':
+            wrong = source + '\n## Preview C33 before prediction\n'
+        elif change == 'other-run':
+            wrong = source.replace('run_2026_12_18_72fe9ec7', 'run_other')
+        else:
+            wrong = source.replace('bash -s -- cc85b84b9ee0', 'bash -s -- 000000000000')
+        guide.write_text(wrong, encoding='utf-8')
+        with pytest.raises(ValueError, match='Check the C33 preview'):
+            master.c33_session()
 
 
 def test_c33_decisions_cover_every_task_once(capsys):
