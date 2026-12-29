@@ -382,6 +382,24 @@ def test_preview_allows_5000_when_the_training_count_generates_it():
     assert 'feature counts vary' in estimates[0] and len(estimates) == 1
 
 
+def test_c33_requests_are_exact_when_fixed_views_already_cover_all_sample_budgets():
+    from experiments.papers import preview_c33
+
+    widths = [dict(v=7600, graph_kernel=w) for w in (280, 440, 120, 500, 220)]
+    sizes = [(1120, 280)] * 5
+    lines = list(preview_c33._requests(sizes, widths, [3] * 5, 3))
+    assert '7,720 to 8,040 features after fitting' in lines[0]
+    assert '2,240, 4,000, 8,000' in lines[0]
+    assert 'by fold 1, 0, 1' in lines[1]
+    assert 'same feature requests' in lines[-1]
+    # Training widths alone cannot establish the original width C33 uses.
+    narrow = [dict(v=1800, graph_kernel=w) for w in (180, 80, 40, 100, 42)]
+    unknown = list(preview_c33._requests(sizes, narrow, [2] * 5, 5))
+    assert len(unknown) == 1 and 'original feature count for 2,240' in unknown[0]
+    changed = widths[:-1] + [dict(v=7550, graph_kernel=270)]
+    assert 'fixed view' in list(preview_c33._requests(sizes, changed, [3] * 5, 3))[-1]
+
+
 def test_preview_does_not_pair_times_from_different_folds_or_models():
     from experiments.papers import preview_c33
 

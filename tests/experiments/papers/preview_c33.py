@@ -63,33 +63,62 @@ def _requests(sizes, widths, counts, planned):
     if len(totals) > 1 or (len(present) == 5 and sum(test for _, test in present) not in totals):
         raise ValueError('Check the training and held-out sample counts across folds')
 
+    from experiments.papers.training_views import RULES
+
     def gap(n):
         missing = [str(i) for i, size in enumerate(sizes[:n]) if size is None]
         if missing:
             return 'missing matching Pruned log for folds ' + ', '.join(missing)
-        if any(view != widths[0] for view in widths[1:n]):
-            return 'feature counts vary by fold'
+        for view in widths[1:n]:
+            if (view.keys() != widths[0].keys()
+                    or any(view[k] != widths[0][k] for k in view.keys() - RULES.keys())):
+                return 'feature counts vary by fold for a fixed view or the view names differ'
+
+    def requests(n):
+        # C33 uses the widths before fitting. A fitted view can change on every fold.
+        # If the fixed views suffice, every possible input width gives the same requests.
+        if not RULES.keys() & widths[0].keys():
+            return _budgets(sizes[:n], sum(widths[0].values())), []
+        fixed = sum(w for k, w in widths[0].items() if k not in RULES)
+        lower = _budgets(sizes[:n], fixed)
+        _, upper = _budgets(sizes[:n], float('inf'))
+        return lower, sorted(upper - lower[1])
 
     reason = gap(planned)
     if reason:
         yield 'C33 requests based on sample counts unavailable | ' + reason
         return
-    available = sum(widths[0].values())
-    minimum, budgets = _budgets(sizes[:planned], available)
+    (minimum, budgets), uncertain = requests(planned)
+    totals_by_fold = [sum(w.values()) for w in widths[:planned]]
+    if uncertain:
+        yield ('C33 requests based on sample counts unavailable | check the original feature count for '
+               + ', '.join(f'{b:,}' for b in uncertain))
+        return
+    lo, hi = min(totals_by_fold), max(totals_by_fold)
+    label = ('available features' if not widths[0].keys() & RULES.keys()
+             else 'features after fitting views on training samples')
+    width = (f'{lo:,}' if lo == hi else f'{lo:,} to {hi:,}') + ' ' + label
     count = sum(counts[:planned])
     larger = sorted(b for b in budgets if b > 2000)
-    yield (f'Pruned logs | smallest training set {minimum:,} samples | {available:,} available features '
+    yield (f'Pruned logs | smallest training set {minimum:,} samples | {width} '
            '| C33 requests above 2,000 features | ' + ', '.join(f'{b:,}' for b in larger))
+    saturated = [sum(b >= total for b in larger) for total in totals_by_fold]
+    saturation = (str(saturated[0]) if len(set(saturated)) == 1
+                  else 'by fold ' + ', '.join(map(str, saturated)))
     yield (f'C33 | {len(budgets)} budgets | {count * len(budgets):,} possible configurations '
            f'including {count * len(larger):,} above 2,000 | '
-           f'larger requests at or above available features {sum(b >= available for b in larger)}')
+           f'larger requests at or above available features {saturation}')
     if planned == len(counts):
         return
     reason = gap(len(counts))
     if reason:
         yield 'Five-fold option unavailable | ' + reason
         return
-    other_minimum, all_budgets = _budgets(sizes, available)
+    (other_minimum, all_budgets), uncertain = requests(len(counts))
+    if uncertain:
+        yield ('Five-fold option unavailable | check the original feature count for '
+               + ', '.join(f'{b:,}' for b in uncertain))
+        return
     yield (f'If extended to five folds | smallest training set {other_minimum:,} samples '
            f'| {sum(counts) * len(all_budgets):,} possible configurations '
            f'including {sum(counts[planned:]) * len(all_budgets):,} on folds 3 and 4')
