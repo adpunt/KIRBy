@@ -657,6 +657,12 @@ def _standard_selection_fold(isearch, fold_i, tr, te, reps, labels, groups, *,
     te_reps = {k: np.asarray(v)[te] for k, v in reps.items()}
     tuned = getattr(isearch, 'tuned_models', None) or {}
     tune_outer = _resolve_tune(None)
+    papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
+    if papers:
+        from experiments.papers import budget_blueprints
+
+        rec['training_inputs_sha256'] = budget_blueprints.inputs(
+            dataset_name, fold_i, seed, tr, te, tr_reps, y_tr, g_tr, task_type, metric_name)
 
     for m in models:
         ctx = f'c33 {dataset_name} fold {fold_i} model {m}'
@@ -688,7 +694,6 @@ def _standard_selection_fold(isearch, fold_i, tr, te, reps, labels, groups, *,
 
         # ---- 2 hybrids, identical-features check ----
         try:
-            papers = bool(os.environ.get('KIRBY_PAPERS_RUN'))
             th = top_hybrids(isearch, m, n=STANDARD_N_HYBRIDS if papers else STANDARD_N_HYBRIDS + 4,
                              require_full=False, context=ctx, include_remaining=papers)
             pooled = [dict(e, aug_condition='none')
@@ -697,7 +702,7 @@ def _standard_selection_fold(isearch, fold_i, tr, te, reps, labels, groups, *,
             pooled = []
             mrec['shortfall'].append(f'ranking hybrids raised '
                                      f'{type(e).__name__}: {e}')
-        if os.environ.get('KIRBY_PAPERS_RUN'):
+        if papers:
             from experiments.papers.budget_results import scoring_times
 
             mrec['scoring_times'] = scoring_times(pooled, max(FULL_BUDGETS))
@@ -762,6 +767,10 @@ def _standard_selection_fold(isearch, fold_i, tr, te, reps, labels, groups, *,
                     r: int(len(info['selected_indices']))
                     for r, info in (fi or {}).items()
                     if isinstance(info, dict) and 'selected_indices' in info}
+                if papers and n_chosen == 0:
+                    row['rebuild'] = budget_blueprints.record(
+                        rec['training_inputs_sha256'], m, row, bp, sig, X_tr_h, X_te_h,
+                        e.get('tune') or tune_outer or tuned.get(m) is not None)
                 score, _ = _outer_fit_score(
                     X_tr_h, y_tr, X_te_h, y_te, m, task_type, metric_fn,
                     seed=seed, train_groups=g_tr,

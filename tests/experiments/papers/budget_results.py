@@ -299,5 +299,16 @@ def validate(data, dataset, folds):
             _require(set(data[field]) == set(models), f'{field} models')
         for model in models:
             _curve(c33, data, model, folds, budgets)
+        # Earlier results can still describe the comparison. Only a complete
+        # record of the exact first hybrid can support a later rebuild.
+        records = data['per_fold']
+        if any('training_inputs_sha256' in r or 'rebuild' in r['models'][m]['hybrids'][0]
+               for r in records for m in models):
+            from experiments.papers import budget_blueprints
+
+            for record in records:
+                for model in models:
+                    first = record['models'][model]['hybrids'][0]
+                    budget_blueprints.check(record, model, first, pool['reps'])
     except (KeyError, IndexError, TypeError, AttributeError, OverflowError) as exc:
         raise ValueError(f'Incomplete c33 result for {dataset}. {exc}') from exc

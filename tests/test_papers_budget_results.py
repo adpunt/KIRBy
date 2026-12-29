@@ -12,19 +12,21 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'tests'), str(ROOT / 'src')]
 from experiments.complexity import c33_budget_overfitting as c33
 from experiments.complexity import complexity_helpers
-from experiments.papers import additional_search, budget_results
+from experiments.papers import additional_search, budget_blueprints, budget_results
 
 
 TASK = 'herg_ic50'
 FOLDS = [0, 1, 2]
 
 
-def _write(monkeypatch, task=TASK, *, duplicate=False, fail_random=False, problem=None, large=False):
+def _write(monkeypatch, task=TASK, *, duplicate=False, fail_random=False, problem=None, large=False,
+           source=None):
     for name in ('KIRBY_FIRST_FOLDS', 'KIRBY_LOCAL_GRID', 'KIRBY_SEARCH_BUDGETS',
                  'KIRBY_SEARCH_AUG', 'KIRBY_REDUCED_SEARCH'):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv('KIRBY_PAPERS_RUN', 'synthetic')
     monkeypatch.setenv('KIRBY_SEARCH_SPACE', 'full')
+    monkeypatch.setenv('KIRBY_TUNE', '0')
     monkeypatch.setitem(complexity_helpers.DATASET_REPS, task, {'general': ['a', 'b']})
     engine = importlib.import_module('kirby.find_best_hybrid')
     lower = task == TASK
@@ -34,6 +36,8 @@ def _write(monkeypatch, task=TASK, *, duplicate=False, fail_random=False, proble
     data = dict(reps={'a': np.ones((size, 60)), 'b': np.zeros((size, 60))},
                 labels=labels, groups=np.arange(size),
                 task_type='regression' if lower else 'classification')
+    if source is not None:
+        source.update(data)
     monkeypatch.setattr(c33, 'get_domain_metric', lambda _: (metric, None, lower))
     calls = []
 
@@ -51,8 +55,16 @@ def _write(monkeypatch, task=TASK, *, duplicate=False, fail_random=False, proble
         picked = 8000 if large else 25
         if large:
             inner[picked] = .375 if lower else .625
-        best = {m: {b: dict(model=m, budget=b, score_mean=score,
-                            blueprint=SimpleNamespace(budget=b), tune=False)
+        settings = dict(allocation_method='power_2', importance_method='lightgbm_gain',
+                        internal_evaluator='lightgbm', step_size=5, rep_count=None)
+
+        def bp(b):
+            return engine.Blueprint(reps=list(data['reps']), budget=b, metric=metric,
+                                    task_type=data['task_type'], lower_is_better=lower,
+                                    n_folds=5, augmentation_strategy='none', **settings)
+
+        best = {m: {b: dict(model=m, budget=b, score_mean=score, **settings,
+                            blueprint=bp(b), tune=False)
                     for b, score in inner.items()} for m in models}
         if problem == 'timed':
             for entries in best.values():
@@ -112,6 +124,7 @@ def _write(monkeypatch, task=TASK, *, duplicate=False, fail_random=False, proble
     monkeypatch.setattr(engine, '_outer_fit_score', fit)
     monkeypatch.setattr(engine, 'get_model', factory)
     monkeypatch.setattr(c33, 'build_fold_hybrid', build)
+    monkeypatch.setattr('experiments._shared.build_fold_hybrid', build)
     result = c33.run(data, dict(n_splits=5, seed=42), None, task)
     if data['task_type'] == 'classification':
         result['input_fingerprint'] = additional_search.importance_identity(task)
@@ -342,6 +355,114 @@ def test_first_hybrid_must_win_at_its_own_budget_and_across_budgets(monkeypatch,
         first['training_rows_score'] = data['by_model_budget'][model]['8000']['search_scores'][1]
     with pytest.raises(ValueError, match=f'{model} fold 1 first hybrid'):
         budget_results.validate(data, task, folds)
+
+
+def _rebuild(data, source, fold=0, model=None):
+    return budget_blueprints.rebuild(data, data['dataset'], source, fold=fold,
+                                     model=model or data['models'][0], n_outer_folds=5, seed=42)
+
+
+@pytest.mark.parametrize('large,requested,feature', [(True, 8000, 0.), (False, 10, 1.)])
+def test_rebuild_uses_first_hybrid_including_ties(monkeypatch, large, requested, feature):
+    source = {}
+    data = _write(monkeypatch, 'tz_her2_binary', large=large, source=source)
+    # Rebuilding the first hybrid needs neither a new search nor a held-out score.
+    engine = importlib.import_module('kirby.find_best_hybrid')
+    monkeypatch.setattr(engine, 'nested_cv_evaluate', lambda **kw: pytest.fail('repeated search'))
+    monkeypatch.setattr(engine, '_outer_fit_score', lambda *a, **k: pytest.fail('scored held-out samples'))
+    for fold in (0, 4):
+        for model in data['models']:
+            blueprint, train, test = _rebuild(data, source, fold, model)
+            assert blueprint.budget == requested and train.shape[1] == test.shape[1] == 6
+            assert len(train) + len(test) == len(source['labels'])
+            np.testing.assert_array_equal(train, feature)
+            np.testing.assert_array_equal(test, feature)
+
+
+def test_older_c33_results_remain_comparable_but_cannot_supply_a_blueprint(monkeypatch):
+    source = {}
+    data = _write(monkeypatch, 'tz_her2_binary', source=source)
+    for record in data['per_fold']:
+        record.pop('training_inputs_sha256')
+        for selected in record['models'].values():
+            selected['hybrids'][0].pop('rebuild')
+    budget_results.validate(data, data['dataset'], list(range(5)))
+    with pytest.raises(ValueError, match='No saved c33 blueprint'):
+        _rebuild(data, source)
+
+
+@pytest.mark.parametrize('change', ['blueprint', 'missing', 'features', 'different fold', 'different model',
+                                    'training inputs', 'tuning'])
+def test_rejects_a_changed_first_hybrid_record(monkeypatch, change):
+    data = _write(monkeypatch, 'tz_her2_binary', large=True)
+    model, other = data['models']
+    one, two = data['per_fold'][:2]
+    first = one['models'][model]['hybrids'][0]
+    saved = first['rebuild']
+    if change == 'blueprint':
+        saved['blueprint']['importance_method'] = 'deeplift'
+    elif change == 'missing':
+        first.pop('rebuild')
+    elif change == 'features':
+        first['features_by_rep'] = {'a': 6}
+    elif change == 'different fold':
+        first['rebuild'] = two['models'][model]['hybrids'][0]['rebuild']
+    elif change == 'different model':
+        first['rebuild'] = one['models'][other]['hybrids'][0]['rebuild']
+    elif change == 'training inputs':
+        one['training_inputs_sha256'] = 'e' * 64
+    else:
+        saved['tuned'] = True
+    with pytest.raises(ValueError, match='c33'):
+        budget_results.validate(data, data['dataset'], list(range(5)))
+
+
+@pytest.mark.parametrize('change', ['labels', 'views', 'order', 'groups', 'fold', 'model'])
+def test_different_training_data_cannot_use_first_hybrid(monkeypatch, change):
+    source = {}
+    data = _write(monkeypatch, 'tz_her2_binary', source=source)
+    from experiments import _shared
+
+    monkeypatch.setattr(_shared, 'build_fold_hybrid', lambda *a, **kw: pytest.fail('unexpected rebuild'))
+    if change == 'labels':
+        source['labels'] = 1 - source['labels']
+    elif change == 'views':
+        source['reps']['a'] *= 2
+    elif change == 'order':
+        source['reps'] = dict(reversed(list(source['reps'].items())))
+    elif change == 'groups':
+        source['groups'] = source['groups'][::-1]
+    with pytest.raises(ValueError, match='c33'):
+        _rebuild(data, source, fold=5 if change == 'fold' else 0,
+                 model='unavailable' if change == 'model' else None)
+
+
+@pytest.mark.parametrize('change', ['train', 'test', 'selected'])
+def test_rebuilt_values_and_indices_must_agree(monkeypatch, change):
+    from experiments import _shared
+
+    source = {}
+    data = _write(monkeypatch, 'tz_her2_binary', source=source)
+
+    def changed(*args, **kw):
+        train, test, features = c33.build_fold_hybrid(*args, **kw)
+        if change == 'selected':
+            features['a']['selected_indices'] += 1
+        return train + int(change == 'train'), test + int(change == 'test'), features
+
+    monkeypatch.setattr(_shared, 'build_fold_hybrid', changed)
+    with pytest.raises(ValueError, match='Different features'):
+        _rebuild(data, source)
+
+
+def test_changed_inner_validation_split_cannot_supply_a_winner(monkeypatch):
+    from experiments.papers import search_inputs
+
+    source = {}
+    data = _write(monkeypatch, 'tz_her2_binary', source=source)
+    monkeypatch.setattr(search_inputs, '_inner_splits', lambda *a: (5, 'f' * 64))
+    with pytest.raises(ValueError, match='Different c33 training'):
+        _rebuild(data, source)
 
 
 def test_times_include_only_settings_measured_at_both_budgets():
