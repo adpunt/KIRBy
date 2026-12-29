@@ -49,6 +49,12 @@ Give a short recommendation for each task. Name the strongest observed model and
 
 Keep a view that wins for one model visible even if its average gap is large. Leave trade-offs to Adelaide. No automatic removal for cost or automatic promotion of weak views to augmented features.
 
+## Do these views need smaller budgets?
+
+Review per-series and per-time-step inputs separately from their vector conversions. For each training fold, count the available trajectories after preprocessing and the features available after conversion. A trajectory with 46 positions counts as one trajectory. The [ARC checks](interactive.md#rml22-and-tata) used five trajectories for one TATA fit and 85 features for its vector comparison. Those examples measure individual inputs. Check the full set of views before recommending budgets.
+
+List the requested and actual feature counts, including any whole views and additions. If the smallest planned request already uses everything, show which smaller requests would give distinct feasible hybrids. Check that the model accepts them. Report any existing validation scores and measured times for those choices. Bring the proposed budgets to Adelaide before the hybrid searches. Leave the existing comparisons intact.
+
 ## Should C33 run upfront?
 
 Adelaide, 29 December, on allowing every eligible C33 budget to win · “sure but this means it needs to be run upfront with the pruned searches, and this is a per-dataset question (something for the new datasets chat)”.

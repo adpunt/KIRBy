@@ -8,6 +8,30 @@ Adelaide, 29 December, on letting every eligible C33 budget compete · “sure b
 
 For each selected task, schedule C33 with Pruned. The order within a task matters. Pruned supplies the shorter list of settings used in C33. Experiments asking for the best hybrid must wait for the eligible comparisons on the same training fold. Independent experiments can proceed. Keep C33’s existing overfitting comparison and the current Pruned scores. Testing exactly 5,000 is a separate decision.
 
+### First recommendations for the 39 current tasks
+
+[October](c33_choices.tsv) measured larger budgets on 13 tasks. [December](budget_outcomes.tsv) measured Pruned up to 2,000 on 16, including seven of those 13. Seventeen tasks have neither result yet. I recommend starting with the three tasks where requests over 2,000 beat the best smaller request on a majority of the October folds. This is a recommendation for the order of review. Every task remains in the report.
+
+Each task had five October folds. Count a win only when the larger request beat every request up to 2,000 on that fold.
+
+| Task | Folds won above 2,000 | Of those, folds using over 2,000 features | Extra C33 folds needed for prediction |
+|---|---:|---:|---:|
+| LogD | 4 | 4 | 2 |
+| hERG blocking | 3 | 3 | 2 |
+| AbAgym EGFR | 3 | 2 | 0 |
+
+- **LogD** gained the most often. Inner RMSE fell by 0.0002–0.0052 on winning folds. The October comparison took 30 h 56 min.
+- **hERG blocking** gained 0.0007–0.0016 AUROC on winning folds. One further fold tied. The comparison took 21 h 44 min.
+- **AbAgym EGFR** gained 0.0009–0.0158 Spearman on winning folds. The comparison took 3 h 49 min.
+
+October scores were printed to four decimals. An EGFR request for 4,000 used only 1,911 features. Count the budget separately from the features used. October HTC times include the earlier comparison at every budget. December ARC costs above 2,000 remain unmeasured. Caco-2 had two larger wins and hERG Ki one. The other eight October tasks had none.
+
+**Next to check · ADME RLM.** A request for 2,000 won on all four completed folds across models. Mean SVM inner RMSE fell from 0.49295 to 0.49173. Time for the paired settings rose from 12,517 to 17,871 seconds. Check fold 4 and the usable widths. There is no measurement over 2,000 yet. Including RLM for predictions would require two further folds.
+
+**How to check the remaining tasks.** As Pruned completes, compare 2,000 with the best smaller choice on each training fold across the selected models. Check actual widths and the [time for matching settings](budget_times.tsv). For each selected task compare all eligible C33 budgets with the best Pruned score on the same training fold. Record the model, requested and used features, gain and seconds. Use inner validation for selection and reserve held-out predictions for evaluation. Review [smaller budgets separately](../PAPER2_DATASETS/step5.md) on native and converted inputs.
+
+**ARC preview on 29 December.** `c33_preview.JqSIo4BK/report.log` checked all 39 tasks. Nine had the required Pruned work, seven with all five C33 folds planned. Thirty were waiting, including LogD and hERG blocking. EGFR was ready with 104 settings per budget, 1,664 in total and 208 above 2,000. Of the 104, 101 had matching timings at 1,000 and 2,000. Those took 115.46 and 145.54 seconds respectively. The preview fitted no models.
+
 **Proposed order on each selected task.** The [ledger](../tests/experiments/papers/budget_schedule.py) waits for all five required Pruned folds on that task. C33 can then start while Pruned continues on other datasets. C04 and S01 have separate requirements. Opening C33 alone cannot release either paper.
 
 **Local check of the [per-dataset command](../PAPERS_ARC_NEXT.md#after-a-dataset-decision).** In a temporary ledger with 39 tasks, the previews for the 12 five-fold tasks and 27 three-fold tasks left every file unchanged. Confirming EGFR in a fresh process changed only the C33 choice for EGFR. Repeating the command made no change. See `terminal267.log`. No ARC choice was made.
@@ -65,7 +89,7 @@ C33 multiplied 4,022 samples in the smallest training set by 1.25 and rounded to
 
 ## Which folds can supply a winner?
 
-The [current C33 plan](tasks.tsv) covers **141 of 195 outer folds**. The [worker](../tests/experiments/papers/paper2.py#L325) selects the first three folds for 27 tasks and all five for 12. The other 54 folds have no C33 comparison planned. On the terminal list, `--budget-winners` followed by a task name shows that task’s planned folds above its October scores. No C33 calculation was reported complete in the December run.
+The [current C33 plan](tasks.tsv) covers **141 of 195 outer folds**. The [worker](../tests/experiments/papers/paper2.py#L325) selects the first three folds for 27 tasks and all five for 12. Only using C33 for prediction on all 39 tasks would require all 54 extra comparisons. The three recommendations above cover 11 of 15 folds already and would require four more. The original Pruned plan covers all 195 folds. On the terminal list, `--budget-winners` followed by a task name shows that task’s planned folds above its October scores. No C33 calculation was reported complete in the December run.
 
 The December plan includes 53 of the 61 October task and fold numbers. Within those 53 earlier results, 4,000 or 8,000 beat the best smaller option on eight folds. All larger budgets together improved on eleven. Two more October wins came from LogD folds 3 and 4. These counts compare the planned fold numbers. They do not establish matching training samples.
 

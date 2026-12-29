@@ -1,6 +1,14 @@
 # UCR Crop · checks before the initial sweep
 
-**29 December 2026 · both tasks await [interactive checks](../PAPER2_DATASETS/interactive.md).** The Mac results below are from the [Step 3 records](../PAPER2_DATASETS/crop_step3.md). Neither task has entered the live ledger.
+**29 December 2026 · training-only checks pending on ARC.** The Mac results below are from the [Step 3 records](../PAPER2_DATASETS/crop_step3.md). Neither task has entered the live ledger.
+
+## First per-series fits
+
+Start with `ucr_crop` sequences. Use `archive_train_unique_sequence` to keep all training and validation samples within the 7,200 samples of `Crop_TRAIN.txt`. Keep matching sequences together. The [earlier ARC run](../PAPER2_DATASETS/interactive.md#passed-on-server) used `unique_sequence` across all 24,000 samples. Preserve those results separately. The 10,000-sample limit on SVM and TabPFN cannot exclude a new training fold drawn from 7,200. Check TabPFN’s 500-feature limit separately.
+
+Adelaide approved **10,800 seconds per initial fit**. Keep short interactive tests separate. Check each proposed key against its settings, inventory, device and worker files. Record the allocation, memory, ordered samples, checksums, elapsed seconds, readback and audit in the interactive checks. When every fit in a review uses the new split, the shared evidence reader needs only `Crop_TRAIN.txt`. The published test file must stay out of that review.
+
+**Current limits.** No new sequence fit has a recorded ARC pass for the training-only split here. No switch or fit was opened. Keep the converted task, any unsupported model and any comparison without a matching starting fit visible for separate checks. Reuse unchanged results. Do not open hybrid searches.
 
 ## What the saved fits show
 

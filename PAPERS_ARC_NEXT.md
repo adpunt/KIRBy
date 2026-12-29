@@ -119,10 +119,10 @@ This command does not open experiments. [C04 and S01](tests/slurm_scripts/runboo
 In a free ARC interactive session, paste this once. It reads the saved Pruned results for all 39 tasks using a private copy. The working checkout, results and queue stay unchanged.
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --no-tags origin similarity-metrics-study && git --no-pager show cc85b84b9ee0:tests/slurm_scripts/papers_c33.sh | bash -s -- cc85b84b9ee0 /data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --no-tags origin similarity-metrics-study && git --no-pager show 5b0e2ec8e301:tests/slurm_scripts/papers_c33.sh | bash -s -- 5b0e2ec8e301 /data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
 ```
 
-The terminal reader prints this command with `--next c33`. For a single task, append its name, for example `abagym_EGFR`. The report lists the eligible settings, the feature budgets and the seconds spent on matching Pruned settings where recorded. It shows which earlier budgets would change if C33 used five folds instead of three. [How to read the comparison](PAPERS_LEDGER_REVIEW/budgets.md#which-datasets-should-run-c33-upfront).
+The terminal reader prints this command with `--next c33`. For the three recommended tasks, append `logd herg abagym_EGFR`. The reader also accepts `--c33 logd herg abagym_EGFR` to see the historical results without reading the live ledger. The report lists the eligible settings, the feature budgets and the seconds spent on matching Pruned settings where recorded. It shows which earlier budgets would change if C33 used five folds instead of three. [How to read the comparison](PAPERS_LEDGER_REVIEW/budgets.md#which-datasets-should-run-c33-upfront).
 
 ### After a dataset decision
 

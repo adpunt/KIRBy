@@ -55,7 +55,7 @@ def test_portable_reader_works_in_a_separate_directory(tmp_path):
             (['--intake', 'BEANS'], 'Shared registration remains unverified'),
             (['--intake', 'Crop'], 'Exclude the vector diagnostic from selection'),
             (['--intake', 'DroneRF'], '14 diagnostic fits and 2 saved-result checks'),
-            (['--next', 'c33'], 'cc85b84b9ee0:tests/slurm_scripts/papers_c33.sh | bash -s -- cc85b84b9ee0'),
+            (['--next', 'c33'], '5b0e2ec8e301:tests/slurm_scripts/papers_c33.sh | bash -s -- 5b0e2ec8e301'),
             (['--next', 'live'], '--no-sync --max-units 1')]:
         result = subprocess.run([sys.executable, '-I', '-S', '-B', str(guide), *args],
                                 cwd=tmp_path, check=True, capture_output=True, text=True, timeout=10)
@@ -76,7 +76,7 @@ def test_c33_preview_checks_the_command_and_run(tmp_path, monkeypatch):
         elif change == 'other-run':
             wrong = source.replace('run_2026_12_18_72fe9ec7', 'run_other')
         else:
-            wrong = source.replace('bash -s -- cc85b84b9ee0', 'bash -s -- 000000000000')
+            wrong = source.replace('bash -s -- 5b0e2ec8e301', 'bash -s -- 000000000000')
         guide.write_text(wrong, encoding='utf-8')
         with pytest.raises(ValueError, match='Check the C33 preview'):
             master.c33_session()
@@ -93,6 +93,20 @@ def test_c33_decisions_cover_every_task_once(capsys):
     assert ['herg', '0/5', '3/5', '3/5*', '78,262.5', 'yes'] in entries
     assert sum(entry[3] != '—' for entry in entries) == 13
     assert master.main(['--c33', 'unknown']) != 0
+
+
+def test_c33_review_counts_named_tasks_once_and_separates_actual_width(capsys):
+    assert master.main(['--c33', 'abagym_EGFR', 'logd', 'herg', 'logd']) == 0
+    text = capsys.readouterr().out
+    assert 'C33 is planned on 11 of 15 prediction folds.' in text
+    assert 'would add 4 folds' in text and '54 folds' not in text
+    assert 'abagym_EGFR | won on 3 of 5 folds | used over 2,000 on 2' in text
+    assert 'logd | won on 4 of 5 folds | used over 2,000 on 4' in text
+    assert 'herg | won on 3 of 5 folds | used over 2,000 on 3' in text
+    assert 'abagym_EGFR 2/5' in text
+    assert master.main(['--c33', 'abagym_EGFR', 'herg_ki']) == 0
+    assert 'No additional C33 folds' in capsys.readouterr().out
+    assert master.main(['--c33', 'logd', 'typo']) != 0
 
 
 def test_original_pruned_winning_budgets():

@@ -444,13 +444,17 @@ def _c33_plan(item):
                                     'folds 0–2 only. No C33 result planned for folds 3 and 4.')
 
 
-def show_c33(tasks, snapshot, earlier, only):
-    """Review the order of work for one task or all tasks without opening a search."""
-    if only != 'all' and only not in tasks:
+def show_c33(tasks, snapshot, earlier, requested):
+    """Count comparisons once per named task, with no change to the saved plan."""
+    if isinstance(requested, str):
+        requested = [requested]
+    everything = not requested or requested == ['all']
+    names = list(tasks) if everything else list(dict.fromkeys(requested))
+    if any(name not in tasks for name in names):
         raise ValueError('Unknown task. See PAPERS_LEDGER_REVIEW/tasks.tsv')
     date, states = snapshot
     folds = read_budget_choices(earlier)
-    names = [only] if only != 'all' else list(tasks)
+    outcomes = read_outcomes(snapshot)
     print('C33 · proposed for selected datasets. No C33 search opened on ARC.')
     print('After all five Pruned folds on a task, C33 can run while other tasks continue.')
     print('Compare all eligible budgets by inner validation on the same training fold before prediction.')
@@ -458,6 +462,7 @@ def show_c33(tasks, snapshot, earlier, only):
     print('October wins above 2,000 compare inner scores. Time covers the whole October attempt.')
     print(f"{'Task':24} {'Pruned':>7} {'C33 plan':>9} {'Oct wins':>9} {'Oct seconds':>12} {'Donors':>7}")
     missing, complete, both = 0, 0, 0
+    gains, at_limit = [], []
     for name in names:
         planned = tasks[name]['c33_folds']
         verified = states[name].count('verified')
@@ -467,18 +472,46 @@ def show_c33(tasks, snapshot, earlier, only):
         wins, seconds = '—', '—'
         if name in earlier[1]:
             _, _, n, elapsed = earlier[1][name]
-            results = [budget_comparison(folds[name, f])[0] for f in range(n)]
+            comparisons = [budget_comparison(folds[name, f]) for f in range(n)]
+            results = [r[0] for r in comparisons]
+            winners = [best for outcome, _, _, best in comparisons if outcome == 'larger']
+            if winners:
+                # Count the fold only once. A tie between models can leave the width unresolved.
+                definitely = sum(all(r['used'] > 2000 for r in best) for best in winners)
+                maybe = sum(any(r['used'] > 2000 for r in best) for best in winners)
+                used = str(definitely) if definitely == maybe else f'{definitely}–{maybe}'
+                gains.append((name, len(winners), n, used))
             wins = f"{results.count('larger')}/{n}" + ('*' if 'tie' in results else '')
             seconds = f'{elapsed:,.1f}'
         donors = 'yes' if tasks[name]['donors'] else 'no'
         print(f'{name:24} {verified:5}/5 {planned:7}/5 {wins:>9} {seconds:>12} {donors:>7}')
-    if only == 'all':
+        if verified:
+            n_wins = sum(k == name and result == 'win' for (k, _), (result, _) in outcomes.items())
+            if n_wins or not everything:
+                at_limit.append((name, n_wins, verified))
+    print('October · * Tie excluded. — No October result.')
+    if len(names) > 1:
         print(f'All five original Pruned folds verified for {complete} of {len(names)} tasks. '
               f'{both} of those also have all five C33 folds planned.')
-        print(f'C33 lacks {missing} folds for five-fold coverage. * Tie excluded. — No October result.')
+        if gains:
+            print('October · tasks where a larger request won. Check how many features the winning hybrid used.')
+            for name, won, n, used in sorted(gains, key=lambda r: -r[1]):
+                print(f'  • {name} | won on {won} of {n} folds | used over 2,000 on {used}')
+        if at_limit:
+            print('December Pruned · folds won at 2,000 / verified folds. Pruned ends at 2,000.')
+            items = [f'{k} {w}/{n}' for k, w, n in sorted(at_limit, key=lambda r: -r[1])]
+            for first in range(0, len(items), 3):
+                print('  • ' + ', '.join(items[first:first + 3]))
     else:
-        print(_c33_plan(tasks[only]))
-        show_budget_choices(tasks, folds, only, with_plan=False)
+        print(_c33_plan(tasks[names[0]]))
+        show_budget_choices(tasks, folds, names[0], with_plan=False)
+    planned_total = len(names) * 5 - missing
+    print(f'C33 is planned on {planned_total} of {len(names) * 5} prediction folds.')
+    if missing:
+        print(f'Using C33 for prediction on every listed task would add {missing} folds '
+              f'(folds 3 and 4 on {missing // 2} tasks). Pruned already includes all five.')
+    else:
+        print('No additional C33 folds needed for these tasks.')
     if any(tasks[n]['donors'] for n in names):
         print('C33 tests original views. Its results cannot identify larger capped or uncapped winners.')
     print('No dataset selected here. December C33 time and the cost of exactly 5,000 are unmeasured.')
@@ -996,7 +1029,7 @@ def c33_session():
     if page.count(f'\n## {heading}\n') != 1:
         raise ValueError('Check the C33 preview instructions')
     commands = re.findall(r'^```bash\n([^\n]+)\n```$', _section_text(page, heading), re.M)
-    revision = 'cc85b84b9ee0'
+    revision = '5b0e2ec8e301'
     expected = ('cd /data/stat-ecr/scat9264/KIRBy && git fetch --no-tags origin similarity-metrics-study && '
                 f'git --no-pager show {revision}:tests/slurm_scripts/papers_c33.sh | bash -s -- {revision} '
                 '/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7')
@@ -1115,8 +1148,8 @@ def main(argv=None):
                        help='dated original Pruned folds, optionally by status, or pretraining comparisons')
     group.add_argument('--task', metavar='NAME', help='e.g. qm9, herg or ginkgo_acsins')
     group.add_argument('--intake', nargs='?', const='', metavar='DATASET')
-    group.add_argument('--c33', nargs='?', const='all', metavar='TASK',
-                       help='compare planned folds, verified Pruned folds and earlier C33 wins and time')
+    group.add_argument('--c33', nargs='*', metavar='TASK',
+                       help='compare C33 and Pruned on all tasks or name one or more prediction tasks')
     group.add_argument('--budget-winners', nargs='?', const='all', metavar='TASK',
                        help='October C33 inner scores by fold and the settings used for prediction')
     group.add_argument('--budget-times', nargs='?', const='all', metavar='TASK',
@@ -1151,7 +1184,7 @@ def main(argv=None):
         review = RESULTS.read_text(encoding='utf-8')
         results = table(review)
         tasks = read_tasks()
-        if args.c33:
+        if args.c33 is not None:
             show_c33(tasks, read_folds(tasks, summary), read_earlier(tasks), args.c33)
             return 0
         if args.budget_winners:

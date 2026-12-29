@@ -28,7 +28,7 @@ The December Pruned search ends at 2,000. [C33](PAPERS_LEDGER_REVIEW/budgets.md)
 
 The ARC worker still reads only the main search for prediction. The [proposed worker](PAPERS_LEDGER_REVIEW/budgets.md#can-the-exact-winning-hybrid-be-recovered) can compare Pruned with C33 on the same training fold and use the winning hybrid. In October the LogD DNN on outer fold 3 scored 0.4358 inner RMSE at 2,000 features. The DNN lost at 4,000 and 8,000 but won at 5,028 with 0.4338. C33 calculated 5,028 from the smallest training set of 4,022 samples.
 
-Comparing scores already saved by C33 adds no search fits. Checking the saved features and fitting the winning model still take time. ARC time for the 54 missing comparisons is unmeasured. For a selected task, compare all eligible budgets on the same training samples and inner folds, using the winning blueprint for prediction.
+Comparing scores already saved by C33 adds no search fits. Checking the saved features and fitting the winning model still take time. Only selected tasks with three planned C33 folds would need two more. The [three recommendations](PAPERS_LEDGER_REVIEW/budgets.md#first-recommendations-for-the-39-current-tasks) need four extra folds. ARC time is unmeasured. For a selected task, compare all eligible budgets on the same training samples and inner folds, using the winning blueprint for prediction.
 
 I recommend checking EGFR first. EGFR has all five Pruned folds verified, five C33 folds planned and no augmentation donors. In October the SVM won above 2,000 on three of five folds. The whole October comparison took 3 h 49 min. In December the SVM improved by 0.01125 Spearman from 1,000 to 2,000, at an extra 264 seconds across the five folds.
 

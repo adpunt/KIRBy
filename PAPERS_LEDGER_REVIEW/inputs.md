@@ -6,6 +6,10 @@ Paths in backticks refer to the Mac checkout. Several of these files have yet to
 
 **29 December · entry to Step 4.** Adelaide wrote “make sure stuff only goes to the ledger once its been checked on the interactive sessions”. The [interactive chat](../PAPER2_DATASETS/interactive.md) records ARC checks and HTC checks where required. Only that chat sends reviewed passing work to Step 4. Earlier local checks give no clearance. Keep unverified work out of live settings and jobs. Return failed checks to the dataset owners for repair. See the [earlier Crop checks on the Mac](crop.md).
 
+### First per-series fits
+
+**29 December · Crop sequences.** Use the [training-only check](crop.md) for the initial fits. The earlier ARC comparison included the published test samples. Its four sequence checks establish that the earlier worker could run those examples. They cannot supply validation scores or establish that the new split passed. The general workers on ARC had no eligible initial fits in the 18:52 UTC report.
+
 ### Crop, RoBo6 and BEANS bats on ARC
 
 **Step 4 handoffs received on 29 December.** [ARC job 14433229](../PAPER2_DATASETS/interactive.md#passed-on-server) used archive `45175fc7`. Review the named CPU fits only. Start with the Crop sequences. Startup memory for the workers is unverified. Later code, additional models and GPU fits still need their own checks. No task is released.
