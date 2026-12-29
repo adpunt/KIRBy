@@ -44,7 +44,7 @@
 | `c22` · Each view’s contribution | 39 | All 39 original view lists are disjoint from their respective donor lists. Verify a real hybrid with added features through all five shuffles per contributing view on the held-out samples without refitting. |
 | `c23` · Internal evaluator | 39 | Check the five evaluator comparisons and their own searches. Report selected budgets alongside scores and spread across folds. |
 | `c24` · Carry a blueprint to another fold | 39 | Account for all 20 directions. Exclude both folds when selecting the shared source. Check the target’s own result, reselected and fixed features, training-size comparison and the deliberately exposed example separately. |
-| `c33` · Overfitting | 39 | Check training and held-out scores came from the same fit, with matched random features on the same test samples. Check the inner scores separately. Verify [the budgets of 4,000 and 8,000 features and those based on the training sample count](paper2.md#which-budgets-did-c33-actually-test) against the number of features built. |
+| `c33` · Overfitting | 39 | [Plan C33 with Pruned per dataset](budgets.md#which-datasets-should-run-c33-upfront). Compare every eligible budget using inner validation before prediction. Check training and held-out scores came from the same fit, with matched random features on the same test samples. Check the inner scores separately. Verify [the budgets of 4,000 and 8,000 features and those based on the training sample count](paper2.md#which-budgets-did-c33-actually-test) against the number of features built. |
 | `s03` · Information in the selected features | 33 | The plan omits six nucleotide vector tasks. Resolve applicability. Compare each contributing view including donors on held-out samples against the same number of random features and principal components. Keep the shuffled-label correction. |
 
 Folds differ by experiment. In particular, C06, C23 and C33 can use three folds where C02 uses five. Check the [registered fold list](../tests/analysis/paper2_figure_and_table_register.md) before calling these complete. Also read the chosen allocation method and best score by allocation from the searches, and compare Fast, Pruned and Reduced with Full on like-for-like evidence.
@@ -172,7 +172,7 @@ At 04:15 UTC all 14 unfinished comparisons were eligible, including the nine tim
 
 [What each dataset needs](../PAPER2_DATASETS/before_the_sweep.md#record-for-each-prediction-task) · [All 18 Step 2 briefs](../PAPER2_DATASETS/step2.md) · [Technical checks](inputs.md) · [Model lists](../PAPERS_TONIGHT.md#sequence-models-and-importance-methods)
 
-**[Interactive review](../PAPER2_DATASETS/interactive.md).** The interactive chat sends only the exact inputs and comparisons verified on ARC and, where required, HTC. DroneRF has reached [Step 4 review](inputs.md#dronerf-on-arc). No new sweep has opened.
+**[Interactive review](../PAPER2_DATASETS/interactive.md).** The interactive chat sends only the exact inputs and comparisons verified on ARC and, where required, HTC. [DroneRF](inputs.md#dronerf-on-arc), [RML22 and promoter TATA](inputs.md#rml22-and-promoter-tata-on-arc) have reached Step 4 review for the tested inputs. No new sweep has opened.
 
 **[Per-series checks are in progress](inputs.md#per-series-work-on-28-december).** These are 18 briefs. One can cover several prediction tasks and several ways to supply the inputs. Keep the current 39 vector tasks intact. A new dataset can require substantial input from Adelaide. It does not hold up the parts of either paper that use only the existing tasks. Keep new sweeps and entry into the papers on hold, including LSST.
 
@@ -188,6 +188,7 @@ At 04:15 UTC all 14 unfinished comparisons were eligible, including the nine tim
 - [ARC 14433229](../PAPER2_DATASETS/interactive.md#passed-on-server) · all 9 CPU checks passed after retry for Crop, RoBo6 and BEANS bats. The Crop vector score is diagnostic. BEANS bats used temporary registration.
 - Two further RoBo6 fits with additions passed. A 21-feature starting score is missing.
 - [DroneRF](inputs.md#dronerf-on-arc) · 14 diagnostic fits and 2 saved-result checks passed. Step 4 review only.
+- [RML22 and promoter TATA](inputs.md#rml22-and-promoter-tata-on-arc) · 3 and 2 diagnostic CPU fits passed. Temporary registration. Step 4 review only.
 
 ### Work with isolated checks
 
@@ -205,7 +206,7 @@ At 04:15 UTC all 14 unfinished comparisons were eligible, including the nine tim
 | Brief | Next evidence needed |
 |---|---|
 | [WiSig](../PAPER2_DATASETS/wisig.md) | Check receiver membership, transmitters, recording conditions and data loading against the chosen comparison. |
-| [RML22](../PAPER2_DATASETS/rml22.md) | Confirm the release, class count, signal inputs and loading before reproducing scores. |
+| [RML22](../PAPER2_DATASETS/rml22.md) | S · Step 4 review only. ARC 14433229 passed 3 diagnostic fits in 26.97 seconds. Checked additions to sequences and vectors and a separate conversion with temporary registration. Confirm the release, class count, signal inputs and matching starting fits before reproducing scores. |
 | [LOBench](../PAPER2_DATASETS/lobench.md) | Verify stock-specific fits, time boundaries, available inner dates and input history. |
 | [Qlib CSI300](../PAPER2_DATASETS/qlib.md) | Reconcile history lengths, dates, membership and evaluation of each day’s ranking. |
 | [MASTER](../PAPER2_DATASETS/master.md) | Check universes, dates and horizons. Preserve stocks without labels where attention uses them. Match daily rank correlations by date. |
@@ -213,7 +214,7 @@ At 04:15 UTC all 14 unfinished comparisons were eligible, including the nine tim
 | [Option returns](../PAPER2_DATASETS/options.md) | Verify all ten targets and the monthly refits, including when each input becomes available. |
 | [VOLARE](../PAPER2_DATASETS/volare.md) | Obtain the panel and distinguish forecasts at a point in time from averages across a period. |
 | [Daily yfinance](../PAPER2_DATASETS/yfinance.md) | The stock list, dates, adjustments and target need choices. Compare stock and ETF histories, conventional forecasts and learned views using only earlier inputs. |
-| [Six nucleotide tasks](../PAPER2_DATASETS/nucleotide.md) | Keep current vectors, including TATA LightGBM and DNN. Separately register `_per_series` and `_per_series_tabular` with separate searches and caches. Match samples, labels, groups and folds. Check held-out chromosomes 20 and 21 and Cohn coordinates. Resolve subset, size, models and settings for sequences. |
+| [Six nucleotide tasks](../PAPER2_DATASETS/nucleotide.md) | S · TATA additions only in Step 4 review. ARC 14433229 passed 2 diagnostic fits in 14.47 seconds with temporary registration. Ten other checks pending. Keep current vectors, including TATA LightGBM and DNN. Separately register `_per_series` and `_per_series_tabular` with separate searches and caches. Match samples, labels, groups and folds. Check held-out chromosomes 20 and 21 and Cohn coordinates. Resolve subset, size, models and settings for sequences. |
 | [Matbench](../PAPER2_DATASETS/matbench.md) | Match the six regression tasks to supplied folds and MAE. Check structure requirements. MODNet needs the selected tasks and their C02 results. |
 | [ProteinGym](../PAPER2_DATASETS/proteingym.md) | Match assays, mutation identifiers and position splits. Verify residue features before convolution and compare the source models. |
 

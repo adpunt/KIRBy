@@ -14,7 +14,7 @@ Write for an ML engineer who knows KIRBy and may be new to the subject. Use [KIR
 | View name | Features | Score and model | Model names | Metric units | Time for the named fit | Shared features and view | Keep, exclude or defer, with evidence |
 
 3. State which augmented features to keep or exclude using the paired results. Give the reason for each remaining downstream model exclusion. Keep shared reasons together and name each affected candidate.
-4. For each retained task, [check whether 5,000 features merits testing](#would-testing-5000-features-help). Give the conclusion in one sentence. Keep the measurements with the full results.
+4. For each dataset, [review C33 before the Pruned searches](#should-c33-run-upfront). Record the decision before requesting the hybrid searches. Check [an exact request for 5,000 features](#would-testing-5000-features-help) separately.
 5. Ask Adelaide to confirm or adjust the proposed selection. Link the full measurements and technical notes. Skip the recap and any discussion of choices already settled.
 
 A reason must connect evidence to an action. For example, if two audio views contain the same pitch measurements, name both and explain which measurements would be counted twice. If the overlap is only suspected, say what needs checking. Avoid claims of redundancy based on similar names or scores.
@@ -49,6 +49,16 @@ Give a short recommendation for each task. Name the strongest observed model and
 
 Keep a view that wins for one model visible even if its average gap is large. Leave trade-offs to Adelaide. No automatic removal for cost or automatic promotion of weak views to augmented features.
 
+## Should C33 run upfront?
+
+Adelaide, 29 December, on allowing every eligible C33 budget to win · “sure but this means it needs to be run upfront with the pruned searches, and this is a per-dataset question (something for the new datasets chat)”.
+
+The new datasets chat should bring one recommendation per dataset to Step 5. List the prediction tasks covered, including any conversion to vectors. Record Adelaide’s answer and the affected tasks in the handoff. Leave a missing answer open. The initial sweep can finish before this decision.
+
+- Report usable features, training samples per fold, eligible C33 requests, and evidence for a gain and its cost. Mark unmeasured gains or time explicitly. The current [C33 comparison](../tests/experiments/complexity/c33_budget_overfitting.py) uses vectors. Check compatibility separately for native inputs. A result on vectors cannot establish the native result.
+- Where included, plan C33 with Pruned. Make its search available as soon as the required Pruned settings exist. For each prediction asking for the best hybrid, wait for the eligible searches on the same training fold. All eligible C33 budgets may win, including requests based on the training sample count. Keep C33’s overfitting comparison intact.
+- Record any missing folds and any augmentation conditions C33 does not cover before release. Verify that settings learned from other folds cannot influence selection. Repeat selection on changed training labels where required. A missing comparison cannot be treated as a win for a smaller budget.
+
 ## Would testing 5,000 features help?
 
 Adelaide asked on 29 December to discuss a larger budget per dataset if the models benefit from more features and the compute time looks reasonable. The review compares 2,000 and 5,000 requested features. The review authorises no new search.
@@ -57,7 +67,7 @@ Adelaide asked on 29 December to discuss a larger budget per dataset if the mode
 - With the same model, settings, samples and validation folds, compare the best smaller budget with 1,000 and 2,000. Include any available measurements above 2,000 at their actual budgets. Report scores in the task metric, how often a gain repeats across folds and measured seconds for the same work. Separate scoring time from the time for the whole search.
 - The initial sweep compares standalone views and paired additions. A wider view can change the information as well as the width. If matched hybrid evidence is missing, say which scores and times are unmeasured. Return to the question when Pruned results are available. Step 5 can proceed without a hybrid search.
 
-Adelaide, 29 December · “if those are winning I want the winning combinations used”. Keep the overfitting comparison intact. Where a larger budget is eligible, compare the whole blueprint with the smaller alternatives on the same training fold using inner validation. Record which blueprint reaches prediction, including the downstream model, budget, settings, augmentation and features actually used. Report any mismatch. Never select a budget from final test scores. Per-task requests still need Adelaide’s decision.
+Adelaide, 29 December · “if those are winning I want the winning combinations used”. Keep the overfitting comparison intact. Where a larger budget is eligible, compare the whole blueprint with the smaller alternatives on the same training fold using inner validation. Record which blueprint reaches prediction, including the downstream model, budget, settings, augmentation and features actually used. Report any mismatch. Never select a budget from final test scores. Testing exactly 5,000 remains a separate decision for each dataset.
 
 ## Record Adelaide’s decision
 

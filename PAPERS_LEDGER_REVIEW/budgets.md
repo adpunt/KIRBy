@@ -2,6 +2,16 @@
 
 **29 December · “if those are winning I want the winning combinations used”.** Paper 2’s overfitting experiment (C33) uses its own selection. The usual predictions in Papers 2 and 3 cannot yet read a larger winner from C33. An exact 5,000-feature search has no score or time in the records below.
 
+## Which datasets should run C33 upfront?
+
+Adelaide, 29 December, on letting every eligible C33 budget compete · “sure but this means it needs to be run upfront with the pruned searches, and this is a per-dataset question (something for the new datasets chat)”.
+
+For each selected task, schedule C33 with Pruned. The order within a task matters. Pruned supplies the shorter list of settings used in C33. Experiments asking for the best hybrid must wait for the eligible comparisons on the same training fold. Independent experiments can proceed. Keep C33’s existing overfitting comparison and the current Pruned scores. Testing exactly 5,000 is a separate decision.
+
+The [current worker](../tests/experiments/papers/ledger.py#L866) waits for the required Pruned results on all five folds. [Reduced](../tests/experiments/reduction_record.py) currently combines them into one list. A held-out label can influence that list through a different training fold. Resolve [which training samples determine the list](../PAPERS_LEDGER_QUESTIONS.md#reduced--which-training-samples-should-determine-the-shorter-list) before using these results for prediction.
+
+The terminal reader’s `--c33` lists each task with verified original Pruned folds, planned C33 folds, earlier larger wins, whole-attempt seconds and whether donors exist. `--c33 logd` adds the winning combinations. Of the nine tasks with five verified original Pruned folds, seven also have all five C33 folds planned. ADME MDR1 and therapeutic humanness have only three planned. No dataset is selected by this report. [Step 5](../PAPER2_DATASETS/step5.md#should-c33-run-upfront) covers new tasks.
+
 ## When did more than 2,000 win?
 
 The [October record](c33_choices.tsv) contains two downstream models per fold. Compare the best inner validation score at up to 2,000 features with the best above 2,000. Larger requests won on **13 of 61 folds**, smaller requests on 47. One hERG blocking fold tied at the precision in the logs.
@@ -59,7 +69,7 @@ C33 evaluates the original views. It cannot by itself establish which larger cap
 
 ## How should the winner reach prediction?
 
-1. Preserve the current Pruned results and the overfitting comparison. Confirm the eligible larger budgets and augmentation choices per task before fitting. Use only settings obtained from that outer fold’s training samples.
+1. Preserve the current Pruned results and the overfitting comparison. Confirm the tasks, folds and augmentation choices before fitting. Every eligible C33 budget can win. Use only settings obtained from that outer fold’s training samples.
 2. Compare eligible larger and smaller hybrids using the same ordered training samples, labels, inner folds, inputs, downstream model settings and metric. Where training labels change, repeat selection with the changed labels.
 3. Supply the winning blueprint including the model, requested budget, views, feature selection settings and augmentation to experiments asking for the best hybrid. Respect experiments specifying their own budget or method.
 4. Check the saved features and prediction against a rebuild of the same winner. Record time, requested features and actual width. An October result alone cannot establish a winner for December.

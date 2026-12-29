@@ -39,8 +39,14 @@ def test_portable_reader_works_in_a_separate_directory(tmp_path):
             ([], 'Dated ARC report'), (['--budget-times'], 'Awaiting comparable results on 23 tasks'),
             (['--budget-times', 'adme_rlm'], '12,517.39 → 17,870.78 s'),
             (['--budget-winners'], 'Above 2,000 won on 13 of 61 folds.'),
+            (['--c33'], '7 of those also have all five C33 folds planned.'),
+            (['--c33', 'logd'], 'logd 0/5 3/5 4/5 111,354.3 yes'),
+            (['--c33', 'abagym_EGFR'], 'abagym_EGFR 5/5 5/5 3/5 13,761.7 no'),
+            (['--c33', 'adme_rlm'], 'adme_rlm 4/5 3/5 — — yes'),
             (['--budget-winners', 'abagym_EGFR'], '0.4442 0.4451 svm 8,000 7,987'),
             (['--intake', 'Crop'], '4,899 validation samples'), (['--intake'], 'LSST held'),
+            (['--intake', 'RML22'], '3 diagnostic fits in 26.97 seconds'),
+            (['--intake', 'nucleotide'], '2 diagnostic fits in 14.47 seconds'),
             (['--intake', 'DroneRF'], '14 diagnostic fits and 2 saved-result checks'),
             (['--next', 'live'], '--no-sync --max-units 1')]:
         result = subprocess.run([sys.executable, '-I', '-S', '-B', str(guide), *args],
@@ -50,6 +56,18 @@ def test_portable_reader_works_in_a_separate_directory(tmp_path):
         display = result.stdout.replace(str(guide), '<reader>')
         assert '/Users/apunt/' not in display and '/Volumes/' not in display
     assert list(tmp_path.iterdir()) == [guide]
+
+
+def test_c33_decisions_cover_every_task_once(capsys):
+    tasks = master.read_tasks()
+    assert master.main(['--c33']) == 0
+    text = capsys.readouterr().out
+    assert '54 folds' in text and 'No dataset selected' in text
+    entries = [line.split() for line in text.splitlines() if line.split()[0] in tasks]
+    assert [entry[0] for entry in entries] == list(tasks)
+    assert ['herg', '0/5', '3/5', '3/5*', '78,262.5', 'yes'] in entries
+    assert sum(entry[3] != '—' for entry in entries) == 13
+    assert master.main(['--c33', 'unknown']) != 0
 
 
 def test_original_pruned_winning_budgets():

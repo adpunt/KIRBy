@@ -20,17 +20,19 @@ The [ARC comparison on 28 December](PAPERS_LEDGER_REVIEW/searches.md#can-another
 
 On 29 December ARC found 68,368 matching Pruned scores for the combined list and 7,360 for the separate lists. That leaves 11,192 and 2,928 settings respectively without a matching score. The counts describe unchanged training labels. For predictions I recommend deriving each list from that fold’s training samples. Combining the lists can still describe how often Reduced recovers a Pruned score. Differences in test error and ARC time are unmeasured.
 
-#### budgets · Which larger budgets can win a prediction?
+#### budgets · Which datasets should run C33 with Pruned?
+
+On allowing every eligible C33 budget to win, Adelaide wrote on 29 December, “sure but this means it needs to be run upfront with the pruned searches, and this is a per-dataset question (something for the new datasets chat)”. Use `--c33` for the current tasks. The [new datasets chat](PAPER2_DATASETS/step5.md#should-c33-run-upfront) takes this decision to Step 5 before requesting hybrid searches.
 
 The December Pruned search ends at 2,000. [C33](PAPERS_LEDGER_REVIEW/budgets.md) already requests 4,000, 8,000 and budgets based on training sample counts. Its original hybrids can be compared on 141 of the 195 folds planned for prediction. Covering all five folds on every task would need 54 further fold comparisons. In October, 4,000 or 8,000 beat the best smaller budget on eight of 61 folds. Including the budgets based on training sample counts raised that to thirteen. Exact 5,000 scores and times are unmeasured.
 
 The main predictions currently read the main search. C33 records a separate winner for its own comparison. In October the LogD DNN on outer fold 3 scored 0.4358 inner RMSE at 2,000 features. The DNN lost at 4,000 and 8,000 but won at 5,028 with 0.4338. C33 calculated 5,028 from the smallest training set of 4,022 samples.
 
-Comparing scores already saved by C33 adds no search fits. Checking the saved features and fitting the winning model still take time. ARC time for the 54 missing comparisons is unmeasured. I recommend comparing all eligible budgets on the same training samples and inner folds, using the winning blueprint for prediction.
+Comparing scores already saved by C33 adds no search fits. Checking the saved features and fitting the winning model still take time. ARC time for the 54 missing comparisons is unmeasured. For a selected task, compare all eligible budgets on the same training samples and inner folds, using the winning blueprint for prediction.
 
 I recommend checking EGFR first. In October the SVM won above 2,000 on three of five folds. In December the SVM improved by 0.01125 Spearman from 1,000 to 2,000, at an extra 264 seconds across the five folds.
 
-The open choices are which tasks and budgets to include and whether to test capped and uncapped hybrids at the larger budgets on tasks with donors. Keep the existing Pruned searches and C33 intact.
+The decisions still needed are which tasks to include, how to cover folds outside C33, and whether to test capped and uncapped hybrids at the larger budgets on tasks with donors. An exact 5,000 request is separate. Keep the existing Pruned searches and C33 intact.
 
 #### stopping · Which samples tell the final network when to stop?
 

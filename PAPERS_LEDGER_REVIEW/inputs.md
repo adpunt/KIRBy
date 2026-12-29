@@ -25,7 +25,7 @@ Paths in backticks refer to the Mac checkout. Several of these files have yet to
 
 **FI-2010 · Step 3 received on 29 December.** [Ten task records](../PAPER2_DATASETS/fi2010.md#task-records) cover 10, 20, 30, 50 and 100 events, each with a sequence and a vector. All ten remain on hold for the T defaults and Adelaide’s release. The [local report](../PAPER2_DATASETS/fi2010_step3.md) records temporary CPU checks. Only the two 10-event tasks have separate measurements of both inputs alone and their combination in the matched worker checks. No registration, Step 4 work, search or job is authorised by [the handoff](../PAPER2_DATASETS/fi2010_deployment.md#message-for-the-ledger-chat).
 
-**Step 5.** Use the [feature budget review](../PAPER2_DATASETS/step5.md#would-testing-5000-features-help) for each new task. A standalone comparison cannot establish whether a larger hybrid budget helps.
+**Step 5.** For each retained dataset, [ask whether C33 should run with Pruned](../PAPER2_DATASETS/step5.md#should-c33-run-upfront) before requesting hybrid searches. For an exact request of 5,000, use the [feature budget review](../PAPER2_DATASETS/step5.md#would-testing-5000-features-help) for each new task. A standalone comparison cannot establish whether a larger hybrid budget helps.
 
 **Mac checks on 29 December.** 182 tests passed in 55.16 seconds (`intake131b.log`). In a ledger with both types, the worker could claim S while T remained waiting. The T restriction also applied after transformation to tabular input. Earlier LSST and Crop fit keys remained usable. These tests used temporary settings and saved no production result. In a separate check of the registered requests, LSST, Crop and RoBo6 could use CPU for the examples. All ten FI-2010 examples waited on both CPU and GPU, including the tabular versions (`series133a.log`).
 
@@ -36,6 +36,17 @@ Paths in backticks refer to the Mac checkout. Several of these files have yet to
 **Width by training fold.** For a [Crop vector with a fitted width](../PAPER2_DATASETS/before_the_sweep.md#narrow-views-in-the-first-sweep), the initial list can record `width="fitted"`. The [reader](../tests/experiments/papers/sweep_measurements.py) checks the training and held-out feature counts against the saved names, samples, predictions and score. A realised width of one or two keeps the standalone result and holds selection for a separate addition. LSST vectors have a [separate check](lsst.md#fitted-vectors) for feature counts and order. Native inputs still require a fixed trajectory count.
 
 **Verification on the Mac.** All 205 checks in `crop138a.log` passed in 49.08 seconds. The [Crop tests](../tests/test_papers_sweep_crop_widths.py) used artificial samples and different feature counts across two training folds. They preserved the standalone result at widths one and two, held selection and detected a changed count, changed feature order or missing evidence. The first production run still requires review and an isolated check on ARC.
+
+### RML22 and promoter TATA on ARC
+
+[29 December at 20:43 UTC](../PAPER2_DATASETS/interactive.md#rml22-and-tata) · On job 14433229 both diagnostic runs passed in parallel. All five CPU fits passed the audit, report and prediction checks. Each used temporary registration and an isolated sample. Only those inputs reached Step 4 review. No initial sweep opened.
+
+| Dataset | Checked on ARC | Elapsed seconds |
+|---|---|---:|
+| RML22 | 33 training samples. 18 trajectories with I/Q, 11 features with I/Q means and a separate 42-feature TSF conversion. | 26.97 |
+| Promoter TATA | 16 training samples. 5 trajectories with GC and 85 features with global GC. | 14.47 |
+
+Before selection, check each addition with the matching starting fit and the added view alone. A conversion of another view cannot supply that score. Keep the six existing nucleotide vector tasks unchanged. Ten further nucleotide checks are pending. The [shared record](../PAPER2_DATASETS/interactive.md#rml22-and-tata) lists the revisions, times, memory and evidence directories under `checks.r8jbRuWw`.
 
 ### DroneRF on ARC
 
@@ -49,7 +60,7 @@ Paths in backticks refer to the Mac checkout. Several of these files have yet to
 
 **Reusing the evidence.** The [first report](../PAPER2_DATASETS/interactive.md#dronerf-detection--29-december) used `drone.YdRO5K0K` and the second used `drone.VenwCJRh` under `/data/stat-ecr/scat9264`. The diagnostic input and all 64 named files in the Mac copy of the transfer passed checksum checks. All 40 fit dependencies matched revision `d39d5302cf1153df1d5278f1277113219fa81c64d9f597a1e1e0298a750dfcb1`. The 14 saved Mac fits had separate diagnostic keys. Their scores cannot count towards production.
 
-**Still held.** On a separate [Mac example](../PAPER2_DATASETS/dronerf_step3.md#local-results) with 72 training samples, tsfresh selected zero features for departure. At ten positions R-STSF produced six autoregressive coefficients and needed at least seven. Neither case was in the 16 ARC checks. Keep views that need receiver alignment diagnostic until the timing is verified.
+**Still held.** On a separate [Mac example](../PAPER2_DATASETS/dronerf_step3.md#local-results) with 72 training samples, tsfresh selected zero features for departure. At ten positions R-STSF produced six autoregressive coefficients and needed at least seven. Neither case was in the 16 ARC checks. Separate Mac checks selected 11 burst features for both inputs and R-STSF passed at 12 positions. Those results do not clear the two failed cases. Keep views that need receiver alignment diagnostic until the timing is verified.
 
 **Before the initial sweep.** The [full input files](../PAPER2_DATASETS/dronerf_step3.md#arc-inputs), settings, groups, metrics and full-size costs still need checking. The diagnostic used quantiles with random forest 620 for sequences and random forest for vectors. The [shared registration](../tests/experiments/papers/model_sweep.py), [independent list of fits](../tests/experiments/papers/sweep_inventory.py) and [checks on saved inputs](../tests/experiments/papers/sweep_measurements.py) still need to cover all eight tasks. Check the approved Full defaults, research comparisons, standalone views and additions against that list. Repeat affected interactive checks before release. Keep source comparisons, F41 and hybrid searches separate.
 

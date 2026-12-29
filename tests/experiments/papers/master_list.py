@@ -444,14 +444,53 @@ def _c33_plan(item):
                                     'folds 0–2 only. No C33 result planned for folds 3 and 4.')
 
 
-def show_budget_choices(tasks, folds, only):
+def show_c33(tasks, snapshot, earlier, only):
+    """Review the order of work for one task or all tasks without opening a search."""
+    if only != 'all' and only not in tasks:
+        raise ValueError('Unknown task. See PAPERS_LEDGER_REVIEW/tasks.tsv')
+    date, states = snapshot
+    folds = read_budget_choices(earlier)
+    names = [only] if only != 'all' else list(tasks)
+    print('C33 · decide per dataset before hybrid searches. All eligible budgets can win.')
+    print('Pruned settings → C33 on the same training fold → compare by inner validation → predict.')
+    print(f'Original Pruned folds verified on ARC · {date}. C33 folds are planned only.')
+    print('October wins above 2,000 compare inner scores. Time covers the whole October attempt.')
+    print(f"{'Task':24} {'Pruned':>7} {'C33 plan':>9} {'Oct wins':>9} {'Oct seconds':>12} {'Donors':>7}")
+    missing, complete, both = 0, 0, 0
+    for name in names:
+        planned = tasks[name]['c33_folds']
+        verified = states[name].count('verified')
+        missing += 5 - planned
+        complete += int(verified == 5)
+        both += int(verified == planned == 5)
+        wins, seconds = '—', '—'
+        if name in earlier[1]:
+            _, _, n, elapsed = earlier[1][name]
+            results = [budget_comparison(folds[name, f])[0] for f in range(n)]
+            wins = f"{results.count('larger')}/{n}" + ('*' if 'tie' in results else '')
+            seconds = f'{elapsed:,.1f}'
+        donors = 'yes' if tasks[name]['donors'] else 'no'
+        print(f'{name:24} {verified:5}/5 {planned:7}/5 {wins:>9} {seconds:>12} {donors:>7}')
+    if only == 'all':
+        print(f'All five original Pruned folds verified for {complete} of {len(names)} tasks. '
+              f'{both} of those also have all five C33 folds planned.')
+        print(f'C33 lacks {missing} folds for five-fold coverage. * Tie excluded. — No October result.')
+    else:
+        print(_c33_plan(tasks[only]))
+        show_budget_choices(tasks, folds, only, with_plan=False)
+    if any(tasks[n]['donors'] for n in names):
+        print('C33 tests original views. Its results cannot identify larger capped or uncapped winners.')
+    print('No dataset selected here. December C33 time and the cost of exactly 5,000 are unmeasured.')
+
+
+def show_budget_choices(tasks, folds, only, *, with_plan=True):
     if only != 'all' and only not in tasks:
         raise ValueError('Unknown task. See PAPERS_LEDGER_REVIEW/tasks.tsv')
     if only == 'all':
         planned = sum(item['c33_folds'] for item in tasks.values())
         print(f'Current C33 plan · {planned} of {5 * len(tasks)} folds. '
               'A prediction can only use a winner from its own training fold.')
-    else:
+    elif with_plan:
         print(_c33_plan(tasks[only]))
     comparisons = {key: budget_comparison(entries) for key, entries in folds.items()
                    if only in ('all', key[0])}
@@ -1056,6 +1095,8 @@ def main(argv=None):
                        help='dated original Pruned folds, optionally by status, or pretraining comparisons')
     group.add_argument('--task', metavar='NAME', help='e.g. qm9, herg or ginkgo_acsins')
     group.add_argument('--intake', nargs='?', const='', metavar='DATASET')
+    group.add_argument('--c33', nargs='?', const='all', metavar='TASK',
+                       help='compare planned folds, verified Pruned folds and earlier C33 wins and time')
     group.add_argument('--budget-winners', nargs='?', const='all', metavar='TASK',
                        help='October C33 inner scores by fold and the settings used for prediction')
     group.add_argument('--budget-times', nargs='?', const='all', metavar='TASK',
@@ -1090,6 +1131,9 @@ def main(argv=None):
         review = RESULTS.read_text(encoding='utf-8')
         results = table(review)
         tasks = read_tasks()
+        if args.c33:
+            show_c33(tasks, read_folds(tasks, summary), read_earlier(tasks), args.c33)
+            return 0
         if args.budget_winners:
             folds = read_budget_choices(read_earlier(tasks))
             show_budget_choices(tasks, folds, args.budget_winners)
@@ -1144,7 +1188,7 @@ def main(argv=None):
                        if line.startswith('Next on ARC')]
             print('Next · ' + action)
             print(f'python3 -B {COPY or Path(__file__).resolve()} --next')
-            print('Options · --next live, --folds, --choices, --intake, --budget-times, --budget-winners')
+            print('Options · --next live, --folds, --choices, --intake, --c33, --budget-times, --budget-winners')
             return 0
         print('From the master list. No live ARC status or result checks.')
         if args.result:
