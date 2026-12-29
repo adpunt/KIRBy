@@ -295,6 +295,9 @@ def validate(data, dataset, folds):
                  and data['budgets'] == policy['requested'] == policy['surviving'] == budgets
                  and policy['dropped'] == policy['dropped_above_train_rows'] == [], 'budget list')
         _selection(c33, data, folds, models, budgets)
+        from experiments.papers import budget_training
+        if budget_training.FIELD in data:
+            budget_training.validate(data, dataset, folds)
         for field in ('by_model', 'by_model_budget', 'picks_per_fold', 'summary'):
             _require(set(data[field]) == set(models), f'{field} models')
         for model in models:

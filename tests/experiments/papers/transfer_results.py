@@ -20,8 +20,9 @@ def _score(value):
     return type(value) in (float, int) and math.isfinite(value)
 
 
-def _recipe(row, grid, model, widths, donors, where):
+def _recipe(row, grid, model, widths, donors, where, *, fold=None):
     """The same search record is written for a diagonal and a two-fold exclusion."""
+    from experiments.papers import budget_selection
     from kirby.find_best_hybrid import _matched_evaluator_name
 
     bp = row['hybrid']
@@ -29,7 +30,9 @@ def _recipe(row, grid, model, widths, donors, where):
                   for e in grid['internal_evaluators']}
     counts = {n if n is not None and n < len(widths) else None for n in grid['rep_counts']}
     _require('error' not in row and _score(row['training_rows_score']) and _score(row['heldout_score'])
-             and bp['budget'] in grid['budgets'] and bp['rep_count'] in counts
+             and (bp['budget'] in grid['budgets'] or budget_selection.matches(
+                 fold, model, bp, row['training_rows_score'], step=False))
+             and bp['rep_count'] in counts
              and bp['importance_method'] in grid['importance_methods']
              and bp['allocation_method'] in grid['allocation_methods']
              and bp['internal_evaluator'] in evaluators and bp['aug_condition'] in selected_features.conditions(),
@@ -64,7 +67,7 @@ def _diagonal(table, records, model, grid, widths, donors):
                 _require(len(vocabulary) == current[name] and training_views._hash(vocabulary)
                          == fold['training_views'][name]['features_sha256'], f'{where} {name} names')
         row = fold['models'][model]
-        _recipe(row, grid, model, current, donors, where)
+        _recipe(row, grid, model, current, donors, where, fold=i)
         _require(table['fold_blueprints'][str(i)] == dict(row['hybrid'], width_built=row['width_built'])
                  and table['transfer_matrix'][f'{i},{i}'] == row['heldout_score']
                  and table['training_molecules_per_cell'][f'{i},{i}'] == row['n_train_molecules']

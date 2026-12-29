@@ -20,11 +20,13 @@ FOLDS = [0, 1, 2]
 
 
 def _write(monkeypatch, task=TASK, *, duplicate=False, fail_random=False, problem=None, large=False,
-           source=None):
+           source=None, reduction=None):
     for name in ('KIRBY_FIRST_FOLDS', 'KIRBY_LOCAL_GRID', 'KIRBY_SEARCH_BUDGETS',
                  'KIRBY_SEARCH_AUG', 'KIRBY_REDUCED_SEARCH'):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv('KIRBY_PAPERS_RUN', 'synthetic')
+    if reduction is not None:
+        monkeypatch.setenv('KIRBY_REDUCED_SEARCH', json.dumps(reduction))
     monkeypatch.setenv('KIRBY_SEARCH_SPACE', 'full')
     monkeypatch.setenv('KIRBY_TUNE', '0')
     monkeypatch.setitem(complexity_helpers.DATASET_REPS, task, {'general': ['a', 'b']})
@@ -66,6 +68,10 @@ def _write(monkeypatch, task=TASK, *, duplicate=False, fail_random=False, proble
         best = {m: {b: dict(model=m, budget=b, score_mean=score, **settings,
                             blueprint=bp(b), tune=False)
                     for b, score in inner.items()} for m in models}
+        if reduction is not None:
+            for entries in best.values():
+                for entry in entries.values():
+                    entry.update(fold_scores=[entry['score_mean']] * 5, n_folds_scored=5)
         if problem == 'timed':
             for entries in best.values():
                 for b, entry in entries.items():

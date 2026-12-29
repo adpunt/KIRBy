@@ -634,8 +634,8 @@ class PapersLedger(L_mod.Ledger):
             return 'its representation files failed to build (see Failed units)'
         if name in P.GATED_STEPS and (not isinstance(st.get('open'), dict)
                                       or st['open'].get(name) is not True):
-            from experiments.papers import early_experiments
-            allowed = early_experiments.chosen(st, name)
+            from experiments.papers import budget_schedule
+            allowed = budget_schedule.allowed(st, name, row['dataset'])
             if not allowed or not set(allowed).intersection(stage['units']):
                 return f'step {name} is not open in RUN_SETTINGS.json'
         if model_sweep.SMOKE in st:
@@ -1142,10 +1142,13 @@ class PapersLedger(L_mod.Ledger):
         """
         options = self.settings(reload=False).get('paper3', {})
         if stage['name'] in ('paper2', 'paper3'):
-            from experiments.papers import early_experiments
-            allowed = early_experiments.chosen(self._settings, stage['name'])
+            from experiments.papers import budget_schedule
+            allowed = budget_schedule.allowed(self._settings, stage['name'], row['dataset'])
             if allowed and unit_key not in allowed:
                 return 'only these experiments are open in this paper: ' + ', '.join(allowed)
+            why = budget_schedule.hold(self, row, stage['name'], unit_key)
+            if why:
+                return why
         if stage['name'] in P.ACTIVE_SEARCH_STEPS:
             from experiments.papers import main_augmentation, search_inputs
             try:
@@ -1453,6 +1456,9 @@ class PapersLedger(L_mod.Ledger):
             full_check.validate(self.root, settings, name, key, data)
         elif step == 'paper2':
             paper2.validate(data, name, key, settings, complexity_dir=self.root / 'complexity')
+            if key == 'c33':
+                from experiments.papers import budget_prediction
+                budget_prediction.check_source(settings, name, data)
         elif step == P.PRETRAINING_STEP:
             from experiments.papers import pretraining_ready
             from experiments.papers.pretraining_files import ledger_settings
@@ -1770,6 +1776,7 @@ def _smoke_settings(source, root):
         if path and root.resolve().is_relative_to(Path(path).resolve()):
             raise ValueError('The smoke run needs a folder outside the original run and caches')
     st.pop('early_experiments', None)
+    st.pop('c33_before_prediction', None)
     st.update(cache_dir=str(root / 'cache'))
     return st
 

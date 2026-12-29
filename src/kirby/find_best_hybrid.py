@@ -13041,6 +13041,30 @@ def _outer_fit_score(X_train, y_train, X_test, y_test, model_name, task_type,
     return float(score), metrics
 
 
+def _inner_settings_by_fold(settings, search, count):
+    """Restrict the search methods separately on each outer training fold."""
+    if not isinstance(settings, (list, tuple)) or len(settings) != count:
+        raise ValueError("Expected settings for each outer fold being evaluated")
+    fields = ('allocation_methods', 'importance_methods', 'internal_evaluators', 'rep_counts')
+    checked = []
+    for i, values in enumerate(settings):
+        if not isinstance(values, dict) or values.keys() != {*fields, 'cache_namespace'}:
+            raise ValueError(f"Unexpected inner search settings for outer fold {i}")
+        key = values['cache_namespace']
+        if (not isinstance(key, str) or not key.isascii() or not key.replace('_', '').isalnum()
+                or search.get('cache_namespace')):
+            raise ValueError(f"Invalid search cache name for outer fold {i}")
+        fold = {'cache_namespace': key}
+        for field in fields:
+            subset = values[field]
+            if (not isinstance(subset, list) or not subset or any(type(v) not in (int, str, type(None)) for v in subset)
+                    or subset != [v for v in search.get(field, ()) if v in subset]):
+                raise ValueError(f"Check {field} for outer fold {i} against the search grid")
+            fold[field] = list(subset)
+        checked.append(fold)
+    return checked
+
+
 def nested_cv_evaluate(
     base_reps: Dict[str, np.ndarray],
     labels: np.ndarray,
@@ -13055,6 +13079,7 @@ def nested_cv_evaluate(
     outer_rep_builders: Optional[Dict[str, Callable]] = None,
     outer_rep_builders_id: Optional[str] = None,
     score_selected_training: bool = False,
+    inner_settings_by_fold: Optional[Sequence[dict]] = None,
     **search_kwargs,
 ) -> NestedCVResult:
     """Nested CV: the honest hybrid-vs-baseline comparison.
@@ -13116,6 +13141,10 @@ def nested_cv_evaluate(
             score from the same fit as the held-out score in by_model_budget.
             Only the budget selected by inner validation gets a training score
             on that fold. This option does not enter the search.
+        inner_settings_by_fold: Optional ordered subsets of allocation methods,
+            importance methods, internal evaluators and representation counts.
+            Supply a separate cache name for each training fold. The models,
+            budgets, splits and metric are shared by all folds.
         **search_kwargs: Forwarded to find_best_hybrid (budgets, metric,
             task_type, augmentations, ...).
 
@@ -13344,6 +13373,8 @@ def nested_cv_evaluate(
             print(f"Nested CV: running outer folds 0..{len(outer_folds) - 1} "
                   f"of the {n_layout}-fold layout")
     n_outer = len(outer_folds)
+    if inner_settings_by_fold is not None:
+        inner_settings_by_fold = _inner_settings_by_fold(inner_settings_by_fold, search_kwargs, n_outer)
 
     # {model: [per-outer-fold score]}
     hybrid_folds: Dict[str, List[Optional[float]]] = {}
@@ -13506,6 +13537,8 @@ def nested_cv_evaluate(
                      if full_augs else None)
 
         inner_kwargs = dict(search_kwargs)
+        if inner_settings_by_fold is not None:
+            inner_kwargs.update(inner_settings_by_fold[fold_i])
         inner_kwargs['verbose'] = verbose
         inner_kwargs['augmentations'] = train_augs
         # Each outer fold searches a DIFFERENT training subset. Give each its

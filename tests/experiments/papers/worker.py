@@ -124,9 +124,10 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
         if reason:
             raise ValueError(reason)
     if stage_name in ('paper2', 'paper3') and not verify_only:
-        from experiments.papers import early_experiments
-        allowed = early_experiments.chosen(st, stage_name)
-        if allowed and unit_key not in allowed:
+        from experiments.papers import budget_schedule
+        allowed = budget_schedule.allowed(st, stage_name, row['dataset'])
+        limited = (budget_schedule.FIELD in st and st['open'].get(stage_name) is not True)
+        if (limited or allowed) and unit_key not in allowed:
             raise ValueError(f'{unit_key} is outside the experiments open in {stage_name}')
     if P.model_sweep.SMOKE in st:
         current = PapersLedger(run_root)
@@ -195,8 +196,10 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
         env.update(KIRBY_PAPERS_CLEAN_READ='1', KIRBY_TUNE='0')
     mode = additional_search.mode(stage_name, unit_key, row['dataset'])
     if mode:
-        env[mode] = json.dumps(reduction_request(
-            st, row, paper3=stage_name in ('paper3', P.NOISE_REST_STEP)))
+        from experiments.papers import budget_schedule
+        request = reduction_request(st, row, paper3=stage_name in ('paper3', P.NOISE_REST_STEP))
+        env[mode] = json.dumps(budget_schedule.configure(
+            request, st, row['dataset'], stage_name, unit_key))
         env.update(KIRBY_TUNE='0', KIRBY_RESULT_DB='1')
         if mode == additional_search.REDUCED:
             env['KIRBY_SEARCH_PRUNING'] = 'none'

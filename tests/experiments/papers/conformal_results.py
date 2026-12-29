@@ -100,6 +100,7 @@ def _slots(data, fold, model, grid, info, widths, where):
         _require('error' not in row and row['slot'] == f'base{i}' and set(row['conditions']) == {'single'}
                  and fit['n_features_built'] == widths[row['rep']], f'{name} view')
         splits.add(_fit(fit, fold, model, info, 'single', None, widths, name))
+    from experiments.papers import budget_selection
     evaluators = {_matched_evaluator_name(model) if e == 'match' else e
                   for e in grid['internal_evaluators']}
     counts = {n if n is not None and n < len(widths) else None for n in grid['rep_counts']}
@@ -109,7 +110,9 @@ def _slots(data, fold, model, grid, info, widths, where):
         expected = set(c08.PAPER2_CONDITIONS)
         _require('error' not in row and row['slot'] == f'hybrid{i}' and set(fits) == expected
                  and set(c08.HYBRID_FIELDS) <= row.keys() and row['label'] and row['aug_condition'] in selected_features.conditions()
-                 and row['budget'] in grid['budgets'] and row['rep_count'] in counts
+                 and (row['budget'] in grid['budgets'] or budget_selection.matches(
+                     fold['fold'], model, row, fits['optimal']['train_row_score']))
+                 and row['rep_count'] in counts
                  and row['allocation_method'] in grid['allocation_methods']
                  and row['importance_method'] in grid['importance_methods']
                  and row['internal_evaluator'] in evaluators, f'{name} recipe or conditions')

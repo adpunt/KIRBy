@@ -620,7 +620,7 @@ def _same_width_budgets(rows):
 def _standard_selection_fold(isearch, fold_i, tr, te, reps, labels, groups, *,
                              models, dataset_name, task_type, metric_name,
                              metric_fn, lower_is_better, seed,
-                             baselines_by_model):
+                             baselines_by_model, for_prediction=False):
     """2 base representations + 2 hybrids per decided model for ONE outer fold.
 
     Both rankings come from `isearch`, this fold's own search on its training
@@ -767,7 +767,9 @@ def _standard_selection_fold(isearch, fold_i, tr, te, reps, labels, groups, *,
                     r: int(len(info['selected_indices']))
                     for r, info in (fi or {}).items()
                     if isinstance(info, dict) and 'selected_indices' in info}
-                if papers and n_chosen == 0:
+                if papers and (n_chosen == 0 or for_prediction):
+                    if for_prediction:
+                        row['inner_scores'] = list(e['fold_scores'])
                     row['rebuild'] = budget_blueprints.record(
                         rec['training_inputs_sha256'], m, row, bp, sig, X_tr_h, X_te_h,
                         e.get('tune') or tune_outer or tuned.get(m) is not None)
@@ -966,7 +968,7 @@ def run(data, config, output_dir, dataset_name):
     budgets = sorted(set(budgets) | set(extra))
     search_kw['budgets'] = list(budgets)
     from experiments.papers import reduced_nested
-    reduction = reduced_nested.apply(search_kw, dataset_name, 'c33')
+    reduction = reduced_nested.apply(search_kw, dataset_name, 'c33', outer_count=n_outer_folds_run)
     budgets_outside_decided = [b for b in budgets if b not in decided_budgets]
 
     print(f"  dataset:        {dataset_name}")
@@ -1095,12 +1097,15 @@ def run(data, config, output_dir, dataset_name):
             dataset_name=dataset_name, task_type=task_type,
             metric_name=metric_name, metric_fn=metric_fn,
             lower_is_better=lower, seed=seed,
-            baselines_by_model=getattr(result, 'baselines_by_model', None))
+            baselines_by_model=getattr(result, 'baselines_by_model', None),
+            for_prediction=search_kw.get('inner_settings_by_fold') is not None)
         rec.update(paper2_views.details(fold_views[i]))
         rec['cache_namespace'] = nested_cv_cache_namespace(i, n_outer_folds,
                                                            seed)
         if reduction:
-            rec['cache_namespace'] += '__' + search_kw['cache_namespace']
+            settings = search_kw.get('inner_settings_by_fold')
+            selected = settings[i] if settings is not None else search_kw
+            rec['cache_namespace'] += '__' + selected['cache_namespace']
         if rec['search_failed']:
             missing.append(f'outer fold {i}: {rec["search_failed"]}')
         for m, mr in (rec.get('models') or {}).items():

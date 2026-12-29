@@ -217,6 +217,7 @@ def _task_scores(item, dataset, n_val, mutation_groups=None):
 
 def _training_scores(record, dataset, models, budgets):
     from experiments.complexity.c02_complexity_grid import CONFIGURATION_FIELDS, _selected_config
+    from experiments.papers import budget_selection
     from kirby.registry import require
 
     lower = require(dataset).lower_is_better
@@ -254,13 +255,21 @@ def _training_scores(record, dataset, models, budgets):
             tied = sorted(m for m, score in scores.items() if score == best[model, budget])
             if summary.get('aug_condition') not in tied or summary.get('tied_conditions') != tied:
                 raise ValueError(f'Inconsistent c02 winning condition for {dataset} {model} {budget}')
+    additional, scores = budget_selection.c02(dataset, record['fold'])
+    if (('c33_training_scores' in record) != (scores is not None)
+            or record.get('c33_training_scores') != scores):
+        raise ValueError(f'Different C33 scores for {dataset} fold {record["fold"]}')
     for model in models:
         first = record['standard_selection'][model]['hybrids'][0]
         tested = dict(first, model=model, score_mean=paper2._score(first, 'train_score'))
-        winner = _selected_config(tested, configs[model], lower)
+        candidates = configs[model] + [r for r in additional if r['model'] == model]
+        winner = _selected_config(tested, candidates, lower)
         saved = record['best_by_model'][model]
         table = record['heatmap'][model]
-        summary = table.get(first['budget']) or table[str(first['budget'])]
+        if winner in additional:
+            summary = winner
+        else:
+            summary = table.get(first['budget']) or table[str(first['budget'])]
         if (any(saved[k] != winner[k] for k in (*CONFIGURATION_FIELDS, 'score_mean', 'n_features'))
                 or saved.get('aug_condition', 'none') != first['aug_condition']
                 or summary.get('aug_condition', 'none') != first['aug_condition']
@@ -286,6 +295,11 @@ def validate_c02_fold(record, dataset, index, count, n_train, n_val, models, wid
         widths = _fold_widths(record, widths, f'{dataset} fold {index}')
         width = sum(widths.values())
         best = _training_scores(record, dataset, models, budgets)
+        from experiments.papers import budget_selection
+        for b, results in record['pca'].items():
+            if int(b) not in budgets and any(r['n_components'] != min(int(b), width, n_train - 1)
+                                             for r in results.values()):
+                raise ValueError(f'Wrong PCA width for a C33 selection on {dataset} fold {index}')
         for budget in budgets:
             key = str(budget) if saved else budget
             expected = min(budget, width, n_train - 1)
@@ -310,7 +324,9 @@ def validate_c02_fold(record, dataset, index, count, n_train, n_val, models, wid
                 if item['slot'] != f'base{i}' or item['n_features'] != widths[item['rep']]:
                     raise ValueError(f'Wrong c02 base view for {dataset} fold {index} {model}')
             for i, item in enumerate(hybrids, 1):
-                if (item['slot'] != f'hybrid{i}' or item['budget'] not in budgets
+                eligible = (item['budget'] in budgets or budget_selection.matches(
+                    index, model, item, item['train_score']))
+                if (item['slot'] != f'hybrid{i}' or not eligible
                         or not _positive(item['n_features_built'])
                         or item['aug_condition'] not in selected_features.conditions(dataset)):
                     raise ValueError(f'Wrong c02 hybrid for {dataset} fold {index} {model}')

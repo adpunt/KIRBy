@@ -243,6 +243,10 @@ def _run_fold(k, tr, va, *, reps, labels, groups, augs, dataset_name,
                 'n_features': r.get('n_features'),
             })
     rec['configs'] = configs
+    from experiments.papers import budget_selection
+    additional, scores = budget_selection.c02(dataset_name, k)
+    if scores is not None:
+        rec['c33_training_scores'] = scores
 
     heatmap, best_by_model, baselines = {}, {}, {}
     for m in models:
@@ -251,12 +255,13 @@ def _run_fold(k, tr, va, *, reps, labels, groups, augs, dataset_name,
         selection = sel.get(m) or {}
         chosen = None
         if 'searches' in selection and selection['hybrids']:
-            chosen = _selected_config(selection['hybrids'][0], mc, lower_is_better)
+            eligible = mc + [r for r in additional if r['model'] == m]
+            chosen = _selected_config(selection['hybrids'][0], eligible, lower_is_better)
         heatmap[m] = {}
         for b in budgets:
             bc = [c for c in mc if c['budget'] == b]
             if bc:
-                best = (chosen if chosen and chosen['budget'] == b
+                best = (chosen if chosen and chosen['budget'] == b and chosen in bc
                         else (min if lower_is_better else max)(bc, key=lambda c: c['score_mean']))
                 heatmap[m][b] = {'score': best['score_mean'],
                                  'n_features': best['n_features']}
@@ -372,10 +377,16 @@ def _run_fold(k, tr, va, *, reps, labels, groups, augs, dataset_name,
 
     # --- PCA baselines at each decided budget, held out --------------------
     pca = {}
-    for b in budgets:
+    # Keep the eight fixed comparisons. A larger winner also needs the
+    # matching PCA score for that fold and model only.
+    extras = {m: entry['budget'] for m, entry in best_by_model.items()
+              if additional and entry['budget'] not in budgets}
+    for b in [*budgets, *sorted(set(extras.values()))]:
         pca[b] = {}
         n_comp = min(int(b), X_concat.shape[1], len(tr) - 1)
         for m, factory in factories.items():
+            if b not in budgets and extras.get(m) != b:
+                continue
             ent = {'n_components': int(n_comp), 'heldout_score': None}
             if n_comp < 1:
                 ent['error'] = 'fewer than 2 training rows'

@@ -1,4 +1,4 @@
-"""Preserve the first C33 hybrid per model and verify a rebuild on the same fold."""
+"""Preserve the selected C33 hybrids and verify each rebuild on the same training fold."""
 import hashlib
 import json
 import os
@@ -30,9 +30,12 @@ def _features(signature, train, test):
 
 
 def _identity(source, model, winner, saved):
-    return _hash([source, model, winner['label'], winner['training_rows_score'],
-                  winner['n_features_built'], winner['features_by_rep'],
-                  saved['blueprint'], saved['features_sha256'], saved['tuned']])
+    parts = [source, model, winner['label'], winner['training_rows_score'],
+             winner['n_features_built'], winner['features_by_rep'],
+             saved['blueprint'], saved['features_sha256'], saved['tuned']]
+    if 'inner_scores' in winner:
+        parts.extend([winner['slot'], winner['inner_scores']])
+    return _hash(parts)
 
 
 def record(source, model, winner, blueprint, signature, train, test, tuned):
@@ -66,16 +69,11 @@ def check(fold, model, winner, views):
     return bp
 
 
-def rebuild(data, task, source, *, fold, model, n_outer_folds, seed):
-    """Return the checked blueprint and the exact matrices for this C33 model only.
-
-    This check never adds a budget to a search or chooses which search to use.
-    Predictions with changed training labels need their own selection.
-    """
+def _prepare(data, task, source, fold, n_outer_folds, seed):
+    """Prepare the training and held-out features once for all the selected models."""
     import numpy as np
-    from experiments import _shared
     from experiments.papers import budget_results, paper2, paper2_views
-    from kirby.find_best_hybrid import DEFAULT_N_FOLDS, get_model, _resolve_metric, nested_cv_outer_folds
+    from kirby.find_best_hybrid import nested_cv_outer_folds
 
     if not os.environ.get('KIRBY_PAPERS_RUN'):
         raise ValueError('Expected a Papers run for a c33 rebuild')
@@ -86,9 +84,34 @@ def rebuild(data, task, source, *, fold, model, n_outer_folds, seed):
         raise ValueError(f'No matching c33 comparison for {task} fold {fold}')
     budget_results.validate(data, task, folds)
     selection = data['per_fold'][folds.index(fold)]
-    if 'training_inputs_sha256' not in selection or model not in selection['models']:
+    if 'training_inputs_sha256' not in selection:
+        raise ValueError(f'No saved c33 blueprint for {task} fold {fold}')
+    labels = np.asarray(source['labels'])
+    groups = source['groups']
+    reps = paper2_views.prepare(source)
+    train, test = nested_cv_outer_folds(reps, labels, groups, n_outer_folds, seed, source['task_type'])[fold]
+    views = paper2_views.fit(reps, train)
+    paper2_views.check_saved(selection, views)
+    x = {k: np.asarray(v)[train] for k, v in views.items()}
+    y = labels[train]
+    g = None if groups is None else np.asarray(groups)[train]
+    expected = inputs(task, fold, seed, train, test, x, y, g, source['task_type'], selection['metric'])
+    if expected != selection['training_inputs_sha256']:
+        raise ValueError('Different c33 training samples, labels, groups or views')
+    x_test = {k: np.asarray(v)[test] for k, v in views.items()}
+    return selection, x, x_test, y, g
+
+
+def _blueprint(data, task, source, selection, seed, model, rank):
+    from kirby.find_best_hybrid import DEFAULT_N_FOLDS
+
+    fold = selection['fold']
+    if model not in selection['models']:
         raise ValueError(f'No saved c33 blueprint for {task} fold {fold} {model}')
-    winner = selection['models'][model]['hybrids'][0]
+    choices = selection['models'][model]['hybrids']
+    if type(rank) is not int or not 1 <= rank <= len(choices) or 'rebuild' not in choices[rank - 1]:
+        raise ValueError(f'No saved c33 hybrid {rank} for {task} fold {fold} {model}')
+    winner = choices[rank - 1]
     bp = check(selection, model, winner, data['pool']['reps'])
     if winner['rebuild']['tuned']:
         raise ValueError('The saved c33 blueprint does not specify the fitted tuning settings')
@@ -96,29 +119,50 @@ def rebuild(data, task, source, *, fold, model, n_outer_folds, seed):
             or bp.input_kind != 'vector' or bp.tabular_transformation or bp.forced_augmentations
             or list(source['reps']) != list(bp.reps)):
         raise ValueError('Different c33 splits, prediction task or views')
-    labels = np.asarray(source['labels'])
-    groups = source['groups']
-    reps = paper2_views.prepare(source)
-    train, test = nested_cv_outer_folds(reps, labels, groups, n_outer_folds, seed, bp.task_type)[fold]
-    views = paper2_views.fit(reps, train)
-    paper2_views.check_saved(selection, views)
-    x = {k: np.asarray(v)[train] for k, v in views.items()}
-    y = labels[train]
-    g = None if groups is None else np.asarray(groups)[train]
-    expected = inputs(task, fold, seed, train, test, x, y, g, bp.task_type, bp.metric)
-    if expected != selection['training_inputs_sha256']:
-        raise ValueError('Different c33 training samples, labels, groups or views')
-    estimator = get_model(model, bp.task_type, n_samples=len(train))
+    return winner, bp
+
+
+def _build(model, rank, winner, bp, x, x_test, y, g):
+    from experiments import _shared
+    from kirby.find_best_hybrid import get_model, _resolve_metric
+
+    estimator = get_model(model, bp.task_type, n_samples=len(y))
     metric, lower = _resolve_metric(bp.metric)
     if estimator is None or lower != bp.lower_is_better:
         raise ValueError('Different c33 model or metric')
-    x_test = {k: np.asarray(v)[test] for k, v in views.items()}
     fitted, held, details = _shared.build_fold_hybrid(
         x, x_test, y, bp, groups=g, precomputed_alloc_scores=bp.rep_scores,
         **_shared.fold_hybrid_scoring_kwargs(bp, model=estimator, metric_fn=metric, lower_is_better=lower))
     signature = _shared.hybrid_feature_signature(details)
     width = winner['n_features_built']
-    if (fitted.shape != (len(train), width) or held.shape != (len(test), width)
+    n_test = len(next(iter(x_test.values())))
+    if (fitted.shape != (len(y), width) or held.shape != (n_test, width)
             or _features(signature, fitted, held) != winner['rebuild']['features_sha256']):
-        raise ValueError('Different features from the first c33 hybrid')
+        raise ValueError(f'Different features from the selected c33 hybrid {rank}')
     return bp, fitted, held
+
+
+def rebuild(data, task, source, *, fold, model, n_outer_folds, seed, rank=1):
+    """Return the checked blueprint and the exact matrices for the requested hybrid."""
+    selection, *arrays = _prepare(data, task, source, fold, n_outer_folds, seed)
+    winner, bp = _blueprint(data, task, source, selection, seed, model, rank)
+    return _build(model, rank, winner, bp, *arrays)
+
+
+def verified(data, task, source, *, fold, n_outer_folds, seed):
+    """Recheck each fold's inputs. Remember only which exact rebuilds passed in this process."""
+    from experiments import _shared
+
+    selection, x, held, y, g = _prepare(data, task, source, fold, n_outer_folds, seed)
+    # The training signature deliberately omits held-out features. Include
+    # their values here because both matrices must match a previous rebuild.
+    test = _hash([(name, search_inputs.digest(a)) for name, a in held.items()])
+    for model, selected in selection['models'].items():
+        for rank, entry in enumerate(selected['hybrids'], 1):
+            winner, bp = _blueprint(data, task, source, selection, seed, model, rank)
+            key = ('c33-rebuild', os.environ['KIRBY_PAPERS_RUN'], task, fold, model, rank,
+                   winner['rebuild']['sha256'], test)
+            if key not in _shared._FOLD_SEARCH_MEMO:
+                _build(model, rank, winner, bp, x, held, y, g)
+                _shared._FOLD_SEARCH_MEMO[key] = True
+            yield model, entry, bp

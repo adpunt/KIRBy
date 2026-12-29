@@ -94,6 +94,13 @@ def read(task, reps, labels, groups, train, fold, n, seed, suffix, namespace,
                                         groups[train], details, grid, tier, objective, spec,
                                         source['source_sha256'], comparisons)
     full_winners.unchanged(comparisons)
+    if not original_only and tier == 'general' and objective == 'predictive':
+        from experiments.papers import budget_prediction
+
+        if os.environ.get(budget_prediction.VARIABLE):
+            searches['none'] = budget_prediction.attach(
+                searches['none'], settings, task, dict(data, task_type=task_type), fold, n, seed,
+                saved['inner_folds'])
     if stamps != {m: audit._search_stamp(p) for m, p in paths.items()}:
         raise ValueError('Pruned scores changed while reading conditions')
     return searches

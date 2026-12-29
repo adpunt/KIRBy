@@ -89,9 +89,8 @@ def _model(row, model):
     folds = []
     for fold in row['per_fold']:
         table = fold['heatmap'][model]
-        score = best(entry['score'] for entry in table.values())
-        winners = {int(b): entry.get('tied_conditions', ['none'])
-                   for b, entry in table.items() if entry['score'] == score}
+        from experiments.papers import budget_selection
+        score, winners = budget_selection.winning_budgets(table, model, fold, best)
         selection = fold['standard_selection'][model]
         hybrid, base = selection['hybrids'][0], selection['base'][0]
         if (hybrid['train_score'] != score

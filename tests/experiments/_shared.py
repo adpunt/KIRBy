@@ -9132,6 +9132,9 @@ def get_best_for_downstream(search, downstream_model, budget=None):
             # Fall through to "best across budgets" if the requested one is broken.
         # Best across all budgets for this model
         valid = _valid(model_budgets.values())
+        if budget is None:
+            valid.extend(r for r in getattr(search, 'c33_candidates', ())
+                         if r['model'] == downstream_model)
         if valid:
             lower = object_direction(search, 'the SearchResult passed to '
                                      'get_best_for_downstream')
@@ -9501,7 +9504,8 @@ def top_hybrids(search, downstream_model, n=2, *, budget=None,
                 require_n_folds=None, require_full=True, context=None, include_remaining=False):
     """Top `n` hybrid configurations for ONE downstream model. 0 new model fits.
 
-    Reads search.all_results (find_best_hybrid.py:1536) and nothing else. It
+    Reads search.all_results and, for a prediction with no fixed budget, the
+    verified C33 selections from this training fold when requested. It
     does NOT read best_by_model, best_by_model_budget, best_by_budget,
     best_by_dimension or performance_matrix: each of those holds exactly one row
     per key, so none of them can answer a top-2 question.
@@ -9533,6 +9537,8 @@ def top_hybrids(search, downstream_model, n=2, *, budget=None,
     direction = _sel_hybrid_direction(search, context)
     lower = direction['lower_is_better']
     rows = list(getattr(search, 'all_results', None) or [])
+    if budget is None and rule == 'whole_dataset':
+        rows.extend(getattr(search, 'c33_candidates', ()))
 
     counts = {'n_rows_total': len(rows), 'n_rows_for_model': 0,
               'n_rows_other_model': 0, 'n_rows_dropped_nan': 0,

@@ -49,6 +49,16 @@ def _c02(record, models):
         budget = block['hybrids'][0]['budget']
         if budget not in pca and str(budget) not in pca:
             return False
+    if 'c33_training_scores' in record:
+        from experiments._shared import FULL_BUDGETS
+        expected = {b: models for b in FULL_BUDGETS}
+        for name, block in selected.items():
+            winner = block['hybrids'][0]['budget']
+            if winner not in FULL_BUDGETS:
+                expected.setdefault(winner, set()).add(name)
+        return (sorted(map(int, pca)) == sorted(expected)
+                and all(set(scores) == expected[int(b)] and _scored(scores.values())
+                        for b, scores in pca.items()))
     return all(set(rows) == models and _scored(rows.values()) for rows in pca.values())
 
 
@@ -124,6 +134,8 @@ def validate_fold(key, fold, models, budgets=None):
         if budgets is not None:
             if key == 'c02':
                 found = [int(b) for b in fold['pca']]
+                if 'c33_training_scores' in fold:
+                    found = [b for b in found if b in budgets]
             elif key == 'c09':
                 found = [b['budget'] for b in fold['by_budget']]
             elif key == 'c18':

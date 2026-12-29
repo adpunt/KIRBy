@@ -4,7 +4,7 @@ from contextvars import ContextVar
 import json
 import os
 
-from experiments.papers import full_winners, main_augmentation as aug
+from experiments.papers import budget_prediction, budget_schedule, full_winners, main_augmentation as aug
 
 FIELD = 'main_search_augmentation'
 VARIABLE = 'KIRBY_PAPERS_MAIN_AUGMENTATION'
@@ -40,6 +40,9 @@ def expected(settings, task, step, key):
     if uses_main(step, key):
         if 'searches' not in settings:
             result.update(_worker_full(task))
+            result.update(budget_prediction.worker(task))
+        elif task in budget_schedule.decisions(settings):
+            result[budget_prediction.FIELD] = budget_prediction.identity(settings, task)
         elif full_winners.enabled(settings):
             result[full_winners.FIELD] = full_winners.identity(settings, task)
     return result
@@ -48,11 +51,14 @@ def expected(settings, task, step, key):
 def configure(env, settings, task, step, key):
     env.pop(VARIABLE, None)
     env.pop(FULL_VARIABLE, None)
+    env.pop(budget_prediction.VARIABLE, None)
     fields = expected(settings, task, step, key)
     if FIELD in fields:
         env[VARIABLE] = json.dumps([task, fields[FIELD]])
     if full_winners.FIELD in fields:
         env[FULL_VARIABLE] = json.dumps([task, fields[full_winners.FIELD]])
+    if budget_prediction.FIELD in fields:
+        env[budget_prediction.VARIABLE] = json.dumps([task, fields[budget_prediction.FIELD]])
 
 
 def _worker(task=None):
@@ -76,7 +82,7 @@ def _worker_full(task):
 def identity():
     task, methods = _worker()
     info = {FIELD: list(methods)} if methods else {}
-    return dict(info, **_worker_full(task))
+    return dict(info, **_worker_full(task), **budget_prediction.worker(task))
 
 
 @contextmanager
@@ -85,13 +91,17 @@ def checking(settings, task, step, key, record):
     fields = expected(settings, task, step, key)
     extra = tuple(fields.get(FIELD, ()))
     current = record if isinstance(record, dict) else {}
+    if current.get(budget_prediction.FIELD) != fields.get(budget_prediction.FIELD):
+        raise ValueError(f'{task} {key} used different C33 scores')
     if current.get(full_winners.FIELD) != fields.get(full_winners.FIELD):
         raise ValueError(f'{task} {key} used different full search scores')
     if current.get(FIELD) != fields.get(FIELD):
         raise ValueError(f'{task} {key} used different main search conditions')
+    from experiments.papers import budget_selection
     token = _CHECK.set((task, extra))
     try:
-        yield
+        with budget_selection.checking(settings, task, fields):
+            yield
     finally:
         _CHECK.reset(token)
 
