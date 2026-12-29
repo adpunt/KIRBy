@@ -69,8 +69,10 @@ def supported(monkeypatch, engineered, hybrid):
 def snapshot(monkeypatch, tmp_path, settings, data, status):
     current = audit.Snapshot(tmp_path)
     units = dict(c21=dict(status=status), c01=dict(status='ok'))
+    # Use an independent Paper 3 experiment. C01 and S01 together would
+    # require real saved feature values and folds, outside this C21 example.
     task = dict(kind='dataset', dataset='example', stages=[
-        dict(name='paper2', units=units), dict(name='paper3', units=dict(s01=dict(status='ok')))])
+        dict(name='paper2', units=units), dict(name='paper3', units=dict(s02=dict(status='ok')))])
     current.state = dict(kind='papers', rows=dict(example=task))
     current.load = lambda: current.state
     current.settings = lambda reload=True: settings
@@ -143,7 +145,7 @@ def test_verified_file_still_leaves_hybrid_comparisons_missing(
     assert (settings, data, current.state) == before
     assert paper_results.run(tmp_path, 3, verify=True) == 0
     assert 'C21' not in capsys.readouterr().out
-    assert current.reads == ['c01', 'c21', 's01']
+    assert current.reads == ['c01', 'c21', 's02']
 
 
 def test_missing_evidence_cannot_be_borrowed_from_other_comparisons(monkeypatch):

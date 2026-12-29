@@ -43,6 +43,9 @@ NOISE = {
     'n47': 'Measurements of noise',
 }
 
+OPTIONAL = {'n44_cutoff_sweep': 'Choosing a cleanup cutoff',
+            'n44_variant_cleanups': 'Variant cleanups'}
+
 PAPER3 = {
     's01': 'Distances in single representations',
     's02': 'Distances in hybrids',
@@ -174,11 +177,9 @@ def _table(step, descriptions, counts, *, verify):
     print('Experiment | ' + ('verified' if verify else 'recorded complete') +
           ' / planned | marked running | failed | skipped | pending')
     keys = dict(descriptions)
-    optional = {'n44_cutoff_sweep': 'Choosing a cleanup cutoff',
-                'n44_variant_cleanups': 'Variant cleanups'}
     for name, exp in sorted(counts):
         if name == step:
-            keys.setdefault(exp, optional.get(exp, exp))
+            keys.setdefault(exp, OPTIONAL.get(exp, exp))
     for exp, title in keys.items():
         group = counts.get((step, exp))
         if not group:
@@ -240,7 +241,7 @@ def report(current, paper, verify=False):
     return bool(problems)
 
 
-def run(root, paper, verify=False):
+def run(root, paper, verify=False, *, needs=None):
     current = audit.Snapshot(root)
     try:
         path = current.root / ledger.SETTINGS_NAME
@@ -248,7 +249,11 @@ def run(root, paper, verify=False):
         if current.load().get('kind') != 'papers':
             raise ValueError('Expected a Papers run')
         current.settings()
-        problems = report(current, paper, verify)
+        if needs is None:
+            problems = report(current, paper, verify)
+        else:
+            from experiments.papers import paper_requirements
+            problems = paper_requirements.report(current, paper, needs)
         if audit._stamp(path) != before[1]:
             raise ValueError('Settings changed during the report')
         if audit._stamp(current.path) != before[0]:

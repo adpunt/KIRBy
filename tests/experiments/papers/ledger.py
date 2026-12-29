@@ -2163,7 +2163,10 @@ def main(argv=None):
     sub.add_parser('sections', help='show recorded progress in sections 0 to 4')
     p = sub.add_parser('paper-results', help='show each comparison in the outline against the saved plan')
     p.add_argument('paper', type=int, choices=(2, 3))
-    p.add_argument('--verify', action='store_true', help='check completed results against the current inputs')
+    checks = p.add_mutually_exclusive_group()
+    checks.add_argument('--verify', action='store_true', help='check completed results against the current inputs')
+    checks.add_argument('--needs', nargs='?', const='', metavar='RESULT',
+                        help='show the first unmet requirements, optionally for one result such as c21')
     p = sub.add_parser('search-report', help='check pruned budgets and unpruned comparisons')
     p.add_argument('task', nargs='?', help='one prediction task, with scores for every budget')
     comparison = p.add_mutually_exclusive_group()
@@ -2290,7 +2293,7 @@ def main(argv=None):
         return
     if a.cmd == 'paper-results':
         from experiments.papers import paper_results
-        raise SystemExit(paper_results.run(root, a.paper, a.verify))
+        raise SystemExit(paper_results.run(root, a.paper, a.verify, needs=a.needs))
     if a.cmd == 'search-report':
         from experiments.papers import search_report
         raise SystemExit(search_report.run(root, a.task, matched=a.matched, summary=a.summary))

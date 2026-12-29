@@ -8,6 +8,28 @@ def is_n43(step, key):
     return step in ('paper3', plan.NOISE_REST_STEP) and key.startswith('n43__')
 
 
+def report_tuning(current):
+    """Count outstanding comparisons that choose model settings during training."""
+    counts = {'paper3': 0, plan.NOISE_REST_STEP: 0}
+    tasks = set()
+    for task, entry in current.state['rows'].items():
+        for step in entry['stages']:
+            if step['name'] not in counts:
+                continue
+            n = sum(is_n43(step['name'], key) and work['status'] in ('pending', 'failed')
+                    for key, work in step['units'].items())
+            if n and plan.dataset_info(task)[1] == 'regression':
+                counts[step['name']] += n
+                tasks.add(task)
+    if tasks:
+        noun = 'task' if len(tasks) == 1 else 'tasks'
+        print(f"Review before opening N43 | {len(tasks)} regression {noun} | "
+              f"{counts['paper3']} on fold 0 | "
+              f"{counts[plan.NOISE_REST_STEP]} for folds 1–4")
+        print('  Two comparisons can tune model settings on the original and damaged training labels '
+              'even when the worker disables tuning. Check both against the fixed model settings.')
+
+
 def _needs_dnn(task):
     from experiments.decided_grid import decided_models
     return 'dnn' not in decided_models(task, 'general')
