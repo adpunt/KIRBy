@@ -143,6 +143,14 @@ def _timing(entries, count):
             f'at both budgets | {timed:,} pairs timed | {times} | excludes pruning and shared work')
 
 
+def _times(entries, counts, planned):
+    # These are matched Pruned fits only. No larger-budget runtime is inferred.
+    yield _timing([e for e in entries if e['identity']['fold'] < planned], sum(counts[:planned]))
+    if planned == 3 and len(counts) == 5:
+        more = [e for e in entries if e['identity']['fold'] >= planned]
+        yield 'Optional folds 3 and 4 only | ' + _timing(more, sum(counts[planned:]))
+
+
 def _counts(root, settings, task, row, folds):
     """Count effective configurations for one requested budget across the named folds."""
     from kirby.find_best_hybrid import _expected_config_count
@@ -152,8 +160,8 @@ def _counts(root, settings, task, row, folds):
     request = ledger.reduction_request(settings, row)
     sources = verify_reduced._sources(root, settings, [task])
     checked = verify_reduced._check_scores(root, settings, task, request)
-    # The alternative uses the other two verified Pruned folds only for counting.
-    # The proposal, measured times and worker still use exactly the planned folds.
+    # Report matching Pruned times for the two optional folds separately.
+    # The proposed worker still uses exactly the requested folds.
     singles = budget_training._individual(task, request, settings['n_outer_folds'])
     grid = checked['grid']
     counts, sizes, widths, entries = [], [], [], []
@@ -166,8 +174,6 @@ def _counts(root, settings, task, row, folds):
         counts.append(_expected_config_count(
             reps, grid['models'], options['internal_evaluators'], options['allocation_methods'],
             options['importance_methods'], grid['budgets'][:1], options['rep_counts']))
-        if fold not in folds:
-            continue
         path = pruned_winners._database(settings, task, fold, 'none')
         original = reduction_record.standard_search(path, task, grid, verify_only=True)
         for model in grid['models']:
@@ -180,7 +186,7 @@ def _counts(root, settings, task, row, folds):
     if sources != verify_reduced._sources(root, settings, [task]):
         raise ValueError('Pruned inputs changed during the preview')
     current = counts[:len(folds)]
-    return current, [*_requests(sizes, widths, counts, len(folds)), _timing(entries, sum(current))]
+    return current, [*_requests(sizes, widths, counts, len(folds)), *_times(entries, counts, len(folds))]
 
 
 def preview(root, task):
@@ -193,8 +199,11 @@ def preview(root, task):
     if state.get('kind') != 'papers':
         raise ValueError('Expected a Papers ledger')
     row = state['rows'][task]
-    folds = paper2.comparison_folds(task, 'c33', settings['n_outer_folds'])
-    opt = dict(folds=folds, settings_from='training_fold', c33_augmentation=['none'])
+    opt = budget_schedule.decisions(settings).get(task)
+    if opt is None:
+        folds = paper2.comparison_folds(task, 'c33', settings['n_outer_folds'])
+        opt = dict(folds=folds, settings_from='training_fold', c33_augmentation=['none'])
+    folds = opt['folds']
     current._settings = budget_schedule.proposal(current, choices={task: opt})
     pruned = current.stage_of(row, 'search_pruned')
     units = pruned['units']

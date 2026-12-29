@@ -411,6 +411,17 @@ def test_preview_does_not_pair_times_from_different_folds_or_models():
     assert '1 of 4 C33 settings scored at both budgets | 0 pairs timed | time unavailable' in report
 
 
+def test_optional_folds_report_separate_timings_and_no_unmeasured_cost():
+    from experiments.papers import preview_c33
+
+    entries = [dict(identity=dict(fold=fold, model='svm'), budget=budget, time_seconds=seconds)
+               for fold, seconds in enumerate((1, 2, 3, 4, 5)) for budget in (1000, 2000)]
+    lines = list(preview_c33._times(entries, [1, 1, 1, 1, 1], 3))
+    assert len(lines) == 2 and '3 of 3' in lines[0] and '6.00 s to 6.00 s' in lines[0]
+    assert 'folds 3 and 4' in lines[1] and '2 of 2' in lines[1] and '9.00 s to 9.00 s' in lines[1]
+    assert list(preview_c33._times(entries, [1] * 5, 5)) == [preview_c33._timing(entries, 5)]
+
+
 def test_review_all_names_checks_each_task_once_and_keeps_failures_visible(current, capsys, monkeypatch):
     from experiments.papers import preview_c33
     from slurm_scripts import papers_first_checks
@@ -563,4 +574,60 @@ def test_start_never_supplies_a_scientific_choice(current, field):
     with pytest.raises(SystemExit) as stopped:
         ledger.main(args[:first] + args[last:])
     assert stopped.value.code == 2
+    assert schedule.FIELD not in current.settings()
+
+
+def test_explicit_addition_is_bound_to_the_named_review(current, capsys, monkeypatch):
+    from experiments.papers import preview_c33
+
+    path = current.root / ledger.SETTINGS_NAME
+    before = path.read_bytes()
+    state = deepcopy(current.load())
+    args = _start_args(current, 'logd')
+    ledger.main(args)
+    short = _review_id(capsys)
+    extended = [*args, '--add-folds', '3', '4']
+    with pytest.raises(SystemExit, match='Preview again'):
+        ledger.main([*extended, '--apply', short])
+    capsys.readouterr()
+    ledger.main(extended)
+    output = capsys.readouterr().out
+    assert 'Add C33 folds 3 and 4' in output and 'smallest training set' in output
+    assert path.read_bytes() == before and current.load() == state
+    token = output.split('--apply ')[1].split()[0]
+    ledger.main([*extended, '--apply', token])
+    cfg = current.settings()
+    selection = dict(choice('logd'), planned_folds=[0, 1, 2], folds=list(range(5)))
+    assert cfg == {**json.loads(before), schedule.FIELD: {'logd': selection}}
+    assert current.load() == state
+    assert schedule.comparison_folds(cfg, 'herg', 5) == [0, 1, 2]
+    assert schedule.comparison_folds(cfg, 'logd', 5) == list(range(5))
+    assert schedule.allowed(cfg, 'paper2', OTHER) == ()
+    assert 'C33 5/5 folds planned' in preview_c33.preview(current.root, 'logd')[0]
+    with pytest.raises(SystemExit, match='Keep existing'):
+        ledger.main(args)
+    ledger.main(extended)
+    assert 'already selected' in capsys.readouterr().out
+    assert current.settings() == cfg
+    request = schedule.configure({}, cfg, 'logd', 'paper2', 'c33')
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', str(current.root))
+    monkeypatch.setenv('KIRBY_REDUCED_SEARCH', json.dumps(request))
+    monkeypatch.delenv('KIRBY_FIRST_FOLDS', raising=False)
+    assert training.outer_folds('logd', list('abcde')) == list('abcde')
+    with pytest.raises(ValueError, match='no C33 comparison'):
+        training.outer_folds('herg', list('abcde'))
+    for invalid in ([0, 1, 2], [False, 1, 2, 3, 4], [0, 1, 2, 4, 3]):
+        request[training.FIELD]['folds'] = invalid
+        monkeypatch.setenv('KIRBY_REDUCED_SEARCH', json.dumps(request))
+        with pytest.raises(ValueError, match='saved plan'):
+            training.outer_folds('logd', list('abcde'))
+    monkeypatch.delenv('KIRBY_REDUCED_SEARCH')
+    assert training.outer_folds('logd', list('abcde')) == list('abc')
+
+
+@pytest.mark.parametrize('task,extra', [('logd', ['4', '3']), ('logd', ['3']),
+                                         ('logd', ['2', '3', '4']), (TASK, ['3', '4'])])
+def test_add_folds_only_completes_a_three_fold_plan(current, task, extra):
+    with pytest.raises(SystemExit, match='planned folds'):
+        ledger.main([*_start_args(current, task), '--add-folds', *extra])
     assert schedule.FIELD not in current.settings()

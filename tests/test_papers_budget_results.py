@@ -20,11 +20,11 @@ FOLDS = [0, 1, 2]
 
 
 def _write(monkeypatch, task=TASK, *, duplicate=False, fail_random=False, problem=None, large=False,
-           source=None, reduction=None):
+           source=None, reduction=None, run='synthetic', expected_folds=None):
     for name in ('KIRBY_FIRST_FOLDS', 'KIRBY_LOCAL_GRID', 'KIRBY_SEARCH_BUDGETS',
                  'KIRBY_SEARCH_AUG', 'KIRBY_REDUCED_SEARCH'):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv('KIRBY_PAPERS_RUN', 'synthetic')
+    monkeypatch.setenv('KIRBY_PAPERS_RUN', str(run))
     if reduction is not None:
         monkeypatch.setenv('KIRBY_REDUCED_SEARCH', json.dumps(reduction))
     monkeypatch.setenv('KIRBY_SEARCH_SPACE', 'full')
@@ -48,7 +48,7 @@ def _write(monkeypatch, task=TASK, *, duplicate=False, fail_random=False, proble
         n = kw['first_outer_folds']
         models = kw['models']
         budgets = kw['budgets']
-        assert n == (3 if lower else 5)
+        assert n == (expected_folds or (3 if lower else 5))
         if lower:
             assert set(models) == {'dnn', 'svm'}
         # Two exact inner ties. Pick the second, including when both

@@ -31,10 +31,25 @@ def checked(settings, coverage):
             raise ValueError(f'Check the prediction task for C33. Got {task}')
         # The current C33 experiment builds original predictive hybrids. Any
         # different request needs its own checked implementation and evidence.
-        if (entry != dict(folds=folds, settings_from='training_fold', c33_augmentation=['none'])
-                or any(type(i) is not int for i in entry['folds'])):
+        expected = dict(folds=folds, settings_from='training_fold', c33_augmentation=['none'])
+        if 'planned_folds' in entry and folds == [0, 1, 2]:
+            expected.update(planned_folds=folds, folds=list(range(5)))
+        if (entry != expected or any(type(i) is not int for i in entry['folds'])
+                or any(type(i) is not int for i in entry.get('planned_folds', []))):
             raise ValueError(f'Check the planned folds, Reduced settings and C33 augmentation for {task}')
     return choices
+
+
+def comparison_folds(settings, task, count):
+    """Use only the named comparison for this task, otherwise its usual C33 folds."""
+    from experiments.papers import paper2
+
+    entry = decisions(settings).get(task)
+    if entry is None:
+        return paper2.comparison_folds(task, 'c33', count)
+    if count != settings['n_outer_folds']:
+        raise ValueError(f'{task}: C33 requires the original five-fold split')
+    return list(entry['folds'])
 
 
 def labels(choices):
@@ -64,7 +79,7 @@ def allowed(settings, paper, task):
 
 
 def proposal(current, *, choices):
-    """Return a private preview without opening a paper, adding folds or changing settings."""
+    """Return a private preview without changing the ledger or opening a paper."""
     from experiments.papers import ledger, main_augmentation
 
     settings = deepcopy(current.settings(False))

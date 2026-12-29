@@ -722,7 +722,13 @@ def _validate(data, ds, key, settings, *, complexity_dir=None):
         if (data.get('n_outer_folds') != count or data.get('skipped')
                 or data.get('result_status') == 'skipped'):
             raise ValueError(f'Expected {key} on the original {count}-fold split for {ds}')
-        required = comparison_folds(ds, key, count)
+        if key == 'c33':
+            from experiments.papers import budget_schedule, budget_training
+            required = budget_schedule.comparison_folds(settings, ds, count)
+            if ds in settings.get(budget_schedule.FIELD, {}) and budget_training.FIELD not in data:
+                raise ValueError(f'{ds}: expected C33 settings from each training fold')
+        else:
+            required = comparison_folds(ds, key, count)
         reader = {'c06': capacity_results, 'c23': evaluator_results, 'c33': budget_results}
         return reader[key].validate(data, ds, required)
     if ds == 'herg_ic50':

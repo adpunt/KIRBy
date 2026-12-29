@@ -51,6 +51,30 @@ def _one(grid, task, fold, source):
     return record
 
 
+def outer_folds(task, layout):
+    """Expand the training sample counts only for a saved, named five-fold comparison."""
+    from experiments._shared import first_outer_folds
+    from experiments.papers import budget_schedule, ledger
+
+    request = json.loads(os.environ.get('KIRBY_REDUCED_SEARCH') or '{}')
+    if FIELD not in request:
+        return first_outer_folds(layout, 'c33', task)
+    # A worker request alone cannot extend a plan or use a different task's folds.
+    run = os.environ.get('KIRBY_PAPERS_RUN')
+    if not run:
+        raise ValueError(f'{task}: missing Papers run for C33')
+    selection = budget_schedule.decisions(ledger.read_settings(run)).get(task)
+    if not selection:
+        raise ValueError(f'{task}: no C33 comparison selected for prediction')
+    folds = selection['folds']
+    named = request[FIELD]
+    if (named != dict(task=task, folds=folds) or len(layout) != 5
+            or any(type(i) is not int for i in named['folds'])
+            or os.environ.get('KIRBY_FIRST_FOLDS') not in (None, '', str(len(folds)))):
+        raise ValueError(f'{task}: check the requested C33 folds against the saved plan')
+    return [layout[i] for i in folds]
+
+
 def prepare(grid, task, count, request):
     """Prepare C33 when the worker requested separate settings for each training fold."""
     from experiments import reduction_record as records

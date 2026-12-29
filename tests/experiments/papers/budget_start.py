@@ -8,6 +8,8 @@ def arguments(parser):
                         help='name each prediction task with the same decision')
     parser.add_argument('--folds', action='extend', type=int, nargs='+', required=True,
                         help='outer folds approved for C33, in plan order')
+    parser.add_argument('--add-folds', action='extend', type=int, nargs='+',
+                        help='explicitly add 3 4 to a named C33 comparison planned for 0 1 2')
     parser.add_argument('--settings-from', required=True, choices=('training_fold',),
                         help='use the Pruned settings of each training fold separately')
     parser.add_argument('--augmentation', action='extend', required=True, nargs='+', choices=('none',),
@@ -25,6 +27,9 @@ def _describe(settings, tasks):
         methods = main_augmentation.methods(settings, task)
         pruned = ', '.join('original' if m == 'none' else m for m in methods)
         print(f'{task} | Pruned {pruned} | C33 original | outer folds {", ".join(map(str, folds))}')
+        if 'planned_folds' in choices[task]:
+            print(f'{task} | Add C33 folds 3 and 4 to folds 0, 1 and 2. The smallest training set '
+                  'across all five determines the sample-based feature counts, including on folds 0 to 2.')
         missing = sorted(set(range(settings['n_outer_folds'])) - set(folds))
         if missing:
             print(f'{task} | Predictions needing all five C33 folds would wait for folds '
@@ -48,6 +53,9 @@ def start(root, args):
         raise ValueError('Name each C33 task once')
     choices = {task: dict(folds=args.folds, settings_from=args.settings_from,
                           c33_augmentation=args.augmentation) for task in args.task}
+    if args.add_folds is not None:
+        for entry in choices.values():
+            entry.update(planned_folds=args.folds, folds=[*args.folds, *args.add_folds])
     current = ledger.PapersLedger(root)
     path = current.root / ledger.SETTINGS_NAME
     if path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1:

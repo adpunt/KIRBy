@@ -69,17 +69,17 @@ def check(fold, model, winner, views):
     return bp
 
 
-def _prepare(data, task, source, fold, n_outer_folds, seed):
+def _prepare(data, task, source, fold, n_outer_folds, seed, settings):
     """Prepare the training and held-out features once for all the selected models."""
     import numpy as np
-    from experiments.papers import budget_results, paper2, paper2_views
+    from experiments.papers import budget_results, budget_schedule, paper2_views
     from kirby.find_best_hybrid import nested_cv_outer_folds
 
     if not os.environ.get('KIRBY_PAPERS_RUN'):
         raise ValueError('Expected a Papers run for a c33 rebuild')
     if type(fold) is not int or type(seed) is not int or type(n_outer_folds) is not int:
         raise ValueError('Invalid c33 fold, fold count or seed')
-    folds = paper2.comparison_folds(task, 'c33', n_outer_folds)
+    folds = budget_schedule.comparison_folds(settings or {}, task, n_outer_folds)
     if fold not in folds or n_outer_folds != data['n_outer_folds']:
         raise ValueError(f'No matching c33 comparison for {task} fold {fold}')
     budget_results.validate(data, task, folds)
@@ -142,18 +142,18 @@ def _build(model, rank, winner, bp, x, x_test, y, g):
     return bp, fitted, held
 
 
-def rebuild(data, task, source, *, fold, model, n_outer_folds, seed, rank=1):
+def rebuild(data, task, source, *, fold, model, n_outer_folds, seed, rank=1, settings=None):
     """Return the checked blueprint and the exact matrices for the requested hybrid."""
-    selection, *arrays = _prepare(data, task, source, fold, n_outer_folds, seed)
+    selection, *arrays = _prepare(data, task, source, fold, n_outer_folds, seed, settings)
     winner, bp = _blueprint(data, task, source, selection, seed, model, rank)
     return _build(model, rank, winner, bp, *arrays)
 
 
-def verified(data, task, source, *, fold, n_outer_folds, seed):
+def verified(data, task, source, *, fold, n_outer_folds, seed, settings=None):
     """Recheck each fold's inputs. Remember only which exact rebuilds passed in this process."""
     from experiments import _shared
 
-    selection, x, held, y, g = _prepare(data, task, source, fold, n_outer_folds, seed)
+    selection, x, held, y, g = _prepare(data, task, source, fold, n_outer_folds, seed, settings)
     # The training signature deliberately omits held-out features. Include
     # their values here because both matrices must match a previous rebuild.
     test = _hash([(name, search_inputs.digest(a)) for name, a in held.items()])

@@ -108,7 +108,7 @@ def attach(search, settings, task, data, fold, n, seed, inner_folds):
         raise ValueError(f'{task}: different models or metric for C33 and Pruned')
     candidates = []
     for model, entry, bp in budget_blueprints.verified(
-            comparison, task, data, fold=fold, n_outer_folds=n, seed=seed):
+            comparison, task, data, fold=fold, n_outer_folds=n, seed=seed, settings=settings):
         scores = entry['inner_scores']
         if len(scores) != inner_folds:
             raise ValueError(f'{task}: different inner folds for C33 and Pruned')

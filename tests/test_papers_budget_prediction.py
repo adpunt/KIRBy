@@ -31,7 +31,8 @@ def saved(tmp_path, monkeypatch):
     request = schedule.configure(ledger.reduction_request(settings, dict(dataset=TASK)),
                                  settings, TASK, 'paper2', 'c33')
     request['records'] = {TASK: reference['id']}
-    result = _write(monkeypatch, TASK, source=source, large=True, reduction=request)
+    (tmp_path / ledger.SETTINGS_NAME).write_text(json.dumps(settings))
+    result = _write(monkeypatch, TASK, source=source, large=True, reduction=request, run=tmp_path)
     result.update(prediction_task=TASK, result_status='ok')
     monkeypatch.setenv('KIRBY_PAPERS_RUN', str(tmp_path))
     monkeypatch.delenv('KIRBY_REDUCED_SEARCH')
@@ -370,3 +371,52 @@ def test_c08_verifies_the_selected_budget_on_every_fold(saved, monkeypatch):
         entry['conditions']['optimal']['train_row_score'] = .75
         with pytest.raises(ValueError, match='c08'):
             conformal_results.validate(data, TASK, 5)
+
+
+def test_explicit_extra_folds_reach_the_writer_and_predictions(tmp_path, monkeypatch):
+    from experiments.papers import paper2
+    from test_papers_budget_results import TASK as task
+
+    settings = ledger.default_settings(tmp_path / 'cache', None)
+    settings['experiments_search'] = 'pruned'
+    assert paper2.comparison_folds(task, 'c33', 5) == [0, 1, 2]
+    settings[schedule.FIELD] = {task: dict(folds=FOLDS, planned_folds=[0, 1, 2],
+                                          settings_from='training_fold', c33_augmentation=['none'])}
+    source = {}
+    grid = reduction_record.standard_grid(task)
+    lists = {k: list(grid[k]) for k in training.AXES}
+    sources = [dict(id=str(i) * 16, lists=lists) for i in FOLDS]
+    reference = {'id': 'a' * 16}
+    monkeypatch.setattr(reduction_record, 'reduced_record', lambda *a, **k: reference)
+    monkeypatch.setattr(training, '_individual', lambda *a: sources)
+    request = schedule.configure(ledger.reduction_request(settings, dict(dataset=task)),
+                                 settings, task, 'paper2', 'c33')
+    request['records'] = {task: reference['id']}
+    (tmp_path / ledger.SETTINGS_NAME).write_text(json.dumps(settings))
+    result = _write(monkeypatch, task, source=source, large=True, reduction=request,
+                    run=tmp_path, expected_folds=5)
+    result.update(prediction_task=task, result_status='ok')
+    assert [item['fold'] for item in result['per_fold']] == FOLDS
+    assert result['min_train_rows'] == min(result['outer_train_rows'])
+    assert [x['pruned'] for x in result[training.FIELD]] == [x['id'] for x in sources]
+    path = prediction._file(settings, task)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(result))
+    monkeypatch.delenv('KIRBY_REDUCED_SEARCH')
+    env = {}
+    selected_features.configure(env, settings, task, 'paper2', 'c02')
+    monkeypatch.setenv(prediction.VARIABLE, env[prediction.VARIABLE])
+    for fold in (3, 4):
+        baseline = original(result)
+        baseline.dataset_name, baseline.metric_name, baseline.lower_is_better = task, 'rmse', True
+        search = prediction.attach(baseline, settings, task, source, fold, 5, 42, 5)
+        for model in result['models']:
+            chosen = _shared.get_best_for_downstream(search, model)
+            assert chosen['budget'] == chosen['blueprint'].budget == 8000
+            assert chosen['score_mean'] == .375
+            assert _shared.get_best_for_downstream(search, model, budget=1000)['budget'] == 1000
+    with pytest.raises(ValueError, match='training fold'):
+        paper2.validate({k: v for k, v in result.items() if k != training.FIELD}, task, 'c33', settings)
+    settings.pop(schedule.FIELD)
+    with pytest.raises(ValueError):
+        paper2.validate(result, task, 'c33', settings)
