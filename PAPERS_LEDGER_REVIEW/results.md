@@ -172,7 +172,7 @@ At 04:15 UTC all 14 unfinished comparisons were eligible, including the nine tim
 
 [What each dataset needs](../PAPER2_DATASETS/before_the_sweep.md#record-for-each-prediction-task) · [All 18 Step 2 briefs](../PAPER2_DATASETS/step2.md) · [Technical checks](inputs.md) · [Model lists](../PAPERS_TONIGHT.md#sequence-models-and-importance-methods)
 
-**[Interactive review](../PAPER2_DATASETS/interactive.md).** The interactive chat sends only the exact inputs and comparisons verified on ARC and, where required, HTC. No new task has cleared Step 4. Local checks and archive results remain separate from production evidence.
+**[Interactive review](../PAPER2_DATASETS/interactive.md).** The interactive chat sends only the exact inputs and comparisons verified on ARC and, where required, HTC. DroneRF has reached [Step 4 review](inputs.md#dronerf-on-arc). No new sweep has opened.
 
 **[Per-series checks are in progress](inputs.md#per-series-work-on-28-december).** These are 18 briefs. One can cover several prediction tasks and several ways to supply the inputs. Keep the current 39 vector tasks intact. A new dataset can require substantial input from Adelaide. It does not hold up the parts of either paper that use only the existing tasks. Keep new sweeps and entry into the papers on hold, including LSST.
 
@@ -181,6 +181,13 @@ At 04:15 UTC all 14 unfinished comparisons were eligible, including the nine tim
 **What needs Adelaide.** Bring back one task with its evidence, time and quality, including the comparisons that failed. Identify anything needed from her to obtain or define the data. Resolve what to try, which views and donors to use, the top two models where applicable, exceptions and whether the task belongs in the paper. Compare new tasks to the published split separately from the papers’ folds. A missing number stays missing until investigated.
 
 **Skipped checks on 27 December.** The report recorded 162 skips for four datasets. Crop has 135, FI-2010 has 24, RoBo6 has two and LSST has one. Revisit them with each intake. A skipped local check says nothing about the score of a model.
+
+### Initial sweep status
+
+- 29 Dec · Initial sweeps held. Review S (per-series) only. LSST held. T waits for the default models, including per-time-step tasks converted to vectors.
+- [ARC 14433229](../PAPER2_DATASETS/interactive.md#passed-on-server) · all 9 CPU checks passed after retry for Crop, RoBo6 and BEANS bats. The Crop vector score is diagnostic. BEANS bats used temporary registration.
+- Two further RoBo6 fits with additions passed. A 21-feature starting score is missing.
+- [DroneRF](inputs.md#dronerf-on-arc) · 14 diagnostic fits and 2 saved-result checks passed. Step 4 review only.
 
 ### Work with isolated checks
 
@@ -191,6 +198,7 @@ At 04:15 UTC all 14 unfinished comparisons were eligible, including the nine tim
 | [RoBo6](../PAPER2_DATASETS/robo6.md) | S · [Step 3 received](../PAPER2_DATASETS/robo6_step3.md). Hold both tasks. ARC `14433229` passed both standalone checks and two checks with additions. The vector comparison needs a starting fit on 21 features. The earlier fit used 42. Confirm whether the whole telescope pass is available at prediction. Check converted widths and compatible additions by fold. Verify groups, weights, source macro F1, the 16-bit CUDA comparison and accuracy separately. |
 | [FI-2010](../PAPER2_DATASETS/fi2010.md) | T · [Step 3 received](../PAPER2_DATASETS/fi2010_step3.md). Hold all ten tasks for T defaults and approval, including vectors. Only the 10-event sequence and vector have all three matched checks. Verify stock boundaries, times, memory and label separation before any release. |
 | [BEANS bats](../PAPER2_DATASETS/beans.md) | S · [Step 3 received](../PAPER2_DATASETS/beans_handoff.md). Both tasks held. ARC `14433229` passed three checks using temporary registration. Preserve the released and grouped splits separately. Check audio timing, whole calls, fitted widths, additions and exact encoder weights. Shared registration and the Step 4 review remain outstanding. |
+| [DroneRF](../PAPER2_DATASETS/dronerf.md) | S · [Step 4 review](inputs.md#dronerf-on-arc) only. ARC 14433229 passed 14 diagnostic fits and 2 saved-result checks in 105.75 seconds with temporary registration. Detection tested separate and combined views, converted features, indicators and recovery. Type, mode and AR versus Bebop tested combined views only. Hold the full sweep for data, settings, metrics, shared registration and matching standalone fits. Receiver timing is unverified. The departure example gave zero tsfresh features. R-STSF needed 7 coefficients and had 6 at ten positions. |
 
 ### Work that still needs inputs or comparisons
 
@@ -198,7 +206,6 @@ At 04:15 UTC all 14 unfinished comparisons were eligible, including the nine tim
 |---|---|
 | [WiSig](../PAPER2_DATASETS/wisig.md) | Check receiver membership, transmitters, recording conditions and data loading against the chosen comparison. |
 | [RML22](../PAPER2_DATASETS/rml22.md) | Confirm the release, class count, signal inputs and loading before reproducing scores. |
-| [DroneRF](../PAPER2_DATASETS/dronerf.md) | Match paired recording times, groups, inputs and all three targets to the source. |
 | [LOBench](../PAPER2_DATASETS/lobench.md) | Verify stock-specific fits, time boundaries, available inner dates and input history. |
 | [Qlib CSI300](../PAPER2_DATASETS/qlib.md) | Reconcile history lengths, dates, membership and evaluation of each day’s ranking. |
 | [MASTER](../PAPER2_DATASETS/master.md) | Check universes, dates and horizons. Preserve stocks without labels where attention uses them. Match daily rank correlations by date. |

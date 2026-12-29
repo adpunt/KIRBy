@@ -1173,18 +1173,14 @@ def main(argv=None):
             show_choices(args.choices)
         else:
             intake = briefs(review)
-            print('Initial sweeps · per-series only after interactive checks. T waits for the default models.')
-            print('29 Dec · no Step 4 clearance. LSST held.')
-            print('ARC 14433229 · all 9 CPU checks passed after retry. Crop vector score is diagnostic.')
-            print('Two further RoBo6 fits with additions passed. A 21-feature starting score is missing.')
-            print('BEANS bats used temporary registration.')
             if not args.intake:
+                section(review, 'Initial sweep status')
                 print('Use --intake followed by a name for the outstanding checks.')
                 print(textwrap.fill(', '.join(name for name, _, _ in intake), width=88))
             else:
                 for name, path, detail in intake:
                     if args.intake.lower() in (name.lower(), path.lower()):
-                        print(f'{name} · PAPER2_DATASETS/{path}.md')
+                        print(f'{name} · PAPER2_DATASETS/{path}.md · initial sweep held')
                         print(textwrap.fill(plain(detail), width=88))
                         break
                 else:

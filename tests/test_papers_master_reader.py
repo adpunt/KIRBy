@@ -41,6 +41,7 @@ def test_portable_reader_works_in_a_separate_directory(tmp_path):
             (['--budget-winners'], 'Above 2,000 won on 13 of 61 folds.'),
             (['--budget-winners', 'abagym_EGFR'], '0.4442 0.4451 svm 8,000 7,987'),
             (['--intake', 'Crop'], '4,899 validation samples'), (['--intake'], 'LSST held'),
+            (['--intake', 'DroneRF'], '14 diagnostic fits and 2 saved-result checks'),
             (['--next', 'live'], '--no-sync --max-units 1')]:
         result = subprocess.run([sys.executable, '-I', '-S', '-B', str(guide), *args],
                                 cwd=tmp_path, check=True, capture_output=True, text=True, timeout=10)
@@ -273,14 +274,28 @@ def test_c33_fold_counts_are_for_the_current_plan(capsys, tmp_path):
 
 
 def test_intake_distinguishes_arc_examples_from_clearance(capsys):
-    assert master.main(['--intake', 'Crop']) == 0
+    assert master.main(['--intake']) == 0
     text = ' '.join(capsys.readouterr().out.split())
-    assert 'no Step 4 clearance' in text and 'all 9 CPU checks passed' in text
-    assert '1,227 repeats among 4,800 held-out samples' in text
+    assert 'Initial sweeps held' in text and 'all 9 CPU checks passed' in text
+    assert 'Step 4 review only' in text and '2 saved-result checks passed' in text
     assert 'Two further RoBo6 fits with additions passed' in text
     assert '21-feature starting score is missing' in text and 'temporary registration' in text
+    assert master.main(['--intake', 'Crop']) == 0
+    crop = ' '.join(capsys.readouterr().out.split())
+    assert '1,227 repeats among 4,800 held-out samples' in crop and 'DroneRF' not in crop
     assert master.main(['--choices', 'budgets']) == 0
     assert '54 further fold comparisons' in ' '.join(capsys.readouterr().out.split())
+
+
+def test_dronerf_review_separates_diagnostics_from_initial_sweep(capsys):
+    assert master.main(['--intake', 'dronerf']) == 0
+    text = ' '.join(capsys.readouterr().out.split())
+    assert 'initial sweep held' in text and 'Step 4 review only' in text
+    assert '14 diagnostic fits and 2 saved-result checks in 105.75 seconds' in text
+    assert 'temporary registration' in text and 'recovery' in text
+    assert 'Type, mode and AR versus Bebop tested combined views only' in text
+    assert 'zero tsfresh features' in text and 'needed 7 coefficients and had 6' in text
+    assert 'RoBo6' not in text and 'Crop' not in text
 
 
 def test_one_fold_can_improve_at_both_fixed_budgets_but_choose_a_third(capsys):
