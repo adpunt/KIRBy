@@ -110,6 +110,9 @@ def read_tasks(path=TASKS):
                 record[name] = items
             if record['pretraining'] not in ('yes', 'no') or not record['models']:
                 raise ValueError(f'Check pretraining and models for {task} in tasks.tsv')
+            if record.get('c33_folds') not in ('3', '5') or 'c33' not in record['paper2']:
+                raise ValueError(f'Check C33 folds for {task} in tasks.tsv')
+            record['c33_folds'] = int(record['c33_folds'])
             tasks[task] = record
     return tasks
 
@@ -435,9 +438,21 @@ def budget_comparison(entries):
     return outcome, small, large, chosen
 
 
+def _c33_plan(item):
+    n = item['c33_folds']
+    return 'Current C33 plan · ' + ('all five folds.' if n == 5 else
+                                    'folds 0–2 only. No C33 result planned for folds 3 and 4.')
+
+
 def show_budget_choices(tasks, folds, only):
     if only != 'all' and only not in tasks:
         raise ValueError('Unknown task. See PAPERS_LEDGER_REVIEW/tasks.tsv')
+    if only == 'all':
+        planned = sum(item['c33_folds'] for item in tasks.values())
+        print(f'Current C33 plan · {planned} of {5 * len(tasks)} folds. '
+              'A prediction can only use a winner from its own training fold.')
+    else:
+        print(_c33_plan(tasks[only]))
     comparisons = {key: budget_comparison(entries) for key, entries in folds.items()
                    if only in ('all', key[0])}
     if not comparisons:
@@ -452,6 +467,23 @@ def show_budget_choices(tasks, folds, only):
     exact = any(5000 in entry['grid'] for key in comparisons for entry in folds[key])
     print(f'Of the larger wins, {fixed} selected 4,000 or 8,000.' +
           ('' if exact else ' No exact 5,000 request.'))
+    fixed_wins = {4000: set(), 8000: set()}
+    for key, (_, small, _, _) in comparisons.items():
+        better = min if folds[key][0]['metric'] == 'rmse' else max
+        for b, wins in fixed_wins.items():
+            score = better(r['grid'][b] for r in folds[key])
+            if score != small and better(small, score) == score:
+                wins.add(key)
+    print(f'Folds beating the best at up to 2,000 · 4,000 on {len(fixed_wins[4000])} · '
+          f'8,000 on {len(fixed_wins[8000])} · either on {len(set.union(*fixed_wins.values()))}.')
+    planned = {key for key in comparisons if key[1] < tasks[key[0]]['c33_folds']}
+    if len(planned) < len(comparisons):
+        bigger = {key for key, values in comparisons.items() if values[0] == 'larger'}
+        matched = set.union(*fixed_wins.values()) & planned
+        print(f'October task and fold numbers in the current plan · {len(planned)} of {len(comparisons)}.')
+        print('Folds improving on the best score at up to 2,000 within this plan · '
+              f'4,000 or 8,000 on {len(matched)} · all larger requests on {len(planned & bigger)}.')
+        print('Same fold numbers only. Training samples can change.')
     if only == 'all':
         print('Showing larger wins and ties. Add a task name for all folds and settings.')
     print('Task               Fold   Metric       ≤2,000   >2,000    Model       Requested    Used')
@@ -649,6 +681,7 @@ def task_summary(name, item, snapshot, pretraining, winners):
         task_folds(pretraining, name, pretraining=True)
     print('Models for the Full and Reduced comparisons  ' + ', '.join(item['models']))
     print('Pruned plan  5 original folds' + (' and 5 each for capped and uncapped' if item['donors'] else ''))
+    print(_c33_plan(item))
     print('Donors  ' + (', '.join(item['donors']) or 'none registered'))
     for key, title in [('paper2', 'Paper 2'), ('paper3', 'Paper 3'),
                        ('comparisons', 'Across tasks'), ('conditions', 'Noise conditions')]:
@@ -1141,7 +1174,10 @@ def main(argv=None):
         else:
             intake = briefs(review)
             print('Initial sweeps · per-series only after interactive checks. T waits for the default models.')
-            print('29 Dec · no server clearance. Crop, RoBo6 and BEANS bats pending. LSST held.')
+            print('29 Dec · no Step 4 clearance. LSST held.')
+            print('ARC 14433229 · all 9 CPU checks passed after retry. Crop vector score is diagnostic.')
+            print('Two further RoBo6 fits with additions passed. A 21-feature starting score is missing.')
+            print('BEANS bats used temporary registration.')
             if not args.intake:
                 print('Use --intake followed by a name for the outstanding checks.')
                 print(textwrap.fill(', '.join(name for name, _, _ in intake), width=88))

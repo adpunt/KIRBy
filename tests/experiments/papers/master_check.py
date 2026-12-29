@@ -16,7 +16,7 @@ def decision_index(areas, results):
     from experiments.papers import plan
 
     topics = {
-        'searches': 'reduced stopping fast full',
+        'searches': 'reduced budgets stopping fast full',
         'paper2': ('c03 c16 c17 c19 c21 c24 s03 opig_scaffold_hybrid opig_shared_vectors_census '
                    'opig_shared_vectors_remedy opig_blueprint_transfer opig_cgr_comparison meta'),
         'paper3': 's02 s05 s10 hybrid_metric_scores hybrid_metric_recovery n43 n44 n45',
@@ -110,7 +110,7 @@ def documents(root, results, tasks, intake, paper_results):
 def feature_budgets(tasks):
     """Check the dated budget history against the Mac code. Never configure a search."""
     from experiments.complexity import c33_budget_overfitting as c33
-    from experiments.papers import metric_source, search_inputs
+    from experiments.papers import metric_source, paper2, search_inputs
 
     general = [10, 25, 50, 100, 250, 500, 1000, 2000]
     knn = general[:-2]
@@ -122,7 +122,8 @@ def feature_budgets(tasks):
                                  f"General {grid['budgets']}, kNN {distance['budgets']}.")
             if Counter(grid['models']) != Counter(record['models']):
                 raise ValueError(f'Review the downstream models for {task} in {space}')
-        if 'c33' not in record['paper2']:
+        if ('c33' not in record['paper2']
+                or paper2.comparison_folds(task, 'c33', 5) != list(range(record['c33_folds']))):
             raise ValueError(f'Review C33 coverage for {task}')
     if (tuple(c33.C33_SHIPPED_EXTRA_BUDGETS) != (4000, 8000)
             or tuple(c33.C33_SHIPPED_INTERPOLATION_RATIOS) != (0.5, 0.75, 1, 1.25, 1.5, 2)):

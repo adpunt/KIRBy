@@ -16,11 +16,46 @@ Each line gives one dataset where a larger budget won. Scores and widths are in 
 | Caco-2 DNN | 1, 2 | 8,000 · 8,000 | 7,672 · 7,507 | RMSE 0.0018 · 0.0006 |
 | hERG Ki DNN | 2 | 4,000 | 3,944 | RMSE 0.0002 |
 
-Six folds selected 4,000 or 8,000. Seven selected other budgets based on training sample counts. Twelve of the thirteen first hybrids used more than 2,000 features. Only four used at least 5,000. No time per larger budget was available in these records.
+**How many folds improved at the two fixed budgets?** Each line uses the best inner validation score across models at up to 2,000 as the comparison. Each fold counts once per line, including when 4,000 and 8,000 both improved. Scores were logged to four decimal places.
+
+| Larger budgets compared | Folds with a better inner score out of 61 |
+|---|---:|
+| 4,000 | 4 |
+| 8,000 | 7 |
+| Either 4,000 or 8,000 | 8 |
+| All larger requests in C33 | 13 |
+| Exactly 5,000 | Unmeasured |
+
+The five additional wins from the training sample budgets were on LogD (three) and hERG blocking (two). Six folds selected 4,000 or 8,000 as the best request overall. Seven selected other budgets based on training sample counts. Twelve of the thirteen first hybrids used more than 2,000 features. Only four used at least 5,000. No time per larger budget was available in these records.
 
 The comparison uses the first hybrid’s exact inner validation score to compare models. The best scores at each budget were printed to four decimal places. EGFR fold 0 ties at 4,000 and 8,000 and LogD fold 0 ties at 4,000 and 8,044 at that precision. The requested budgets above come from the first hybrid. The [rebuild comparison](#can-the-two-october-records-be-combined) explains why a budget alone cannot recover a prediction.
 
 The other eight tasks with October records had no clear larger win across models. The Ginkgo Colloidal SVM selected 4,000 on fold 4, but the DNN at 142 scored higher. AbCoV KD LightGBM at 8,000 also lost to XGBoost at 2,000. Held-out scores below describe separate comparisons and never decide a winner.
+
+### Why would 4,000 and 8,000 miss a winner?
+
+Each line describes the best DNN on LogD outer fold 3 in October at one requested budget. Lower inner validation RMSE wins. The best smaller budget across the DNN and SVM was 2,000.
+
+| Features requested | Inner validation RMSE |
+|---|---:|
+| 2,000 | 0.4358 |
+| 4,000 | 0.4363 |
+| 5,028 | 0.4338 |
+| 8,000 | 0.4429 |
+
+C33 multiplied 4,022 samples in the smallest training set by 1.25 and rounded to 5,028. Both fixed larger budgets lost to 2,000. The DNN requesting 5,028 won. The first hybrid used 3,580 features. The [separate fit at 5,028](c33_rebuilds.tsv) used 3,453. The October HTC attempt took 111,354.3 seconds for both models and all 16 budgets together. The cost of testing 5,028 alone is unmeasured.
+
+**What costs more?** Comparing eligible scores already recorded by C33 requires no new search fits. Reading the records, verifying the features and fitting the downstream model for prediction take time. That time is unmeasured on ARC. A missing fold, new training labels or an untested augmentation method can require another search.
+
+## Which folds can supply a winner?
+
+The [current C33 plan](tasks.tsv) covers **141 of 195 outer folds**. The [worker](../tests/experiments/papers/paper2.py#L325) selects the first three folds for 27 tasks and all five for 12. The other 54 folds have no C33 comparison planned. On the terminal list, `--budget-winners` followed by a task name shows that task’s planned folds above its October scores. No C33 calculation was reported complete in the December run.
+
+The December plan includes 53 of the 61 October task and fold numbers. Within those 53 earlier results, 4,000 or 8,000 beat the best smaller option on eight folds. All larger budgets together improved on eleven. Two more October wins came from LogD folds 3 and 4. These counts compare the planned fold numbers. They do not establish matching training samples.
+
+Of the five tasks where a larger hybrid won in October, EGFR and hERG Ki have all five C33 folds planned. LogD, hERG blocking and Caco-2 have only folds 0–2. On LogD, the October wins at 5,028 and 3,016 features were on folds 3 and 4. A hybrid selected on fold 0 may have used labels held out on fold 3. A comparison on fold 0 can therefore supply a fold 0 prediction only.
+
+C33 evaluates the original views. It cannot by itself establish which larger capped or uncapped hybrid would win. EGFR has no registered donors. It is the first task I recommend checking because its October SVM won above 2,000 on three folds and the December SVM gained 0.01125 Spearman at an extra 264 seconds across five folds. These timings measure 1,000 to 2,000 features only.
 
 ## How should the winner reach prediction?
 
@@ -28,6 +63,14 @@ The other eight tasks with October records had no clear larger win across models
 2. Compare eligible larger and smaller hybrids using the same ordered training samples, labels, inner folds, inputs, downstream model settings and metric. Where training labels change, repeat selection with the changed labels.
 3. Supply the winning blueprint including the model, requested budget, views, feature selection settings and augmentation to experiments asking for the best hybrid. Respect experiments specifying their own budget or method.
 4. Check the saved features and prediction against a rebuild of the same winner. Record time, requested features and actual width. An October result alone cannot establish a winner for December.
+
+### Can the exact winning hybrid be recovered?
+
+**Mac check on 29 December.** The [C33 reader](../tests/experiments/papers/budget_results.py) checks the first hybrid against the best inner score at its budget and across budgets. New results record the scoring time for matching settings at 2,000 and each other request. Timings cover the settings with a recorded duration. They exclude shared work and cannot supply missing October times.
+
+Revision `1b96049c` saves the [blueprint and feature checks](../tests/experiments/papers/budget_blueprints.py) for each model’s first hybrid. In the test, two settings tied. The summary gave 25 features. The first hybrid requested 100 and used 14. Choosing 25 from the summary would have identified the wrong request. Rebuilding from the saved blueprint reproduced all 48 individual SVM predictions on three artificial folds, including after a restart. The 30 recorded durations were unchanged. All four comparisons of the earlier and revised outputs agreed. The 138 checks in `winner196a.log` passed. `comparison196a.log` records the separate prediction check.
+
+Ordinary predictions still need a comparison against the best eligible Pruned or Reduced hybrid. An earlier C33 record without the feature checks can describe the result but cannot supply a verified hybrid. A changed training label, split, view or selection also requires a fresh comparison. The Mac checks used artificial data. The effect of 5,000 on real data remains unknown.
 
 ## What is available now?
 
@@ -159,10 +202,10 @@ M="$D/tests/experiments/papers/master_list.py" &&
 python3 -B "$M" --budget-winners
 ```
 
-In the same shell, use `python3 -B "$M" --budget-times` for December. Add the task name to either command for the detail. The separate dated reader `master_list_bb02ce6bb08b.pyz` on Seagate matched all 30 Mac lookups. The 210 tests in `reader181b.log` passed in 20.97 seconds.
+In the same shell, use `python3 -B "$M" --budget-times` for December. Add the task name to either command for the detail. The separate dated reader `master_list_9c48f234b90c.pyz` on Seagate matched all 30 Mac lookups. The 213 tests in `reader205a.log` passed in 24.75 seconds.
 
 ## Where the numbers came from
 
 - The [ARC check](../tests/experiments/papers/budget_folds.py) verified the scores, training inputs and saved winners. Report `saved_check_M3LownU3/report.log`, 29 December 2026 at 15:55 UTC. Times are summed from values printed to two decimal places. Means are over verified folds only. A positive gain in `budget_times.tsv` is an improvement, including for RMSE. The feature range is over the best settings at 2,000, including ties. The ARC files `pruned_budgets.tsv` and `pruned_costs.tsv` give the per-fold detail.
-- The [model report](pruned_budgets.tsv) covers 62 verified folds. The 18:46 UTC report adds the individual model scores for RLM fold 3 and MDR1 fold 4. The increase from 17 to 18 outright wins is accounted for by RLM. The queue status was checked at 15:56 UTC.
+- The [model report](pruned_budgets.tsv) covers 62 verified folds. The 18:46 UTC report adds the individual model scores for RLM fold 3 and MDR1 fold 4. The increase from 17 to 18 outright wins is accounted for by RLM. The latest queue counts were checked separately at 18:52 UTC.
 - The October records come from `kirby_results_2026-10-10b/complexity/c33_budget_overfitting` on Seagate, with the task and attempt checked against `events.jsonl`. Each source digest is saved. [New dataset Step 5](../PAPER2_DATASETS/step5.md#would-testing-5000-features-help) asks for the same comparison where available.

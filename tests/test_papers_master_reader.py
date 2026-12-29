@@ -250,3 +250,49 @@ def test_large_budget_report_shows_missing_tasks_and_disagreements(capsys):
     assert 'no October' in capsys.readouterr().out
     assert master.main(['--budget-winners', 'broken']) == 1
     assert 'Unknown task' in capsys.readouterr().err
+
+
+def test_c33_fold_counts_are_for_the_current_plan(capsys, tmp_path):
+    tasks = master.read_tasks()
+    assert len(tasks) == 39
+    assert sum(item['c33_folds'] for item in tasks.values()) == 141
+    for key, expected in [('all', '141 of 195 folds'), ('adme_rlm', 'folds 0–2 only'),
+                          ('logd', 'folds 0–2 only'), ('abagym_EGFR', 'all five folds')]:
+        assert master.main(['--budget-winners', key]) == 0
+        output = capsys.readouterr().out
+        assert expected in output
+        if key == 'logd':
+            assert 'No C33 result planned for folds 3 and 4' in output
+            assert '5,028' in output
+    path = tmp_path / 'tasks.tsv'
+    lines = master.TASKS.read_text().splitlines()
+    lines[1] = lines[1].rsplit('\t', 1)[0] + '\t4'
+    path.write_text('\n'.join(lines))
+    with pytest.raises(ValueError, match='C33 folds'):
+        master.read_tasks(path)
+
+
+def test_intake_distinguishes_arc_examples_from_clearance(capsys):
+    assert master.main(['--intake', 'Crop']) == 0
+    text = ' '.join(capsys.readouterr().out.split())
+    assert 'no Step 4 clearance' in text and 'all 9 CPU checks passed' in text
+    assert '1,227 repeats among 4,800 held-out samples' in text
+    assert 'Two further RoBo6 fits with additions passed' in text
+    assert '21-feature starting score is missing' in text and 'temporary registration' in text
+    assert master.main(['--choices', 'budgets']) == 0
+    assert '54 further fold comparisons' in ' '.join(capsys.readouterr().out.split())
+
+
+def test_one_fold_can_improve_at_both_fixed_budgets_but_choose_a_third(capsys):
+    assert master.main(['--budget-winners']) == 0
+    report = capsys.readouterr().out
+    assert '6 selected 4,000 or 8,000' in report
+    assert '4,000 on 4 · 8,000 on 7 · either on 8.' in report
+    assert master.main(['--budget-winners', 'logd']) == 0
+    logd = capsys.readouterr().out
+    assert 'in the current plan · 53 of 61' in report
+    assert '4,000 or 8,000 on 8 · all larger requests on 11.' in report
+    assert 'in the current plan · 3 of 5' in logd
+    assert '4,000 or 8,000 on 1 · all larger requests on 2.' in logd
+    assert '0 selected 4,000 or 8,000' in logd
+    assert '4,000 on 1 · 8,000 on 1 · either on 1.' in logd

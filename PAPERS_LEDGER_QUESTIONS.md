@@ -4,7 +4,7 @@
 
 ## What still needs a decision?
 
-**29 December.** Paper 3 waits for the [Cliff settings review](PAPERS_LEDGER_REVIEW/paper3.md#coefficient-review-before-production). New initial sweeps are S only, with T pending the default models. [5,000 features](PAPERS_LEDGER_REVIEW/budgets.md) is a separate question for each task. The usual predictions keep their current budgets.
+**29 December.** Paper 3 waits for the [Cliff settings review](PAPERS_LEDGER_REVIEW/paper3.md#coefficient-review-before-production). New initial sweeps are S only, with T pending the default models. [5,000 features](PAPERS_LEDGER_REVIEW/budgets.md) is a separate question for each task. Adelaide wrote “if those are winning I want the winning combinations used”. A larger winner from C33 cannot yet supply the usual predictions.
 
 **27 December · The original searches can continue.** The first decision that can affect several predictions is how to choose the shortened list for Reduced. The ARC worker check measures that difference. A deployment check, an unfinished fit and a missing file need attention from the ledger. They do not each require a scientific decision.
 
@@ -19,6 +19,18 @@ A molecule held out on fold 0 can be a training example on the other four folds.
 The [ARC comparison on 28 December](PAPERS_LEDGER_REVIEW/searches.md#can-another-fold-affect-the-list-of-settings) found different lists for all 40 completed folds on eight tasks. One common list gave 79,560 possible configurations across these folds. Separate training lists gave 10,288, including 1,760 absent from the common list. The other 31 tasks were still waiting.
 
 On 29 December ARC found 68,368 matching Pruned scores for the combined list and 7,360 for the separate lists. That leaves 11,192 and 2,928 settings respectively without a matching score. The counts describe unchanged training labels. For predictions I recommend deriving each list from that fold’s training samples. Combining the lists can still describe how often Reduced recovers a Pruned score. Differences in test error and ARC time are unmeasured.
+
+#### budgets · Which larger budgets can win a prediction?
+
+The December Pruned search ends at 2,000. [C33](PAPERS_LEDGER_REVIEW/budgets.md) already requests 4,000, 8,000 and budgets based on training sample counts. Its original hybrids can be compared on 141 of the 195 folds planned for prediction. Covering all five folds on every task would need 54 further fold comparisons. In October, 4,000 or 8,000 beat the best smaller budget on eight of 61 folds. Including the budgets based on training sample counts raised that to thirteen. Exact 5,000 scores and times are unmeasured.
+
+The main predictions currently read the main search. C33 records a separate winner for its own comparison. In October the LogD DNN on outer fold 3 scored 0.4358 inner RMSE at 2,000 features. The DNN lost at 4,000 and 8,000 but won at 5,028 with 0.4338. C33 calculated 5,028 from the smallest training set of 4,022 samples.
+
+Comparing scores already saved by C33 adds no search fits. Checking the saved features and fitting the winning model still take time. ARC time for the 54 missing comparisons is unmeasured. I recommend comparing all eligible budgets on the same training samples and inner folds, using the winning blueprint for prediction.
+
+I recommend checking EGFR first. In October the SVM won above 2,000 on three of five folds. In December the SVM improved by 0.01125 Spearman from 1,000 to 2,000, at an extra 264 seconds across the five folds.
+
+The open choices are which tasks and budgets to include and whether to test capped and uncapped hybrids at the larger budgets on tasks with donors. Keep the existing Pruned searches and C33 intact.
 
 #### stopping · Which samples tell the final network when to stop?
 
