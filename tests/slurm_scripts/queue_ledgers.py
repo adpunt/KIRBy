@@ -291,27 +291,45 @@ def paper_settings(root=None):
         return None
 
 
+def _individual(settings, paper):
+    if (paper not in ('paper2', 'paper3') or
+            not (settings.get('early_experiments') or 'c33_before_prediction' in settings)):
+        return ()
+    tests = str(REPO / 'tests')
+    if tests not in sys.path:
+        sys.path.insert(0, tests)
+    if 'c33_before_prediction' not in settings:
+        # Also used by the standalone queue preview with an older ARC checkout.
+        from experiments.papers import early_experiments
+        return early_experiments.chosen(settings, paper)
+    from experiments.papers import budget_schedule
+    return budget_schedule.individual(settings, paper)
+
+
 def closed_steps(root=None):
     settings = paper_settings(root)
-    return None if settings is None else [k for k, v in settings.get('open', {}).items() if not v]
+    if settings is None:
+        return None
+    return [k for k, v in settings.get('open', {}).items() if not v and not _individual(settings, k)]
 
 
-def print_closed(root=None):
-    closed = closed_steps(root)
-    if closed is None:
+def print_closed(root=None, *, settings=None):
+    if settings is None:
+        settings = paper_settings(root)
+    if settings is None:
         print('Papers steps open or closed: could not read RUN_SETTINGS.json')
-    elif closed:
-        settings = paper_settings(root) or {}
-        if settings.get('early_experiments'):
-            sys.path.insert(0, str(REPO / 'tests'))
-            from experiments.papers import early_experiments
-            for paper in early_experiments.AVAILABLE:
-                permitted = early_experiments.chosen(settings, paper)
-                if permitted and paper in closed:
-                    closed.remove(paper)
-                    print(f'Paper {paper[-1]} | only these experiments are open | {", ".join(permitted)}')
-        if closed:
-            print(f"Papers steps still closed, so no job runs them: {', '.join(closed)}")
+        return
+    closed = []
+    for step, enabled in settings.get('open', {}).items():
+        if enabled:
+            continue
+        permitted = _individual(settings, step)
+        if permitted:
+            print(f'Paper {step[-1]} | only these experiments are open | {", ".join(permitted)}')
+        else:
+            closed.append(step)
+    if closed:
+        print(f"Papers steps still closed, so no job runs them: {', '.join(closed)}")
 
 
 def cmd_check(a):
@@ -980,6 +998,8 @@ def estimate_group(step, settings):
     if settings is None:
         return 'unknown settings'
     gate = 'paper3' if step == 'paper3_noise_rest' else step
+    if _individual(settings, step):
+        return 'partly open'
     if gate != 'reps' and (settings.get('open') or {}).get(gate) is not True:
         return 'closed'
     if gate in ('paper2', 'paper3'):
@@ -1011,6 +1031,9 @@ def cmd_estimate(a):
     print('full_check and reduced_check each use measured folds of the same prediction task and model in this run only.')
     print('Only pending units contribute hours. Failed units may still have attempts left.')
     print('Open steps can still have holds on individual units. Folds 1 to 4 require the fold 0 check.')
+    if settings and (settings.get('early_experiments') or 'c33_before_prediction' in settings):
+        print_closed(settings=settings)
+        print('Partly open totals include all pending calculations in those steps.')
     print('Job counts assume each unit fits the wall and omit units without times.\n')
     print(f"{'ledger':10s}{'step':24s}{'settings':18s}{'pending':>8s}{'running':>8s}"
           f"{'failed':>8s}{'skipped':>8s}{'held':>7s}{'no time':>9s}{'hours':>10s}{'longest h':>11s}")

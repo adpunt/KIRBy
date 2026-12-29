@@ -119,7 +119,22 @@ def compare(tasks, state, settings, *, details=False):
     if not isinstance(early, dict) or any(not isinstance(names, list) for names in early.values()):
         raise ValueError('Check the separately opened experiments')
     enabled = ', '.join(sorted(k for k, yes in opened.items() if yes)) or 'none'
-    individually = ', '.join(f'{paper} {key}' for paper in sorted(early) for key in early[paper]) or 'none'
+    entries = [f'{paper} {key}' for paper in sorted(early) for key in early[paper]]
+    if 'c33_before_prediction' in settings:
+        from . import budget_schedule
+
+        def coverage(task):
+            if task in tasks and (task, 'paper2', 'c33') in recorded:
+                return list(range(int(tasks[task]['c33_folds'])))
+
+        labels = budget_schedule.labels(budget_schedule.checked(settings, coverage))
+        if opened.get('paper2') is False:
+            entries.extend(f'paper2 {label}' for label in labels)
+        elif opened.get('paper2') is True:
+            yield 'Before prediction | ' + ' | '.join(labels)
+        else:
+            raise ValueError('Check the Paper 2 switch for C33')
+    individually = ', '.join(entries) or 'none'
     yield f'Open switches | {enabled} | individually {individually}'
     selected_entries = {entry for entry in requested if entry[1] == 'search_pruned'
                         and entry[2].partition('__')[2] in ('', *methods)}

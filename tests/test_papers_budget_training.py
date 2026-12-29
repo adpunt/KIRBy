@@ -210,3 +210,79 @@ def test_preview_refuses_a_changed_plan(current, monkeypatch):
     monkeypatch.setattr(preview_c33._Preview, 'step_hold', change)
     with pytest.raises(ValueError, match='changed during'):
         preview_c33.preview(current.root, TASK)
+
+
+def test_two_workers_share_the_ledger_but_only_one_can_start_c33(current, monkeypatch):
+    # A second worker can inspect the same task between claim() and start_unit().
+    # Both must select their work again under the lock.
+    settings = schedule.proposal(current, choices={TASK: choice(TASK)})
+    install_for_test(current, settings)
+    worker2 = ledger.PapersLedger(current.root)
+    current.worker_device = worker2.worker_device = 'cpu'
+    monkeypatch.setattr(ledger.L_mod, 'job_alive', lambda job, heartbeat=None: True)
+    scope = dict(dataset=TASK, stage_name='paper2', only_unit='c33', mem_gb=64)
+    for fold in range(5):
+        with current.locked():
+            assert current.claim('first', 'local', **scope) is None
+        write_scores(current.root, TASK, 'pruned', fold, winners=True)
+        with current.locked():
+            step = current.stage_of(current.row(TASK), 'search_pruned')
+            step['units'][f'search_f{fold}']['status'] = 'ok'
+            current.close_stage_if_done(TASK, step)
+    for run, job in ((current, 'first'), (worker2, 'second')):
+        with run.locked():
+            assert run.claim(job, 'local', **scope) == TASK
+    with current.locked():
+        paper, units = current.work_stage(current.row(TASK), 64, 'paper2', 'c33')
+        assert units == ['c33']
+        assert current.start_unit(TASK, paper['name'], units[0], 'first', 'local')
+    with worker2.locked():
+        assert worker2.claim('second', 'local', **scope) is None
+        paper, units = worker2.work_stage(worker2.row(TASK), 64, 'paper2', 'c33')
+        assert not units
+        assert not worker2.start_unit(TASK, 'paper2', 'c33', 'second', 'local')
+        assert paper['units']['c33']['attempts'] == 1
+        assert paper['units']['c33']['job'] == 'first'
+        assert worker2.claim('second', 'local', dataset=OTHER, stage_name='search_pruned',
+                             only_unit='search_f0', mem_gb=64) == OTHER
+
+
+@pytest.mark.parametrize('with_earlier', [False, True])
+def test_queue_and_master_list_name_the_selected_task(current, capsys, with_earlier):
+    from experiments.papers import master_run
+    from slurm_scripts import queue_ledgers as queue
+
+    settings = schedule.proposal(current, choices={TASK: choice(TASK)})
+    if with_earlier:
+        settings['early_experiments'] = {'paper2': ['c04'], 'paper3': ['s01']}
+    install_for_test(current, settings)
+    saved = [file.read_bytes() for file in (current.path, current.root / ledger.SETTINGS_NAME)]
+    assert 'paper2' not in queue.closed_steps(current.root)
+    assert queue.estimate_group('paper2', settings) == 'partly open'
+    assert queue.estimate_group('paper3', settings) == ('partly open' if with_earlier else 'closed')
+    assert queue.estimate_group('paper3_noise_rest', settings) == 'closed'
+    label = f'c33 on {TASK} (folds 0, 1, 2, 3, 4)'
+    queue.print_closed(current.root)
+    report = capsys.readouterr().out
+    assert label in report and OTHER not in report
+    assert ('c04' in report) is with_earlier
+    assert ('s01' in report) is with_earlier
+    queue.main(['estimate', '--run', str(current.root)])
+    estimate = capsys.readouterr().out
+    assert label in estimate and 'Partly open totals include all pending' in estimate
+    assert any('partly open' in line and 'paper2' in line for line in estimate.splitlines())
+    tasks = {name: dict(c33_folds=len(choice(name)['folds']), donors=[], models=['svm'],
+                        pretraining='no', paper2=['c33'], paper3=[], comparisons=[])
+             for name in current.state['rows']}
+    lines = list(master_run.compare(tasks, current.state, settings))
+    switches = next(line for line in lines if line.startswith('Open switches'))
+    assert f'paper2 {label}' in switches and 'individually none' not in switches
+    assert ('paper2 c04' in switches) is with_earlier
+    assert not any(OTHER in line for line in lines if label in line)
+    broad = early_experiments.update(settings, 'paper2', None, {})
+    assert queue.estimate_group('paper2', broad) == 'open'
+    assert f'Before prediction | {label}' in list(master_run.compare(tasks, current.state, broad))
+    tasks[TASK]['c33_folds'] = 3
+    with pytest.raises(ValueError, match='planned folds'):
+        list(master_run.compare(tasks, current.state, settings))
+    assert saved == [file.read_bytes() for file in (current.path, current.root / ledger.SETTINGS_NAME)]

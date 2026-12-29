@@ -10,6 +10,15 @@ def decisions(settings):
         return {}
     from experiments.papers import paper2, plan
 
+    def coverage(task):
+        if task in plan.PAPER2_DATASETS:
+            return paper2.comparison_folds(task, 'c33', settings['n_outer_folds'])
+
+    return checked(settings, coverage)
+
+
+def checked(settings, coverage):
+    # The read-only master list supplies its own fold counts without loading workers.
     choices = settings[FIELD]
     if (not isinstance(choices, dict) or not choices or settings.get('worker_smoke')
             or settings.get('paper3_smoke') or settings.get('use_full_winners')
@@ -17,15 +26,30 @@ def decisions(settings):
             or type(settings.get('n_outer_folds')) is not int or settings['n_outer_folds'] != 5):
         raise ValueError('Expected named C33 tasks with the five Pruned folds')
     for task, entry in choices.items():
-        if task not in plan.PAPER2_DATASETS or not isinstance(entry, dict):
+        folds = coverage(task)
+        if not folds or not isinstance(entry, dict):
             raise ValueError(f'Check the prediction task for C33. Got {task}')
         # The current C33 experiment builds original predictive hybrids. Any
         # different request needs its own checked implementation and evidence.
-        folds = paper2.comparison_folds(task, 'c33', settings['n_outer_folds'])
         if (entry != dict(folds=folds, settings_from='training_fold', c33_augmentation=['none'])
                 or any(type(i) is not int for i in entry['folds'])):
             raise ValueError(f'Check the planned folds, Reduced settings and C33 augmentation for {task}')
     return choices
+
+
+def labels(choices):
+    return tuple(f'c33 on {task} (folds {", ".join(map(str, entry["folds"]))})'
+                 for task, entry in sorted(choices.items()))
+
+
+def individual(settings, paper):
+    """Name the settings exceptions. Readiness also depends on each task's inputs."""
+    from experiments.papers import early_experiments
+
+    active = early_experiments.chosen(settings, paper)
+    if paper == 'paper2' and settings.get('open', {}).get(paper) is False:
+        return (*active, *labels(decisions(settings)))
+    return active
 
 
 def allowed(settings, paper, task):
