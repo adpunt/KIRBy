@@ -442,3 +442,107 @@ def test_first_three_folds_can_get_different_extra_budgets_in_a_five_fold_compar
     equal = list(preview_c33._requests([(400, 100)] * 5, views, counts, 3))
     assert 'same feature requests' in equal[-1]
     assert len(list(preview_c33._requests([(400, 100)] * 5, views, counts, 5))) == 2
+
+
+def _start_args(run, task=TASK):
+    return ['c33-start', '--run', str(run.root), '--task', task, '--folds',
+            *map(str, choice(task)['folds']), '--settings-from', 'training_fold', '--augmentation', 'none']
+
+
+def _review_id(capsys):
+    return capsys.readouterr().out.split('--apply ')[1].split()[0]
+
+
+def test_start_by_name_keeps_existing_choices_and_never_changes_work(current, capsys):
+    path = current.root / ledger.SETTINGS_NAME
+    before = current.settings()
+    before['early_experiments'] = {'paper2': ['c04']}
+    install_for_test(current, before)
+    files = (path, current.path)
+    snapshot = [(p.stat().st_mtime_ns, p.read_bytes()) for p in files]
+    args = _start_args(current)
+    ledger.main(args)
+    review = _review_id(capsys)
+    assert [(p.stat().st_mtime_ns, p.read_bytes()) for p in files] == snapshot
+    with pytest.raises(SystemExit, match='differ'):
+        ledger.main(_start_args(current, OTHER) + ['--apply', review])
+    assert [(p.stat().st_mtime_ns, p.read_bytes()) for p in files] == snapshot
+    # Progress on Pruned between preview and confirmation is expected.
+    with current.locked():
+        current.stage_of(current.row(TASK), 'search_pruned')['units']['search_f0']['attempts'] += 1
+    saved = current.path.read_bytes()
+    ledger.main(args + ['--apply', review])
+    assert current.settings() == {**before, schedule.FIELD: {TASK: choice(TASK)}}
+    assert current.path.read_bytes() == saved
+    assert schedule.allowed(current.settings(), 'paper2', TASK) == ('c04', 'c33')
+    assert schedule.allowed(current.settings(), 'paper2', OTHER) == ('c04',)
+    assert schedule.allowed(current.settings(), 'paper3', TASK) == ()
+    stamp = path.stat().st_mtime_ns
+    ledger.main(args + ['--apply', review])
+    assert path.stat().st_mtime_ns == stamp
+    assert 'already selected' in capsys.readouterr().out
+    args = _start_args(current, OTHER)
+    ledger.main(args)
+    ledger.main(args + ['--apply', _review_id(capsys)])
+    assert current.settings() == {**before, schedule.FIELD: {TASK: choice(TASK), OTHER: choice(OTHER)}}
+    assert current.path.read_bytes() == saved
+
+
+def test_start_checks_current_settings_attempts_and_missing_folds(current, capsys):
+    path = current.root / ledger.SETTINGS_NAME
+    before = path.read_bytes()
+    ledger.main(_start_args(current, 'logd'))
+    assert 'wait for folds 3, 4' in capsys.readouterr().out
+    with pytest.raises(SystemExit, match='C33'):
+        ledger.main(_start_args(current, 'logd') + ['--folds', '3', '4'])
+    with pytest.raises(SystemExit, match='once'):
+        ledger.main(_start_args(current) + ['--task', TASK])
+    args = _start_args(current)
+    ledger.main(args)
+    review = _review_id(capsys)
+    path.write_bytes(before + b'\n')
+    with pytest.raises(SystemExit, match='differ'):
+        ledger.main(args + ['--apply', review])
+    assert path.read_bytes() == before + b'\n'
+    ledger.main(args)
+    review = _review_id(capsys)
+    with current.locked():
+        current.stage_of(current.row(TASK), 'paper2')['units']['c02']['attempts'] = 1
+    with pytest.raises(SystemExit, match='earlier attempts'):
+        ledger.main(args + ['--apply', review])
+    assert path.read_bytes() == before + b'\n'
+
+
+def test_start_refuses_a_changed_plan_inside_the_worker_lock(current, capsys, monkeypatch):
+    from contextlib import contextmanager
+
+    path = current.root / ledger.SETTINGS_NAME
+    before = path.read_bytes()
+    args = _start_args(current)
+    ledger.main(args)
+    review = _review_id(capsys)
+    locked = ledger.PapersLedger.locked
+
+    @contextmanager
+    def competing_worker(run, write):
+        assert not write
+        with locked(current):
+            current.stage_of(current.row(TASK), 'paper2')['units']['c33']['attempts'] = 1
+        with locked(run, write=write) as state:
+            yield state
+
+    monkeypatch.setattr(ledger.PapersLedger, 'locked', competing_worker)
+    with pytest.raises(SystemExit, match='earlier attempts'):
+        ledger.main(args + ['--apply', review])
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize('field', ['--task', '--folds', '--settings-from', '--augmentation'])
+def test_start_never_supplies_a_scientific_choice(current, field):
+    args = _start_args(current)
+    first = args.index(field)
+    last = next((n for n in range(first + 1, len(args)) if args[n].startswith('--')), len(args))
+    with pytest.raises(SystemExit) as stopped:
+        ledger.main(args[:first] + args[last:])
+    assert stopped.value.code == 2
+    assert schedule.FIELD not in current.settings()

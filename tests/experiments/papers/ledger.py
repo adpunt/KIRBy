@@ -2136,6 +2136,8 @@ def main(argv=None):
     p = sub.add_parser('smoke', help='make a separate Paper 3 fold 0 run')
     p.add_argument('--source', required=True)
     p.add_argument('--search', choices=('pruned',), help='select pruned in the isolated run only')
+    from experiments.papers import budget_start
+    budget_start.arguments(sub.add_parser('c33-start', help='review named C33 tasks alongside Pruned'))
     for paper in ('paper2', 'paper3'):
         p = sub.add_parser(f'{paper}-start', help=f'preview the independent Paper {paper[-1]} start')
         p.add_argument('--apply', action='store_true', help=f'select pruned and open Paper {paper[-1]}')
@@ -2288,6 +2290,12 @@ def main(argv=None):
         current = PapersLedger(root)
         current.load()
         print(*sections.report(current.state), sep='\n')
+        return
+    if a.cmd == 'c33-start':
+        try:
+            budget_start.start(root, a)
+        except (OSError, ValueError, TypeError, KeyError, TimeoutError) as exc:
+            sys.exit(f'Cannot start C33. {exc}')
         return
     if a.cmd in ('paper2-start', 'paper3-start'):
         from experiments.papers.paper_start import start

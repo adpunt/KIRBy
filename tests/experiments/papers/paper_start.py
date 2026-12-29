@@ -324,18 +324,25 @@ def start(root, *, apply=False, paper='paper3', only=None, moleculeace=None):
             print(f'Paper {paper[-1]} already open with the selected searches.' if not only
                   else 'The selected experiments were already open. No changes.')
             return
-        with NamedTemporaryFile('w', dir=current.root, delete=False) as tmp:
-            try:
-                json.dump(proposed, tmp, indent=1, allow_nan=False)
-                tmp.write('\n')
-                tmp.flush()
-                os.fsync(tmp.fileno())
-                tmp.close()
-                os.chmod(tmp.name, path.stat().st_mode & 0o777)
-                os.replace(tmp.name, path)
-            finally:
-                Path(tmp.name).unlink(missing_ok=True)
+        store_settings(path, proposed, before)
     if only:
         print(f'Paper {paper[-1]} | opened the selected experiments only. No jobs submitted.')
     else:
         print(f'Paper {paper[-1]} open. Jobs can take eligible work. No jobs submitted.')
+
+
+def store_settings(path, proposed, before):
+    """Replace the settings once under the ledger lock after checking the saved copy."""
+    with NamedTemporaryFile('w', dir=path.parent, delete=False) as tmp:
+        try:
+            json.dump(proposed, tmp, indent=1, allow_nan=False)
+            tmp.write('\n')
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            tmp.close()
+            os.chmod(tmp.name, path.stat().st_mode & 0o777)
+            if path.is_symlink() or path.stat().st_nlink != 1 or path.read_bytes() != before:
+                raise ValueError('The settings changed during the update. Review the preview again.')
+            os.replace(tmp.name, path)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
