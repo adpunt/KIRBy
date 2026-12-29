@@ -19,7 +19,7 @@ TASK = 'herg_ic50'
 FOLDS = [0, 1, 2]
 
 
-def _write(monkeypatch, task=TASK, *, duplicate=False, fail_random=False, problem=None):
+def _write(monkeypatch, task=TASK, *, duplicate=False, fail_random=False, problem=None, large=False):
     for name in ('KIRBY_FIRST_FOLDS', 'KIRBY_LOCAL_GRID', 'KIRBY_SEARCH_BUDGETS',
                  'KIRBY_SEARCH_AUG', 'KIRBY_REDUCED_SEARCH'):
         monkeypatch.delenv(name, raising=False)
@@ -48,24 +48,27 @@ def _write(monkeypatch, task=TASK, *, duplicate=False, fail_random=False, proble
         # Two exact inner ties. Pick the second, including when both
         # candidates select the same features.
         inner = {b: (0.5 if b in (10, 25) else (0.75 if lower else 0.25)) for b in budgets}
+        picked = 8000 if large else 25
+        if large:
+            inner[picked] = .375 if lower else .625
         best = {m: {b: dict(model=m, budget=b, score_mean=score,
                             blueprint=SimpleNamespace(budget=b), tune=False)
                     for b, score in inner.items()} for m in models}
         searches = [SimpleNamespace(
             lower_is_better=lower, metric_name=metric, dataset_name=task,
-            best_by_model_budget=best, best_by_model={m: best[m][25] for m in models},
+            best_by_model_budget=best, best_by_model={m: best[m][picked] for m in models},
             baselines={rep: dict.fromkeys(models, 0.75) for rep in data['reps']},
             all_results=[row for per_model in best.values() for row in per_model.values()])
             for _ in range(n)]
         by_budget = {m: {b: dict(
             fold_scores=[0.625] * n, n_features_per_fold=[6] * n,
-            selected_training_scores=[(.125 if lower else .9375) if b == 25 else None] * n,
+            selected_training_scores=[(.125 if lower else .9375) if b == picked else None] * n,
             n_features_mean=6., search_mean=inner[b], reselected_mean=0.625,
             reselected_std=0., bias=(0.625 - inner[b]) * (1 if lower else -1))
             for b in budgets} for m in models}
         delta = 0.125 if lower else -0.125
         by_model = {m: dict(
-            blueprints_per_fold=[dict(budget=25)] * n, n_paired_folds=n,
+            blueprints_per_fold=[dict(budget=picked)] * n, n_paired_folds=n,
             best_single_fold_scores=[0.75] * n, best_single_mean=0.75,
             hybrid_fold_scores=[0.625] * n, hybrid_mean=0.625,
             per_fold_delta=[delta] * n, delta_mean_of_folds=delta,
@@ -303,6 +306,38 @@ def test_incomplete_results_cannot_be_reused(monkeypatch, path, value):
     item[path[-1]] = value
     with pytest.raises(ValueError, match='c33'):
         budget_results.validate(data, TASK, FOLDS)
+
+
+@pytest.mark.parametrize('task,folds', [(TASK, FOLDS), ('tz_her2_binary', list(range(5)))])
+def test_larger_request_wins_on_inner_score_even_if_fewer_features_are_used(monkeypatch, task, folds):
+    data = _write(monkeypatch, task, large=True)
+    budget_results.validate(data, task, folds)
+    for model in data['models']:
+        for index, record in enumerate(data['per_fold']):
+            first = record['models'][model]['hybrids'][0]
+            pick = data['picks_per_fold'][model][index]
+            assert first['budget'] == pick['picked_budget'] == 8000
+            assert first['n_features_built'] == pick['width_built'] == 6
+            assert first['training_rows_score'] == pick['search_score']
+
+
+@pytest.mark.parametrize('task,folds', [(TASK, FOLDS), ('tz_her2_binary', list(range(5)))])
+@pytest.mark.parametrize('change', ['budget', 'score', 'both'])
+def test_first_hybrid_must_win_at_its_own_budget_and_across_budgets(monkeypatch, task, folds, change):
+    data = _write(monkeypatch, task)
+    model = data['models'][0]
+    first = data['per_fold'][1]['models'][model]['hybrids'][0]
+    pick = data['picks_per_fold'][model][1]
+    # The same best inner score can select different budgets in an exact tie.
+    assert first['budget'] == 10 and pick['picked_budget'] == 25
+    assert first['training_rows_score'] == pick['search_score']
+    budget_results.validate(data, task, folds)
+    if change in ('budget', 'both'):
+        first['budget'] = 8000
+    if change in ('score', 'both'):
+        first['training_rows_score'] = data['by_model_budget'][model]['8000']['search_scores'][1]
+    with pytest.raises(ValueError, match=f'{model} fold 1 first hybrid'):
+        budget_results.validate(data, task, folds)
 
 
 def test_matching_copies_of_a_worse_inner_pick_do_not_make_it_a_winner(monkeypatch):

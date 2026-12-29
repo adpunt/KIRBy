@@ -152,6 +152,12 @@ def _curve(c33, data, model, folds, budgets):
                  and pick['search_score'] == best(r['search_scores'][i] for r in rows.values())
                  and pick['heldout'] == row['fold_scores'][i]
                  and pick['random_heldout'] == row['random_same_width']['fold_scores'][i], context)
+        # The first hybrid and the budget comparison can resolve exact ties
+        # differently. Both must have the best inner validation score.
+        first = data['per_fold'][i]['models'][model]['hybrids'][0]
+        _require(_count(first['budget']) and first['training_rows_score'] ==
+                 rows[str(first['budget'])]['search_scores'][i] == pick['search_score'],
+                 f'{model} fold {folds[i]} first hybrid')
     summary = data['summary'][model]
     selected = [p['picked_budget'] for p in picks]
     modal = c33._modal(selected)
