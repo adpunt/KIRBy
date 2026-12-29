@@ -10,6 +10,8 @@ For each selected task, schedule C33 with Pruned. The order within a task matter
 
 **Proposed order on each selected task.** The [ledger](../tests/experiments/papers/budget_schedule.py) waits for all five required Pruned folds on that task. C33 can then start while Pruned continues on other datasets. C04 and S01 have separate requirements. Opening C33 alone cannot release either paper.
 
+**Local check of the [per-dataset command](../PAPERS_ARC_NEXT.md#after-a-dataset-decision).** In a temporary ledger with 39 tasks, the previews for the 12 five-fold tasks and 27 three-fold tasks left every file unchanged. Confirming EGFR in a fresh process changed only the C33 choice for EGFR. Repeating the command made no change. See `terminal267.log`. No ARC choice was made.
+
 **Local queue check.** [Three CPU workers](../tests/test_papers_budget_training.py) took EGFR C33, LogD Pruned and hERG Ki Pruned without being given task names. The same check passed with four and 48 hours available. The check tested assignment only. See the [separate restart check](../PAPERS_ARC_NEXT.md#concurrent-interactive-work).
 
 **Where the settings come from.** [Reduced](../tests/experiments/reduction_record.py) normally combines five folds into one list. A held-out label can influence the list through a different training fold. The [proposal for C33](../tests/experiments/papers/budget_training.py) builds five separate lists. Fold 0 uses only Pruned settings from the training samples of fold 0. The same rule applies to every other fold. [Adelaide’s choice of Reduced settings](../PAPERS_LEDGER_QUESTIONS.md#reduced--which-training-samples-should-determine-the-shorter-list) remains open.

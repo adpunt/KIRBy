@@ -124,6 +124,14 @@ cd /data/stat-ecr/scat9264/KIRBy && git fetch --no-tags origin similarity-metric
 
 The terminal reader prints this command with `--next c33`. For a single task, append its name, for example `abagym_EGFR`. The report lists the eligible settings, the feature budgets and the seconds spent on matching Pruned settings where recorded. It shows which earlier budgets would change if C33 used five folds instead of three. [How to read the comparison](PAPERS_LEDGER_REVIEW/budgets.md#which-datasets-should-run-c33-upfront).
 
+### After a dataset decision
+
+The [ledger command](tests/experiments/papers/budget_start.py) in `cf614dd1` still needs installation on ARC. Keep the [active checkout unchanged](#protect-a-running-search-when-the-code-changes). No dataset has been selected.
+
+After agreement on a dataset and installation, `ledger.py c33-start` previews the choice. Supply `--run`, `--task` and `--folds` with the agreed values. The currently implemented comparison requires `--settings-from training_fold` and `--augmentation none`. Each outer fold uses its own Pruned settings. C33 uses original views. Pruned keeps its approved augmentation choices.
+
+Only a matching `--apply` value saves the named choices. The ledger checks for competing attempts before saving. Neither paper opens as a whole. Existing workers with the updated code can take the named C33 calculations when the required Pruned searches finish. No new job is submitted. A plan with only folds 0–2 leaves predictions waiting for folds 3 and 4.
+
 ## Check how many jobs are needed now
 
 For job coverage alone, use ARC login. No new allocation or transfer is needed. On the Mac, `master_list.py --next queue` prints the same line. The worker preview below already counts the waiting jobs.
