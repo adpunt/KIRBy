@@ -49,6 +49,11 @@ def test_portable_reader_works_in_a_separate_directory(tmp_path):
             (['--intake', 'RML22'], '8bb35dec still needs ARC verification'),
             (['--intake', 'nucleotide'], '47 test samples sharing bases with training'),
             (['--intake', 'nucleotide'], '2 diagnostic fits in 14.47 seconds'),
+            (['--intake', 'nucleotide'], 'All 12 diagnostic CPU fits reached Step 4 review'),
+            (['--intake', 'nucleotide'], 'The other 10 passed in 73.05 seconds'),
+            (['--intake', 'RoBo6'], 'Step 4 review received'),
+            (['--intake', 'BEANS'], 'Shared registration remains unverified'),
+            (['--intake', 'Crop'], 'Exclude the vector diagnostic from selection'),
             (['--intake', 'DroneRF'], '14 diagnostic fits and 2 saved-result checks'),
             (['--next', 'c33'], 'cc85b84b9ee0:tests/slurm_scripts/papers_c33.sh | bash -s -- cc85b84b9ee0'),
             (['--next', 'live'], '--no-sync --max-units 1')]:
