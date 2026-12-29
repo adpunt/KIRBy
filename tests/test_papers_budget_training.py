@@ -286,3 +286,120 @@ def test_queue_and_master_list_name_the_selected_task(current, capsys, with_earl
     with pytest.raises(ValueError, match='planned folds'):
         list(master_run.compare(tasks, current.state, settings))
     assert saved == [file.read_bytes() for file in (current.path, current.root / ledger.SETTINGS_NAME)]
+
+
+def test_preview_counts_larger_requests_from_matching_attempts_only(current, capsys):
+    from experiments.orchestrate import runner
+    from experiments.papers import preview_c33, pruned_winners, search_inputs
+
+    root, settings = current.root, current.settings()
+    for i in range(5):
+        write_scores(root, TASK, 'pruned', i, winners=True, time_seconds=1. + i)
+        record = pruned_winners.load(root, settings, TASK, i, method='none')['input_record']
+        log = runner.log_path(root, TASK, 'search_pruned', f'search_f{i}')
+        log.parent.mkdir(exist_ok=True)
+        heading = f'{TASK}: per-fold searches, fold {i} of 5 '
+        # Five validation sets of 1,221 leave 4,884 for training. The size of
+        # the older attempt and library output after the summary must not matter.
+        log.write_text(f'{heading}(train 9999, held out 1, 1 representations)\n'
+                       '=== 2026-12-29 01:02:03 command\n'
+                       + search_inputs.PREFIX + ' ' * 4096 + json.dumps(record) + '\n'
+                       + heading + f"(train 4884, held out 1221, {len(record['widths'])} representations)\n"
+                       + 'library output\n' * 5000)
+    with current.locked():
+        step = current.stage_of(current.row(TASK), 'search_pruned')
+        for work in step['units'].values():
+            work['status'] = 'ok'
+        current.close_stage_if_done(TASK, step)
+    before = [p.read_bytes() for p in (current.path, root / ledger.SETTINGS_NAME, log)]
+    assert preview_c33.main(['--run', str(root), '--task', TASK]) == 0
+    report = capsys.readouterr().out
+    assert '4,884 samples' in report
+    assert '2,442, 3,663, 4,000, 4,884, 6,105, 7,326, 8,000, 9,768' in report
+    assert '16 budgets | 160 possible configurations including 80 above 2,000' in report
+    assert '10 of 10 C33 settings scored at both budgets | 10 pairs timed | 30.00 s to 30.00 s' in report
+    assert before == [p.read_bytes() for p in (current.path, root / ledger.SETTINGS_NAME, log)]
+
+    with log.open('a') as stream:
+        stream.write('partial=== 2026-12-29 03:45:12 incomplete command\n')
+    lines = preview_c33.preview(root, TASK)
+    assert any('missing matching Pruned log for folds 4' in s for s in lines)
+    assert not any('4,884' in s or '160 possible' in s for s in lines)
+    log.write_bytes(before[-1].replace(b'"fold": 4', b'"fold": 1'))
+    with pytest.raises(ValueError, match='logged counts and Pruned inputs'):
+        preview_c33.preview(root, TASK)
+
+
+def test_preview_allows_5000_when_the_training_count_generates_it():
+    from experiments.papers import preview_c33
+
+    widths = [{'v': 7200}] * 3
+    estimates = list(preview_c33._requests([(5000, 1250)] * 3, widths, [2] * 3, 3))
+    assert '4,000, 5,000, 6,250, 8,000' in estimates[0]
+    assert 'larger requests at or above available features 1' in estimates[1]
+    with pytest.raises(ValueError, match='sample counts'):
+        list(preview_c33._requests([(5000, 1250), (4999, 1250)], widths[:2], [2, 2], 2))
+    estimates = list(preview_c33._requests([(5000, 1250)] * 3, widths[:2] + [{'v': 7400}], [2] * 3, 3))
+    assert 'feature counts vary' in estimates[0] and len(estimates) == 1
+
+
+def test_preview_does_not_pair_times_from_different_folds_or_models():
+    from experiments.papers import preview_c33
+
+    def saved(fold, model, budget, seconds):
+        return dict(identity=dict(fold=fold, model=model), budget=budget, time_seconds=seconds)
+    entries = [saved(0, 'dnn', 1000, 1), saved(1, 'dnn', 2000, 7), saved(0, 'svm', 2000, 2),
+               saved(2, 'dnn', 1000, 6), saved(2, 'dnn', 2000, None)]
+    report = preview_c33._timing(entries, 4)
+    assert '1 of 4 C33 settings scored at both budgets | 0 pairs timed | time unavailable' in report
+
+
+def test_review_all_names_checks_each_task_once_and_keeps_failures_visible(current, capsys, monkeypatch):
+    from experiments.papers import preview_c33
+    from slurm_scripts import papers_first_checks
+
+    ready, waiting, broken = 'abagym_EGFR', 'logd', 'not_available'
+    seen = []
+
+    def result(root, task):
+        assert root == current.root
+        seen.append(task)
+        if task == broken:
+            raise ValueError('different saved labels')
+        if task == waiting:
+            return [f'{task} | Pruned 0/5 recorded', 'C33 waiting | folds not ready']
+        return [f'{task} | C33 could start']
+
+    monkeypatch.setattr(plan, 'PAPER2_DATASETS', [ready, broken, waiting, ready])
+    monkeypatch.setattr(preview_c33, 'preview', result)
+    args = ['--run', str(current.root), '--all']
+    assert preview_c33.main(args) == 1
+    assert seen == [ready, broken, waiting]
+    out, err = capsys.readouterr()
+    assert '3 tasks checked individually | 1 could start | 1 waiting | 1 could not be checked' in out
+    assert 'Waiting | logd' in out and out.count('abagym_EGFR') == 1
+    assert 'not_available | Cannot check C33 | different saved labels' in err
+    seen.clear()
+    monkeypatch.setattr(papers_first_checks.socket, 'gethostname', lambda: 'arc-login01')
+    assert preview_c33.main(args) == 1
+    assert not seen and 'No check started' in capsys.readouterr().err
+
+
+def test_first_three_folds_can_get_different_extra_budgets_in_a_five_fold_comparison():
+    from experiments.papers import preview_c33
+
+    counts = [2, 2, 2, 3, 4]
+    views = [{'view': 10000}] * 5
+    sizes = [(406, 94), (400, 100), (404, 96), (390, 110), (400, 100)]
+    report = list(preview_c33._requests(sizes, views, counts, 3))
+    assert '400 samples' in report[0] and '90 possible' in report[1]
+    assert '390 samples' in report[2] and '208 possible configurations including 112' in report[2]
+    assert 'only with five folds 195, 292, 390, 488, 585, 780' in report[3]
+    assert 'only with three folds 200, 300, 400, 600, 800' in report[3]
+    sizes[3] = None
+    partial = list(preview_c33._requests(sizes, views, counts, 3))
+    assert partial[:2] == report[:2]
+    assert partial[2] == 'Five-fold option unavailable | missing matching Pruned log for folds 3'
+    equal = list(preview_c33._requests([(400, 100)] * 5, views, counts, 3))
+    assert 'same feature requests' in equal[-1]
+    assert len(list(preview_c33._requests([(400, 100)] * 5, views, counts, 5))) == 2

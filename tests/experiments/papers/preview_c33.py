@@ -1,6 +1,8 @@
 """Check a proposed C33 comparison against a saved run. Never open work or fit models."""
 import argparse
+import json
 from pathlib import Path
+import re
 import sqlite3
 import sys
 
@@ -17,26 +19,139 @@ class _Preview(audit.Snapshot):
         return super().settings(False)
 
 
+def _samples(root, task, fold, record):
+    """Use a logged size only when the latest attempt describes the verified training inputs."""
+    from experiments.orchestrate import runner
+    from experiments.papers import search_inputs, worker
+
+    path = runner.log_path(root, task, 'search_pruned', f'search_f{fold}')
+    if not path.is_file():
+        return None
+    if path.is_symlink() or path.parent.is_symlink():
+        raise ValueError(f'{task} fold {fold} | check the Pruned log path')
+    stamp = audit._stamp(path)
+    prefix = search_inputs.PREFIX
+    # A training input record can be longer than the score summary.
+    saved = worker._latest_summary(path, prefix, limit=1024 * 1024)
+    heading = f"{task}: per-fold searches, fold {fold} of {record['n_outer_folds']} "
+    size = worker._latest_summary(path, heading)
+    if stamp != audit._stamp(path):
+        raise ValueError(f'{task} fold {fold} | Pruned log changed during the preview')
+    if not saved or not size:
+        return None
+    match = re.fullmatch(r'\(train ([1-9]\d*), held out ([1-9]\d*), ([1-9]\d*) representations\)',
+                         size[len(heading):])
+    if (not match or json.loads(saved[len(prefix):]) != record
+            or int(match[3]) != len(record['widths'])):
+        raise ValueError(f'{task} fold {fold} | check logged counts and Pruned inputs')
+    return int(match[1]), int(match[2])
+
+
+def _budgets(sizes, available):
+    from experiments.complexity import c33_budget_overfitting as c33
+
+    fixed = set(c33.FULL_BUDGETS).union(c33.C33_SHIPPED_EXTRA_BUDGETS)
+    minimum = min(train for train, _ in sizes)
+    extra = c33.interpolation_budgets(minimum, available, fixed, c33.C33_SHIPPED_INTERPOLATION_RATIOS)
+    return minimum, fixed.union(extra)
+
+
+def _requests(sizes, widths, counts, planned):
+    """Compare possible C33 settings before committing to a three- or five-fold comparison."""
+    present = [size for size in sizes if size is not None]
+    totals = {train + test for train, test in present}
+    if len(totals) > 1 or (len(present) == 5 and sum(test for _, test in present) not in totals):
+        raise ValueError('Check the training and held-out sample counts across folds')
+
+    def gap(n):
+        missing = [str(i) for i, size in enumerate(sizes[:n]) if size is None]
+        if missing:
+            return 'missing matching Pruned log for folds ' + ', '.join(missing)
+        if any(view != widths[0] for view in widths[1:n]):
+            return 'feature counts vary by fold'
+
+    reason = gap(planned)
+    if reason:
+        yield 'C33 requests based on sample counts unavailable | ' + reason
+        return
+    available = sum(widths[0].values())
+    minimum, budgets = _budgets(sizes[:planned], available)
+    count = sum(counts[:planned])
+    larger = sorted(b for b in budgets if b > 2000)
+    yield (f'Pruned logs | smallest training set {minimum:,} samples | {available:,} available features '
+           '| C33 requests above 2,000 features | ' + ', '.join(f'{b:,}' for b in larger))
+    yield (f'C33 | {len(budgets)} budgets | {count * len(budgets):,} possible configurations '
+           f'including {count * len(larger):,} above 2,000 | '
+           f'larger requests at or above available features {sum(b >= available for b in larger)}')
+    if planned == len(counts):
+        return
+    reason = gap(len(counts))
+    if reason:
+        yield 'Five-fold option unavailable | ' + reason
+        return
+    other_minimum, all_budgets = _budgets(sizes, available)
+    yield (f'If extended to five folds | smallest training set {other_minimum:,} samples '
+           f'| {sum(counts) * len(all_budgets):,} possible configurations '
+           f'including {sum(counts[planned:]) * len(all_budgets):,} on folds 3 and 4')
+    if all_budgets != budgets:
+        added = ', '.join(f'{b:,}' for b in sorted(all_budgets - budgets)) or 'none'
+        removed = ', '.join(f'{b:,}' for b in sorted(budgets - all_budgets)) or 'none'
+        yield (f'Folds 0 to 2 would change | feature requests only with five folds {added} '
+               f'| only with three folds {removed}')
+    else:
+        yield 'Folds 0 to 2 would keep the same feature requests.'
+
+
+def _timing(entries, count):
+    """Compare only original Pruned settings also eligible for C33, paired within each fold."""
+    from experiments.papers import budget_results
+
+    data = budget_results.scoring_times(entries, 1000).get('2000', {})
+    pairs, timed = data.get('pairs', 0), data.get('timed_pairs', 0)
+    times = ('time unavailable' if not timed else
+             f"{data['reference_seconds']:,.2f} s to {data['paired_seconds']:,.2f} s")
+    return (f'Original Pruned | 1,000 to 2,000 features | {pairs:,} of {count:,} C33 settings scored '
+            f'at both budgets | {timed:,} pairs timed | {times} | excludes pruning and shared work')
+
+
 def _counts(root, settings, task, row, folds):
     """Count effective configurations for one requested budget across the named folds."""
     from kirby.find_best_hybrid import _expected_config_count
-    from experiments.papers import pruned_winners
+    from experiments import reduction_record
+    from experiments.papers import pruned_winners, saved_search
 
     request = ledger.reduction_request(settings, row)
     sources = verify_reduced._sources(root, settings, [task])
     checked = verify_reduced._check_scores(root, settings, task, request)
-    singles = budget_training._individual(task, request, len(folds))
+    # The alternative uses the other two verified Pruned folds only for counting.
+    # The proposal, measured times and worker still use exactly the planned folds.
+    singles = budget_training._individual(task, request, settings['n_outer_folds'])
     grid = checked['grid']
-    counts = []
-    for fold, single in zip(folds, singles):
-        widths = pruned_winners.load(root, settings, task, fold, method='none')['input_record']['widths']
-        options = single['lists']
+    counts, sizes, widths, entries = [], [], [], []
+    for fold, single in enumerate(singles):
+        record = pruned_winners.load(root, settings, task, fold, method='none')['input_record']
+        sizes.append(_samples(root, task, fold, record))
+        reps = record['widths']
+        widths.append(reps)
+        options = budget_training._one(grid, task, fold, single)['settings']
         counts.append(_expected_config_count(
-            widths, grid['models'], options['internal_evaluators'], options['allocation_methods'],
+            reps, grid['models'], options['internal_evaluators'], options['allocation_methods'],
             options['importance_methods'], grid['budgets'][:1], options['rep_counts']))
+        if fold not in folds:
+            continue
+        path = pruned_winners._database(settings, task, fold, 'none')
+        original = reduction_record.standard_search(path, task, grid, verify_only=True)
+        for model in grid['models']:
+            settings_at_one_budget = saved_search._order(dict(options, budgets=[1000]), reps, model)
+            allowed = {(imp, alloc, ev, n) for alloc, _, imp, ev, n in settings_at_one_budget}
+            for score in original.scores:
+                if score.model == model and score.budget in (1000, 2000) and score.values in allowed:
+                    entries.append(dict(identity=dict(fold=fold, model=model, settings=score.values),
+                                        budget=score.budget, time_seconds=score.seconds))
     if sources != verify_reduced._sources(root, settings, [task]):
         raise ValueError('Pruned inputs changed during the preview')
-    return counts
+    current = counts[:len(folds)]
+    return current, [*_requests(sizes, widths, counts, len(folds)), _timing(entries, sum(current))]
 
 
 def preview(root, task):
@@ -69,9 +184,10 @@ def preview(root, task):
     if why:
         lines.append(f'C33 waiting | {why}')
     else:
-        counts = _counts(current.root, settings, task, row, folds)
+        counts, details = _counts(current.root, settings, task, row, folds)
         lines.append(f'C33 could start | {sum(counts)} configurations per budget across '
                      f'{len(folds)} folds | in fold order ' + ', '.join(map(str, counts)))
+        lines.extend(details)
     # A heartbeat on another task must not invalidate a completed check.
     latest = current.load()['rows'][task]
     if (before != audit._stamp(path) or row != latest):
@@ -82,18 +198,40 @@ def preview(root, task):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run', type=Path, required=True)
-    parser.add_argument('--task', nargs='+', required=True, help='One or more prediction tasks')
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument('--task', nargs='+', help='One or more prediction tasks')
+    group.add_argument('--all', action='store_true', help='Check each existing Paper 2 task separately')
     args = parser.parse_args(argv)
+    from experiments.papers import plan
+    from slurm_scripts.papers_first_checks import _check_session
+
+    try:
+        _check_session(run=args.run, memory='64G')
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 1
     print('Preview only | C33 using original views and the Pruned settings of each training fold')
     errors = 0
-    for task in dict.fromkeys(args.task):
+    waiting = []
+    tasks = dict.fromkeys(plan.PAPER2_DATASETS if args.all else args.task)
+    for task in tasks:
         try:
-            for line in preview(args.run, task):
+            lines = preview(args.run, task)
+            if args.all and any(s.startswith('C33 waiting |') for s in lines):
+                waiting.append(task)
+                continue
+            for line in lines:
                 print(line)
         except (OSError, ValueError, KeyError, IndexError, TypeError, RuntimeError, sqlite3.Error) as exc:
             print(f'{task} | Cannot check C33 | {exc}', file=sys.stderr)
             errors += 1
-    print('No models fitted, settings changed or work opened. Run time unmeasured.')
+    if args.all:
+        ready = len(tasks) - len(waiting) - errors
+        print(f'C33 preview | {len(tasks)} tasks checked individually | {ready} could start '
+              f'| {len(waiting)} waiting | {errors} could not be checked')
+        if waiting:
+            print('Waiting | ' + ', '.join(waiting))
+    print('No models fitted, settings changed or work opened. C33 run time unmeasured.')
     return int(errors > 0)
 
 

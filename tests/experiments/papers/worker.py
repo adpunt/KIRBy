@@ -45,7 +45,7 @@ from experiments.papers.ledger import (PapersLedger, resolve_run,   # noqa: E402
                                        experiment_search_hold, independent_of_search, search_cache)
 
 
-def _latest_summary(log, marker):
+def _latest_summary(log, marker, *, limit=4096):
     """Look back to the latest attempt, even if a library flushed a large log at exit."""
     token = marker.encode()
     # A killed process can leave a partial line immediately before the next
@@ -67,7 +67,7 @@ def _latest_summary(log, marker):
                 if not last[1]:
                     return None
                 stream.seek(start + last.start(1) - int(not start))
-                return stream.readline(4096).decode(errors='replace').splitlines()[0]
+                return stream.readline(limit).decode(errors='replace').splitlines()[0]
             # A marker or attempt header may span two reads.
             overlap = data[:max(len(token), 16)]
             end = start
