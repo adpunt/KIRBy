@@ -54,6 +54,10 @@ def _write(monkeypatch, task=TASK, *, duplicate=False, fail_random=False, proble
         best = {m: {b: dict(model=m, budget=b, score_mean=score,
                             blueprint=SimpleNamespace(budget=b), tune=False)
                     for b, score in inner.items()} for m in models}
+        if problem == 'timed':
+            for entries in best.values():
+                for b, entry in entries.items():
+                    entry['time_seconds'] = b / 1000
         searches = [SimpleNamespace(
             lower_is_better=lower, metric_name=metric, dataset_name=task,
             best_by_model_budget=best, best_by_model={m: best[m][picked] for m in models},
@@ -338,6 +342,70 @@ def test_first_hybrid_must_win_at_its_own_budget_and_across_budgets(monkeypatch,
         first['training_rows_score'] = data['by_model_budget'][model]['8000']['search_scores'][1]
     with pytest.raises(ValueError, match=f'{model} fold 1 first hybrid'):
         budget_results.validate(data, task, folds)
+
+
+def test_times_include_only_settings_measured_at_both_budgets():
+    from experiments._shared import top_hybrids
+
+    def entry(budget, method, seconds, **extra):
+        return dict(model='svm', budget=budget, allocation_method=method, importance_method='gain',
+                    score_mean=.75, time_seconds=seconds, **extra)
+
+    search = SimpleNamespace(lower_is_better=True, all_results=[
+        entry(2000, 'a', 5.), entry(2000, 'b', 21.), entry(2000, 'c', 23.),
+        entry(4000, 'a', 8.), entry(4000, 'b', None), entry(4000, 'c', 10., rep_count=2),
+        entry(8000, 'b', 34.), entry(8000, 'd', 41.), entry(8000, 'e', float('nan')),
+        entry(8000, 'c', 0.), entry(8000, 'e', float('nan')), entry(8000, 'a', -1.)])
+    result = top_hybrids(search, 'svm', n=2, include_remaining=True)
+    times = budget_results.scoring_times(result['selected'] + result['remaining'], 2000)
+    assert times['2000']['measured_seconds'] == 49.
+    assert times['4000'] == dict(scored=3, timed=2, measured_seconds=18., reference_budget=2000,
+                                  pairs=2, timed_pairs=1, reference_seconds=5., paired_seconds=8.)
+    assert times['8000'] == dict(scored=5, timed=2, measured_seconds=75., reference_budget=2000,
+                                  pairs=3, timed_pairs=1, reference_seconds=21., paired_seconds=34.)
+
+
+def test_report_sums_each_fold_once_and_keeps_older_results_readable(monkeypatch, capsys):
+    data = _write(monkeypatch, problem='timed')
+    output = capsys.readouterr().out
+    assert output.count('C33 | svm | 8000 requested | 3/3 timed | 24.000 s | '
+                        '3/3 pairs timed | 2000 to 8000 | 6.000 to 24.000 s') == 1
+    for fold in data['per_fold']:
+        for selected in fold['models'].values():
+            selected.pop('scoring_times')
+    budget_results.print_scoring_times(data)
+    assert capsys.readouterr().out.count('budget times unavailable') == len(data['models'])
+
+
+def test_per_fold_times_are_optional_for_older_results(monkeypatch):
+    data = _write(monkeypatch)
+    first = data['per_fold'][0]['models']['svm']
+    unknown = first['scoring_times']['8000']
+    assert unknown['scored'] == unknown['pairs'] == 1
+    assert unknown['timed'] == unknown['timed_pairs'] == 0
+    assert unknown['measured_seconds'] is unknown['reference_seconds'] is unknown['paired_seconds'] is None
+    budget_results.validate(data, TASK, FOLDS)
+    first.pop('scoring_times')
+    with pytest.raises(ValueError, match='selection times'):
+        budget_results.validate(data, TASK, FOLDS)
+    for fold in data['per_fold']:
+        for model in fold['models'].values():
+            model.pop('scoring_times', None)
+    budget_results.validate(data, TASK, FOLDS)
+
+
+@pytest.mark.parametrize('key,value', [('measured_seconds', None), ('reference_seconds', -1.),
+                                      ('timed', 2), ('timed_pairs', True), ('pairs', 0),
+                                      ('reference_budget', 1000), ('paired_seconds', 19.), ('paired_seconds', 1.)])
+def test_wrong_per_fold_time_cannot_enter_a_budget_comparison(monkeypatch, key, value):
+    data = _write(monkeypatch, problem='timed')
+    budget_results.validate(data, TASK, FOLDS)
+    cost = data['per_fold'][2]['models']['svm']['scoring_times']['8000']
+    assert cost['measured_seconds'] == cost['paired_seconds'] == 8.
+    assert cost['reference_seconds'] == 2.
+    cost[key] = value
+    with pytest.raises(ValueError, match='selection times'):
+        budget_results.validate(data, TASK, FOLDS)
 
 
 def test_matching_copies_of_a_worse_inner_pick_do_not_make_it_a_winner(monkeypatch):

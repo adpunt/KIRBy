@@ -24,11 +24,94 @@ def _scores(record, field, n, context):
     return scores
 
 
+def scoring_times(ranked, reference):
+    """Sum the recorded inner validation times once per ranked setting, including reused scores."""
+    groups = {}
+    for entry in ranked:
+        setting = tuple(sorted((k, v) for k, v in entry['identity'].items() if k != 'budget'))
+        fits = groups.setdefault(entry['budget'], {})
+        if setting in fits:
+            raise ValueError('Duplicate ranked setting in C33')
+        seconds = entry.get('time_seconds')
+        fits[setting] = seconds if _score(seconds) and seconds > 0 else None
+
+    # Missing timings on either side exclude that pair from both sums.
+    previous = groups.get(reference, {})
+    totals = {}
+    for budget, fits in groups.items():
+        measured = [t for t in fits.values() if t is not None]
+        common = fits.keys() & previous.keys()
+        paired = [k for k in common if fits[k] is not None and previous[k] is not None]
+        totals[str(budget)] = dict(
+            scored=len(fits), timed=len(measured),
+            measured_seconds=math.fsum(measured) if measured else None,
+            reference_budget=reference, pairs=len(common), timed_pairs=len(paired),
+            reference_seconds=math.fsum(previous[k] for k in paired) if paired else None,
+            paired_seconds=math.fsum(fits[k] for k in paired) if paired else None)
+    return totals
+
+
+def print_scoring_times(data):
+    """Compare the same model and settings on the same folds using recorded times."""
+    print('C33 inner validation seconds including reused scores. Shared work and final fits excluded.')
+    for model in data['models']:
+        records = [fold['models'].get(model, {}).get('scoring_times') for fold in data['per_fold']]
+        if not records or not all(r and all(str(b) in r for b in data['budgets']) for r in records):
+            print(f'C33 | {model} | budget times unavailable')
+            continue
+        for budget in data['budgets']:
+            costs = [record[str(budget)] for record in records]
+            n = sum(t['timed_pairs'] for t in costs)
+            pairs = sum(t['pairs'] for t in costs)
+            reference = costs[0]['reference_budget']
+
+            def seconds(field):
+                values = [t[field] for t in costs if t[field] is not None]
+                return f'{math.fsum(values):.3f}' if values else 'unmeasured'
+
+            timed = sum(t['timed'] for t in costs)
+            scored = sum(t['scored'] for t in costs)
+            print(f'C33 | {model} | {budget} requested | {timed}/{scored} timed | '
+                  f"{seconds('measured_seconds')} s | {n}/{pairs} pairs timed | "
+                  f"{reference} to {budget} | {seconds('reference_seconds')} to {seconds('paired_seconds')} s")
+
+
+def _check_times(selected, budgets, reference, context):
+    records = selected['scoring_times']
+    _require(set(records) == set(map(str, budgets)), context)
+    base = records[str(reference)]
+    _require(sum(t['scored'] for t in records.values()) == selected['n_ranked_hybrids'], context)
+    for budget in budgets:
+        item = records[str(budget)]
+        scored, timed = item['scored'], item['timed']
+        pairs, both = item['pairs'], item['timed_pairs']
+        _require(_count(scored) and all(type(n) is int for n in (timed, pairs, both))
+                 and 0 <= timed <= scored and 0 <= both <= min(timed, base['timed'])
+                 and both <= pairs <= min(scored, base['scored'])
+                 and item['reference_budget'] == reference, context)
+        for n, key in ((timed, 'measured_seconds'), (both, 'reference_seconds'), (both, 'paired_seconds')):
+            value = item[key]
+            _require((_score(value) and value > 0) if n else value is None, context)
+        # A matching setting can lack a paired time only when one of its two times is missing.
+        _require(pairs - both <= scored - timed + base['scored'] - base['timed'], context)
+        for key, report in (('paired_seconds', item), ('reference_seconds', base)):
+            if both == report['timed']:
+                _require(item[key] == report['measured_seconds'], context)
+            elif both:
+                _require(item[key] <= report['measured_seconds'], context)
+        if budget == reference:
+            _require(scored == pairs and timed == both
+                     and item['measured_seconds'] == item['reference_seconds'] == item['paired_seconds'],
+                     context)
+
+
 def _selection(c33, data, folds, models, budgets):
     """Only the standard selection pads unrequested folds to the layout size."""
     records = data['per_fold']
     reps = data['pool']['reps']
     missing = []
+    # Earlier results have no timings. Partial reports cannot supply a comparison.
+    has_times = any('scoring_times' in item for record in records for item in record['models'].values())
     _require([record['fold'] for record in records] == folds, 'selection folds')
     for i, record in enumerate(records):
         context = f'fold {folds[i]}'
@@ -49,6 +132,9 @@ def _selection(c33, data, folds, models, budgets):
                      and len({r['rep'] for r in base}) == len(base)
                      and all(r['rep'] in reps for r in base)
                      and 1 <= len(hybrids) <= c33.STANDARD_N_HYBRIDS, where)
+            if has_times:
+                _require('scoring_times' in selected, f'{where} times')
+                _check_times(selected, budgets, max(c33.FULL_BUDGETS), f'{where} times')
             for label, rows in (('base', base), ('hybrid', hybrids)):
                 for rank, row in enumerate(rows, 1):
                     _require(row['slot'] == f'{label}{rank}' and not row.get('error')

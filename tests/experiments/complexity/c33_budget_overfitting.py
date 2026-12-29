@@ -698,6 +698,9 @@ def _standard_selection_fold(isearch, fold_i, tr, te, reps, labels, groups, *,
             mrec['shortfall'].append(f'ranking hybrids raised '
                                      f'{type(e).__name__}: {e}')
         if os.environ.get('KIRBY_PAPERS_RUN'):
+            from experiments.papers.budget_results import scoring_times
+
+            mrec['scoring_times'] = scoring_times(pooled, max(FULL_BUDGETS))
             # If there is only one distinct hybrid, account for every
             # remaining candidate in hybrids_skipped_identical_features.
             mrec['n_ranked_hybrids'] = len(pooled)
@@ -1475,6 +1478,10 @@ def run(data, config, output_dir, dataset_name):
                   f"{srow['heldout_per_fold']}")
     if missing:
         print(f"\n  missing ({len(missing)}): {missing}")
+
+    if papers:
+        from experiments.papers.budget_results import print_scoring_times
+        print_scoring_times(results)
 
     return results
 
