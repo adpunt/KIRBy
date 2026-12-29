@@ -2,6 +2,187 @@
 
 [Tonight’s shared list](PAPERS_TONIGHT.md) · [Current questions, ARC status and handoff](PAPERS_LEDGER_BLOCKERS.md)
 
+## What still needs a decision?
+
+**29 December.** Paper 3 waits for the [Cliff settings review](PAPERS_LEDGER_REVIEW/paper3.md#coefficient-review-before-production). New initial sweeps are S only, with T pending the default models. [5,000 features](PAPERS_LEDGER_REVIEW/budgets.md) is a separate question for each task. The usual predictions keep their current budgets.
+
+**27 December · The original searches can continue.** The first decision that can affect several predictions is how to choose the shortened list for Reduced. The ARC worker check measures that difference. A deployment check, an unfinished fit and a missing file need attention from the ledger. They do not each require a scientific decision.
+
+Use `master_list.py --choices` on the Mac for the index. For a single example use `--choices c21`. The headings below separate decisions by when they affect the work. The [full checklist](PAPERS_LEDGER_REVIEW/results.md) includes the work that needs no further choice.
+
+### searches · Before predictions that use Reduced or a neural network
+
+#### reduced · Which training samples should determine the shorter list?
+
+A molecule held out on fold 0 can be a training example on the other four folds. Combining the five lists lets its label affect which settings compete on fold 0. In a [local example](PAPERS_LEDGER_REVIEW/searches.md#can-another-fold-affect-the-list-of-settings), changing only fold 4 doubled the choices on fold 0 from 16 to 32. This was an artificial check.
+
+The [ARC comparison on 28 December](PAPERS_LEDGER_REVIEW/searches.md#can-another-fold-affect-the-list-of-settings) found different lists for all 40 completed folds on eight tasks. One common list gave 79,560 possible configurations across these folds. Separate training lists gave 10,288, including 1,760 absent from the common list. The other 31 tasks were still waiting.
+
+On 29 December ARC found 68,368 matching Pruned scores for the combined list and 7,360 for the separate lists. That leaves 11,192 and 2,928 settings respectively without a matching score. The counts describe unchanged training labels. For predictions I recommend deriving each list from that fold’s training samples. Combining the lists can still describe how often Reduced recovers a Pruned score. Differences in test error and ARC time are unmeasured.
+
+#### stopping · Which samples tell the final network when to stop?
+
+The network sets aside part of its training data to check whether another pass helps. Random selection can put similar molecules on both sides of this check. Both choices leave the outer test samples untouched.
+
+In a [QM9 training check](#qm9-training-check) random selection gave mean validation RMSE 0.60064 eV in 35.82 seconds. Keeping scaffolds together gave 0.60722 eV in 38.75 seconds. The grouped split eliminated shared scaffolds. These five Mac checks used one view. Final test error is unknown. Review the five-model comparison separately.
+
+#### fast · What does a shorter search cost at the same budget?
+
+This is a Paper 2 comparison. Match the augmentation method on both sides to measure only the effect of shortening the list. In an earlier titer example at 500 features the best Fast setting gave Spearman 0.375965 against 0.397413 for Full. Running times for the two lists separately are unmeasured.
+
+The [three scopes](PAPERS_LEDGER_REVIEW/searches.md#what-can-run-less-often) cover 8,040 settings at matching budgets, 64,320 across all eight budgets or 120,540 including kNN and similarity. I recommend comparing at the matched budget first. None of these choices changes which hybrid the papers use for prediction.
+
+#### full · What if Pruned gives the same best score at several budgets?
+
+On Ginkgo titer, random forest on fold 4 gave exactly the same best inner Spearman correlation at 500, 1,000 and 2,000 features. It was 0.49738 to five decimal places.
+
+| Where to check Full on this fold | Settings using the original views |
+|---|---:|
+| Smallest tied budget, 500 | 180 |
+| All three tied budgets | 540 |
+
+I recommend checking the smallest tied budget and reporting the tie if the aim is to compare at one fixed budget. Checking all three would tell us whether pruning missed a better result at the larger budgets. [Costs with augmentation and earlier results](PAPERS_LEDGER_REVIEW/searches.md#when-pruned-ties) are recorded separately. The extra ARC time and difference in score are unmeasured. Both papers still use Pruned and Reduced for prediction.
+
+### paper2 · Decisions that affect one comparison at a time
+
+#### c03 · Which groups of tasks should the budget comparison describe?
+
+Across all tasks the DNN has 26 observations and the Gaussian process has three. With a minimum of three, six models can be compared across all tasks or eleven model and domain combinations separately. Choose [groups and minimum counts](#23-how-should-we-compare-feature-budgets-across-datasets) before combining C02 results.
+
+#### c16 · Which regularization settings should we compare?
+
+The open settings concern dropout for the DNN, tree depth for LightGBM and XGBoost, and length scale for the Gaussian process. The [DNN proposal](#15-do-smaller-hybrids-still-need-regularization) compares 0%, 20%, 50% and 70% dropout. Each value would require at most 2,340 fits. Compare the earlier score ranges before choosing.
+
+#### c17 · How much feature selection should mRMR do?
+
+[Three limits](#20-feature-selection-limits) affect the calculation. They are the maximum budget, the number of candidate features and the number of training samples used to compare them. At 100 selected features, 500 candidates need 44,950 feature pairs per fold. With 2,000 candidates that becomes 194,950 pairs.
+
+#### c19 · How should the three HER2 classes affect training weights?
+
+The old calculation changes a weight from 1 to 0.25 just by changing the class numbers. The [alternative](#19-training-weights-for-multiclass-her2) uses the fraction of neighbors with the same class. Review the rule and minimum weight together. A minimum of 0.1 was tested in code only.
+
+#### c21 · Can a view already in the hybrid supply more features?
+
+This experiment starts with a fixed view or hybrid and asks what extra features add. A [saved hERG Ki hybrid](#16-which-comparisons-belong-in-the-separate-paper-2-augmentation-experiment) used all ten views. Excluding them leaves no candidates. Keeping unused features left 15,075 candidates before selection. With the earlier example of nine per view, the Mac offered 90 features in 131.65 seconds.
+
+I recommend allowing unused features. Held-out performance and ARC time are unknown. Also check the starting views, how many features to offer, replacements under the cap and the eight tasks without engineered features. The agreed main searches include original, capped and uncapped hybrids wherever possible. ARC activation still needs checking.
+
+#### c24 · When do two folds select the same feature?
+
+One fold can offer A and B, another B and C. Selecting the first feature each time appears perfectly stable by position. Matching by name gives [stability −0.5](#24-what-should-count-as-the-same-feature-across-folds) for that example. Decide how to summarize different feature lists for C24 and N47. The predictions can be saved first.
+
+#### s03 · Which nucleotide tasks belong in the information comparison?
+
+Six nucleotide tasks have vector inputs and searches. The [current S03 plan](PAPERS_LEDGER_REVIEW/results.md#paper-2) covers 33 of the 39 tasks. Check whether the same comparison with random features and principal components applies to those six before interpreting the combined result.
+
+#### opig_scaffold_hybrid · How many positions belong in the Adams comparison?
+
+There are [229 observed positions](#10-adams-sequence-positions) in each Adams file. Five features per position give 1,145 features. The outline implies 228 positions and 1,140 features. Check the reference sequence before deciding. The Koenig binding comparison also depends on C02.
+
+#### opig_shared_vectors_census · Where do distinct samples look identical?
+
+In the [earlier counts](#21-which-tasks-still-need-the-count-of-identical-feature-values), 432 of 659 distinct AbAgym EGFR sequences shared an amino acid composition with another sequence. The first hybrid distinguished all 659 on every fold.
+
+Eight tasks have earlier five-fold counts. None of the 42 earlier fold records identifies all inputs needed for reuse. I recommend counting again on the 14 molecular and 17 antibody tasks using their existing main searches. That requires no additional main searches. Time for the counts is unmeasured.
+
+#### opig_shared_vectors_remedy · Why can a hybrid distinguish more molecules?
+
+First count identical samples in each view and in the hybrid that actually won. For the separate test on LogD, Caco-2 and hERG Ki keep the original features. [All partner features or the selected features](#7-paper-2-comparison-for-molecules-with-identical-feature-values) can answer different questions. On LogD, ECFP4 and Mordred add 3,661 features together. Resolve which tasks still need the census before repeating it.
+
+#### opig_blueprint_transfer · Which tasks can share a blueprint?
+
+The [105 directions](PAPERS_LEDGER_REVIEW/results.md#paper-2) include 21 with overlapping samples. Recheck sample identities and matching views on ARC before choosing directions. This comparison can wait for its own source searches.
+
+#### opig_cgr_comparison · Which reaction features should we add?
+
+Read the [B10 comparison](#25-which-reaction-features-should-be-added-to-the-comparison) on both reaction tasks before choosing which features to add alongside CGR Morgan. It has 62 comparisons per task. Chemprop needs fresh fits inside training folds if selected.
+
+#### meta · Which models and tasks need the five-model comparison?
+
+Read C02 scores and times first. Then review the [tasks, candidate models and ways to combine predictions](PAPERS_LEDGER_REVIEW/paper2.md) together. Keep the early stopping question visible. The generator, HER2 ranking and MODNet proposals have [separate requirements](#26-what-is-still-conditional-in-paper-2).
+
+### paper3 · Decisions on similarity and training with changed labels
+
+#### s02 · Can the binary HER2 task now support a similarity search?
+
+The earlier exclusion assumes samples grouped by mutation count. Current [local checks](PAPERS_LEDGER_REVIEW/paper3.md#her2-by-mutation-count) found both classes and at least 399 sequence groups in each of 25 inner validation folds.
+
+Check the production folds and representation scores first. If those scores are defined, review whether to include the similarity hybrid alongside the other predictions. Its effect on AUROC is unmeasured. The exclusion is still in place.
+
+#### s05 · How should the extra neighbor comparison select settings?
+
+The outline compares a fixed distance and five neighbors with settings chosen on other folds. For the [extra comparison](PAPERS_LEDGER_REVIEW/paper3.md#distance-and-prediction), consider choosing on training samples or giving each method the same number of options. Check which model chose the features separately from kNN prediction.
+
+#### s10 · How should importance change feature weights?
+
+Check the [exponent and rescaling](PAPERS_LEDGER_REVIEW/paper3.md#distance-and-prediction) for each comparison. Keep the same selected features when comparing predictions with and without weighting. Different settings on the two sides would make the comparison ambiguous.
+
+#### hybrid_metric_scores · How often should we compare the five hybrids?
+
+On hERG Ki, Caco-2, QM9 gap and LogD we compare [five hybrids](PAPERS_LEDGER_REVIEW/paper3.md#which-hybrid-captures-similarity) with individual representations. This comparison uses its own training splits. We need the number of folds and repetitions before it can run.
+
+More repetitions can show whether the ranking changes when different molecules are held out. The differences in ranking and ARC time are unmeasured. These counts also apply when checking recovery.
+
+#### hybrid_metric_recovery · What should we use to measure recovery after changing labels?
+
+Use the same four tasks, folds and repetitions as the original comparison. Review the standard N44 results before choosing the detector, cleanup and their settings. Specify the number of inner folds used to measure recovery.
+
+Compare the original score with the score after damage, after cleanup and after putting back cliff molecules. Match the same changes to training labels throughout. Recovery is a diagnostic. It does not select the best similarity measure.
+
+#### n43 · Should the model settings change when labels change?
+
+The brief specifies fixed prediction model settings. Two comparisons still select settings again. Each selection used 63 fits in a [local example](PAPERS_LEDGER_REVIEW/paper3.md#how-many-fits-do-the-two-model-comparisons-add). This affects 24 regression tasks. The choice of prediction model settings is separate from searching for a hybrid again using the changed training labels.
+
+#### n44 · Which cleanups should be tested further?
+
+Review the first 124 noise results as they arrive. Check the [standard cleanups](PAPERS_LEDGER_REVIEW/paper3.md#finding-and-handling-noise) before selecting variants. Review of the initial results does not require a separate manual release of the later 800 calculations.
+
+#### n45 · How should we report an undefined change to three-class HER2 labels?
+
+The change swaps two classes at different rates. HER2 has three classes in this task. The [ledger](tests/experiments/papers/plan.py) shows six affected calculations across N43, N44 and N45. It makes no attempts for this change and leaves the others available.
+
+I recommend reporting why this change is undefined. A new rule for three classes would need its own definition and checks. Its effect on weighted F1 is unmeasured.
+
+### cliffs · Choices for the activity cliff comparisons
+
+#### f45 · Which definitions and cleanup comparisons should be tested together?
+
+[Array `14413218`](PAPER3_IMPLEMENTATION/29_f45_cliffs.md) already covers nine folds, each with the main comparison and two ways to handle suspected errors in the training labels. Read the results for removal and neighbor smoothing before choosing the two definitions for the wider comparison and which additional combinations to test. These choices can wait for those results. They do not hold up the main Papers searches.
+
+#### cliff_sets · Which definitions supply the six Paper 3 comparisons?
+
+Review the shared coefficients and representations with the [F42 results](PAPER3_IMPLEMENTATION/25_AC_completion.md) before applying them to all six criteria. The substitution and interval choices already recorded still need checks with those definitions on ARC.
+
+#### cliff_aware_cleanup · Which detector and cleanup should protect cliff molecules?
+
+The first 24 relevant N44 results are part of the 124. Review those standard cleanups before choosing the comparison for criterion 4. The separate [MoleculeACE benchmark and pair classifier](#moleculeace-pair-classifier) have their own checks.
+
+#### cliff_classifier_sweep · Which MoleculeACE pairs can the separate classifier use?
+
+The agreed cutoff includes a gap of exactly 2.000 log units. Among [559,447 pairs](#moleculeace-pair-classifier), two earlier conversions disagreed with the recorded decimal values on 15 and 130 labels. Using the recorded decimals directly gives zero disagreements. I recommend the recorded decimals.
+
+The 10,000-example SVM limit affects 6,093 of 115,010 requested fits. Allowing the SVM above that limit here removes this restriction. Additional time and score differences are unmeasured. The separate matched-pair kernel can require 699.44 GiB for one training matrix. Neither choice selects the similarity coefficient for the six activity cliff comparisons.
+
+### pretraining · Decisions after the separate training checks
+
+#### objectives · Which evidence belongs in Paper 2?
+
+The four objectives share the Full DNN at the budget from their own Pruned comparison. The main prediction searches remain separate. Confirm the [nine interrupted comparisons, five waiting for QM9 and all four training objectives](PAPERS_LEDGER_REVIEW/results.md#pretraining) before interpreting results.
+
+The four objectives and their losses have recorded decisions. Check training from scratch on the same folds and the comparisons with released models. Inclusion in Paper 2 remains conditional. A model trained on different molecules cannot isolate the effect of the training objective.
+
+### datasets · Work that can follow the existing tasks
+
+#### f41 · Which sequence models should be available by default?
+
+The [28 December per-series record](tests/experiments/framework/F41_MODEL_SELECTION.md) lists three Fast and six Full settings. Both per-time-step lists remain open. Review accuracy, time, memory and failures for each. [F41 and F44](PAPERS_LEDGER_REVIEW/inputs.md#who-chooses-the-sequence-models) have separate checks for models and importance methods.
+
+#### intake · Which new tasks and inputs can enter the ledger?
+
+The [18 briefs](PAPERS_LEDGER_REVIEW/results.md#intake-by-dataset) can progress separately. Check each target, prediction split, published methods, custom views, augmentation and initial fits. Review the top two models where applicable and any exceptions before adding a task. New sweeps and enrolment remain on hold, including LSST.
+
+## Earlier questions and answers
+
 **24 December** · Adelaide asked for the ledger first, then every open question, one at a time.
 The numbers identify topics in these notes.
 Adelaide answered questions 1 to 6.
@@ -27,7 +208,7 @@ Give the prediction task, the calculation affected, the options, the measured di
 
 **Open on 25 December.** When a neural network makes the final predictions, should it use the same rule for keeping related samples together as it used during search?
 
-**Where it matters.** The search helps choose a hybrid using the training data. The paper then trains a fresh prediction model to compare that hybrid with individual views. If a molecule has a close relative in training, its error can improve even while the error on unfamiliar scaffolds gets worse. The two ways of checking progress can therefore pick different versions of the network. We have not measured that difference on QM9.
+**Where it matters.** The search helps choose a hybrid using the training data. The paper then trains a fresh prediction model to compare that hybrid with individual views. If a molecule has a close relative in training, its error can improve even while the error on unfamiliar scaffolds gets worse. The two ways of checking progress can therefore pick different versions of the network. The [27 December check](#qm9-training-check) measures this difference inside the training data for one QM9 view. Final test error is still unknown.
 
 **Take the first QM9 fold.** We set aside 999 molecules for the final test. That leaves 3,993 molecules for training. During training the network updates its weights on some molecules and measures its error on the others. That error helps it adjust its learning rate and choose which set of weights to keep.
 
@@ -47,9 +228,34 @@ The [thesis](thesis.tex) describes two different jobs for a neural network. The 
 | Random split in the current final fits | 3,000 of 3,995 |
 | Keep scaffolds together, as for prediction during search | 0 of 3,861 |
 
-These counts sum appearances over the five training folds. One molecule can appear more than once. Group sizes change the number used to decide when to stop. The effect on RMSE and time is unmeasured.
+These counts sum appearances over the five training folds. One molecule can appear more than once. Group sizes change the number used to decide when to stop. These counts describe the split in the final fit. The training check below splits a smaller set of molecules again for validation.
 
 I recommend keeping groups together for the prediction fits, with the existing exception for the two Adams scans. The choice leaves the main searches and the separate network that ranks views unchanged. The DNN appears as a downstream model on 26 of 39 Paper 2 tasks and 20 of 30 Paper 3 tasks. Check which fits used the DNN before identifying any results to repeat.
+
+### QM9 training check
+
+**27 December · the decision is open.** For ECFP4 alone, random splitting gave a lower validation RMSE on four of five folds. Keeping scaffolds together removed the overlap. This example cannot tell us which rule would give a hybrid a lower test error.
+
+Each line gives the QM9 gap RMSE in eV on the same inner validation molecules. Lower is better.
+
+| Validation fold | Split molecules at random | Keep scaffolds together |
+|---|---:|---:|
+| 0 | 0.61526 | 0.61810 |
+| 1 | 0.61154 | 0.62474 |
+| 2 | 0.61862 | 0.63808 |
+| 3 | 0.57667 | 0.56099 |
+| 4 | 0.58111 | 0.59417 |
+| Mean | 0.60064 | 0.60722 |
+
+The five checks took 35.82 seconds with random splits and 38.75 seconds with grouped splits on one Mac CPU thread. Times include scaling, fitting and prediction. They exclude reading QM9 and calculating ECFP4. On ARC, both times remain unmeasured.
+
+**Which molecules were used?** The check set aside the 999 test molecules on outer fold 0. It used only the remaining 3,993 molecules. Each of five comparisons reserved 798 or 799 for validation. Those scaffolds never appeared in the fit or in the stopping samples under either rule.
+
+The network split the remaining training molecules again to decide when to stop. With a random split, 2,391 of 3,195 stopping examples shared a scaffold with a molecule updating the weights. With a grouped split that fell to zero of 3,611. These are appearances across the five inner fits. That is why the counts differ from the five outer training sets above.
+
+**How it was checked.** I used the [corrected QM9 structures](tests/experiments/papers/qm9_structures.py) and PyG gap values in the verified order. The [C01 calculation](tests/experiments/complexity/c01_rep_characterization.py) used the same 2,048 ECFP4 features, scaling, model settings, seed 42 and validation molecules for both fits. The only change was whether the [prediction network](src/kirby/models/dnn.py) received the training scaffold numbers. The change affected both the sizes of the two groups and which training examples decided when to stop. The selected epoch differed in four folds.
+
+**Evidence on the Mac.** `qm9TrainExample27a.log` and `ac27/qm9TrainExample27.py` in `/Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP`. PyTorch 2.2.2, RDKit 2022.09.5 and scikit-learn 1.6.1. No settings or paper results changed.
 
 ## QM9 SELFIES conversion
 
@@ -335,7 +541,24 @@ Held-out RMSE and ARC time are unmeasured for both choices.
 The [ledger](tests/experiments/papers/remedy_results.py) now reads the choice for each prediction task from `paper2.partner_features`.
 With `all` it adds every feature in the named pair. With `selected` it adds only the features the hybrid took from those two views. If the hybrid chose none, the original score and count stay the same.
 It records the ordinary hybrid separately. Neither option changes the main search or the separate augmentation comparison.
-The choice remains open. The [local checks](PAPERS_LEDGER_CHECKS.md) used artificial inputs.
+With either choice, the [comparison](PAPERS_LEDGER_REVIEW/paper2.md#does-the-prediction-improve-for-the-molecules-the-hybrid-tells-apart) uses the existing predictions to ask whether RMSE improved on the very molecules the added features distinguish. There are no additional searches or fits for that breakdown.
+The choice remains open. The [earlier implementation checks](PAPERS_LEDGER_CHECKS.md) used artificial inputs.
+
+### How many molecules can two complete views distinguish?
+
+**Measured on the Mac on 28 December.** I checked the original view and both complete pairs on the five scaffold folds. Each molecule counts once here, when it was held out. I counted it if any other molecule had identical features under that fold's feature calculation. The other molecule could be in either training or test. All full InChIKeys were distinct. No predictions were fitted.
+
+| Task | Original view alone | Original plus ECFP4 and the first partner | Original plus ECFP4 and MHG-GNN |
+|---|---:|---:|---:|
+| hERG Ki, 1,412 molecules | 104 | 56 with PDV | 0 |
+| Caco-2, 2,158 molecules | 205 | 177 with SMI-TED | 0 |
+| LogD, 5,028 molecules | 675 | 633 with Mordred | 0 |
+
+The [planned comparison](PAPER_2_OUTLINE.md#L318) counts the entire dataset on each fold. Under that definition the numbers of molecules sharing graph kernel features were 105, 105, 105, 105 and 103 on hERG Ki and 203, 205, 209, 203 and 203 on Caco-2. LogD gave 675 each time. Each added pair gave the same count on all five folds as in the table.
+
+**One numerical caveat.** I rebuilt the MHG-GNN features for every molecule still sharing features after ECFP4 was added. I compared the actual atom and bond inputs allowing for different atom numbering. They differed for 35 of 35 pairs on hERG Ki, 89 of 90 on Caco-2 and 389 of 390 on LogD. [The same two molecules on both tasks](PAPERS_LEDGER_REVIEW/paper2.md#checking-what-the-added-views-distinguish) differ by less than 0.000004 in every saved MHG-GNN feature. The zeros above use the existing exact comparison. A numerical difference alone cannot establish that the encoder distinguished a chemical property.
+
+The complete pairs test what information the views make available. The selected features test how much of it remains after selection. Both the prediction error and the time for the new fits remain unknown. The experiment leaves the main Pruned searches and their augmentation choices unchanged.
 
 ### Where augmentation fits
 
@@ -389,15 +612,17 @@ Each task can contribute up to 90 fits per value. Five folds each have up to 16 
 
 **When can a view offer more features to a fixed hybrid?** A hybrid can already include features from several views. One option excludes every view that already contributed. The other lets each view offer its best unused features. Remove selected features before taking the requested number. I recommend the second option. The first can leave no candidates when every view contributed.
 
+In [one saved hERG Ki example](PAPERS_LEDGER_REVIEW/paper2.md#what-do-extra-features-add-to-the-same-starting-point), the SVM hybrid used all ten views. Excluding those views leaves no other views. Removing just the selected features leaves 15,075 unused features. The Mac offered 90 at nine per view. Ranking took 131.65 seconds. A restart verified those rankings in 0.34 seconds after loading the inputs. The effect on predictions and ARC cost is unmeasured.
+
 The [Paper 2 chat](codex://threads/01a2aeb6-1bca-7171-a3eb-ecd13c08dc2c) found ten views and nine offered features per other view in an October Ginkgo colloidal comparison. That gives 81 candidates for one starting view. For illustration, a hybrid using all ten views could receive zero candidates under the first rule or up to 90 under the second. The effect on Spearman correlation and time is unmeasured. The example sets no budget for December.
 
-This affects top features on their own and together with engineered features. Preserve earlier comparisons with identical inputs. Check the chosen feature indices before reuse and allow the two missing fits to start separately. A capped fit can still displace earlier features when space runs out. Record those replacements.
+This affects top features on their own and together with engineered features. With an explicit choice, the [Mac comparison](PAPERS_LEDGER_REVIEW/paper2.md#what-do-extra-features-add-to-the-same-starting-point) now checks the starting features and saves each hybrid comparison separately. A capped fit can still displace earlier features when space runs out. Record those replacements.
 
 **Open.** [C21](AUGMENTATION.md#paper-2-augmentation-comparison) measures the change in prediction when the starting view stays the same. The hybrid also stays the same. Question 22 already settled how a hybrid wins the main search.
 
 There are 31 tasks with engineered features and eight antibody tasks without any. For example, anti-coronavirus binding has ten ordinary views. Start with one view, compare its prediction score with the score after adding selected features from the other nine, and compare that with adding equally many random features. The original hybrid provides another reference. There are no engineered features to add to the hybrid for this task.
 
-The eight tasks can support that comparison if Adelaide chooses it. The code requires the explicit choice `other_views`. The effect on held-out scores and computation time is unmeasured. The other C21 choices, including the starting views and how many features each view offers, remain open. These settings leave both main searches unchanged.
+The eight tasks can support that comparison if Adelaide chooses it. The code requires the explicit choice `other_views`. The effect on held-out scores and computation time is unmeasured. The other C21 choices, including the starting views and how many features each view offers, remain open. These settings leave the main searches unchanged.
 
 ### 22. Can augmentation change which hybrid wins?
 
@@ -409,6 +634,8 @@ The table below records the alternatives considered. Adelaide chose the first.
 
 The last ARC report covers searches without augmentation. Preserve those results. They alone cannot establish the winner of the expanded search.
 **Methods settled.** Adelaide wrote on 24 December “And yes it seems like I need both uncapped and capped.” Add both to the 31 tasks with extra views. This adds 310 searches, retaining all 195 original searches. No change to the separate pretraining searches was requested.
+
+**Paper 3 with changed training labels.** On 26 December Adelaide wrote “Okay yea just keep all of them, including the non-augmented too bc its quick”. Where extra features are available, the original, capped and uncapped hybrids can all win the [Reduced search on changed labels](PAPERS_LEDGER_REVIEW/searches.md#what-happens-when-paper-3-changes-training-labels). Both fitting and selection use the changed training labels. Keep the original test labels for evaluation. A comparison that deliberately fixes the features still uses the specified features.
 
 **Where would the search run?** One ARC job takes a prediction task and an outer fold from the ledger.
 The job ranks candidate hybrids using the training samples. The outer test samples stay out of that choice.
@@ -595,7 +822,7 @@ Paper 3 asks the same question when measuring what happens to feature selection 
 
 ### 25. Which reaction features should be added to the comparison?
 
-On Buchwald–Hartwig and the Doyle plates the question is whether a hybrid gains from information on which chemical bonds changed. B10 measures RMSE for each individual view and tests the effect of adding 30 counts of bond changes. On each task it has 16 views alone and 15 with the counts added, each tested with two models. That gives 62 results per task. The B10 files and the held-out predictions need checking before choosing the views.
+On Buchwald–Hartwig and the Doyle plates the question is whether a hybrid gains from information on which chemical bonds changed. B10 measures RMSE for each individual view and tests the effect of adding 30 counts of bond changes. On each task it has 16 views alone and 15 with the counts added, each tested with two models. That gives 62 results per task. The [B10 report](PAPERS_LEDGER_REVIEW/paper2.md#reaction-yields) checks the files and held-out predictions before choosing the views. The inputs and folds matched on the Mac. The real B10 scores still need checking on ARC.
 
 The comparison runs a search on each training fold without the reaction graph features and a second search with the chosen ones. The outline includes CGR Morgan. The choice of other graph features remains open. B10’s saved Chemprop features used labels that must be held out in the inner folds. They need fitting again within those folds if selected.
 

@@ -1,0 +1,252 @@
+"""Test the portable master list without importing any experiment worker."""
+import subprocess
+import sys
+
+import pytest
+
+from experiments.papers import master_check as coverage, master_list as master
+
+
+def test_saved_tables_and_new_prompts_both_need_a_matching_guide_entry(tmp_path):
+    source = """| Chat | Dataset prompts |
+|---|---|
+| Existing | [LSST](lsst_step2.md) |
+| New | [UCR Crop](#ucr-crop) |
+
+## LSST
+
+See [saved tables](lsst_step2.md).
+
+## UCR Crop
+
+```text
+Review the Crop data.
+```
+"""
+    with pytest.raises(ValueError, match='Missing Step 2 tables'):
+        coverage.dataset_briefs(source, tmp_path)
+    (tmp_path / 'lsst_step2.md').write_text('Saved.')
+    assert coverage.dataset_briefs(source, tmp_path) == ['LSST', 'Crop']
+    with pytest.raises(ValueError, match='New datasets'):
+        coverage.dataset_briefs(source.replace('## UCR Crop', '## Other'), tmp_path)
+    with pytest.raises(ValueError, match='Check the saved'):
+        coverage.dataset_briefs(source.replace('tables](lsst', 'tables](other'), tmp_path)
+
+
+def test_portable_reader_works_in_a_separate_directory(tmp_path):
+    guide = master.terminal_copy(tmp_path, prepare=True)
+    for args, match in [
+            ([], 'Dated ARC report'), (['--budget-times'], 'Awaiting comparable results on 23 tasks'),
+            (['--budget-times', 'adme_rlm'], '12,517.39 → 17,870.78 s'),
+            (['--budget-winners'], 'Above 2,000 won on 13 of 61 folds.'),
+            (['--budget-winners', 'abagym_EGFR'], '0.4442 0.4451 svm 8,000 7,987'),
+            (['--intake', 'Crop'], '4,899 validation samples'), (['--intake'], 'LSST held'),
+            (['--next', 'live'], '--no-sync --max-units 1')]:
+        result = subprocess.run([sys.executable, '-I', '-S', '-B', str(guide), *args],
+                                cwd=tmp_path, check=True, capture_output=True, text=True, timeout=10)
+        assert not result.stderr
+        assert match in ' '.join(result.stdout.split())
+        display = result.stdout.replace(str(guide), '<reader>')
+        assert '/Users/apunt/' not in display and '/Volumes/' not in display
+    assert list(tmp_path.iterdir()) == [guide]
+
+
+def test_original_pruned_winning_budgets():
+    tasks = master.read_tasks()
+    snapshot = master.read_folds(tasks, master.SUMMARY.read_text())
+    winners = master.read_budgets(tasks, snapshot)
+    outcomes = master.read_outcomes(snapshot)
+    assert len(outcomes) == 62
+    assert all(v[1] == 'yes' for v in outcomes.values())
+    assert len(winners) == 62
+    assert winners['adme_mdr1', 4] == {'svm': (500,)}
+    assert winners['adme_hlm', 3] == {'dnn': (2000,)}
+    assert master.budget_count(winners) == (
+        '2,000 won outright on 18 of 62 verified folds. One more fold tied. Smaller budgets won on 43.')
+    assert all(winners['adme_rlm', f] == {'svm': (2000,)} for f in range(4))
+    assert winners['chembl_qsar_fxa', 0] == {'svm': (2000,)}
+    assert winners['ginkgo_titer', 4] == {'rf': (500, 1000, 2000)}
+    assert winners['cdr_flexibility_l3', 0] == {'xgboost': (250,)}
+    assert master.budget_line(winners, 'qm9') is None
+    # Two models sharing the best score still give just one fold.
+    assert master.budget_count({('test', 0): {'a': (2000,), 'b': (1000,)},
+                                ('test', 1): {'a': (500,)}}) == (
+        '2,000 won outright on 0 of 2 verified folds. One more fold tied. Smaller budgets won on 1.')
+
+
+@pytest.mark.parametrize('change', ['missing', 'repeated', 'wrong_budget', 'wrong_score',
+                                   'extra', 'metric', 'partial'])
+def test_original_pruned_budget_record_requires_all_models_and_matching_scores(tmp_path, change):
+    tasks = master.read_tasks()
+    snapshot = master.read_folds(tasks, master.SUMMARY.read_text())
+    rows = master.BUDGETS.read_text().splitlines()
+    index = next(i for i, row in enumerate(rows) if row.startswith('adme_mdr1\t3\tsvm\t'))
+    fields = rows[index].split('\t')
+    if change == 'missing':
+        rows.pop(index)
+    elif change == 'repeated':
+        rows.append(rows[index])
+    else:
+        column, value = {'wrong_budget': (5, '1000'), 'wrong_score': (4, '0.7'), 'extra': (1, '4'),
+                         'metric': (3, 'auc'), 'partial': (7, '')}[change]
+        fields[column] = value
+        rows[index] = '\t'.join(fields)
+    bad = tmp_path / 'budgets.tsv'
+    bad.write_text('\n'.join(rows))
+    with pytest.raises(ValueError):
+        master.read_budgets(tasks, snapshot, bad)
+
+
+def test_all_saved_budget_times_are_paired_and_distinct_from_pruning():
+    tasks = master.read_tasks()
+    times = master.read_times(tasks)
+    master.check_times(times, master.read_folds(tasks, master.SUMMARY.read_text()))
+    measured = [record for models in times.values() for record in models.values()]
+    assert len(times) == 16 and len(measured) == 34
+    assert sum(r['folds'] for r in measured) == 127
+    assert sum(r['best_2000'] for r in measured) == 37
+    assert sum(r['tied_2000'] for r in measured) == 1
+    assert sum(r['settings_timed_at_both'] for r in measured) == 22660
+    assert sum(r['seconds_1000'] for r in measured) == pytest.approx(119327.70)
+    assert sum(r['seconds_2000'] for r in measured) == pytest.approx(154819.49)
+    assert times['ginkgo_colloidal']['svm']['best_2000'] == 4
+    assert times['adme_rlm']['svm']['gain'] == pytest.approx(.0012193)
+    assert times['abagym_EGFR']['svm']['gain'] == pytest.approx(.0112489)
+
+
+@pytest.mark.parametrize('field,value', [
+    ('score_1000', 'NaN'), ('score_2000', 'inf'), ('gain', '-999'), ('best_2000', '6'),
+    ('tied_2000', '-1'), ('features_min', '0'), ('features_max', '2001'),
+    ('settings_timed_at_both', '0'), ('seconds_1000', '0'), ('seconds_2000', '-1'),
+    ('extra_seconds', '99'), ('model', 'other'), ('task', 'other'), ('metric', 'error'),
+])
+def test_invalid_budget_times_are_refused(tmp_path, field, value):
+    data = master.TIMES.read_text().splitlines()
+    bad = data[1].split('\t')
+    bad[data[0].split('\t').index(field)] = value
+    data[1] = '\t'.join(bad)
+    path = tmp_path / 'times.tsv'
+    path.write_text('\n'.join(data))
+    with pytest.raises(ValueError):
+        master.read_times(master.read_tasks(), path)
+
+
+def test_partial_budget_times_cannot_drop_models_or_tasks(tmp_path):
+    tasks = master.read_tasks()
+    snapshot = master.read_folds(tasks, master.SUMMARY.read_text())
+    path = tmp_path / 'times.tsv'
+    heading, first, *rest = master.TIMES.read_text().splitlines()
+    for lines in ([heading, *rest], [heading, first, first, *rest], [heading, *rest[1:]]):
+        path.write_text('\n'.join(lines))
+        with pytest.raises(ValueError):
+            master.check_times(master.read_times(tasks, path), snapshot)
+
+
+def test_outcomes_need_one_entry_per_verified_fold(tmp_path):
+    tasks = master.read_tasks()
+    snapshot = master.read_folds(tasks, master.SUMMARY.read_text())
+    path = tmp_path / 'outcomes.tsv'
+    header, first, *rest = master.OUTCOMES.read_text().splitlines()
+    for lines in ([header, *rest], [header, first, first, *rest],
+                  [header, first.replace('yes', 'invalid'), *rest]):
+        path.write_text('\n'.join(lines))
+        with pytest.raises(ValueError):
+            master.read_outcomes(snapshot, path)
+
+
+def test_earlier_overfitting_widths_use_actual_features_and_match_all_folds(tmp_path):
+    tasks = master.read_tasks()
+    results, sources = master.read_earlier(tasks)
+    assert len(results) == len(sources) == 13
+    assert len(results.keys() & master.read_times(tasks).keys()) == 7
+    used = [n for models in results.values() for by_budget in models.values()
+            for n in by_budget[8000][1]]
+    assert len(used) == 122
+    assert sum(n >= 5000 for n in used) == 44
+    assert sum(n < 2000 for n in used) == 48
+    assert results['buchwald_hartwig']['rf'][8000][1] == (910, 936, 932, 946, 963)
+    assert results['buchwald_hartwig']['lightgbm'][8000][1] == (942, 936, 925, 922, 932)
+    assert results['ginkgo_colloidal']['svm'][8000][1] == (134, 8000, 7657, 8000, 1488)
+    example = master.EARLIER.read_text()
+    path = tmp_path / 'wrong.tsv'
+    for altered in (example.replace('134,8000,7657,8000,1488', '134,5000,7657,8000,1488'),
+                    '\n'.join(example.splitlines()[:-1]), example + example.splitlines()[1] + '\n'):
+        path.write_text(altered)
+        with pytest.raises(ValueError, match='October'):
+            master.read_earlier(tasks, path)
+
+
+def test_c33_counts_gain_and_width_on_the_same_fold(tmp_path):
+    earlier = master.read_earlier(master.read_tasks())
+    results, _ = earlier
+    gains = master.earlier_folds(earlier)
+    assert len(gains) == 244
+    for budget, target, reached, better in [(4000, 2001, 82, 38), (8000, 5000, 44, 27)]:
+        group = [g for (t, m, b, f), g in gains.items()
+                 if b == budget and results[t][m][b][1][f] >= target]
+        assert len(group) == reached
+        assert sum(g > 0 for g in group) == better
+    path = tmp_path / 'damaged.tsv'
+    lines = master.EARLIER_FOLDS.read_text().splitlines()
+    broken = [lines[:-1], lines + [lines[1]]]
+    for field, invalid in [('requested', '5000'), ('metric', 'rmse'), ('used', '1'),
+                           ('heldout', 'nan'), ('fold', '-1'), ('gain', '0')]:
+        entry = lines[1].split('\t')
+        entry[lines[0].split('\t').index(field)] = invalid
+        broken.append([lines[0], '\t'.join(entry), *lines[2:]])
+    for data in broken:
+        path.write_text('\n'.join(data) + '\n')
+        with pytest.raises(ValueError, match='October'):
+            master.earlier_folds(earlier, path)
+
+
+def test_old_inner_scores_select_once_per_fold_without_using_the_test_score():
+    earlier = master.read_earlier(master.read_tasks())
+    folds = master.read_budget_choices(earlier)
+    compared = {key: master.budget_comparison(values) for key, values in folds.items()}
+    bigger = {key: first for key, (outcome, _, _, (first,)) in compared.items()
+              if outcome == 'larger'}
+    assert len(folds) == 61 and sum(map(len, folds.values())) == 122
+    assert {t: sum(k == t for k, _ in bigger) for t, _ in bigger} == {
+        'herg_ki': 1, 'caco2': 2, 'logd': 4, 'herg': 3, 'abagym_EGFR': 3}
+    assert sum(r['requested'] in (4000, 8000) for r in bigger.values()) == 6
+    assert sum(r['used'] > 2000 for r in bigger.values()) == 12
+    assert sum(r['used'] >= 5000 for r in bigger.values()) == 4
+    assert not any(5000 in r['grid'] for entries in folds.values() for r in entries)
+    assert [k for k, v in compared.items() if v[0] == 'tie'] == [('herg', 4)]
+    assert compared['caco2', 1][:3] == ('larger', .2829, .2811)
+    assert compared['abagym_EGFR', 1][:3] == ('larger', .4442, .4451)
+    assert bigger['abagym_EGFR', 0]['used'] == 1911
+    assert bigger['logd', 3]['requested'] == 5028
+    # Reversing model order cannot change a choice with one best inner score.
+    assert all(master.budget_comparison(values[::-1]) == compared[key]
+               for key, values in folds.items())
+
+
+def test_october_choices_reject_missing_or_inconsistent_evidence(tmp_path):
+    earlier = master.read_earlier(master.read_tasks())
+    path = tmp_path / 'first.tsv'
+    header, first, *rest = master.EARLIER_CHOICES.read_text().splitlines()
+    for lines in ([header, *rest], [header, first, first, *rest]):
+        path.write_text('\n'.join(lines))
+        with pytest.raises(ValueError, match='October'):
+            master.read_budget_choices(earlier, path)
+    for field, bad in [('first_inner_score', 'NaN'), ('selected_budget', '5000'),
+                       ('first_budget', '5000'), ('first_used', '2001'),
+                       ('source_sha256', '0' * 64), ('model', 'other'),
+                       ('metric', 'spearman'), ('inner_scores', '2000:0.3083,4000:0.3123')]:
+        values = first.split('\t')
+        values[header.split('\t').index(field)] = bad
+        path.write_text('\n'.join([header, '\t'.join(values), *rest]))
+        with pytest.raises(ValueError, match='October'):
+            master.read_budget_choices(earlier, path)
+
+
+def test_large_budget_report_shows_missing_tasks_and_disagreements(capsys):
+    assert master.main(['--budget-winners', 'herg']) == 0
+    text = capsys.readouterr().out
+    assert 'Summary requested 2,000' in text and 'Ties at four decimals · 1' in text
+    assert master.main(['--budget-winners', 'adme_rlm']) == 0
+    assert 'no October' in capsys.readouterr().out
+    assert master.main(['--budget-winners', 'broken']) == 1
+    assert 'Unknown task' in capsys.readouterr().err

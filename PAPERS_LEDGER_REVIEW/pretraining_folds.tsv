@@ -1,0 +1,12 @@
+task	as_of_utc	fold_0	fold_1	fold_2	fold_3	fold_4
+qm9	2026-12-29 15:56:26	first	first	first	first	first
+herg_ki	2026-12-29 15:56:26	verified	verified	verified	verified	verified
+herg_ic50	2026-12-29 15:56:26	retry	retry	retry	retry	retry
+caco2	2026-12-29 15:56:26	verified	verified	verified	verified	verified
+logd	2026-12-29 15:56:26	verified	verified	retry	retry	verified
+adme_rlm	2026-12-29 15:56:26	verified	verified	verified	verified	verified
+adme_hlm	2026-12-29 15:56:26	verified	verified	verified	verified	verified
+adme_mdr1	2026-12-29 15:56:26	verified	verified	verified	verified	verified
+chembl_qsar_d2	2026-12-29 15:56:26	verified	verified	verified	verified	retry
+chembl_qsar_fxa	2026-12-29 15:56:26	verified	retry	verified	verified	verified
+chembl_qsar_mpro	2026-12-29 15:56:26	verified	verified	verified	verified	verified

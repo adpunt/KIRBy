@@ -1,0 +1,106 @@
+source	target	source_samples	target_samples	shared_distinct_samples	common_models	common_views	first_check	matched_widths	unverified_headers	training_views
+qm9	logd	4992	5028	0	dnn	7	Source smaller	-	-	-
+qm9	adme_rlm	4992	3053	0	dnn	5	Check feature identities	0	5	none
+qm9	adme_mdr1	4992	2641	0	dnn	4	Check feature identities	0	4	none
+qm9	caco2	4992	2158	0	dnn	4	Check feature identities	0	4	none
+qm9	herg_ki	4992	1412	0	dnn	5	Check feature identities	0	5	none
+logd	adme_rlm	5028	3053	0	svm,dnn	7	Check feature identities	7	0	none
+logd	adme_mdr1	5028	2641	0	svm,dnn	6	Check feature identities	6	0	none
+logd	caco2	5028	2158	2125	dnn,svm	7	Shared samples	-	-	-
+logd	herg_ki	5028	1412	0	svm,dnn	7	Check feature identities	7	0	none
+adme_rlm	adme_mdr1	3053	2641	2431	svm,dnn	9	Shared samples	-	-	-
+adme_rlm	caco2	3053	2158	0	dnn,svm	9	Check feature identities	8	0	graph_kernel
+adme_rlm	herg_ki	3053	1412	7	svm,dnn	9	Shared samples	-	-	-
+adme_mdr1	caco2	2641	2158	0	dnn,svm	8	Check feature identities	7	0	graph_kernel
+adme_mdr1	herg_ki	2641	1412	5	svm,dnn	9	Shared samples	-	-	-
+caco2	herg_ki	2158	1412	0	svm,dnn	8	Check feature identities	7	0	graph_kernel
+flab_expression_koenig	abagym_EGFR	4275	659	0	svm,dnn	4	Check feature identities	3	1	none
+flab_expression_koenig	abagym_Ang2	4275	397	0	svm	4	Check feature identities	0	4	none
+flab_expression_koenig	ginkgo_colloidal	4275	242	0	dnn,svm	7	Check feature identities	1	6	none
+flab_expression_koenig	ginkgo_hic	4275	242	0	dnn	7	Check feature identities	2	5	none
+flab_expression_koenig	ginkgo_titer	4275	239	0	dnn	8	Check feature identities	0	8	none
+flab_binding_koenig	flab_expression_koenig	4275	4275	4275	svm	7	Shared samples	-	-	-
+flab_binding_koenig	abagym_EGFR	4275	659	0	svm	4	Check feature identities	1	3	none
+flab_binding_koenig	abagym_Ang2	4275	397	0	svm	3	Check feature identities	0	3	none
+flab_binding_koenig	ginkgo_colloidal	4275	242	0	svm	8	Check feature identities	1	6	esm2_entropy_top20
+flab_binding_koenig	ginkgo_titer	4275	239	0	rf	8	Check feature identities	0	7	esm2_entropy_top20
+abagym_EGFR	abagym_Ang2	659	397	0	svm	4	Check feature identities	2	2	none
+abagym_EGFR	ddg_combined	659	429	11	svm,dnn	2	Shared samples	-	-	-
+abagym_EGFR	ginkgo_colloidal	659	242	0	dnn,svm	5	Check feature identities	1	4	none
+abagym_EGFR	ginkgo_hic	659	242	0	dnn	6	Check feature identities	3	3	none
+abagym_EGFR	ginkgo_titer	659	239	0	dnn	4	Check feature identities	0	4	none
+abagym_Ang2	ginkgo_colloidal	397	242	0	svm	5	Check feature identities	1	4	none
+abagym_Ang2	ginkgo_hic	397	242	0	gp	4	Check feature identities	0	4	none
+abagym_Ang2	ginkgo_acsins	397	242	0	gp	3	Check feature identities	0	3	none
+ddg_combined	abagym_Ang2	429	397	0	svm	3	Check feature identities	1	2	none
+ddg_combined	ginkgo_colloidal	429	242	0	dnn,svm	2	Check feature identities	0	2	none
+ginkgo_colloidal	ginkgo_hic	242	242	241	dnn	8	Shared samples	-	-	-
+ginkgo_colloidal	ginkgo_titer	242	239	238	dnn	8	Shared samples	-	-	-
+ginkgo_hic	ginkgo_titer	242	239	238	dnn	8	Shared samples	-	-	-
+ginkgo_acsins	ginkgo_hic	242	242	241	gp	7	Shared samples	-	-	-
+qm9	qm9_mu	4992	4992	4992	dnn,lightgbm	10	Shared samples	-	-	-
+qm9	qm9_alpha	4992	4992	4992	dnn,lightgbm	10	Shared samples	-	-	-
+qm9	qm9_homo	4992	4992	4992	dnn,lightgbm	10	Shared samples	-	-	-
+qm9	qm9_lumo	4992	4992	4992	dnn,lightgbm	10	Shared samples	-	-	-
+qm9	qm9_r2	4992	4992	4992	dnn,lightgbm	10	Shared samples	-	-	-
+qm9	qm9_zpve	4992	4992	4992	dnn,lightgbm	10	Shared samples	-	-	-
+qm9	qm9_u0	4992	4992	4992	dnn,lightgbm	10	Shared samples	-	-	-
+qm9	qm9_u	4992	4992	4992	dnn,lightgbm	10	Shared samples	-	-	-
+qm9	qm9_h	4992	4992	4992	dnn,lightgbm	10	Shared samples	-	-	-
+qm9	qm9_g	4992	4992	4992	dnn,lightgbm	10	Shared samples	-	-	-
+qm9	qm9_cv	4992	4992	4992	dnn,lightgbm	10	Shared samples	-	-	-
+qm9_mu	logd	4992	5028	0	dnn	7	Source smaller	-	-	-
+qm9_mu	adme_rlm	4992	3053	0	dnn	5	Check feature identities	0	5	none
+qm9_mu	adme_mdr1	4992	2641	0	dnn	4	Check feature identities	0	4	none
+qm9_mu	caco2	4992	2158	0	dnn	4	Check feature identities	0	4	none
+qm9_mu	herg_ki	4992	1412	0	dnn	5	Check feature identities	0	5	none
+qm9_alpha	logd	4992	5028	0	dnn	7	Source smaller	-	-	-
+qm9_alpha	adme_rlm	4992	3053	0	dnn	5	Check feature identities	0	5	none
+qm9_alpha	adme_mdr1	4992	2641	0	dnn	4	Check feature identities	0	4	none
+qm9_alpha	caco2	4992	2158	0	dnn	4	Check feature identities	0	4	none
+qm9_alpha	herg_ki	4992	1412	0	dnn	5	Check feature identities	0	5	none
+qm9_homo	logd	4992	5028	0	dnn	7	Source smaller	-	-	-
+qm9_homo	adme_rlm	4992	3053	0	dnn	5	QM9 property outside main run	-	-	-
+qm9_homo	adme_mdr1	4992	2641	0	dnn	4	QM9 property outside main run	-	-	-
+qm9_homo	caco2	4992	2158	0	dnn	4	QM9 property outside main run	-	-	-
+qm9_homo	herg_ki	4992	1412	0	dnn	5	QM9 property outside main run	-	-	-
+qm9_lumo	logd	4992	5028	0	dnn	7	Source smaller	-	-	-
+qm9_lumo	adme_rlm	4992	3053	0	dnn	5	QM9 property outside main run	-	-	-
+qm9_lumo	adme_mdr1	4992	2641	0	dnn	4	QM9 property outside main run	-	-	-
+qm9_lumo	caco2	4992	2158	0	dnn	4	QM9 property outside main run	-	-	-
+qm9_lumo	herg_ki	4992	1412	0	dnn	5	QM9 property outside main run	-	-	-
+qm9_r2	logd	4992	5028	0	dnn	7	Source smaller	-	-	-
+qm9_r2	adme_rlm	4992	3053	0	dnn	5	QM9 property outside main run	-	-	-
+qm9_r2	adme_mdr1	4992	2641	0	dnn	4	QM9 property outside main run	-	-	-
+qm9_r2	caco2	4992	2158	0	dnn	4	QM9 property outside main run	-	-	-
+qm9_r2	herg_ki	4992	1412	0	dnn	5	QM9 property outside main run	-	-	-
+qm9_zpve	logd	4992	5028	0	dnn	7	Source smaller	-	-	-
+qm9_zpve	adme_rlm	4992	3053	0	dnn	5	QM9 property outside main run	-	-	-
+qm9_zpve	adme_mdr1	4992	2641	0	dnn	4	QM9 property outside main run	-	-	-
+qm9_zpve	caco2	4992	2158	0	dnn	4	QM9 property outside main run	-	-	-
+qm9_zpve	herg_ki	4992	1412	0	dnn	5	QM9 property outside main run	-	-	-
+qm9_u0	logd	4992	5028	0	dnn	7	Source smaller	-	-	-
+qm9_u0	adme_rlm	4992	3053	0	dnn	5	QM9 property outside main run	-	-	-
+qm9_u0	adme_mdr1	4992	2641	0	dnn	4	QM9 property outside main run	-	-	-
+qm9_u0	caco2	4992	2158	0	dnn	4	QM9 property outside main run	-	-	-
+qm9_u0	herg_ki	4992	1412	0	dnn	5	QM9 property outside main run	-	-	-
+qm9_u	logd	4992	5028	0	dnn	7	Source smaller	-	-	-
+qm9_u	adme_rlm	4992	3053	0	dnn	5	QM9 property outside main run	-	-	-
+qm9_u	adme_mdr1	4992	2641	0	dnn	4	QM9 property outside main run	-	-	-
+qm9_u	caco2	4992	2158	0	dnn	4	QM9 property outside main run	-	-	-
+qm9_u	herg_ki	4992	1412	0	dnn	5	QM9 property outside main run	-	-	-
+qm9_h	logd	4992	5028	0	dnn	7	Source smaller	-	-	-
+qm9_h	adme_rlm	4992	3053	0	dnn	5	QM9 property outside main run	-	-	-
+qm9_h	adme_mdr1	4992	2641	0	dnn	4	QM9 property outside main run	-	-	-
+qm9_h	caco2	4992	2158	0	dnn	4	QM9 property outside main run	-	-	-
+qm9_h	herg_ki	4992	1412	0	dnn	5	QM9 property outside main run	-	-	-
+qm9_g	logd	4992	5028	0	dnn	7	Source smaller	-	-	-
+qm9_g	adme_rlm	4992	3053	0	dnn	5	QM9 property outside main run	-	-	-
+qm9_g	adme_mdr1	4992	2641	0	dnn	4	QM9 property outside main run	-	-	-
+qm9_g	caco2	4992	2158	0	dnn	4	QM9 property outside main run	-	-	-
+qm9_g	herg_ki	4992	1412	0	dnn	5	QM9 property outside main run	-	-	-
+qm9_cv	logd	4992	5028	0	dnn	7	Source smaller	-	-	-
+qm9_cv	adme_rlm	4992	3053	0	dnn	5	QM9 property outside main run	-	-	-
+qm9_cv	adme_mdr1	4992	2641	0	dnn	4	QM9 property outside main run	-	-	-
+qm9_cv	caco2	4992	2158	0	dnn	4	QM9 property outside main run	-	-	-
+qm9_cv	herg_ki	4992	1412	0	dnn	5	QM9 property outside main run	-	-	-
