@@ -52,6 +52,49 @@ def test_wrong_allocation_cannot_create_check(source, monkeypatch, change):
     assert not list(source.parent.glob('check_early_*'))
 
 
+SMALL = ('JobId=12345 JobState=RUNNING Partition=interactive NumCPUs=4 '
+         'NumNodes=1 NumTasks=1 CPUs/Task=4 AllocTRES=cpu=4,mem=16G,node=1')
+
+
+@pytest.mark.parametrize('per_task', [None, '4'])
+def test_serial_group_check_in_smaller_session(source, monkeypatch, capsys, per_task):
+    def allocation(args, **kwargs):
+        assert args == ['scontrol', 'show', 'job', '12345', '-o']
+        return SMALL
+
+    monkeypatch.setattr(app.subprocess, 'check_output', allocation)
+    if per_task:
+        monkeypatch.setenv('SLURM_CPUS_PER_TASK', per_task)
+    else:
+        monkeypatch.delenv('SLURM_CPUS_PER_TASK')
+    app.allocation(source, group_check=True)
+    assert '4 CPUs per task | 16384 MB' in capsys.readouterr().out
+    with pytest.raises(ValueError, match='need 8 CPU'):
+        app.allocation(source)
+
+
+def test_missing_shell_cpu_count_uses_scheduler_task_count(source, monkeypatch):
+    monkeypatch.delenv('SLURM_CPUS_PER_TASK')
+    monkeypatch.setattr(app.subprocess, 'check_output', lambda *a, **k: ACCEPT + ' CPUs/Task=8')
+    app.allocation(source)
+    monkeypatch.setattr(app.subprocess, 'check_output', lambda *a, **k: ACCEPT + ' NumTasks=8')
+    with pytest.raises(ValueError, match='need 8 CPU'):
+        app.allocation(source)
+    monkeypatch.setattr(app.subprocess, 'check_output', lambda *a, **k: SMALL.replace('CPUs/Task=4', 'CPUs/Task=N/A'))
+    app.allocation(source, group_check=True)
+
+
+@pytest.mark.parametrize('change', [
+    ('12345', '12346'), ('RUNNING', 'COMPLETED'), ('interactive', 'medium'),
+    ('NumNodes=1', 'NumNodes=2'), ('cpu=4', 'cpu=0'), ('mem=16G', 'mem=16000M'),
+    ('mem=16G', 'mem=16G,gres/gpu=1'), ('mem=16G,', ''), ('mem=16G', 'mem=invalid'),
+    ('mem=16G', 'mem=16G\nJobId=12345')])
+def test_group_replay_still_checks_slurm(source, monkeypatch, change):
+    monkeypatch.setattr(app.subprocess, 'check_output', lambda *a, **k: SMALL.replace(*change))
+    with pytest.raises(ValueError, match='allocation'):
+        app.allocation(source, group_check=True)
+
+
 def test_too_little_time(source, monkeypatch):
     monkeypatch.setattr(app.early, 'remaining_wall_s', lambda: 300)
     with pytest.raises(ValueError, match='time'):

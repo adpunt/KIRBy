@@ -25,29 +25,49 @@ DISTANCES = {key: (name, step, key) for name, step, key in early.CASES if key in
 VIEWS = next(job for job in early.CASES if job[-1] == 'reps')
 
 
-def allocation(source):
+def _memory_mb(value):
+    match = re.fullmatch(r'(\d+)([MGT]?)', value)
+    return int(match[1]) * {'G': 1024, 'T': 1048576}.get(match[2], 1) if match else 0
+
+
+def allocation(source, *, group_check=False):
     """Check the actual allocation even if a previous shell exported Slurm variables."""
     early.session(source)
     job = os.environ['SLURM_JOB_ID']
-    if (not job.isdigit() or resources.allocation(os.environ) != 'cpu'
-            or int(os.environ.get('SLURM_CPUS_PER_TASK', '0')) < 8):
-        raise ValueError('Use an interactive ARC CPU allocation with 8 CPUs and 64G')
+    if not job.isdigit() or resources.allocation(os.environ) != 'cpu':
+        raise ValueError('Use an interactive ARC CPU allocation')
     record = subprocess.check_output(['scontrol', 'show', 'job', job, '-o'],
                                      timeout=30, text=True)
     if len(record.strip().splitlines()) != 1:
         raise ValueError('Cannot verify one interactive allocation')
     fields = dict(word.split('=', 1) for word in record.split() if '=' in word)
-    memory = re.fullmatch(r'(\d+)([MGT]?)', fields.get('MinMemoryNode', ''))
+    allocated = fields.get('AllocTRES', '').lower()
     if (fields.get('JobId') != job or fields.get('JobState') != 'RUNNING'
             or fields.get('Partition') != 'interactive'
-            or int(fields.get('NumCPUs', '0')) < 8 or not memory
-            or int(memory[1]) * {'G': 1024, 'T': 1048576}.get(memory[2], 1) < 65536
-            or 'gpu' in fields.get('AllocTRES', '').lower()):
-        raise ValueError(f'Cannot verify the ARC CPU allocation. Check scontrol show job {job}')
+            or fields.get('NumNodes', '1') != '1' or 'gpu' in allocated):
+        raise ValueError(f'Cannot verify a running interactive ARC CPU allocation for job {job}')
+    # The group check reads one task at a time and fits on one fixed view.
+    # The full experiments need their usual allocation.
+    need_cpu, need_gb = (1, 16) if group_check else (8, 64)
+    tres = dict(item.split('=', 1) for item in allocated.split(',') if '=' in item)
+    cpus = int(fields.get('NumCPUs', '0'))
+    limits = [int(n) for n in (fields.get('CPUs/Task', ''), os.environ.get('SLURM_CPUS_PER_TASK', ''))
+              if n.isdigit()]
+    if not limits and fields.get('NumTasks') != '1':
+        limits.append(1)
+    cpus = min(cpus, int(tres.get('cpu', cpus)), *limits)
+    memory = _memory_mb(fields.get('MinMemoryNode', ''))
+    if 'mem' in tres:
+        actual = _memory_mb(tres['mem'].upper())
+        memory = min(memory, actual) if memory else actual
+    if cpus < need_cpu or memory < need_gb * 1024:
+        raise ValueError(f'ARC allocation {job} | {cpus} CPUs per task | {memory} MB | '
+                         f'need {need_cpu} CPU{"s" if need_cpu > 1 else ""} and {need_gb}G')
     left = early.remaining_wall_s()
     if left is None or left <= early.RESERVE + 1:
         raise ValueError('Insufficient time for the calculation and verification')
-    print(f'ARC interactive job {job} | {int(left)} seconds left | CPU only', flush=True)
+    print(f'ARC interactive job {job} | {int(left)} seconds left | CPU only | '
+          f'{cpus} CPUs per task | {memory} MB', flush=True)
 
 
 @contextlib.contextmanager

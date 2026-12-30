@@ -121,8 +121,13 @@ def test_first_attempt_and_paused_task_are_preserved(failure, matching_worker, m
     _failed(run, 'uncapped', 1, data, monkeypatch)
     search_start.start(run.root, pause_task=[TASK], apply=True)
     token = groups.review(run.root)
-    assert 'automatic retries 1' in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert 'automatic retries 1' in output
+    assert ('Failed | ginkgo_acsins | original 5 | capped 5 | uncapped 5 | split verified 2 | '
+            'already reviewed 0 | other augmentation failures 8') in output
     groups.review(run.root, token)
+    assert groups.review(run.root) is None
+    assert 'split verified 1 | already reviewed 1 | other augmentation failures 8' in capsys.readouterr().out
     run.load()
     assert run.settings()[search_start.PAUSED] == [TASK]
     assert not run.runnable_units(run.row(TASK), _step(run))

@@ -1,5 +1,6 @@
 """Check two-group augmentation failures against the actual training samples."""
 import argparse
+from collections import Counter
 import os
 from pathlib import Path
 import re
@@ -9,6 +10,14 @@ from unittest.mock import patch
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+if __name__ == '__main__':
+    # Limit the private replay before importing NumPy and joblib. Importing
+    # the retry checks from a regular worker must leave its limits alone.
+    for name in ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS',
+                 'VECLIB_MAXIMUM_THREADS', 'NUMEXPR_NUM_THREADS', 'NUMBA_NUM_THREADS',
+                 'LOKY_MAX_CPU_COUNT', 'KIRBY_LGBM_THREADS'):
+        os.environ[name] = '1'
 
 from experiments.orchestrate import runner
 from experiments.papers import (antibody_diagnostic as diag, audit, full_check, ledger,
@@ -152,6 +161,27 @@ def _snapshot(current):
     return found, diag.fingerprint([str(root), current.state['created'], found])[:20]
 
 
+def _summary(current, found):
+    """Distinguish the original failures and any other augmentation errors."""
+    matched = Counter(item[0] for item in found)
+    for task in TASKS:
+        row = current.state['rows'].get(task)
+        if not row or row.get('cut'):
+            continue
+        counts = Counter()
+        for key, work in current.stage_of(row, STEP)['units'].items():
+            match = aug.UNIT_RE.fullmatch(key)
+            if match and work.get('status') == 'failed':
+                counts[match[2] or 'original'] += 1
+                if match[2] and diag.REVIEW in work:
+                    counts['reviewed'] += 1
+        if counts:
+            other = sum(counts[m] for m in aug.METHODS) - matched[task] - counts['reviewed']
+            print(f'Failed | {task} | original {counts["original"]} | capped {counts["capped"]} | '
+                  f'uncapped {counts["uncapped"]} | split verified {matched[task]} | '
+                  f'already reviewed {counts["reviewed"]} | other augmentation failures {other}')
+
+
 def review(root, apply=None):
     current = ledger.PapersLedger(root)
     retry._validate_run(current)
@@ -167,6 +197,7 @@ def review(root, apply=None):
     current.load()
     if _snapshot(current) != (found, token):
         raise ValueError('The failed searches changed during verification. Repeat the check.')
+    _summary(current, found)
     print(f'Group split failures matched | {len(found)} | automatic retries {len(found)-len(selected)} | '
           f'need a reviewed retry {len(selected)}')
     if not selected:
@@ -203,7 +234,7 @@ if __name__ == '__main__':
     args = p.parse_args()
     try:
         from slurm_scripts.papers_interactive import allocation
-        allocation(args.run)
+        allocation(args.run, group_check=True)
         review(args.run, args.apply)
     except (OSError, KeyError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError) as exc:
         p.error(str(exc))
