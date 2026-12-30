@@ -418,3 +418,60 @@ def test_warning_count_and_job_lines_differ(shell, monkeypatch, capsys):
     arc.details(warnings_only=True)
     out = capsys.readouterr().out
     assert arc.command('details') in out and 'cleared' not in out
+
+
+@pytest.mark.parametrize('ready,waiting,n,gap', [
+    (383, 135, 135, 248), (1, 2, 0, 1), (1003, 1000, 1000, 3)])
+def test_uncovered_work_gets_a_fresh_preview_on_login_only(shell, monkeypatch, capsys,
+                                                           ready, waiting, n, gap):
+    monkeypatch.setattr(arc.socket, 'gethostname', lambda: 'arc-login02.example')
+    monkeypatch.delenv('SLURM_JOB_ID', raising=False)
+    report = (f"Now | 64G | {ready:,} calculation{'s' if ready != 1 else ''} | "
+              f"{waiting:,} waiting ARC jobs | {n:,} matched | {gap:,} uncovered | 0 without measured times")
+    arc.queue_advice(report, arc.OLD)
+    out = capsys.readouterr().out
+    assert f'{gap:,} of {ready:,}' in out
+    assert out.count('--preview-id') == 1 and '--ahead 0' in out
+    assert len(shell) == 1 and '--preview-id' not in shell[0]
+    session(monkeypatch)
+    arc.queue_advice(report, arc.OLD)
+    out = capsys.readouterr().out
+    assert len(shell) == 1 and '--preview-id' not in out and arc.command('queue') in out
+
+
+def test_count_only_matching_and_inconsistent_reports(shell, monkeypatch, capsys):
+    monkeypatch.setattr(arc.socket, 'gethostname', lambda: 'arc-login01')
+    report = ('Now | 64G | 383 calculations | 383 waiting ARC jobs | '
+              '383 matched | 0 uncovered | 366 without measured times')
+    arc.queue_advice(report, arc.OLD)
+    out = capsys.readouterr().out
+    assert 'No more 64G jobs' in out and '--preview-id' not in out and arc.command('queue') not in out
+    for changed in [report + '\n' + report, report.replace('383 matched', '381 matched'),
+                    report.replace('383 waiting', '34 waiting'), report.replace('0 uncovered', '1 uncovered'),
+                    report.replace('383 calculations', '3,83 calculations'),
+                    report + '\nWork changed during this report.', '']:
+        arc.queue_advice(changed, arc.OLD)
+        assert arc.command('queue') in capsys.readouterr().out
+    assert not shell
+
+
+def test_status_never_submits_even_as_the_preview_changes(shell, monkeypatch, capsys):
+    (arc.RUN / 'RUN_SETTINGS.json').write_text(json.dumps(
+        {'searches': {'pruned': {'augmentation': ['capped', 'uncapped']}}}))
+    monkeypatch.setattr(arc.socket, 'gethostname', lambda: 'arc-login01')
+    monkeypatch.delenv('SLURM_JOB_ID', raising=False)
+
+    def moving_queue(args, **kwargs):
+        shell.append(args)
+        if '--status' in args:
+            return ('Remaining | 13 confirmed active | 383 ready | 3,648 cannot start now\n'
+                    'Now | 64G | 383 calculations | 135 waiting ARC jobs | 135 matched | '
+                    '248 uncovered | 366 without measured times\n')
+        assert '--ahead' in args and '--preview-id' not in args
+        raise arc.subprocess.CalledProcessError(1, args)
+
+    monkeypatch.setattr(arc, 'run', moving_queue)
+    arc.main([])
+    out = capsys.readouterr().out
+    assert '248 of 383' in out and 'No jobs submitted' in out and arc.command('queue') in out
+    assert '--preview-id' not in out and 'install' not in out and len(shell) == 2

@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import socket
 import subprocess
 import sys
 
@@ -98,6 +99,32 @@ def queue_preview(head):
         print('cd ' + str(REPO) + ' && export KIRBY_SKIP_INSTALLS=1 && source ./setup.sh && '
               + shlex.join([*args, '--preview-id', token]))
     print('If the queue changes, get a fresh preview with')
+    print(command('queue'))
+
+
+def queue_advice(message, head):
+    """Use the live matching by wall time. A longer calculation can still lack a job."""
+    lines = [line for line in message.splitlines() if line.startswith('Now | 64G |')]
+    matched = len(lines) == 1 and re.fullmatch(
+        r'Now \| 64G \| ([\d,]+) calculations? \| ([\d,]+) waiting ARC jobs? \| '
+        r'([\d,]+) matched \| ([\d,]+) uncovered \| ([\d,]+) without measured times', lines[0])
+    if 'changed during' in message.lower():
+        matched = False
+    if matched and all(re.fullmatch(r'\d{1,3}(?:,\d{3})*', n) for n in matched.groups()):
+        ready, waiting, assigned, gap, unknown = (int(n.replace(',', '')) for n in matched.groups())
+        if assigned + gap == ready and assigned <= waiting and unknown <= ready:
+            if not gap:
+                print(f'No more 64G jobs needed for current work | {ready:,} ready | {waiting:,} waiting')
+                return
+            print(f'Check the queue | {gap:,} of {ready:,} calculations still need a matching 64G job')
+            if (not os.environ.get('SLURM_JOB_ID')
+                    and re.fullmatch(r'arc-login\d+', socket.gethostname().split('.')[0])):
+                try:
+                    queue_preview(head)
+                    return
+                except subprocess.CalledProcessError:
+                    print('The preview stopped. No jobs submitted by this check.')
+    print('Check current job coverage on ARC login with')
     print(command('queue'))
 
 
@@ -304,8 +331,7 @@ def main(argv=None):
         if not cfg['searches']['pruned'].get('augmentation'):
             searches()
         else:
-            print('Check current job coverage on ARC login with')
-            print(command('queue'))
+            queue_advice(message, head)
         if 'c01' not in selected() and cfg.get('open', {}).get('paper2') is not True:
             print('In a free 8 CPU, 64G ARC interactive session, check C01 on CDR L3')
             print(command('c01-check'))
