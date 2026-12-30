@@ -19,7 +19,8 @@ RUN = HOME / 'papers/run_2026_12_18_72fe9ec7'
 QUEUE = RUN.parent / 'papers_queue_9438890b11b8.pyz'
 QUEUE_DIGEST = '9438890b11b86ffb44b64ad3abb5edf2be59cb2ebd090bbc0146f6739c1c5f3d'
 OLD = '1e8bd14559717c4e88b7d63679e9d6ff23ed1131'
-WORKER = '6d4614bd7c1a8be4fe2c902a37757a73da754806'
+PREVIOUS = '6d4614bd7c1a8be4fe2c902a37757a73da754806'
+WORKER = '736ad34ed6dfee354c1a64ed0609b63c8cfd4488'
 CHECKS = ('check_ginkgo_skxs5fq5', 'check_ginkgo_onhw6mzk', 'check_ginkgo_1x400jp2')
 SCRIPTS = Path('tests/slurm_scripts')
 PAPERS = Path('tests/experiments/papers')
@@ -44,19 +45,22 @@ def revision():
     if git('branch', '--show-current') != 'similarity-metrics-study':
         raise ValueError('Check the production branch.')
     head = git('rev-parse', 'HEAD')
-    if head not in (OLD, WORKER):
+    if head not in (OLD, PREVIOUS, WORKER):
         raise ValueError(f'Check the new ARC revision {head[:12]} before using the December commands.')
     return head
 
 
-def run(args, *, capture=False, silent=False):
+def run(args, *, capture=False, silent=False, folder=None, read_error=False):
     """Use the same environment as the workers. Never evaluate pasted output."""
     setup = ('export KIRBY_SKIP_INSTALLS=1\n'
              'source ./setup.sh >&2 || exit 1\n'
              'export PYTHONPATH="$PWD/src:$PWD/tests"\n'
              'exec "$@"')
-    p = subprocess.run(['bash', '-c', setup, 'papers', *args], cwd=REPO,
+    p = subprocess.run(['bash', '-c', setup, 'papers', *args], cwd=folder or REPO,
+                       stderr=subprocess.PIPE if read_error else None,
                        stdout=subprocess.PIPE if capture else None, text=True)
+    if p.stderr:
+        print(p.stderr, file=sys.stderr, end='', flush=True)
     if p.stdout and (not silent or p.returncode):
         print(p.stdout, end='', flush=True)
     p.check_returncode()
@@ -129,7 +133,7 @@ def idle(message):
 
 def install(head):
     interactive()
-    if head == OLD and not idle(run(queue_args(head, status=True), capture=True)):
+    if head != WORKER and not idle(run(queue_args(head, status=True), capture=True)):
         raise ValueError('Leave the active worker unchanged. Check the queue again with\n' + command())
     # The installer checks the original local edits, the separate copy, all
     # saved original folds and current claims before a fast-forward.
@@ -139,7 +143,7 @@ def install(head):
                    cwd=REPO, input=source + '\n', text=True, check=True)
     if revision() != WORKER:
         raise ValueError('Check the installed revision before opening experiments.')
-    print('Review the 16 antibody retries and C04 with')
+    print('Review the antibody retries, C04 and C01 with')
     print(command('review'))
 
 
@@ -173,16 +177,103 @@ def c04(apply=False):
 
 def selected():
     cfg = json.loads((RUN / 'RUN_SETTINGS.json').read_text())
-    return {name for keys in cfg.get('early_experiments', {}).values() for name in keys}
+    early = cfg.get('early_experiments', {})
+    names = {key for paper in ('paper2', 'paper3') for key in early.get(paper, ())}
+    return names | ({'c01'} if early.get('c01_tasks') else set())
+
+
+def details(*, warnings_only=False):
+    """Use the production reader, which supports per-job details on all three revisions."""
+    args = [*PY, str(SCRIPTS / 'queue_ledgers.py'), 'status', '--run', str(RUN), '--details']
+    out = run(args, capture=True, silent=warnings_only)
+    if not warnings_only:
+        return
+    lines = out.splitlines()
+    for i, line in enumerate(lines):
+        progress = re.fullmatch(r'Progress \| \d+ running units? \| (\d+) needing attention', line)
+        if not progress:
+            continue
+        print('Current job details')
+        shown = 0
+        for record in lines[i + 1:]:
+            fields = record.split(' | ')
+            if (len(fields) >= 4 and re.fullmatch('[A-Z ,]+', fields[0])
+                    and re.fullmatch(r'(?:arc|htc) job \d+(?: \S+)?|job unknown', fields[2])):
+                print(record)
+                shown += 1
+        if progress[1] == '0':
+            print('Warnings cleared on the second reading.')
+        elif shown != int(progress[1]):
+            print('For the full progress report, run')
+            print(command('details'))
+        return
+    print('For the individual job details, run')
+    print(command('details'))
+
+
+def private_copy():
+    """Use the installer’s checked copy without updating the production checkout."""
+    git('merge-base', '--is-ancestor', WORKER, 'FETCH_HEAD')
+    source = git('show', WORKER + ':tests/slurm_scripts/papers_install.py')
+    output = subprocess.check_output(
+        [sys.executable, '-I', '-B', '-', '--prepare-check', WORKER, str(RUN)],
+        cwd=REPO, input=source + '\n', text=True)
+    folder = Path(output.strip())
+    if (folder.parent != RUN.parent or folder.resolve() != folder or not folder.is_dir()
+            or not re.fullmatch('preview_' + WORKER + '(?:_[a-f0-9]{20})?', folder.name)):
+        raise ValueError('Check the location of the private C01 checkout.')
+    return folder
+
+
+def c01(*, apply=False):
+    args = [*PY, str(SCRIPTS / 'papers_first_experiments.py'), '--run', str(RUN),
+            '--only', 'c01', '--without-dnn']
+    if apply:
+        args.append('--apply')
+    run(args)
+    if not apply and 'c01' not in selected():
+        print('To open C01 on the tasks listed above with all their selected models, run')
+        print(command('c01'))
+
+
+def check_c01(head, token):
+    interactive()
+    folder = REPO if head == WORKER else private_copy()
+    args = [*PY, str(SCRIPTS / 'papers_first_experiments.py'), '--run', str(RUN),
+            '--only', 'c01', '--without-dnn', '--check-c01']
+    if token:
+        args += ['--resume', token]
+    try:
+        run(args, folder=folder, read_error=True)
+    except subprocess.CalledProcessError as exc:
+        ids = re.findall(r'C01_RESUME=([0-9a-f]{64})$', exc.stderr or '', re.M)
+        if len(ids) == 1:
+            print('After checking this timed-out attempt, use a free interactive session')
+            print(command('c01-check', ids[0]))
+        raise
+    if head == WORKER:
+        c01()
+    else:
+        print('Keep the private result. The production worker is unchanged.')
+        print(command())
 
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     p.add_argument('action', nargs='?', default='status',
-                   choices=['status', 'searches', 'queue', 'install', 'review', 'retries', 'c04'])
+                   choices=['status', 'details', 'searches', 'queue', 'install', 'review',
+                            'retries', 'c04', 'c01-check', 'c01'])
     p.add_argument('id', nargs='?')
+    p.add_argument('--details', action='store_true', help='read individual job progress only')
     a = p.parse_args(argv)
-    if a.id is not None and (a.action not in ('searches', 'retries') or not re.fullmatch('[0-9a-f]{20}', a.id)):
+    if a.details:
+        if a.action != 'status' or a.id is not None:
+            p.error('Use --details alone to check running jobs.')
+        a.action = 'details'
+    if a.action == 'c01-check':
+        if a.id is not None and not re.fullmatch('[0-9a-f]{64}', a.id):
+            p.error('Use the timeout ID printed by the private C01 check.')
+    elif a.id is not None and (a.action not in ('searches', 'retries') or not re.fullmatch('[0-9a-f]{20}', a.id)):
         p.error('Only searches and retries take their reviewed preview ID.')
     if a.action == 'retries' and not a.id:
         p.error('Check the current failed searches with the review command first.')
@@ -194,10 +285,19 @@ def main(argv=None):
             print('No submission by this preview. To check the latest demand use', file=sys.stderr)
             print(command('queue'), file=sys.stderr)
             raise
+    elif a.action == 'details':
+        details()
+    elif a.action == 'c01-check':
+        check_c01(head, a.id)
     elif a.action == 'searches':
         searches(a.id)
     elif a.action == 'status':
         message = run(queue_args(head, status=True), capture=True)
+        if re.search(r'^Progress \| \d+ active \| [1-9]\d* needing attention$', message, re.M):
+            try:
+                details(warnings_only=True)
+            except subprocess.CalledProcessError:
+                print('The detailed check stopped. To repeat it use', command('details'))
         cfg = json.loads((RUN / 'RUN_SETTINGS.json').read_text())
         print('To repeat this check at any time')
         print(command())
@@ -206,7 +306,10 @@ def main(argv=None):
         else:
             print('Check current job coverage on ARC login with')
             print(command('queue'))
-        if head == OLD:
+        if 'c01' not in selected() and cfg.get('open', {}).get('paper2') is not True:
+            print('In a free 8 CPU, 64G ARC interactive session, check C01 on CDR L3')
+            print(command('c01-check'))
+        if head != WORKER:
             if idle(message):
                 print('If needed, request one interactive session from ARC login and wait for a node')
                 print(SESSION)
@@ -215,7 +318,7 @@ def main(argv=None):
             else:
                 print('Leave the active checkout unchanged. Repeat the check when the current workers finish.')
         else:
-            print('Inside the interactive allocation, check C04 and the antibody retries')
+            print('Inside the interactive allocation, check C04, C01 and the antibody retries')
             print(command('review'))
     elif a.action == 'install':
         install(head)
@@ -231,11 +334,23 @@ def main(argv=None):
                 except (OSError, ValueError, subprocess.CalledProcessError) as exc:
                     failures.append(check.__name__)
                     print(f'{check.__name__} | check failed | {exc}', file=sys.stderr)
+            if 'c01' not in selected():
+                if any(RUN.parent.glob('check_early_cdr_flexibility_l3_*/ledger.json')):
+                    try:
+                        c01()
+                    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+                        failures.append('c01')
+                        print(f'C01 | check failed | {exc}', file=sys.stderr)
+                else:
+                    print('To check the first C01 calculation in a free interactive session')
+                    print(command('c01-check'))
             if failures:
                 raise ValueError('No changes from this review. Check ' + ', '.join(failures))
         else:
             if a.action == 'retries':
                 retries(a.id)
+            elif a.action == 'c01':
+                c01(apply=True)
             else:
                 c04(apply=True)
             print('After the requested changes, check the queue on ARC login')

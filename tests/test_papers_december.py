@@ -133,7 +133,7 @@ def test_unclear_status_is_not_permission_to_install(text):
     assert not arc.idle(text)
 
 
-@pytest.mark.parametrize('version', [arc.OLD, arc.WORKER])
+@pytest.mark.parametrize('version', [arc.OLD, arc.PREVIOUS, arc.WORKER])
 def test_queue_prints_one_command_for_the_current_request_only(shell, monkeypatch, version, capsys):
     monkeypatch.setattr(arc, 'revision', lambda: version)
     arc.main(['queue'])
@@ -144,7 +144,7 @@ def test_queue_prints_one_command_for_the_current_request_only(shell, monkeypatc
     assert '--ahead 0' in line and line.endswith('--preview-id 1234567890abcdef')
     assert 'source ./setup.sh' in line
     assert len(shell) == 1 and '--preview-id' not in shell[0]
-    assert ('--dry-run' in shell[0]) == (version == arc.WORKER)
+    assert ('--dry-run' in shell[0]) == (version != arc.OLD)
     assert str(arc.RUN) in line or str(arc.QUEUE) in line
 
 
@@ -170,8 +170,8 @@ def test_two_independent_checks_before_release(shell, monkeypatch, capsys):
     assert len(shell) == 2 and not any('--apply' in args for args in shell)
     assert shell[0].count('--check') == 3 and shell[1][-2:] == ['--only', 'c04']
     lines = [s for s in capsys.readouterr().out.splitlines() if s.startswith('python3 ')]
-    assert len(lines) == 2
-    for label in lines:
+    assert len(lines) == 3 and lines[-1] == arc.command('c01-check')
+    for label in lines[:2]:
         argv = shlex.split(label)
         assert argv[:3] == ['python3', '-B', str(arc.HERE)]
         arc.main(argv[3:])
@@ -243,3 +243,178 @@ def test_underlying_reader_gets_the_project_environment(tmp_path, monkeypatch, c
     (tmp_path / 'setup.sh').write_text('test "$KIRBY_SKIP_INSTALLS" = 1 && export TEST_PAPERS_SETUP=ready\n')
     out = arc.run(['bash', '-c', 'echo "$TEST_PAPERS_SETUP/$1"', 'worker', 'argument with spaces'], capture=True)
     assert out == capsys.readouterr().out == 'ready/argument with spaces\n'
+
+
+
+def test_status_shows_only_affected_jobs_on_a_new_reading(shell, monkeypatch, capsys):
+    cases = ('Progress | 3 active | 2 needing attention\n',
+             'Progress | 3 running units | 2 needing attention\n'
+             'SLOW 1 | WALL RISK 2\n'
+             'SLOW, WALL RISK | qm9 search_pruned search_f0 | arc job 10 interactive | wall left 5 min\n'
+             'FAILED FIT, WALL RISK | qm9_alpha search_pruned search_f1 | arc job 11 medium | wall left 4 min\n'
+             'adme_hlm search_pruned search_f4 | arc job 12 | wall left 3 h\n')
+    orig = arc.run
+
+    def read(args, **kw):
+        if '--details' in args:
+            shell.append(args)
+            assert kw.get('silent') and '--track' not in args
+            return cases[1]
+        return orig(args, **kw) + cases[0]
+
+    monkeypatch.setattr(arc, 'run', read)
+    arc.main([])
+    out = capsys.readouterr().out
+    assert 'arc job 10 interactive | wall left 5 min' in out and 'arc job 11' in out and 'arc job 12' not in out
+    assert not any('--apply' in a or '--preview-id' in a for a in shell)
+
+
+@pytest.mark.parametrize('args', [['--details'], ['details']])
+def test_details_call_uses_the_installed_command_without_track(shell, args):
+    arc.main(args)
+    assert len(shell) == 1 and shell[0][-4:] == ['status', '--run', str(arc.RUN), '--details']
+    assert shell[0][2].endswith('queue_ledgers.py')
+
+
+def test_first_check_can_run_in_a_private_copy_while_workers_are_active(shell, monkeypatch, capsys):
+    session(monkeypatch)
+    paths = []
+    folder = arc.RUN.parent / ('preview_' + arc.WORKER + '_' + 'b' * 20)
+    folder.mkdir()
+
+    def copy(args, *, cwd, input, text):
+        assert args[-3:] == ['--prepare-check', arc.WORKER, str(arc.RUN)]
+        assert cwd == arc.REPO and input == arc.OLD + '\n' and text
+        return str(folder) + '\n'
+
+    def run(args, **kwargs):
+        assert kwargs['folder'] == folder and kwargs['read_error']
+        assert args[-4:] == ['--only', 'c01', '--without-dnn', '--check-c01']
+        paths.append(args)
+
+    monkeypatch.setattr(subprocess, 'check_output', copy)
+    monkeypatch.setattr(arc, 'run', run)
+    arc.main(['c01-check'])
+    out = capsys.readouterr().out
+    assert 'production worker is unchanged' in out and arc.command('c01') + '\n' not in out
+    assert len(paths) == 1 and '--apply' not in paths[0]
+    monkeypatch.setattr(subprocess, 'check_output', lambda *a, **kw: str(arc.REPO))
+    with pytest.raises(ValueError, match='location'):
+        arc.main(['c01-check'])
+    assert len(paths) == 1
+
+
+def test_previous_revision_cannot_enable_c01_while_jobs_are_active(shell, monkeypatch):
+    session(monkeypatch)
+    for version in (arc.OLD, arc.PREVIOUS):
+        monkeypatch.setattr(arc, 'revision', lambda: version)
+        with pytest.raises(ValueError, match='reviewed worker'):
+            arc.main(['c01'])
+        with pytest.raises(ValueError, match='unchanged'):
+            arc.main(['install'])
+    assert all('--apply' not in args for args in shell)
+
+
+def test_independent_c01_opens_only_after_its_own_review(shell, monkeypatch, capsys):
+    session(monkeypatch)
+    monkeypatch.setattr(arc, 'revision', lambda: arc.WORKER)
+    arc.main(['c01-check'])
+    assert shell[0][-4:] == ['--only', 'c01', '--without-dnn', '--check-c01']
+    assert shell[1][-3:] == ['--only', 'c01', '--without-dnn']
+    assert arc.command('c01') + '\n' in capsys.readouterr().out
+    assert not any('--apply' in a for a in shell)
+    arc.main(['c01'])
+    assert shell[-1][-4:] == ['--only', 'c01', '--without-dnn', '--apply']
+    assert all('paper3' not in a and 'c04' not in a for a in shell)
+
+
+def test_checked_timeout_prints_only_the_matching_c01_resume(shell, monkeypatch, capsys):
+    session(monkeypatch)
+    monkeypatch.setattr(arc, 'revision', lambda: arc.WORKER)
+    token = 'a' * 64
+
+    def timeout(args, **kwargs):
+        raise subprocess.CalledProcessError(1, args, stderr=f'Private timeout. C01_RESUME={token}\n')
+
+    original = arc.run
+    monkeypatch.setattr(arc, 'run', timeout)
+    with pytest.raises(subprocess.CalledProcessError):
+        arc.main(['c01-check'])
+    line = capsys.readouterr().out.splitlines()[-1]
+    assert line == arc.command('c01-check', token)
+    monkeypatch.setattr(arc, 'run', original)
+    for args in (['c01-check', token[:20]], ['c01', token], ['--details', 'c01']):
+        with pytest.raises(SystemExit):
+            arc.main(args)
+    assert not shell
+    arc.main(shlex.split(line)[3:])
+    assert shell[0][-2:] == ['--resume', token]
+
+
+def test_reader_distinguishes_task_names_from_experiment_names(shell, monkeypatch, capsys):
+    session(monkeypatch)
+    monkeypatch.setattr(arc, 'revision', lambda: arc.WORKER)
+    source = arc.RUN / 'RUN_SETTINGS.json'
+    data = json.loads(source.read_text())
+    data['early_experiments'] = {'c01_tasks': {'cdr_flexibility_l3': ['xgboost', 'lightgbm']},
+                                 'paper2': ['c04']}
+    source.write_text(json.dumps(data))
+    assert arc.selected() == {'c01', 'c04'}
+    arc.main([])
+    assert 'c01-check' not in capsys.readouterr().out
+
+
+def test_latest_full_status_clears_an_outdated_warning(shell, monkeypatch, capsys):
+    orig = arc.run
+
+    def read(args, **kw):
+        if '--details' in args:
+            return ('Progress | 1 running unit | 0 needing attention\n'
+                    'qm9 search_pruned search_f0 | arc job 10 interactive | elapsed 5 min\n')
+        return orig(args, **kw) + 'Progress | 1 active | 1 needing attention\n'
+
+    monkeypatch.setattr(arc, 'run', read)
+    arc.main([])
+    out = capsys.readouterr().out
+    assert 'Warnings cleared on the second reading.' in out and 'arc job 10' not in out
+
+
+def test_actual_private_check_reads_error_and_uses_the_isolated_code(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(arc, 'REPO', tmp_path / 'unused')
+    path = tmp_path / 'private'
+    path.mkdir()
+    (path / 'setup.sh').write_text('export TEST_PAPERS_SETUP=ready\n')
+    with pytest.raises(subprocess.CalledProcessError) as exc:
+        arc.run(['bash', '-c', 'echo "$TEST_PAPERS_SETUP $PWD" >&2 && exit 1'],
+                folder=path, read_error=True)
+    assert 'ready ' + str(path) in exc.value.stderr == capsys.readouterr().err
+
+
+def test_review_detects_the_c01_example_but_leaves_the_ledger_closed(shell, monkeypatch, capsys):
+    session(monkeypatch)
+    monkeypatch.setattr(arc, 'revision', lambda: arc.WORKER)
+    marker = arc.RUN.parent / 'check_early_cdr_flexibility_l3_1234567890abcdef'
+    marker.mkdir()
+    (marker / 'ledger.json').write_text('{}')
+    arc.main(['review'])
+    assert shell[-1][-3:] == ['--only', 'c01', '--without-dnn']
+    assert arc.command('c01') + '\n' in capsys.readouterr().out
+    assert all('--apply' not in args and '--check-c01' not in args for args in shell)
+
+
+def test_latest_status_does_not_suggest_adding_the_same_searches_twice(shell, capsys):
+    data = {'searches': {'pruned': {'augmentation': ['capped', 'uncapped']}}}
+    (arc.RUN / 'RUN_SETTINGS.json').write_text(json.dumps(data))
+    arc.main([])
+    out = capsys.readouterr().out
+    assert ' searches ' not in out and arc.command('queue') in out and '--status' in shell[0]
+    assert len(shell) == 1 and '--preview-id' not in out
+
+
+def test_warning_count_and_job_lines_differ(shell, monkeypatch, capsys):
+    report = ('Progress | 2 running units | 1 needing attention\n'
+              'CHECK JOB | recap unavailable\n')
+    monkeypatch.setattr(arc, 'run', lambda *args, **kwargs: report)
+    arc.details(warnings_only=True)
+    out = capsys.readouterr().out
+    assert arc.command('details') in out and 'cleared' not in out
