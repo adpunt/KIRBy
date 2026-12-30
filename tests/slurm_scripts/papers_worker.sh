@@ -21,7 +21,7 @@ export PYTHONWARNINGS=ignore
 if [ -n "${KIRBY_VIEW_REQUEST:-}" ]; then
     python -u tests/slurm_scripts/papers_views.py "$@" || exit 1
 fi
-echo "papers job ${SLURM_JOB_ID:-local} cluster ${SLURM_CLUSTER_NAME:-?} node $(hostname) cpus ${SLURM_CPUS_PER_TASK:-?} mem ${SLURM_MEM_PER_NODE:-?}MB  $(date)"
+echo "papers job ${SLURM_JOB_ID:-local} cluster ${SLURM_CLUSTER_NAME:-?} node $(hostname) cpus ${SLURM_CPUS_PER_TASK:-?}${SLURM_MEM_PER_NODE:+ mem ${SLURM_MEM_PER_NODE}MB}  $(date)"
 # Match ledger.resolve_run. An interactive --run overrides both defaults.
 papers_requested_run_path() {
     local requested="${KIRBY_PAPERS_RUN:-}"

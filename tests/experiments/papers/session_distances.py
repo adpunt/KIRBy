@@ -131,8 +131,10 @@ def run(args, root, execute):
     if not selected:
         print('C04 and S01 are closed. No calculation started.')
         return 0
-    sessions.allocation(root)
+    allocation_gb = sessions.allocation(root)
     memory = base.this_mem_gb()
+    if allocation_gb is not None:
+        memory = min(memory, allocation_gb) if memory is not None else allocation_gb
     if memory is None or memory < 64:
         raise ValueError('Check the memory of the ARC interactive allocation')
     current = DistanceLedger(root, settings)
@@ -173,6 +175,7 @@ def take_one(args, current, execute, memory, selected, remaining, job, revision)
             request = Namespace(**vars(args))
             request.stage, request.dataset, request.unit = step, name, key
             request.max_units, request.no_sync = 1, True
+            request.mem_gb = memory
             print(f'Checking {name} {key.upper()} again under the ledger lock', flush=True)
             rc = execute(request, root, current)
             if rc:

@@ -232,6 +232,78 @@ def test_skip_pending_when_allocated_too_little_memory(production, calls, monkey
     assert not calls
 
 
+def test_verified_allocation_survives_missing_memory_variables(production, calls, monkeypatch, capsys):
+    monkeypatch.delenv('SLURM_MEM_PER_NODE')
+    monkeypatch.delenv('SLURM_MEM_PER_CPU', raising=False)
+    monkeypatch.setattr(sessions, 'allocation', lambda source: 64.0)
+    assert invoke(production) == 0
+    assert ('start', 'c04') in calls or ('start', 's01') in calls
+    assert '  mem 64.0 GB  ' in capsys.readouterr().out
+
+
+def test_ordinary_interactive_worker_checks_memory_before_claim(production, monkeypatch, capsys):
+    from experiments import dataset_policy
+    from experiments.papers import arc_allocation
+
+    monkeypatch.delenv('SLURM_MEM_PER_NODE')
+    monkeypatch.delenv('SLURM_MEM_PER_CPU', raising=False)
+    monkeypatch.setenv('KIRBY_JOB_MEMORY_GB', '128')
+    seen = []
+
+    def lookup(args, **kwargs):
+        assert args[:4] == ['squeue', '-h', '-j', '123']
+        seen.append('queue')
+        return '123|interactive|RUNNING|1|65536M|' + worker.socket.gethostname()
+
+    def claim(current, job, host, dataset, mem_gb, step, key):
+        seen.append(('claim', mem_gb, dataset_policy.job_memory_gb(),
+                     worker.runner.common_env(current.root)['KIRBY_JOB_MEMORY_GB']))
+
+    monkeypatch.setattr(arc_allocation.subprocess, 'check_output', lookup)
+    monkeypatch.setattr(ledger.PapersLedger, 'claim', claim)
+    worker.main(['--run', str(production.root), '--no-sync', '--stage', 'search_pruned', '--max-units', '1'])
+    assert seen == ['queue', ('claim', 64, 64, '64.0')]
+    assert '  mem 64.0 GB  ' in capsys.readouterr().out
+
+
+def test_cannot_confirm_job_memory_before_claim(production, monkeypatch):
+    from experiments.papers import arc_allocation
+
+    monkeypatch.delenv('SLURM_MEM_PER_NODE')
+    monkeypatch.delenv('SLURM_MEM_PER_CPU', raising=False)
+    before = production.path.read_bytes()
+
+    def reject(*args, **kwargs):
+        raise OSError('Scheduler unavailable')
+
+    monkeypatch.setattr(arc_allocation.subprocess, 'check_output', reject)
+    with pytest.raises(SystemExit, match='allocation 123.*No work claimed'):
+        worker.main(['--run', str(production.root), '--max-units', '1', '--no-sync'])
+    assert production.path.read_bytes() == before
+
+
+@pytest.mark.parametrize('variables,requested,dry,expected', [
+    ({'SLURM_MEM_PER_NODE': '32768'}, None, False, 32),
+    ({'SLURM_MEM_PER_CPU': '2048'}, None, False, 16),
+    ({}, 64, False, 64),
+    ({}, None, True, None),
+    ({'SLURM_JOB_PARTITION': 'medium'}, None, False, None),
+    ({'SLURM_CLUSTER_NAME': 'htc'}, None, False, None),
+    ({'SLURM_JOB_ID': ''}, None, False, None),
+])
+def test_only_query_for_missing_interactive_arc_memory(production, monkeypatch, variables,
+                                                       requested, dry, expected):
+    from types import SimpleNamespace
+    from experiments.papers import arc_allocation
+
+    monkeypatch.delenv('SLURM_MEM_PER_NODE')
+    monkeypatch.delenv('SLURM_MEM_PER_CPU', raising=False)
+    for key, value in variables.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(arc_allocation, 'interactive_memory_mb', lambda job: pytest.fail('Unexpected query'))
+    assert worker._memory_gb(SimpleNamespace(mem_gb=requested, dry_run=dry)) == expected
+
+
 @pytest.mark.parametrize('at_check', ['first', 'second', 'claim'])
 def test_time_must_remain_through_start(production, calls, monkeypatch, at_check):
     if at_check == 'claim':

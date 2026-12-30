@@ -19,15 +19,11 @@ if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from experiments.papers import ledger, resources, smoke_retry
+from experiments.papers.arc_allocation import interactive_memory_mb, memory_mb
 from slurm_scripts import papers_early_checks as early, see_every_kind as checks
 
 DISTANCES = {key: (name, step, key) for name, step, key in early.CASES if key in ('c04', 's01')}
 VIEWS = next(job for job in early.CASES if job[-1] == 'reps')
-
-
-def _memory_mb(value):
-    match = re.fullmatch(r'(\d+)([MGT]?)', value)
-    return int(match[1]) * {'G': 1024, 'T': 1048576}.get(match[2], 1) if match else 0
 
 
 def allocation(source, *, group_check=False):
@@ -56,10 +52,12 @@ def allocation(source, *, group_check=False):
     if not limits and fields.get('NumTasks') != '1':
         limits.append(1)
     cpus = min(cpus, int(tres.get('cpu', cpus)), *limits)
-    memory = _memory_mb(fields.get('MinMemoryNode', ''))
+    memory = memory_mb(fields.get('MinMemoryNode', ''))
     if 'mem' in tres:
-        actual = _memory_mb(tres['mem'].upper())
+        actual = memory_mb(tres['mem'])
         memory = min(memory, actual) if memory else actual
+    elif not memory and fields.get('MinMemoryNode', '') in ('', 'N/A', '(null)'):
+        memory = interactive_memory_mb(job)
     if cpus < need_cpu or memory < need_gb * 1024:
         raise ValueError(f'ARC allocation {job} | {cpus} CPUs per task | {memory} MB | '
                          f'need {need_cpu} CPU{"s" if need_cpu > 1 else ""} and {need_gb}G')
@@ -68,6 +66,7 @@ def allocation(source, *, group_check=False):
         raise ValueError('Insufficient time for the calculation and verification')
     print(f'ARC interactive job {job} | {int(left)} seconds left | CPU only | '
           f'{cpus} CPUs per task | {memory} MB', flush=True)
+    return memory / 1024
 
 
 @contextlib.contextmanager

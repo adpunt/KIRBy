@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from experiments.papers import ledger, plan
+from experiments.papers import arc_allocation, ledger, plan
 from slurm_scripts import papers_interactive as app
 
 
@@ -54,6 +54,41 @@ def test_wrong_allocation_cannot_create_check(source, monkeypatch, change):
 
 SMALL = ('JobId=12345 JobState=RUNNING Partition=interactive NumCPUs=4 '
          'NumNodes=1 NumTasks=1 CPUs/Task=4 AllocTRES=cpu=4,mem=16G,node=1')
+
+
+def test_memory_from_the_current_job_only(source, monkeypatch):
+    calls = []
+
+    def lookup(args, **kwargs):
+        calls.append(args)
+        if args[0] == 'scontrol':
+            return SMALL.split(' AllocTRES=')[0]
+        return '12345|interactive|RUNNING|1|16G|arc-c297\n'
+
+    monkeypatch.setattr(arc_allocation.socket, 'gethostname', lambda: 'arc-c297.local')
+    monkeypatch.setattr(app.subprocess, 'check_output', lookup)
+    assert app.allocation(source, group_check=True) == 16
+    assert calls == [['scontrol', 'show', 'job', '12345', '-o'],
+                     ['squeue', '-h', '-j', '12345', '-o', '%i|%P|%T|%D|%m|%N']]
+
+
+@pytest.mark.parametrize('job', ['', '0', '-1', '12345,12346', '123*', 'all', '12345\n'])
+def test_no_unrestricted_queue_request(job, monkeypatch):
+    monkeypatch.setattr(app.subprocess, 'check_output', lambda *a, **k: pytest.fail('Unexpected query'))
+    with pytest.raises(ValueError, match='job ID'):
+        arc_allocation.interactive_memory_mb(job)
+
+
+@pytest.mark.parametrize('change', [
+    ('12345', '12344'), ('interactive', 'medium'), ('RUNNING', 'PENDING'),
+    ('|1|', '|2|'), ('64G', '0'), ('64G', 'N/A'), ('64G', '64Gc'),
+    ('arc-c297', 'arc-c296'), ('arc-c297', 'arc-c297\n12346|interactive|RUNNING|1|64G|arc-c297')])
+def test_reject_ambiguous_memory(change, monkeypatch):
+    record = '12345|interactive|RUNNING|1|64G|arc-c297'
+    monkeypatch.setattr(arc_allocation.socket, 'gethostname', lambda: 'arc-c297')
+    monkeypatch.setattr(app.subprocess, 'check_output', lambda *a, **k: record.replace(*change))
+    with pytest.raises(ValueError, match='allocation 12345'):
+        arc_allocation.interactive_memory_mb('12345')
 
 
 @pytest.mark.parametrize('per_task', [None, '4'])

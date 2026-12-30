@@ -613,6 +613,23 @@ def main(argv=None):
     return _work(a, root, L, ap)
 
 
+def _memory_gb(args):
+    if args.mem_gb is not None:
+        return args.mem_gb
+    memory = L_mod.this_mem_gb()
+    if (memory is None and not args.dry_run and os.environ.get('SLURM_JOB_ID')
+            and os.environ.get('SLURM_CLUSTER_NAME') == 'arc'
+            and os.environ.get('SLURM_JOB_PARTITION') == 'interactive'):
+        from experiments.papers.arc_allocation import interactive_memory_mb
+        try:
+            memory = interactive_memory_mb(os.environ['SLURM_JOB_ID']) / 1024
+        except ValueError as exc:
+            sys.exit(f'{exc}. No work claimed.')
+        # A fit reads the same limit as the worker, even if the shell supplied an old one.
+        os.environ['KIRBY_JOB_MEMORY_GB'] = str(memory)
+    return memory
+
+
 def _work(a, root, L, ap):
     if not a.dry_run:
         from experiments.papers.resources import start_worker, view_claim_window
@@ -639,7 +656,7 @@ def _work(a, root, L, ap):
             a.stage = next(iter(matches))
     job = L_mod.this_job()
     host = socket.gethostname()
-    mem_gb = a.mem_gb if a.mem_gb is not None else L_mod.this_mem_gb()
+    mem_gb = _memory_gb(a)
     print(f"papers worker {job} on {host}  run {root}  mem {mem_gb or 'unknown'} GB  "
           f"{'dataset ' + a.dataset if a.dataset else 'next dataset with work'}", flush=True)
 
