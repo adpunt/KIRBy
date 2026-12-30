@@ -1037,29 +1037,33 @@ def live_session():
     print(commands[1])
 
 
-def c33_session():
+def c33_session(*, times=False):
     """Print the pinned preview from the guide after checking the run and revision."""
     heading = 'Preview C33 before prediction'
     page = ARC.read_text(encoding='utf-8')
     if page.count(f'\n## {heading}\n') != 1:
         raise ValueError('Check the C33 preview instructions')
     commands = re.findall(r'^```bash\n([^\n]+)\n```$', _section_text(page, heading), re.M)
-    revision = '457ba0929349'
+    revision = '52c4258b3009'
     expected = ('cd /data/stat-ecr/scat9264/KIRBy && git fetch --no-tags origin similarity-metrics-study && '
                 f'git --no-pager show {revision}:tests/slurm_scripts/papers_c33.sh | bash -s -- {revision} '
                 '/data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7')
     if commands != [expected]:
         raise ValueError('Check the C33 preview revision and run')
-    print('Inside a free ARC interactive session · preview all tasks')
-    print(expected)
+    if times:
+        print('Inside a free ARC interactive session · check saved Pruned scores and times')
+        print(expected + ' --budget-times')
+    else:
+        print('Inside a free ARC interactive session · preview all tasks')
+        print(expected)
 
 
 def next_check(where):
     """Print the instructions from the runbook. Never run a transfer or start a job."""
     if COPY and where in ('mac', 'both', 'ahead'):
         raise ValueError('Use Terminal on the Mac to check the transfer files.')
-    if where == 'c33':
-        return c33_session()
+    if where in ('c33', 'times'):
+        return c33_session(times=where == 'times')
     if where == 'live':
         return live_session()
     if where == 'ahead':
@@ -1174,9 +1178,9 @@ def main(argv=None):
                        help='list decisions or read one, e.g. paper2, cliffs, reduced or c21')
     group.add_argument('--next', nargs='?', const='all', choices=(
         'both', 'all', 'mac', 'login', 'node', 'queue', 'ahead', 'status', 'distances', 'additions',
-        'parallel', 'moleculeace', 'sessions', 'examples', 'worker', 'live', 'c33'),
+        'parallel', 'moleculeace', 'sessions', 'examples', 'worker', 'live', 'c33', 'times'),
                        help='ARC ledger and next steps, worker check (worker), terminal copy (sessions), saved results (additions), '
-                            'live ledger sessions (live), C33 preview (c33), private checks (parallel), saved distances (examples), MoleculeACE review (moleculeace), live counts (status), '
+                            'live ledger sessions (live), C33 preview (c33), current Pruned timings (times), private checks (parallel), saved distances (examples), MoleculeACE review (moleculeace), live counts (status), '
                             'demand (queue), advance jobs (ahead) or both previews (both)')
     group.add_argument('--run', type=Path, help='compare a saved Papers plan with this checklist')
     parser.add_argument('--details', action='store_true', help='list each difference with --run')

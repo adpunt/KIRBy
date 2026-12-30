@@ -57,7 +57,8 @@ def test_portable_reader_works_in_a_separate_directory(tmp_path):
             (['--intake', 'Crop'], 'Exclude the vector diagnostic from selection'),
             (['--intake', 'DroneRF'], '14 diagnostic fits and 2 saved-result checks'),
             (['--next'], '6043e0ea8c47:tests/slurm_scripts/papers_december.py'),
-            (['--next', 'c33'], '457ba0929349:tests/slurm_scripts/papers_c33.sh | bash -s -- 457ba0929349'),
+            (['--next', 'times'], 'run_2026_12_18_72fe9ec7 --budget-times'),
+            (['--next', 'c33'], '52c4258b3009:tests/slurm_scripts/papers_c33.sh | bash -s -- 52c4258b3009'),
             (['--next', 'live'], '--no-sync --max-units 1')]:
         result = subprocess.run([sys.executable, '-I', '-S', '-B', str(guide), *args],
                                 cwd=tmp_path, check=True, capture_output=True, text=True, timeout=10)
@@ -78,10 +79,23 @@ def test_c33_preview_checks_the_command_and_run(tmp_path, monkeypatch):
         elif change == 'other-run':
             wrong = source.replace('run_2026_12_18_72fe9ec7', 'run_other')
         else:
-            wrong = source.replace('bash -s -- 457ba0929349', 'bash -s -- 000000000000')
+            wrong = source.replace('bash -s -- 52c4258b3009', 'bash -s -- 000000000000')
         guide.write_text(wrong, encoding='utf-8')
         with pytest.raises(ValueError, match='Check the C33 preview'):
             master.c33_session()
+        with pytest.raises(ValueError, match='Check the C33 preview'):
+            master.c33_session(times=True)
+
+
+def test_live_pruned_times_use_only_the_reviewed_reader(capsys):
+    assert master.main(['--next', 'c33']) == 0
+    _, preview = capsys.readouterr().out.splitlines()
+    assert master.main(['--next', 'times']) == 0
+    where, cmd = capsys.readouterr().out.splitlines()
+    assert 'interactive session' in where
+    assert cmd == preview + ' --budget-times'
+    assert '52c4258b3009:tests/slurm_scripts/papers_c33.sh | bash -s -- 52c4258b3009 ' in cmd
+    assert all(s not in cmd for s in ('--apply', 'sbatch', 'git pull', 'replan', '--install'))
 
 
 def test_c33_decisions_cover_every_task_once(capsys):

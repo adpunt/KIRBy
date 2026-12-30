@@ -141,10 +141,12 @@ This command does not open experiments. [C04 and S01](tests/slurm_scripts/runboo
 In a free ARC interactive session, paste this once. It reads the saved Pruned results for all 39 tasks using a private copy. The working checkout, results and queue stay unchanged.
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --no-tags origin similarity-metrics-study && git --no-pager show 457ba0929349:tests/slurm_scripts/papers_c33.sh | bash -s -- 457ba0929349 /data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --no-tags origin similarity-metrics-study && git --no-pager show 52c4258b3009:tests/slurm_scripts/papers_c33.sh | bash -s -- 52c4258b3009 /data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7
 ```
 
 The terminal reader prints this command with `--next c33`. For the three recommended tasks, append `logd herg abagym_EGFR`. The reader also accepts `--c33 logd herg abagym_EGFR` to see the historical results without reading the live ledger. The report lists the eligible settings, the feature budgets and the seconds spent on matching Pruned settings where recorded. It shows which earlier budgets would change if C33 used five folds instead of three. [How to read the comparison](PAPERS_LEDGER_REVIEW/budgets.md#which-datasets-should-run-c33-upfront).
+
+**For current scores and times on unfinished tasks**, append `--budget-times` to the command above. The terminal reader also prints the complete command with `--next times`. The check covers every task with a verified original Pruned fold. A task with missing evidence is listed separately. A waiting C33 comparison does not block this check. The 81 Mac tests used a separate copy and synthetic scores. Current ARC timings still require the ARC check.
 
 ### After a dataset decision
 

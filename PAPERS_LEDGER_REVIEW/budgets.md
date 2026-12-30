@@ -261,7 +261,9 @@ M="$D/tests/experiments/papers/master_list.py" &&
 python3 -B "$M" --budget-winners
 ```
 
-In the same shell, use `python3 -B "$M" --budget-times` for December. Add the task name to either command for the detail. The separate dated reader `master_list_9c48f234b90c.pyz` on Seagate matched all 30 Mac lookups. The 213 tests in `reader205a.log` passed in 24.75 seconds.
+In the same shell, use `python3 -B "$M" --budget-times` for the dated December report. Add a task name to either command for the details.
+
+**For live scores, run `python3 -B "$M" --next times` and paste the printed command inside an ARC interactive session.** This [separate check](../PAPERS_ARC_NEXT.md#preview-c33-before-prediction) reads completed original Pruned folds on all 39 tasks, including those still waiting on other folds. It needs no additional fits. For each fold, it compares the best inner validation result at 2,000 across models with the best at 1,000 and with the best below 2,000. Mean gains above zero favour 2,000. The report includes the folds, the actual feature counts for the best fits at 2,000 and the seconds spent on settings timed at both 1,000 and 2,000. These timings exclude pruning and shared work. They cannot establish the time or benefit of trying 5,000.
 
 ## Where the numbers came from
 
