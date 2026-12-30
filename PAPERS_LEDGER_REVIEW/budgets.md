@@ -12,7 +12,16 @@ For each selected task, schedule C33 with Pruned. The order within a task matter
 
 [October](c33_choices.tsv) measured larger budgets on 13 tasks. [December](budget_outcomes.tsv) measured Pruned up to 2,000 on 16, including seven of those 13. Seventeen tasks have neither result yet. I recommend starting with the three tasks where requests over 2,000 beat the best smaller request on a majority of the October folds. This is a recommendation for the order of review. Every task remains in the report.
 
-Each task had five October folds. Count a win only when the larger request beat every request up to 2,000 on that fold.
+The October comparison has 61 usable folds. Count a win only when the larger request beat every request up to 2,000 on that fold.
+
+**How informative is a win at 2,000?** On the [same October folds](c33_choices.tsv), first compare only the eight standard budgets from 10 to 2,000, across the selected models. Then check whether a larger request beat every C33 request up to 2,000, including the requests based on training sample counts.
+
+| Best standard budget | Folds | A larger request won | A request up to 2,000 won | Tied at four decimals |
+|---|---:|---:|---:|---:|
+| 2,000 | 22 | 11 | 10 | 1 |
+| Smaller | 39 | 2 | 37 | 0 |
+
+Both exceptions came from EGFR. Fold 1 improved from Spearman 0.4442 at 100 to 0.4451 at 8,000. Fold 4 improved from 0.3994 at 250 to 0.4093 at 8,000. Use repeated wins at 2,000 to decide where to check next. Keep evidence from earlier larger searches in view too. These are inner validation comparisons. No request for exactly 5,000 was measured.
 
 | Task | Folds won above 2,000 | Of those, folds using over 2,000 features | Extra C33 folds needed for prediction |
 |---|---:|---:|---:|

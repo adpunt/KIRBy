@@ -2,6 +2,28 @@
 
 [Master list](PAPERS_TONIGHT.md) · [ARC evidence](PAPERS_TONIGHT.md#arc-progress) · [Failed antibody searches](PAPERS_LEDGER_REVIEW/antibodies.md)
 
+## Run without the chat
+
+**30 December · ARC login.** Paste the line below. Git downloads the reviewed version and extracts one [terminal reader](https://github.com/adpunt/KIRBy/blob/6043e0ea8c47a3e69c9d66b3274e7af753c769fb/tests/slurm_scripts/papers_december.py) outside the checkout. The reader records queue counts and prints the commands that apply to this run. Running the reader alone leaves settings, attempts, results and jobs unchanged.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 6043e0ea8c47:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"
+```
+
+Save the line under **To repeat this check**. The full file path works in other ARC sessions. If the file is missing, repeat the command above. The master list prints the same line with `--next`.
+
+1. **Add the approved searches.** The preview should show 31 tasks and 310 additions. The printed `searches` command keeps the 195 original searches and adds 155 capped and 155 uncapped ones. Repeating the same request preserves earlier attempts. Existing jobs can take the new work after their current calculation.
+2. **Cover ready work.** Run the printed `queue` command on ARC login after each change. A preview subtracts the waiting jobs with enough time and memory. To request the gap, run the line ending in `--preview-id` and its code once. For a changed request or partial submission, preview again. When everything is covered no submission is needed.
+3. **Update the worker when available.** Leave all running workers alone. Repeat the saved reader command once the old workers finish. At zero active calculations, the reader gives the interactive allocation and installation commands. Wait for the allocation before pasting the installation command. The [installer](https://github.com/adpunt/KIRBy/blob/6d4614bd7c1a8be4fe2c902a37757a73da754806/tests/slurm_scripts/papers_install.py) checks for active or unconfirmed work again, preserves the reviewed local edits and checks the saved original folds before changing production.
+4. **Review the antibody retries and C04 in the allocation.** The `review` command checks the three saved diagnostic reports and the earlier hERG Ki example. The `retries` command permits one more attempt for each of the 16 matched original folds. The `c04` command opens only the Paper 2 comparison with and without feature weighting. C04 must match the saved inputs and distance for each importance method. The reader also prints how to start one fresh C04 in a free interactive session.
+5. **Return to ARC login and recheck coverage.** The jobs use the shared ledger when the chat closes. The queue does not submit extra jobs on its own. The 40 timeouts in the latest reading were already included. Keep the 16 failed folds separate until their review.
+
+The reader leaves the remaining choices alone. Paper 3 waits for the coefficient review. C01 waits for the DNN training split. C33 as a source of winning hybrids needs the dataset list. The new per-series fits require matching interactive evidence. Per-time-step fits remain on hold.
+
+**Most recent queue report, received 30 December.** The 135 waiting jobs covered all 103 ready calculations. Thirteen calculations were active. The report had no start estimates and 86 calculations lacked matching measured times. The 142 completions in the saved plan include three beyond the dated fold report. The queue report supplied no individual scores.
+
+## Previous ARC checks
+
 **[Two commands for interactive sessions](#concurrent-interactive-work)** · On the Mac, `python3 -B /Users/apunt/repos/KIRBy/tests/experiments/papers/master_list.py --next live` prints both.
 
 **29 December, 18:52:57 UTC.** Fourteen active jobs, 135 waiting and 105 ready. The 36 timeout retries are included. All six earlier interactive sessions timed out. The interrupted QM9 dipole fold 1 started again under `14433131`. The 12 Adams binding views passed file and header checks for 5,000 samples. The latest verified total is 62 original folds. Keep the active checkout unchanged. [Paper 3 is on hold](PAPERS_LEDGER_REVIEW/paper3.md#coefficient-review-before-production). [Initial sweeps](PAPER2_DATASETS/interactive.md) require reviewed server checks first. No task cleared.
@@ -40,7 +62,7 @@
 
 **28 December, 04:27:11 UTC.** Slurm confirmed all [48 timeouts](PAPERS_LEDGER_REVIEW/timeouts_28_dec.tsv) could retry. No job was active. The 119 waiting jobs covered 119 of 127 calculations. Seven more fit 48 hours and one needs longer. A follow-up received at 14:18 UTC confirmed the same counts. Interactive sessions `14425460` and `14425475` ended at 05:17:42 and 07:21:35 UTC. The saved FLAb counts still need verification. No further submission confirmed.
 
-**Mac Terminal · any folder with Seagate connected.** `python3 -B /Users/apunt/repos/KIRBy/tests/experiments/papers/master_list.py --next` prints one ARC login command to preview jobs. Use `--next sessions` to include a dated ARC copy of the list. The Mac path is unavailable on ARC.
+**Mac Terminal · any folder with Seagate connected.** `python3 -B /Users/apunt/repos/KIRBy/tests/experiments/papers/master_list.py --next` prints the [ARC reader command](#run-without-the-chat). To preview a fixed number of advance jobs, use `--next ahead`. Use `--next sessions` to include a dated ARC copy of the list. The Mac path is unavailable on ARC.
 
 **Keep spare jobs queued.** [Array `14413218`](PAPERS_LEDGER_REVIEW/results.md#how-can-a-spare-allocation-reach-papers) has its own assignments. Verify the original calculation and the worker taking over before counting any of those allocations for Papers. No such transfer was confirmed on ARC. The extra Mac checks for these jobs were added after the private worker file was prepared.
 
@@ -172,7 +194,7 @@ Queue preview SHA256 `9438890b11b86ffb44b64ad3abb5edf2be59cb2ebd090bbc0146f6739c
 scp /Volumes/seagate/papers_ledger_20261216/papers_queue_9438890b11b8.pyz scat9264@arc-login.arc.ox.ac.uk:/data/stat-ecr/scat9264/papers/
 ```
 
-**On ARC login**, preview the next jobs. No interactive allocation is needed. The 16 antibody retries and 23 C04 calculations are closed. `--ahead 39` counts those calculations once, including spare jobs already waiting. The 15:56 UTC reading showed 30 spare, leaving nine by count. Exclude all Paper 3 work during the coefficient review. The 72-hour request only applies to uncovered work that needs longer. The preview names calculations exceeding 48 hours and stops if 72 hours is insufficient.
+**On ARC login**, preview the next jobs. No interactive allocation is needed. The 16 antibody retries and 23 C04 calculations are closed. `--ahead 39` counts those calculations once, including spare jobs already waiting. The 30 December report showed 32 spare, leaving seven by count before the additional Pruned searches. Once any of the 39 become eligible, use the [current queue command](#run-without-the-chat) to avoid counting them twice. Exclude all Paper 3 work during the coefficient review. The 72-hour request only applies to uncovered work that needs longer. The preview names calculations exceeding 48 hours and stops if 72 hours is insufficient.
 
 ```bash
 cd /data/stat-ecr/scat9264/KIRBy && export KIRBY_SKIP_INSTALLS=1 && source ./setup.sh && python3 -Bu /data/stat-ecr/scat9264/papers/papers_queue_9438890b11b8.pyz --ahead 39 --time 2-00:00:00 --longer 3-00:00:00

@@ -873,6 +873,21 @@ TOPICS = {'queue': 'Are enough jobs waiting?', 'folds': 'Where are all 195 folds
           'remaining': 'What has to be true before only monitoring remains'}
 
 
+def _arc_command():
+    """Check the December reader and the exact login command before printing it."""
+    page = ARC.read_text(encoding='utf-8')
+    heading = 'Run without the chat'
+    expected = ('cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && '
+                'L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && '
+                'git --no-pager show 6043e0ea8c47:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"')
+    if page.count('\n## ' + heading + '\n') != 1:
+        raise ValueError('Check the December ARC instructions')
+    lines = _section_text(page, heading).split('```bash\n')
+    if len(lines) != 2 or lines[1].split('\n```', 1)[0] != expected:
+        raise ValueError('Check the December ARC reader command')
+    return expected
+
+
 def _queue_commands():
     """Check the two commands for a transfer and a preview only."""
     page = ARC.read_text(encoding='utf-8')
@@ -1050,7 +1065,7 @@ def next_check(where):
     if where == 'ahead':
         return next_queue()
     if where == 'all':
-        print(_queue_commands()[1])
+        print(_arc_command())
         return
     if where == 'status':
         # Use the same validated program as the preview without submission arguments.
@@ -1160,7 +1175,7 @@ def main(argv=None):
     group.add_argument('--next', nargs='?', const='all', choices=(
         'both', 'all', 'mac', 'login', 'node', 'queue', 'ahead', 'status', 'distances', 'additions',
         'parallel', 'moleculeace', 'sessions', 'examples', 'worker', 'live', 'c33'),
-                       help='ARC login preview, worker check (worker), terminal copy (sessions), saved results (additions), '
+                       help='ARC ledger and next steps, worker check (worker), terminal copy (sessions), saved results (additions), '
                             'live ledger sessions (live), C33 preview (c33), private checks (parallel), saved distances (examples), MoleculeACE review (moleculeace), live counts (status), '
                             'demand (queue), advance jobs (ahead) or both previews (both)')
     group.add_argument('--run', type=Path, help='compare a saved Papers plan with this checklist')
@@ -1232,10 +1247,13 @@ def main(argv=None):
             return 0
         if not any((args.paper, args.task, args.result, args.topic, args.choices is not None, args.intake is not None)):
             report = summary.split('\n\n', 2)[1].splitlines()
-            print('Dated ARC report · ' + report[0].removeprefix('ARC on '))
+            date = report[0].removeprefix('ARC on ').partition('. ')[0]
             for line in report[1:]:
-                if line.startswith(('Queue ', 'Original Pruned searches ', 'Saved plan ',
-                                    'Initial sweeps ', 'Paper 3 ')):
+                if line.startswith('Original Pruned searches '):
+                    detail = line.removeprefix('Original Pruned searches').strip()
+                    print(f'Dated ARC report · {date} · Original Pruned searches · {detail}')
+                elif line.startswith(('Queue ', 'Saved plan ', 'Initial sweeps ',
+                                      'First paper experiments ', 'Paper 3 ')):
                     print(re.sub(r' {2,}', ' · ', line))
             action, = [line.removeprefix('Next on ARC').strip() for line in report
                        if line.startswith('Next on ARC')]

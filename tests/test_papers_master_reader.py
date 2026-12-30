@@ -56,6 +56,7 @@ def test_portable_reader_works_in_a_separate_directory(tmp_path):
             (['--intake', 'BEANS'], 'Shared registration remains unverified'),
             (['--intake', 'Crop'], 'Exclude the vector diagnostic from selection'),
             (['--intake', 'DroneRF'], '14 diagnostic fits and 2 saved-result checks'),
+            (['--next'], '6043e0ea8c47:tests/slurm_scripts/papers_december.py'),
             (['--next', 'c33'], '457ba0929349:tests/slurm_scripts/papers_c33.sh | bash -s -- 457ba0929349'),
             (['--next', 'live'], '--no-sync --max-units 1')]:
         result = subprocess.run([sys.executable, '-I', '-S', '-B', str(guide), *args],
@@ -369,3 +370,43 @@ def test_one_fold_can_improve_at_both_fixed_budgets_but_choose_a_third(capsys):
     assert '4,000 or 8,000 on 1 · all larger requests on 2.' in logd
     assert '0 selected 4,000 or 8,000' in logd
     assert '4,000 on 1 · 8,000 on 1 · either on 1.' in logd
+
+
+def test_run_without_chat_only_prints_the_pinned_reader(tmp_path, monkeypatch, capsys):
+    assert master.main(['--next']) == 0
+    line, = capsys.readouterr().out.splitlines()
+    assert line == master._arc_command()
+    assert 'git fetch --quiet --no-tags origin similarity-metrics-study' in line
+    assert '6043e0ea8c47:tests/slurm_scripts/papers_december.py' in line
+    assert line.endswith('> "$L" && python3 -B "$L"')
+    for action in ('sbatch', 'srun ', '--apply', '--preview-id', 'git pull', ' install', ' c04', ' retries'):
+        assert action not in line
+    guide = tmp_path / 'guide.md'
+    before = master.ARC.read_text()
+    monkeypatch.setattr(master, 'ARC', guide)
+    for changed in [line + ' install', line.replace('6043e0ea8c47', 'HEAD'),
+                    line.replace('next.XXXXXXXX', 'RUN_SETTINGS.json')]:
+        guide.write_text(before.replace(line, changed))
+        assert master.main(['--next']) == 1
+        assert not capsys.readouterr().out
+
+
+def test_october_two_thousand_as_a_reason_to_check_larger_budgets():
+    from collections import Counter
+
+    earlier = master.read_budget_choices(master.read_earlier(master.read_tasks()))
+    seen = Counter()
+    exceptions = []
+    for key, entries in earlier.items():
+        best = min if entries[0]['metric'] == 'rmse' else max
+        small = best(item['grid'][k] for item in entries for k in (10, 25, 50, 100, 250, 500, 1000))
+        at_limit = best(item['grid'][2000] for item in entries)
+        assert at_limit != small
+        first = at_limit == best(at_limit, small)
+        outcome = master.budget_comparison(entries)[0]
+        seen[first, outcome] += 1
+        if not first and outcome == 'larger':
+            exceptions.append(key)
+    assert seen == {(True, 'larger'): 11, (True, 'smaller'): 10, (True, 'tie'): 1,
+                    (False, 'larger'): 2, (False, 'smaller'): 37}
+    assert sorted(exceptions) == [('abagym_EGFR', 1), ('abagym_EGFR', 4)]

@@ -1,20 +1,20 @@
 # Papers 2 and 3 · master list
 
-ARC on 29 December at 15:56 UTC. Individual fold records. Updated queue below.
-Queue                         18:52 UTC · 14 active. 135 waiting cover all 105 ready calculations. 30 spare. The 16 antibody retries are closed. With those and 23 C04, the gap would be 9.
-Saved plan                    139 of 3,876 recorded complete. 750 further entries and four Paper 2 comparisons need review.
+ARC on 29 December at 15:56 UTC. Individual fold records. Later queue report below.
+Queue                         30 December · 13 active. 135 waiting cover all 103 ready calculations. 32 spare by count. No job needs attention.
+Saved plan                    142 of 3,876 recorded complete. 3,587 closed, 16 failed, 15 waiting for views.
 Original Pruned searches      62 of 195 folds recorded complete. 62 verified, 0 awaiting score checks.
 Waiting for views             15 FLAb folds. Adams binding advanced to its first search.
 Failed searches               16 matched the antibody checks. No retry released.
 Pretraining searches          41 of 55 recorded complete. All 14 remaining comparisons are eligible.
-First paper experiments       C04 passed privately on hERG Ki. Check its distances and the installed worker before release.
+First paper experiments       C04 passed privately on hERG Ki. Verify the updated worker and distance before opening C04 alone.
 Paper 3                       S01, MoleculeACE and all other experiments wait for the Cliff settings review.
 Initial sweeps                Crop first. 660 proposed fits checked on the Mac, none released. Other per-series checks are under review. Per-time-step defaults pending.
-Next on ARC                   Keep the waiting jobs. QM9 dipole fold 1 restarted. Leave the active checkout unchanged.
+Next on ARC                   Check the live plan and add the approved Pruned searches. Keep active workers on their current code.
 
 **You only need [the main ledger chat](codex://threads/01a27ea6-ed61-7941-8e52-e7602e6f134d) and [the ARC progress chat](codex://threads/01a2a861-b9d7-7ac3-8a2e-1e1546d9d7ed).** The main chat owns this list, checks how the work fits together and raises one scientific choice at a time. ARC progress covers the running jobs and saved results. The other [reviews](PAPERS_LEDGER_REVIEW/chats.md) are available as evidence. No need to reopen them or relay messages. Reports are dated. The list does not update itself.
 
-**On the Mac** run `python3 -B /Users/apunt/repos/KIRBy/tests/experiments/papers/master_list.py`. The summary shows the date of the ARC reading. Use `--next` for one ARC login command to [preview jobs](PAPERS_ARC_NEXT.md#queue-ahead-on-arc) or `--next status` for [current coverage](PAPERS_ARC_NEXT.md#check-the-queue-after-submission). Use `--folds` for the 195 original folds, `--folds failed` for the 16 failures or `--folds pretraining` for the 55 pretraining comparisons. Use `--next sessions` for a dated ARC copy of the list. Use `--next worker` for the private check of the revised worker. The list only prints commands. Add `--topic queue` for the dated counts, `--topic remaining` for unfinished work or `--topic folds` for all 195 folds. Use `--topic budgets` for the [5,000-feature review](PAPERS_LEDGER_REVIEW/budgets.md). Use `--budget-times adme_rlm` to see scores and seconds for one task. Use `--budget-times` alone for all 39. Use `--budget-winners` for the October folds and `--budget-winners abagym_EGFR` for the exact settings. Use `--topic distances` for the private C04 and S01 scores. Use `--choices` for the [index of decisions](PAPERS_LEDGER_QUESTIONS.md#what-still-needs-a-decision). Use `--choices c21` for one question, `--task qm9` for one task or `--result c21` for the planned experiment. [All Terminal options](PAPERS_LEDGER_REVIEW/results.md#checks-on-the-list).
+**On the Mac** run `python3 -B /Users/apunt/repos/KIRBy/tests/experiments/papers/master_list.py`. The summary shows the date of the ARC reading. Use `--next` for the [ARC command that prints each next step](PAPERS_ARC_NEXT.md#run-without-the-chat) or `--next status` for [current coverage](PAPERS_ARC_NEXT.md#check-the-queue-after-submission). Use `--folds` for the 195 original folds, `--folds failed` for the 16 failures or `--folds pretraining` for the 55 pretraining comparisons. Use `--next sessions` for a dated ARC copy of the list. Use `--next worker` for the private check of the revised worker. The list only prints commands. Add `--topic queue` for the dated counts, `--topic remaining` for unfinished work or `--topic folds` for all 195 folds. Use `--topic budgets` for the [5,000-feature review](PAPERS_LEDGER_REVIEW/budgets.md). Use `--budget-times adme_rlm` to see scores and seconds for one task. Use `--budget-times` alone for all 39. Use `--budget-winners` for the October folds and `--budget-winners abagym_EGFR` for the exact settings. Use `--topic distances` for the private C04 and S01 scores. Use `--choices` for the [index of decisions](PAPERS_LEDGER_QUESTIONS.md#what-still-needs-a-decision). Use `--choices c21` for one question, `--task qm9` for one task or `--result c21` for the planned experiment. [All Terminal options](PAPERS_LEDGER_REVIEW/results.md#checks-on-the-list).
 
 The [queue check](#are-enough-jobs-waiting) separates the work a job can start today from the rest of the ledger. Count waiting jobs again after any submission or hold. Paper 2 and Paper 3 still need checks and decisions before they can run through to the results. New dataset intake can follow separately.
 
@@ -22,23 +22,23 @@ The [queue check](#are-enough-jobs-waiting) separates the work a job can start t
 
 ## Where to resume
 
+**[Continue from ARC without the chat](PAPERS_ARC_NEXT.md#run-without-the-chat).** First check for the 310 approved Pruned searches, 155 capped and 155 uncapped across the 31 tasks with added features. Existing jobs read the plan again between calculations. The queue preview counts the extra jobs needed for work that can start. Submission requires the printed command. Recheck after a release, a failed submission or a change in the waiting jobs.
+
+**ARC login**
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 6043e0ea8c47:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"
+```
+
 **[Use free ARC sessions](PAPERS_ARC_NEXT.md#concurrent-interactive-work).** Run `python3 -B /Users/apunt/repos/KIRBy/tests/experiments/papers/master_list.py --next live` on the Mac for the two commands. Each interactive allocation can take one open calculation alongside the batch jobs. The private checks have finished.
 
 **29 December · [5,000 features](PAPERS_LEDGER_REVIEW/budgets.md).** A request above 2,000 won on 13 of 61 October folds across models. The two fixed budgets beat the best smaller option on eight folds. All larger budgets together won five more on LogD and hERG blocking. Choose C33 per dataset before the searches. The proposed worker compares C33 with Pruned on the same training fold before prediction. The live ARC worker is unchanged. [Preview the 39 tasks](PAPERS_ARC_NEXT.md#preview-c33-before-prediction) with `--next c33`. No exact 5,000 request was measured.
 
 **Paper 3 is on hold.** [Cliff settings](codex://threads/01a284de-7051-7123-b6fc-e92c4ce7bcea) is reviewing similarity and distance coefficients throughout the calculations. Preserve all saved checks. [New datasets](#new-datasets) can proceed to initial sweeps for reviewed S tasks only. T waits for the defaults.
 
-**ARC login · [optional preview only](PAPERS_ARC_NEXT.md#queue-ahead-on-arc).** No transfer or interactive session needed.
-
-```bash
-cd /data/stat-ecr/scat9264/KIRBy && export KIRBY_SKIP_INSTALLS=1 && source ./setup.sh && python3 -Bu /data/stat-ecr/scat9264/papers/papers_queue_9438890b11b8.pyz --ahead 39 --time 2-00:00:00 --longer 3-00:00:00
-```
-
-The preview counts the 16 antibody retries and 23 Paper 2 C04 calculations once. At 15:56 UTC the queue had room for 30 more by count. Check live coverage again when considering further jobs. Subtract work already opened from 39. A job may start before the planned work opens.
-
 **The [saved results check](PAPERS_ARC_NEXT.md#check-added-features-on-herg-ki) passed.** Both [hERG Ki fits](PAPERS_LEDGER_REVIEW/searches.md#added-features-on-herg-ki) matched the original fold. Capped kept the ten original features. Uncapped added ten. [MoleculeACE](PAPERS_LEDGER_REVIEW/paper3.md#resuming-the-independent-moleculeace-comparison) passed on all 30 targets. The five training folds gave Matthews correlations from 0.934817 to 0.940739 against the supplied flags. These were private checks.
 
-**[Keep the running jobs and all waiting jobs](#are-enough-jobs-waiting).** The [ARC preview](PAPERS_ARC_NEXT.md#check-the-worker-without-changing-arc) includes the [four-hour session changes](PAPERS_LEDGER_REVIEW/results.md#what-is-in-the-proposed-worker). The combined worker passed 1,344 Mac tests. The private ARC check preserved nine local files, including the queue order. Fourteen distinct allocations were active at 18:52 UTC on 29 December. Replacing files during an earlier search cost hERG Ki a retry. Leave the checkout unchanged while a job is using it.
+**[Keep the running jobs and all waiting jobs](#are-enough-jobs-waiting).** The [ARC preview](PAPERS_ARC_NEXT.md#check-the-worker-without-changing-arc) includes the [four-hour session changes](PAPERS_LEDGER_REVIEW/results.md#what-is-in-the-proposed-worker). The [updated worker](https://github.com/adpunt/KIRBy/commit/6d4614bd7c1a8be4fe2c902a37757a73da754806) passed 1,516 Mac tests. The ARC reader passed 20 more. The private ARC check preserved nine local files, including the queue order. The latest report had 13 active calculations. Replacing files during an earlier search cost hERG Ki a retry. Leave the checkout unchanged while a job is using it.
 
 **[All 16 antibody failures have an explanation](PAPERS_LEDGER_REVIEW/antibodies.md#checking-ang2-separately).** The check found constant predictions and alternatives with finite Spearman scores on Ang2 fold 4 and on all 15 earlier folds. No retry is open. After installation, match each report to its latest attempt before release. Verify all 16 searches after the retries.
 
@@ -48,7 +48,7 @@ The preview counts the 16 antibody retries and 23 Paper 2 C04 calculations once.
 
 **[MoleculeACE on the Mac](PAPERS_LEDGER_REVIEW/paper3.md#which-molecules-were-in-each-training-fold).** The report can now use the exact training molecules saved with each score. An interrupted test kept 57 completed folds and finished the remaining 93. The earlier ARC example stays separate. This change and the S01 restart change are outside the two earlier worker proposals.
 
-**[Before opening the first experiments](PAPERS_ARC_NEXT.md#open-the-three-checked-experiments)**, verify the installed worker. C04 is a Paper 2 candidate if its distance calculations are unchanged by the review. C01 waits for the training choice. Keep S01 and MoleculeACE private while Paper 3 is on hold.
+**[First experiments](PAPERS_ARC_NEXT.md#run-without-the-chat)** · The C04 check compares the saved distance for each method with the installed worker. The review leaves all experiments closed until explicitly selected. C01 waits for the training choice. Keep S01 and MoleculeACE private while Paper 3 is on hold.
 
 [Two simultaneous sessions](PAPERS_LEDGER_REVIEW/results.md#what-did-two-sessions-finish) took different work on a test copy. The [interactive production command](tests/slurm_scripts/runbook/PAPERS.md#one-open-distance-calculation-per-interactive-session) needs the updated worker.
 
@@ -74,21 +74,25 @@ Snapshot from the [ARC reports](codex://threads/01a2a861-b9d7-7ac3-8a2e-1e1546d9
 
 ### Are enough jobs waiting?
 
+**30 December · latest pasted queue report.** The 103 ready calculations included 86 Pruned searches, 14 pretraining comparisons and three view builds. They covered 63 first attempts and 40 confirmed timeouts. Of 53 marked running, 13 were active and the other 40 were the same timeout retries. The 135 waiting jobs comprised 134 medium and one long. Slurm gave no start estimates. There were no matching times for 86 ready calculations.
+
+The saved plan counted 142 complete and 3,734 outstanding. Of the outstanding calculations, 13 were active, 103 ready, 3,587 closed, 16 failed and 15 waiting for views. The 142 include three completions beyond the last separate report. The queue summary gave no names or scores for the three. The dated fold list retains the 62 verified results. The private examples remain separate.
+
 **29 December · 18:52:57 UTC.** Seven medium and seven interactive jobs were active. The 135 waiting jobs covered 105 ready calculations by requested time. These were 88 original Pruned searches, three FLAb builds and 14 pretraining searches. The 36 retries after time limits are already included. Keep the 30 spare jobs. All 16 failed searches, including Ang2, matched the private checks. None were released.
 
 **QM9 dipole.** At 15:56:26 job `14432122` was still running. Slurm listed the fold 2 worker but the fold 1 worker had exited after a `KeyboardInterrupt` during import. Fourteen claims across thirteen allocations therefore represented thirteen ongoing searches. All six earlier interactive allocations reached their time limits. Fold 1 had already stopped. The new worker started fold 1 on `14433131`. hERG IC50 fold 1 reused 300 pruning scores. FLAb Adams binding fold 0 reused 100. Its 12 views for 5,000 samples passed the build record and header checks.
 
-**Separate estimates.** Each line starts with the same 135 waiting jobs. C04 is a Paper 2 comparison. S01 and MoleculeACE wait for the Paper 3 coefficient review.
+**Before the additional Pruned searches.** Each estimate starts with 103 ready calculations and 135 waiting jobs. The number of eligible additions needs a fresh check after the ledger changes. C04 is a Paper 2 comparison. S01 and MoleculeACE wait for the Paper 3 coefficient review.
 
 | Work available | Calculations ready | Beyond waiting jobs |
 |---|---:|---:|
-| Current work | 105 | 0 |
-| Current work and 16 retries | 121 | 0 |
-| Current work and C04 | 128 | 0 |
-| Current work, 16 retries and C04 | 144 | 9 |
-| Also including the 28 held Paper 3 calculations | 172 | 37 |
+| Current work | 103 | 0 |
+| Current work and 16 retries | 119 | 0 |
+| Current work and C04 | 126 | 0 |
+| Current work, 16 retries and C04 | 142 | 7 |
+| Also including the 28 held Paper 3 calculations | 170 | 35 |
 
-The [private report](PAPERS_ARC_NEXT.md#check-the-worker-without-changing-arc) at 15:55 UTC found 23 C04, 27 S01 and one MoleculeACE calculation. It checked the first two totals and the final total against job times. Respectively 89, 104 and 155 calculations lacked matching times. The two estimates with C04 alone added are arithmetic. The report changed during verification. One worker may finish several calculations. Check `--next status` for a fresh reading.
+The [private report](PAPERS_ARC_NEXT.md#check-the-worker-without-changing-arc) on 29 December found 23 C04, 27 S01 and one MoleculeACE calculation. The estimates above use those counts with the later queue. Only the 103 ready were checked against the later waiting jobs. A job can complete more than one calculation. Use `--next status` for fresh coverage.
 
 **Earlier readings.** At 14:11:20 UTC, 135 waiting covered 103 ready. At 05:51 UTC the check found 131 with 16 retries and 181 with all three experiments. Matching times were missing for 167 of the 181. Those estimates predate the Paper 3 hold.
 

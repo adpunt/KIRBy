@@ -1,6 +1,8 @@
 # UCR Crop · checks before the initial sweep
 
-**30 December 2026 · training-only checks pending on ARC.** The private fit below used the proposed first settings. The earlier examples come from the [Step 3 records](../PAPER2_DATASETS/crop_step3.md). Neither task has entered the live ledger.
+**30 December 2026 · ARC job `14433605`.** The [interactive check](../PAPER2_DATASETS/interactive.md) at 00:12 UTC reached the first raw sequence fit. The worker started and the audit passed on four CPUs with 16 GiB. A heading in the captured output prevented the test from reading the JSON report. Keep the fit in `/data/stat-ecr/scat9264/cropCheck.SjSMfekc` and check the report and saved memory before repeating any work.
+
+The private Mac fit below used the proposed first settings. The earlier examples come from the [Step 3 records](../PAPER2_DATASETS/crop_step3.md). Neither task has entered the live ledger.
 
 ## First per-series fits
 
@@ -8,7 +10,7 @@ Start with `ucr_crop` sequences. Use `archive_train_unique_sequence` to keep all
 
 Adelaide approved **10,800 seconds per initial fit**. Keep short interactive tests separate. Check each proposed key against its settings, inventory, device and worker files. Record the allocation, memory, ordered samples, checksums, elapsed seconds, readback and audit in the interactive checks. When every fit in a review uses the new split, the shared evidence reader needs only `Crop_TRAIN.txt`. The published test file must stay out of that review.
 
-**Current limits.** No new sequence fit has a recorded ARC pass for the training-only split here. No switch or fit was opened. Keep the converted task, any unsupported model and any comparison without a matching starting fit visible for separate checks. Reuse unchanged results. Do not open hybrid searches.
+**Current limits.** The short checks used a 120-second limit. The approved 10,800-second fits have different keys. The interactive session still needs to verify the corresponding settings, saved fit memory and report before the first production request. No new fits are open. Keep the converted task, any unsupported model and any comparison without a matching starting fit visible for separate checks. Reuse unchanged results. Do not open hybrid searches.
 
 ## Closed ledger for the training-only check
 
