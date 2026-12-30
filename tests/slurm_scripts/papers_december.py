@@ -22,7 +22,8 @@ QUEUE_DIGEST = '9438890b11b86ffb44b64ad3abb5edf2be59cb2ebd090bbc0146f6739c1c5f3d
 OLD = '1e8bd14559717c4e88b7d63679e9d6ff23ed1131'
 PREVIOUS = '6d4614bd7c1a8be4fe2c902a37757a73da754806'
 BEFORE_GROUPS = '736ad34ed6dfee354c1a64ed0609b63c8cfd4488'
-WORKER = 'f7c4936af48dba04d57957b40d79a90c07357daa'
+BEFORE_SERIAL_CHECK = 'f7c4936af48dba04d57957b40d79a90c07357daa'
+WORKER = 'd3ae8fcd81f91d66e831f8cfe7cc930a5f1b1e04'
 CHECKS = ('check_ginkgo_skxs5fq5', 'check_ginkgo_onhw6mzk', 'check_ginkgo_1x400jp2')
 SCRIPTS = Path('tests/slurm_scripts')
 PAPERS = Path('tests/experiments/papers')
@@ -47,7 +48,7 @@ def revision():
     if git('branch', '--show-current') != 'similarity-metrics-study':
         raise ValueError('Check the production branch.')
     head = git('rev-parse', 'HEAD')
-    if head not in (OLD, PREVIOUS, BEFORE_GROUPS, WORKER):
+    if head not in (OLD, PREVIOUS, BEFORE_GROUPS, BEFORE_SERIAL_CHECK, WORKER):
         raise ValueError(f'Check the new ARC revision {head[:12]} before using the December commands.')
     return head
 
@@ -61,7 +62,12 @@ def run(args, *, capture=False, silent=False, folder=None, read_error=False):
     p = subprocess.run(['bash', '-c', setup, 'papers', *args], cwd=folder or REPO,
                        stderr=subprocess.PIPE if read_error else None,
                        stdout=subprocess.PIPE if capture else None, text=True)
-    if p.stderr:
+    if p.stderr and silent and read_error and not p.returncode:
+        for line in p.stderr.splitlines():
+            if not line.startswith(('Activated venv:', '[setup.sh]', '    splitter, grouped = ',
+                                    '    cv, grouped = ')) and 'Reducing to 4-fold GroupKFold' not in line:
+                print(line, file=sys.stderr, flush=True)
+    elif p.stderr:
         print(p.stderr, file=sys.stderr, end='', flush=True)
     if p.stdout and (not silent or p.returncode):
         print(p.stdout, end='', flush=True)
@@ -280,20 +286,22 @@ def group_check(head, token=None):
     args = [*PY, str(PAPERS / 'augmentation_groups.py'), '--run', str(RUN)]
     if token:
         args += ['--apply', token]
-    output = run(args, capture=True, silent=True, folder=folder)
+    output = run(args, capture=True, silent=True, folder=folder, read_error=True)
     previews = re.findall(r'^Preview only \| (\d+) group retries \| --apply ([0-9a-f]{20})$', output, re.M)
+    summary = any(line.startswith('Failed | ') for line in output.splitlines())
     for line in output.splitlines():
-        if (line.startswith(('Group split failures matched |', 'ARC interactive job ', 'Approved one retry'))
-                or 'out-of-fold predictions verified' in line):
+        if (line.startswith(('Group split failures matched |', 'ARC interactive job ',
+                             'Failed | ', 'Approved one retry'))
+                or (not summary and 'out-of-fold predictions verified' in line)):
             print(line)
     if output.count('Group split failures matched |') != 1:
         raise ValueError('The split check did not finish. Review the output before retrying.')
     if head != WORKER:
         print(f'Private check only. ARC still uses {head[:8]}. No changes to the ledger or jobs.')
         status = run([x for x in queue_args(head, status=True) if x != '--track'],
-                     capture=True, silent=True)
+                     capture=True, silent=True, read_error=True)
         for line in status.splitlines():
-            if line.startswith(('Remaining | ', 'Now | 64G |')):
+            if line.startswith(('Remaining | ', 'Now | 64G |', 'Progress | ', 'SLOW | ', 'WALL RISK | ')):
                 print(line)
         if idle(status):
             print('To verify and install the corrected worker and check the failures again')
@@ -303,7 +311,7 @@ def group_check(head, token=None):
             if names:
                 print('To pause new Ginkgo searches while earlier jobs finish')
                 print(ginkgo_command(names, resume=False))
-            print('Keep the current jobs. Check again inside a free ARC interactive allocation with')
+            print('Keep the current jobs. When the earlier workers finish, check again with')
             print(command('groups'))
         return
     if previews:
@@ -463,5 +471,7 @@ def main(argv=None):
 if __name__ == '__main__':
     try:
         main()
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+    except subprocess.CalledProcessError as exc:
+        sys.exit(f'Stopped | command exited with status {exc.returncode}. See the error above.')
+    except (OSError, ValueError, KeyError) as exc:
         sys.exit(f'Stopped | {exc}')

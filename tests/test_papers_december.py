@@ -485,7 +485,8 @@ GROUP_TOKEN = '0123456789abcdef1234'
 PREVIEW = GROUP_CHECK + 'Preview only | 1 group retries | --apply ' + GROUP_TOKEN + '\n'
 
 
-@pytest.mark.parametrize('head, active', [(arc.OLD, 7), (arc.PREVIOUS, 0), (arc.BEFORE_GROUPS, 1)])
+@pytest.mark.parametrize('head, active', [(arc.OLD, 7), (arc.PREVIOUS, 0), (arc.BEFORE_GROUPS, 1),
+                                         (arc.BEFORE_SERIAL_CHECK, 1)])
 def test_rehearse_groups_without_touching_active_worker(shell, monkeypatch, capsys, head, active):
     session(monkeypatch)
     monkeypatch.setattr(arc, 'revision', lambda: head)
@@ -519,6 +520,34 @@ def test_rehearse_groups_without_touching_active_worker(shell, monkeypatch, caps
     with pytest.raises(ValueError, match='installed worker'):
         arc.main(['groups', GROUP_TOKEN])
     assert len(shell) == 2
+
+
+def test_many_failures_show_counts_without_listing_sessions(shell, monkeypatch, capsys):
+    session(monkeypatch)
+    monkeypatch.delenv('SLURM_CPUS_PER_TASK', raising=False)
+    monkeypatch.setattr(arc, 'private_copy', lambda: arc.RUN.parent / 'private')
+    (arc.RUN / 'RUN_SETTINGS.json').write_text(json.dumps({'paused_search_tasks': list(arc.GINKGO)}))
+    summary = ('Failed | ginkgo_hic | original 5 | capped 2 | uncapped 0 | split verified 2 | '
+               'already reviewed 0 | other augmentation failures 0')
+
+    def read(args, **kw):
+        assert kw['read_error'] and kw['silent'] and kw['capture']
+        assert '--apply' not in args and '--track' not in args
+        shell.append(args)
+        if '--status' in args:
+            return ('Remaining | 13 confirmed active | 370 ready | 30 cannot start now\n'
+                    'Now | 64G | 370 calculations | 380 waiting ARC jobs | 370 matched | '
+                    '0 uncovered | 300 without measured times\n'
+                    'Progress | 13 active | 0 needing attention\n')
+        return summary + '\n' + '92 out-of-fold predictions verified\n' * 2 + (
+            'Group split failures matched | 2 | automatic retries 2 | need a reviewed retry 0\n')
+
+    monkeypatch.setattr(arc, 'run', read)
+    arc.main(['groups'])
+    out = capsys.readouterr().out
+    assert len(shell) == 2 and out.count(summary) == 1 and '92 out-of-fold' not in out
+    assert '380 waiting ARC jobs' in out and '13 active' in out
+    assert all(word not in out for word in ('--apply', '--pause-task', '--resume-task', 'install'))
 
 
 def test_group_check_refuses_login_or_wrong_id(shell, monkeypatch):
