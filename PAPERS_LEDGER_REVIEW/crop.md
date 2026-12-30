@@ -80,17 +80,18 @@ The vector check used 21 features, a two-tree random forest and an individual sp
 
 ## Which settings can run together?
 
-The [list on Seagate](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/ac28/ucr166coveragea/) compares compatibility only. No model, split or starting view has been chosen. Each count pairs one view setting with one downstream model setting, before folds and repetitions.
+The [30 December check](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/compat313a.log) used only `Crop_TRAIN.txt`. The five training folds contain 5,731 to 5,784 samples each. All five gave the same [compatibility counts](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/ac30/compat313a/). Each entry pairs one view setting with one model setting per fold. The 132 Full sequence comparisons across five folds reproduced all 660 proposed fit keys. This check fitted no models.
 
-| Input | View settings | Compatible Full comparisons | Compatible research comparisons |
-|---|---:|---:|---:|
-| Sequences | 22 | 132 | 14,932 |
-| Vectors | 111 | 444 | 4,773 |
+| Input | View settings | Full comparisons per fold | Research comparisons per fold | Awaiting fitted width |
+|---|---:|---:|---:|---:|
+| Sequences | 22 | 132 | 14,932 | 0 |
+| Vectors | 111 | 555 | 4,830 | 14 |
 
+- The [earlier vector counts](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/ac28/ucr166coveragea/) of 444 Full and 4,773 research comparisons used splits of all 24,000 samples. Restricting validation to the archive training file puts all 111 SVM comparisons below the 10,000-sample limit and adds 57 TabPFN comparisons.
+- Of the 111 vector view settings, 28 have widths that depend on training. The [TabPFN check](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/ac30/compat313a/ucr_crop_tabular.tsv) excludes 26 fixed widths and 14 training-dependent widths above 500 features. Measure the other 14 training-dependent widths on each fold before counting those comparisons.
 - Sequence width rules exclude 160 research combinations. Keep the 53 source model settings separate.
 - Eleven narrow settings span eight views. The 66 compatible Full and 7,420 research additions still need starting fits. Eighty research comparisons allow just one trajectory. Another 46 cannot fit the narrow view alone.
 - Check the eight conditional additions separately. The current list lacks named starting views for uncertainty in the curve and in the state.
-- For vectors, 28 widths depend on the training fold. Another 111 SVM and 85 TabPFN comparisons depend on the training sample count. Both example splits exceed 10,000 training samples. Another 26 TabPFN comparisons exceed 500 features.
 - Preserve the archive comparison, duplicate-aware comparison and F41 separately. Check the missing weights, original satellite inputs, and why the local Catch22 fit classified 42 fewer samples correctly than F41 with the dataset owner.
 
 ## Evidence for interactive review
