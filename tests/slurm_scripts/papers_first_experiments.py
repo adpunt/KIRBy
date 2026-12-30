@@ -1,4 +1,4 @@
-"""Open only the named experiments verified on hERG Ki or MoleculeACE.
+"""Open only the requested experiments with a verified private example.
 
 This command neither submits jobs nor changes the search or the other experiments.
 Run it from the checkout used by the waiting workers.
@@ -25,11 +25,15 @@ EXPERIMENTS = {key: step for _, step, key in checks.CASES if step != 'reps'}
 PAPERS = {**EXPERIMENTS, moleculeace_check.UNIT: 'paper3'}
 
 
-def proposal(current, selected, *, moleculeace=None):
+def proposal(current, selected, *, moleculeace=None, without_dnn=False):
     """Validate both plans before changing either. Keep all earlier selections."""
     if (not selected or len(selected) != len(set(selected)) or set(selected) - PAPERS.keys()
             or (moleculeace_check.UNIT in selected) != (moleculeace is not None)):
         raise ValueError('Name each requested experiment once and supply a check only for MoleculeACE')
+    if without_dnn:
+        if list(selected) != ['c01']:
+            raise ValueError('Choose only C01 for tasks without a DNN')
+        return early_experiments.before_dnn_choice(current)
     previous = current.settings(False)
     if previous.get('experiments_search') != 'pruned':
         raise ValueError('Check the selected search before opening individual experiments')
@@ -115,7 +119,58 @@ def _check_c04_distance(example):
     print(f'C04 | {expected} | {len(methods)} importance methods match the installed distance')
 
 
-def open_checked(root, selected, *, apply=False, moleculeace=None):
+def check_single_views(root, resume=None):
+    """Run an independent C01 check on a task with five verified original searches."""
+    from experiments.papers import main_augmentation, smoke_retry
+    from slurm_scripts import papers_interactive as interactive
+
+    interactive.allocation(root)
+    task = early_experiments.SINGLE_VIEW_EXAMPLE
+    source = ledger.PapersLedger(root)
+    source.load()
+    proposal(source, ['c01'], without_dnn=True)
+    units = source.stage_of(source.row(task), 'search_pruned')['units']
+    for fold in range(5):
+        work = units[main_augmentation.key(fold, 'none')]
+        if work['status'] != 'ok' or work.get('rc') not in (None, 0):
+            raise ValueError(f'Check original Pruned fold {fold} on {task} before the C01 example')
+    with interactive.reservation(root, 'single_views') as reserved:
+        if not reserved:
+            raise ValueError('Another session is already checking C01')
+        private = checks.prepare(root, task=task)
+        print(f'Private C01 | {private}', flush=True)
+        for job in ((task, 'reps', 'reps'), (task, 'paper2', 'c01')):
+            status, detail, current, work = interactive.state(private, job)
+            if status == 'FINISHED':
+                print(f'{task} {job[2]} | saved result verified')
+                continue
+            if status == 'TIMEOUT':
+                token = smoke_retry.attempt_id(private, current.settings(), *job, work)
+                if resume is None:
+                    raise ValueError(f'Check the saved {job[2]} work before retrying. C01_RESUME={token}')
+                smoke_retry.check(resume, token)
+            elif resume or status != 'READY' or work['attempts']:
+                raise ValueError(f'Check {task} {job[2]} | {status} | {detail}')
+            if not checks.run_one(private, job, None, retry=bool(resume), expected=resume):
+                status, detail, current, work = interactive.state(private, job)
+                if status == 'TIMEOUT':
+                    token = smoke_retry.attempt_id(private, current.settings(), *job, work)
+                    raise ValueError(f'Check the saved {job[2]} work before retrying. C01_RESUME={token}')
+                raise ValueError(f'Check the private {task} {job[2]} output | {status} | {detail}')
+            resume = None
+        if resume:
+            raise ValueError('No matching timeout. Check the finished experiment.')
+        result = checks.checked_examples(root, private, ['c01'], task=task)['c01']
+        print('Private C01 | ' + ', '.join(result['_meta']['models_fitted']) + ' | '
+              + str(len(result['_meta']['representations'])) + ' views | 5 folds')
+        for view in result['_meta']['representations']:
+            scores = ', '.join(f"{model} {record['score_mean']:.6g}"
+                               for model, record in result[view]['baselines'].items())
+            print(f"  {view} | mean held-out {result['_meta']['metric']} | {scores}")
+        print('Private check only. No production settings, jobs or results changed.')
+
+
+def open_checked(root, selected, *, apply=False, moleculeace=None, without_dnn=False):
     current = queue.papers_available(root, view_snapshot=True)
     path = current.root / ledger.SETTINGS_NAME
     if path.is_symlink() or path.stat().st_nlink != 1:
@@ -123,13 +178,23 @@ def open_checked(root, selected, *, apply=False, moleculeace=None):
     before = path.read_bytes()
     if current.settings(False) != json.loads(before):
         raise ValueError('The settings changed while checking the plan')
-    proposed = proposal(current, selected, moleculeace=moleculeace)
-    herg = [key for key in selected if key in EXPERIMENTS]
-    if herg:
-        private = checks.prepare(current.root, existing=True)
-        print(f'Checking the saved hERG Ki examples in {private}')
-        examples = checks.checked_examples(current.root, private, herg)
-        if 'c04' in herg:
+    options = {'moleculeace': moleculeace}
+    if without_dnn:
+        options['without_dnn'] = True
+    proposed = proposal(current, selected, **options)
+    requested = [key for key in selected if key in EXPERIMENTS]
+    check_task = {}
+    if without_dnn:
+        check_task['task'] = early_experiments.SINGLE_VIEW_EXAMPLE
+        scope = early_experiments.single_view_models(proposed)
+        print(f'C01 | {len(scope)} tasks without a DNN | every selected model')
+        for task, models in sorted(scope.items()):
+            print(f'  {task} | {", ".join(models)}')
+    if requested:
+        private = checks.prepare(current.root, existing=True, **check_task)
+        print(f'Checking the saved examples in {private}')
+        examples = checks.checked_examples(current.root, private, requested, **check_task)
+        if 'c04' in requested:
             _check_c04_distance(examples['c04'])
     inputs, stamp = _benchmark(current, moleculeace)
     if inputs:
@@ -141,10 +206,10 @@ def open_checked(root, selected, *, apply=False, moleculeace=None):
     papers_install.verify(REPO, current.root, papers_install.head(REPO))
     with current.locked(write=False):
         if (path.read_bytes() != before or current.settings() != json.loads(before)
-                or proposal(current, selected, moleculeace=moleculeace) != proposed):
+                or proposal(current, selected, **options) != proposed):
             raise ValueError('The plan or settings changed. Check the selection again.')
-        if herg and examples != checks.checked_examples(current.root, private, herg):
-            raise ValueError('The verified hERG Ki results changed before opening')
+        if requested and examples != checks.checked_examples(current.root, private, requested, **check_task):
+            raise ValueError('The verified example results changed before opening')
         if inputs:
             if _benchmark(current, moleculeace) != (inputs, stamp):
                 raise ValueError('The verified MoleculeACE result changed before opening')
@@ -154,6 +219,8 @@ def open_checked(root, selected, *, apply=False, moleculeace=None):
             return
         paper_start.store_settings(path, proposed, before)
     labels = ['MoleculeACE' if key == moleculeace_check.UNIT else key.upper() for key in selected]
+    if without_dnn:
+        labels = [f'C01 on {len(scope)} tasks without a DNN']
     print('Opened the requested experiments | ' + ', '.join(labels))
     print('All other switches are unchanged. No jobs submitted.')
 
@@ -163,18 +230,31 @@ def main(argv=None):
     parser.add_argument('--run', type=Path, required=True, action='append')
     parser.add_argument('--only', required=True, action='append', nargs='+', choices=sorted(PAPERS))
     parser.add_argument('--moleculeace-check', type=Path, action='append')
+    parser.add_argument('--without-dnn', action='store_true',
+                        help='C01 only on tasks whose selected models do not include a DNN')
+    parser.add_argument('--check-c01', action='store_true',
+                        help='Run the separate five-fold example only. Requires --without-dnn.')
+    parser.add_argument('--resume', help='The reviewed timeout ID for the private C01 example')
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args(argv)
     if len(args.run) != 1 or len(args.only) != 1:
         parser.error('Give --run once and name all requested experiments after one --only.')
+    if (args.without_dnn and args.only[0] != ['c01']
+            or args.check_c01 and (not args.without_dnn or args.apply)
+            or args.resume is not None and (not args.check_c01 or not args.resume)):
+        parser.error('Use --only c01 --without-dnn. Keep --check-c01 separate from --apply.')
     directories = args.moleculeace_check or []
     if len(directories) != int(moleculeace_check.UNIT in args.only[0]):
         parser.error('Give --moleculeace-check once only when selecting ' + moleculeace_check.UNIT)
     try:
-        lock = papers_install.protect_worker(REPO) if args.apply else None
+        lock = papers_install.protect_worker(REPO) if args.apply or args.check_c01 else None
         try:
-            open_checked(args.run[0], args.only[0], apply=args.apply,
-                         moleculeace=directories[0] if directories else None)
+            if args.check_c01:
+                check_single_views(args.run[0], args.resume)
+            else:
+                options = {'without_dnn': True} if args.without_dnn else {}
+                open_checked(args.run[0], args.only[0], apply=args.apply,
+                             moleculeace=directories[0] if directories else None, **options)
         finally:
             if lock is not None:
                 lock.close()

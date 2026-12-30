@@ -303,7 +303,8 @@ def _individual(settings, paper):
     tests = str(REPO / 'tests')
     if tests not in sys.path:
         sys.path.insert(0, tests)
-    if 'c33_before_prediction' not in settings:
+    if ('c33_before_prediction' not in settings
+            and 'c01_tasks' not in settings.get('early_experiments', {})):
         # Also used by the standalone queue preview with an older ARC checkout.
         from experiments.papers import early_experiments
         return early_experiments.chosen(settings, paper)

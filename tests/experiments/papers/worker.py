@@ -170,7 +170,7 @@ def command_for(row_name, row, stage_name, unit_key, run_root, *, verify_only=Fa
     if stage_name in ('paper2', 'paper3') and not verify_only:
         from experiments.papers import budget_schedule
         allowed = budget_schedule.allowed(st, stage_name, row['dataset'])
-        limited = (budget_schedule.FIELD in st and st['open'].get(stage_name) is not True)
+        limited = budget_schedule.restricted(st, stage_name)
         if (limited or allowed) and unit_key not in allowed:
             raise ValueError(f'{unit_key} is outside the experiments open in {stage_name}')
     if P.model_sweep.SMOKE in st:

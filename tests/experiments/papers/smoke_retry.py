@@ -9,6 +9,7 @@ import stat
 
 from experiments.orchestrate import ledger as base, runner
 from experiments.papers import plan
+from experiments.papers.early_experiments import SINGLE_VIEW_EXAMPLE
 
 
 def timeout_log(root, name, step, key, work):
@@ -31,8 +32,9 @@ def timeout_log(root, name, step, key, work):
 
 
 def early_check(name, step, key):
-    """Only the hERG Ki and MoleculeACE checks can retry a timed experiment."""
+    """Recognise the fixed private examples only."""
     return (name, step, key) in {
+        (SINGLE_VIEW_EXAMPLE, 'reps', 'reps'), (SINGLE_VIEW_EXAMPLE, 'paper2', 'c01'),
         ('herg_ki', 'reps', 'reps'), ('herg_ki', 'paper2', 'c01'),
         ('herg_ki', 'paper2', 'c04'), ('herg_ki', 'paper3', 's01'),
         ('opig:opig_moleculeace_cliff_check', 'paper3', 'opig_moleculeace_cliff_check')}
@@ -40,12 +42,15 @@ def early_check(name, step, key):
 
 def _early_inputs(root, settings, name, step):
     from experiments.papers import representation_cache as views
-    benchmark = name != 'herg_ki'
+    benchmark = name not in ('herg_ki', SINGLE_VIEW_EXAMPLE)
+    expected = {'paper3'} if benchmark else {'paper2', 'paper3'}
+    if name == SINGLE_VIEW_EXAMPLE:
+        expected = {'paper2'}
     label = 'moleculeace' if benchmark else name
     opened = {k for k, v in settings['open'].items() if v}
     if (not re.fullmatch(f'check_early_{label}_[0-9a-f]{{16}}', root.name)
             or settings.get('n_outer_folds') != 5 or settings.get('experiments_search') != 'pruned'
-            or opened != ({'paper3'} if benchmark else {'paper2', 'paper3'})
+            or opened != expected
             or Path(settings['cache_dir']).resolve() != root / 'cache'):
         raise ValueError('Expected a separate check with all searches closed')
     if benchmark:
@@ -58,7 +63,7 @@ def _early_inputs(root, settings, name, step):
         return inputs
     folder = root / 'cache' / 'rep_cache' / views.folder_name(name)
     if folder.resolve() != folder:
-        raise ValueError('Expected the private hERG Ki directory')
+        raise ValueError(f'Expected the private {name} directory')
     if step != 'reps':
         views.check_complete(root / 'cache', name)
     return {p.name: views._stamp(p) for p in folder.glob('*.npy')} | {

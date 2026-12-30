@@ -1198,6 +1198,8 @@ class PapersLedger(L_mod.Ledger):
         if stage['name'] in ('paper2', 'paper3'):
             from experiments.papers import budget_schedule
             allowed = budget_schedule.allowed(self._settings, stage['name'], row['dataset'])
+            if not allowed and budget_schedule.restricted(self._settings, stage['name']):
+                return f"no experiment is open in {stage['name']} for {row['dataset']}"
             if allowed and unit_key not in allowed:
                 return 'only these experiments are open in this paper: ' + ', '.join(allowed)
             why = budget_schedule.hold(self, row, stage['name'], unit_key)

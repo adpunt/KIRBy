@@ -63,6 +63,10 @@ def individual(settings, paper):
 
     active = early_experiments.chosen(settings, paper)
     if paper == 'paper2' and settings.get('open', {}).get(paper) is False:
+        scoped = early_experiments.single_view_models(settings)
+        if scoped:
+            active = tuple(f'c01 on {len(scoped)} tasks without a DNN' if key == 'c01' else key
+                           for key in active)
         return (*active, *labels(decisions(settings)))
     return active
 
@@ -71,11 +75,19 @@ def allowed(settings, paper, task):
     """Only a named task can offer C33 while the rest of Paper 2 remains closed."""
     from experiments.papers import early_experiments
 
-    active = early_experiments.chosen(settings, paper)
+    active = early_experiments.chosen(settings, paper, task=task)
     if (paper == 'paper2' and settings.get('open', {}).get(paper) is False
             and task in decisions(settings)):
         return (*active, 'c33')
     return active
+
+
+def restricted(settings, paper):
+    """Also guard direct worker requests when this task has no open experiment."""
+    from experiments.papers import early_experiments
+    return (settings.get('open', {}).get(paper) is not True
+            and (FIELD in settings or (paper == 'paper2'
+                 and early_experiments.SINGLE_VIEWS in settings.get(early_experiments.FIELD, {}))))
 
 
 def proposal(current, *, choices):

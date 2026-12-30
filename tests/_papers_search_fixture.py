@@ -261,3 +261,17 @@ def search_stub(root, names, *, failed=False):
                     '    print(f"{name} fold {fold}: searches stored in 1s; models {models}; failed {failed}")\n')
     stub.chmod(0o755)
     return str(stub)
+
+
+def plan_all_methods(run):
+    """Add each donor search through the same preview and apply as the December run."""
+    from experiments.papers import enable_augmentation as enable, main_augmentation as aug
+
+    cfg = run.settings()
+    cfg['experiments_search'] = 'pruned'
+    (run.root / ledger.SETTINGS_NAME).write_text(json.dumps(cfg))
+    (run.root / 'cache' / 'rep_cache').mkdir(parents=True, exist_ok=True)
+    proposal = enable.change(run.root, aug.METHODS)
+    enable.change(run.root, aug.METHODS, proposal)
+    run.load()
+    return run.settings()

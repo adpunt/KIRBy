@@ -29,6 +29,12 @@ def test_ready_while_paper2_is_closed(production, capsys):
     ledger.main(['paper3-start', '--run', str(run.root)])
     assert '150 pruned folds' in capsys.readouterr().out
     assert all(p.read_bytes() == data for p, data in before.items())
+    with pytest.raises(ValueError, match='needs capped and uncapped Pruned searches on 23'):
+        paper3_start.start(run.root, apply=True)
+    assert all(p.read_bytes() == data for p, data in before.items())
+    from _papers_search_fixture import plan_all_methods
+    cfg = plan_all_methods(run)
+    before = {p: p.read_bytes() for p in before}
     ledger.main(['paper3-start', '--run', str(run.root), '--apply'])
     cfg.update(experiments_search='pruned')
     cfg['open']['paper3'] = True
@@ -45,12 +51,20 @@ def test_ready_while_paper2_is_closed(production, capsys):
         reps['units']['reps']['status'] = 'ok'
         run.close_stage_if_done(ds, reps)
         main = run.stage_of(row, 'search_pruned')
-        assert len(run.runnable_units(row, main)) == 5
-        for i in range(5):
-            assert run.runnable_units(row, run.stage_of(row, 'paper3')) == ['s01']
-            write_scores(run.root, ds, 'pruned', i, winners=True, labels_hash=i+1)
-            main['units'][f'search_f{i}']['status'] = 'ok'
+        from experiments.papers import main_augmentation as aug
+        assert len(run.runnable_units(row, main)) == 15
+        for method in aug.methods(cfg, ds):
+            for i in range(5):
+                assert run.runnable_units(row, run.stage_of(row, 'paper3')) == ['s01']
+                write_scores(run.root, ds, 'pruned', i, winners=True, labels_hash=i+1, method=method)
+                main['units'][aug.key(i, method)]['status'] = 'ok'
         run.close_stage_if_done(ds, main)
+        full = run.stage_of(row, 'full_check')
+        assert len(full['units']) == 15
+        for unit in full['units'].values():
+            assert run.runnable_units(row, run.stage_of(row, 'paper3'), only_unit='s01') == ['s01']
+            unit['status'] = 'ok'
+        run.close_stage_if_done(ds, full)
         ready = run.runnable_units(row, run.stage_of(row, 'paper3'))
         assert {'s01', 's02', 's08', 'n43__gaussian'} <= set(ready)
         assert not set(ready).intersection({'s05', 's10', 's09', *plan.CLIFF_EXPERIMENTS})
@@ -62,9 +76,11 @@ def test_ready_while_paper2_is_closed(production, capsys):
     _, env, _ = worker.prepared_command(ds, row, 'paper3', 'n43__gaussian', run.root)
     req = json.loads(env['KIRBY_REDUCED_SEARCH'])
     assert req['folds'] == list(range(5)) and list(req['records']) == [ds]
+    assert req['augmentation'][ds] == ['capped', 'uncapped']
+    assert json.loads(env['KIRBY_PAPERS_MAIN_AUGMENTATION']) == [ds, ['capped', 'uncapped']]
     assert env['KIRBY_NOISE_ONLY_FOLDS'] == '0'
     assert verify_reduced.verify_task(run.root, 'logd') == 1
-    assert '0 of 5' in capsys.readouterr().out
+    assert '0 of 15 standard pruned searches across five folds' in capsys.readouterr().out
 
 
 def test_smoke_selects_pruned_only_in_copy(production, tmp_path):
@@ -132,9 +148,15 @@ def test_december_preview_uses_the_current_plan_and_skips_closed_searches(produc
     assert 'opig:opig_moleculeace_cliff_check | 1 eligible' not in out
     assert 'logd |' not in out
     assert before == (path.read_bytes(), run.path.read_bytes())
+    with pytest.raises(ValueError, match='enable_augmentation'):
+        paper3_start.start(run.root, apply=True)
+    assert before == (path.read_bytes(), run.path.read_bytes())
+    from _papers_search_fixture import plan_all_methods
+    cfg = plan_all_methods(run)
+    prior = run.path.read_bytes()
     ledger.main(['--run', str(run.root), 'paper3-start', '--apply'])
     cfg['open']['paper3'] = True
-    assert run.settings() == cfg and run.path.read_bytes() == before[1]
+    assert run.settings() == cfg and run.path.read_bytes() == prior
 
 
 def test_legacy_search_cannot_be_released_by_paper3_start(production):

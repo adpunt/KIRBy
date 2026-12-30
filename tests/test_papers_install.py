@@ -514,3 +514,42 @@ def test_private_copy_requires_an_unused_path_and_the_exact_review(tmp_path, mon
         assert path.read_bytes() == b'keep'
     else:
         assert not path.exists() and path.is_symlink() == (fault == 'broken_link')
+
+
+def test_private_check_uses_reviewed_files_while_workers_run(installation):
+    import fcntl
+    from slurm_scripts import papers_install as api
+
+    repo, start, version, git, _ = installation
+    root = repo.parent / 'run with spaces'
+    (root / 'ledger.json').write_text('{"status": "running"}')
+    (repo / PLAN).write_text(REVIEWED)
+    before = {p: p.read_bytes() for p in (root / 'ledger.json', root / 'RUN_SETTINGS.json', repo / PLAN)}
+    with api._lock_path(repo).open('a+b') as worker:
+        fcntl.flock(worker, fcntl.LOCK_SH)
+        first = api.prepare_check(repo, root, version)
+        assert first == api.prepare_check(repo, root, version)
+        assert first.parent == root.parent and api.head(first) == version
+        assert (first / PLAN).read_text() == REVIEWED
+        assert api.head(repo) == start and not list((root / 'logs').iterdir())
+        assert all(p.read_bytes() == contents for p, contents in before.items())
+    with api._lock_path(repo).open('a+b') as installing:
+        fcntl.flock(installing, fcntl.LOCK_EX)
+        with pytest.raises(BlockingIOError):
+            api.prepare_check(repo, root, version)
+    (first / PLAN).write_text(ORIGINAL)
+    with pytest.raises(ValueError, match='separate copy'):
+        api.prepare_check(repo, root, version)
+    assert git('rev-parse', 'HEAD') == start and (repo / PLAN).read_text() == REVIEWED
+
+
+@pytest.mark.parametrize('installation', [-3], indirect=True)
+def test_private_check_cannot_cover_a_local_queue_edit(installation):
+    from slurm_scripts import papers_install as api
+    repo, start, version, _, _ = installation
+    root = repo.parent / 'run with spaces'
+    (root / 'ledger.json').write_text('{}')
+    (repo / PLAN).write_text(REVIEWED)
+    with pytest.raises(ValueError, match='overlaps'):
+        api.prepare_check(repo, root, version)
+    assert api.head(repo) == start and (repo / PLAN).read_text() == REVIEWED

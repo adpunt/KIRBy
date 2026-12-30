@@ -20,6 +20,7 @@ else:
     import see_every_kind
 
 from experiments.papers import antibody_diagnostic, ledger, moleculeace_check
+from experiments.papers.early_experiments import SINGLE_VIEW_EXAMPLE
 from experiments.worker import remaining_wall_s
 
 
@@ -46,7 +47,7 @@ def session(source=None):
         raise ValueError('Cannot confirm the remaining allocation time')
 
 
-def _check_root(source, settings, data=None, digests=None):
+def _check_root(source, settings, data=None, digests=None, *, task=TASK):
     """The independent checks run with all searches closed.
 
     Keep any exact directory created by an earlier version. For new checks,
@@ -55,7 +56,7 @@ def _check_root(source, settings, data=None, digests=None):
     from copy import deepcopy
     from experiments.papers import main_augmentation as aug, search_start
 
-    original = _check_path(source, settings, data, digests)
+    original = _check_path(source, settings, data, digests, task=task)
     common = deepcopy(settings)
     tasks, paused = search_start._task_lists(common)
     if paused:
@@ -67,8 +68,8 @@ def _check_root(source, settings, data=None, digests=None):
         if aug.choices(common):
             del common['searches']['pruned'][aug.FIELD]
     folder = original if original.is_symlink() or original.exists() else _check_path(
-        source, common, data, digests)
-    if data or folder.is_symlink():
+        source, common, data, digests, task=task)
+    if data or task != TASK or folder.is_symlink():
         return folder
 
     # Results saved before the worker recorded the feature values and folds
@@ -109,28 +110,31 @@ def _earlier_results(folder):
     return found
 
 
-def _check_path(source, settings, data, digests, *, record_inputs=False):
+def _check_path(source, settings, data, digests, *, record_inputs=False, task=TASK):
     # The production list of separately opened experiments is removed when
     # making the private copy. Opening S01 must not restart C01 or C04.
     key = [str(source), {k: v for k, v in settings.items() if k != 'early_experiments'},
-           str(data) if data else TASK]
+           str(data) if data else task]
     if data:
         key.append(digests)
     elif record_inputs:
         key.append('direct_inputs')
     token = hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:16]
-    label = 'moleculeace' if data else TASK
+    label = 'moleculeace' if data else task
     return source.parent / f'check_early_{label}_{token}'
 
 
-def prepare(source, data=None, *, existing=False, read_only=False):
+def prepare(source, data=None, *, existing=False, read_only=False, task=TASK):
     """The same source and settings can resume a check on a later allocation."""
     settings = ledger.read_settings(source)
     if (source.name == 'run_2026_11_03' or settings.get('worker_smoke')
             or settings.get('paper3_smoke') or settings.get('experiments_search') != 'pruned'):
         raise ValueError('Supply the December or later production run with pruned searches')
     digests = moleculeace_check.source_hashes(data) if data else None
-    root = _check_root(source, settings, data, digests)
+    if task not in (TASK, SINGLE_VIEW_EXAMPLE) or (data and task != TASK):
+        raise ValueError('Check the task for the independent experiment')
+    papers = ['paper2', 'paper3'] if task == TASK else ['paper2']
+    root = _check_root(source, settings, data, digests, task=task)
     if (existing or read_only) and not root.is_dir():
         raise ValueError('No earlier separate check matches the requested inputs and settings')
     if root.is_symlink():
@@ -139,7 +143,7 @@ def prepare(source, data=None, *, existing=False, read_only=False):
         if data:
             moleculeace_check.prepare(source, root, data)
         else:
-            ledger.make_worker_smoke(source, root, [TASK], check_papers=['paper2', 'paper3'])
+            ledger.make_worker_smoke(source, root, [task], check_papers=papers)
     current = see_every_kind.papers_ledger(root)
     saved = current.settings()
     if data:
@@ -158,8 +162,8 @@ def prepare(source, data=None, *, existing=False, read_only=False):
         elif marker.exists() and json.loads(marker.read_text()) != inputs:
             raise ValueError(f'Check the source recorded in {marker}')
     elif (saved.get('worker_smoke') is not True or saved.get('paper3_smoke')
-          or set(current.state['rows']) != {TASK}
-          or {k for k, v in saved['open'].items() if v} != {'paper2', 'paper3'}
+          or set(current.state['rows']) != {task}
+          or {k for k, v in saved['open'].items() if v} != set(papers)
           or saved.get('n_outer_folds') != 5):
         raise ValueError(f'Unexpected experiment plan in {root}')
     return root
@@ -170,51 +174,56 @@ def compare_distances(source, root):
     return checked_examples(source, root, ('c04', 's01'))
 
 
-def checked_examples(source, root, requested):
+def checked_examples(source, root, requested, *, task=TASK):
     """Verify the requested independent results, including the features learnt on each fold."""
     from experiments.papers import audit, main_augmentation, plan, training_views
 
+    label_task = 'hERG Ki' if task == TASK else task
     allowed = {key: step for _, step, key in CASES if step != 'reps'}
+    if task == SINGLE_VIEW_EXAMPLE:
+        allowed = {'c01': 'paper2'}
     if not requested or len(requested) != len(set(requested)) or set(requested) - allowed.keys():
-        raise ValueError('Check the requested hERG Ki experiments')
+        raise ValueError(f'Check the requested {label_task} experiments')
     checks = [(allowed[key], key) for key in requested]
     paths = [source / ledger.SETTINGS_NAME, root / ledger.SETTINGS_NAME, ledger.PapersLedger(root).path]
     before = [audit._stamp(p) for p in paths]
-    if prepare(source, existing=True) != root:
-        raise ValueError('Different settings for the hERG Ki distance checks')
+    if prepare(source, existing=True, task=task) != root:
+        raise ValueError(f'Different settings for the {label_task} checks')
     live = ledger.PapersLedger(source)
     live.load()
     settings = live.settings()
     private = see_every_kind.papers_ledger(root)
-    searches = live.stage_of(live.row(TASK), 'search_pruned')['units']
+    searches = live.stage_of(live.row(task), 'search_pruned')['units']
     keys = [main_augmentation.key(fold, 'none') for fold in range(settings['n_outer_folds'])]
     complete = [key for key in keys if searches[key]['status'] == 'ok']
+    if task == SINGLE_VIEW_EXAMPLE and len(complete) != 5:
+        raise ValueError(f'Check all five original Pruned folds before using the {task} example')
     if any(searches[key].get('rc') not in (None, 0) for key in complete):
-        raise ValueError('Check the exit codes for completed original hERG Ki searches')
+        raise ValueError(f'Check the exit codes for completed original {label_task} searches')
 
     results = {}
     for step, key in checks:
-        item = private.stage_of(private.row(TASK), step)['units'][key]
+        item = private.stage_of(private.row(task), step)['units'][key]
         if item['status'] != 'ok' or item.get('rc') not in (None, 0):
-            raise ValueError(f'Check the private hERG Ki {key} result')
-        result = plan.result_file(root, step, TASK, key)
+            raise ValueError(f'Check the private {label_task} {key} result')
+        result = plan.result_file(root, step, task, key)
         if result.resolve() != result:
-            raise ValueError(f'Expected a private hERG Ki {key} result file')
+            raise ValueError(f'Expected a private {label_task} {key} result file')
         paths.append(result)
         before.append(audit._stamp(result))
     for step, key in checks:
-        result = audit.checked_result(private, TASK, step, key)
-        training_views.check_saved_inputs(live, TASK, key, result, settings, compare_learned=True)
+        result = audit.checked_result(private, task, step, key)
+        training_views.check_saved_inputs(live, task, key, result, settings, compare_learned=True)
         results[key] = result
     latest = ledger.PapersLedger(source)
     latest.load()
-    units = latest.stage_of(latest.row(TASK), 'search_pruned')['units']
+    units = latest.stage_of(latest.row(task), 'search_pruned')['units']
     if before != [audit._stamp(p) for p in paths] or any(
             units[key] != searches[key] for key in keys):
-        raise ValueError('The saved hERG Ki checks changed during verification')
+        raise ValueError(f'The saved {label_task} checks changed during verification')
     label = ' and '.join(key.upper() for key in results)
     detail = 'agree on inputs' if len(results) > 1 else 'inputs checked'
-    print(f'hERG Ki | {label} {detail} | matched {len(complete)} of {len(keys)} '
+    print(f'{label_task} | {label} {detail} | matched {len(complete)} of {len(keys)} '
           'original Pruned folds | only completed folds checked')
     return results
 
@@ -243,7 +252,7 @@ def _recorded(root, jobs):
     retry = []
     for job in jobs:
         name, step, key = job
-        label = key if name == TASK else 'moleculeace'
+        label = 'moleculeace' if job == BENCHMARK else key
         work = current.stage_of(current.row(name), step)['units'][key]
         status = work['status']
         if status == 'ok' and step in plan.RESULT_STEPS:
@@ -481,10 +490,10 @@ def run_one(root, job, limit, *, retry=False, expected=None):
         name, step, key = job
         if not smoke_retry.early_check(*job):
             raise ValueError('Choose one of the first experiment checks')
-        if name == TASK and step != 'reps':
-            word, info = see_every_kind.paper_status(current, TASK, 'reps', 'reps')
+        if name in (TASK, SINGLE_VIEW_EXAMPLE) and step != 'reps':
+            word, info = see_every_kind.paper_status(current, name, 'reps', 'reps')
             if word != 'FINISHED':
-                raise ValueError(f'Check the hERG Ki views first. {info}')
+                raise ValueError(f'Check the {name} views first. {info}')
         work = current.stage_of(current.row(name), step)['units'][key]
         options['expected_retry'] = smoke_retry.attempt_id(root, current.settings(), *job, work)
         if expected is not None:
@@ -508,7 +517,7 @@ def run_one(root, job, limit, *, retry=False, expected=None):
     if heading != word:
         timing += ' to check the saved record. No worker started'
     print(f'{heading} | {label} | {timing} | {info}', flush=True)
-    if word == 'TIMEOUT':
+    if word == 'TIMEOUT' and job[0] != SINGLE_VIEW_EXAMPLE:
         _recorded(root, (job,))
     return word == 'FINISHED'
 

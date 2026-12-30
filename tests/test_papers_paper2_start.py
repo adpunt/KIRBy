@@ -32,11 +32,20 @@ def test_paper2_choices_and_ready_work_are_separate(december, capsys):
     ledger.main(args)
     out = capsys.readouterr().out
     assert '39 prediction tasks | 195 pruned folds' in out
+    assert 'Pruned' in out and 'Reduced' in out and 'Full is a comparison' in out
+    assert '--use-full-winners' not in out
     assert '528 pending' in out and '349 waiting' in out
     assert 'paper2 | 877 planned' in out and '0 eligible before memory' in out
     assert 'c08 |' not in out and 'c19 | 1 pending' in out
     assert 'c17 | 39 pending' in out and 'opig_shared_vectors_census | 31 pending' in out
     assert all(p.read_bytes() == b for p, b in before.items())
+    assert 'needs capped and uncapped Pruned searches on 31' in out
+    with pytest.raises(ValueError, match='enable_augmentation'):
+        paper_start.start(run.root, paper='paper2', apply=True)
+    assert all(p.read_bytes() == b for p, b in before.items())
+    from _papers_search_fixture import plan_all_methods
+    settings = plan_all_methods(run)
+    before = {p: p.read_bytes() for p in before}
     ledger.main(args + ['--apply'])
     settings['experiments_search'] = 'pruned'
     settings['open']['paper2'] = True
@@ -52,10 +61,12 @@ def test_paper2_choices_and_ready_work_are_separate(december, capsys):
         run.close_stage_if_done(ds, reps)
         main = run.stage_of(row, 'search_pruned')
         paper = run.stage_of(row, 'paper2')
-        for fold in range(5):
-            assert set(run.runnable_units(row, paper)) == {'c01', 'c04'}
-            write_scores(run.root, ds, 'pruned', fold, winners=True, labels_hash=fold + 1)
-            main['units'][f'search_f{fold}']['status'] = 'ok'
+        from experiments.papers import main_augmentation as aug
+        for method in aug.methods(settings, ds):
+            for fold in range(5):
+                assert set(run.runnable_units(row, paper)) == {'c01', 'c04'}
+                write_scores(run.root, ds, 'pruned', fold, winners=True, labels_hash=fold + 1, method=method)
+                main['units'][aug.key(fold, method)]['status'] = 'ok'
         run.close_stage_if_done(ds, main)
         ready = run.runnable_units(row, paper)
         assert 'c02' in ready
@@ -195,6 +206,12 @@ def test_open_individual_experiments_while_older_jobs_finish(december, capsys):
         worker.prepared_command(ds, row, 'paper2', 'c04', run.root)
     ledger.main(args[:-1] + ['c04', '--apply'])
     assert early_experiments.chosen(run.settings(), 'paper2') == ('c01', 'c04')
+    prior = run.settings()
+    with pytest.raises(SystemExit, match='enable_augmentation'):
+        ledger.main(args[:-2] + ['--apply'])
+    assert run.settings() == prior
+    from _papers_search_fixture import plan_all_methods
+    plan_all_methods(run)
     ledger.main(args[:-2] + ['--apply'])
     complete = run.settings()
     assert complete['open']['paper2'] and not complete['open']['paper3']
@@ -434,6 +451,10 @@ def test_worker_code_compares_both_checkouts_without_running_them(tmp_path, monk
         directory = type(tmp_path)(args[2])
         if args[4] == 'rev-parse':
             return SimpleNamespace(stdout=('1' if directory == here else '2') * 40)
+        if args[4] == 'ls-files':
+            assert args[5:8] == ['--others', '-z', '--']
+            assert 'tests/experiments/papers/*.py' in args
+            return SimpleNamespace(stdout='')
         assert args[4] == 'diff' and '--name-only' in args
         assert {'tests/precompute_reps.py', 'tests/experiments/decided_grid.json',
                 ':(glob)tests/experiments/*.py', 'tests/experiments/pretrain_rep/*.py',

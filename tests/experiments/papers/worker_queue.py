@@ -428,7 +428,13 @@ def _unavailable(current, active, ready, extra):
             name = step['name']
             switch = 'paper3' if name == plan.NOISE_REST_STEP else name
             closed = switch in plan.GATED_STEPS and opened.get(switch) is not True
-            individual = early_experiments.chosen(settings, name) if closed else ()
+            if closed and name == 'paper2' and (
+                    'c33_before_prediction' in settings
+                    or 'c01_tasks' in settings.get('early_experiments', {})):
+                from experiments.papers import budget_schedule
+                individual = budget_schedule.allowed(settings, name, item['dataset'])
+            else:
+                individual = early_experiments.chosen(settings, name) if closed else ()
             for key, work in step['units'].items():
                 status = work['status']
                 counts[status] += 1

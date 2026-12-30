@@ -313,14 +313,43 @@ def install(repo, run, version):
     print('No jobs submitted. Experiment settings and results unchanged.')
 
 
+def prepare_check(repo, run, version):
+    """Make the same isolated copy as the installer while existing jobs keep their code."""
+    if (not (run / 'RUN_SETTINGS.json').is_file() or not (run / 'ledger.json').is_file()
+            or not (run / 'logs').is_dir() or (run / 'logs').is_symlink()
+            or Path(os.fsdecode(git(repo, 'rev-parse', '--show-toplevel')).strip()) != repo):
+        raise ValueError('Check the production checkout and run before the private check')
+    git(repo, 'merge-base', '--is-ancestor', version, 'FETCH_HEAD')
+    with _lock_path(repo).open('a+b') as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        start = head(repo)
+        git(repo, 'merge-base', '--is-ancestor', start, version)
+        local = changes(repo)
+        _check_production(repo, start, local)
+        paths = sorted(local['files']) + local['deleted']
+        if paths and git(repo, 'diff', '--no-renames', '--name-only', start, version, '--', *paths):
+            raise ValueError('The proposed code overlaps a local edit. Keep both copies for review.')
+        # A check can run alongside other workers. Only the preparation of
+        # the shared private checkout needs to be serialised.
+        folder = Path(tempfile.mkdtemp(prefix='papers_check_', dir=run.parent))
+        with _lock_path(repo).with_suffix('.preview.lock').open('a+b') as preparing:
+            fcntl.flock(preparing, fcntl.LOCK_EX)
+            preview = _preview(repo, run, version, local, folder)
+        _check_production(repo, start, local)
+        return preview
+
+
 def main(args):
-    if len(args) != 3 or args[0] not in ('--install', '--verify') or not re.fullmatch('[a-f0-9]{40}', args[1]):
-        raise ValueError('Expected --install or --verify, COMMIT and RUN')
+    modes = ('--install', '--verify', '--prepare-check')
+    if len(args) != 3 or args[0] not in modes or not re.fullmatch('[a-f0-9]{40}', args[1]):
+        raise ValueError('Expected --install, --verify or --prepare-check, COMMIT and RUN')
     mode, version, root = args
     repo, run = Path.cwd(), Path(root).resolve(strict=True)
     if mode == '--install':
         git(repo, 'merge-base', '--is-ancestor', version, 'FETCH_HEAD')
         install(repo, run, version)
+    elif mode == '--prepare-check':
+        print(prepare_check(repo, run, version))
     else:
         count = verify(repo, run, version)
         print(f'Checked {head(repo)[:8]} with {count} preserved local files.')
