@@ -4083,16 +4083,11 @@ CANDIDATE_RANKINGS = (
 
 
 def _oof_base_residuals(X_base_train, y_train, is_classification, groups_train):
-    """Out-of-fold residuals of a cheap forest on the base representation.
+    """Predict the training samples out of fold to rank augmentation features.
 
-    What the base representation CANNOT explain. In-sample residuals of a strong
-    model shrink toward zero and are dominated by fit noise, which made this
-    useless, so they are always out-of-fold where the row count allows it.
-
-    Three degradations, in order, each inside its own guard because this runs
-    inside a search loop where raising aborts the whole create_hybrid call:
-    out-of-fold, then in-sample, then centred labels (which is the base-blind
-    behaviour and a worse ranking, but a usable one).
+    Use at most one fold per available group, as in the hybrid search.
+    With two groups, each group predicts the other. Papers requires a finite
+    out-of-fold residual for every sample and refuses an impossible split.
     """
     from sklearn.model_selection import (
         KFold, StratifiedKFold, cross_val_predict,
@@ -4118,25 +4113,23 @@ def _oof_base_residuals(X_base_train, y_train, is_classification, groups_train):
         # base-blind ranking this exists to replace.
         n_splits = int(min(3, max(2, n_tr // 5)))
         try:
-            # Group-aware when the caller passed groups: a molecule's
-            # scaffold-mates must not sit in the rows its own residual is
-            # predicted from, or the residual measures fit rather than error.
             _g = (np.asarray(groups_train).ravel()
                   if groups_train is not None else None)
-            if _g is not None and len(_g) == n_tr and \
-                    len(np.unique(_g)) >= n_splits:
+            n_groups = len(np.unique(_g)) if _g is not None and len(_g) == n_tr else 0
+            if n_groups >= 2:
                 from sklearn.model_selection import (
                     GroupKFold, StratifiedGroupKFold,
                 )
                 cv = (StratifiedGroupKFold(n_splits=n_splits, shuffle=True,
                                            random_state=42)
-                      if is_classification
-                      else GroupKFold(n_splits=n_splits))
+                      if is_classification and n_groups >= n_splits
+                      else GroupKFold(n_splits=min(n_splits, n_groups)))
                 _cv_groups = _g
             else:
                 if _g is not None and os.environ.get('KIRBY_PAPERS_RUN'):
-                    raise ValueError(f'Cannot keep groups together in {n_splits} folds '
-                                     f'for {n_tr} training samples')
+                    reason = (f'{len(_g)} group IDs' if len(_g) != n_tr else 'only one group')
+                    raise ValueError(f'Cannot keep groups together for {n_tr} training samples '
+                                     f'with {reason}')
                 cv = (StratifiedKFold(n_splits=n_splits, shuffle=True,
                                       random_state=42) if is_classification
                       else KFold(n_splits=n_splits, shuffle=True,

@@ -102,3 +102,31 @@ def test_waiting_jobs_other_runs_and_final_claims_allow_update(tmp_path, monkeyp
     tonight._check_worker_update(tmp_path)
     assert 'No active or unconfirmed Papers jobs' in capsys.readouterr().out
     assert current.path.read_bytes() == before
+
+
+@pytest.mark.parametrize('arguments, environment, expected', [
+    (['--run', '/papers/december', '--max-units', '1'], '', '/papers/december'),
+    (['--no-sync', '--run=/papers/december'], '/papers/other', '/papers/december'),
+    (['--run', 'papers/december with spaces'], '/papers/other', 'papers/december with spaces'),
+    ([], '/papers/from-env', '/papers/from-env'),
+    ([], '', '/papers/november'),
+])
+def test_worker_prints_the_requested_run(tmp_path, arguments, environment, expected):
+    import os
+    from pathlib import Path
+    import subprocess
+
+    repo = tmp_path.resolve()
+    (repo / 'tests/results').mkdir(parents=True)
+    (repo / 'tests/results/CURRENT_PAPERS').write_text('/papers/november\n')
+    (repo / 'setup.sh').write_text('git() { echo abc12345; }\n')
+    python = repo / 'python'
+    python.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n')
+    python.chmod(0o700)
+    script = Path(__file__).resolve().parent / 'slurm_scripts/papers_worker.sh'
+    env = dict(os.environ, KIRBY_REPO=str(repo), KIRBY_PAPERS_RUN=environment,
+               KIRBY_VIEW_REQUEST='', PATH=str(repo) + os.pathsep + os.environ['PATH'])
+    output = subprocess.check_output(['bash', str(script), *arguments], env=env, text=True)
+    assert f'commit abc12345  run {repo / expected}' in output.splitlines()
+    if arguments:
+        assert output.splitlines()[-len(arguments):] == arguments

@@ -22,5 +22,23 @@ if [ -n "${KIRBY_VIEW_REQUEST:-}" ]; then
     python -u tests/slurm_scripts/papers_views.py "$@" || exit 1
 fi
 echo "papers job ${SLURM_JOB_ID:-local} cluster ${SLURM_CLUSTER_NAME:-?} node $(hostname) cpus ${SLURM_CPUS_PER_TASK:-?} mem ${SLURM_MEM_PER_NODE:-?}MB  $(date)"
-echo "commit $(git rev-parse --short HEAD)  run ${KIRBY_PAPERS_RUN:-$(cat tests/results/CURRENT_PAPERS 2>/dev/null)}"
+# Match ledger.resolve_run. An interactive --run overrides both defaults.
+papers_requested_run_path() {
+    local requested="${KIRBY_PAPERS_RUN:-}"
+    if [[ -z "$requested" && -f tests/results/CURRENT_PAPERS ]]; then
+        requested=$(cat tests/results/CURRENT_PAPERS)
+    fi
+    while (( $# )); do
+        case "$1" in
+            --run) shift; requested="${1:-}" ;;
+            --run=*) requested="${1#--run=}" ;;
+        esac
+        shift || break
+    done
+    if [[ -n "$requested" && "$requested" != /* ]]; then
+        requested="$PWD/$requested"
+    fi
+    printf '%s' "${requested:-unset}"
+}
+echo "commit $(git rev-parse --short HEAD)  run $(papers_requested_run_path "$@")"
 exec python -u tests/experiments/papers/worker.py --sleep "${KW_SLEEP:-0}" "$@"

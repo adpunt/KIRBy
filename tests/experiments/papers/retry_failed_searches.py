@@ -1,4 +1,4 @@
-"""Review a corrected training fit before offering its failed original fold to a worker."""
+"""Review a corrected training fit before offering its failed fold to a worker."""
 import argparse
 from contextlib import contextmanager
 import hashlib
@@ -18,7 +18,7 @@ STEP = 'search_pruned'
 
 
 def _digest(proof):
-    for prefix in (diag.CONSTANT_VERSION, diag.ALLOCATION_VERSION):
+    for prefix in (diag.CONSTANT_VERSION, diag.ALLOCATION_VERSION, diag.GROUP_VERSION):
         if proof.startswith(prefix):
             return proof[len(prefix):]
     return proof
@@ -36,6 +36,9 @@ def approved(work):
 
 def hold(root, settings, task, step, key, work):
     """Repeat the identity check at dispatch, including when a job names a fold."""
+    if approved(work) and work[diag.REVIEW].startswith(diag.GROUP_VERSION):
+        from experiments.papers import augmentation_groups
+        return augmentation_groups.hold(root, settings, task, step, key, work)
     if (not approved(work) or step != STEP or task not in diag.CHECKS
             or (task == diag.ANG2 and not work[diag.REVIEW].startswith(diag.CONSTANT_VERSION))
             or not re.fullmatch(r'search_f[0-4]', key) or settings.get('worker_smoke')

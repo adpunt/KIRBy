@@ -1,0 +1,203 @@
+"""Reproduce the split error with artificial features and a private Papers run."""
+from copy import deepcopy
+import json
+
+import numpy as np
+import pytest
+
+from _papers_search_fixture import plan_all_methods, write_views
+from experiments.orchestrate import runner
+from experiments.papers import (antibody_diagnostic as diag, augmentation_groups as groups,
+                                full_search_audit, ledger, main_augmentation as aug, plan,
+                                retry_failed_searches as retry, search_inputs, search_start)
+from test_papers_retry_failed_searches import matching_worker  # noqa: F401
+
+TASK = 'ginkgo_acsins'
+KEY = 'search_f0__capped'
+ERROR = (f'ValueError: {TASK}__ocv5f0s42 inner fold 0 failed to build a hybrid with '
+         'representation count 2, internal evaluator dnn. Cannot rank augmentation features. '
+         'Out-of-fold predictions failed. ValueError: Cannot keep groups together in 3 folds '
+         'for 92 training samples')
+HEADER = f'=== 2026-12-30 08:34:12 /bin/python -u /lib/search_unit.py {TASK} --fold 0 --n-folds 5\n'
+
+
+def _step(run):
+    return run.stage_of(run.row(TASK), groups.STEP)
+
+
+def _failed(run, method, attempts, data, monkeypatch):
+    from kirby.find_best_hybrid import nested_cv_outer_folds
+
+    cfg = run.settings()
+    key = aug.key(0, method)
+    path = runner.log_path(run.root, TASK, groups.STEP, key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(HEADER + 'Traceback (most recent call last):\n' + ERROR + '\n')
+    tr, held = nested_cv_outer_folds(data['reps'], data['labels'], data['groups'],
+                                     5, 42, 'regression')[0]
+    with monkeypatch.context() as patch:
+        for k, v in ledger.settings_env(cfg, 'pruned').items():
+            patch.setenv(k, v)
+        patch.setenv('KIRBY_STANDARD_PRUNED', '1')
+        patch.setenv('KIRBY_TUNE', '0')
+        patch.setenv('KIRBY_PAPERS_RUN', str(run.root))
+        patch.setenv(aug.VARIABLE, method)
+        record = search_inputs.record(TASK, deepcopy(data), tr, held, fold=0, n=5, seed=42,
+                                      suffix=None, method=method)
+    _, inputs = search_inputs._paths(cfg, TASK, 'pruned', 0, method)
+    inputs.parent.mkdir(exist_ok=True, parents=True)
+    inputs.write_text(json.dumps(record))
+    with run.locked():
+        unit = _step(run)['units'][key]
+        unit.update(status='failed', attempts=attempts, seconds=14, rc=1, job='arc:45:host:68',
+                    log=str(path), error=ERROR[:140])
+        run.close_stage_if_done(TASK, _step(run))
+    return path
+
+
+@pytest.fixture
+def failure(tmp_path, monkeypatch):
+    from experiments.noise import noise_helpers
+
+    root = tmp_path.resolve() / 'run'
+    run = ledger.PapersLedger(root)
+    settings = ledger.default_settings(root / 'cache', None)
+    settings['open'][groups.STEP] = True
+    settings['experiments_search'] = 'pruned'
+    settings[search_start.TASKS] = [TASK]
+    run.init(plan.build_rows(datasets=[TASK]), settings, pointer=False)
+    write_views(settings, TASK)
+    plan_all_methods(run)
+    with run.locked():
+        reps = run.stage_of(run.row(TASK), 'reps')
+        reps['units']['reps']['status'] = 'ok'
+        run.close_stage_if_done(TASK, reps)
+        for unit in _step(run)['units'].values():
+            unit.update(status='failed', attempts=2, rc=1, error='unrelated failure')
+    rng = np.random.default_rng(30)
+    data = dict(labels=rng.normal(size=242), groups=np.repeat(np.arange(5), [53, 48, 48, 44, 49]),
+                reps={v: rng.normal(size=(242, 2)) for v in full_search_audit._representations(TASK)},
+                augmentations={v: rng.normal(size=(242, 2)) for v in aug.donors(TASK)})
+    monkeypatch.setattr(noise_helpers, 'load_noise_data', lambda task: (deepcopy(data), []))
+    path = _failed(run, 'capped', 2, data, monkeypatch)
+    return run, path, data
+
+
+def test_checked_attempt_once_only_and_original_untouched(failure, matching_worker, monkeypatch):
+    run, log, _ = failure
+    before = deepcopy(_step(run)['units'])
+    settings = run.settings()
+    assert _step(run)['status'] == 'done_with_failures'
+    files = run.path, run.root / ledger.SETTINGS_NAME, log
+    saved = [p.read_bytes() for p in files]
+    token = groups.review(run.root)
+    assert token and saved == [p.read_bytes() for p in files]
+    groups.review(run.root, token)
+    assert len(matching_worker) == 1 and matching_worker[0].closed
+    run.load()
+    step = _step(run)
+    assert step['status'] == 'running' and run.settings() == settings
+    assert run.runnable_units(run.row(TASK), step) == [KEY]
+    for key, unit in step['units'].items():
+        assert {k: v for k, v in unit.items() if k != diag.REVIEW} == before[key]
+    proof = step['units'][KEY][diag.REVIEW]
+    for key in ('search_f0', 'search_f0__uncapped'):
+        moved = dict(step['units'][key], **{diag.REVIEW: proof})
+        assert retry.hold(run.root, settings, TASK, groups.STEP, key, moved)
+    run.worker_device = 'cpu'
+    monkeypatch.setattr(ledger.L_mod, 'job_alive', lambda *_: True)
+    with run.locked():
+        assert run.start_unit(TASK, groups.STEP, KEY, 'arc:80', 'node')
+        assert not run.start_unit(TASK, groups.STEP, KEY, 'arc:81', 'node')
+        work = _step(run)['units'][KEY]
+        assert work['attempts'] == 3 and diag.REVIEW not in work
+        assert work['previous_failures'][-1]['job'] == 'arc:45:host:68'
+        run.finish_unit(TASK, groups.STEP, KEY, 'failed', rc=1, error=ERROR, log=str(log))
+    assert groups.review(run.root) is None
+
+
+def test_first_attempt_and_paused_task_are_preserved(failure, matching_worker, monkeypatch, capsys):
+    run, _, data = failure
+    _failed(run, 'uncapped', 1, data, monkeypatch)
+    search_start.start(run.root, pause_task=[TASK], apply=True)
+    token = groups.review(run.root)
+    assert 'automatic retries 1' in capsys.readouterr().out
+    groups.review(run.root, token)
+    run.load()
+    assert run.settings()[search_start.PAUSED] == [TASK]
+    assert not run.runnable_units(run.row(TASK), _step(run))
+    auto = _step(run)['units']['search_f0__uncapped']
+    assert auto['attempts'] == 1 and diag.REVIEW not in auto
+    search_start.start(run.root, resume_task=[TASK], apply=True)
+    run.load()
+    run.settings()
+    assert set(run.runnable_units(run.row(TASK), _step(run))) == {KEY, 'search_f0__uncapped'}
+
+
+@pytest.mark.parametrize('change', ['task', 'fold', 'latest', 'later', 'rc', 'linked', 'log'])
+def test_wrong_attempt_is_never_released(failure, change):
+    run, path, _ = failure
+    if change in ('task', 'fold'):
+        path.write_text(HEADER + ERROR.replace(TASK, 'ginkgo_hic')
+                        if change == 'task' else HEADER + ERROR.replace('f0s', 'f2s'))
+    elif change == 'latest':
+        path.write_text(path.read_text() + HEADER + 'Timeout\n')
+    elif change == 'later':
+        path.write_text(path.read_text() + 'RuntimeError: broken input\n')
+    elif change == 'linked':
+        other = path.with_suffix('.saved')
+        path.rename(other)
+        path.symlink_to(other)
+    else:
+        with run.locked():
+            _step(run)['units'][KEY][change] = 0 if change == 'rc' else 'different'
+    if change == 'linked':
+        with pytest.raises(ValueError):
+            groups.review(run.root)
+    else:
+        assert groups.review(run.root) is None
+
+
+@pytest.mark.parametrize('change', ['attempt', 'input', 'size', 'log', 'claim', 'scores'])
+def test_stale_review_cannot_release_search(failure, matching_worker, change):
+    run, path, data = failure
+    token = groups.review(run.root)
+    if change == 'input':
+        data['labels'][0] += 1
+    elif change == 'size':
+        path.write_text(HEADER + ERROR.replace('92 training', '88 training'))
+        with pytest.raises(ValueError, match='training groups'):
+            groups.review(run.root)
+    elif change == 'log':
+        path.write_text(path.read_text() + 'More output\n')
+    elif change == 'scores':
+        db, _ = search_inputs._paths(run.settings(), TASK, 'pruned', 0, 'capped')
+        db.parent.mkdir(parents=True, exist_ok=True)
+        db.write_bytes(b'changed')
+    else:
+        with run.locked():
+            if change == 'claim':
+                run.row(TASK)['claim'] = {'job': 'arc:45'}
+            else:
+                _step(run)['units'][KEY]['job'] = 'arc:89'
+    with pytest.raises(ValueError):
+        groups.review(run.root, token)
+    run.load()
+    assert diag.REVIEW not in _step(run)['units'][KEY]
+
+
+@pytest.mark.parametrize('change', ['log', 'scores'])
+def test_evidence_checked_again_at_dispatch(failure, matching_worker, change):
+    run, path, _ = failure
+    groups.review(run.root, groups.review(run.root))
+    run.load()
+    assert KEY in run.runnable_units(run.row(TASK), _step(run))
+    if change == 'log':
+        path.write_text(path.read_text() + 'More output\n')
+    else:
+        db, _ = search_inputs._paths(run.settings(), TASK, 'pruned', 0, 'capped')
+        db.parent.mkdir(parents=True, exist_ok=True)
+        db.write_bytes(b'changed')
+    with run.locked():
+        assert KEY not in run.runnable_units(run.row(TASK), _step(run))
+        assert not run.start_unit(TASK, groups.STEP, KEY, 'arc:81', 'node')

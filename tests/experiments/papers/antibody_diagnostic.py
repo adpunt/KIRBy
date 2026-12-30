@@ -19,6 +19,7 @@ RECOVERED = 'Reproduced failure and verified the changed fit | '
 CONSTANTS = 'Verified constant predictions and complete alternatives | '
 CONSTANT_VERSION = 'constant-v1-'
 ALLOCATION_VERSION = 'allocation-v1-'
+GROUP_VERSION = 'groups-v1-'
 ALLOCATIONS = 'Verified constant predictions during allocation and a complete alternative | '
 GP_CHECKS = '  Checked internal GP predictions | '
 REFUSED = '  Cannot divide feature budget | representation count '
@@ -31,7 +32,7 @@ def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
-def evidence(root, task, fold, work, inputs):
+def evidence(root, task, fold, work, inputs, *, method='none'):
     """Bind the paired fits to one production failure and its original training inputs."""
     from experiments.papers import audit, full_check
     from experiments.reduced_search import clean_tier
@@ -39,7 +40,9 @@ def evidence(root, task, fold, work, inputs):
 
     # A replay predating the cross-check of pruning scores cannot authorise
     # use of a different database or a different set of allocation scores.
-    cache = root / 'cache_pruned'
+    from experiments.papers import main_augmentation as aug
+    key = aug.key(fold, method)
+    cache = root / ('cache_pruned' if method == 'none' else 'cache_pruned_' + method)
     db = source_path(cache, task, 5, fold)
     report = audit._pruning_path(db, clean_tier(task), inputs['condition'])
     checkpoint = report.with_name(report.name.removesuffix('.pruning.json') + '.ckpt.pkl')
@@ -55,8 +58,8 @@ def evidence(root, task, fold, work, inputs):
         # Filesystem device numbers differ between ARC nodes.
         stamp = audit._search_stamp(path) if path == db else audit._stamp(path)
         revisions[str(path.relative_to(cache))] = stamp[1:]
-    if task == ANG2:
-        log = root / 'logs' / f'{task}__search_pruned__search_f{fold}.log'
+    if task == ANG2 or method != 'none':
+        log = root / 'logs' / f'{task}__search_pruned__{key}.log'
         full_check._plain(root, log)
         if not log.is_file() or log.stat().st_nlink != 1:
             raise ValueError(f'Check the failed search log at {log}')
