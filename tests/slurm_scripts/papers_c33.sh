@@ -1,7 +1,7 @@
 #!/bin/bash
 # Read a saved run using the named checkout in a separate directory.
 # Usage in an ARC interactive shell from the KIRBy repository
-# bash tests/slurm_scripts/papers_c33.sh REVISION RUN [TASK ...]
+# bash tests/slurm_scripts/papers_c33.sh REVISION RUN [--budget-times] [TASK ...]
 set -e -o pipefail
 if [[ ${SLURM_CLUSTER_NAME:-} != arc || ${SLURM_JOB_PARTITION:-} != interactive ||
       ! ${SLURM_JOB_ID:-} =~ ^[0-9]+$ ]]; then
@@ -16,8 +16,12 @@ fi
 revision=$(git --no-pager rev-parse --verify "$1^{commit}")
 run=$(cd "$2" && pwd -P)
 shift 2
-mode=(--all)
-if (( $# )); then mode=(--task "$@"); fi
+mode=()
+if [[ ${1:-} == --budget-times ]]; then
+    mode+=(--budget-times)
+    shift
+fi
+if (( $# )); then mode+=(--task "$@"); else mode+=(--all); fi
 umask 077
 directory=$(mktemp -d "$(dirname "$run")/c33_preview.XXXXXXXX")
 echo "Read-only C33 preview | $revision | $directory"

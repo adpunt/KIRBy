@@ -233,9 +233,40 @@ def preview(root, task):
     return lines
 
 
+def _original_times(root, task):
+    """Read completed folds without waiting for eligibility or changing settings."""
+    from experiments.papers import budget_folds, plan
+
+    if task not in plan.PAPER2_DATASETS:
+        raise ValueError('Expected a Paper 2 prediction task')
+    current = _Preview(root)
+    path = current.root / ledger.SETTINGS_NAME
+    before = audit._stamp(path)
+    settings = current.settings()
+
+    def completed():
+        state = current.load()
+        if state.get('kind') != 'papers':
+            raise ValueError('Expected a Papers ledger')
+        entry = state['rows'][task]
+        step = current.stage_of(entry, 'search_pruned')
+        if entry['kind'] != 'dataset' or not step:
+            raise ValueError('Missing Pruned searches')
+        return {k: u for k, u in step['units'].items() if u['status'] == 'ok'
+                and main_augmentation.parse(settings, task, 'search_pruned', k)[1] == 'none'}
+
+    saved = completed()
+    line = budget_folds.comparison(current, task)
+    if saved != completed() or before != audit._stamp(path):
+        raise ValueError('Completed Pruned folds or settings changed during the check')
+    return line
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run', type=Path, required=True)
+    parser.add_argument('--budget-times', action='store_true',
+                        help='Compare saved original Pruned scores and times even on unfinished tasks')
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument('--task', nargs='+', help='One or more prediction tasks')
     group.add_argument('--all', action='store_true', help='Check each existing Paper 2 task separately')
@@ -248,12 +279,25 @@ def main(argv=None):
     except ValueError as exc:
         print(exc, file=sys.stderr)
         return 1
-    print('Preview only | C33 using original views and the Pruned settings of each training fold')
+    if args.budget_times:
+        print('Original Pruned | completed folds only | best inner score across models at 2,000 '
+              'against the best smaller budget and against 1,000. Positive gain means better.')
+        print('Used features are for the best at 2,000. Seconds compare matching settings at '
+              '1,000 and 2,000 across models, excluding pruning and shared work.')
+    else:
+        print('Preview only | C33 using original views and the Pruned settings of each training fold')
     errors = 0
     waiting = []
     tasks = dict.fromkeys(plan.PAPER2_DATASETS if args.all else args.task)
     for task in tasks:
         try:
+            if args.budget_times:
+                line = _original_times(args.run, task)
+                if line is None:
+                    waiting.append(task)
+                else:
+                    print(line)
+                continue
             lines = preview(args.run, task)
             if args.all and any(s.startswith('C33 waiting |') for s in lines):
                 waiting.append(task)
@@ -261,9 +305,15 @@ def main(argv=None):
             for line in lines:
                 print(line)
         except (OSError, ValueError, KeyError, IndexError, TypeError, RuntimeError, sqlite3.Error) as exc:
-            print(f'{task} | Cannot check C33 | {exc}', file=sys.stderr)
+            check = 'original Pruned budgets' if args.budget_times else 'C33'
+            print(f'{task} | Cannot check {check} | {exc}', file=sys.stderr)
             errors += 1
-    if args.all:
+    if args.budget_times:
+        print(f'Original Pruned | tasks with results {len(tasks) - len(waiting) - errors} | '
+              f'without a completed fold {len(waiting)} | could not verify {errors}')
+        if waiting:
+            print('Waiting | ' + ', '.join(waiting))
+    elif args.all:
         ready = len(tasks) - len(waiting) - errors
         print(f'C33 preview | {len(tasks)} tasks checked individually | {ready} could start '
               f'| {len(waiting)} waiting | {errors} could not be checked')

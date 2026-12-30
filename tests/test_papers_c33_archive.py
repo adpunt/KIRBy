@@ -9,7 +9,8 @@ import pytest
 SCRIPT = Path(__file__).resolve().parent / 'slurm_scripts/papers_c33.sh'
 
 
-@pytest.mark.parametrize('names', [[], ['abagym_EGFR', 'logd']])
+@pytest.mark.parametrize('names', [[], ['abagym_EGFR', 'logd'], ['--budget-times'],
+                                   ['--budget-times', 'logd', 'herg']])
 def test_preview_from_git_uses_only_the_requested_files_and_leaves_the_run_unchanged(tmp_path, names):
     work = tmp_path / 'repository'
     work.mkdir()
@@ -65,7 +66,11 @@ def test_preview_from_git_uses_only_the_requested_files_and_leaves_the_run_uncha
 
     result = check(*names)
     assert result.returncode == 0, result.stderr
-    expected = '--task ' + ' '.join(names) if names else '--all'
+    times = names[:1] == ['--budget-times']
+    tasks = names[1:] if times else names
+    expected = '--task ' + ' '.join(tasks) if tasks else '--all'
+    if times:
+        expected = '--budget-times ' + expected
     assert f'--run {run.resolve()} {expected}' in result.stdout
     report, = tmp_path.glob('c33_preview.*/report.log')
     assert report.read_text().strip() == f'--run {run.resolve()} {expected}'

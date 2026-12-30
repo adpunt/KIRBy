@@ -199,6 +199,31 @@ def test_task_preview_checks_training_folds_without_changing_the_run(current, ca
     assert files() == before
 
 
+def test_live_budget_times_check_current_saved_scores_without_waiting_for_all_folds(current, capsys):
+    from experiments.papers import preview_c33
+
+    write_scores(current.root, TASK, 'pruned', 3, winners=True, n_features=7, time_seconds=0.25)
+    with current.locked():
+        stage = current.stage_of(current.row(TASK), 'search_pruned')
+        stage['units']['search_f3']['status'] = 'ok'
+        stage['units']['search_f4']['status'] = 'running'
+
+    def snapshot():
+        return {p: (p.stat().st_size, p.stat().st_mtime_ns)
+                for p in current.root.rglob('*') if p.is_file()}
+
+    before = snapshot()
+    args = ['--run', str(current.root), '--budget-times', '--task', TASK, OTHER]
+    assert preview_c33.main(args) == 0
+    out, err = capsys.readouterr()
+    assert 'folds 3 | 2,000 won 0/1, tied 1' in out
+    assert 'gain vs smaller +0 vs 1,000 +0 | used 7' in out
+    # Two models and two allocations per model were retained at each budget.
+    assert '4/4 pairs timed | seconds 1.00 to 1.00' in out
+    assert 'Waiting | ' + OTHER in out
+    assert snapshot() == before and schedule.FIELD not in current.settings()
+
+
 def test_preview_refuses_a_changed_plan(current, monkeypatch):
     from experiments.papers import preview_c33
 
