@@ -422,6 +422,23 @@ def test_run_without_chat_only_prints_the_pinned_reader(tmp_path, monkeypatch, c
         assert not capsys.readouterr().out
 
 
+@pytest.mark.parametrize('action', ['queue', 'crop'])
+def test_single_command_for_queue_or_private_crop(action, tmp_path, capsys, monkeypatch):
+    assert master.main(['--next', action]) == 0
+    line, = capsys.readouterr().out.splitlines()
+    if action == 'queue':
+        assert line == master._arc_command() + ' queue'
+    else:
+        assert line in (master.REVIEW / 'crop.md').read_text().splitlines()
+        assert line.endswith('9711aebae3d4:PAPERS_LEDGER_REVIEW/crop_arc/run.sh | bash -s -- 9711aebae3d4')
+    assert not any(part in line for part in ('--preview-id', '--apply', 'git pull', ' install', 'sbatch'))
+    guide = tmp_path / 'guide.md'
+    guide.write_text(master.ARC.read_text().replace(line, line + ' --apply'))
+    monkeypatch.setattr(master, 'ARC', guide)
+    assert master.main(['--next', action]) == 1
+    assert not capsys.readouterr().out
+
+
 def test_october_two_thousand_as_a_reason_to_check_larger_budgets():
     from collections import Counter
 

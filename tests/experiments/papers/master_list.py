@@ -873,13 +873,19 @@ TOPICS = {'queue': 'Are enough jobs waiting?', 'folds': 'Where are all 195 folds
           'remaining': 'What has to be true before only monitoring remains'}
 
 
-def _arc_command():
-    """Check the December reader and the exact login command before printing it."""
+def _arc_command(action='all'):
+    """Print a reviewed command only when the guide and the pinned version agree."""
     page = ARC.read_text(encoding='utf-8')
-    heading = 'Run without the chat'
-    expected = ('cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && '
-                'L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && '
-                'git --no-pager show d11a9e15850d:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"')
+    prefix = 'cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && '
+    reader = (prefix + 'L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && '
+              'git --no-pager show d11a9e15850d:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"')
+    crop = (prefix + 'git --no-pager show 9711aebae3d4:PAPERS_LEDGER_REVIEW/crop_arc/run.sh '
+            '| bash -s -- 9711aebae3d4')
+    heading, expected = {
+        'all': ('Run without the chat', reader),
+        'queue': ('Check how many jobs are needed now', reader + ' queue'),
+        'crop': ('First Crop check on ARC', crop),
+    }[action]
     if page.count('\n## ' + heading + '\n') != 1:
         raise ValueError('Check the December ARC instructions')
     lines = _section_text(page, heading).split('```bash\n')
@@ -1068,20 +1074,13 @@ def next_check(where):
         return live_session()
     if where == 'ahead':
         return next_queue()
-    if where == 'all':
-        print(_arc_command())
+    if where in ('all', 'queue', 'crop'):
+        print(_arc_command(where))
         return
     if where == 'status':
         # Use the same validated program as the preview without submission arguments.
         _, preview = _queue_commands()
         print(preview.split(' --ahead ', 1)[0] + ' --status --track')
-        return
-    if where == 'queue':
-        # Print the dry run as a single command so copying it always includes --dry-run.
-        print('cd /data/stat-ecr/scat9264/KIRBy && export KIRBY_SKIP_INSTALLS=1 && '
-              'source ./setup.sh && python3 -Bu tests/slurm_scripts/queue_ledgers.py '
-              'submit ready --papers-only --run /data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7 '
-              '--time 2-00:00:00 --dry-run')
         return
     if where == 'distances':
         where = 'parallel'
@@ -1178,9 +1177,9 @@ def main(argv=None):
                        help='list decisions or read one, e.g. paper2, cliffs, reduced or c21')
     group.add_argument('--next', nargs='?', const='all', choices=(
         'both', 'all', 'mac', 'login', 'node', 'queue', 'ahead', 'status', 'distances', 'additions',
-        'parallel', 'moleculeace', 'sessions', 'examples', 'worker', 'live', 'c33', 'times'),
+        'parallel', 'moleculeace', 'sessions', 'examples', 'worker', 'live', 'c33', 'times', 'crop'),
                        help='ARC ledger and next steps, worker check (worker), terminal copy (sessions), saved results (additions), '
-                            'live ledger sessions (live), C33 preview (c33), current Pruned timings (times), private checks (parallel), saved distances (examples), MoleculeACE review (moleculeace), live counts (status), '
+                            'live ledger sessions (live), private Crop check (crop), C33 preview (c33), current Pruned timings (times), private checks (parallel), saved distances (examples), MoleculeACE review (moleculeace), live counts (status), '
                             'demand (queue), advance jobs (ahead) or both previews (both)')
     group.add_argument('--run', type=Path, help='compare a saved Papers plan with this checklist')
     parser.add_argument('--details', action='store_true', help='list each difference with --run')

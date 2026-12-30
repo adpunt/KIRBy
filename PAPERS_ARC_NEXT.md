@@ -165,15 +165,23 @@ Only a matching `--apply` value saves the named choices. The ledger checks for c
 
 ## Check how many jobs are needed now
 
-For job coverage alone, use ARC login. No new allocation or transfer is needed. On the Mac, `master_list.py --next queue` prints the same line. The worker preview below already counts the waiting jobs.
+**ARC login.** To refresh an existing forecast, run the `queue` line printed by the reader. To start from another terminal, use this one command. On the Mac, `master_list.py --next queue` prints the same line.
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && export KIRBY_SKIP_INSTALLS=1 && source ./setup.sh && python3 -Bu tests/slurm_scripts/queue_ledgers.py submit ready --papers-only --run /data/stat-ecr/scat9264/papers/run_2026_12_18_72fe9ec7 --time 2-00:00:00 --dry-run
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show d11a9e15850d:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L" queue
 ```
 
-Read the count beside **more fit the requested time**. The command tests the 48 hours used for the earlier medium jobs. The following count covers calculations needing longer jobs. The preview counts eligible work for 64 GB jobs and accounts for the time requested by each waiting job. A calculation with no timing can still run out of time. Priority can delay starts.
+The preview covers ready calculations only. It counts waiting jobs by memory and time, requests 48 hours for ordinary work and allows 72 hours when needed. It submits nothing. To request the extra jobs, use the command ending with `--preview-id` and its code once. If Slurm gives an uncertain reply, check the queue for newly accepted jobs before requesting more.
 
-The command submits nothing. Keep `--dry-run` for the check. A changed queue can invalidate the estimate. Recount when more calculations become eligible, including after the 16 reviewed retries or additional searches open. Each estimate replaces the last one.
+## First Crop check on ARC
+
+Inside a free ARC interactive session, run the [private Crop check](PAPERS_LEDGER_REVIEW/crop.md#first-10800-second-key-on-arc). On the Mac, `master_list.py --next crop` prints the same line.
+
+```bash
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && git --no-pager show 9711aebae3d4:PAPERS_LEDGER_REVIEW/crop_arc/run.sh | bash -s -- 9711aebae3d4
+```
+
+The check compares the saved recovery example and checks one proposed QUANT fit with 200 trees using the archive training samples alone. A successful earlier fit is kept. Neither the live settings nor the production queue changes.
 
 ## Check the queue after submission
 

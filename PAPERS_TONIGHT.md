@@ -388,6 +388,8 @@ One SVM configuration on outer fold 0 used a budget of 10. **Original, capped an
 
 ## Which results are missing?
 
+**30 December · [ARC](#are-enough-jobs-waiting) now has all 505 Pruned searches.** Adding 310 to the earlier 3,876 would give 4,186 planned calculations if the rest was unchanged. The expected difference from 4,626 is then 440, comprising 400 Reduced comparisons and 40 Paper 3 calculations. Check the individual names before treating that as verified. The four separate Paper 2 comparisons still need their own decisions.
+
 **28 December, ARC plan checked.** The preview confirmed exactly 750 absent entries. These are 155 capped and 155 uncapped Pruned searches, 400 Reduced comparisons and 40 Paper 3 calculations. The four conditional Paper 2 comparisons had no entries. They are separate from the 750.
 
 **27 December, local check.** A copy of the December plan kept all 3,876 entries and their example attempts, results and claims. Extending it added 400 Reduced comparisons and 40 Paper 3 calculations. Reduced stayed closed. Adding augmentation separately gave 155 capped and 155 uncapped Pruned searches. That makes **505 searches on the same 195 outer folds**, or 4,626 calculations across all steps. Repeating the extension added nothing. The four Paper 2 omissions below remained. ARC was unchanged.
@@ -569,7 +571,7 @@ The [28 December archive checks](PAPERS_LEDGER_REVIEW/inputs.md#per-series-work-
 
 **C22 with added features.** The [hERG Ki check](PAPERS_LEDGER_REVIEW/paper2.md#added-features-and-contributions-by-view) followed each feature through the prediction and the analysis on the Mac. All 158 checks passed, including examples with five and twenty added features. Verify the first actual test scores on ARC.
 
-**[Added features · hERG Ki](PAPERS_LEDGER_REVIEW/results.md#how-often-did-the-search-add-features).** On the Mac, capped took five added features in one inner fold and zero in four. The [private worker check](PAPERS_ARC_NEXT.md#check-the-worker-without-changing-arc) can now read all ten counts on ARC without repeating either fit. The ARC counts for the final rebuild remain zero capped and ten uncapped.
+**[Added features · hERG Ki](PAPERS_LEDGER_REVIEW/results.md#how-often-did-the-search-add-features).** The ARC readback confirmed all ten inner counts. Capped used five added features on one inner fold and zero on the other four. The final rebuild retained all ten original features. Uncapped used ten added features in the final rebuild.
 
 **[Distance calculations · Mac](PAPERS_LEDGER_REVIEW/paper3.md#can-the-distances-run-faster).** On one hERG Ki fold, finding neighbors for the held-out molecules in ECFP4 took 0.25 s, down from 5.65 s. The results matched. ARC time is unknown. The optional S05 comparison now catches 45 requests for unavailable hybrids. The choice of comparison remains open.
 

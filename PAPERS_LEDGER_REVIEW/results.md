@@ -319,6 +319,10 @@ The [combined version](../PAPERS_ARC_NEXT.md#protect-a-running-search-when-the-c
 
 ### Comparing the saved plan
 
+**30 December, 01:28 UTC · [live ARC count](../PAPERS_TONIGHT.md#are-enough-jobs-waiting).** The 310 additional searches bring the total to 505 Pruned searches. Of the 383 calculations ready across all open work, 366 were Pruned searches, 14 were pretraining comparisons and three were builds. There were 135 waiting jobs. The preview requested 248 additional 48-hour jobs and no additional long job. There is no receipt for those 248 in this report.
+
+**If only part of a request goes through.** In a [private check of the ARC queue program](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/capacity312a.log) I used the reported counts with artificial jobs and durations. After 100 confirmations and one missing reply the program stopped. When the 101st job appeared, a new preview asked for 147. The older requests were refused. With all 248 present it requested zero. Removing the only 72-hour job produced a request for one long job. An unconfirmed reply can still mean a job was accepted. Check Slurm before resubmitting.
+
 **28 December · can D2 actually start?** The [Mac queue summary](../tests/experiments/papers/worker_queue.py) now names the longest known time requirement in each memory class. If only one pending job has enough time, the report names that job. Such a match does not reserve the job. A fresh start with no measured time can still take longer. The report uses the current time limit from Slurm where available and compares it with the worker requirement plus the 300 seconds for setup and verification.
 
 With a simulated requirement of 205,091 seconds, a job with 205,391 seconds available did not qualify. One extra second was enough. A held job and an already running job were both excluded. The tests also cover duplicate listings, changed limits, different runs and larger memory requests. All 63 [queue checks](../tests/test_papers_worker_queue.py) passed in `limit33a.log`. The example uses the rounded D2 requirement from the submission preview. The actual match depends on the measured time in the ledger.
@@ -371,7 +375,7 @@ The following estimates assume all 140 jobs remain waiting. Each line includes t
 | Both Pruned additions, no paper experiments | 410 | 270 |
 | Both Pruned additions and C04, S01 and C01 | 494 | 354 |
 
-The 49 distance calculations include 23 C04 and 26 S01. C01 adds 35 tasks. Of the 310 additional Pruned searches, 270 could start in the example and 40 needed the four FLAb builds. The additional searches and experiments remain closed on ARC in the latest report.
+The 49 distance calculations include 23 C04 and 26 S01. C01 adds 35 tasks. Of the 310 additional Pruned searches, 270 could start in the example and 40 needed the four FLAb builds. This example predates the 310 additional Pruned searches. The paper experiments were still closed in the 30 December report.
 
 **Which calculation gets the longer job?** At 15:40 UTC on 28 December, D2 pretraining fold 4 needed more than 205,391 seconds including setup. A 48-hour job cannot take it. Asking for a 72-hour job alone leaves a risk. On the Mac, when that job started first, the ARC worker code took Factor Xa and left D2 waiting. When it started last, all 126 calculations got a job.
 
@@ -427,12 +431,12 @@ The [matching report](../tests/experiments/papers/worker_queue.py) warns when th
 |---|---|---|---:|---:|
 | Mac | Capped | 5, 0, 0, 0, 0 | 5 | 0.74090821 |
 | Mac | Uncapped | 20, 20, 40, 40, 40 | 20 | 0.66127171 |
-| ARC | Capped | Awaiting readback | 0 | 0.71710814 |
-| ARC | Uncapped | Awaiting readback | 10 | 0.65674751 |
+| ARC | Capped | 5, 0, 0, 0, 0 | 0 | 0.71710814 |
+| ARC | Uncapped | 5, 20, 10, 40, 40 | 10 | 0.65674751 |
 
-**Capped retained all the original features in four of the five Mac comparisons.** Replacing five on the last rebuild does not imply it replaced five throughout the search. [ARC and the Mac used different folds](#herg-ki-distances-on-arc). The numbers cannot establish which method performs better on a dataset.
+**Capped kept the original features in four of five inner folds on both machines.** On the final rebuild it added five on the Mac and zero on ARC. On ARC the 29 December report `saved_check_M3LownU3/report.log` confirmed all ten inner counts. [ARC and the Mac used different folds](#herg-ki-distances-on-arc). The numbers cannot establish which method performs better on a dataset.
 
-The [private worker check](../PAPERS_ARC_NEXT.md#check-the-worker-without-changing-arc) now reads the [saved settings, feature counts and donor indices](../tests/experiments/papers/augmentation_folds.py) from both checked databases. No new fit. The readback left the 47 Mac files unchanged and refused all six changes tested. With artificial data, changing the held-out labels left all ten inner feature counts unchanged. All 177 related tests passed. This reader is separate from the proposed worker. A positive count inside an ARC training fold would still leave the capped final rebuild with zero additions.
+The [private worker check](../PAPERS_ARC_NEXT.md#check-the-worker-without-changing-arc) now reads the [saved settings, feature counts and donor indices](../tests/experiments/papers/augmentation_folds.py) from both checked databases. No new fit. The readback left the 47 Mac files unchanged and refused all six changes tested. With artificial data, changing the held-out labels left all ten inner feature counts unchanged. All 177 related tests passed. This reader is separate from the proposed worker. The first ARC inner fold selected five added features. The final capped rebuild with a positive number of additions still needs checking on ARC.
 
 ### Which files do the first experiments need?
 
@@ -633,11 +637,12 @@ Changing one hERG Ki label or one scaffold group also failed verification with t
 
 **Reading the list on ARC.** The installed revision `1e8bd145` has no `master_list.py`. On the Mac, `--next sessions` prints one transfer and an ARC login command with the full path of the dated copy. This copy can read both papers, tasks, intake and choices independently of the checkout in use by jobs. Its date is the time of the ARC report. For current queue coverage use `--next status`. Use the Mac for transfers and plan checks.
 
-- `--next` prints one command for ARC login to preview jobs including the 16 retries and 50 calculations for the first three experiments. Reduce the count as they open. `--next ahead` includes the Mac transfer if needed. The list never copies files or submits jobs.
+- `--next` prints the [ARC login command](../PAPERS_ARC_NEXT.md#run-without-the-chat). The reader checks current coverage and previews missing jobs on ARC login. `--next ahead` includes the transfer for a separate advance request. Reduce the advance count as work opens.
+- `--next crop` prints one [private check](../PAPERS_ARC_NEXT.md#first-crop-check-on-arc) to run in a free interactive session. It compares saved inputs and checks the first proposed sequence fit.
 - `--next additions` keeps the saved results check available if the files change. The two hERG Ki fits, C04, S01 and all 30 MoleculeACE targets passed.
 - `--next worker` checks the proposed worker against the saved results, all 16 failures and the current jobs. Use `--next mac`, `--next login` or `--next node` for one command at a time. The check leaves the live worker unchanged.
 - `--next status` prints the [ARC status command](../PAPERS_ARC_NEXT.md#check-the-queue-after-submission) for the copy already used on ARC. Use this command after submission.
-- `--next queue` prints one [ARC login command](../PAPERS_ARC_NEXT.md#check-how-many-jobs-are-needed-now) that previews the current shortfall using the installed code. No transfer is needed.
+- `--next queue` prints one [ARC login command](../PAPERS_ARC_NEXT.md#check-how-many-jobs-are-needed-now) to count missing jobs across both time limits. It uses the reviewed reader outside the active checkout and leaves submission to the printed command.
 - `--topic queue` explains the waiting jobs and which estimates still need checking on ARC.
 - `--topic remaining` shows the checks still needed before monitoring. Other topics include `cliffs`, `noise`, `searches`, `pretraining` and `sequence`.
 - `--task qm9` shows the models for Full and Reduced, the donors, the planned comparisons and the noise conditions. Use a name from [the 39 tasks](tasks.tsv).
