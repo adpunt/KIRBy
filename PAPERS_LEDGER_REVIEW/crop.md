@@ -1,8 +1,17 @@
 # UCR Crop · checks before the initial sweep
 
-**30 December 2026 · ARC job `14433605`.** The [interactive check](../PAPER2_DATASETS/interactive.md) at 00:12 UTC reached the first raw sequence fit. The worker started and the audit passed on four CPUs with 16 GiB. A heading in the captured output prevented the test from reading the JSON report. Keep the fit in `/data/stat-ecr/scat9264/cropCheck.SjSMfekc` and check the report and saved memory before repeating any work.
+**30 December 2026 · ARC job `14433605`.** [All five checks passed](../PAPER2_DATASETS/interactive.md#crop-training-only-arc-pass) on four CPUs with 16 GiB. The retry read the original raw result and fitted the other four examples in 44.43 seconds including the checks. Startup and saved job and memory records agreed. Every fit used the same 5,761 training samples and 1,439 validation samples, in the same order. The validation samples shared no identical sequence with training.
 
-The private Mac fit below used the proposed first settings. The earlier examples come from the [Step 3 records](../PAPER2_DATASETS/crop_step3.md). Neither task has entered the live ledger.
+These are 120-second checks. The sequence fits used QUANT with two trees. Both additions preserved the original sequence and added two trajectories. The saved raw result passed verification. Its score and elapsed time were absent from the returned summary.
+
+| Input | Correct of 1,439 | Seconds |
+|---|---:|---:|
+| First differences and validity | 622 | 8.08 |
+| Original sequence with first differences and validity | 829 | 8.07 |
+| Original sequence with recovery and availability | 807 | 9.24 |
+| Converted vector with 21 features and random forest | 763 | 3.49 |
+
+The first proposed initial fit uses 200 trees and a limit of 10,800 seconds. It needs a separate ARC check. The latest production report showed `model_sweep` closed, with zero initial fits ready or running. Preserve the short examples in `/data/stat-ecr/scat9264/cropCheck.SjSMfekc`. No check changes the shared settings or releases a fit.
 
 ## First per-series fits
 
@@ -27,6 +36,12 @@ For the interactive check, the [review archive](file:///Volumes/seagate/papers_l
 - First check proposed for `quant_386` on `raw`, fold 0. The ordinary fit is `fit__e000c114b15b7f254766576e919fcc05e264d3b4335754a86ed5844f697288b7`. The private check gets a different key and must preserve the exact requested settings.
 
 **30 December · private Mac fit.** Using the isolated Crop code, QUANT with 200 trees on the raw sequence trained on 5,761 samples in fold 0. It classified 1,046 of 1,439 validation samples correctly (72.69%). The fit took 33.73 seconds. The worker finished in 38.25 seconds with a 16 GiB memory setting. The requested limit was 10,800 seconds and the diagnostic had a separate 100-second limit. The [saved fit report](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/ac29/fullQuant.09a68kox/review.json) passed readback and audit. The [log](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/cropFull280.log) records the separate diagnostic key and the unchanged closed run. Keep the score out of selection. ARC timing and memory remain unverified.
+
+### First 10,800-second key on ARC
+
+The [private ARC command](crop_arc/run.sh) uses `code.tgz` from job 14433605 and a new directory. It reads [the proposed requests](crop_arc/requests.json), recreates the closed list with the [ledger reader](../tests/experiments/papers/sweep_intake.py) and checks six files against the Mac. The [worker check](crop_arc/check.py) compares the inventory, keys, settings, CPU requirement, five splits and ordered sample IDs. Only the original raw QUANT example with 200 trees on fold 0 can start. Its separate diagnostic key is `fit__d9513198d2077b913a7ee96a5e6e179b8a395a0d89daab32cc245ff56ed8ffcb`. The private worker stops after 240 seconds. The fit setting stays at 10,800 seconds. A second paste after success prints the earlier report.
+
+The [Mac check of this command’s Python code](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/cropArchive300.log) gave the same 1,046 correct in 31.85 seconds. The job and 16 GiB allocation were simulated. Changing either or any of the six input files failed verification. The ARC review needs the new `report.log`, `worker.log`, and `review.json`. Preserve all short results and the CPU checks on their own versions. No initial fit can enter the live run from this command.
 
 **What remains outside the 660.** The 330 Full additions need starting views selected on validation. Keep the research list, converted vectors and source comparisons separate and visible. This check cannot establish their coverage. Preserve both the 120-second diagnostics and any existing matching fits.
 

@@ -12,7 +12,7 @@ Paths in backticks refer to the Mac checkout. Several of these files have yet to
 
 [Crop private ledger](crop.md#closed-ledger-for-the-training-only-check) · The Mac checked 660 proposed standalone Full fits on the 7,200 archive training samples. On 30 December a separate Mac check of the first proposed fit passed readback and audit in a private run. The list is closed. The 330 additions need starting fits. The new ARC checks, research comparisons and converted vectors remain separate.
 
-**30 December · Crop training samples only.** In [ARC job 14433605](../PAPER2_DATASETS/interactive.md#crop-training-only-package--29-december) the first raw fit, startup check and audit passed. The report reader received a header before the JSON and stopped. Saved memory and the remaining checks still need verification. The short diagnostic fits and proposed 10,800-second fits have different settings. Keep the current evidence in `/data/stat-ecr/scat9264/cropCheck.SjSMfekc` and wait for the interactive review before opening any fit.
+**30 December · Crop training samples only.** [All five short checks passed](../PAPER2_DATASETS/interactive.md#crop-training-only-arc-pass) on ARC job 14433605. The retry reused the raw result. Both startup and saved fits recorded 16 GiB. All five used the same training and validation samples with no identical sequence across the split. The [first 10,800-second request](crop.md#closed-ledger-for-the-training-only-check) has a different key and needs its own ARC check. The production sweep remains closed.
 
 ### Crop, RoBo6 and BEANS bats on ARC
 
