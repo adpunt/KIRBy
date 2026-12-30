@@ -1,5 +1,9 @@
 # 07. Progress
 
+## 30 December 2026 · Grouped prediction during augmentation
+
+A1 and G in progress. At 08:34 UTC, two capped searches stopped on 92 training samples in two groups. [Diagnosis and checks](../PAPERS_LEDGER_REVIEW/antibodies.md#capped-and-uncapped-searches-on-30-december) cover Ginkgo HIC and AC-SINS, including four small local searches that resumed from saved scores. Worker `f7c4936a` uses one fold per available group up to the existing limit. [ARC verification](../PAPERS_ARC_NEXT.md#check-the-augmentation-split) is pending. Reader `42e3db32` can check the inputs while older workers are busy. The 16 original failures remain separate. Paper 3 stays closed for the coefficient review.
+
 ## 25 December 2026 · Ledger and comparison checks
 
 **HER2 by mutation count.** The [five comparisons](../PAPERS_LEDGER_REVIEW/paper3.md#her2-by-mutation-count) reuse the held-out predictions. N43 and N44 at `17c9bbdf` passed 223 local checks with the surrounding noise experiments. S05, S08 and S10 at `52d81a0f` passed 182 checks with the similarity experiments. Two separate checks of the local HER2 files found 43 test groups by fold and mutation count per task. Six binary groups held one class each and have no defined AUROC. The 25 binary inner folds all had both classes and many sequence groups. The existing exclusion cites a different grouping rule. Verify actual representation scores and resolve this discrepancy before changing the search. Match the saved results to the analysis and the first ARC examples.

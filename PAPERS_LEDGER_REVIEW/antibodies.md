@@ -2,6 +2,24 @@
 
 [Master list](../PAPERS_TONIGHT.md) · [ARC instructions](../PAPERS_ARC_NEXT.md#check-only-the-failed-antibody-fits) · [Antibody chat](codex://threads/01a2aeb4-072b-7a23-9ebd-61a6b1a664a8)
 
+## Capped and uncapped searches on 30 December
+
+**Two confirmed failures.** On `arc-c297` at 08:34:12 UTC, job `14435438` took Ginkgo HIC and `14435442` took Ginkgo AC-SINS. Both stopped after 14 seconds on capped outer fold 0, inner fold 0, using two views and the DNN internal evaluator. The [updated worker](https://github.com/adpunt/KIRBy/commit/f7c4936af48dba04d57957b40d79a90c07357daa) corrects the split. [Run the check on ARC](../PAPERS_ARC_NEXT.md#check-the-augmentation-split).
+
+Five groups supply the outer folds. After reserving one for the outer test, one for inner validation and one to assess the feature allocation, the ranking fit has two groups left. On both failed fits the groups contain 48 and 44 samples. Requesting three folds was impossible. KIRBy now trains once on each group and predicts the other. It keeps the existing three folds whenever possible. The outer folds, models and budgets are unchanged. The Papers worker still refuses a single group, misaligned group IDs or missing predictions.
+
+**Scope.** This pattern occurs on all four Ginkgo tasks and both FLAb Adams tasks. Each has five outer folds and two searches with augmentation. These 60 searches are potentially affected. Only the two above are confirmed failures from this cause. The 16 original failures below involved constant predictions.
+
+| Issue | Evidence | Fix | Mac check | ARC check | Production | Next |
+|---|---|---|---|---|---|---|
+| Group split | `1e8bd145` reproduced both exceptions | Use both groups intact | 20 splits on HIC and 20 on AC-SINS, 1,878 out-of-fold predictions on each task | Pending | No successful full search confirmed here | Match the saved samples, settings, views and log with `groups` |
+| Attempts | Each failed search has one automatic retry | [Check the latest failure](../tests/experiments/papers/augmentation_groups.py) before offering one further attempt | A private ledger kept the old scores and refused a second worker | Pending | No new attempt authorised by the check | Install when idle. Use only the printed retry command if needed |
+| Run name | The worker at `1e8bd145` printed the November default before reading `--run` | Respect the explicit path in the launch message | Both forms of `--run` and both defaults passed | Pending | Both logs identify the December run | Confirm the first launch after updating |
+
+**What the Mac checks establish.** The two small fold 0 searches on each task checked saving, reading and resuming both methods. Each used two registered views, paratope augmentation features, a budget of ten and one configuration. All four saved scores were reused with refitting disabled. These checks do not compare the methods for held-out prediction. No complete ARC search was repeated. The 113 grouped prediction, recovery and worker tests, 153 earlier search and failure tests and 92 installer and command tests passed in isolation.
+
+The Mac logs are in [the December check directory](file:///Volumes/seagate/papers_ledger_20261216/ledger_checks_20261224_1324/master26.teNTdglP/). See `ginkgo314a.log`, `gxinputs.log`, `gxclass.log`, `gxISO314Real.log`, `gxISO314B.log`, `gxISO314orig.log`, `gxISO314CLI.log` and `gxISO315B.log`. The two ARC logs are `logs/ginkgo_hic__search_pruned__search_f0__capped.log` and `logs/ginkgo_acsins__search_pruned__search_f0__capped.log` under `run_2026_12_18_72fe9ec7`.
+
 ## What the latest ARC check found
 
 **29 December · all 16 failures matched together.** The [private ARC check](../PAPERS_ARC_NEXT.md#check-added-features-on-herg-ki) matched `check_ginkgo_skxs5fq5` to five AC-SINS folds, `check_ginkgo_onhw6mzk` to five HIC and five AbCoV KD folds, and `check_ginkgo_1x400jp2` to Ang2 fold 4. The 135 waiting jobs covered the 115 ready calculations plus those 16 retries. No retries were released. Recheck the installed worker and the attempts before release, then verify the full searches.

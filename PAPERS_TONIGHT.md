@@ -1,16 +1,16 @@
 # Papers 2 and 3 · master list
 
 ARC on 29 December at 15:56 UTC. Individual fold records. Later queue report below.
-Queue                         30 December, 01:28 UTC · 13 active. 135 waiting cover 135 of 383 ready. Gap of 248 medium jobs at preview.
+Queue                         30 December, 01:28 UTC · 13 active. Gap of 248 before the reported submission. Recheck coverage before adding jobs.
 Saved plan                    All 505 Pruned searches now planned. 65 original folds recorded complete. Three newer than the dated score checks.
 Original Pruned searches      62 of 195 folds recorded complete. 62 verified, 0 awaiting score checks.
 Waiting for views             15 FLAb folds. Adams binding advanced to its first search.
-Failed searches               16 matched the antibody checks. No retry released.
+Failed searches               16 original folds matched the antibody checks. Two capped searches failed on a separate group split at 08:34 UTC.
 Pretraining searches          41 of 55 recorded complete. All 14 remaining comparisons are eligible.
 First paper experiments       C04 passed privately on hERG Ki. Check C01 on CDR L3 for the 13 tasks without a DNN.
 Paper 3                       S01, MoleculeACE and all other experiments wait for the Cliff settings review.
 Initial sweeps                Zero planned or running on ARC. Crop first. Five short ARC checks passed. The first ordinary fit still needs its ARC check.
-Next on ARC                   Check queue coverage before submitting. Use the latest preview once for the gap. Keep active workers on their current code.
+Next on ARC                   Use --next groups here to print the Ginkgo check for an ARC interactive session. Leave active workers on their current code.
 
 **You only need [the main ledger chat](codex://threads/01a27ea6-ed61-7941-8e52-e7602e6f134d) and [the ARC progress chat](codex://threads/01a2a861-b9d7-7ac3-8a2e-1e1546d9d7ed).** The main chat owns this list, checks how the work fits together and raises one scientific choice at a time. ARC progress covers the running jobs and saved results. The other [reviews](PAPERS_LEDGER_REVIEW/chats.md) are available as evidence. No need to reopen them or relay messages. Reports are dated. The list does not update itself.
 
@@ -22,12 +22,14 @@ The [queue check](#are-enough-jobs-waiting) separates the work a job can start t
 
 ## Where to resume
 
-**[Continue from ARC without the chat](PAPERS_ARC_NEXT.md#run-without-the-chat).** ARC added 155 capped and 155 uncapped Pruned searches across 31 tasks. Keep all 195 originals. The first preview after the addition showed a gap of 248 medium jobs. Existing jobs read the plan again between calculations. On ARC login the reader checks whether waiting jobs cover ready work. When jobs are missing it previews the extra request. Only the printed command ending in `--preview-id` and its code submits jobs. Recheck after a release, a failed submission or a change in the waiting jobs.
+**30 December, 08:34 UTC · [two capped searches](PAPERS_LEDGER_REVIEW/antibodies.md#capped-and-uncapped-searches-on-30-december).** Ginkgo HIC and AC-SINS each had two groups left for a three-fold calculation. [Check the fix on ARC](PAPERS_ARC_NEXT.md#check-the-augmentation-split) before resuming paused tasks. The four small Mac checks reused their saved scores. The ARC searches still need verification.
+
+**[Continue from ARC without the chat](PAPERS_ARC_NEXT.md#run-without-the-chat).** ARC added 155 capped and 155 uncapped Pruned searches across 31 tasks. Keep all 195 originals. The first preview after the addition showed a gap of 248 medium jobs. Adelaide reported submitting jobs. Check how many are waiting before adding more. Existing jobs read the plan again between calculations. On ARC login the reader checks whether waiting jobs cover ready work. When jobs are missing it previews the extra request. Only the printed command ending in `--preview-id` and its code submits jobs. Recheck after a release, a failed submission or a change in the waiting jobs.
 
 **ARC login**
 
 ```bash
-cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show d11a9e15850d:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"
+cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && git --no-pager show 42e3db320835:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"
 ```
 
 **[Use free ARC sessions](PAPERS_ARC_NEXT.md#concurrent-interactive-work).** Run `python3 -B /Users/apunt/repos/KIRBy/tests/experiments/papers/master_list.py --next live` on the Mac for the two commands. Each interactive allocation can take one open calculation alongside the batch jobs. Use a free session for the private C01 check.
@@ -38,9 +40,9 @@ cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarit
 
 **The [saved results check](PAPERS_ARC_NEXT.md#check-added-features-on-herg-ki) passed.** Both [hERG Ki fits](PAPERS_LEDGER_REVIEW/searches.md#added-features-on-herg-ki) matched the original fold. Capped kept the ten original features. Uncapped added ten. [MoleculeACE](PAPERS_LEDGER_REVIEW/paper3.md#resuming-the-independent-moleculeace-comparison) passed on all 30 targets. The five training folds gave Matthews correlations from 0.934817 to 0.940739 against the supplied flags. These were private checks.
 
-**[Keep the running jobs and all waiting jobs](#are-enough-jobs-waiting).** The [ARC preview](PAPERS_ARC_NEXT.md#check-the-worker-without-changing-arc) includes the [four-hour session changes](PAPERS_LEDGER_REVIEW/results.md#what-is-in-the-proposed-worker). The [new worker](https://github.com/adpunt/KIRBy/commit/736ad34ed6dfee354c1a64ed0609b63c8cfd4488) supports a separate C01 check. The updated ARC reader passed 39 Mac tests. The private ARC check preserved nine local files, including the queue order. The latest report had 13 active calculations. Replacing files during an earlier search cost hERG Ki a retry. Leave the checkout unchanged while a job is using it.
+**[Keep the running jobs and all waiting jobs](#are-enough-jobs-waiting).** The [ARC preview](PAPERS_ARC_NEXT.md#check-the-worker-without-changing-arc) includes the [four-hour session changes](PAPERS_LEDGER_REVIEW/results.md#what-is-in-the-proposed-worker). The [new worker](https://github.com/adpunt/KIRBy/commit/f7c4936af48dba04d57957b40d79a90c07357daa) supports a separate C01 check. The December reader and installer passed 92 Mac tests. The private ARC check preserved nine local files, including the queue order. The latest report had 13 active calculations. Replacing files during an earlier search cost hERG Ki a retry. Leave the checkout unchanged while a job is using it.
 
-**[All 16 antibody failures have an explanation](PAPERS_LEDGER_REVIEW/antibodies.md#checking-ang2-separately).** The check found constant predictions and alternatives with finite Spearman scores on Ang2 fold 4 and on all 15 earlier folds. No retry is open. After installation, match each report to its latest attempt before release. Verify all 16 searches after the retries.
+**[The 16 original antibody failures have an explanation](PAPERS_LEDGER_REVIEW/antibodies.md#checking-ang2-separately).** The check found constant predictions and alternatives with finite Spearman scores on Ang2 fold 4 and on all 15 earlier folds. No retry is open. After installation, match each report to its latest attempt before release. Verify all 16 searches after the retries.
 
 **[C04 and S01](PAPERS_LEDGER_REVIEW/results.md#herg-ki-distances-on-arc) ran on hERG Ki.** The private experiments and all five original Pruned searches agreed on the ARC inputs. The Mac had different folds and [different representation records](PAPERS_LEDGER_REVIEW/paper3.md#which-distance-results-can-be-compared). Changing the order of equal-sized scaffolds on the Mac [reproduced 23 of the 30 printed ARC means](PAPERS_LEDGER_REVIEW/results.md#how-much-did-the-order-of-the-scaffolds-change). The [new Mac check](PAPERS_LEDGER_REVIEW/results.md#which-calculation-checks-the-folds-first) stops different folds before fitting, whichever calculation starts first. Compare the exact ARC records. Keep both sets of results. No repeat needed.
 

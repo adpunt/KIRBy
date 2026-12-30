@@ -878,12 +878,13 @@ def _arc_command(action='all'):
     page = ARC.read_text(encoding='utf-8')
     prefix = 'cd /data/stat-ecr/scat9264/KIRBy && git fetch --quiet --no-tags origin similarity-metrics-study && '
     reader = (prefix + 'L=$(mktemp /data/stat-ecr/scat9264/papers/next.XXXXXXXX) && '
-              'git --no-pager show d11a9e15850d:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"')
+              'git --no-pager show 42e3db320835:tests/slurm_scripts/papers_december.py > "$L" && python3 -B "$L"')
     crop = (prefix + 'git --no-pager show 9711aebae3d4:PAPERS_LEDGER_REVIEW/crop_arc/run.sh '
             '| bash -s -- 9711aebae3d4')
     heading, expected = {
         'all': ('Run without the chat', reader),
         'queue': ('Check how many jobs are needed now', reader + ' queue'),
+        'groups': ('Check the augmentation split', reader + ' groups'),
         'crop': ('First Crop check on ARC', crop),
     }[action]
     if page.count('\n## ' + heading + '\n') != 1:
@@ -1074,7 +1075,7 @@ def next_check(where):
         return live_session()
     if where == 'ahead':
         return next_queue()
-    if where in ('all', 'queue', 'crop'):
+    if where in ('all', 'queue', 'groups', 'crop'):
         print(_arc_command(where))
         return
     if where == 'status':
@@ -1177,9 +1178,9 @@ def main(argv=None):
                        help='list decisions or read one, e.g. paper2, cliffs, reduced or c21')
     group.add_argument('--next', nargs='?', const='all', choices=(
         'both', 'all', 'mac', 'login', 'node', 'queue', 'ahead', 'status', 'distances', 'additions',
-        'parallel', 'moleculeace', 'sessions', 'examples', 'worker', 'live', 'c33', 'times', 'crop'),
+        'parallel', 'moleculeace', 'sessions', 'examples', 'worker', 'live', 'c33', 'times', 'crop', 'groups'),
                        help='ARC ledger and next steps, worker check (worker), terminal copy (sessions), saved results (additions), '
-                            'live ledger sessions (live), private Crop check (crop), C33 preview (c33), current Pruned timings (times), private checks (parallel), saved distances (examples), MoleculeACE review (moleculeace), live counts (status), '
+                            'live ledger sessions (live), private Crop check (crop), augmentation split (groups), C33 preview (c33), current Pruned timings (times), private checks (parallel), saved distances (examples), MoleculeACE review (moleculeace), live counts (status), '
                             'demand (queue), advance jobs (ahead) or both previews (both)')
     group.add_argument('--run', type=Path, help='compare a saved Papers plan with this checklist')
     parser.add_argument('--details', action='store_true', help='list each difference with --run')
@@ -1262,7 +1263,7 @@ def main(argv=None):
                        if line.startswith('Next on ARC')]
             print('Next · ' + action)
             print(f'python3 -B {COPY or Path(__file__).resolve()} --next')
-            print('Options · --next live, --next c33, --folds, --choices, --intake, --c33, --budget-times, --budget-winners')
+            print('Options · --next groups, --next live, --next c33, --folds, --choices, --intake, --c33, --budget-times, --budget-winners')
             return 0
         print('From the master list. No live ARC status or result checks.')
         if args.result:
